@@ -865,6 +865,112 @@ describe('MostradorPage E01-S3 autocomplete, saved pins, and joint delivery', ()
     expect(submittedBodies[1]!.jointDeliveryWithOrderId).toBeUndefined();
   });
 
+  it('auto-dismisses the order confirmation banner after 4 seconds', async () => {
+    const setTimeoutSpy = vi.spyOn(window, 'setTimeout');
+
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
+      const url = String(input);
+      if (url.endsWith('/auth/me')) {
+        return jsonResponse({
+          user: VENDOR_USER,
+          companyConfigured: true,
+          distributionCenter: { lat: 21.10421, lng: -101.62184 },
+        });
+      }
+      if (url.includes('/customers/search')) {
+        return jsonResponse({ items: [] });
+      }
+      if (url.endsWith('/orders/validate-pin') && init?.method === 'POST') {
+        return jsonResponse({
+          validationId: '01950000-0000-7000-8000-000000008101',
+          outcome: 'ruta_disponible',
+          etaSeconds: 1140,
+          distanceMeters: 16200,
+          snapDistanceMeters: 20,
+          distCenterLat: 21.10421,
+          distCenterLng: -101.62184,
+          validatedAt: '2026-12-08T18:00:00.000Z',
+        });
+      }
+      if (url.endsWith('/orders') && init?.method === 'POST') {
+        const body = JSON.parse(String(init.body ?? '{}')) as Record<string, unknown>;
+        return jsonResponse(
+          {
+            order: {
+              id: '01950000-0000-7000-8000-000000008102',
+              erpFolio: body.erpFolio,
+              probableDeliveryDate: body.probableDeliveryDate,
+              customerId: '01950000-0000-7000-8000-000000008103',
+              customerNameSnapshot: body.customerName,
+              deliveryPointId: '01950000-0000-7000-8000-000000008104',
+              deliveryAddressSnapshot: body.deliveryAddressText,
+              deliveryReferencesSnapshot: body.deliveryReferencesText ?? null,
+              deliveryLat: body.lat,
+              deliveryLng: body.lng,
+              contactPhone: body.contactPhone,
+              deliveryWindowText: body.deliveryWindowText,
+              notes: body.notes ?? null,
+              distCenterLat: 21.10421,
+              distCenterLng: -101.62184,
+              initialEtaSeconds: 1140,
+              initialDistanceMeters: 16200,
+              osrmSnapDistanceMeters: 20,
+              osrmValidationId: body.validationId,
+              jointDeliveryGroupId: null,
+              status: 'capturado',
+              createdBy: VENDOR_USER.id,
+              createdAt: '2026-12-08T18:01:00.000Z',
+              updatedBy: VENDOR_USER.id,
+              updatedAt: '2026-12-08T18:01:00.000Z',
+              cancelledBy: null,
+              cancelledAt: null,
+            },
+          },
+          201,
+        );
+      }
+      return jsonResponse({}, 404);
+    });
+
+    const user = userEvent.setup();
+    renderMostrador();
+    await screen.findByText('Mostrador de ventas');
+
+    const mapSvg = screen.getByTestId('mostrador-fallback-map');
+    vi.spyOn(mapSvg, 'getBoundingClientRect').mockReturnValue({
+      left: 0,
+      top: 0,
+      width: 800,
+      height: 620,
+      right: 800,
+      bottom: 620,
+      x: 0,
+      y: 0,
+      toJSON: () => ({}),
+    });
+
+    await user.type(screen.getByLabelText('Folio ERP *'), 'B25254');
+    await user.type(screen.getByLabelText('Cliente *'), 'Cliente Demo');
+    await user.type(screen.getByLabelText('Domicilio de entrega *'), 'Calle Hidalgo 100');
+    await user.type(screen.getByLabelText('Teléfono *'), '618 123 4567');
+    await user.type(screen.getByLabelText('Horarios de entrega *'), '09:00 a 14:00');
+    fireEvent.click(mapSvg, { clientX: 460, clientY: 230 });
+    await user.click(screen.getByRole('button', { name: 'Validar pin' }));
+    await waitFor(() => {
+      expect(screen.getByTestId('pin-result-card')).toHaveAttribute('data-state', 'ruta_disponible');
+    });
+    await user.click(screen.getByRole('button', { name: 'Guardar pedido' }));
+
+    await screen.findByText(/B25254/);
+    const dismissCall = setTimeoutSpy.mock.calls.find(([, ms]) => ms === 4000);
+    expect(dismissCall).toBeDefined();
+
+    await act(async () => {
+      (dismissCall![0] as () => void)();
+    });
+    expect(screen.queryByText(/B25254/)).toBeNull();
+  });
+
   it('releases deliveryPointId and jointDeliveryWithOrderId when gmp-select fires from PlaceAutocompleteElement', async () => {
     vi.stubEnv('VITE_GOOGLE_MAPS_API_KEY', 'test-maps-key');
     const submittedBodies: Array<Record<string, unknown>> = [];

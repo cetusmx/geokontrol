@@ -408,6 +408,16 @@ export function MostradorPage() {
   }, [distributionCenter, pin]);
 
   useEffect(() => {
+    if (!saveSuccess) return;
+    const timer = window.setTimeout(() => {
+      setSaveSuccess(null);
+    }, 4000);
+    return () => {
+      window.clearTimeout(timer);
+    };
+  }, [saveSuccess]);
+
+  useEffect(() => {
     if (!googleMapsApiKey) return;
     const win = window as unknown as { gm_authFailure?: () => void };
     const prevHandler = win.gm_authFailure;
