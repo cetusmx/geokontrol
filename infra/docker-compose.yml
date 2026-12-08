@@ -107,8 +107,7 @@ services:
     environment:
       SITE_ADDRESS: ${SITE_ADDRESS:-:80}
     ports:
-      - "${PROXY_HTTP_PORT:-8080}:80"
-      - "${PROXY_HTTPS_PORT:-8443}:443"
+      - "${PROXY_BIND_HOST:-127.0.0.1}:${PROXY_HTTP_PORT:-8080}:80"
     volumes:
       - caddy_data:/data
       - caddy_config:/config
