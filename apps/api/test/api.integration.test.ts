@@ -578,7 +578,20 @@ describe.skipIf(!TEST_DB_URL)('PostgreSQL 18 integration & concurrency suite', (
       new Response(
         JSON.stringify({
           code: 'Ok',
-          routes: [{ duration: 2280, distance: 24600 }],
+          routes: [
+            {
+              duration: 2280,
+              distance: 24600,
+              geometry: {
+                type: 'LineString',
+                coordinates: [
+                  [-101.62184, 21.10421],
+                  [-101.65, 21.11],
+                  [-101.6833, 21.1167],
+                ],
+              },
+            },
+          ],
           waypoints: [{ distance: 10 }, { distance: 42 }],
         }),
         { status: 200 },
@@ -591,6 +604,11 @@ describe.skipIf(!TEST_DB_URL)('PostgreSQL 18 integration & concurrency suite', (
       payload: { lat: 21.1167, lng: -101.6833 },
     });
     expect(okVal.statusCode).toBe(200);
+    expect(okVal.json().routeGeometry).toEqual([
+      { lat: 21.10421, lng: -101.62184 },
+      { lat: 21.11, lng: -101.65 },
+      { lat: 21.1167, lng: -101.6833 },
+    ]);
     const validationId = okVal.json().validationId as string;
 
     const payload = {

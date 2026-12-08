@@ -80,6 +80,8 @@ context:
 
 ## Plan Change Log
 
+- **2026-12-08 (ajuste post-cierre E01, vía ligera):** (1) El campo `Referencias` pasa a input de una línea; (2) al seleccionar una sugerencia en `PlaceAutocompleteElement` (`gmp-select`), el mapa coloca el pin, acerca zoom (`16`) y sobrescribe siempre `Domicilio de entrega` con `formattedAddress` (cuando viene informado) para acelerar la captura, manteniendo intacto `Domicilio de entrega` al afinar después el pin en el mapa (`updatePin`). Actualizados `AD-19` en `arch-epic-pedido-con-pin-verificado.md` y `E01-UJ-1` en `EXPERIENCE.md`.
+
 ## Review Triage Log
 
 ### Pass 1 (`quick`) — counts: 0 high, 0 medium, 0 low, 0 false, 0 maybe-false

@@ -347,6 +347,12 @@ export const ValidatePinRequestSchema = z.object({
 });
 export type ValidatePinRequest = z.infer<typeof ValidatePinRequestSchema>;
 
+export const RoutePointSchema = z.object({
+  lat: LatitudeSchema,
+  lng: LongitudeSchema,
+});
+export type RoutePoint = z.infer<typeof RoutePointSchema>;
+
 export const ValidatePinResponseSchema = z.object({
   validationId: z.string().uuid(),
   outcome: OsrmOutcomeSchema,
@@ -356,6 +362,7 @@ export const ValidatePinResponseSchema = z.object({
   distCenterLat: z.number(),
   distCenterLng: z.number(),
   validatedAt: z.string(),
+  routeGeometry: z.array(RoutePointSchema).optional().default([]),
 });
 export type ValidatePinResponse = z.infer<typeof ValidatePinResponseSchema>;
 

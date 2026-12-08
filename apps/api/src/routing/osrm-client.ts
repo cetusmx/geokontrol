@@ -1,4 +1,4 @@
-import type { OsrmOutcome } from '@geokontrol/core';
+import type { OsrmOutcome, RoutePoint } from '@geokontrol/core';
 
 export interface OsrmClientOptions {
   baseUrl: string;
@@ -20,8 +20,14 @@ export interface OsrmRouteResult {
   etaSeconds: number | null;
   distanceMeters: number | null;
   snapDistanceMeters: number | null;
+  routeGeometry: RoutePoint[];
   httpStatus: number | null;
   incidentDetail: Record<string, unknown> | null;
+}
+
+interface OsrmRawGeometry {
+  type?: unknown;
+  coordinates?: unknown;
 }
 
 interface OsrmRawResponse {
@@ -30,10 +36,36 @@ interface OsrmRawResponse {
   routes?: Array<{
     duration?: unknown;
     distance?: unknown;
+    geometry?: OsrmRawGeometry;
   }>;
   waypoints?: Array<{
     distance?: unknown;
   }>;
+}
+
+function extractRouteGeometry(geometry: OsrmRawGeometry | undefined): RoutePoint[] {
+  if (!geometry || geometry.type !== 'LineString' || !Array.isArray(geometry.coordinates)) {
+    return [];
+  }
+  const points: RoutePoint[] = [];
+  for (const coord of geometry.coordinates) {
+    if (!Array.isArray(coord) || coord.length < 2) continue;
+    const lng = coord[0];
+    const lat = coord[1];
+    if (
+      typeof lat === 'number' &&
+      Number.isFinite(lat) &&
+      lat >= -90 &&
+      lat <= 90 &&
+      typeof lng === 'number' &&
+      Number.isFinite(lng) &&
+      lng >= -180 &&
+      lng <= 180
+    ) {
+      points.push({ lat, lng });
+    }
+  }
+  return points;
 }
 
 export function createOsrmClient(options: OsrmClientOptions) {
@@ -45,7 +77,7 @@ export function createOsrmClient(options: OsrmClientOptions) {
       const url =
         `${baseUrl}/route/v1/driving/` +
         `${params.originLng},${params.originLat};${params.destLng},${params.destLat}` +
-        `?overview=false&alternatives=false&steps=false` +
+        `?overview=simplified&geometries=geojson&alternatives=false&steps=false` +
         `&radiuses=${options.originSnapRadiusM};${options.destSnapRadiusM}`;
 
       const controller = new AbortController();
@@ -69,6 +101,7 @@ export function createOsrmClient(options: OsrmClientOptions) {
             etaSeconds: null,
             distanceMeters: null,
             snapDistanceMeters: null,
+            routeGeometry: [],
             httpStatus: null,
             incidentDetail: {
               reason: isAbort ? 'timeout' : 'network_error',
@@ -90,6 +123,7 @@ export function createOsrmClient(options: OsrmClientOptions) {
             etaSeconds: null,
             distanceMeters: null,
             snapDistanceMeters: null,
+            routeGeometry: [],
             httpStatus: response.status,
             incidentDetail: isAbort
               ? {
@@ -120,6 +154,7 @@ export function createOsrmClient(options: OsrmClientOptions) {
           etaSeconds: null,
           distanceMeters: null,
           snapDistanceMeters: null,
+          routeGeometry: [],
           httpStatus: response.status,
           incidentDetail: null,
         };
@@ -153,6 +188,7 @@ export function createOsrmClient(options: OsrmClientOptions) {
             etaSeconds: Math.round(duration),
             distanceMeters: Math.round(distance),
             snapDistanceMeters,
+            routeGeometry: extractRouteGeometry(firstRoute?.geometry),
             httpStatus: response.status,
             incidentDetail: null,
           };
@@ -163,6 +199,7 @@ export function createOsrmClient(options: OsrmClientOptions) {
           etaSeconds: null,
           distanceMeters: null,
           snapDistanceMeters: null,
+          routeGeometry: [],
           httpStatus: response.status,
           incidentDetail: {
             reason: 'malformed_ok_response',
@@ -177,6 +214,7 @@ export function createOsrmClient(options: OsrmClientOptions) {
         etaSeconds: null,
         distanceMeters: null,
         snapDistanceMeters: null,
+        routeGeometry: [],
         httpStatus: response.status,
         incidentDetail: {
           reason: 'unexpected_osrm_response',

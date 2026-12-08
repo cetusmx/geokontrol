@@ -876,7 +876,9 @@ describe('Orders capture & OSRM validation routes (E01-S2)', () => {
         destSnapRadiusM: 2000,
         timeoutMs: 30,
         fetch: async (url, init) => {
-          expect(String(url)).toContain('overview=false&alternatives=false&steps=false&radiuses=500;2000');
+          expect(String(url)).toContain(
+            'overview=simplified&geometries=geojson&alternatives=false&steps=false&radiuses=500;2000',
+          );
           if (osrmMode === 'timeout') {
             return new Promise<Response>((_res, reject) => {
               init?.signal?.addEventListener('abort', () => {
@@ -895,7 +897,20 @@ describe('Orders capture & OSRM validation routes (E01-S2)', () => {
           return new Response(
             JSON.stringify({
               code: 'Ok',
-              routes: [{ duration: 2280, distance: 24600 }],
+              routes: [
+                {
+                  duration: 2280,
+                  distance: 24600,
+                  geometry: {
+                    type: 'LineString',
+                    coordinates: [
+                      [-101.62184, 21.10421],
+                      [-101.65, 21.11],
+                      [-101.6833, 21.1167],
+                    ],
+                  },
+                },
+              ],
               waypoints: [{ distance: 10 }, { distance: 45 }],
             }),
             { status: 200 },
@@ -1009,6 +1024,11 @@ describe('Orders capture & OSRM validation routes (E01-S2)', () => {
       snapDistanceMeters: 45,
       distCenterLat: 21.10421,
       distCenterLng: -101.62184,
+      routeGeometry: [
+        { lat: 21.10421, lng: -101.62184 },
+        { lat: 21.11, lng: -101.65 },
+        { lat: 21.1167, lng: -101.6833 },
+      ],
     });
     expect(pool.incidents).toHaveLength(2);
     const validValidationId = okValRes.json().validationId as string;

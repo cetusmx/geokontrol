@@ -14,6 +14,7 @@ import {
   APIProvider,
   AdvancedMarker,
   Map,
+  useMap,
   useMapsLibrary,
 } from '@vis.gl/react-google-maps';
 import {
@@ -274,6 +275,71 @@ function PlacesSearchControl({
   );
 }
 
+function RoutePreviewOverlay({
+  validation,
+  pin,
+  active,
+  lastFittedValidationIdRef,
+}: {
+  validation: ValidatePinResponse | null;
+  pin: LatLng | null;
+  active: boolean;
+  lastFittedValidationIdRef: React.MutableRefObject<string | null>;
+}) {
+  const map = useMap();
+  const coreLib = useMapsLibrary('core');
+  const mapsLib = useMapsLibrary('maps');
+
+  const rawGeometry = validation?.routeGeometry ?? [];
+  const routePath =
+    active && validation?.outcome === 'ruta_disponible' && rawGeometry.length >= 2
+      ? rawGeometry
+      : null;
+
+  useEffect(() => {
+    if (!map || !mapsLib || !routePath) return;
+
+    const polyline = new mapsLib.Polyline({
+      path: routePath,
+      map,
+      strokeColor: '#0B4F8A',
+      strokeOpacity: 0.85,
+      strokeWeight: 4,
+    });
+
+    return () => {
+      polyline.setMap(null);
+    };
+  }, [map, mapsLib, routePath]);
+
+  useEffect(() => {
+    if (!active || !map || !coreLib || !validation || validation.outcome !== 'ruta_disponible') {
+      return;
+    }
+    if (lastFittedValidationIdRef.current === validation.validationId) {
+      return;
+    }
+
+    const boundsPoints: LatLng[] = [
+      { lat: validation.distCenterLat, lng: validation.distCenterLng },
+      ...(validation.routeGeometry ?? []),
+    ];
+    if (pin) {
+      boundsPoints.push(pin);
+    }
+    if (boundsPoints.length < 2) return;
+
+    const bounds = new coreLib.LatLngBounds();
+    for (const point of boundsPoints) {
+      bounds.extend(point);
+    }
+    lastFittedValidationIdRef.current = validation.validationId;
+    map.fitBounds(bounds, { top: 80, right: 44, bottom: 64, left: 44 });
+  }, [active, map, coreLib, validation, pin, lastFittedValidationIdRef]);
+
+  return null;
+}
+
 function MostradorFallbackMap({
   mapCenter,
   distributionCenter,
@@ -321,6 +387,18 @@ function MostradorFallbackMap({
       }
     : null;
 
+  const fallbackGeometry = validation?.routeGeometry ?? [];
+  const fallbackRoutePoints =
+    validation?.outcome === 'ruta_disponible' && fallbackGeometry.length >= 2
+      ? fallbackGeometry
+          .map((pt) => {
+            const x = clamp((0.5 + (pt.lng - mapCenter.lng) / 0.1) * 800, 12, 788);
+            const y = clamp((0.5 - (pt.lat - mapCenter.lat) / 0.08) * 620, 12, 608);
+            return `${x.toFixed(1)},${y.toFixed(1)}`;
+          })
+          .join(' ')
+      : null;
+
   return (
     <svg
       data-testid="mostrador-fallback-map"
@@ -341,6 +419,19 @@ function MostradorFallbackMap({
         <path d="M160 0 L 260 620" strokeWidth="10" />
         <path d="M40 240 L 760 440" strokeWidth="9" />
       </g>
+
+      {fallbackRoutePoints && (
+        <polyline
+          data-testid="route-preview-polyline"
+          points={fallbackRoutePoints}
+          fill="none"
+          stroke="var(--primary)"
+          strokeWidth="4"
+          strokeLinecap="round"
+          strokeLinejoin="round"
+          strokeDasharray="8 5"
+        />
+      )}
 
       {cdPos && (
         <g transform={`translate(${cdPos.x},${cdPos.y})`}>
@@ -419,6 +510,8 @@ export function MostradorPage() {
   // Map & pin validation state
   const [pin, setPin] = useState<LatLng | null>(null);
   const [cameraCenter, setCameraCenter] = useState<LatLng>(initialCenter);
+  const [captureZoom, setCaptureZoom] = useState(13);
+  const [placesSessionKey, setPlacesSessionKey] = useState(0);
   const [validation, setValidation] = useState<ValidatePinResponse | null>(null);
   const [validating, setValidating] = useState(false);
 
@@ -443,6 +536,7 @@ export function MostradorPage() {
   } | null>(null);
 
   const validationSeqRef = useRef(0);
+  const lastFittedValidationIdRef = useRef<string | null>(null);
   const activePinRef = useRef<LatLng | null>(pin);
   activePinRef.current = pin;
   const phoneAutoFilledRef = useRef(false);
@@ -834,11 +928,8 @@ export function MostradorPage() {
     if (interactionLocked) return;
     const prevPoint = releaseSelectedDeliveryPoint();
     updatePin(place.lat, place.lng);
-    if (
-      place.formattedAddress &&
-      (deliveryAddressText.trim() === '' ||
-        (prevPoint && deliveryAddressText === prevPoint.addressText))
-    ) {
+    setCaptureZoom(16);
+    if (place.formattedAddress && place.formattedAddress.trim() !== '') {
       setDeliveryAddressText(place.formattedAddress);
     }
     if (prevPoint && deliveryReferencesText === (prevPoint.referencesText ?? '')) {
@@ -945,6 +1036,8 @@ export function MostradorPage() {
       setPin(null);
       setValidation(null);
       setCameraCenter(distributionCenter ?? defaultCenter);
+      setCaptureZoom(13);
+      setPlacesSessionKey((prev) => prev + 1);
       setSelectedCustomer(null);
       setCustomerSuggestions([]);
       setDropdownOpen(false);
@@ -1634,13 +1727,13 @@ export function MostradorPage() {
                       Opcional
                     </span>
                   </label>
-                  <textarea
+                  <input
                     id="order-delivery-references"
-                    rows={2}
+                    type="text"
                     value={deliveryReferencesText}
                     onChange={(e) => handleDeliveryReferencesChange(e.target.value)}
                     placeholder="Entre qué calles, color de fachada o puntos de referencia para el operador"
-                    className="gk-focus rounded-[8px] border border-[var(--border)] bg-[var(--card)] px-2.5 py-1.5 text-[13.5px] text-[var(--ink)]"
+                    className="gk-focus min-h-[36px] rounded-[8px] border border-[var(--border)] bg-[var(--card)] px-2.5 text-[13.5px] text-[var(--ink)]"
                   />
                   {fieldErrors.deliveryReferencesText && (
                     <span className="text-[11.5px] text-[var(--danger-fg)]">
@@ -2207,13 +2300,13 @@ export function MostradorPage() {
                             <label htmlFor="drawer-references" className="text-[12px] font-semibold">
                               Referencias
                             </label>
-                            <textarea
+                            <input
                               id="drawer-references"
-                              rows={2}
+                              type="text"
                               value={drawerReferences}
                               readOnly={!isDrawerEditable}
                               onChange={(e) => setDrawerReferences(e.target.value)}
-                              className={`gk-focus rounded-[8px] border border-[var(--border)] px-2.5 py-1.5 text-[13px] ${
+                              className={`gk-focus min-h-[34px] rounded-[8px] border border-[var(--border)] px-2.5 text-[13px] ${
                                 isDrawerEditable
                                   ? 'bg-[var(--card)] text-[var(--ink)]'
                                   : 'bg-[var(--muted)] text-[var(--ink-muted)]'
@@ -2418,6 +2511,7 @@ export function MostradorPage() {
                 {activeTab === 'capture' && (
                   <div className="pointer-events-none absolute left-3 top-14 z-10">
                     <PlacesSearchControl
+                      key={placesSessionKey}
                       biasCenter={initialCenter}
                       disabled={!centerConfigured || interactionLocked}
                       onSelectPlace={handleSelectPlace}
@@ -2427,12 +2521,17 @@ export function MostradorPage() {
                 <Map
                   defaultCenter={initialCenter}
                   center={activeMapCenter}
-                  defaultZoom={13}
+                  zoom={activeTab === 'orders' ? 15 : captureZoom}
                   mapId="geokontrol-mostrador"
                   mapTypeControl
                   onCenterChanged={(ev) => {
                     if (activeTab === 'capture') {
                       setCameraCenter(ev.detail.center);
+                    }
+                  }}
+                  onZoomChanged={(ev) => {
+                    if (activeTab === 'capture' && Number.isFinite(ev.detail.zoom)) {
+                      setCaptureZoom(ev.detail.zoom);
                     }
                   }}
                   onClick={(ev) => {
@@ -2462,6 +2561,12 @@ export function MostradorPage() {
                       }}
                     />
                   )}
+                  <RoutePreviewOverlay
+                    validation={validation}
+                    pin={pin}
+                    active={activeTab === 'capture'}
+                    lastFittedValidationIdRef={lastFittedValidationIdRef}
+                  />
                 </Map>
               </APIProvider>
             </MapErrorBoundary>
@@ -2485,6 +2590,14 @@ export function MostradorPage() {
               <span className="inline-block h-2.5 w-2.5 rounded-full bg-[var(--accent)]" />
               <span>Pin único de entrega</span>
             </div>
+            {activeTab === 'capture' &&
+              validation?.outcome === 'ruta_disponible' &&
+              (validation.routeGeometry?.length ?? 0) >= 2 && (
+                <div data-testid="route-preview-legend" className="inline-flex items-center gap-1.5">
+                  <span className="inline-block h-0.5 w-4 rounded bg-[var(--primary)]" />
+                  <span>Vista previa vial</span>
+                </div>
+              )}
           </div>
         </section>
       </main>

@@ -322,6 +322,11 @@ describe('MostradorPage E01-S2 flows', () => {
             distCenterLat: 21.10421,
             distCenterLng: -101.62184,
             validatedAt: '2026-12-08T01:00:00.000Z',
+            routeGeometry: [
+              { lat: 21.10421, lng: -101.62184 },
+              { lat: 21.12, lng: -101.65 },
+              { lat: 21.135, lng: -101.67 },
+            ],
           });
         }
         return new Promise<Response>((resolve) => {
@@ -362,6 +367,8 @@ describe('MostradorPage E01-S2 flows', () => {
     await waitFor(() => {
       expect(screen.getByTestId('pin-result-card')).toHaveAttribute('data-state', 'ruta_disponible');
     });
+    expect(screen.getByTestId('route-preview-polyline')).toBeInTheDocument();
+    expect(screen.getByTestId('route-preview-legend')).toBeInTheDocument();
     const coordsBefore = screen.getByTestId('pin-result-card').textContent;
     expect(screen.getByRole('button', { name: 'Guardar pedido' })).toBeEnabled();
 
@@ -440,6 +447,7 @@ describe('MostradorPage Google Places configuration (mx, ±100 km)', () => {
       AdvancedMarker: ({ position }: { position: { lat: number; lng: number } }) => (
         <div data-testid="mock-marker" data-lat={position.lat} data-lng={position.lng} />
       ),
+      useMap: () => null,
       useMapsLibrary: (name: string) => {
         if (name === 'core') return { LatLngBounds: MockLatLngBounds };
         if (name === 'places') return { PlaceAutocompleteElement: MockPlaceAutocompleteElement };
@@ -785,7 +793,7 @@ describe('MostradorPage E01-S3 autocomplete, saved pins, and joint delivery', ()
     expect((screen.getByLabelText('Domicilio de entrega *') as HTMLInputElement).value).toBe(
       'Obra Blvd. López Mateos 1420',
     );
-    expect((screen.getByLabelText(/Referencias/i) as HTMLTextAreaElement).value).toBe(
+    expect((screen.getByLabelText(/Referencias/i) as HTMLInputElement).value).toBe(
       'Portón azul frente a Pemex',
     );
     expect(screen.getByTestId('pin-result-card')).toHaveTextContent('21.116700, -101.683300');
@@ -798,7 +806,7 @@ describe('MostradorPage E01-S3 autocomplete, saved pins, and joint delivery', ()
 
     // Switch to chip 2 (different deliveryPointId from REM-4809) -> fills chip 2 references, clears link, disables button, shows separation note
     await user.click(screen.getByRole('button', { name: /Bodega Parque Industrial Sur #88/i }));
-    expect((screen.getByLabelText(/Referencias/i) as HTMLTextAreaElement).value).toBe(
+    expect((screen.getByLabelText(/Referencias/i) as HTMLInputElement).value).toBe(
       'Nave 4 junto al Oxxo',
     );
     expect(linkBtn).toBeDisabled();
@@ -835,7 +843,7 @@ describe('MostradorPage E01-S3 autocomplete, saved pins, and joint delivery', ()
     });
 
     // Form & S3 state reset cleanly after 201
-    expect((screen.getByLabelText(/Referencias/i) as HTMLTextAreaElement).value).toBe('');
+    expect((screen.getByLabelText(/Referencias/i) as HTMLInputElement).value).toBe('');
     expect(screen.queryByTestId('saved-pins-list')).toBeNull();
     expect(screen.queryByTestId('joint-delivery-banner')).toBeNull();
 
@@ -846,7 +854,7 @@ describe('MostradorPage E01-S3 autocomplete, saved pins, and joint delivery', ()
     await user.click(screen.getByRole('button', { name: /Obra Blvd\. López Mateos 1420/i }));
     await user.click(screen.getByRole('button', { name: 'Nuevo domicilio' }));
 
-    expect((screen.getByLabelText(/Referencias/i) as HTMLTextAreaElement).value).toBe('');
+    expect((screen.getByLabelText(/Referencias/i) as HTMLInputElement).value).toBe('');
     expect(screen.getByRole('button', { name: 'Vincular entrega conjunta' })).toBeDisabled();
     await user.type(screen.getByLabelText('Domicilio de entrega *'), 'Calle Nueva 45');
     await user.type(screen.getByLabelText(/Referencias/i), 'Casa esquina reja blanca');
@@ -975,12 +983,33 @@ describe('MostradorPage E01-S3 autocomplete, saved pins, and joint delivery', ()
     vi.stubEnv('VITE_GOOGLE_MAPS_API_KEY', 'test-maps-key');
     const submittedBodies: Array<Record<string, unknown>> = [];
     let createdElement: HTMLElement | null = null;
+    let googleValidateSeq = 0;
+
+    const fitBoundsMock = vi.fn();
+    const extendedPoints: Array<{ lat: number; lng: number }> = [];
+    const polylineInstances: Array<{
+      options: { path: Array<{ lat: number; lng: number }>; strokeColor: string };
+      setMap: ReturnType<typeof vi.fn>;
+    }> = [];
 
     class MockLatLngBounds {
       constructor(
-        public readonly sw: { lat: number; lng: number },
-        public readonly ne: { lat: number; lng: number },
+        public readonly sw?: { lat: number; lng: number },
+        public readonly ne?: { lat: number; lng: number },
       ) {}
+      extend(point: { lat: number; lng: number }) {
+        extendedPoints.push(point);
+        return this;
+      }
+    }
+
+    class MockPolyline {
+      public readonly setMap = vi.fn();
+      constructor(
+        public readonly options: { path: Array<{ lat: number; lng: number }>; strokeColor: string },
+      ) {
+        polylineInstances.push(this);
+      }
     }
 
     class MockPlaceAutocompleteElement extends HTMLElement {
@@ -996,11 +1025,29 @@ describe('MostradorPage E01-S3 autocomplete, saved pins, and joint delivery', ()
     vi.resetModules();
     vi.doMock('@vis.gl/react-google-maps', () => ({
       APIProvider: ({ children }: { children: React.ReactNode }) => <div>{children}</div>,
-      Map: ({ children }: { children: React.ReactNode }) => <div>{children}</div>,
+      Map: ({
+        children,
+        zoom,
+        onClick,
+      }: {
+        children: React.ReactNode;
+        zoom?: number;
+        onClick?: (ev: { detail: { latLng: { lat: number; lng: number } | null } }) => void;
+      }) => (
+        <div
+          data-testid="mock-google-map"
+          data-zoom={String(zoom ?? '')}
+          onClick={() => onClick?.({ detail: { latLng: { lat: 21.181234, lng: -101.701234 } } })}
+        >
+          {children}
+        </div>
+      ),
       AdvancedMarker: () => <div />,
+      useMap: () => ({ fitBounds: fitBoundsMock }),
       useMapsLibrary: (name: string) => {
         if (name === 'core') return { LatLngBounds: MockLatLngBounds };
         if (name === 'places') return { PlaceAutocompleteElement: MockPlaceAutocompleteElement };
+        if (name === 'maps') return { Polyline: MockPolyline };
         return null;
       },
     }));
@@ -1018,8 +1065,9 @@ describe('MostradorPage E01-S3 autocomplete, saved pins, and joint delivery', ()
         return jsonResponse({ items: [CUSTOMER_ITEM] });
       }
       if (url.endsWith('/orders/validate-pin') && init?.method === 'POST') {
+        googleValidateSeq += 1;
         return jsonResponse({
-          validationId: '01950000-0000-7000-8000-000000009001',
+          validationId: `01950000-0000-7000-8000-00000000900${googleValidateSeq}`,
           outcome: 'ruta_disponible',
           etaSeconds: 1500,
           distanceMeters: 12000,
@@ -1027,6 +1075,11 @@ describe('MostradorPage E01-S3 autocomplete, saved pins, and joint delivery', ()
           distCenterLat: 21.10421,
           distCenterLng: -101.62184,
           validatedAt: '2026-12-08T16:00:00.000Z',
+          routeGeometry: [
+            { lat: 21.10421, lng: -101.62184 },
+            { lat: 21.15, lng: -101.66 },
+            { lat: 21.181234, lng: -101.701234 },
+          ],
         });
       }
       if (url.endsWith('/orders') && init?.method === 'POST') {
@@ -1090,7 +1143,11 @@ describe('MostradorPage E01-S3 autocomplete, saved pins, and joint delivery', ()
     await user.click(screen.getByRole('button', { name: 'Vincular entrega conjunta' }));
     expect(screen.getByTestId('joint-linked-note')).toBeInTheDocument();
 
-    // gmp-select drops deliveryPointId and jointDeliveryWithOrderId
+    // Overwrite even if user had typed something in Domicilio de entrega beforehand
+    await user.clear(screen.getByLabelText('Domicilio de entrega *'));
+    await user.type(screen.getByLabelText('Domicilio de entrega *'), 'Texto previo del vendedor');
+
+    // gmp-select drops deliveryPointId/jointDeliveryWithOrderId, zooms in, and overwrites Domicilio de entrega
     const selectEvent = new Event('gmp-select') as Event & { placePrediction?: unknown };
     selectEvent.placePrediction = {
       toPlace: () => ({
@@ -1110,18 +1167,61 @@ describe('MostradorPage E01-S3 autocomplete, saved pins, and joint delivery', ()
     await waitFor(() => {
       expect(screen.getByTestId('pin-result-card')).toHaveTextContent('21.180000, -101.700000');
     });
+    expect(screen.getByTestId('mock-google-map')).toHaveAttribute('data-zoom', '16');
+    expect((screen.getByLabelText('Domicilio de entrega *') as HTMLInputElement).value).toBe(
+      'Blvd. Campestre 999, León, Gto.',
+    );
     expect(screen.getByRole('button', { name: 'Vincular entrega conjunta' })).toBeDisabled();
     expect(screen.getByTestId('joint-separated-note')).toBeInTheDocument();
+
+    // Seller adjusts address to match exact client dictation, then fine-tunes pin on map without losing edited text
+    await user.clear(screen.getByLabelText('Domicilio de entrega *'));
+    await user.type(
+      screen.getByLabelText('Domicilio de entrega *'),
+      'Blvd. Campestre 999 Int. B, León, Gto.',
+    );
+    await user.click(screen.getByTestId('mock-google-map'));
+    await waitFor(() => {
+      expect(screen.getByTestId('pin-result-card')).toHaveTextContent('21.181234, -101.701234');
+    });
+    expect((screen.getByLabelText('Domicilio de entrega *') as HTMLInputElement).value).toBe(
+      'Blvd. Campestre 999 Int. B, León, Gto.',
+    );
 
     await user.click(screen.getByRole('button', { name: 'Validar pin' }));
     await waitFor(() => {
       expect(screen.getByTestId('pin-result-card')).toHaveAttribute('data-state', 'ruta_disponible');
     });
+    expect(screen.getByTestId('route-preview-legend')).toBeInTheDocument();
+    expect(polylineInstances).toHaveLength(1);
+    expect(polylineInstances[0]!.options.path).toEqual([
+      { lat: 21.10421, lng: -101.62184 },
+      { lat: 21.15, lng: -101.66 },
+      { lat: 21.181234, lng: -101.701234 },
+    ]);
+    expect(fitBoundsMock).toHaveBeenCalledTimes(1);
+    expect(extendedPoints).toContainEqual({ lat: 21.10421, lng: -101.62184 });
+    expect(extendedPoints).toContainEqual({ lat: 21.181234, lng: -101.701234 });
+
+    // Moving pin on map after validating clears the preview polyline & legend until revalidated
+    await user.click(screen.getByTestId('mock-google-map'));
+    expect(polylineInstances[0]!.setMap).toHaveBeenCalledWith(null);
+    expect(screen.queryByTestId('route-preview-legend')).toBeNull();
+
+    await user.click(screen.getByRole('button', { name: 'Validar pin' }));
+    await waitFor(() => {
+      expect(screen.getByTestId('pin-result-card')).toHaveAttribute('data-state', 'ruta_disponible');
+    });
+    expect(polylineInstances).toHaveLength(2);
+    expect(fitBoundsMock).toHaveBeenCalledTimes(2);
     await user.type(screen.getByLabelText('Horarios de entrega *'), '08:00 a 14:00');
     await user.click(screen.getByRole('button', { name: 'Guardar pedido' }));
 
     await screen.findByText(/REM-4899/);
     expect(submittedBodies[0]!.customerId).toBe(CUSTOMER_ITEM.id);
+    expect(submittedBodies[0]!.deliveryAddressText).toBe('Blvd. Campestre 999 Int. B, León, Gto.');
+    expect(submittedBodies[0]!.lat).toBe(21.181234);
+    expect(submittedBodies[0]!.lng).toBe(-101.701234);
     expect(submittedBodies[0]!.deliveryPointId).toBeUndefined();
     expect(submittedBodies[0]!.jointDeliveryWithOrderId).toBeUndefined();
 

@@ -77,7 +77,7 @@ La aplicación muestra al usuario únicamente las rutas autorizadas para su rol 
 - **Validación vial en mostrador (`K0 -> K1 -> K2`):**
   1. `K0` (Pin colocado o movido): `Guardar pedido` permanece deshabilitado mientras `pin-result-card` pide validar ruta.
   2. `K1` (Validando): `Validar pin` y `Guardar pedido` pasan a deshabilitado; `pin-result-card` muestra consulta en curso hacia OSRM (`E01-REQ-05`).
-  3. `K2a` (`Ruta disponible`): `pin-result-card` cambia a `{colors.ok-bg}`, muestra primer ETA en `tabular-nums` y habilita `Guardar pedido` (`E01-REQ-07`).
+  3. `K2a` (`Ruta disponible`): `pin-result-card` cambia a `{colors.ok-bg}`, muestra primer ETA en `tabular-nums`, traza la ruta de referencia efímera en el mapa con `fitBounds` y habilita `Guardar pedido` (`E01-REQ-07`).
   4. `K2b` (`Fuera de cobertura` o `Ruteo no disponible`): `pin-result-card` cambia a `{colors.warn-bg}` o `{colors.danger-bg}` y mantiene bloqueado `Guardar pedido` (`E01-REQ-06`).
 - **Puerta de contraseña temporal (`K0 -> K1 -> K2`):**
   1. `K0` (Login con clave temporal): El usuario envía credenciales válidas en `/login`.
@@ -86,7 +86,7 @@ La aplicación muestra al usuario únicamente las rutas autorizadas para su rol 
 
 ## Interaction Primitives
 
-- **Colocar y mover pin:** El vendedor o administrador hace clic en el mapa o arrastra el marcador; mover un pin previo exige nueva validación OSRM (`E01-REQ-03`, `E01-REQ-05`).
+- **Colocar y mover pin:** El vendedor o administrador puede buscar una dirección aproximada en Google Places (que coloca el pin, acerca el zoom y prellena `Domicilio de entrega` para edición manual) o hacer clic/arrastrar el marcador en el mapa para afinarlo sin modificar el texto de `Domicilio de entrega`; mover un pin previo exige nueva validación OSRM (`E01-REQ-03`, `E01-REQ-05`).
 - **Selección en tabla con teclado:** El usuario navega filas con `Tab` y abre `detail-drawer` con `Enter` mostrando `{colors.focus-ring}` de `2px`.
 - **Alternancia de barra lateral admin:** El botón `☰` de la barra superior alterna el menú lateral del administrador entre `205px` y `0px`.
 - **Confirmación antes de cancelar:** Al pulsar `Cancelar pedido directo` o `Solicitar cancelación al supervisor`, el sistema abre un modal de confirmación antes de mutar el estado (`E01-REQ-14`, `E01-REQ-15`).
@@ -97,9 +97,9 @@ La aplicación muestra al usuario únicamente las rutas autorizadas para su rol 
 
 1. El vendedor inicia sesión en `/login` y abre `/mostrador` en la pestaña `Capturar pedido` (`E01-REQ-16`, `E01-REQ-17`).
 2. Captura folio ERP y fecha probable, y escribe el nombre del cliente para activar sugerencias previas (`E01-REQ-01`, `E01-REQ-02`).
-3. Selecciona un `Punto de entrega` guardado o captura un domicilio nuevo, completa referencias opcionales, teléfono, horarios y observaciones (`E01-REQ-01`, `E01-REQ-03`).
-4. Ajusta el pin en el mapa derecho si cambió la entrada de la obra frente al cliente (`E01-REQ-03`).
-5. Pulsa `Validar pin`; el backend consulta OSRM desde el centro de distribución y devuelve `Ruta disponible` con primer ETA (`E01-REQ-05`, `E01-REQ-07`).
+3. Selecciona un `Punto de entrega` guardado o busca la dirección en Google Places (que coloca el pin inicial, acerca el mapa y rellena `Domicilio de entrega`), ajusta el texto si difiere de lo dictado por el cliente y completa referencias opcionales en una línea, teléfono, horarios y observaciones (`E01-REQ-01`, `E01-REQ-03`).
+4. Regresa al mapa y afina la colocación del pin junto con el cliente mediante clic o arrastre, sin alterar la información ya capturada en `Domicilio de entrega` (`E01-REQ-03`).
+5. Pulsa `Validar pin`; el backend consulta OSRM desde el centro de distribución, devuelve `Ruta disponible` con primer ETA y traza el recorrido efímero con `fitBounds` para confirmar junto con el cliente que la ruta apunta a la población correcta (`E01-REQ-05`, `E01-REQ-07`). Si detectan confusión, afina el pin (el trazo se limpia hasta revalidar).
 6. **Clímax:** Pulsa `Guardar pedido`; el sistema congela coordenadas y primer ETA en `capturado` (`E01-REQ-07`, `E01-REQ-22`, `INV-12`).
 7. **Actualización de pin:** Si el vendedor movió un pin guardado, el sistema actualiza futuras ventas sin alterar históricos (`E01-REQ-04`).
 - **Rutas de fallo:** Si OSRM responde `Fuera de cobertura` o `Ruteo no disponible`, el sistema bloquea el guardado y distingue cobertura de falla operativa (`E01-REQ-06`, `AD-12`).

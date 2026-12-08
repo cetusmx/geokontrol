@@ -18,6 +18,7 @@ import {
   UpdateCompanyRequestSchema,
   UpdateUserRequestSchema,
   ValidatePinRequestSchema,
+  ValidatePinResponseSchema,
   getPostLoginRedirect,
   getTodayInTimezone,
   isPastDateInTimezone,
@@ -168,6 +169,37 @@ describe('E01-S2 order capture schemas, phone digits, and timezone date checks',
     expect(
       ValidatePinRequestSchema.safeParse({ lat: 21, lng: 181 }).success,
     ).toBe(false);
+
+    const parsedWithoutGeometry = ValidatePinResponseSchema.parse({
+      validationId: '01950000-0000-7000-8000-000000000101',
+      outcome: 'ruta_disponible',
+      etaSeconds: 1200,
+      distanceMeters: 10000,
+      snapDistanceMeters: 15,
+      distCenterLat: 21.1,
+      distCenterLng: -101.6,
+      validatedAt: '2026-12-08T16:00:00.000Z',
+    });
+    expect(parsedWithoutGeometry.routeGeometry).toEqual([]);
+
+    const parsedWithGeometry = ValidatePinResponseSchema.parse({
+      validationId: '01950000-0000-7000-8000-000000000102',
+      outcome: 'ruta_disponible',
+      etaSeconds: 1200,
+      distanceMeters: 10000,
+      snapDistanceMeters: 15,
+      distCenterLat: 21.1,
+      distCenterLng: -101.6,
+      validatedAt: '2026-12-08T16:00:00.000Z',
+      routeGeometry: [
+        { lat: 21.1, lng: -101.6 },
+        { lat: 21.12, lng: -101.65 },
+      ],
+    });
+    expect(parsedWithGeometry.routeGeometry).toEqual([
+      { lat: 21.1, lng: -101.6 },
+      { lat: 21.12, lng: -101.65 },
+    ]);
   });
 
   it('validates calendar dates and past dates in APP_TIMEZONE', () => {

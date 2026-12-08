@@ -87,17 +87,17 @@ El contrato legible por máquina con DTOs exactos, códigos de error y parámetr
 - **Contrato `POST /api/v1/orders/validate-pin` (`vendedor`):**
   - El backend lee `dist_center_lat/lng` de `company_settings`; si falta, responde `409 DISTRIBUTION_CENTER_NOT_CONFIGURED`.
   - Consulta al contenedor interno `osrm` (`INV-11`, sin puerto público):
-    `GET http://osrm:5000/route/v1/driving/{cdLng},{cdLat};{destLng},{destLat}?overview=false&alternatives=false&steps=false&radiuses={OSRM_ORIGIN_SNAP_RADIUS_M};{OSRM_DEST_SNAP_RADIUS_M}`
+    `GET http://osrm:5000/route/v1/driving/{cdLng},{cdLat};{destLng},{destLat}?overview=simplified&geometries=geojson&alternatives=false&steps=false&radiuses={OSRM_ORIGIN_SNAP_RADIUS_M};{OSRM_DEST_SNAP_RADIUS_M}`
   - Parámetros operativos fijados: `OSRM_ORIGIN_SNAP_RADIUS_M=500`, `OSRM_DEST_SNAP_RADIUS_M=2000`, timeout `3 000 ms` sin reintento automático en captura.
   - Mapeo excluyente (`AD-12`, `E01-REQ-05`, `E01-REQ-06`, `E01-REQ-22`):
-    - HTTP 200 y `code === "Ok"` con ruta válida: persiste `osrm_validations` (`outcome = 'ruta_disponible'`, `eta_seconds`, `distance_meters`, `snap_distance_meters = Math.round(waypoints[1].distance)`) y devuelve `200` con `validationId`.
+    - HTTP 200 y `code === "Ok"` con ruta válida: persiste `osrm_validations` (`outcome = 'ruta_disponible'`, `eta_seconds`, `distance_meters`, `snap_distance_meters = Math.round(waypoints[1].distance)`) sin almacenar geometría en PostgreSQL (`INV-10`), y devuelve `200` con `validationId` más `routeGeometry` efímera (`[{ lat, lng }]`) para trazo de referencia y `fitBounds` en `/mostrador`.
     - OSRM responde `NoRoute` o `NoSegment`: persiste `osrm_validations` (`outcome = 'fuera_de_cobertura'`), **no** inserta incidente operativo (`AD-12`) y devuelve `200` con `outcome = 'fuera_de_cobertura'`.
     - Timeout, error de red o HTTP 5xx: persiste `osrm_validations` (`outcome = 'ruteo_no_disponible'`) **e** inserta fila en `operational_incidents` (`incident_type = 'osrm_unavailable'`), devolviendo `200` con `outcome = 'ruteo_no_disponible'`.
 - **Parámetros de Google Maps Platform (`apps/web`, Opción B aprobada):**
   - Componente `@vis.gl/react-google-maps` (`^1.10.0`) con `<APIProvider libraries={['places', 'marker']}>`, `<Map>` (controles `roadmap` y `hybrid` habilitados) y `<AdvancedMarker draggable>`.
   - El buscador de direcciones monta `PlaceAutocompleteElement` de Google mediante `useMapsLibrary('places')` y ref DOM en `apps/web`, configurado con `includedRegionCodes: ['mx']` y `locationBias` en `LatLngBounds` de ±100 km alrededor de `distributionCenter` (evitando el límite de 50 km del objeto círculo de Places API).
   - Al dispararse `gmp-select`, el listener llama `event.placePrediction.toPlace().fetchFields({ fields: ['location', 'formattedAddress'] })` (tier Essentials con *session token* automático; configurar cuota mensual máxima en Google Cloud Console como resguardo ante sesiones abandonadas).
-  - **Regla `INV-12`:** La sugerencia de Places solo centra el mapa y coloca el pin inicial; cualquier arrastre o clic posterior invalida el `validationId` previo y exige nueva llamada a `POST /api/v1/orders/validate-pin`.
+  - **Regla `INV-12`:** Al elegir una sugerencia en Places (`gmp-select`), el sistema centra y acerca el mapa, coloca el pin inicial y rellena `Domicilio de entrega` (sobrescribiendo un valor previo para acelerar la captura); cualquier ajuste manual posterior sobre `Domicilio de entrega` o cualquier arrastre/clic de afinación en el mapa son independientes entre sí (mover el pin no altera el texto de `Domicilio de entrega`), invalidan el `validationId` previo y exigen nueva llamada a `POST /api/v1/orders/validate-pin`.
 
 ### Pedidos, entrega conjunta y avisos de tablero (`E01-S2`..`E01-S4`)
 
@@ -238,8 +238,8 @@ stateDiagram-v2
 ### AD-19 — Google Maps Platform con `PlaceAutocompleteElement` solo como ayuda visual de posicionamiento
 
 - **Binds:** E01-S2, E01-S3
-- **Prevents:** que la búsqueda de texto en el mapa reemplace el pin arrastrado o reintroduzca geocodificación durante el despacho (`INV-12`).
-- **Rule:** `apps/web` monta `PlaceAutocompleteElement` con `includedRegionCodes: ['mx']`, `LatLngBounds` de ±100 km y `fetchFields(['location', 'formattedAddress'])`. El backend persiste únicamente el pin validado por OSRM.
+- **Prevents:** que afinar manualmente el pin mediante clic o arrastre ejecute *reverse geocoding* o sobrescriba el domicilio capturado frente al cliente, o reintroduzca geocodificación durante el despacho (`INV-12`).
+- **Rule:** `apps/web` monta `PlaceAutocompleteElement` con `includedRegionCodes: ['mx']`, `LatLngBounds` de ±100 km y `fetchFields(['location', 'formattedAddress'])`. Al seleccionar una sugerencia (`gmp-select`), coloca el pin, acerca el zoom y rellena `Domicilio de entrega` con `formattedAddress` para permitir su edición libre; mover o clicar después el pin en el mapa nunca modifica el input de `Domicilio de entrega`. El backend persiste únicamente el texto final confirmado y el pin validado por OSRM.
 - **Why:** Acelera la ubicación de poblados en mostrador manteniendo el ciclo de *session tokens* en la cuota gratuita de 10 000 peticiones mensuales por SKU sin violar `INV-12`.
 
 ## Stack

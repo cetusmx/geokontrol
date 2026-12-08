@@ -237,9 +237,9 @@ endpoints:
       path: /api/v1/orders/validate-pin
       roles: [vendedor]
       request: "{ lat, lng }"
-      response_200: "{ validationId: uuid, outcome: osrm_outcome, etaSeconds: number|null, distanceMeters: number|null, snapDistanceMeters: number|null, distCenterLat: number, distCenterLng: number, validatedAt: utc_iso8601 }"
+      response_200: "{ validationId: uuid, outcome: osrm_outcome, etaSeconds: number|null, distanceMeters: number|null, snapDistanceMeters: number|null, distCenterLat: number, distCenterLng: number, validatedAt: utc_iso8601, routeGeometry?: Array<{ lat: number, lng: number }> }"
       errors: [409 DISTRIBUTION_CENTER_NOT_CONFIGURED]
-      notes: "Calls internal OSRM with radiuses=500;2000. Creates operational_incidents row only on ruteo_no_disponible."
+      notes: "Calls internal OSRM with overview=simplified&geometries=geojson and radiuses=500;2000. Returns ephemeral routeGeometry only on ruta_disponible (not persisted to DB, preserving INV-10 for E02 planned route). Creates operational_incidents row only on ruteo_no_disponible."
     - method: GET
       path: /api/v1/orders
       roles: [vendedor, supervisor, dueno]

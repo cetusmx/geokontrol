@@ -2,12 +2,25 @@ import { describe, expect, it, vi } from 'vitest';
 import { createOsrmClient } from '../src/routing/osrm-client.js';
 
 describe('OSRM HTTP client', () => {
-  it('calls OSRM with overview=false, alternatives=false, steps=false, radiuses=500;2000 and maps Ok', async () => {
+  it('calls OSRM with overview=simplified, geometries=geojson, alternatives=false, steps=false, radiuses=500;2000 and maps Ok + routeGeometry', async () => {
     const fetchMock = vi.fn<typeof fetch>(async () => {
       return new Response(
         JSON.stringify({
           code: 'Ok',
-          routes: [{ duration: 2280.4, distance: 24612.8 }],
+          routes: [
+            {
+              duration: 2280.4,
+              distance: 24612.8,
+              geometry: {
+                type: 'LineString',
+                coordinates: [
+                  [-101.62184, 21.10421],
+                  [-101.651, 21.111],
+                  [-101.6833, 21.1167],
+                ],
+              },
+            },
+          ],
           waypoints: [{ distance: 11.2 }, { distance: 47.6 }],
         }),
         { status: 200, headers: { 'Content-Type': 'application/json' } },
@@ -32,13 +45,18 @@ describe('OSRM HTTP client', () => {
     expect(fetchMock).toHaveBeenCalledTimes(1);
     const [calledUrl] = fetchMock.mock.calls[0]!;
     expect(calledUrl).toBe(
-      'http://osrm:5000/route/v1/driving/-101.62184,21.10421;-101.6833,21.1167?overview=false&alternatives=false&steps=false&radiuses=500;2000',
+      'http://osrm:5000/route/v1/driving/-101.62184,21.10421;-101.6833,21.1167?overview=simplified&geometries=geojson&alternatives=false&steps=false&radiuses=500;2000',
     );
     expect(result).toEqual({
       outcome: 'ruta_disponible',
       etaSeconds: 2280,
       distanceMeters: 24613,
       snapDistanceMeters: 48,
+      routeGeometry: [
+        { lat: 21.10421, lng: -101.62184 },
+        { lat: 21.111, lng: -101.651 },
+        { lat: 21.1167, lng: -101.6833 },
+      ],
       httpStatus: 200,
       incidentDetail: null,
     });

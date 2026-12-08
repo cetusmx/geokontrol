@@ -503,6 +503,7 @@ export async function ordersRoutes(
         distCenterLat: originLat,
         distCenterLng: originLng,
         validatedAt: new Date(persisted.created_at).toISOString(),
+        routeGeometry: routeResult.routeGeometry,
       };
     },
   );
