@@ -13,12 +13,23 @@ import { authPlugin } from './auth/plugin.js';
 import { authRoutes } from './auth/routes.js';
 import { adminUsersRoutes } from './admin/users-routes.js';
 import { adminCompanyRoutes } from './admin/company-routes.js';
+import { ordersRoutes } from './commercial/orders-routes.js';
+import { parsePositiveInt } from './config.js';
+import { createOsrmClient } from './routing/osrm-client.js';
 
 export interface BuildAppOptions {
   pool: Pool;
   cookieSecure: boolean;
   corsOrigin?: string;
   logger?: boolean;
+  appTimezone?: string;
+  osrm?: {
+    baseUrl?: string;
+    originSnapRadiusM?: number;
+    destSnapRadiusM?: number;
+    timeoutMs?: number;
+    fetch?: typeof fetch;
+  };
 }
 
 export async function buildApp(options: BuildAppOptions): Promise<FastifyInstance> {
@@ -104,6 +115,26 @@ export async function buildApp(options: BuildAppOptions): Promise<FastifyInstanc
 
   await app.register(adminCompanyRoutes, {
     pool: options.pool,
+  });
+
+  const osrmClient = createOsrmClient({
+    baseUrl: options.osrm?.baseUrl || process.env.OSRM_BASE_URL || 'http://osrm:5000',
+    originSnapRadiusM:
+      options.osrm?.originSnapRadiusM ??
+      parsePositiveInt(process.env.OSRM_ORIGIN_SNAP_RADIUS_M, 500),
+    destSnapRadiusM:
+      options.osrm?.destSnapRadiusM ??
+      parsePositiveInt(process.env.OSRM_DEST_SNAP_RADIUS_M, 2000),
+    timeoutMs:
+      options.osrm?.timeoutMs ??
+      parsePositiveInt(process.env.OSRM_TIMEOUT_MS, 3000),
+    fetch: options.osrm?.fetch,
+  });
+
+  await app.register(ordersRoutes, {
+    pool: options.pool,
+    osrmClient,
+    appTimezone: options.appTimezone || process.env.APP_TIMEZONE || 'America/Mexico_City',
   });
 
   return app;

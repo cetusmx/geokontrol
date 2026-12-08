@@ -8,6 +8,16 @@ export interface ApiConfig {
   corsOrigin?: string;
   migrationsDir: string;
   appTimezone: string;
+  osrmBaseUrl: string;
+  osrmOriginSnapRadiusM: number;
+  osrmDestSnapRadiusM: number;
+  osrmTimeoutMs: number;
+}
+
+export function parsePositiveInt(raw: string | undefined, fallback: number): number {
+  if (!raw) return fallback;
+  const parsed = Number(raw);
+  return Number.isInteger(parsed) && parsed > 0 ? parsed : fallback;
 }
 
 export function loadApiConfig(env: NodeJS.ProcessEnv = process.env): ApiConfig {
@@ -25,5 +35,9 @@ export function loadApiConfig(env: NodeJS.ProcessEnv = process.env): ApiConfig {
     corsOrigin: env.CORS_ORIGIN || undefined,
     migrationsDir: env.MIGRATIONS_DIR || defaultMigrationsDir,
     appTimezone: env.APP_TIMEZONE || 'America/Mexico_City',
+    osrmBaseUrl: (env.OSRM_BASE_URL || 'http://osrm:5000').replace(/\/+$/, ''),
+    osrmOriginSnapRadiusM: parsePositiveInt(env.OSRM_ORIGIN_SNAP_RADIUS_M, 500),
+    osrmDestSnapRadiusM: parsePositiveInt(env.OSRM_DEST_SNAP_RADIUS_M, 2000),
+    osrmTimeoutMs: parsePositiveInt(env.OSRM_TIMEOUT_MS, 3000),
   };
 }

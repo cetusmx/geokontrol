@@ -1,0 +1,176 @@
+import { describe, expect, it, vi } from 'vitest';
+import { createOsrmClient } from '../src/routing/osrm-client.js';
+
+describe('OSRM HTTP client', () => {
+  it('calls OSRM with overview=false, alternatives=false, steps=false, radiuses=500;2000 and maps Ok', async () => {
+    const fetchMock = vi.fn<typeof fetch>(async () => {
+      return new Response(
+        JSON.stringify({
+          code: 'Ok',
+          routes: [{ duration: 2280.4, distance: 24612.8 }],
+          waypoints: [{ distance: 11.2 }, { distance: 47.6 }],
+        }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } },
+      );
+    });
+
+    const client = createOsrmClient({
+      baseUrl: 'http://osrm:5000/',
+      originSnapRadiusM: 500,
+      destSnapRadiusM: 2000,
+      timeoutMs: 3000,
+      fetch: fetchMock,
+    });
+
+    const result = await client.route({
+      originLat: 21.10421,
+      originLng: -101.62184,
+      destLat: 21.1167,
+      destLng: -101.6833,
+    });
+
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    const [calledUrl] = fetchMock.mock.calls[0]!;
+    expect(calledUrl).toBe(
+      'http://osrm:5000/route/v1/driving/-101.62184,21.10421;-101.6833,21.1167?overview=false&alternatives=false&steps=false&radiuses=500;2000',
+    );
+    expect(result).toEqual({
+      outcome: 'ruta_disponible',
+      etaSeconds: 2280,
+      distanceMeters: 24613,
+      snapDistanceMeters: 48,
+      httpStatus: 200,
+      incidentDetail: null,
+    });
+  });
+
+  it('maps NoRoute and NoSegment (HTTP 200 or 400) to fuera_de_cobertura without incident', async () => {
+    for (const [status, code] of [
+      [200, 'NoRoute'],
+      [400, 'NoRoute'],
+      [200, 'NoSegment'],
+      [400, 'NoSegment'],
+    ] as const) {
+      const client = createOsrmClient({
+        baseUrl: 'http://osrm:5000',
+        originSnapRadiusM: 500,
+        destSnapRadiusM: 2000,
+        timeoutMs: 3000,
+        fetch: async () =>
+          new Response(JSON.stringify({ code }), {
+            status,
+            headers: { 'Content-Type': 'application/json' },
+          }),
+      });
+
+      const res = await client.route({
+        originLat: 21.1,
+        originLng: -101.6,
+        destLat: 21.5,
+        destLng: -101.9,
+      });
+      expect(res.outcome).toBe('fuera_de_cobertura');
+      expect(res.incidentDetail).toBeNull();
+      expect(res.etaSeconds).toBeNull();
+    }
+  });
+
+  it('aborts on timeout without retrying and returns ruteo_no_disponible with incidentDetail', async () => {
+    const fetchMock = vi.fn<typeof fetch>((_input, init) => {
+      return new Promise<Response>((_resolve, reject) => {
+        init?.signal?.addEventListener('abort', () => {
+          const err = new Error('The operation was aborted.');
+          err.name = 'AbortError';
+          reject(err);
+        });
+      });
+    });
+
+    const client = createOsrmClient({
+      baseUrl: 'http://osrm:5000',
+      originSnapRadiusM: 500,
+      destSnapRadiusM: 2000,
+      timeoutMs: 25,
+      fetch: fetchMock,
+    });
+
+    const res = await client.route({
+      originLat: 21.1,
+      originLng: -101.6,
+      destLat: 21.2,
+      destLng: -101.7,
+    });
+
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(res.outcome).toBe('ruteo_no_disponible');
+    expect(res.httpStatus).toBeNull();
+    expect(res.incidentDetail?.reason).toBe('timeout');
+  });
+
+  it('aborts on timeout during response.json() body streaming and maps to ruteo_no_disponible (timeout)', async () => {
+    const fetchMock = vi.fn<typeof fetch>(async (_input, init) => {
+      return {
+        status: 200,
+        json: () =>
+          new Promise((_resolve, reject) => {
+            init?.signal?.addEventListener('abort', () => {
+              const err = new Error('Body read aborted.');
+              err.name = 'AbortError';
+              reject(err);
+            });
+          }),
+      } as unknown as Response;
+    });
+
+    const client = createOsrmClient({
+      baseUrl: 'http://osrm:5000',
+      originSnapRadiusM: 500,
+      destSnapRadiusM: 2000,
+      timeoutMs: 25,
+      fetch: fetchMock,
+    });
+
+    const res = await client.route({
+      originLat: 21.1,
+      originLng: -101.6,
+      destLat: 21.2,
+      destLng: -101.7,
+    });
+
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(res.outcome).toBe('ruteo_no_disponible');
+    expect(res.httpStatus).toBe(200);
+    expect(res.incidentDetail?.reason).toBe('timeout');
+  });
+
+  it('maps 5xx, unexpected 4xx, and 200 without routes to ruteo_no_disponible with incidentDetail', async () => {
+    const cases: Array<{ status: number; body: string }> = [
+      { status: 502, body: JSON.stringify({ message: 'Bad Gateway' }) },
+      { status: 400, body: JSON.stringify({ code: 'InvalidQuery' }) },
+      { status: 404, body: 'not found' },
+      { status: 200, body: JSON.stringify({ code: 'Ok', routes: [] }) },
+      { status: 200, body: 'not-json' },
+    ];
+
+    for (const c of cases) {
+      const client = createOsrmClient({
+        baseUrl: 'http://osrm:5000',
+        originSnapRadiusM: 500,
+        destSnapRadiusM: 2000,
+        timeoutMs: 3000,
+        fetch: async () => new Response(c.body, { status: c.status }),
+      });
+
+      const res = await client.route({
+        originLat: 21.1,
+        originLng: -101.6,
+        destLat: 21.2,
+        destLng: -101.7,
+      });
+
+      expect(res.outcome).toBe('ruteo_no_disponible');
+      expect(res.httpStatus).toBe(c.status);
+      expect(res.incidentDetail).not.toBeNull();
+    }
+  });
+});

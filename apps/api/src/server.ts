@@ -20,6 +20,13 @@ async function main(): Promise<void> {
     cookieSecure: config.cookieSecure,
     corsOrigin: config.corsOrigin,
     logger: true,
+    appTimezone: config.appTimezone,
+    osrm: {
+      baseUrl: config.osrmBaseUrl,
+      originSnapRadiusM: config.osrmOriginSnapRadiusM,
+      destSnapRadiusM: config.osrmDestSnapRadiusM,
+      timeoutMs: config.osrmTimeoutMs,
+    },
   });
 
   const shutdown = async () => {

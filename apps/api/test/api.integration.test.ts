@@ -7,6 +7,7 @@ import { buildApp } from '../src/app.js';
 import { createPool, verifyMigrationsApplied } from '../src/db.js';
 import { createSession, SESSION_COOKIE_NAME } from '../src/auth/session.js';
 import { seedInitialAdmin } from '../src/admin/seed.js';
+import { getTodayInTimezone } from '@geokontrol/core';
 
 const REPO_ROOT = path.resolve(import.meta.dirname, '../../..');
 const MIGRATIONS_DIR = path.join(REPO_ROOT, 'infra', 'migrations');
@@ -39,37 +40,70 @@ function parseSetCookieValue(setCookieHeader: string | string[] | undefined): st
   throw new Error('gk_session cookie not found in Set-Cookie');
 }
 
+const MIGRATION_FILES = [
+  { version: '202612070001', file: '202612070001_auth_company_settings.sql' },
+  { version: '202612080001', file: '202612080001_customers_delivery_points.sql' },
+  { version: '202612080002', file: '202612080002_osrm_validations_incidents.sql' },
+  { version: '202612080003', file: '202612080003_orders_and_audit.sql' },
+] as const;
+
 describe.skipIf(!TEST_DB_URL)('PostgreSQL 18 integration & concurrency suite', () => {
   let pool: Pool;
   let app: FastifyInstance;
-  let migrationSql: string;
+  let osrmMockHandler: (url: string) => Promise<Response> = async () =>
+    new Response(
+      JSON.stringify({
+        code: 'Ok',
+        routes: [{ duration: 1800, distance: 15200 }],
+        waypoints: [{ distance: 8 }, { distance: 35 }],
+      }),
+      { status: 200 },
+    );
 
   beforeAll(async () => {
     pool = createPool(TEST_DB_URL!);
-    migrationSql = await fs.readFile(
-      path.join(MIGRATIONS_DIR, '202612070001_auth_company_settings.sql'),
-      'utf8',
+    const loaded = await Promise.all(
+      MIGRATION_FILES.map(async (m) => ({
+        version: m.version,
+        sql: await fs.readFile(path.join(MIGRATIONS_DIR, m.file), 'utf8'),
+      })),
     );
 
-    // Verify dbmate-style reversible cycle: up -> down -> up
+    // Verify dbmate-style reversible cycle: down (reverse) -> up -> down (reverse) -> up
     await pool.query('CREATE TABLE IF NOT EXISTS schema_migrations (version VARCHAR(128) PRIMARY KEY)');
-    await pool.query(extractMigrationSection(migrationSql, 'down'));
-    await pool.query('DELETE FROM schema_migrations WHERE version = $1', ['202612070001']);
+    for (const m of [...loaded].reverse()) {
+      await pool.query(extractMigrationSection(m.sql, 'down'));
+      await pool.query('DELETE FROM schema_migrations WHERE version = $1', [m.version]);
+    }
 
-    await pool.query(extractMigrationSection(migrationSql, 'up'));
-    await pool.query('INSERT INTO schema_migrations (version) VALUES ($1)', ['202612070001']);
+    for (const m of loaded) {
+      await pool.query(extractMigrationSection(m.sql, 'up'));
+      await pool.query('INSERT INTO schema_migrations (version) VALUES ($1)', [m.version]);
+    }
 
-    await pool.query(extractMigrationSection(migrationSql, 'down'));
-    await pool.query('DELETE FROM schema_migrations WHERE version = $1', ['202612070001']);
+    for (const m of [...loaded].reverse()) {
+      await pool.query(extractMigrationSection(m.sql, 'down'));
+      await pool.query('DELETE FROM schema_migrations WHERE version = $1', [m.version]);
+    }
 
-    await pool.query(extractMigrationSection(migrationSql, 'up'));
-    await pool.query('INSERT INTO schema_migrations (version) VALUES ($1)', ['202612070001']);
+    for (const m of loaded) {
+      await pool.query(extractMigrationSection(m.sql, 'up'));
+      await pool.query('INSERT INTO schema_migrations (version) VALUES ($1)', [m.version]);
+    }
 
     await verifyMigrationsApplied(pool, MIGRATIONS_DIR);
 
     app = await buildApp({
       pool,
       cookieSecure: false,
+      appTimezone: 'America/Mexico_City',
+      osrm: {
+        baseUrl: 'http://osrm:5000',
+        originSnapRadiusM: 500,
+        destSnapRadiusM: 2000,
+        timeoutMs: 3000,
+        fetch: (input) => osrmMockHandler(String(input)),
+      },
     });
   });
 
@@ -451,5 +485,153 @@ describe.skipIf(!TEST_DB_URL)('PostgreSQL 18 integration & concurrency suite', (
       `SELECT count(*)::text AS count FROM users WHERE role = 'administrador' AND status = 'active'`,
     );
     expect(Number(activeAdmins.rows[0]!.count)).toBe(1);
+  });
+
+  it('persists OSRM validations/incidents, creates order with audit trail, and serializes concurrent POST /orders on PostgreSQL 18', async () => {
+    await seedInitialAdmin({
+      pool,
+      username: 'r.salazar',
+      fullName: 'Roberto Salazar',
+      password: 'AdminPassword123!',
+    });
+
+    const adminLogin = await app.inject({
+      method: 'POST',
+      url: '/api/v1/auth/login',
+      payload: { username: 'r.salazar', password: 'AdminPassword123!' },
+    });
+    const adminCookie = parseSetCookieValue(adminLogin.headers['set-cookie']);
+
+    const setupCompany = await app.inject({
+      method: 'PUT',
+      url: '/api/v1/admin/company',
+      cookies: { [SESSION_COOKIE_NAME]: adminCookie },
+      payload: {
+        legalName: 'Materiales SA',
+        tradeName: 'Matriz',
+        addressText: 'Blvd 1',
+        distCenterLat: 21.10421,
+        distCenterLng: -101.62184,
+      },
+    });
+    expect(setupCompany.statusCode).toBe(200);
+
+    // Create dedicated vendedor for S2 integration test
+    const createVendor = await app.inject({
+      method: 'POST',
+      url: '/api/v1/admin/users',
+      cookies: { [SESSION_COOKIE_NAME]: adminCookie },
+      payload: {
+        username: 'v.mostrador',
+        fullName: 'Vendedor Mostrador',
+        role: 'vendedor',
+        temporaryPassword: 'VendorTemp123!',
+      },
+    });
+    expect(createVendor.statusCode).toBe(201);
+
+    const vLogin = await app.inject({
+      method: 'POST',
+      url: '/api/v1/auth/login',
+      payload: { username: 'v.mostrador', password: 'VendorTemp123!' },
+    });
+    const vendorCookie = parseSetCookieValue(vLogin.headers['set-cookie']);
+
+    await app.inject({
+      method: 'POST',
+      url: '/api/v1/auth/change-password',
+      cookies: { [SESSION_COOKIE_NAME]: vendorCookie },
+      payload: { currentPassword: 'VendorTemp123!', newPassword: 'VendorFinal123!' },
+    });
+
+    // NoRoute -> 0 incidents
+    osrmMockHandler = async () => new Response(JSON.stringify({ code: 'NoRoute' }), { status: 400 });
+    const noRouteRes = await app.inject({
+      method: 'POST',
+      url: '/api/v1/orders/validate-pin',
+      cookies: { [SESSION_COOKIE_NAME]: vendorCookie },
+      payload: { lat: 21.15, lng: -101.7 },
+    });
+    expect(noRouteRes.statusCode).toBe(200);
+    expect(noRouteRes.json().outcome).toBe('fuera_de_cobertura');
+
+    // 500 -> 1 incident
+    osrmMockHandler = async () => new Response('down', { status: 500 });
+    const downRes = await app.inject({
+      method: 'POST',
+      url: '/api/v1/orders/validate-pin',
+      cookies: { [SESSION_COOKIE_NAME]: vendorCookie },
+      payload: { lat: 21.15, lng: -101.7 },
+    });
+    expect(downRes.statusCode).toBe(200);
+    expect(downRes.json().outcome).toBe('ruteo_no_disponible');
+
+    const incidentsCount = await pool.query<{ count: string }>(
+      `SELECT count(*)::text AS count FROM operational_incidents`,
+    );
+    expect(Number(incidentsCount.rows[0]!.count)).toBe(1);
+
+    // Ok -> validationId for concurrent order race
+    osrmMockHandler = async () =>
+      new Response(
+        JSON.stringify({
+          code: 'Ok',
+          routes: [{ duration: 2280, distance: 24600 }],
+          waypoints: [{ distance: 10 }, { distance: 42 }],
+        }),
+        { status: 200 },
+      );
+
+    const okVal = await app.inject({
+      method: 'POST',
+      url: '/api/v1/orders/validate-pin',
+      cookies: { [SESSION_COOKIE_NAME]: vendorCookie },
+      payload: { lat: 21.1167, lng: -101.6833 },
+    });
+    expect(okVal.statusCode).toBe(200);
+    const validationId = okVal.json().validationId as string;
+
+    const payload = {
+      erpFolio: 'REM-PG18-01',
+      probableDeliveryDate: getTodayInTimezone('America/Mexico_City'),
+      customerName: 'Ferretera León Centro',
+      deliveryAddressText: 'Calle Madero 210',
+      contactPhone: '477 555 0101',
+      deliveryWindowText: '09:00 a 13:00',
+      notes: 'Obra esquina',
+      lat: 21.1167,
+      lng: -101.6833,
+      validationId,
+    };
+
+    const [c1, c2] = await Promise.all([
+      app.inject({
+        method: 'POST',
+        url: '/api/v1/orders',
+        cookies: { [SESSION_COOKIE_NAME]: vendorCookie },
+        payload,
+      }),
+      app.inject({
+        method: 'POST',
+        url: '/api/v1/orders',
+        cookies: { [SESSION_COOKIE_NAME]: vendorCookie },
+        payload,
+      }),
+    ]);
+
+    expect([c1.statusCode, c2.statusCode].sort()).toEqual([201, 409]);
+    const conflict = c1.statusCode === 409 ? c1 : c2;
+    expect(conflict.json().code).toBe('VALIDATION_ALREADY_USED');
+
+    const dbOrders = await pool.query<{ status: string; initial_eta_seconds: number }>(
+      `SELECT status, initial_eta_seconds FROM orders WHERE osrm_validation_id = $1`,
+      [validationId],
+    );
+    expect(dbOrders.rows).toEqual([{ status: 'capturado', initial_eta_seconds: 2280 }]);
+
+    const dbAudit = await pool.query<{ event_type: string }>(
+      `SELECT event_type FROM order_audit_events`,
+    );
+    expect(dbAudit.rows).toEqual([{ event_type: 'created' }]);
   });
 });

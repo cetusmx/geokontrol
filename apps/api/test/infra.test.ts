@@ -41,6 +41,39 @@ describe('Infrastructure, INV-15 DDL, and OSRM isolation', () => {
     expect(sql).toContain('DROP TABLE IF EXISTS sessions');
     expect(sql).toContain('DROP TABLE IF EXISTS users');
   });
+
+  it('verifies E01-S2 migrations 202612080001..0003 are reversible and contain zero empresa_id (INV-15)', async () => {
+    const migrationsDir = path.join(REPO_ROOT, 'infra', 'migrations');
+    const files = [
+      '202612080001_customers_delivery_points.sql',
+      '202612080002_osrm_validations_incidents.sql',
+      '202612080003_orders_and_audit.sql',
+    ];
+    for (const file of files) {
+      const sql = await fs.readFile(path.join(migrationsDir, file), 'utf8');
+      expect(sql).toContain('-- migrate:up');
+      expect(sql).toContain('-- migrate:down');
+      expect(sql.toLowerCase()).not.toContain('empresa_id');
+    }
+
+    const m1 = await fs.readFile(path.join(migrationsDir, files[0]!), 'utf8');
+    expect(m1).toContain('CREATE EXTENSION IF NOT EXISTS pg_trgm');
+    expect(m1).toContain('gin_trgm_ops');
+    expect(m1).toContain('DROP TABLE IF EXISTS delivery_points');
+    expect(m1).toContain('DROP TABLE IF EXISTS customers');
+
+    const m2 = await fs.readFile(path.join(migrationsDir, files[1]!), 'utf8');
+    expect(m2).toContain('osrm_validations');
+    expect(m2).toContain('operational_incidents');
+    expect(m2).toContain('DROP TABLE IF EXISTS operational_incidents');
+    expect(m2).toContain('DROP TABLE IF EXISTS osrm_validations');
+
+    const m3 = await fs.readFile(path.join(migrationsDir, files[2]!), 'utf8');
+    expect(m3).toContain('osrm_validation_id UUID NOT NULL UNIQUE REFERENCES osrm_validations(id)');
+    expect(m3).toContain('order_audit_events');
+    expect(m3).toContain('DROP TABLE IF EXISTS order_audit_events');
+    expect(m3).toContain('DROP TABLE IF EXISTS orders');
+  });
 });
 
 describe('Password scrypt hashing & migration guard', () => {
@@ -86,7 +119,14 @@ describe('Password scrypt hashing & migration guard', () => {
     await expect(
       verifyMigrationsApplied(
         {
-          query: async () => ({ rows: [{ version: '202612070001' }] }),
+          query: async () => ({
+            rows: [
+              { version: '202612070001' },
+              { version: '202612080001' },
+              { version: '202612080002' },
+              { version: '202612080003' },
+            ],
+          }),
         } as never,
         migrationsDir,
       ),

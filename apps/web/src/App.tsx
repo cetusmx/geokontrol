@@ -12,6 +12,7 @@ import { AdminCompanyPage } from './pages/AdminCompanyPage.js';
 import { AdminUsersPage } from './pages/AdminUsersPage.js';
 import { ChangePasswordPage } from './pages/ChangePasswordPage.js';
 import { LoginPage } from './pages/LoginPage.js';
+import { MostradorPage } from './pages/MostradorPage.js';
 
 function LoadingScreen() {
   return (
@@ -101,11 +102,7 @@ export function AppRoutes() {
         path="/mostrador"
         element={
           <RequireRole roles={['vendedor']}>
-            <RoleShell
-              expectedRole="vendedor"
-              title="Mostrador de ventas"
-              subtitle="Superficie reservada para captura de pedidos con pin verificado (E01-S2)."
-            />
+            <MostradorPage />
           </RequireRole>
         }
       />

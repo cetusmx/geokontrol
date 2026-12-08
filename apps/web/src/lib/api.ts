@@ -2,6 +2,8 @@ import {
   ERROR_CODES,
   type AuthMeResponse,
   type CompanySettings,
+  type CreateOrderRequest,
+  type CreateOrderResponse,
   type CreateUserRequest,
   type ErrorEnvelope,
   type ListUsersResponse,
@@ -11,6 +13,8 @@ import {
   type UpdateCompanyRequest,
   type UpdateUserRequest,
   type UserSummary,
+  type ValidatePinRequest,
+  type ValidatePinResponse,
 } from '@geokontrol/core';
 
 export class ApiError extends Error {
@@ -178,6 +182,20 @@ export const api = {
   updateCompany(body: UpdateCompanyRequest): Promise<CompanySettings> {
     return requestJson<CompanySettings>('/admin/company', {
       method: 'PUT',
+      body: JSON.stringify(body),
+    });
+  },
+
+  validatePin(body: ValidatePinRequest): Promise<ValidatePinResponse> {
+    return requestJson<ValidatePinResponse>('/orders/validate-pin', {
+      method: 'POST',
+      body: JSON.stringify(body),
+    });
+  },
+
+  createOrder(body: CreateOrderRequest): Promise<CreateOrderResponse> {
+    return requestJson<CreateOrderResponse>('/orders', {
+      method: 'POST',
       body: JSON.stringify(body),
     });
   },

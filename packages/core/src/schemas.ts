@@ -191,24 +191,173 @@ const nullableTrimmed = (max: number) =>
     .optional()
     .transform((v) => (v === undefined || v === null || v === '' ? null : v));
 
+export const LatitudeSchema = z
+  .number({ error: 'Latitud inválida.' })
+  .finite('Latitud inválida.')
+  .min(-90, 'La latitud debe estar entre -90 y 90.')
+  .max(90, 'La latitud debe estar entre -90 y 90.');
+
+export const LongitudeSchema = z
+  .number({ error: 'Longitud inválida.' })
+  .finite('Longitud inválida.')
+  .min(-180, 'La longitud debe estar entre -180 y 180.')
+  .max(180, 'La longitud debe estar entre -180 y 180.');
+
 export const UpdateCompanyRequestSchema = z.object({
   legalName: z.string().trim().min(1, 'Ingresa la razón social.').max(200),
   tradeName: z.string().trim().min(1, 'Ingresa el nombre comercial.').max(200),
   rfc: nullableTrimmed(20),
   phone: nullableTrimmed(30),
   addressText: z.string().trim().min(1, 'Ingresa el domicilio de referencia.').max(400),
-  distCenterLat: z
-    .number({ error: 'Latitud inválida.' })
-    .finite('Latitud inválida.')
-    .min(-90, 'La latitud debe estar entre -90 y 90.')
-    .max(90, 'La latitud debe estar entre -90 y 90.'),
-  distCenterLng: z
-    .number({ error: 'Longitud inválida.' })
-    .finite('Longitud inválida.')
-    .min(-180, 'La longitud debe estar entre -180 y 180.')
-    .max(180, 'La longitud debe estar entre -180 y 180.'),
+  distCenterLat: LatitudeSchema,
+  distCenterLng: LongitudeSchema,
 });
 export type UpdateCompanyRequest = z.infer<typeof UpdateCompanyRequestSchema>;
+
+export const ORDER_STATUSES = [
+  'capturado',
+  'asignado',
+  'cancelacion_solicitada',
+  'cancelado',
+] as const;
+export type OrderStatus = (typeof ORDER_STATUSES)[number];
+export const OrderStatusSchema = z.enum(ORDER_STATUSES);
+
+export const OSRM_OUTCOMES = [
+  'ruta_disponible',
+  'fuera_de_cobertura',
+  'ruteo_no_disponible',
+] as const;
+export type OsrmOutcome = (typeof OSRM_OUTCOMES)[number];
+export const OsrmOutcomeSchema = z.enum(OSRM_OUTCOMES);
+
+export function isValidCalendarDate(dateStr: string): boolean {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(dateStr)) return false;
+  const [y, m, d] = dateStr.split('-').map(Number);
+  if (!y || !m || !d) return false;
+  const dt = new Date(Date.UTC(y, m - 1, d));
+  return (
+    dt.getUTCFullYear() === y &&
+    dt.getUTCMonth() === m - 1 &&
+    dt.getUTCDate() === d
+  );
+}
+
+/**
+ * Returns today's YYYY-MM-DD calendar date in the given IANA timezone.
+ */
+export function getTodayInTimezone(timeZone: string, now: Date = new Date()): string {
+  const parts = new Intl.DateTimeFormat('en-US', {
+    timeZone,
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+  }).formatToParts(now);
+  const year = parts.find((p) => p.type === 'year')?.value;
+  const month = parts.find((p) => p.type === 'month')?.value;
+  const day = parts.find((p) => p.type === 'day')?.value;
+  if (!year || !month || !day) {
+    throw new Error(`Unable to format date in timezone: ${timeZone}`);
+  }
+  return `${year}-${month}-${day}`;
+}
+
+export function isPastDateInTimezone(
+  dateStr: string,
+  timeZone: string,
+  now: Date = new Date(),
+): boolean {
+  return dateStr < getTodayInTimezone(timeZone, now);
+}
+
+export function normalizeCustomerName(name: string): string {
+  return name
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .trim()
+    .replace(/\s+/g, ' ')
+    .toLowerCase();
+}
+
+export const ContactPhoneSchema = z
+  .string()
+  .trim()
+  .min(1, 'Ingresa el teléfono de contacto.')
+  .max(30, 'El teléfono no puede exceder 30 caracteres.')
+  .refine((value) => /\d/.test(value), {
+    message: 'El teléfono debe contener dígitos.',
+  });
+
+export const ValidatePinRequestSchema = z.object({
+  lat: LatitudeSchema,
+  lng: LongitudeSchema,
+});
+export type ValidatePinRequest = z.infer<typeof ValidatePinRequestSchema>;
+
+export const ValidatePinResponseSchema = z.object({
+  validationId: z.string().uuid(),
+  outcome: OsrmOutcomeSchema,
+  etaSeconds: z.number().int().nullable(),
+  distanceMeters: z.number().int().nullable(),
+  snapDistanceMeters: z.number().int().nullable(),
+  distCenterLat: z.number(),
+  distCenterLng: z.number(),
+  validatedAt: z.string(),
+});
+export type ValidatePinResponse = z.infer<typeof ValidatePinResponseSchema>;
+
+export const CreateOrderRequestSchema = z.object({
+  erpFolio: z.string().trim().min(1, 'Ingresa el folio ERP.').max(64),
+  probableDeliveryDate: z
+    .string()
+    .trim()
+    .regex(/^\d{4}-\d{2}-\d{2}$/, 'La fecha probable debe tener formato YYYY-MM-DD.')
+    .refine(isValidCalendarDate, 'La fecha probable de entrega no es válida.'),
+  customerName: z.string().trim().min(1, 'Ingresa el nombre del cliente.').max(200),
+  deliveryAddressText: z.string().trim().min(1, 'Ingresa el domicilio de entrega.').max(400),
+  contactPhone: ContactPhoneSchema,
+  deliveryWindowText: z.string().trim().min(1, 'Ingresa los horarios de entrega.').max(200),
+  notes: nullableTrimmed(500),
+  lat: LatitudeSchema,
+  lng: LongitudeSchema,
+  validationId: z.string().uuid('validationId inválido.'),
+});
+export type CreateOrderRequest = z.infer<typeof CreateOrderRequestSchema>;
+
+export const OrderDetailSchema = z.object({
+  id: z.string().uuid(),
+  erpFolio: z.string(),
+  probableDeliveryDate: z.string(),
+  customerId: z.string().uuid(),
+  customerNameSnapshot: z.string(),
+  deliveryPointId: z.string().uuid(),
+  deliveryAddressSnapshot: z.string(),
+  deliveryLat: z.number(),
+  deliveryLng: z.number(),
+  contactPhone: z.string(),
+  deliveryWindowText: z.string(),
+  notes: z.string().nullable(),
+  distCenterLat: z.number(),
+  distCenterLng: z.number(),
+  initialEtaSeconds: z.number().int(),
+  initialDistanceMeters: z.number().int(),
+  osrmSnapDistanceMeters: z.number().int(),
+  osrmValidationId: z.string().uuid(),
+  jointDeliveryGroupId: z.string().uuid().nullable(),
+  status: OrderStatusSchema,
+  createdBy: z.string().uuid(),
+  createdAt: z.string(),
+  updatedBy: z.string().uuid().nullable(),
+  updatedAt: z.string(),
+  cancelledBy: z.string().uuid().nullable(),
+  cancelledAt: z.string().nullable(),
+});
+export type OrderDetail = z.infer<typeof OrderDetailSchema>;
+
+export const CreateOrderResponseSchema = z.object({
+  order: OrderDetailSchema,
+});
+export type CreateOrderResponse = z.infer<typeof CreateOrderResponseSchema>;
 
 export const ErrorEnvelopeSchema = z.object({
   code: z.string(),
