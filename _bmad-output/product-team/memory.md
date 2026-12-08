@@ -1,0 +1,3 @@
+- (outcome) OQ-9 cerrada: Traccar autoalojado en contenedor propio con bufer de 14 dias, ingesta push+barrido idempotente, y A-7 resuelta como reintento acotado + recuperacion, nunca descarte. Queda escrito en decisiones-tecnicas.md como D-4 a D-7.
+- (dynamic by Mary) Mary nunca acepto el 'casi el mismo dinero' de autoalojar Traccar sin el numero de unidades y quien instala; se fue con esa pregunta abierta y Winston no la invento.
+- (outcome) El dueno confirmo: aviso solo por tablero (D-8, cierra OQ-7), umbrales de la puerta 10 de 10 / veredicto OQ-14 / defecto 1 de 10, y el supervisor como dueno de la linea diaria con escalamiento a los dos dias. La hoja de instalacion de E07 quedo final.

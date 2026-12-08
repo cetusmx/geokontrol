@@ -1,0 +1,129 @@
+---
+type: initiative
+title: "Trazabilidad y ruteo verificable de entregas y combustible"
+okrs: [OKR-1, OKR-2, OKR-3]
+sources:
+  - "_bmad-output/initiative-geokontrol/prd-geokontrol/prd-geokontrol.md"
+  - "_bmad-output/architecture-geokontrol/decisiones-tecnicas.md"
+  - "_bmad-output/brief-geokontrol/brief-geokontrol.md"
+  - "AGENTS.md"
+companions:
+  - "_bmad-output/initiative-geokontrol/prd-geokontrol/prd-geokontrol.md"
+  - "_bmad-output/initiative-geokontrol/arch-spine-geokontrol/arch-spine-geokontrol.md"
+  - "_bmad-output/architecture-geokontrol/decisiones-tecnicas.md"
+  - "_bmad-output/initiative-geokontrol/E07-dispositivos/hoja-de-instalacion.md"
+  - "_bmad-output/initiative-geokontrol/ux-system-geokontrol/ux-system-geokontrol.md"
+  - "_bmad-output/initiative-geokontrol/ux-system-geokontrol/DESIGN.md"
+  - "_bmad-output/initiative-geokontrol/ux-system-geokontrol/EXPERIENCE.md"
+risk: high
+---
+
+# Trazabilidad y ruteo verificable de entregas y combustible
+
+## Description
+
+Geokontrol convierte cada salida de reparto de una ferretería de materiales para construcción (20 unidades, ~40 viajes diarios en un radio de 100 km con tramos sin señal) en un registro auditable de lo planeado contra lo ocurrido. Reconcilia el [PRD de la iniciativa](prd-geokontrol/prd-geokontrol.md), la [Espina de arquitectura](arch-spine-geokontrol/arch-spine-geokontrol.md), el [registro de decisiones técnicas](../architecture-geokontrol/decisiones-tecnicas.md), la [hoja de instalación de E07](E07-dispositivos/hoja-de-instalacion.md) y el [Sistema UX](ux-system-geokontrol/ux-system-geokontrol.md) ([DESIGN.md](ux-system-geokontrol/DESIGN.md) y [EXPERIENCE.md](ux-system-geokontrol/EXPERIENCE.md)).
+
+## Outcome
+
+El dueño y el supervisor responden por cualquier viaje en tiempo, desvío, combustible atribuido y presencia en corralón sin llamar al operador, comparando periodos automáticamente (OKR-1, OKR-2, OKR-3).
+
+## OKRs
+
+| ID | Measure | Baseline | Passable | Good | Excellent | How Measured | Owning Children |
+|---|---|---|---|---|---|---|---|
+| OKR-1 / KR-1.1 | Tiempo para responder qué pasó en un viaje | Imposible sin llamar | ≤ 10 min | ≤ 2 min | ≤ 30 s | Prueba cronometrada semanal sobre cinco viajes al azar | E05, E08, E06 (habilitado por E01, E02) |
+| OKR-1 / KR-1.2 | Viajes con telemetría y eventos completos | 0 % | 70 % | 90 % | 98 % | Veredicto de continuidad al cierre, mensual | E02, E03, E05 (y viajes de combustible E04) |
+| OKR-2 / KR-2.1 | Comparación mensual de consumo por unidad contra su referencia sin trabajo manual | No existe | Una unidad, un mes | Todas las unidades con rastreador | Todas las unidades, todos los meses, con atribución por viaje | Informe generado por el sistema, mensual | E04, E06 |
+| OKR-2 / KR-2.2 | Decisiones tomadas a partir de la comparación con efecto medido en el periodo siguiente | No hay dato del que decidir | Una decisión documentada | Tres decisiones con efecto medido | El efecto se sostiene dos periodos | Registro trimestral de decisiones de gerencia con métrica antes/después | E06 |
+| OKR-3 / KR-3.1 | Unidades con mecanismo de localización reportando | 0 % | 80 % | 95 % | 100 % | Estado diario del dispositivo (puerta Fase 1 en E07: 10 de 10) | E05, E07 |
+| OKR-3 / KR-3.2 | Noches con la unidad registrada en el corralón a la hora esperada | Desconocido | 90 % | 98 % | 100 % | Cruce diario de la geocerca del corralón (horario y tolerancia en OQ-12) | E05, E07 |
+
+## Capabilities
+
+| ID | Capability / Workstream | Owning Children | OKRs Moved |
+|---|---|---|---|
+| CAP-1 | Captura del pedido con punto verificado y primer tiempo estimado (E01) | epic-pedido-con-pin-verificado | OKR-1 |
+| CAP-2 | Agrupación de pedidos por punto y asignación de paradas y viaje (E02) | epic-agrupacion-y-asignacion | OKR-1 |
+| CAP-3 | Ejecución de la entrega con firma, nota de faltantes y cola offline (E03) | epic-entrega-firmada | OKR-1 |
+| CAP-4 | Rastreo de la unidad con fuente variable normalizada (E05) | epic-seguimiento-en-vivo | OKR-1, OKR-3 |
+| CAP-5 | Vigilancia del vehículo en tiempo, corredor y corralón (E05) | epic-seguimiento-en-vivo | OKR-1, OKR-3 |
+| CAP-6 | Atribución de combustible por tramo entre cargas y por viaje (E04) | epic-combustible | OKR-2 |
+| CAP-7 | Administración de dispositivos localizadores por IMEI/SIM y salud diaria (E07) | epic-dispositivos | OKR-3 |
+| CAP-8 | Comparación histórica entre periodos y unidades contra referencia (E06) | epic-comparacion-historica | OKR-1, OKR-2 |
+| CAP-9 | Vista operativa de mapa en vivo y jornada de la unidad (E05) | epic-seguimiento-en-vivo | OKR-1, OKR-3 |
+| CAP-10 | Comparación planeado contra real de un viaje en tiempo, desvío y combustible (E08) | epic-planeado-contra-real | OKR-1 |
+
+## Invariants
+
+- **INV-1 — Fuente declarada:** El sistema shall registrar en cada punto de telemetría la fuente que lo produjo.
+- **INV-2 — Hora por fuente:** El sistema shall fechar cada punto con la hora del localizador o, si no lo hay, con la del teléfono corregida contra el servidor.
+- **INV-3 — Aviso de arranque:** IF un viaje sale sin primer punto de telemetría, THEN el sistema shall avisar al supervisor y registrar su decisión con autor y hora.
+- **INV-4 — El arribo no mueve el estado:** IF el sistema detecta un arribo por geocerca, THEN el sistema shall registrarlo como evidencia sin cambiar el estado del pedido.
+- **INV-5 — Cierre trazable:** El sistema shall cerrar un viaje al regreso al corralón o al cierre manual del supervisor, registrando quién y cuándo.
+- **INV-6 — Puntos atrasados sin ruido:** IF llega un lote de puntos atrasados, THEN el sistema shall insertarlos por su hora de origen sin tocar la posición viva ni disparar alertas.
+- **INV-7 — Consumo como reparto:** El sistema shall mostrar la atribución por viaje como reparto dentro del tramo entre cargas, nunca como medición directa.
+- **INV-8 — Evidencia con canal:** El sistema shall marcar cada evento de entrega con su canal de captura y el tipo de evidencia que lo respalda.
+- **INV-9 — Métrica incompleta marcada:** El sistema shall marcar toda métrica calculada sobre telemetría incompleta y no mostrarla como comparable a una completa.
+- **INV-10 — Ruta planeada intacta:** IF llega un punto de la trayectoria real, THEN el sistema shall guardarlo aparte sin modificar la ruta planeada del viaje.
+- **INV-11 — Ruteo solo por el backend:** Solo el backend shall consultar el servicio de ruteo.
+- **INV-12 — Pin capturado una vez:** El sistema shall persistir las coordenadas de un punto de entrega una sola vez, sin volver a geocodificarlas en cada despacho.
+- **INV-13 — ETA y alertas en el backend:** El backend shall calcular el tiempo estimado y las alertas de demora, nunca el dispositivo.
+- **INV-14 — Cola offline:** El dispositivo shall encolar puntos y eventos sin conexión y sincronizarlos al recuperarla.
+- **INV-15 — Aislamiento por empresa:** El sistema shall limitar cada consulta a los datos de una sola empresa.
+- **INV-16 — Firma inmutable:** El sistema shall permitir corregir una firma solo mientras se captura, nunca después de guardada.
+- **INV-17 — Punto de telemetría inmutable:** El sistema shall no permitir editar ni borrar un punto de telemetría ya almacenado.
+- **INV-18 — Sin fechas retroactivas:** El sistema shall no permitir registrar una carga ni un cierre con fecha anterior a su captura.
+- **INV-19 — Se corrige la persona, no la unidad:** IF se corrige la tripulación de un viaje, THEN el sistema shall aceptarlo solo si la unidad no cambia, con autor, hora y valores.
+- **INV-20 — Retención de telemetría:** El sistema shall conservar cada punto de telemetría al menos tres años desde su captura, sin eliminarlo antes.
+- **INV-21 — La cadena manda la ruta:** IF el supervisor encadena un viaje de combustible con uno de reparto, THEN el sistema shall calcular la ruta sobre la secuencia, sin regresos intercalados.
+
+## Done when
+
+- Un evaluador abre cualquier viaje de la semana anterior y responde tiempo, desvío y combustible atribuido en ≤ 2 min Good / ≤ 10 min Passable sin llamar al operador (OKR-1 / KR-1.1, INV-10).
+- Al cierre mensual, ≥ 90 % Good (≥ 70 % Passable) de los viajes alcanzan veredicto de continuidad completo sin depender de cierre manual excesivo (OKR-1 / KR-1.2, INV-5, INV-9).
+- El sistema genera sin trabajo manual el informe mensual de consumo por unidad contra su referencia con atribución por tramo (OKR-2 / KR-2.1, INV-7) y sostiene la comparación histórica de decisiones (OKR-2 / KR-2.2).
+- La flota reporta en ≥ 95 % Good (≥ 80 % Passable; 10 de 10 en Fase 1 de E07) y registra ≥ 98 % Good (≥ 90 % Passable) de noches en corralón con alerta por tablero al arrancar sin telemetría (OKR-3 / KR-3.1, KR-3.2, INV-3).
+- Todos los invariantes INV-1 a INV-21 y reglas arquitectónicas AD-1 a AD-13 pasan verificación integrada de extremo a extremo.
+
+## Boundaries
+
+- Non-goal: Cobro y facturación (permanecen en el ERP de la empresa).
+- Non-goal: Asignación automática de viajes sin decisión del supervisor.
+- Non-goal: Portal o notificación directa al cliente final en v1 (diferido después de v1).
+- Non-goal: Flotas subcontratadas o personal tercerizado en v1 (diferido después de v1).
+- Non-goal: Multiempresa en una sola base de datos (reemplazado el 2026-12-06 por D-9 / AD-1: una instalación VPS aislada por empresa).
+- Non-goal: Canales externos de alerta al supervisor como SMS, correo o push (cerrado el 2026-12-05 por D-8: avisos solo por tablero).
+- Touch point: ERP de la empresa — provee folio de venta como clave externa (admitiendo repetición en entregas parciales) sin replicar cobros; owner: epic-pedido-con-pin-verificado (E01).
+- Touch point: Google Maps Platform — mapa visual y captura única del pin de entrega; owner: epic-pedido-con-pin-verificado (E01) y epic-seguimiento-en-vivo (E05).
+- Touch point: Servicio de ruteo autoalojado (OSRM) — ruta, distancia y ETA internos con reconstrucción mensual fuera de línea en `infra/`; owner: epic-pedido-con-pin-verificado (E01), epic-agrupacion-y-asignacion (E02) y epic-seguimiento-en-vivo (E05).
+- Touch point: Puente de protocolo (Traccar) — decodificación Teltonika FMC130 MCIB0 con búfer de 14 días; owner: epic-seguimiento-en-vivo (E05) y epic-dispositivos (E07).
+- Touch point: Teléfono del operador — captura de firma, evidencia y respaldo de posición sin cobertura; owner: epic-entrega-firmada (E03) y epic-seguimiento-en-vivo (E05).
+
+## References
+
+- [prd — _bmad-output/initiative-geokontrol/prd-geokontrol/prd-geokontrol.md, section Capabilities Matrix y Epic map]
+- [architecture — _bmad-output/initiative-geokontrol/arch-spine-geokontrol/arch-spine-geokontrol.md, section Invariants and decisions]
+- [decisions — _bmad-output/architecture-geokontrol/decisiones-tecnicas.md, section Lo que decidiste en la conversación]
+- [brief — _bmad-output/brief-geokontrol/brief-geokontrol.md, section Scope]
+- [checklist — _bmad-output/initiative-geokontrol/E07-dispositivos/hoja-de-instalacion.md, section Puerta entre fases]
+- [ux-system — _bmad-output/initiative-geokontrol/ux-system-geokontrol/ux-system-geokontrol.md, section Information architecture]
+- [design-system — _bmad-output/initiative-geokontrol/ux-system-geokontrol/DESIGN.md, section Colors and Components]
+- [experience — _bmad-output/initiative-geokontrol/ux-system-geokontrol/EXPERIENCE.md, section Information Architecture and State Patterns]
+
+## Notes
+
+- Decision: 2026-12-06 — Alcance MVP fijo en las 8 épicas (E01..E08) del mapa del PRD con orden de arranque `E01 → E02 → E05 → E04 → E08 → E06` y `E03`/`E07` en paralelo según capacidad.
+- Decision: 2026-12-06 — Venta a otra distribuidora resuelta por despliegue físico por empresa (D-9 / AD-1), cumpliendo INV-15 sin columna ni filtro de empresa en la base de datos.
+- Decision: 2026-12-05 — OQ-7 cerrada por D-8 (avisos solo en tablero, sin SMS/correo/push) y OQ-9 cerrada por D-1..D-7 (FMC130 MCIB0 + Traccar búfer 14 días + normalizador Node.js + SIM 100 MB reporte 60/300 s).
+- Decision: 2026-12-06 — Corte de épicas aprobado con: E01 como dueño de la base compartida (monorepo, Docker Compose, PostgreSQL, OSRM, auth); E05 como dueño de Traccar, worker normalizador y resolución base IMEI→unidad (con E07 esperando a E05); E03 esperando a E05 para conectar la cola offline del teléfono al normalizador único (AD-8) y conservando la captura en mostrador; E08 como prerrequisito explícito de E06 sobre el módulo compartido `análisis`.
+- Decision: 2026-12-06 — Carpeta [`brief-geokontrol`](../brief-geokontrol/brief-geokontrol.md) permanece en su ubicación actual para preservar los enlaces de `prd-geokontrol.md`.
+- Decision: 2026-12-06 — Adoptado Sistema UX (`ux-system-geokontrol`, `DESIGN.md`, `EXPERIENCE.md`) sobre Tailwind CSS con paleta Cartografía Táctica (Modo Día y Noche), proporción web 40/60, menú ocultable en Supervisor/Dueño, patrón Maestro-Detalle y logotipo corporativo diferido (marca tipográfica temporal *Geokontrol*).
+- Decision: 2026-12-06 — OQ-3 cerrada por el dueño: un folio admite entregas parciales y corrección por error de captura, pero un error en la ubicación obliga a cancelar y recapturar; el vendedor cancela directo (`cancelado`, con aviso en tablero al supervisor sin intervención) solo antes de la asignación (`capturado`), y si ya fue asignado solicita la cancelación para que el supervisor la concluya y reorganice el viaje. Además, E01 guarda historial de puntos de entrega verificados por cliente y permite ver/vincular compras previas del mismo cliente en el día al mismo punto como entrega conjunta sugerida (decisión final de viaje del supervisor en E02 por capacidad de carga).
+- Open question: Confirmar con el dueño las bandas Passable/Good/Excellent propuestas por el PM en OKR-1..OKR-3 (salvo la puerta Fase 1 de E07 ya confirmada en `hoja-de-instalacion.md`).
+- Decision: 2026-12-06 — OQ-13 / A-4 resuelta por el dueño y el arquitecto (D-11 / AD-14): sesión web opaca en PostgreSQL con cookie `HttpOnly` (`SameSite=Lax`, `Secure`), expiración de 12 h por inactividad (*sliding*) y tope de 7 días, revocación inmediata ante baja/cambio de rol/reseteo, `username` único con hash `scrypt` (o `argon2id`) y cuatro roles web fijos: `vendedor` (exclusivo captura/edición/cancelación de pedidos en E01), `supervisor` (operación E02/E03-mostrador/E04/E05/E07), `dueño` (solo lectura operativa y auditoría E05/E06/E08) y `administrador` (gestión de cuentas, roles, reseteo temporal con `must_change_password` y datos de empresa AD-1, sin permisos operativos ni de auditoría y protegido contra desactivar al último administrador activo; primer administrador sembrado por CLI en `infra/`). Operador móvil mantiene autenticación por dispositivo (AD-5).
+- Open question: OQ-1 (distancia que agrupa dos pines en una parada — dueño, antes de E02).
+- Open question: OQ-6 (ventana para corregir tripulación ya ocurrida — dueño, antes de E03).
+- Open question: OQ-11 (origen del rendimiento de referencia de combustible — dueño, antes de E04).
+- Open question: OQ-2, OQ-4, OQ-5 (confirmar frecuencia del teléfono frente a 60/300 s del localizador), OQ-8, OQ-10, OQ-12, OQ-14, OQ-15 y A-6 (tamaño medido del VPS — dueño/arquitecto, antes de E05).
+- Decision: 2026-12-07 — Adoptado `prd-epic-pedido-con-pin-verificado.md` (`v1.2.0`) en E01 sin cambios a invariantes, OKRs ni decisiones AD; al abrir `E02` (`epic-agrupacion-y-asignacion`) y `E05` (`epic-seguimiento-en-vivo`), sincronizar los ajustes de `Changes to the parent` del PRD de la iniciativa (`updated: 2026-12-07`).

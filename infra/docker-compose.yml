@@ -1,0 +1,125 @@
+services:
+  postgres:
+    image: postgres:18-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-geokontrol}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-change_me_local_dev_password}
+      POSTGRES_DB: ${POSTGRES_DB:-geokontrol}
+    volumes:
+      - postgres_data:/var/lib/postgresql
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-geokontrol} -d ${POSTGRES_DB:-geokontrol}"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+    networks:
+      - internal
+
+  migrate:
+    image: ghcr.io/amacneil/dbmate:2
+    profiles: ["tools"]
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      DATABASE_URL: postgres://${POSTGRES_USER:-geokontrol}:${POSTGRES_PASSWORD:-change_me_local_dev_password}@postgres:5432/${POSTGRES_DB:-geokontrol}?sslmode=disable
+      DBMATE_MIGRATIONS_DIR: /db/migrations
+    volumes:
+      - ./migrations:/db/migrations:ro
+    networks:
+      - internal
+
+  osrm:
+    image: ghcr.io/project-osrm/osrm-backend:v6.0.0
+    restart: unless-stopped
+    entrypoint: ["/bin/sh", "-c"]
+    command:
+      - |
+        if [ -f /data/region.osrm ]; then
+          exec osrm-routed --algorithm mld /data/region.osrm
+        else
+          echo "Waiting for /data/region.osrm (run infra/scripts/osrm-build-extract.sh)"
+          exec sleep infinity
+        fi
+    expose:
+      - "5000"
+    volumes:
+      - ./osrm-data:/data:ro
+    networks:
+      - internal
+
+  api:
+    build:
+      context: ..
+      dockerfile: infra/Dockerfile
+    restart: unless-stopped
+    command: ["node", "apps/api/dist/server.js"]
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      NODE_ENV: ${NODE_ENV:-production}
+      HOST: 0.0.0.0
+      PORT: 3000
+      DATABASE_URL: postgres://${POSTGRES_USER:-geokontrol}:${POSTGRES_PASSWORD:-change_me_local_dev_password}@postgres:5432/${POSTGRES_DB:-geokontrol}?sslmode=disable
+      COOKIE_SECURE: ${COOKIE_SECURE:-true}
+      APP_TIMEZONE: ${APP_TIMEZONE:-America/Mexico_City}
+      OSRM_BASE_URL: http://osrm:5000
+      OSRM_ORIGIN_SNAP_RADIUS_M: ${OSRM_ORIGIN_SNAP_RADIUS_M:-500}
+      OSRM_DEST_SNAP_RADIUS_M: ${OSRM_DEST_SNAP_RADIUS_M:-2000}
+      OSRM_TIMEOUT_MS: ${OSRM_TIMEOUT_MS:-3000}
+      MIGRATIONS_DIR: /app/infra/migrations
+    expose:
+      - "3000"
+    networks:
+      - internal
+
+  worker:
+    build:
+      context: ..
+      dockerfile: infra/Dockerfile
+    restart: unless-stopped
+    command: ["node", "apps/worker/dist/index.js"]
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      NODE_ENV: ${NODE_ENV:-production}
+      DATABASE_URL: postgres://${POSTGRES_USER:-geokontrol}:${POSTGRES_PASSWORD:-change_me_local_dev_password}@postgres:5432/${POSTGRES_DB:-geokontrol}?sslmode=disable
+      APP_TIMEZONE: ${APP_TIMEZONE:-America/Mexico_City}
+      MIGRATIONS_DIR: /app/infra/migrations
+    networks:
+      - internal
+
+  proxy:
+    build:
+      context: ..
+      dockerfile: infra/proxy.Dockerfile
+      args:
+        VITE_API_BASE_URL: /api/v1
+        VITE_GOOGLE_MAPS_API_KEY: ${VITE_GOOGLE_MAPS_API_KEY:-}
+        VITE_DEFAULT_MAP_CENTER_LAT: ${VITE_DEFAULT_MAP_CENTER_LAT:-21.1219}
+        VITE_DEFAULT_MAP_CENTER_LNG: ${VITE_DEFAULT_MAP_CENTER_LNG:--101.6824}
+    restart: unless-stopped
+    depends_on:
+      - api
+    environment:
+      SITE_ADDRESS: ${SITE_ADDRESS:-:80}
+    ports:
+      - "${PROXY_HTTP_PORT:-8080}:80"
+      - "${PROXY_HTTPS_PORT:-8443}:443"
+    volumes:
+      - caddy_data:/data
+      - caddy_config:/config
+    networks:
+      - internal
+
+volumes:
+  postgres_data:
+  caddy_data:
+  caddy_config:
+
+networks:
+  internal:
+    driver: bridge

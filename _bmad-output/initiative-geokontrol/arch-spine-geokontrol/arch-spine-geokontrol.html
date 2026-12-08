@@ -1,0 +1,1018 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light">
+<title>Geokontrol — Espina de arquitectura</title>
+<style>
+  :root{
+    --paper:#f6f3ec;
+    --card:#fffdf8;
+    --ink:#15171b;
+    --muted:#5c6068;
+    --soft:#8a8d95;
+    --line:#dcd5c6;
+    --line-strong:#c3baa7;
+    --accent:#0b5f57;
+    --accent-ink:#07413c;
+    --accent-soft:#e2efec;
+    --amber:#935413;
+    --amber-soft:#f6ebda;
+    --mono:ui-monospace,"Cascadia Code",Consolas,"SF Mono",monospace;
+    --sans:system-ui,-apple-system,"Segoe UI",Roboto,Helvetica,Arial,sans-serif;
+    --serif:"Iowan Old Style","Palatino Linotype",Palatino,Georgia,serif;
+  }
+  *{box-sizing:border-box}
+  html{scroll-behavior:smooth}
+  body{
+    margin:0;
+    background:var(--paper);
+    color:var(--ink);
+    font-family:var(--sans);
+    font-size:16px;
+    line-height:1.62;
+    -webkit-font-smoothing:antialiased;
+  }
+  a{color:var(--accent-ink);text-decoration:none;border-bottom:1px solid rgba(11,95,87,.35)}
+  a:hover{border-bottom-color:var(--accent)}
+  code{font-family:var(--mono);font-size:.86em;background:#ece7da;padding:1px 4px;border-radius:3px}
+  h1,h2,h3{font-family:var(--serif);font-weight:600;letter-spacing:-.015em;line-height:1.15;margin:0}
+  h2{font-size:clamp(1.5rem,2.6vw,2rem)}
+  h3{font-size:1.12rem;letter-spacing:-.005em}
+
+  /* ---------- shell ---------- */
+  .shell{display:grid;grid-template-columns:262px minmax(0,1fr);align-items:start}
+  .rail{
+    position:sticky;top:0;height:100vh;overflow-y:auto;
+    border-right:1px solid var(--line);
+    padding:26px 20px 40px;
+    background:linear-gradient(180deg,#f2eee4 0%,var(--paper) 70%);
+  }
+  .brand{font-family:var(--mono);font-size:10px;letter-spacing:.16em;text-transform:uppercase;color:var(--muted)}
+  .brand b{display:block;font-family:var(--serif);font-size:19px;letter-spacing:-.01em;text-transform:none;color:var(--ink);margin-top:4px}
+  .rail nav{margin-top:22px;display:flex;flex-direction:column;gap:1px}
+  .rail nav a{
+    display:flex;gap:10px;align-items:baseline;
+    padding:7px 8px 7px 10px;border:0;border-left:2px solid transparent;
+    font-size:13.5px;color:var(--muted);line-height:1.3;border-radius:0 4px 4px 0;
+  }
+  .rail nav a .n{font-family:var(--mono);font-size:10px;color:var(--soft);min-width:16px}
+  .rail nav a:hover{background:#eee9dc;color:var(--ink)}
+  .rail nav a.active{color:var(--ink);border-left-color:var(--accent);background:#ece7d9;font-weight:600}
+  .rail .stamp{margin-top:26px;padding-top:14px;border-top:1px solid var(--line);font-size:11.5px;color:var(--soft);font-family:var(--mono);line-height:1.7}
+  main{min-width:0;padding:0 clamp(18px,4vw,64px) 96px;max-width:1080px}
+
+  /* ---------- hero ---------- */
+  .hero{padding:64px 0 40px;border-bottom:1px solid var(--line)}
+  .eyebrow{font-family:var(--mono);font-size:11px;letter-spacing:.18em;text-transform:uppercase;color:var(--accent);display:flex;align-items:center;gap:10px}
+  .eyebrow::before{content:"";width:26px;height:1px;background:var(--accent);display:inline-block}
+  h1{font-size:clamp(2.15rem,5.2vw,3.5rem);margin:14px 0 0}
+  .lede{font-size:clamp(1.02rem,1.5vw,1.18rem);color:#3b3f46;max-width:64ch;margin:18px 0 0}
+  .chips{display:flex;flex-wrap:wrap;gap:8px;margin-top:26px}
+  .chip{
+    display:inline-flex;align-items:center;gap:6px;
+    font-family:var(--mono);font-size:10.5px;letter-spacing:.06em;text-transform:uppercase;
+    border:1px solid var(--line-strong);border-radius:999px;padding:3px 10px;color:var(--muted);background:var(--card);
+  }
+  .chip b{color:var(--ink);font-weight:600;letter-spacing:.02em}
+  .chip.ok{border-color:#9dc6bf;background:var(--accent-soft);color:var(--accent-ink)}
+
+  /* ---------- sections ---------- */
+  section{padding-top:56px}
+  .sec-head{display:flex;align-items:baseline;gap:14px;margin-bottom:8px}
+  .sec-num{font-family:var(--mono);font-size:11px;color:var(--soft);letter-spacing:.1em;padding-top:6px}
+  .sec-dek{color:var(--muted);max-width:70ch;margin:10px 0 0;font-size:.97rem}
+  p{max-width:72ch}
+  .tight p{margin:.55em 0}
+  ul.clean{list-style:none;padding:0;margin:.6em 0;max-width:72ch}
+  ul.clean li{position:relative;padding-left:18px;margin:.35em 0}
+  ul.clean li::before{content:"";position:absolute;left:2px;top:.62em;width:6px;height:6px;border-radius:1px;background:var(--accent);opacity:.55}
+
+  /* ---------- tables ---------- */
+  .scroll{overflow-x:auto;margin:18px 0 6px;border:1px solid var(--line);border-radius:6px;background:var(--card);max-width:100%}
+  table{width:100%;border-collapse:collapse;font-size:14.5px;min-width:560px}
+  th{
+    text-align:left;font-family:var(--mono);font-size:10px;letter-spacing:.11em;text-transform:uppercase;
+    color:var(--muted);font-weight:600;padding:11px 14px;border-bottom:1px solid var(--line-strong);background:#f1ecdf;white-space:nowrap;
+  }
+  td{padding:11px 14px;border-bottom:1px solid #e8e2d3;vertical-align:top}
+  tr:last-child td{border-bottom:0}
+  tbody tr:nth-child(even) td{background:#fbf8f1}
+  td.num{font-family:var(--mono);white-space:nowrap;color:var(--accent-ink);font-weight:600}
+  td .sub{display:block;color:var(--muted);font-size:12.5px;line-height:1.4;margin-top:2px}
+  .st{font-family:var(--mono);font-size:10px;letter-spacing:.08em;text-transform:uppercase;padding:2px 7px;border-radius:999px;white-space:nowrap}
+  .st.d{background:var(--accent-soft);color:var(--accent-ink);border:1px solid #a8ccc5}
+  .st.o{background:var(--amber-soft);color:var(--amber);border:1px solid #dbc39e}
+
+  /* ---------- callouts ---------- */
+  .note{border-left:3px solid var(--accent);background:var(--accent-soft);padding:14px 18px;margin:22px 0;border-radius:0 6px 6px 0;font-size:14.5px;max-width:74ch}
+  .note.warn{border-left-color:var(--amber);background:var(--amber-soft)}
+  .note b{color:var(--accent-ink)}
+  .note.warn b{color:var(--amber)}
+  .note p{margin:.3em 0}
+  .stats{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:1px;background:var(--line);border:1px solid var(--line);border-radius:6px;overflow:hidden;margin:20px 0}
+  .stat{background:var(--card);padding:14px 16px}
+  .stat .k{font-size:19px;font-family:var(--serif);letter-spacing:-.01em}
+  .stat .l{font-family:var(--mono);font-size:9.5px;letter-spacing:.09em;text-transform:uppercase;color:var(--muted);margin-top:3px}
+
+  /* ---------- invariants / decisions chips ---------- */
+  .inv-grid{display:flex;flex-wrap:wrap;gap:6px;margin:14px 0 4px}
+  .inv{font-family:var(--mono);font-size:10.5px;letter-spacing:.03em;border:1px solid var(--line-strong);background:var(--card);border-radius:4px;padding:3px 7px;color:var(--muted);white-space:nowrap}
+  .inv b{color:var(--ink);font-weight:600}
+
+  /* ---------- AD cards ---------- */
+  .filterbar{position:sticky;top:0;z-index:20;margin:22px 0 6px;padding:12px 0 10px;background:linear-gradient(180deg,var(--paper) 78%,rgba(246,243,236,0));display:flex;flex-wrap:wrap;gap:10px;align-items:center}
+  .search{display:flex;align-items:center;gap:8px;border:1px solid var(--line-strong);background:var(--card);border-radius:6px;padding:0 10px;flex:1 1 250px;max-width:340px}
+  .search svg{flex:none;opacity:.5}
+  .search input{border:0;background:transparent;padding:9px 0;font:inherit;font-size:14px;color:var(--ink);width:100%;outline:none}
+  .search input::placeholder{color:var(--soft)}
+  .count{font-family:var(--mono);font-size:10.5px;color:var(--muted);letter-spacing:.06em;text-transform:uppercase;white-space:nowrap}
+  .epics{display:flex;gap:5px;flex-wrap:wrap}
+  .epics button{
+    font-family:var(--mono);font-size:10.5px;letter-spacing:.05em;border:1px solid var(--line-strong);
+    background:var(--card);color:var(--muted);border-radius:999px;padding:4px 9px;cursor:pointer;
+  }
+  .epics button:hover{border-color:var(--accent);color:var(--accent-ink)}
+  .epics button[aria-pressed="true"]{background:var(--accent);border-color:var(--accent);color:#fff}
+  .ads{margin-top:6px}
+  .ad{
+    background:var(--card);border:1px solid var(--line);border-left:3px solid var(--accent);
+    border-radius:0 6px 6px 0;padding:20px 22px 16px;margin:0 0 14px;scroll-margin-top:96px;
+  }
+  .ad[hidden]{display:none}
+  .ad-top{display:flex;align-items:flex-start;gap:12px;flex-wrap:wrap;margin-bottom:12px}
+  .badge{
+    font-family:var(--mono);font-size:11px;letter-spacing:.04em;font-weight:600;
+    background:var(--accent);color:#fff;border:0;border-radius:4px;padding:3px 8px;cursor:pointer;
+  }
+  .badge:hover{background:var(--accent-ink)}
+  .ad-top h3{flex:1 1 320px;min-width:0}
+  .binds{display:flex;gap:4px;flex-wrap:wrap;margin-bottom:12px}
+  .binds span{font-family:var(--mono);font-size:10px;letter-spacing:.05em;color:var(--muted);border:1px solid var(--line);border-radius:3px;padding:1px 6px;background:#f4f0e6}
+  .binds span.all{color:var(--accent-ink);border-color:#a8ccc5;background:var(--accent-soft)}
+  .ad dl{display:grid;grid-template-columns:82px minmax(0,1fr);gap:8px 18px;margin:0;font-size:14.5px}
+  .ad dt{font-family:var(--mono);font-size:10px;letter-spacing:.09em;text-transform:uppercase;color:#71757d;padding-top:4px}
+  .ad dd{margin:0}
+  .ad .after{margin-top:10px;padding-top:10px;border-top:1px dashed var(--line);font-size:13.5px;color:var(--muted)}
+  .ad .after b{color:var(--ink);font-weight:600}
+  .empty{padding:26px;border:1px dashed var(--line-strong);border-radius:6px;color:var(--muted);font-size:14px;text-align:center}
+
+  /* ---------- diagrams ---------- */
+  .figure{margin:22px 0;border:1px solid var(--line);border-radius:6px;background:var(--card);padding:16px 14px 8px;overflow-x:auto}
+  .figure svg{display:block;width:100%;height:auto;min-width:640px}
+  .figure figcaption{font-size:12.5px;color:var(--muted);padding:8px 4px 8px;border-top:1px solid #ece6d7;margin-top:6px}
+  .box{fill:#fdfbf4;stroke:var(--line-strong);stroke-width:1.2;rx:8}
+  .box.api{fill:#e2efec;stroke:#8dc0b7}
+  .box.db{fill:#eee8da;stroke:#b9ae97}
+  .box.hub{fill:#0b5f57;stroke:#0b5f57}
+  .t{font-family:var(--sans);font-size:13px;fill:var(--ink)}
+  .t.b{font-weight:600}
+  .t.s{font-size:10.5px;fill:var(--muted)}
+  .t.light{fill:#fff;font-size:13px;font-weight:600}
+  .t.lights{fill:rgba(255,255,255,.72);font-size:10px}
+  .edge{stroke:#9c927e;stroke-width:1.2;fill:none}
+  .edge.async{stroke-dasharray:4 3}
+  .arrow{fill:#9c927e}
+
+  /* ---------- dirs ---------- */
+  pre{
+    font-family:var(--mono);font-size:13px;line-height:1.75;background:#20242a;color:#dfe3e6;
+    padding:18px 20px;border-radius:6px;overflow-x:auto;margin:18px 0;
+  }
+  pre .c{color:#8f9aa3}
+
+  /* ---------- toast ---------- */
+  .toast{
+    position:fixed;left:50%;bottom:26px;transform:translate(-50%,16px);
+    background:#15171b;color:#fff;font-family:var(--mono);font-size:11.5px;letter-spacing:.04em;
+    padding:9px 16px;border-radius:999px;opacity:0;pointer-events:none;transition:opacity .18s,transform .18s;z-index:60;
+  }
+  .toast.on{opacity:1;transform:translate(-50%,0)}
+
+  footer{margin-top:70px;padding-top:20px;border-top:1px solid var(--line);font-size:13px;color:var(--muted);max-width:74ch}
+  footer .mono{font-family:var(--mono);font-size:11.5px}
+
+  /* ---------- responsive ---------- */
+  @media (max-width:980px){
+    .shell{grid-template-columns:minmax(0,1fr)}
+    .rail{position:sticky;top:0;height:auto;padding:10px 14px;border-right:0;border-bottom:1px solid var(--line);z-index:40;display:flex;gap:14px;align-items:center;overflow:hidden}
+    .brand{flex:none;margin:0}
+    .brand b{display:none}
+    .rail nav{flex:1 1 0;min-width:0;flex-direction:row;overflow-x:auto;margin:0;gap:4px;scrollbar-width:none}
+    .rail nav::-webkit-scrollbar{display:none}
+    .rail nav a{white-space:nowrap;padding:5px 9px;border-left:0;border-bottom:2px solid transparent;border-radius:4px 4px 0 0}
+    .rail nav a.active{border-left:0;border-bottom-color:var(--accent);background:transparent;font-weight:600}
+    .rail nav a .n{display:none}
+    .rail .stamp{display:none}
+    main{padding:0 18px 70px;max-width:none}
+    .hero{padding-top:40px}
+    .filterbar{top:52px}
+    .ad dl{grid-template-columns:1fr;gap:2px}
+    .ad dt{padding-top:10px}
+  }
+  @media (max-width:560px){
+    .stats{grid-template-columns:1fr 1fr}
+    .ad{padding:16px 16px 12px}
+    .figure svg{min-width:560px}
+  }
+  @media print{
+    .rail,.filterbar,.toast{display:none}
+    .shell{display:block}
+    main{max-width:none;padding:0}
+    body{background:#fff;font-size:11pt}
+    .ad{break-inside:avoid;box-shadow:none}
+    section{padding-top:26px}
+  }
+</style>
+</head>
+<body>
+
+<svg width="0" height="0" style="position:absolute" aria-hidden="true" focusable="false">
+  <defs>
+    <marker id="mk" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto">
+      <path d="M0,0 L10,5 L0,10 z" fill="#9c927e"></path>
+    </marker>
+  </defs>
+</svg>
+
+<div class="shell">
+
+  <aside class="rail">
+    <div class="brand">Geokontrol<b>Espina de arquitectura</b></div>
+    <nav id="nav" aria-label="Secciones">
+      <a href="#contexto"><span class="n">01</span>Contexto y bandas</a>
+      <a href="#acoplamientos"><span class="n">02</span>Radar de acoplamientos</a>
+      <a href="#paradigma"><span class="n">03</span>Paradigma</a>
+      <a href="#decisiones"><span class="n">04</span>Decisiones</a>
+      <a href="#convenciones"><span class="n">05</span>Convenciones</a>
+      <a href="#stack"><span class="n">06</span>Stack</a>
+      <a href="#semilla"><span class="n">07</span>Semilla y operación</a>
+      <a href="#contratos"><span class="n">08</span>Contratos</a>
+      <a href="#capacidades"><span class="n">09</span>Capacidades</a>
+      <a href="#aplazadas"><span class="n">10</span>Aplazadas</a>
+    </nav>
+    <div class="stamp">
+      status: final<br>
+      2026-12-06<br>
+      14 decisiones
+    </div>
+  </aside>
+
+  <main>
+
+    <header class="hero">
+      <div class="eyebrow">Arquitectura · iniciativa Geokontrol</div>
+      <h1>Espina de arquitectura</h1>
+      <p class="lede">Las decisiones que no pueden cambiar cuando alguien abra E01. Si una épica necesita contradecir este documento, la decisión se cambia aquí primero, no en el ticket.</p>
+      <div class="chips">
+        <span class="chip ok">Estado <b>final</b></span>
+        <span class="chip">6 dic 2026</span>
+        <span class="chip"><b>14</b> decisiones</span>
+        <span class="chip"><b>8</b> épicas</span>
+        <span class="chip"><b>21</b> invariantes</span>
+        <span class="chip">1 instalación por empresa</span>
+      </div>
+    </header>
+
+    <!-- 01 -->
+    <section id="contexto">
+      <div class="sec-head"><span class="sec-num">01</span><h2>Contexto y bandas</h2></div>
+      <p class="sec-dek">Lo leen quienes construyan E01 a E08. Se apoya en el PRD y en el registro de decisiones; no repite el argumento de negocio ni reabre la cadena de hardware.</p>
+
+      <p>La operación que el sistema debe sostener: <b>20 unidades</b>, unos <b>40 viajes diarios</b>, uno a tres pedidos por viaje, en un radio de <b>100 km</b> con ciudad, poblados satélite y carretera sin cobertura. La flota arranca por etapas: 10, luego 10, y los últimos 20 según la evaluación de la puerta.</p>
+
+      <h3 style="margin-top:26px">Bandas que la arquitectura no puede violar</h3>
+      <div class="scroll">
+        <table>
+          <thead><tr><th>Key result</th><th>Passable</th><th>Good</th><th>Lo que exige de la arquitectura</th></tr></thead>
+          <tbody>
+            <tr><td>Tiempo para responder por un viaje <span class="sub">KR-1.1</span></td><td>≤ 10 min</td><td>≤ 2 min</td><td>Consultas por viaje ya calculadas; nada de reprocesar historia al abrir la pantalla</td></tr>
+            <tr><td>Viajes con telemetría y eventos completos <span class="sub">KR-1.2</span></td><td>70 %</td><td>90 %</td><td>Ingesta sin pérdida y veredicto de continuidad confiable</td></tr>
+            <tr><td>Comparación mensual de consumo <span class="sub">KR-2.1</span></td><td>Una unidad, un mes</td><td>Todas las unidades con rastreador</td><td>Atribución por reparto guardada, no recalculada a mano</td></tr>
+            <tr><td>Decisiones con efecto medido <span class="sub">KR-2.2</span></td><td>Una</td><td>Tres</td><td>Historial comparable entre periodos</td></tr>
+            <tr><td>Unidades reportando <span class="sub">KR-3.1</span></td><td>80 %</td><td>95 %</td><td>Estado de dispositivo propio, no inferido del último punto</td></tr>
+            <tr><td>Noches en corralón <span class="sub">KR-3.2</span></td><td>90 %</td><td>98 %</td><td>Geocerca de corralón evaluada sobre telemetría, con hora de origen</td></tr>
+          </tbody>
+        </table>
+      </div>
+
+      <h3 style="margin-top:30px">Invariantes heredados</h3>
+      <p class="sec-dek">Se citan por apodo e ID; su texto vive en el PRD. La espina no los reescribe.</p>
+      <div class="inv-grid">
+        <span class="inv"><b>INV-1</b> fuente declarada</span>
+        <span class="inv"><b>INV-2</b> hora por fuente</span>
+        <span class="inv"><b>INV-3</b> aviso de arranque</span>
+        <span class="inv"><b>INV-4</b> el arribo no mueve el estado</span>
+        <span class="inv"><b>INV-5</b> cierre trazable</span>
+        <span class="inv"><b>INV-6</b> puntos atrasados sin ruido</span>
+        <span class="inv"><b>INV-7</b> consumo como reparto</span>
+        <span class="inv"><b>INV-8</b> evidencia con canal</span>
+        <span class="inv"><b>INV-9</b> métrica incompleta marcada</span>
+        <span class="inv"><b>INV-10</b> ruta planeada intacta</span>
+        <span class="inv"><b>INV-11</b> ruteo solo por el backend</span>
+        <span class="inv"><b>INV-12</b> pin capturado una vez</span>
+        <span class="inv"><b>INV-13</b> ETA y alertas en el backend</span>
+        <span class="inv"><b>INV-14</b> cola offline</span>
+        <span class="inv"><b>INV-15</b> aislamiento por empresa</span>
+        <span class="inv"><b>INV-16</b> firma inmutable</span>
+        <span class="inv"><b>INV-17</b> punto inmutable</span>
+        <span class="inv"><b>INV-18</b> sin fechas retroactivas</span>
+        <span class="inv"><b>INV-19</b> se corrige la persona</span>
+        <span class="inv"><b>INV-20</b> retención de tres años</span>
+        <span class="inv"><b>INV-21</b> la cadena manda la ruta</span>
+      </div>
+
+      <h3 style="margin-top:30px">Decisiones técnicas heredadas</h3>
+      <p class="sec-dek">Contratos de entrada: la arquitectura no las rediscute.</p>
+      <div class="inv-grid">
+        <span class="inv"><b>D-1</b> FMC130 MCIB0 en cabina</span>
+        <span class="inv"><b>D-2</b> Traccar, búfer corto</span>
+        <span class="inv"><b>D-3</b> normalizador único en Node</span>
+        <span class="inv"><b>D-4</b> Traccar propio, sin red compartida</span>
+        <span class="inv"><b>D-5</b> push + barrido idempotente</span>
+        <span class="inv"><b>D-6</b> nunca descarte silencioso</span>
+        <span class="inv"><b>D-7</b> SIM 100 MB, reporte 60/300 s</span>
+        <span class="inv"><b>D-8</b> aviso solo por tablero</span>
+        <span class="inv"><b>D-9</b> una instalación por empresa</span>
+        <span class="inv"><b>D-10</b> extracto de OSRM propio, mensual</span>
+        <span class="inv"><b>D-11</b> sesión opaca y cuatro roles web</span>
+      </div>
+
+      <div class="note">
+        <p><b>Cambio de alcance confirmado el 2026-12-06.</b> La venta a otra distribuidora no se resuelve con multiempresa en la base: <b>cada empresa vive en su propio VPS</b>. A-9 queda cerrada con esa respuesta y deja de ser una pregunta de modelo de datos.</p>
+      </div>
+    </section>
+
+    <!-- 02 -->
+    <section id="acoplamientos">
+      <div class="sec-head"><span class="sec-num">02</span><h2>Radar de acoplamientos</h2></div>
+      <p class="sec-dek">Señales que atraviesan más de una épica y que un constructor aislado resolvería distinto. No son tablas ni endpoints: son reglas compartidas.</p>
+      <div class="scroll">
+        <table>
+          <thead><tr><th>Señal</th><th>Dónde aparece</th><th>Qué obliga</th></tr></thead>
+          <tbody>
+            <tr><td>Fuente declarada en cada punto</td><td class="num">INV-1 · E05 · E07</td><td>El punto guarda su procedencia y la lectura puede preferir una fuente sin borrar la otra</td></tr>
+            <tr><td>Orden por hora de origen</td><td class="num">INV-2 · INV-6 · E05</td><td>La línea de tiempo ordena por hora del equipo, no por hora de llegada al servidor</td></tr>
+            <tr><td>Cierre único con reconciliación tardía</td><td class="num">E05 · E06 · E08</td><td>Un viaje cerrado sigue aceptando puntos; el veredicto se recalcula y la comparación espera</td></tr>
+            <tr><td>Veredicto de continuidad como puerta</td><td class="num">KR-1.2 · E06 · E08</td><td>El umbral vive en un solo lugar (OQ-14) y todas las métricas lo consultan</td></tr>
+            <tr><td>Geocerca como evidencia, no estado</td><td class="num">INV-4 · E05</td><td>El arribo se registra y no mueve el pedido; la salida del corredor alerta sin cerrar</td></tr>
+            <tr><td>Cierre manual como acto del supervisor</td><td class="num">INV-3 · INV-5 · OQ-4</td><td>Autor y hora en todo acto manual; ninguna métrica incompleta culpa al operador</td></tr>
+            <tr><td>La unidad como sujeto</td><td class="num">D-5 · E04 · E05 · E08</td><td>El equipo y el operador son procedencia, nunca llave del dato operativo</td></tr>
+            <tr><td>Identidad generada en el cliente</td><td class="num">INV-14 · E03</td><td>El evento de campo se identifica antes de sincronizar, para que el reintento no lo duplique</td></tr>
+          </tbody>
+        </table>
+      </div>
+    </section>
+
+    <!-- 03 -->
+    <section id="paradigma">
+      <div class="sec-head"><span class="sec-num">03</span><h2>Paradigma y límites</h2></div>
+
+      <div class="tight">
+        <p><b>Monolito modular, un despliegue, contextos por capacidad.</b> Node.js con módulos de dominio separados por carpeta y por esquema lógico; un solo artefacto desplegable y una sola base de negocio (el búfer de Traccar es una instancia aparte y desechable). No hay microservicios: con 40 unidades y una persona operando, la red entre servicios es un costo sin beneficio.</p>
+        <p><b>La unidad es el agregado raíz operativo.</b> Todo lo que se mide cuelga de ella: viaje, punto, consumo, alerta. La geocerca no le pertenece —se define por ruta o por sitio y la unidad solo se evalúa contra ella— y el viaje es una ventana sobre la unidad, no su dueño.</p>
+        <p><b>La telemetría es append-only; todo lo demás es consulta.</b> Los puntos entran y no se corrigen (INV-17). Lo que se deriva de ellos —posición viva, veredicto, comparaciones— se materializa para leerse rápido y se recalcula cuando llega historia atrasada.</p>
+      </div>
+
+      <figure class="figure">
+        <svg viewBox="0 0 920 470" role="img" aria-label="Los clientes llaman a la API, que llama a los módulos de dominio; cada módulo escribe en PostgreSQL y la API llama a OSRM por la red interna.">
+          <rect class="box" x="40" y="20" width="240" height="64"></rect>
+          <text class="t b" x="56" y="46">Web</text>
+          <text class="t s" x="56" y="64">ventas · despacho · monitoreo</text>
+
+          <rect class="box" x="40" y="110" width="240" height="64"></rect>
+          <text class="t b" x="56" y="136">App del operador</text>
+          <text class="t s" x="56" y="154">React Native · sin sesión propia</text>
+
+          <rect class="box api" x="350" y="20" width="200" height="154"></rect>
+          <text class="t b" x="450" y="86" text-anchor="middle">API HTTP</text>
+          <text class="t s" x="450" y="106" text-anchor="middle">backend Node.js</text>
+
+          <rect class="box" x="610" y="45" width="150" height="56"></rect>
+          <text class="t b" x="685" y="69" text-anchor="middle">OSRM</text>
+          <text class="t s" x="685" y="86" text-anchor="middle">red interna</text>
+
+          <path class="edge" d="M280,52 L350,52" marker-end="url(#mk)"></path>
+          <path class="edge" d="M280,142 L350,142" marker-end="url(#mk)"></path>
+          <path class="edge" d="M550,73 L610,73" marker-end="url(#mk)"></path>
+
+          <path class="edge" d="M450,174 L450,200 M90,200 L830,200"></path>
+          <path class="edge" d="M105,200 L105,236" marker-end="url(#mk)"></path>
+          <path class="edge" d="M247,200 L247,236" marker-end="url(#mk)"></path>
+          <path class="edge" d="M389,200 L389,236" marker-end="url(#mk)"></path>
+          <path class="edge" d="M531,200 L531,236" marker-end="url(#mk)"></path>
+          <path class="edge" d="M673,200 L673,236" marker-end="url(#mk)"></path>
+          <path class="edge" d="M815,200 L815,236" marker-end="url(#mk)"></path>
+
+          <rect class="box" x="40" y="240" width="130" height="58"></rect>
+          <text class="t b" x="105" y="264" text-anchor="middle" style="font-size:12px">Comercial</text>
+          <text class="t s" x="105" y="282" text-anchor="middle">pedidos y pin</text>
+
+          <rect class="box" x="182" y="240" width="130" height="58"></rect>
+          <text class="t b" x="247" y="264" text-anchor="middle" style="font-size:12px">Despacho</text>
+          <text class="t s" x="247" y="282" text-anchor="middle">viajes</text>
+
+          <rect class="box" x="324" y="240" width="130" height="58"></rect>
+          <text class="t b" x="389" y="264" text-anchor="middle" style="font-size:12px">Telemetría</text>
+          <text class="t s" x="389" y="282" text-anchor="middle">ingesta y consulta</text>
+
+          <rect class="box" x="466" y="240" width="130" height="58"></rect>
+          <text class="t b" x="531" y="264" text-anchor="middle" style="font-size:12px">Combustible</text>
+          <text class="t s" x="531" y="282" text-anchor="middle">cargas y tramos</text>
+
+          <rect class="box" x="608" y="240" width="130" height="58"></rect>
+          <text class="t b" x="673" y="264" text-anchor="middle" style="font-size:12px">Dispositivos</text>
+          <text class="t s" x="673" y="282" text-anchor="middle">alta y salud</text>
+
+          <rect class="box" x="750" y="240" width="130" height="58"></rect>
+          <text class="t b" x="815" y="264" text-anchor="middle" style="font-size:12px">Análisis</text>
+          <text class="t s" x="815" y="280" text-anchor="middle">comparaciones</text>
+          <text class="t s" x="815" y="292" text-anchor="middle">y veredicto</text>
+
+          <path class="edge" d="M105,298 L105,367" marker-end="url(#mk)"></path>
+          <path class="edge" d="M247,298 L247,367" marker-end="url(#mk)"></path>
+          <path class="edge" d="M389,298 L389,367" marker-end="url(#mk)"></path>
+          <path class="edge" d="M531,298 L531,367" marker-end="url(#mk)"></path>
+          <path class="edge" d="M673,298 L673,367" marker-end="url(#mk)"></path>
+          <path class="edge" d="M815,298 L815,367" marker-end="url(#mk)"></path>
+
+          <rect class="box db" x="40" y="370" width="840" height="58"></rect>
+          <text class="t b" x="60" y="396">PostgreSQL</text>
+          <text class="t s" x="60" y="414">datos de negocio y telemetría particionada por mes</text>
+
+          <text class="t s" x="460" y="444" text-anchor="middle" style="font-size:10px">una sola dirección de dependencia: el dominio no conoce HTTP, ni la base, ni el mapa</text>
+        </svg>
+        <figcaption>El dominio no conoce HTTP, ni la base, ni el mapa. Los clientes nunca hablan con OSRM ni con el localizador (INV-11).</figcaption>
+      </figure>
+
+      <h3 style="margin-top:30px">Autenticación, tenencia y auditoría</h3>
+      <p>Una empresa por instalación (AD-1), así que no hay filtro de empresa en las consultas: el límite es el despliegue. Los roles web con sesión opaca en PostgreSQL son <b>vendedor</b>, <b>supervisor</b>, <b>dueño</b> y <b>administrador</b> (AD-14, D-11); el operador no tiene cuenta (AD-5) y el cliente final firma sin cuenta. Todo acto manual —capturar o cancelar un pedido, cerrar un viaje, corregir tripulación, capturar eventos de mostrador— guarda <code>autor_id</code> derivado de la sesión y hora (INV-3, INV-5, INV-19).</p>
+
+      <h3 style="margin-top:30px">Ganchos de medición</h3>
+      <div class="stats">
+        <div class="stat"><div class="k">Estado de dispositivo</div><div class="l">KR-3.1 · no el último punto</div></div>
+        <div class="stat"><div class="k">Veredicto guardado</div><div class="l">KR-1.2 · al cerrar y reconciliar</div></div>
+        <div class="stat"><div class="k">Prueba cronometrada</div><div class="l">KR-1.1 · sin instrumentar</div></div>
+      </div>
+    </section>
+
+    <!-- 04 -->
+    <section id="decisiones">
+      <div class="sec-head"><span class="sec-num">04</span><h2>Decisiones</h2></div>
+      <p class="sec-dek">Catorce reglas que ningún constructor puede cambiar por su cuenta. Cada una dice a qué ata, qué evita y por qué. El <b>#</b> copia el enlace directo para citarla en un ticket.</p>
+
+      <div class="filterbar">
+        <label class="search">
+          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="11" cy="11" r="7"></circle><path d="M20 20l-4.5-4.5"></path></svg>
+          <input id="q" type="search" placeholder="Buscar en las decisiones…  /" aria-label="Buscar en las decisiones" autocomplete="off">
+        </label>
+        <span class="count" id="qcount">14 decisiones</span>
+        <div class="epics" id="epics" role="group" aria-label="Filtrar por épica">
+          <button data-f="all" aria-pressed="true">Todas</button>
+          <button data-f="global" aria-pressed="false">Atan todas</button>
+          <button data-f="E01" aria-pressed="false">E01</button>
+          <button data-f="E02" aria-pressed="false">E02</button>
+          <button data-f="E03" aria-pressed="false">E03</button>
+          <button data-f="E04" aria-pressed="false">E04</button>
+          <button data-f="E05" aria-pressed="false">E05</button>
+          <button data-f="E06" aria-pressed="false">E06</button>
+          <button data-f="E07" aria-pressed="false">E07</button>
+          <button data-f="E08" aria-pressed="false">E08</button>
+        </div>
+      </div>
+      <p class="count" id="hint" style="margin:2px 0 16px">AD-1, AD-3, AD-7, AD-11 y AD-14 atan todas las épicas y aplican siempre.</p>
+
+      <div class="ads" id="ads">
+
+        <article class="ad" id="ad-1" data-binds="all">
+          <div class="ad-top"><button class="badge" title="Copiar enlace">AD-1</button><h3>Una instalación por empresa</h3></div>
+          <div class="binds"><span class="all">todas las épicas</span></div>
+          <dl>
+            <dt>Evita</dt><dd>Que dos constructores metan <code>empresa_id</code> en tablas, índices y consultas «por si acaso», y que el aislamiento dependa de un <code>WHERE</code> que alguien puede olvidar.</dd>
+            <dt>Regla</dt><dd>Cada empresa es un despliegue completo con su VPS, su base, su OSRM y su Traccar. La base no lleva columna de empresa y ninguna consulta filtra por ella. Los reportes de una empresa nunca cruzan el despliegue. La empresa sigue existiendo como fila única de configuración —razón social, datos de reporte—, no como llave de ninguna tabla.</dd>
+            <dt>Por qué</dt><dd>Decisión del dueño (2026-12-06, D-9): el cliente compra una instalación, no una cuenta.</dd>
+          </dl>
+          <div class="after">Cumple <b>INV-15</b> por construcción: toda consulta ya está limitada a los datos de una empresa porque no hay otra empresa en la base.</div>
+        </article>
+
+        <article class="ad" id="ad-2" data-binds="E02 E04 E05 E07 E08">
+          <div class="ad-top"><button class="badge" title="Copiar enlace">AD-2</button><h3>La unidad es el sujeto del dato operativo</h3></div>
+          <div class="binds"><span>E02</span><span>E04</span><span>E05</span><span>E07</span><span>E08</span></div>
+          <dl>
+            <dt>Evita</dt><dd>Partir la historia de un camión al cambiarle el localizador, y atribuir un hecho a una persona o a un aparato cuando el sujeto real es la unidad.</dd>
+            <dt>Regla</dt><dd>Todo punto, viaje, tramo de consumo y alerta se ancla a la unidad. El dispositivo es procedencia del punto; el operador es atribución del viaje. Cambiar cualquiera de los dos no crea ni divide registros de la unidad.</dd>
+            <dt>Por qué</dt><dd>D-5 y la forma en que el dueño describe el sistema: todo gira en torno a las unidades.</dd>
+          </dl>
+          <div class="after">Cumple <b>INV-17</b> e <b>INV-19</b> sin casos especiales: los puntos no se tocan y la persona se corrige en el viaje.</div>
+        </article>
+
+        <article class="ad" id="ad-3" data-binds="all">
+          <div class="ad-top"><button class="badge" title="Copiar enlace">AD-3</button><h3>Un solo motor de datos</h3></div>
+          <div class="binds"><span class="all">todas las épicas</span></div>
+          <dl>
+            <dt>Evita</dt><dd>Un segundo motor para telemetría que obligue a dos respaldos, dos monitoreos y dos formas de consultar.</dd>
+            <dt>Regla</dt><dd>PostgreSQL es el único motor de datos, también para telemetría; la instancia de Traccar es el mismo motor, como búfer desechable. Los puntos viven en tablas particionadas por mes y la retención de tres años se resuelve archivando particiones, no borrando filas. No se agrega una extensión de series temporales.</dd>
+            <dt>Por qué</dt><dd>26 millones de puntos en tres años y menos de un punto por segundo de ingreso no justifican otra pieza que operar.</dd>
+          </dl>
+          <div class="after">Cumple <b>INV-20</b>: la partición más vieja se conserva hasta cumplir los tres años y el plazo exacto se fija en OQ-15.</div>
+        </article>
+
+        <article class="ad" id="ad-4" data-binds="E05">
+          <div class="ad-top"><button class="badge" title="Copiar enlace">AD-4</button><h3>La posición viva es una proyección</h3></div>
+          <div class="binds"><span>E05</span></div>
+          <dl>
+            <dt>Evita</dt><dd>Que cada refresco del mapa recorra la historia de 26 millones de puntos, y que dos pantallas muestren posiciones distintas del mismo camión.</dd>
+            <dt>Regla</dt><dd>El ingestor mantiene una fila por unidad con su última posición conocida, su hora de origen y su fuente. El mapa y cualquier vista de «dónde está ahora» leen esa fila y nunca la tabla histórica. La fila solo avanza: se sobrescribe únicamente con un punto de hora de origen mayor, así que un punto atrasado actualiza la historia y no la posición viva (INV-6).</dd>
+            <dt>Por qué</dt><dd>Con reporte cada 60 s en movimiento y cada 300 s detenido (D-7), la antigüedad del dato se juzga contra la ventana que corresponde al estado de la unidad: 90 s de silencio son una alarma con el camión andando y lo normal con el camión aparcado.</dd>
+          </dl>
+          <div class="after">Cumple <b>KR-3.2</b>: el corralón se lee de la proyección con hora de origen. <b>KR-3.1</b> no se lee de aquí sino del estado de dispositivo que escribe el ingestor: un equipo puede estar mudo y la última posición seguir pareciendo fresca.</div>
+        </article>
+
+        <article class="ad" id="ad-5" data-binds="E02 E03">
+          <div class="ad-top"><button class="badge" title="Copiar enlace">AD-5</button><h3>El operador no tiene sesión propia</h3></div>
+          <div class="binds"><span>E02</span><span>E03</span></div>
+          <dl>
+            <dt>Evita</dt><dd>Dos fuentes de identidad para el mismo hecho —la sesión y la asignación— que se contradicen cuando alguien presta el teléfono.</dd>
+            <dt>Regla</dt><dd>La app se autentica por dispositivo. La identidad del operador en una entrega viene del viaje asignado y de su corrección registrada, nunca de la sesión. Ningún permiso se deriva de la sesión del operador.</dd>
+            <dt>Por qué</dt><dd>El dueño lo dijo sin rodeos: el sistema mide unidades, y la asignación ya dice quién iba.</dd>
+          </dl>
+          <div class="after">Cumple <b>INV-19</b>: si la tripulación se corrige, el cambio queda en el viaje con autor y hora.</div>
+        </article>
+
+        <article class="ad" id="ad-6" data-binds="E05 E06 E08">
+          <div class="ad-top"><button class="badge" title="Copiar enlace">AD-6</button><h3>El veredicto se guarda por viaje</h3></div>
+          <div class="binds"><span>E05</span><span>E06</span><span>E08</span></div>
+          <dl>
+            <dt>Evita</dt><dd>Que el mapa, la comparación y el reporte calculen «completo» cada uno a su manera, y que el mismo viaje sea completo en una pantalla e incompleto en otra.</dd>
+            <dt>Regla</dt><dd>Cada viaje guarda un veredicto de continuidad —completo, incompleto o excluido— que se recalcula al cerrar y cada vez que entra telemetría atrasada dentro del plazo de reconciliación. Toda métrica que dependa de la completitud lee ese veredicto.</dd>
+            <dt>Por qué</dt><dd>KR-1.2 y KR-2.1 se miden con él, y OQ-14 fija un solo umbral.</dd>
+          </dl>
+          <div class="after">Cumple <b>INV-9</b>: la marca de incompleto viaja con el dato y no se re-deriva.</div>
+        </article>
+
+        <article class="ad" id="ad-7" data-binds="all">
+          <div class="ad-top"><button class="badge" title="Copiar enlace">AD-7</button><h3>Un despliegue por compose, sin orquestador</h3></div>
+          <div class="binds"><span class="all">todas las épicas</span></div>
+          <dl>
+            <dt>Evita</dt><dd>Que la instalación de un cliente crezca a Kubernetes y que cada VPS se vuelva distinto.</dd>
+            <dt>Regla</dt><dd>Cada instalación es un <code>docker-compose</code> con la API, el worker de ingesta, PostgreSQL, OSRM, Traccar y su base, y el proxy. No hay orquestador, ni cola externa, ni caché distribuida. La configuración va por variables de entorno; el esquema avanza por migraciones versionadas.</dd>
+            <dt>Por qué</dt><dd>AD-1 multiplica las instalaciones: lo repetible importa más que lo escalable.</dd>
+          </dl>
+        </article>
+
+        <article class="ad" id="ad-8" data-binds="E03 E05 E07">
+          <div class="ad-top"><button class="badge" title="Copiar enlace">AD-8</button><h3>Una sola ingesta para las tres modalidades</h3></div>
+          <div class="binds"><span>E03</span><span>E05</span><span>E07</span></div>
+          <dl>
+            <dt>Evita</dt><dd>Un camino para el localizador y otro para el teléfono, con reglas de hora, deduplicación y unidad distintas.</dd>
+            <dt>Regla</dt><dd>El normalizador es el único escritor de telemetría, reciba de Traccar o de la app. Aplica la misma llave idempotente, la misma conversión de unidades y la misma regla de deduplicación. Ningún cliente escribe telemetría por su cuenta.</dd>
+            <dt>Por qué</dt><dd>D-3 lo fijó y D-5 lo detalló; aquí se extiende al teléfono para que no nazca un segundo camino.</dd>
+          </dl>
+          <div class="after">Cumple <b>INV-1</b>, <b>INV-2</b> e <b>INV-6</b> en un solo lugar.</div>
+        </article>
+
+        <article class="ad" id="ad-9" data-binds="E05">
+          <div class="ad-top"><button class="badge" title="Copiar enlace">AD-9</button><h3>El mapa vivo se sirve por eventos del servidor</h3></div>
+          <div class="binds"><span>E05</span></div>
+          <dl>
+            <dt>Evita</dt><dd>Dos transportes de tiempo real para la misma pantalla y un canal de vuelta que nadie usa.</dd>
+            <dt>Regla</dt><dd>El tablero consume un flujo de eventos del servidor (SSE) y el backend empuja la proyección de posición viva. La app del operador no usa el flujo: sincroniza por HTTP. En v1 no hay WebSocket.</dd>
+            <dt>Por qué</dt><dd>El mapa solo escucha; SSE reconecta solo, atraviesa proxies y no necesita biblioteca de canal bidireccional.</dd>
+          </dl>
+          <div class="after">Cumple <b>AD-4</b>: el flujo empuja la proyección, nunca la historia.</div>
+        </article>
+
+        <article class="ad" id="ad-10" data-binds="E05 E08">
+          <div class="ad-top"><button class="badge" title="Copiar enlace">AD-10</button><h3>La geometría se calcula en el backend, no en la base</h3></div>
+          <div class="binds"><span>E05</span><span>E08</span></div>
+          <dl>
+            <dt>Evita</dt><dd>Dos implementaciones de «distancia al corredor» —una en SQL y otra en código— que discrepen sobre el mismo punto.</dd>
+            <dt>Regla</dt><dd>La ruta planeada y las geocercas se guardan como coordenadas. El cálculo de distancia a polilínea, radio y cruce de geocerca vive en un solo módulo compartido por el ingestor y los reportes. No se agrega PostGIS.</dd>
+            <dt>Por qué</dt><dd>24 000 puntos al día no necesitan índice espacial, y AD-1 multiplica por instalación cada pieza que hay que operar.</dd>
+          </dl>
+          <div class="after">Si aparece una consulta espacial masiva que el módulo no pueda sostener, se revisa como <b>decisión nueva</b>; no se resuelve agregando la extensión a escondidas.</div>
+        </article>
+
+        <article class="ad" id="ad-11" data-binds="all">
+          <div class="ad-top"><button class="badge" title="Copiar enlace">AD-11</button><h3>API e ingesta en procesos separados</h3></div>
+          <div class="binds"><span class="all">todas las épicas</span></div>
+          <dl>
+            <dt>Evita</dt><dd>Que un reporte mensual pesado retrase la ingesta de telemetría y que reiniciar el ingestor corte las sesiones del tablero.</dd>
+            <dt>Regla</dt><dd>La instalación corre dos contenedores desde la misma imagen: <code>api</code> y <code>worker</code>. El cursor del barrido y el estado de los trabajos viven en la base. No hay estado compartido en memoria.</dd>
+            <dt>Por qué</dt><dd>Aislamiento de fallos sin pagar un orquestador.</dd>
+          </dl>
+        </article>
+
+        <article class="ad" id="ad-12" data-binds="E01">
+          <div class="ad-top"><button class="badge" title="Copiar enlace">AD-12</button><h3>La captura del pin no admite excepciones de cobertura</h3></div>
+          <div class="binds"><span>E01</span></div>
+          <dl>
+            <dt>Evita</dt><dd>Que un pin fuera del extracto se guarde con un tiempo estimado inventado o vacío, y que la falta de cobertura se lea como una falla del sistema.</dd>
+            <dt>Regla</dt><dd>La captura del pin produce uno de tres resultados y los nombra: ruta disponible, fuera de cobertura, ruteo no disponible. Solo el primero persiste el punto y su tiempo estimado. Los otros dos bloquean la captura con un mensaje explícito y distinto; no hay ruta de excepción, ni tiempo estimado nulo, ni guardado parcial (INV-12).</dd>
+            <dt>Por qué</dt><dd>Decisión del dueño (2026-12-06): advertir siempre y no permitir excepciones.</dd>
+          </dl>
+          <div class="after">«Ruteo no disponible» se registra como <b>incidente operativo</b>, porque es una falla y no una regla de negocio; «fuera de cobertura» no es un incidente, es la frontera del servicio.</div>
+        </article>
+
+        <article class="ad" id="ad-13" data-binds="E01 E05">
+          <div class="ad-top"><button class="badge" title="Copiar enlace">AD-13</button><h3>El extracto de OSRM se corta por instalación y se reconstruye por calendario</h3></div>
+          <div class="binds"><span>E01</span><span>E05</span></div>
+          <dl>
+            <dt>Evita</dt><dd>Que una instalación cargue un mapa que no le toca, y que la reconstrucción ocurra en horario de despacho o sin forma de volver atrás.</dd>
+            <dt>Regla</dt><dd>Cada instalación corta su propio extracto con un radio de 200 km alrededor de su centro de distribución —el doble del radio operativo— y lo reconstruye el primer domingo de cada mes a las 03:00 local, más a demanda cuando se abre un centro nuevo o cambia una vía de la que depende la operación. Reconstruir es administración fuera de línea: un script de <code>infra/</code>, no una tarea de la aplicación.</dd>
+            <dt>Por qué</dt><dd>El corte mensual cuesta minutos y ~1 GB de pico, y el doble de radio mantiene los destinos servidos lejos del borde, donde las vías quedan cortadas y una ruta puede salir corta y falsa (D-10).</dd>
+          </dl>
+          <div class="after"><b>Cambio:</b> se construye en un directorio nuevo, se valida con ~20 rutas fijas del centro a los poblados que atiende la operación comparadas contra el extracto vigente, y solo entonces se reapunta el volumen y se reinicia el contenedor. El directorio anterior se conserva para volver en un comando. <b>La cobertura se define por respuesta y no por distancia:</b> «fuera de cobertura» es que OSRM no devuelve ruta.</div>
+        </article>
+
+        <article class="ad" id="ad-14" data-binds="all">
+          <div class="ad-top"><button class="badge" title="Copiar enlace">AD-14</button><h3>Sesión opaca en PostgreSQL y cuatro roles web separados</h3></div>
+          <div class="binds"><span class="all">todas las épicas</span></div>
+          <dl>
+            <dt>Evita</dt><dd>Tokens en <code>localStorage</code> sin revocación inmediata, mezcla de permisos entre mostrador, despacho, auditoría y administración de cuentas, y bloqueo del despliegue al desactivar al único administrador.</dd>
+            <dt>Regla</dt><dd>La web usa sesión opaca en PostgreSQL con cookie <code>HttpOnly</code>, <code>SameSite=Lax</code> y <code>Secure</code> bajo TLS, expiración de 12 h por inactividad (<i>sliding</i>) y tope de 7 días, con revocación instantánea ante baja, cambio de rol o reseteo. Credenciales con <code>username</code> único y hash <code>scrypt</code> (o <code>argon2id</code>); un rol fijo por cuenta validado por capacidad en el backend: <code>vendedor</code> (exclusivo E01), <code>supervisor</code> (E02, mostrador E03, E04, E05, E07), <code>dueño</code> (solo lectura operativa y auditoría E05/E06/E08) y <code>administrador</code> (usuarios, roles, reseteo temporal con cambio obligatorio al siguiente ingreso y datos de empresa AD-1, sin permisos operativos ni de auditoría y sin poder desactivar al último administrador activo). Primer <code>administrador</code> sembrado por script CLI en <code>infra/</code>.</dd>
+            <dt>Por qué</dt><dd>Cierra OQ-13 / A-4 (D-11): da revocación instantánea y compatibilidad nativa con SSE (AD-9) sin caché distribuida, y desacopla la gestión de cuentas de la auditoría del dueño.</dd>
+          </dl>
+          <div class="after">El operador en <code>apps/mobile</code> mantiene autenticación por dispositivo sin cuenta (<b>AD-5</b>).</div>
+        </article>
+
+        <div class="empty" id="empty" hidden>Ninguna decisión coincide. Prueba otra palabra o vuelve a «Todas».</div>
+      </div>
+    </section>
+
+    <!-- 05 -->
+    <section id="convenciones">
+      <div class="sec-head"><span class="sec-num">05</span><h2>Convenciones de consistencia</h2></div>
+      <div class="scroll">
+        <table>
+          <thead><tr><th>Asunto</th><th>Convención</th></tr></thead>
+          <tbody>
+            <tr><td>Idioma del dominio</td><td>Español para sustantivos y estados; inglés para código, tablas y columnas</td></tr>
+            <tr><td>Identificadores de negocio</td><td>UUIDv7, generados donde nace el hecho —también en el teléfono sin conexión— para que el reintento no duplique</td></tr>
+            <tr><td>Identificadores de telemetría</td><td>Llave de contenido: hash de IMEI, hora de fix y coordenadas; nunca el <code>positionId</code> de Traccar</td></tr>
+            <tr><td>Tiempo</td><td>Todo instante en UTC con zona; la hora de origen del punto manda y no se reescribe</td></tr>
+            <tr><td>Unidades</td><td>Velocidad en km/h dentro del sistema (Traccar entrega nudos y se convierte al ingerir); distancia en metros; combustible en litros con dos decimales</td></tr>
+            <tr><td>Dinero</td><td>Decimal exacto, nunca coma flotante</td></tr>
+            <tr><td>Mutación</td><td>Telemetría, firma y eventos de entrega son append-only; nada se edita ni se borra (INV-16, INV-17)</td></tr>
+            <tr><td>Fechas retroactivas</td><td>Rechazadas en cargas y cierres (INV-18)</td></tr>
+            <tr><td>Errores de API</td><td>Un sobre único con código, mensaje y campos inválidos; nunca trazas al cliente</td></tr>
+            <tr><td>Configuración</td><td>Variables de entorno; ningún secreto en el repositorio</td></tr>
+          </tbody>
+        </table>
+      </div>
+    </section>
+
+    <!-- 06 -->
+    <section id="stack">
+      <div class="sec-head"><span class="sec-num">06</span><h2>Stack</h2></div>
+      <div class="scroll">
+        <table>
+          <thead><tr><th>Nombre</th><th>Versión</th><th>Nota</th></tr></thead>
+          <tbody>
+            <tr><td>Node.js</td><td class="num">26 LTS</td><td>LTS desde octubre de 2026, soporte hasta 2029. Node 24 LTS es la salida si una dependencia se atrasa</td></tr>
+            <tr><td>PostgreSQL</td><td class="num">18.x</td><td>Elegido sobre 19 (publicado el 19 de noviembre de 2026) por madurez de tres semanas; se sube a 19 cuando haya un par de versiones menores</td></tr>
+            <tr><td>Docker Compose</td><td class="num">v2</td><td>AD-7</td></tr>
+            <tr><td>Traccar</td><td class="num">6.x</td><td>Se fija la versión en la instalación y se actualiza a mano (D-4)</td></tr>
+            <tr><td>OSRM</td><td class="num">última estable</td><td>Extracto propio de cada instalación, 200 km a la redonda; reconstrucción mensual (AD-13)</td></tr>
+            <tr><td>React</td><td class="num">19.x</td><td>Web de ventas, despacho y monitoreo</td></tr>
+            <tr><td>React Native</td><td class="num">por fijar</td><td>Con la versión de Expo vigente al iniciar la app; no se fija aquí para no envejecer el documento</td></tr>
+          </tbody>
+        </table>
+      </div>
+      <p class="sec-dek" style="margin-top:14px">No se fija versión de React Native ni de Expo todavía: son decisiones de E03 y se verifican al abrir esa épica.</p>
+    </section>
+
+    <!-- 07 -->
+    <section id="semilla">
+      <div class="sec-head"><span class="sec-num">07</span><h2>Semilla estructural y operación</h2></div>
+
+      <h3>Servicios por instalación</h3>
+      <div class="scroll">
+        <table>
+          <thead><tr><th>Servicio</th><th>Función</th><th>Estado</th></tr></thead>
+          <tbody>
+            <tr><td class="num">api</td><td>HTTP, tiempo real, cálculo de ETA y alertas</td><td>stateless</td></tr>
+            <tr><td class="num">worker</td><td>Ingesta de Traccar, barrido de reconciliación, trabajos de cierre y recálculo</td><td>stateless con cursor en base</td></tr>
+            <tr><td class="num">postgres</td><td>Datos de negocio y telemetría particionada</td><td>con volumen</td></tr>
+            <tr><td class="num">osrm</td><td>Ruteo; sin puertos públicos</td><td>stateless, reconstruible</td></tr>
+            <tr><td class="num">traccar</td><td>Puente de protocolo con su búfer</td><td>con volumen corto (14 días)</td></tr>
+            <tr><td class="num">traccar-db</td><td>Búfer de Traccar</td><td>con volumen corto</td></tr>
+            <tr><td class="num">proxy</td><td>TLS y entrada única</td><td>stateless</td></tr>
+          </tbody>
+        </table>
+      </div>
+
+      <figure class="figure">
+        <svg viewBox="0 0 920 270" role="img" aria-label="Cadena de telemetría: equipos en las unidades hacia Traccar, de ahí a la ingesta, que escribe la proyección de posición viva que lee el tablero.">
+          <rect class="box" x="20" y="40" width="210" height="64"></rect>
+          <text class="t b" x="36" y="66">Equipos</text>
+          <text class="t s" x="36" y="84">en las unidades</text>
+
+          <rect class="box" x="290" y="40" width="210" height="64"></rect>
+          <text class="t b" x="306" y="66">Traccar</text>
+          <text class="t s" x="306" y="84">búfer de 14 días</text>
+
+          <rect class="box api" x="560" y="40" width="210" height="64"></rect>
+          <text class="t b" x="576" y="66">Ingesta</text>
+          <text class="t s" x="576" y="84">normaliza y deduplica</text>
+
+          <path class="edge" d="M230,72 L290,72" marker-end="url(#mk)"></path>
+          <path class="edge" d="M500,72 L560,72" marker-end="url(#mk)"></path>
+
+          <path class="edge" d="M665,104 L665,132 L410,132 L410,160" marker-end="url(#mk)"></path>
+
+          <rect class="box" x="290" y="160" width="210" height="64"></rect>
+          <text class="t b" x="306" y="186">Proyección</text>
+          <text class="t s" x="306" y="204">última posición con hora</text>
+
+          <rect class="box" x="20" y="160" width="210" height="64"></rect>
+          <text class="t b" x="36" y="186">Tablero</text>
+          <text class="t s" x="36" y="204">SSE · solo lectura</text>
+
+          <path class="edge" d="M290,192 L236,192" marker-end="url(#mk)"></path>
+        </svg>
+        <figcaption>El punto pertenece a la unidad, no al cierre ni al aparato. Un punto atrasado actualiza la historia; la proyección solo avanza con hora de origen mayor.</figcaption>
+      </figure>
+
+      <h3 style="margin-top:30px">Envolvente operativo</h3>
+      <div class="stats">
+        <div class="stat"><div class="k">~24 000</div><div class="l">puntos al día con 40 unidades</div></div>
+        <div class="stat"><div class="k">~26 M</div><div class="l">puntos en tres años</div></div>
+        <div class="stat"><div class="k">4–5,5 GB</div><div class="l">RAM estimada en operación</div></div>
+        <div class="stat"><div class="k">8 / 16 GB</div><div class="l">alcanzan · permiten compartir host</div></div>
+      </div>
+      <div class="tight">
+        <p>Con un extracto de 200 km a la redonda, OSRM ocupa <b>~0,3 GB estimados</b> en operación y <b>~1 GB</b> en su pico de preprocesamiento: <b>el peso del host lo pone la telemetría retenida y el Postgres de negocio, no el ruteo</b>. La estimación suma 4–5,5 GB en operación, así que 8 GB alcanzan con margen y 16 GB dejan sitio para compartir el host; el número se mide en A-6. El host se dimensiona para 40 unidades y arranca con 10.</p>
+        <p>Respaldo diario de <code>postgres</code> con verificación semanal de restauración; el búfer de Traccar no se respalda porque no es fuente de verdad. Cada instalación tiene su propio despliegue; antes de tocar la de un cliente se pasa por una instalación de ensayo.</p>
+      </div>
+
+      <div class="note warn">
+        <p><b>Si el host se comparte con otra aplicación</b> —es viable y no cambia nada del diseño—: cada servicio corre con límite de memoria y de CPU y política de reinicio, para que el vecino no pueda hacer que el kernel mate a Postgres; el proxy es el único que ve dos redes y el puerto del protocolo de Traccar es de Geokontrol; y el host sigue siendo un solo punto de falla con una sola ventana de mantenimiento, así que no se comparte con el ERP ni con nada de lo que dependa la facturación del cliente. La instalación de ensayo, en ese caso, va en otra máquina.</p>
+      </div>
+
+      <h3 style="margin-top:30px">Semilla de directorios</h3>
+      <p class="sec-dek">Monorepo, según <code>AGENTS.md</code>.</p>
+      <pre>apps/api        módulos de dominio y HTTP
+apps/worker     ingesta, barrido y trabajos
+apps/web        React
+apps/mobile     React Native (E03)
+packages/core   entidades, reglas y contratos compartidos
+infra/          compose, migraciones y operación</pre>
+
+      <h3 style="margin-top:30px">Entidades y relaciones</h3>
+      <figure class="figure">
+        <svg viewBox="0 0 920 300" role="img" aria-label="La unidad es el centro: abre viajes, produce puntos, lleva a lo sumo un dispositivo, consume tramos y dispara alertas.">
+          <rect class="box hub" x="370" y="112" width="180" height="72"></rect>
+          <text class="t light" x="460" y="143" text-anchor="middle">UNIDAD</text>
+          <text class="t lights" x="460" y="161" text-anchor="middle">agregado raíz</text>
+
+          <rect class="box" x="60" y="24" width="170" height="52"></rect>
+          <text class="t b" x="76" y="46">VIAJE</text>
+          <text class="t s" x="76" y="63">abre · 1..N</text>
+
+          <rect class="box" x="60" y="112" width="170" height="52"></rect>
+          <text class="t b" x="76" y="134">PUNTO_TELEMETRIA</text>
+          <text class="t s" x="76" y="151">produce · 1..N</text>
+
+          <rect class="box" x="60" y="200" width="170" height="52"></rect>
+          <text class="t b" x="76" y="222">DISPOSITIVO</text>
+          <text class="t s" x="76" y="239">lleva · 0..1</text>
+
+          <rect class="box" x="690" y="24" width="180" height="52"></rect>
+          <text class="t b" x="706" y="46">TRAMO_CONSUMO</text>
+          <text class="t s" x="706" y="63">consume · 1..N</text>
+
+          <rect class="box" x="690" y="200" width="180" height="52"></rect>
+          <text class="t b" x="706" y="222">ALERTA</text>
+          <text class="t s" x="706" y="239">dispara · 1..N</text>
+
+          <path class="edge" d="M380,112 L236,60" marker-end="url(#mk)"></path>
+          <path class="edge" d="M370,140 L236,138" marker-end="url(#mk)"></path>
+          <path class="edge" d="M380,184 L236,222" marker-end="url(#mk)"></path>
+          <path class="edge" d="M540,112 L684,60" marker-end="url(#mk)"></path>
+          <path class="edge" d="M540,184 L684,222" marker-end="url(#mk)"></path>
+        </svg>
+        <figcaption>Un viaje puede no tener paradas —un traslado, una carga de combustible— y siempre puede tener ruta planeada. Ninguna geocerca pertenece a la unidad: se define por ruta o por sitio y la unidad solo se evalúa contra ella.</figcaption>
+      </figure>
+
+      <div class="scroll">
+        <table>
+          <thead><tr><th>Relación</th><th>Cardinalidad</th><th>Lectura</th></tr></thead>
+          <tbody>
+            <tr><td class="num">UNIDAD → VIAJE</td><td>1 · N</td><td>La unidad abre viajes; el viaje es una ventana sobre la unidad</td></tr>
+            <tr><td class="num">UNIDAD → PUNTO_TELEMETRIA</td><td>1 · N</td><td>Cada punto pertenece a la unidad; el IMEI es procedencia</td></tr>
+            <tr><td class="num">UNIDAD → DISPOSITIVO</td><td>1 · 0..1</td><td>Una unidad lleva a lo sumo un equipo instalado a la vez</td></tr>
+            <tr><td class="num">VIAJE → RUTA_PLANEADA</td><td>1 · 0..1</td><td>Ruta intacta (INV-10); el corredor se deriva de ella</td></tr>
+            <tr><td class="num">VIAJE → PARADA</td><td>1 · 0..N</td><td>Puede no tener paradas: traslado o carga de combustible</td></tr>
+            <tr><td class="num">PARADA ↔ PEDIDO</td><td>0..N · 0..N</td><td>Una parada agrupa pedidos; un pedido puede moverse entre paradas planificadas</td></tr>
+            <tr><td class="num">PEDIDO → PUNTO_ENTREGA</td><td>N · 1</td><td>El pin verificado se captura una vez y no se re-geocodifica</td></tr>
+            <tr><td class="num">VIAJE → VEREDICTO</td><td>1 · 0..1</td><td>Completo, incompleto o excluido; se recalcula con historia atrasada</td></tr>
+            <tr><td class="num">UNIDAD → TRAMO_CONSUMO</td><td>1 · N</td><td>El consumo se atribuye por reparto a la unidad (INV-7)</td></tr>
+            <tr><td class="num">TRAMO_CONSUMO → CARGA_COMBUSTIBLE</td><td>1 · N</td><td>Una carga cierra un tramo y abre el siguiente</td></tr>
+            <tr><td class="num">RUTA_PLANEADA → GEOCERCA</td><td>1 · N</td><td>El corredor es una geocerca de la ruta</td></tr>
+            <tr><td class="num">SITIO → GEOCERCA</td><td>1 · N</td><td>El corralón es una geocerca del sitio, con horario propio (OQ-12)</td></tr>
+            <tr><td class="num">UNIDAD → ALERTA</td><td>1 · N</td><td>La alerta se dispara por la unidad, nunca por el operador</td></tr>
+            <tr><td class="num">VIAJE → EVENTO_ENTREGA</td><td>1 · N</td><td>Firma, evidencia y eventos de mostrador viven en el viaje</td></tr>
+          </tbody>
+        </table>
+      </div>
+    </section>
+
+    <!-- 08 -->
+    <section id="contratos">
+      <div class="sec-head"><span class="sec-num">08</span><h2>Índice de contratos</h2></div>
+      <p class="sec-dek">Qué está decidido, a qué épica pertenece y dónde vive el detalle. Las columnas e índices exactos se fijan en el diseño de cada épica.</p>
+      <div class="scroll">
+        <table>
+          <thead><tr><th>Contrato</th><th>Estado</th><th>Épica dueña</th><th>Ruta canónica</th></tr></thead>
+          <tbody>
+            <tr><td>Ingesta de telemetría <span class="sub">push + barrido, llave idempotente</span></td><td><span class="st d">decided</span></td><td class="num">E05</td><td>se detalla en el diseño de E05</td></tr>
+            <tr><td>Alta de dispositivos por lote</td><td><span class="st d">decided</span></td><td class="num">E07</td><td><a href="../E07-dispositivos/hoja-de-instalacion.md">hoja de instalación</a> y el diseño de E07</td></tr>
+            <tr><td>Captura y persistencia del pin (Google) <span class="sub">ruta disponible · fuera de cobertura · ruteo no disponible</span></td><td><span class="st d">decided</span></td><td class="num">E01</td><td>se detalla en el diseño de E01 (AD-12)</td></tr>
+            <tr><td>Ruteo interno <span class="sub">OSRM, solo backend</span></td><td><span class="st d">decided</span></td><td class="num">E01 · E02</td><td>se detalla en el diseño de E01 (AD-13)</td></tr>
+            <tr><td>Autenticación, sesiones y gestión de cuentas</td><td><span class="st d">decided</span></td><td class="num">E01</td><td>se detalla en el diseño de E01 (AD-14, D-11)</td></tr>
+            <tr><td>Ruta planeada del viaje y corredor de geocercas</td><td><span class="st d">decided</span></td><td class="num">E02 · E08</td><td>se detalla en el diseño de E02 (AD-10, AD-13)</td></tr>
+            <tr><td>Veredicto de continuidad por viaje <span class="sub">completo · incompleto · excluido</span></td><td><span class="st d">decided</span></td><td class="num">E05 · E06</td><td>se detalla en el diseño de E05 (AD-6)</td></tr>
+            <tr><td>Folio del ERP como clave externa <span class="sub">no única · corrección · cancelación</span></td><td><span class="st d">decided</span></td><td class="num">E01 · E02</td><td>se detalla en el diseño de E01 y E02 (OQ-3)</td></tr>
+            <tr><td>Sincronización de la app y cola offline</td><td><span class="st o">open</span></td><td class="num">E03</td><td>se detalla en el diseño de E03</td></tr>
+            <tr><td>Estado del dispositivo y línea diaria</td><td><span class="st d">decided</span></td><td class="num">E07</td><td><a href="../E07-dispositivos/hoja-de-instalacion.md">hoja de instalación</a></td></tr>
+          </tbody>
+        </table>
+      </div>
+    </section>
+
+    <!-- 09 -->
+    <section id="capacidades">
+      <div class="sec-head"><span class="sec-num">09</span><h2>Mapa de capacidades</h2></div>
+      <div class="scroll">
+        <table>
+          <thead><tr><th>Épica</th><th>Capacidad</th><th>Módulo</th><th>Decisiones que la gobiernan</th></tr></thead>
+          <tbody>
+            <tr><td class="num">E01</td><td>Pedido con pin verificado</td><td><code>comercial</code></td><td>AD-7, AD-12, AD-13, AD-14 · INV-12</td></tr>
+            <tr><td class="num">E02</td><td>Agrupación y asignación</td><td><code>despacho</code></td><td>AD-2, AD-5, AD-13 · INV-19</td></tr>
+            <tr><td class="num">E03</td><td>Entrega firmada</td><td><code>despacho</code> + <code>apps/mobile</code></td><td>AD-5, AD-8 · INV-8, INV-14, INV-16</td></tr>
+            <tr><td class="num">E04</td><td>Combustible</td><td><code>combustible</code></td><td>AD-2, AD-6 · INV-7</td></tr>
+            <tr><td class="num">E05</td><td>Seguimiento en vivo</td><td><code>telemetría</code></td><td>AD-2, AD-4, AD-6, AD-8, AD-9, AD-10, AD-13 · INV-1 a INV-6</td></tr>
+            <tr><td class="num">E06</td><td>Comparación histórica</td><td><code>análisis</code></td><td>AD-6 · INV-9</td></tr>
+            <tr><td class="num">E07</td><td>Dispositivos</td><td><code>dispositivos</code></td><td>AD-2, AD-8 · D-1 a D-7</td></tr>
+            <tr><td class="num">E08</td><td>Planeado contra real</td><td><code>análisis</code> + <code>telemetría</code></td><td>AD-2, AD-6, AD-10 · INV-10</td></tr>
+          </tbody>
+        </table>
+      </div>
+      <p class="sec-dek" style="margin-top:14px">AD-1, AD-3, AD-7, AD-11 y AD-14 atan todas las épicas; la columna solo repite las que además son propias de esa capacidad.</p>
+    </section>
+
+    <!-- 10 -->
+    <section id="aplazadas">
+      <div class="sec-head"><span class="sec-num">10</span><h2>Decisiones aplazadas</h2></div>
+      <p class="sec-dek">Lo que esta espina decide no decidir, con dueño y época. Ninguna bloquea empezar E01.</p>
+      <div class="scroll">
+        <table>
+          <thead><tr><th>Decisión</th><th>Quién la toma</th><th>Cuándo</th></tr></thead>
+          <tbody>
+            <tr><td>Columnas, índices y payloads exactos de cada contrato</td><td>Diseño de épica</td><td>Al abrir cada épica</td></tr>
+            <tr><td>Medición del tamaño del VPS <span class="sub">estimación 4–5,5 GB; falta medirlo con el extracto real y 40 unidades</span></td><td>Arquitecto</td><td>Antes de E05 (A-6)</td></tr>
+            <tr><td>Umbrales de OQ-10 (plazo de reconciliación) y OQ-12 (horario del corralón)</td><td>Dueño</td><td>Antes de E05</td></tr>
+            <tr><td>Umbral del veredicto de continuidad (OQ-14)</td><td>Dueño y arquitecto</td><td>Antes de E05</td></tr>
+            <tr><td>Retención exacta de telemetría</td><td>Dueño y arquitecto</td><td>Antes de E05 (OQ-15)</td></tr>
+            <tr><td>Versión de React Native y Expo</td><td>Diseño de E03</td><td>Al abrir E03</td></tr>
+          </tbody>
+        </table>
+      </div>
+      <p class="sec-dek" style="margin-top:14px">Las preguntas abiertas del negocio (OQ-1 a OQ-15) viven en el PRD y no se repiten aquí; esta tabla solo registra lo que la arquitectura difiere.</p>
+    </section>
+
+    <footer>
+      <p><b>Documento canónico:</b> <a href="arch-spine-geokontrol.md">arch-spine-geokontrol.md</a> — esta vista es una proyección de lectura; si discrepan, manda el markdown.<br>
+      <b>Entradas:</b> <a href="../prd-geokontrol/prd-geokontrol.md">PRD de la iniciativa</a> · <a href="../../architecture-geokontrol/decisiones-tecnicas.md">registro de decisiones técnicas</a> · <a href="../E07-dispositivos/hoja-de-instalacion.md">hoja de instalación de E07</a></p>
+      <p class="mono">Geokontrol · espina de arquitectura · versión final, 2026-12-06</p>
+    </footer>
+
+  </main>
+</div>
+
+<div class="toast" id="toast">Enlace copiado</div>
+
+<script>
+(function(){
+  "use strict";
+
+  /* ---------- scroll spy ---------- */
+  var navLinks = Array.prototype.slice.call(document.querySelectorAll('#nav a'));
+  var sections = navLinks.map(function(a){ return document.querySelector(a.getAttribute('href')); }).filter(Boolean);
+  var byId = {};
+  navLinks.forEach(function(a){ byId[a.getAttribute('href').slice(1)] = a; });
+
+  if ('IntersectionObserver' in window) {
+    var visible = {};
+    var io = new IntersectionObserver(function(entries){
+      entries.forEach(function(e){
+        visible[e.target.id] = e.isIntersecting ? e.intersectionRatio : 0;
+      });
+      var best = null, bestVal = -1;
+      sections.forEach(function(s){
+        var v = visible[s.id] || 0;
+        if (v > bestVal) { bestVal = v; best = s.id; }
+      });
+      if (best && bestVal > 0) {
+        navLinks.forEach(function(a){ a.classList.remove('active'); });
+        byId[best].classList.add('active');
+      }
+    }, { rootMargin: '-20% 0px -60% 0px', threshold: [0, .15, .5, 1] });
+    sections.forEach(function(s){ io.observe(s); });
+  }
+
+  /* ---------- helpers ---------- */
+  function fold(s){
+    return s.normalize ? s.normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLowerCase() : s.toLowerCase();
+  }
+
+  /* ---------- AD filtering ---------- */
+  var cards = Array.prototype.slice.call(document.querySelectorAll('.ad'));
+  cards.forEach(function(c){ c.dataset.text = fold(c.textContent || ''); });
+
+  var q = document.getElementById('q');
+  var qcount = document.getElementById('qcount');
+  var empty = document.getElementById('empty');
+  var hint = document.getElementById('hint');
+  var epic = 'all';
+
+  var buttons = Array.prototype.slice.call(document.querySelectorAll('#epics button'));
+
+  function isGlobal(c){ return c.dataset.binds === 'all'; }
+
+  function apply(){
+    var term = fold(q.value.trim());
+    var n = 0;
+    cards.forEach(function(c){
+      var binds = ' ' + c.dataset.binds + ' ';
+      var byEpic =
+        epic === 'all' ? true :
+        epic === 'global' ? isGlobal(c) :
+        binds.indexOf(' ' + epic + ' ') !== -1;
+      var byText = !term || c.dataset.text.indexOf(term) !== -1;
+      var hit = byEpic && byText;
+      c.hidden = !hit;
+      if (hit) n++;
+    });
+    empty.hidden = n !== 0;
+    var base = (epic === 'global') ? 'decisiones que atan todas' : 'decisiones';
+    qcount.textContent = (term || epic !== 'all')
+      ? n + ' de ' + cards.length + ' ' + base
+      : cards.length + ' ' + base;
+    hint.style.display = (epic !== 'all' && epic !== 'global') ? 'block' : 'none';
+  }
+
+  q.addEventListener('input', apply);
+
+  buttons.forEach(function(b){
+    b.addEventListener('click', function(){
+      epic = b.dataset.f;
+      buttons.forEach(function(x){ x.setAttribute('aria-pressed', x === b ? 'true' : 'false'); });
+      apply();
+    });
+  });
+
+  document.addEventListener('keydown', function(e){
+    var tag = (document.activeElement && document.activeElement.tagName) || '';
+    if (e.key === '/' && tag !== 'INPUT' && tag !== 'TEXTAREA') {
+      e.preventDefault();
+      q.focus();
+      q.select();
+    }
+    if (e.key === 'Escape' && document.activeElement === q) {
+      q.value = '';
+      apply();
+      q.blur();
+    }
+  });
+
+  /* ---------- copy deep link ---------- */
+  var toast = document.getElementById('toast');
+  var toastTimer = null;
+  function flash(msg){
+    toast.textContent = msg;
+    toast.classList.add('on');
+    clearTimeout(toastTimer);
+    toastTimer = setTimeout(function(){ toast.classList.remove('on'); }, 1800);
+  }
+
+  Array.prototype.slice.call(document.querySelectorAll('.badge')).forEach(function(b){
+    b.addEventListener('click', function(){
+      var id = b.closest('.ad').id;
+      var url = location.origin + location.pathname + '#' + id;
+      if (history.replaceState) history.replaceState(null, '', '#' + id);
+      if (navigator.clipboard && navigator.clipboard.writeText) {
+        navigator.clipboard.writeText(url).then(function(){ flash('Enlace copiado · #' + id); }, function(){ flash('#' + id); });
+      } else {
+        flash('#' + id);
+      }
+    });
+  });
+
+  apply();
+})();
+</script>
+</body>
+</html>

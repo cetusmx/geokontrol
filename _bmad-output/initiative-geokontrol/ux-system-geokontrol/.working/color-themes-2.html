@@ -1,0 +1,777 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Geokontrol — Exploración de Paletas de Color (v2)</title>
+<style>
+  :root {
+    --page-bg: #F3F4F6;
+    --page-surface: #FFFFFF;
+    --page-ink: #111827;
+    --page-muted: #4B5563;
+    --page-border: #E5E7EB;
+  }
+  body.night-preview {
+    --page-bg: #090B0E;
+    --page-surface: #11151B;
+    --page-ink: #F3F4F6;
+    --page-muted: #9CA3AF;
+    --page-border: #1F2937;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Inter, Roboto, sans-serif;
+    background: var(--page-bg);
+    color: var(--page-ink);
+    line-height: 1.45;
+    transition: background 0.2s ease, color 0.2s ease;
+  }
+  .wrap {
+    max-width: 1440px;
+    margin: 0 auto;
+    padding: 24px 20px 56px;
+  }
+  header {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 16px;
+    padding-bottom: 20px;
+    border-bottom: 1px solid var(--page-border);
+    margin-bottom: 24px;
+  }
+  .title-block h1 {
+    margin: 0 0 4px;
+    font-size: 1.5rem;
+    letter-spacing: -0.02em;
+  }
+  .title-block p {
+    margin: 0;
+    color: var(--page-muted);
+    font-size: 0.95rem;
+    max-width: 72ch;
+  }
+  .controls {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 10px;
+    align-items: center;
+  }
+  .mode-switch {
+    display: inline-flex;
+    background: var(--page-surface);
+    border: 1px solid var(--page-border);
+    border-radius: 8px;
+    padding: 4px;
+    gap: 4px;
+  }
+  .mode-btn {
+    border: 0;
+    background: transparent;
+    color: var(--page-muted);
+    padding: 8px 14px;
+    border-radius: 6px;
+    font-weight: 600;
+    font-size: 0.875rem;
+    cursor: pointer;
+    min-height: 40px;
+  }
+  .mode-btn.active {
+    background: var(--page-ink);
+    color: var(--page-surface);
+  }
+  .grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(310px, 1fr));
+    gap: 20px;
+    align-items: stretch;
+  }
+  .theme-card {
+    border-radius: 12px;
+    border: 1px solid var(--t-border);
+    background: var(--t-surface);
+    color: var(--t-ink);
+    padding: 18px;
+    display: flex;
+    flex-direction: column;
+    gap: 14px;
+    box-shadow: 0 1px 3px rgba(0, 0, 0, 0.06);
+    transition: transform 0.15s ease, box-shadow 0.15s ease;
+  }
+  .theme-card.selected {
+    outline: 3px solid var(--t-primary);
+    outline-offset: 2px;
+  }
+  .card-head {
+    display: flex;
+    justify-content: space-between;
+    align-items: flex-start;
+    gap: 10px;
+  }
+  .card-head h2 {
+    margin: 0 0 4px;
+    font-size: 1.15rem;
+    letter-spacing: -0.01em;
+  }
+  .register-tag {
+    font-size: 0.78rem;
+    font-weight: 600;
+    padding: 3px 9px;
+    border-radius: 999px;
+    background: var(--t-muted-surface);
+    color: var(--t-muted-ink);
+    border: 1px solid var(--t-border);
+    white-space: nowrap;
+  }
+  .register-tag.is-new {
+    background: var(--t-accent);
+    color: var(--t-accent-ink);
+    border-color: transparent;
+  }
+  .rationale {
+    margin: 0;
+    font-size: 0.875rem;
+    color: var(--t-muted-ink);
+  }
+  .swatches {
+    display: grid;
+    grid-template-columns: repeat(5, minmax(0, 1fr));
+    gap: 6px;
+  }
+  .swatch-btn {
+    border: 1px solid var(--t-border);
+    background: var(--t-card);
+    color: var(--t-ink);
+    border-radius: 8px;
+    padding: 5px;
+    cursor: pointer;
+    text-align: left;
+    display: flex;
+    flex-direction: column;
+    gap: 5px;
+    transition: border-color 0.15s ease;
+    min-width: 0;
+  }
+  .swatch-btn:hover {
+    border-color: var(--t-primary);
+  }
+  .swatch-color {
+    height: 30px;
+    width: 100%;
+    border-radius: 5px;
+    border: 1px solid rgba(128, 128, 128, 0.25);
+  }
+  .swatch-role {
+    font-size: 0.68rem;
+    font-weight: 700;
+    text-transform: uppercase;
+    letter-spacing: 0.03em;
+    color: var(--t-muted-ink);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .swatch-hex {
+    font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    font-size: 0.72rem;
+    font-weight: 600;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .contrast-row {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+  }
+  .badge {
+    font-size: 0.72rem;
+    font-weight: 600;
+    padding: 3px 8px;
+    border-radius: 6px;
+    background: var(--t-muted-surface);
+    color: var(--t-ink);
+    border: 1px solid var(--t-border);
+    font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  }
+  .mini-ui {
+    border: 1px solid var(--t-border);
+    background: var(--t-card);
+    border-radius: 10px;
+    padding: 12px;
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+  }
+  .mini-topbar {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 8px;
+    padding-bottom: 8px;
+    border-bottom: 1px solid var(--t-border);
+  }
+  .mini-brand {
+    font-weight: 800;
+    font-size: 0.85rem;
+    letter-spacing: -0.01em;
+    display: flex;
+    align-items: center;
+    gap: 6px;
+  }
+  .mini-dot {
+    width: 9px;
+    height: 9px;
+    border-radius: 999px;
+    background: var(--t-accent);
+    display: inline-block;
+  }
+  .mini-pill {
+    font-size: 0.72rem;
+    font-weight: 700;
+    padding: 3px 8px;
+    border-radius: 999px;
+    background: var(--t-ok-bg);
+    color: var(--t-ok-ink);
+  }
+  .mini-row {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 8px;
+    font-size: 0.82rem;
+  }
+  .mini-meta {
+    color: var(--t-muted-ink);
+    font-size: 0.76rem;
+  }
+  .mini-alert {
+    padding: 8px 10px;
+    border-radius: 7px;
+    background: var(--t-warn-bg);
+    color: var(--t-warn-ink);
+    border-left: 4px solid var(--t-accent);
+    font-size: 0.78rem;
+    font-weight: 600;
+  }
+  .mini-actions {
+    display: flex;
+    gap: 8px;
+    flex-wrap: wrap;
+  }
+  .btn-primary {
+    flex: 1;
+    min-height: 40px;
+    padding: 8px 12px;
+    border: 0;
+    border-radius: 7px;
+    background: var(--t-primary);
+    color: var(--t-primary-ink);
+    font-weight: 700;
+    font-size: 0.82rem;
+    cursor: pointer;
+  }
+  .btn-accent {
+    min-height: 40px;
+    padding: 8px 12px;
+    border: 0;
+    border-radius: 7px;
+    background: var(--t-accent);
+    color: var(--t-accent-ink);
+    font-weight: 700;
+    font-size: 0.82rem;
+    cursor: pointer;
+  }
+  .btn-select {
+    width: 100%;
+    min-height: 42px;
+    border-radius: 8px;
+    border: 1px solid var(--t-border);
+    background: var(--t-muted-surface);
+    color: var(--t-ink);
+    font-weight: 700;
+    font-size: 0.86rem;
+    cursor: pointer;
+    margin-top: auto;
+  }
+  .theme-card.selected .btn-select {
+    background: var(--t-primary);
+    color: var(--t-primary-ink);
+    border-color: var(--t-primary);
+  }
+  .token-drawer {
+    margin-top: 28px;
+    background: var(--page-surface);
+    border: 1px solid var(--page-border);
+    border-radius: 12px;
+    padding: 18px;
+  }
+  .token-drawer h3 {
+    margin: 0 0 8px;
+    font-size: 1rem;
+  }
+  .token-drawer pre {
+    margin: 0;
+    padding: 14px;
+    border-radius: 8px;
+    background: #0F172A;
+    color: #E2E8F0;
+    overflow-x: auto;
+    font-size: 0.82rem;
+    line-height: 1.5;
+  }
+  .toast {
+    position: fixed;
+    bottom: 20px;
+    right: 20px;
+    background: #111827;
+    color: #FFFFFF;
+    padding: 10px 16px;
+    border-radius: 8px;
+    font-size: 0.85rem;
+    font-weight: 600;
+    opacity: 0;
+    pointer-events: none;
+    transform: translateY(8px);
+    transition: opacity 0.18s ease, transform 0.18s ease;
+    z-index: 99;
+  }
+  .toast.show {
+    opacity: 1;
+    transform: translateY(0);
+  }
+  @media (max-width: 640px) {
+    .swatches { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <div class="title-block">
+      <h1>Geokontrol — Paletas de color operativas (v2)</h1>
+      <p>Se conservan las 5 propuestas originales y se suma la opción 6: base cartográfica limpia y cobalto de la 2, combinada con un naranja señalización más vívido inspirado en la 1.</p>
+    </div>
+    <div class="controls">
+      <div class="mode-switch" role="group" aria-label="Modo de visualización">
+        <button class="mode-btn active" id="btnLight" onclick="setMode('light')">Modo Día (Mostrador)</button>
+        <button class="mode-btn" id="btnDark" onclick="setMode('dark')">Modo Noche (Cabina)</button>
+      </div>
+    </div>
+  </header>
+
+  <main class="grid" id="grid"></main>
+
+  <section class="token-drawer" id="drawer">
+    <h3 id="drawerTitle">Tokens CSS / Tailwind de la paleta seleccionada</h3>
+    <pre id="tokenCode"></pre>
+  </section>
+</div>
+<div class="toast" id="toast">Copiado</div>
+
+<script>
+const THEMES = [
+  {
+    id: 'concreto-obra',
+    name: '1. Concreto & Obra',
+    register: 'Industrial cálido',
+    rationale: 'Pizarra y concreto neutro que no cansan la vista, con naranja señalización para avisos vivos del tablero y acciones críticas.',
+    light: {
+      surface: '#F6F5F1',
+      card: '#FFFFFF',
+      mutedSurface: '#EAE7DF',
+      ink: '#181A1B',
+      mutedInk: '#4B5054',
+      primary: '#1F3A4D',
+      primaryInk: '#FFFFFF',
+      accent: '#B84E00',
+      accentInk: '#FFFFFF',
+      border: '#D6D2C7',
+      okBg: '#DCFCE7',
+      okInk: '#14532D',
+      warnBg: '#FFF3E6',
+      warnInk: '#7C2D12'
+    },
+    dark: {
+      surface: '#121518',
+      card: '#1A1F24',
+      mutedSurface: '#232A31',
+      ink: '#F2F1EC',
+      mutedInk: '#A8B0B8',
+      primary: '#6BA8D6',
+      primaryInk: '#0D1922',
+      accent: '#F59436',
+      accentInk: '#181006',
+      border: '#2C333A',
+      okBg: '#132E20',
+      okInk: '#86EFAC',
+      warnBg: '#2B1D10',
+      warnInk: '#FDBA74'
+    }
+  },
+  {
+    id: 'cartografia-tactica',
+    name: '2. Cartografía Táctica',
+    register: 'Mapa limpio + Teal GPS',
+    rationale: 'Fondo frío ligero para que el mapa de Google Maps destaque sin ruido visual; cobalto firme para acciones y teal para estado GPS.',
+    light: {
+      surface: '#F4F7FA',
+      card: '#FFFFFF',
+      mutedSurface: '#E6ECF2',
+      ink: '#0F172A',
+      mutedInk: '#475569',
+      primary: '#0B4F8A',
+      primaryInk: '#FFFFFF',
+      accent: '#0B6E6D',
+      accentInk: '#FFFFFF',
+      border: '#CBD5E1',
+      okBg: '#D1FAE5',
+      okInk: '#065F46',
+      warnBg: '#E6F4F4',
+      warnInk: '#0B4F4F'
+    },
+    dark: {
+      surface: '#0B121B',
+      card: '#121C29',
+      mutedSurface: '#192638',
+      ink: '#E8EEF5',
+      mutedInk: '#9FB0C4',
+      primary: '#5AA9F0',
+      primaryInk: '#091624',
+      accent: '#2EC4B6',
+      accentInk: '#081C1A',
+      border: '#233246',
+      okBg: '#0E2E24',
+      okInk: '#6EE7B7',
+      warnBg: '#102A2D',
+      warnInk: '#7EE8DF'
+    }
+  },
+  {
+    id: 'asfalto-grafito',
+    name: '3. Asfalto & Grafito',
+    register: 'Alto contraste ferretero',
+    rationale: 'Monocromo nítido de máximo contraste bajo sol directo, con un solo acento terracota para desvíos, alertas y foco activo.',
+    light: {
+      surface: '#F8F8F7',
+      card: '#FFFFFF',
+      mutedSurface: '#EDEDEB',
+      ink: '#111111',
+      mutedInk: '#52525B',
+      primary: '#18181B',
+      primaryInk: '#FFFFFF',
+      accent: '#B9380C',
+      accentInk: '#FFFFFF',
+      border: '#D4D4D8',
+      okBg: '#DCFCE7',
+      okInk: '#166534',
+      warnBg: '#FEF0EA',
+      warnInk: '#7C2D12'
+    },
+    dark: {
+      surface: '#0E0E10',
+      card: '#18181B',
+      mutedSurface: '#222227',
+      ink: '#F4F4F5',
+      mutedInk: '#A1A1AA',
+      primary: '#E4E4E7',
+      primaryInk: '#111111',
+      accent: '#F97316',
+      accentInk: '#1A0D04',
+      border: '#2E2E34',
+      okBg: '#142E1D',
+      okInk: '#86EFAC',
+      warnBg: '#2D1A10',
+      warnInk: '#FDBA74'
+    }
+  },
+  {
+    id: 'bosque-ruta',
+    name: '4. Bosque & Ruta',
+    register: 'Sereno de jornada larga',
+    rationale: 'Pensada para el supervisor que pasa horas frente al tablero: verde pino de control continuo con ámbar reservado a combustible y alertas.',
+    light: {
+      surface: '#F5F6F2',
+      card: '#FFFFFF',
+      mutedSurface: '#E7EAE1',
+      ink: '#14201A',
+      mutedInk: '#4A5951',
+      primary: '#14533C',
+      primaryInk: '#FFFFFF',
+      accent: '#9A4406',
+      accentInk: '#FFFFFF',
+      border: '#CFD6C8',
+      okBg: '#D8F3DC',
+      okInk: '#1B4332',
+      warnBg: '#FEF3C7',
+      warnInk: '#78350F'
+    },
+    dark: {
+      surface: '#0F1713',
+      card: '#16221C',
+      mutedSurface: '#1F2F27',
+      ink: '#EDF2EE',
+      mutedInk: '#9FB3A7',
+      primary: '#42B883',
+      primaryInk: '#0B1C14',
+      accent: '#F59E0B',
+      accentInk: '#1A1102',
+      border: '#26382E',
+      okBg: '#123022',
+      okInk: '#86EFAC',
+      warnBg: '#2A200B',
+      warnInk: '#FCD34D'
+    }
+  },
+  {
+    id: 'diesel-precision',
+    name: '5. Diésel & Precisión',
+    register: 'Tablero ejecutivo',
+    rationale: 'Marino pizarra sobrio para auditoría de viajes planeado-contra-real, con oro técnico de alta visibilidad sobre texto oscuro.',
+    light: {
+      surface: '#F7F8FA',
+      card: '#FFFFFF',
+      mutedSurface: '#E9ECF2',
+      ink: '#101828',
+      mutedInk: '#475467',
+      primary: '#1E293B',
+      primaryInk: '#FFFFFF',
+      accent: '#CA8A04',
+      accentInk: '#101828',
+      border: '#D0D5DD',
+      okBg: '#ECFDF3',
+      okInk: '#067647',
+      warnBg: '#FEF9C3',
+      warnInk: '#713F12'
+    },
+    dark: {
+      surface: '#0C111D',
+      card: '#161E2E',
+      mutedSurface: '#1F2A3F',
+      ink: '#F2F4F7',
+      mutedInk: '#98A2B3',
+      primary: '#6BA6F8',
+      primaryInk: '#0A1424',
+      accent: '#EAB308',
+      accentInk: '#101828',
+      border: '#293548',
+      okBg: '#0E2D1F',
+      okInk: '#6CE9A6',
+      warnBg: '#2C250B',
+      warnInk: '#FDE047'
+    }
+  },
+  {
+    id: 'cartografia-senalizada',
+    name: '6. Cartografía Señalizada',
+    register: 'Fusión 2 + 1',
+    isNew: true,
+    rationale: 'Superficie fría y cobalto limpio de Cartografía Táctica para el mapa, combinados con naranja vial vívido (#F97316) con tinta oscura legible para alertas y acciones vivas.',
+    light: {
+      surface: '#F4F7FA',
+      card: '#FFFFFF',
+      mutedSurface: '#E6ECF2',
+      ink: '#0F172A',
+      mutedInk: '#475569',
+      primary: '#0B4F8A',
+      primaryInk: '#FFFFFF',
+      accent: '#F97316',
+      accentInk: '#0F172A',
+      border: '#CBD5E1',
+      okBg: '#CCFBF1',
+      okInk: '#0F5E59',
+      warnBg: '#FFF3E6',
+      warnInk: '#7C2D12'
+    },
+    dark: {
+      surface: '#0B121B',
+      card: '#121C29',
+      mutedSurface: '#192638',
+      ink: '#E8EEF5',
+      mutedInk: '#9FB0C4',
+      primary: '#5AA9F0',
+      primaryInk: '#091624',
+      accent: '#FB923C',
+      accentInk: '#0B121B',
+      border: '#233246',
+      okBg: '#0E2E2B',
+      okInk: '#5EEAD4',
+      warnBg: '#2D1A0E',
+      warnInk: '#FDBA74'
+    }
+  }
+];
+
+let currentMode = 'light';
+let selectedId = 'cartografia-senalizada';
+
+function luminance(hex) {
+  const h = hex.replace('#', '');
+  const rgb = [0, 2, 4].map(i => parseInt(h.slice(i, i + 2), 16) / 255);
+  const lin = rgb.map(c => c <= 0.03928 ? c / 12.92 : Math.pow((c + 0.055) / 1.055, 2.4));
+  return 0.2126 * lin[0] + 0.7152 * lin[1] + 0.0722 * lin[2];
+}
+function contrast(a, b) {
+  const [l1, l2] = [luminance(a), luminance(b)].sort((x, y) => y - x);
+  return ((l1 + 0.05) / (l2 + 0.05)).toFixed(1);
+}
+function grade(ratio) {
+  const n = parseFloat(ratio);
+  return n >= 7 ? 'AAA' : n >= 4.5 ? 'AA' : 'Bajo';
+}
+
+function showToast(msg) {
+  const el = document.getElementById('toast');
+  el.textContent = msg;
+  el.classList.add('show');
+  clearTimeout(window._t);
+  window._t = setTimeout(() => el.classList.remove('show'), 1400);
+}
+
+function copyHex(hex) {
+  if (navigator.clipboard) navigator.clipboard.writeText(hex).catch(() => {});
+  showToast('Hex copiado: ' + hex);
+}
+
+function setMode(mode) {
+  currentMode = mode;
+  document.body.classList.toggle('night-preview', mode === 'dark');
+  document.getElementById('btnLight').classList.toggle('active', mode === 'light');
+  document.getElementById('btnDark').classList.toggle('active', mode === 'dark');
+  render();
+}
+
+function selectTheme(id) {
+  selectedId = id;
+  render();
+}
+
+function render() {
+  const grid = document.getElementById('grid');
+  grid.innerHTML = '';
+
+  THEMES.forEach(theme => {
+    const t = theme[currentMode];
+    const card = document.createElement('article');
+    card.className = 'theme-card' + (theme.id === selectedId ? ' selected' : '');
+    card.style.setProperty('--t-surface', t.surface);
+    card.style.setProperty('--t-card', t.card);
+    card.style.setProperty('--t-muted-surface', t.mutedSurface);
+    card.style.setProperty('--t-ink', t.ink);
+    card.style.setProperty('--t-muted-ink', t.mutedInk);
+    card.style.setProperty('--t-primary', t.primary);
+    card.style.setProperty('--t-primary-ink', t.primaryInk);
+    card.style.setProperty('--t-accent', t.accent);
+    card.style.setProperty('--t-accent-ink', t.accentInk);
+    card.style.setProperty('--t-border', t.border);
+    card.style.setProperty('--t-ok-bg', t.okBg);
+    card.style.setProperty('--t-ok-ink', t.okInk);
+    card.style.setProperty('--t-warn-bg', t.warnBg);
+    card.style.setProperty('--t-warn-ink', t.warnInk);
+
+    const crInk = contrast(t.ink, t.surface);
+    const crPri = contrast(t.primary, t.primaryInk);
+    const crAcc = contrast(t.accent, t.accentInk);
+
+    const swatches = [
+      ['surface', t.surface],
+      ['ink', t.ink],
+      ['primary', t.primary],
+      ['accent', t.accent],
+      ['border', t.border]
+    ];
+
+    card.innerHTML = `
+      <div class="card-head">
+        <div>
+          <h2>${theme.name}</h2>
+          <p class="rationale">${theme.rationale}</p>
+        </div>
+        <span class="register-tag${theme.isNew ? ' is-new' : ''}">${theme.register}</span>
+      </div>
+
+      <div class="swatches">
+        ${swatches.map(([role, hex]) => `
+          <button class="swatch-btn" type="button" onclick="copyHex('${hex}')" title="Copiar ${hex}">
+            <span class="swatch-color" style="background:${hex}"></span>
+            <span class="swatch-role">${role}</span>
+            <span class="swatch-hex">${hex}</span>
+          </button>
+        `).join('')}
+      </div>
+
+      <div class="contrast-row">
+        <span class="badge">Texto: ${crInk}:1 ${grade(crInk)}</span>
+        <span class="badge">Primario: ${crPri}:1 ${grade(crPri)}</span>
+        <span class="badge">Acento: ${crAcc}:1 ${grade(crAcc)}</span>
+      </div>
+
+      <div class="mini-ui">
+        <div class="mini-topbar">
+          <span class="mini-brand"><span class="mini-dot"></span>Geokontrol · Despacho</span>
+          <span class="mini-pill">Ruta disponible · 38 min</span>
+        </div>
+        <div class="mini-row">
+          <div>
+            <strong>Unidad 07 · Torton</strong>
+            <div class="mini-meta">Folio ERP-4821 · Reparto tramo: 18.4 L</div>
+          </div>
+          <span class="mini-meta">FMC130</span>
+        </div>
+        <div class="mini-alert">Aviso tablero: Unidad 04 arrancó sin primer punto de telemetría</div>
+        <div class="mini-actions">
+          <button class="btn-primary" type="button">Confirmar pin</button>
+          <button class="btn-accent" type="button">Revisar desvío</button>
+        </div>
+      </div>
+
+      <button class="btn-select" type="button" onclick="selectTheme('${theme.id}')">
+        ${theme.id === selectedId ? '✓ Paleta seleccionada para inspección' : 'Inspeccionar tokens'}
+      </button>
+    `;
+    grid.appendChild(card);
+  });
+
+  const sel = THEMES.find(x => x.id === selectedId) || THEMES[0];
+  const l = sel.light;
+  const d = sel.dark;
+  document.getElementById('drawerTitle').textContent = `Tokens propuestos — ${sel.name} (listos para DESIGN.md y Tailwind)`;
+  document.getElementById('tokenCode').textContent = `/* Modo Día (Mostrador y Despacho) */
+:root {
+  --color-surface: ${l.surface};
+  --color-card: ${l.card};
+  --color-muted: ${l.mutedSurface};
+  --color-ink: ${l.ink};
+  --color-ink-muted: ${l.mutedInk};
+  --color-primary: ${l.primary};
+  --color-primary-foreground: ${l.primaryInk};
+  --color-accent: ${l.accent};
+  --color-accent-foreground: ${l.accentInk};
+  --color-border: ${l.border};
+  --color-ok-bg: ${l.okBg};
+  --color-ok-ink: ${l.okInk};
+}
+
+/* Modo Noche (Opcional para cabina / operador) */
+.dark {
+  --color-surface: ${d.surface};
+  --color-card: ${d.card};
+  --color-muted: ${d.mutedSurface};
+  --color-ink: ${d.ink};
+  --color-ink-muted: ${d.mutedInk};
+  --color-primary: ${d.primary};
+  --color-primary-foreground: ${d.primaryInk};
+  --color-accent: ${d.accent};
+  --color-accent-foreground: ${d.accentInk};
+  --color-border: ${d.border};
+  --color-ok-bg: ${d.okBg};
+  --color-ok-ink: ${d.okInk};
+}`;
+}
+
+render();
+</script>
+</body>
+</html>

@@ -1,0 +1,63 @@
+---
+type: epic
+title: "E04: Combustible"
+parent: initiative-geokontrol
+covers: [CAP-6]
+okrs: [OKR-2]
+invariants: [INV-7, INV-9, INV-15, INV-18, INV-21]
+sources:
+  - "_bmad-output/initiative-geokontrol/initiative-geokontrol.md"
+  - "_bmad-output/initiative-geokontrol/prd-geokontrol/prd-geokontrol.md"
+companions:
+  - "_bmad-output/initiative-geokontrol/arch-spine-geokontrol/arch-spine-geokontrol.md"
+after: []
+refined: false
+risk: medium
+---
+
+# E04: Combustible
+
+## Description
+
+Lo usan el supervisor y el dueño: registra la salida a cargar combustible antes de salir (encadenable con viajes de reparto sin obligar regreso al almacén — INV-21), captura al regreso litros, costo y odómetro con comprobante sin fechas retroactivas (INV-18), cierra un tramo de consumo entre dos cargas consecutivas y atribuye el consumo a cada viaje del tramo como reparto proporcional (INV-7) contra el rendimiento de referencia de la unidad.
+
+Guardado del PRD para esta épica: la salida se registra antes de cargar y la captura el supervisor, no el operador; la carga se captura al regreso con el comprobante; no hay fechas retroactivas; la salida puede encadenarse con viajes de reparto sin obligar el regreso al almacén; cada unidad tiene un rendimiento de referencia configurable en litros por 100 km, cuyo origen se decide en OQ-11.
+
+## Outcome
+
+El dueño y el supervisor cuentan con tramos cerrados entre cargas y consumo atribuido por viaje marcado como reparto contra el rendimiento de referencia de cada unidad (CAP-6, OKR-2).
+
+## OKRs
+
+| ID | Measure | Baseline | Passable | Good | Excellent | How Measured | Owning Stories |
+|---|---|---|---|---|---|---|---|
+| OKR-2 / KR-2.1 | Comparación mensual de consumo por unidad contra su referencia sin trabajo manual | No existe | Una unidad, un mes | Todas las unidades con rastreador | Todas las unidades, todos los meses, con atribución por viaje | Informe generado por el sistema, mensual | Por definir al refinar |
+
+## Invariants
+
+- **INV-7 — Consumo como reparto:** El sistema shall mostrar la atribución por viaje como reparto dentro del tramo entre cargas, nunca como medición directa.
+- **INV-9 — Métrica incompleta marcada:** El sistema shall marcar toda métrica calculada sobre telemetría incompleta y no mostrarla como comparable a una completa.
+- **INV-15 — Aislamiento por empresa:** El sistema shall limitar cada consulta a los datos de una sola empresa.
+- **INV-18 — Sin fechas retroactivas:** El sistema shall no permitir registrar una carga ni un cierre con fecha anterior a su captura.
+- **INV-21 — La cadena manda la ruta:** IF el supervisor encadena un viaje de combustible con uno de reparto, THEN el sistema shall calcular la ruta sobre la secuencia, sin regresos intercalados.
+
+## Done when
+
+- Dos cargas consecutivas de una unidad cierran un tramo de consumo y reparten litros y costo entre los viajes contenidos usando los kilómetros de telemetría, etiquetando explícitamente el resultado como reparto (INV-7).
+- Las cargas con fecha anterior a la captura son rechazadas (INV-18) y los tramos con viajes de telemetría incompleta quedan marcados (INV-9).
+- El encadenamiento de salida de combustible con reparto calcula una sola ruta continua sin regresos intercalados (INV-21).
+
+## Boundaries
+
+- Non-goal: No mide consumo directo con sensor de tanque ni permite captura por el operador en campo.
+- Non-goal: No genera reportes históricos multi-periodo (pertenece a `epic-comparacion-historica`) ni la vista completa de viaje planeado contra real (pertenece a `epic-planeado-contra-real`).
+
+## References
+
+- [parent — _bmad-output/initiative-geokontrol/initiative-geokontrol.md, section Capabilities]
+- [prd — _bmad-output/initiative-geokontrol/prd-geokontrol/prd-geokontrol.md, section Epic map (E04)]
+- [architecture — _bmad-output/initiative-geokontrol/arch-spine-geokontrol/arch-spine-geokontrol.md, section Capability map y Consistency conventions]
+
+## Notes
+
+- Open question: OQ-11 — Origen del rendimiento de referencia de cada unidad: ficha del fabricante, promedio de flota o valor fijado por el dueño (dueño, antes de E04).

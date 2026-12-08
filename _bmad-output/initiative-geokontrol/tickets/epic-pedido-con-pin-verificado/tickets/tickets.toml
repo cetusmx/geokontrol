@@ -1,0 +1,118 @@
+# Desglose de E01: Pedido con pin verificado (`tickets/tickets.toml`)
+# Orden de la tabla = orden de construcción (1 -> 2 -> 3 -> 4).
+
+[[entry]]
+id = 1
+type = "story"
+title = "Sesión segura, cuentas y centro de distribución"
+description = "Sobre la semilla del monorepo, PostgreSQL, OSRM y Google Maps, esta historia entrega la gestión de cuentas, empresa y centro de distribución más shells mínimos en `/mostrador`, `/despacho` y `/analisis`. Requiere aprovisionar Google Maps, construir el extracto OSRM y sembrar el primer administrador por CLI."
+verify = "Tras sembrar el administrador por CLI y cambiar la clave temporal, crea un vendedor, confirma que el vendedor no accede a administración, verifica revocación de sesión al desactivar/resetear, valida el resguardo del último administrador y fija el pin del centro de distribución."
+covers = ["E01-REQ-16", "E01-REQ-17", "E01-REQ-18", "E01-REQ-19", "E01-REQ-20", "E01-REQ-21"]
+invariants = ["INV-15"]
+context = [
+  "_bmad-output/initiative-geokontrol/ux-system-geokontrol/DESIGN.md",
+  "_bmad-output/initiative-geokontrol/tickets/epic-pedido-con-pin-verificado/ux-epic-pedido-con-pin-verificado/EXPERIENCE.md",
+  "_bmad-output/initiative-geokontrol/tickets/epic-pedido-con-pin-verificado/ux-epic-pedido-con-pin-verificado/mockups/login-cambio-password.html",
+  "_bmad-output/initiative-geokontrol/tickets/epic-pedido-con-pin-verificado/ux-epic-pedido-con-pin-verificado/mockups/admin-consola.html",
+  "_bmad-output/initiative-geokontrol/tickets/epic-pedido-con-pin-verificado/arch-epic-pedido-con-pin-verificado/arch-epic-pedido-con-pin-verificado.md",
+  "_bmad-output/initiative-geokontrol/tickets/epic-pedido-con-pin-verificado/arch-epic-pedido-con-pin-verificado/contract.yaml",
+]
+references = [
+  "design — _bmad-output/initiative-geokontrol/ux-system-geokontrol/DESIGN.md#layout--spacing",
+  "design — _bmad-output/initiative-geokontrol/tickets/epic-pedido-con-pin-verificado/ux-epic-pedido-con-pin-verificado/EXPERIENCE.md#e01-uj-5--administrador-configura-cuentas-empresa-y-centro-de-distribución",
+  "design — _bmad-output/initiative-geokontrol/tickets/epic-pedido-con-pin-verificado/ux-epic-pedido-con-pin-verificado/mockups/login-cambio-password.html",
+  "design — _bmad-output/initiative-geokontrol/tickets/epic-pedido-con-pin-verificado/ux-epic-pedido-con-pin-verificado/mockups/admin-consola.html",
+  "architecture — _bmad-output/initiative-geokontrol/tickets/epic-pedido-con-pin-verificado/arch-epic-pedido-con-pin-verificado/arch-epic-pedido-con-pin-verificado.md#autenticación-cuentas-y-empresa-e01-s1",
+  "architecture — _bmad-output/initiative-geokontrol/tickets/epic-pedido-con-pin-verificado/arch-epic-pedido-con-pin-verificado/arch-epic-pedido-con-pin-verificado.md#ad-15--semilla-typescript-con-fastify-pg-y-migraciones-sql-puras-con-dbmate",
+  "architecture — _bmad-output/initiative-geokontrol/tickets/epic-pedido-con-pin-verificado/arch-epic-pedido-con-pin-verificado/contract.yaml",
+]
+after = []
+hitl = true
+risk = "high"
+refine = true
+
+[[entry]]
+id = 2
+type = "story"
+title = "Captura de pedido con pin verificado y primer ETA"
+description = "Usando la sesión de vendedor, OSRM y el centro de distribución de la historia 1, el vendedor captura los siete campos en `/mostrador`, valida el pin en backend y guarda el primer ETA en estado capturado. Entrega pedidos capturados y el flujo base de captura para reutilización en la historia 3 y consulta/cancelación en la historia 4."
+verify = "Un vendedor captura un pedido válido con pin en cobertura y obtiene su primer tiempo estimado; al mover a zona sin cobertura o apagar OSRM, el guardado queda bloqueado y solo la caída registra incidente."
+covers = ["E01-REQ-01", "E01-REQ-05", "E01-REQ-06", "E01-REQ-07", "E01-REQ-22"]
+okrs = ["OKR-1"]
+invariants = ["INV-11", "INV-12", "INV-13"]
+context = [
+  "_bmad-output/initiative-geokontrol/ux-system-geokontrol/DESIGN.md",
+  "_bmad-output/initiative-geokontrol/tickets/epic-pedido-con-pin-verificado/ux-epic-pedido-con-pin-verificado/EXPERIENCE.md",
+  "_bmad-output/initiative-geokontrol/tickets/epic-pedido-con-pin-verificado/ux-epic-pedido-con-pin-verificado/mockups/vendedor-mostrador.html",
+  "_bmad-output/initiative-geokontrol/tickets/epic-pedido-con-pin-verificado/arch-epic-pedido-con-pin-verificado/arch-epic-pedido-con-pin-verificado.md",
+  "_bmad-output/initiative-geokontrol/tickets/epic-pedido-con-pin-verificado/arch-epic-pedido-con-pin-verificado/contract.yaml",
+]
+references = [
+  "design — _bmad-output/initiative-geokontrol/ux-system-geokontrol/DESIGN.md#components",
+  "design — _bmad-output/initiative-geokontrol/tickets/epic-pedido-con-pin-verificado/ux-epic-pedido-con-pin-verificado/EXPERIENCE.md#e01-uj-1--vendedor-captura-pedido-y-reutiliza-o-ajusta-pin-verificado",
+  "design — _bmad-output/initiative-geokontrol/tickets/epic-pedido-con-pin-verificado/ux-epic-pedido-con-pin-verificado/mockups/vendedor-mostrador.html",
+  "architecture — _bmad-output/initiative-geokontrol/tickets/epic-pedido-con-pin-verificado/arch-epic-pedido-con-pin-verificado/arch-epic-pedido-con-pin-verificado.md#validación-osrm-y-parámetros-de-google-maps-e01-s2-e01-s3",
+  "architecture — _bmad-output/initiative-geokontrol/tickets/epic-pedido-con-pin-verificado/arch-epic-pedido-con-pin-verificado/arch-epic-pedido-con-pin-verificado.md#ad-17--parámetros-de-enganche-vial-osrm-para-zonas-con-poblados-y-caminos-sin-mapear",
+  "architecture — _bmad-output/initiative-geokontrol/tickets/epic-pedido-con-pin-verificado/arch-epic-pedido-con-pin-verificado/arch-epic-pedido-con-pin-verificado.md#ad-18--validación-osrm-vinculada-por-identificador-antes-de-persistir-el-pedido",
+  "architecture — _bmad-output/initiative-geokontrol/tickets/epic-pedido-con-pin-verificado/arch-epic-pedido-con-pin-verificado/arch-epic-pedido-con-pin-verificado.md#ad-19--google-maps-platform-con-placeautocompleteelement-solo-como-ayuda-visual-de-posicionamiento",
+  "architecture — _bmad-output/initiative-geokontrol/tickets/epic-pedido-con-pin-verificado/arch-epic-pedido-con-pin-verificado/contract.yaml",
+]
+after = [1]
+hitl = false
+risk = "high"
+refine = true
+
+[[entry]]
+id = 3
+type = "story"
+title = "Autocompletado, historial de pines y entrega conjunta"
+description = "Extendiendo la captura y validación de la historia 2 sobre pedidos capturados, el vendedor autocompleta clientes, reutiliza o ajusta domicilios verificados sin alterar históricos y vincula entrega conjunta solo en el mismo domicilio. Entrega `/mostrador` listo para consulta, corrección y cancelación en la historia 4."
+verify = "Al elegir un cliente con pedido activo de hoy, se muestra el aviso de entrega conjunta; vincular en el mismo domicilio persiste la relación mientras otro domicilio la rechaza, y mover un pin guardado no altera pedidos previos."
+covers = ["E01-REQ-02", "E01-REQ-03", "E01-REQ-04", "E01-REQ-08", "E01-REQ-09", "E01-REQ-10"]
+invariants = ["INV-12"]
+context = [
+  "_bmad-output/initiative-geokontrol/ux-system-geokontrol/DESIGN.md",
+  "_bmad-output/initiative-geokontrol/tickets/epic-pedido-con-pin-verificado/ux-epic-pedido-con-pin-verificado/EXPERIENCE.md",
+  "_bmad-output/initiative-geokontrol/tickets/epic-pedido-con-pin-verificado/ux-epic-pedido-con-pin-verificado/mockups/vendedor-mostrador.html",
+  "_bmad-output/initiative-geokontrol/tickets/epic-pedido-con-pin-verificado/arch-epic-pedido-con-pin-verificado/arch-epic-pedido-con-pin-verificado.md",
+  "_bmad-output/initiative-geokontrol/tickets/epic-pedido-con-pin-verificado/arch-epic-pedido-con-pin-verificado/contract.yaml",
+]
+references = [
+  "design — _bmad-output/initiative-geokontrol/ux-system-geokontrol/DESIGN.md#components",
+  "design — _bmad-output/initiative-geokontrol/tickets/epic-pedido-con-pin-verificado/ux-epic-pedido-con-pin-verificado/EXPERIENCE.md#e01-uj-2--segunda-compra-del-mismo-cliente-el-mismo-día",
+  "design — _bmad-output/initiative-geokontrol/tickets/epic-pedido-con-pin-verificado/ux-epic-pedido-con-pin-verificado/mockups/vendedor-mostrador.html",
+  "architecture — _bmad-output/initiative-geokontrol/tickets/epic-pedido-con-pin-verificado/arch-epic-pedido-con-pin-verificado/arch-epic-pedido-con-pin-verificado.md#flujo-de-validación-vial-reutilización-de-pin-y-entrega-conjunta-e01-s2-e01-s3",
+  "architecture — _bmad-output/initiative-geokontrol/tickets/epic-pedido-con-pin-verificado/arch-epic-pedido-con-pin-verificado/contract.yaml",
+]
+after = [2]
+hitl = false
+risk = "medium"
+refine = true
+
+[[entry]]
+id = 4
+type = "story"
+title = "Corrección de captura y cancelación en mostrador o solicitada"
+description = "Sobre los pedidos capturados y `/mostrador` entregados por las historias 2 y 3, el vendedor consulta pedidos del día, corrige datos permitidos manteniendo ubicación bloqueada y cancela directo o solicita cancelación si ya está asignado. Publica los avisos de tablero en PostgreSQL y `GET /api/v1/board-notices` para su consumo en E02."
+verify = "Un pedido capturado permite editar datos sin tocar ubicación y cancelar directo con aviso; un pedido situado en estado asignado mediante fixture SQL rechaza ediciones y pasa a cancelación solicitada con aviso pendiente verificable en `GET /api/v1/board-notices`."
+covers = ["E01-REQ-11", "E01-REQ-12", "E01-REQ-13", "E01-REQ-14", "E01-REQ-15"]
+invariants = ["INV-12", "INV-15"]
+context = [
+  "_bmad-output/initiative-geokontrol/ux-system-geokontrol/DESIGN.md",
+  "_bmad-output/initiative-geokontrol/tickets/epic-pedido-con-pin-verificado/ux-epic-pedido-con-pin-verificado/EXPERIENCE.md",
+  "_bmad-output/initiative-geokontrol/tickets/epic-pedido-con-pin-verificado/ux-epic-pedido-con-pin-verificado/mockups/vendedor-mostrador.html",
+  "_bmad-output/initiative-geokontrol/tickets/epic-pedido-con-pin-verificado/arch-epic-pedido-con-pin-verificado/arch-epic-pedido-con-pin-verificado.md",
+  "_bmad-output/initiative-geokontrol/tickets/epic-pedido-con-pin-verificado/arch-epic-pedido-con-pin-verificado/contract.yaml",
+]
+references = [
+  "design — _bmad-output/initiative-geokontrol/ux-system-geokontrol/DESIGN.md#components",
+  "design — _bmad-output/initiative-geokontrol/tickets/epic-pedido-con-pin-verificado/ux-epic-pedido-con-pin-verificado/EXPERIENCE.md#e01-uj-3--e01-uj-4--corrección-en-capturado-y-cancelación-directa-o-solicitada",
+  "design — _bmad-output/initiative-geokontrol/tickets/epic-pedido-con-pin-verificado/ux-epic-pedido-con-pin-verificado/mockups/vendedor-mostrador.html",
+  "architecture — _bmad-output/initiative-geokontrol/tickets/epic-pedido-con-pin-verificado/arch-epic-pedido-con-pin-verificado/arch-epic-pedido-con-pin-verificado.md#ciclo-de-vida-del-pedido-y-eventos-al-tablero-e01-s4",
+  "architecture — _bmad-output/initiative-geokontrol/tickets/epic-pedido-con-pin-verificado/arch-epic-pedido-con-pin-verificado/arch-epic-pedido-con-pin-verificado.md#ad-16--tablero-de-avisos-y-solicitudes-de-cancelación-desacoplado-de-la-ui-de-e02",
+  "architecture — _bmad-output/initiative-geokontrol/tickets/epic-pedido-con-pin-verificado/arch-epic-pedido-con-pin-verificado/contract.yaml",
+]
+after = [3]
+hitl = false
+risk = "medium"
+refine = true

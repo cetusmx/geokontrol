@@ -1,0 +1,365 @@
+import { describe, expect, it, vi, beforeEach } from 'vitest';
+import { render, screen, waitFor } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import { MemoryRouter } from 'react-router-dom';
+import { AuthProvider } from '../src/auth/AuthContext.js';
+import { AppRoutes } from '../src/App.js';
+
+function jsonResponse(body: unknown, status = 200): Response {
+  return new Response(JSON.stringify(body), {
+    status,
+    headers: { 'Content-Type': 'application/json' },
+  });
+}
+
+function renderWithRoute(initialRoute: string) {
+  window.history.pushState({}, '', initialRoute);
+  return render(
+    <AuthProvider>
+      <MemoryRouter initialEntries={[initialRoute]}>
+        <AppRoutes />
+      </MemoryRouter>
+    </AuthProvider>,
+  );
+}
+
+describe('Geokontrol Web E01-S1 flows', () => {
+  beforeEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  it('redirects anonymous visitor from protected routes to /login', async () => {
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
+      const url = String(input);
+      if (url.endsWith('/auth/me')) {
+        return jsonResponse({ code: 'UNAUTHORIZED', message: 'No session' }, 401);
+      }
+      return jsonResponse({}, 404);
+    });
+
+    renderWithRoute('/admin/cuentas');
+    await screen.findByText('Iniciar sesión');
+    expect(screen.queryByText('Cuentas y roles')).not.toBeInTheDocument();
+  });
+
+  it('preserves username and shows danger alert on invalid login credentials', async () => {
+    const fetchMock = vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
+      const url = String(input);
+      if (url.endsWith('/auth/me')) {
+        return jsonResponse({ code: 'UNAUTHORIZED', message: 'No session' }, 401);
+      }
+      if (url.endsWith('/auth/login')) {
+        return jsonResponse(
+          {
+            code: 'INVALID_CREDENTIALS',
+            message: 'Usuario o contraseña incorrectos, o cuenta desactivada.',
+          },
+          401,
+        );
+      }
+      return jsonResponse({}, 404);
+    });
+
+    const user = userEvent.setup();
+    renderWithRoute('/login');
+
+    const usernameInput = await screen.findByLabelText('Usuario');
+    const passwordInput = screen.getByLabelText('Contraseña');
+
+    await user.type(usernameInput, 'c.mendoza');
+    await user.type(passwordInput, 'clave-erronea');
+    await user.click(screen.getByRole('button', { name: 'Entrar' }));
+
+    await screen.findByRole('alert');
+    expect(screen.getByRole('alert')).toHaveTextContent(/incorrectos/i);
+    expect((screen.getByLabelText('Usuario') as HTMLInputElement).value).toBe('c.mendoza');
+    expect((screen.getByLabelText('Contraseña') as HTMLInputElement).value).toBe('');
+    expect(fetchMock).toHaveBeenCalled();
+  });
+
+  it('redirects must_change_password user to /cambiar-clave, enforces currentPassword, and redirects to role home', async () => {
+    let changed = false;
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
+      const url = String(input);
+      if (url.endsWith('/auth/me')) {
+        return jsonResponse({
+          user: {
+            id: '01950000-0000-7000-8000-000000000001',
+            username: 'c.mendoza',
+            fullName: 'Carla Mendoza',
+            role: 'vendedor',
+            mustChangePassword: !changed,
+          },
+          companyConfigured: false,
+          distributionCenter: null,
+        });
+      }
+      if (url.endsWith('/auth/change-password')) {
+        changed = true;
+        return jsonResponse({ redirectTo: '/mostrador' });
+      }
+      return jsonResponse({}, 404);
+    });
+
+    const user = userEvent.setup();
+    renderWithRoute('/mostrador');
+
+    await screen.findByText('Define tu nueva contraseña');
+    expect(screen.queryByText('Cuentas y roles')).not.toBeInTheDocument();
+
+    await user.type(screen.getByLabelText('Contraseña temporal / actual'), 'TempPass123!');
+    await user.type(screen.getByLabelText('Nueva contraseña'), 'Ferreteria2026!');
+    await user.type(screen.getByLabelText('Confirmar nueva contraseña'), 'Ferreteria2026!');
+    await user.click(screen.getByRole('button', { name: 'Guardar contraseña y continuar' }));
+
+    await screen.findByText('Mostrador de ventas');
+    expect(screen.getByText(/Centro de distribución sin configurar/i)).toBeInTheDocument();
+  });
+
+  it('isolates non-admin user away from /admin/cuentas back to their role shell', async () => {
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
+      const url = String(input);
+      if (url.endsWith('/auth/me')) {
+        return jsonResponse({
+          user: {
+            id: '01950000-0000-7000-8000-000000000002',
+            username: 'l.ramirez',
+            fullName: 'Luis Ramírez',
+            role: 'supervisor',
+            mustChangePassword: false,
+          },
+          companyConfigured: true,
+          distributionCenter: { lat: 21.1, lng: -101.6 },
+        });
+      }
+      return jsonResponse({}, 404);
+    });
+
+    renderWithRoute('/admin/cuentas');
+    await screen.findByText('Despacho y monitoreo');
+    expect(screen.queryByText('+ Nueva cuenta')).not.toBeInTheDocument();
+  });
+
+  it('allows admin to toggle sidebar, handle LAST_ACTIVE_ADMIN_PROTECTED alert, and configure company coordinates', async () => {
+    const users = [
+      {
+        id: '01950000-0000-7000-8000-000000000010',
+        username: 'r.salazar',
+        fullName: 'Roberto Salazar',
+        role: 'administrador',
+        status: 'active',
+        mustChangePassword: false,
+        createdAt: '2026-12-07T00:00:00.000Z',
+        updatedAt: '2026-12-07T00:00:00.000Z',
+      },
+    ];
+    let company = {
+      legalName: '',
+      tradeName: '',
+      rfc: null as string | null,
+      phone: null as string | null,
+      addressText: '',
+      distCenterLat: null as number | null,
+      distCenterLng: null as number | null,
+      distCenterUpdatedAt: null as string | null,
+      updatedAt: '2026-12-07T00:00:00.000Z',
+    };
+
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
+      const url = String(input);
+      const method = init?.method ?? 'GET';
+      if (url.endsWith('/auth/me')) {
+        return jsonResponse({
+          user: {
+            id: users[0]!.id,
+            username: 'r.salazar',
+            fullName: 'Roberto Salazar',
+            role: 'administrador',
+            mustChangePassword: false,
+          },
+          companyConfigured: company.distCenterLat !== null,
+          distributionCenter:
+            company.distCenterLat !== null
+              ? { lat: company.distCenterLat, lng: company.distCenterLng }
+              : null,
+        });
+      }
+      if (url.includes('/admin/users') && method === 'GET') {
+        return jsonResponse({ items: users, nextCursor: null });
+      }
+      if (url.includes('/admin/users/') && method === 'PATCH') {
+        return jsonResponse(
+          {
+            code: 'LAST_ACTIVE_ADMIN_PROTECTED',
+            message: 'No puedes desactivar al último administrador activo de la instalación.',
+          },
+          409,
+        );
+      }
+      if (url.endsWith('/admin/company') && method === 'GET') {
+        return jsonResponse(company);
+      }
+      if (url.endsWith('/admin/company') && method === 'PUT') {
+        const body = JSON.parse(String(init?.body ?? '{}')) as typeof company;
+        company = {
+          ...company,
+          ...body,
+          distCenterUpdatedAt: '2026-12-07T01:00:00.000Z',
+        };
+        return jsonResponse(company);
+      }
+      return jsonResponse({}, 404);
+    });
+
+    const user = userEvent.setup();
+    renderWithRoute('/admin/cuentas');
+
+    await screen.findByText('r.salazar');
+    const sidebar = screen.getByLabelText('Menú de administración');
+    expect(sidebar).toHaveStyle({ width: '205px' });
+    await user.click(screen.getByLabelText('Alternar barra lateral'));
+    expect(sidebar).toHaveStyle({ width: '0px' });
+    await user.click(screen.getByLabelText('Alternar barra lateral'));
+
+    await user.click(screen.getByRole('button', { name: 'Desactivar' }));
+    await waitFor(() => {
+      expect(screen.getByRole('alert')).toHaveTextContent(/último administrador activo/i);
+    });
+
+    await user.click(screen.getByRole('link', { name: 'Empresa y centro' }));
+    await screen.findByText('Empresa y centro de distribución');
+    expect(screen.getByText(/Centro de distribución sin configurar/i)).toBeInTheDocument();
+
+    await user.type(screen.getByLabelText('Razón social *'), 'Materiales del Bajío SA');
+    await user.type(
+      screen.getByLabelText('Nombre comercial / centro de distribución *'),
+      'Matriz Norte',
+    );
+    await user.type(screen.getByLabelText('Domicilio de referencia *'), 'Blvd Aeropuerto Km 3');
+    await user.type(screen.getByLabelText('Latitud del centro *'), '21.10421');
+    await user.type(screen.getByLabelText('Longitud del centro *'), '-101.62184');
+    await user.click(screen.getByRole('button', { name: 'Guardar empresa y pin' }));
+
+    await screen.findByText('Empresa y centro de distribución guardados.');
+    expect(screen.getByText('Configurado')).toBeInTheDocument();
+  });
+
+  it('redirects to /login with expired-session banner when change-password receives 401 UNAUTHORIZED, and keeps user on /cambiar-clave on INVALID_CURRENT_PASSWORD', async () => {
+    let attempt = 0;
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
+      const url = String(input);
+      if (url.endsWith('/auth/me')) {
+        return jsonResponse({
+          user: {
+            id: '01950000-0000-7000-8000-000000000003',
+            username: 'c.mendoza',
+            fullName: 'Carla Mendoza',
+            role: 'vendedor',
+            mustChangePassword: true,
+          },
+          companyConfigured: false,
+          distributionCenter: null,
+        });
+      }
+      if (url.endsWith('/auth/change-password')) {
+        attempt += 1;
+        if (attempt === 1) {
+          return jsonResponse(
+            {
+              code: 'INVALID_CURRENT_PASSWORD',
+              message: 'La contraseña actual es incorrecta.',
+            },
+            401,
+          );
+        }
+        return jsonResponse(
+          {
+            code: 'UNAUTHORIZED',
+            message: 'Tu sesión expiró o fue revocada.',
+          },
+          401,
+        );
+      }
+      return jsonResponse({}, 404);
+    });
+
+    const user = userEvent.setup();
+    renderWithRoute('/cambiar-clave');
+
+    await screen.findByText('Define tu nueva contraseña');
+    await user.type(screen.getByLabelText('Contraseña temporal / actual'), 'WrongTemp123!');
+    await user.type(screen.getByLabelText('Nueva contraseña'), 'Ferreteria2026!');
+    await user.type(screen.getByLabelText('Confirmar nueva contraseña'), 'Ferreteria2026!');
+    await user.click(screen.getByRole('button', { name: 'Guardar contraseña y continuar' }));
+
+    await screen.findByRole('alert');
+    expect(screen.getByRole('alert')).toHaveTextContent(/incorrecta/i);
+    expect(screen.getByText('Define tu nueva contraseña')).toBeInTheDocument();
+
+    // Second submit gets 401 UNAUTHORIZED -> redirects to /login with sessionExpired banner
+    await user.click(screen.getByRole('button', { name: 'Guardar contraseña y continuar' }));
+    await screen.findByText('Iniciar sesión');
+    expect(screen.getByRole('status')).toHaveTextContent(/sesión cerró/i);
+  });
+
+  it('zero-pads generated temporary passwords and formats err.fields validation messages', async () => {
+    vi.spyOn(crypto, 'getRandomValues').mockImplementation((arr) => {
+      if (arr instanceof Uint32Array) {
+        arr[0] = 7;
+        arr[1] = 42;
+      }
+      return arr;
+    });
+
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
+      const url = String(input);
+      const method = init?.method ?? 'GET';
+      if (url.endsWith('/auth/me')) {
+        return jsonResponse({
+          user: {
+            id: '01950000-0000-7000-8000-000000000010',
+            username: 'r.salazar',
+            fullName: 'Roberto Salazar',
+            role: 'administrador',
+            mustChangePassword: false,
+          },
+          companyConfigured: true,
+          distributionCenter: { lat: 21.1, lng: -101.6 },
+        });
+      }
+      if (url.includes('/admin/users') && method === 'GET') {
+        return jsonResponse({ items: [], nextCursor: null });
+      }
+      if (url.endsWith('/admin/users') && method === 'POST') {
+        return jsonResponse(
+          {
+            code: 'VALIDATION_ERROR',
+            message: 'Datos de entrada inválidos.',
+            fields: { username: ['Solo se permiten letras, números, puntos, guiones y guion bajo.'] },
+          },
+          400,
+        );
+      }
+      return jsonResponse({}, 404);
+    });
+
+    const user = userEvent.setup();
+    renderWithRoute('/admin/cuentas');
+
+    await user.click(await screen.findByRole('button', { name: '+ Nueva cuenta' }));
+    const tempInput = screen.getByLabelText(
+      /Contraseña temporal inicial/i,
+    ) as HTMLInputElement;
+    expect(tempInput.value).toBe('GK-0007-0042!');
+    expect(tempInput.value.length).toBe(13);
+
+    await user.type(screen.getByLabelText('Username único *'), 'bad user!');
+    await user.type(screen.getByLabelText('Nombre completo *'), 'Usuario Prueba');
+    await user.click(screen.getByRole('button', { name: 'Crear cuenta' }));
+
+    await screen.findByRole('alert');
+    expect(screen.getByRole('alert')).toHaveTextContent(
+      /Datos de entrada inválidos\. \(Solo se permiten letras/,
+    );
+  });
+});

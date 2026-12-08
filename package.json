@@ -1,0 +1,21 @@
+{
+  "name": "geokontrol",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=22.0.0",
+    "pnpm": ">=10.0.0"
+  },
+  "scripts": {
+    "dev": "pnpm --parallel --filter @geokontrol/api --filter @geokontrol/web dev",
+    "build": "pnpm --filter @geokontrol/core build && pnpm -r --if-present build",
+    "typecheck": "pnpm -r typecheck",
+    "test": "pnpm --filter @geokontrol/core test && pnpm --filter @geokontrol/api test && pnpm --filter @geokontrol/web test",
+    "lint": "pnpm -r --if-present lint",
+    "seed:admin": "pnpm --filter @geokontrol/api exec tsx ../../infra/scripts/seed-admin.ts"
+  },
+  "devDependencies": {
+    "typescript": "^5.8.2"
+  }
+}

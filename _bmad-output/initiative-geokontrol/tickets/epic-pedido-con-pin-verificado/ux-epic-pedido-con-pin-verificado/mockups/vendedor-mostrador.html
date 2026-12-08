@@ -1,0 +1,597 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Geokontrol E01 — Mostrador del Vendedor (Opción A: Pestañas en 40/60)</title>
+<style>
+  /* Contrato visual heredado: ux-system-geokontrol/DESIGN.md & E01 EXPERIENCE.md */
+  :root {
+    --surface: #F4F7FA;
+    --card: #FFFFFF;
+    --muted: #E6ECF2;
+    --ink: #0F172A;
+    --ink-muted: #475569;
+    --primary: #0B4F8A;
+    --primary-fg: #FFFFFF;
+    --accent: #0B6E6D;
+    --accent-fg: #FFFFFF;
+    --border: #CBD5E1;
+    --focus-ring: #0B4F8A;
+    --route-deviation: #DC2626;
+    --ok-bg: #D1FAE5;
+    --ok-fg: #065F46;
+    --warn-bg: #FEF3C7;
+    --warn-fg: #78350F;
+    --danger-bg: #FEE2E2;
+    --danger-fg: #991B1B;
+    --map-bg: #EBF1F6;
+    --map-grid: #DCE5EE;
+    --map-road: #FFFFFF;
+    --map-park: #D8EDE3;
+  }
+  body.dark {
+    --surface: #0B121B;
+    --card: #121C29;
+    --muted: #192638;
+    --ink: #E8EEF5;
+    --ink-muted: #9FB0C4;
+    --primary: #5AA9F0;
+    --primary-fg: #091624;
+    --accent: #2EC4B6;
+    --accent-fg: #081C1A;
+    --border: #233246;
+    --focus-ring: #5AA9F0;
+    --route-deviation: #F87171;
+    --ok-bg: #0E2E24;
+    --ok-fg: #6EE7B7;
+    --warn-bg: #2B200B;
+    --warn-fg: #FCD34D;
+    --danger-bg: #321318;
+    --danger-fg: #FCA5A5;
+    --map-bg: #0F1A26;
+    --map-grid: #182738;
+    --map-road: #203347;
+    --map-park: #122923;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    font-family: Inter, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+    background: var(--surface);
+    color: var(--ink);
+    font-size: 14px;
+    line-height: 1.45;
+  }
+  .tnum { font-variant-numeric: tabular-nums; }
+  .mono { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 13px; font-weight: 600; }
+  button:focus-visible, input:focus-visible, select:focus-visible, textarea:focus-visible {
+    outline: 2px solid var(--focus-ring);
+    outline-offset: 2px;
+  }
+  .hidden { display: none !important; }
+
+  .eval-shell { max-width: 1440px; margin: 0 auto; padding: 14px 20px 32px; }
+  .eval-bar {
+    background: var(--card); border: 1px solid var(--border); border-radius: 12px;
+    padding: 12px 16px; margin-bottom: 14px; display: flex; flex-direction: column; gap: 10px;
+  }
+  .eval-head { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 10px; }
+  .eval-head h1 { margin: 0; font-size: 17px; font-weight: 700; letter-spacing: -0.02em; }
+  .seg { display: inline-flex; flex-wrap: wrap; gap: 4px; background: var(--muted); padding: 3px; border-radius: 8px; border: 1px solid var(--border); }
+  .seg button {
+    border: 0; background: transparent; color: var(--ink-muted); font-family: inherit;
+    font-size: 12px; font-weight: 600; padding: 5px 10px; border-radius: 6px; cursor: pointer;
+  }
+  .seg button.active { background: var(--primary); color: var(--primary-fg); }
+  .seg button.accent-active { background: var(--accent); color: var(--accent-fg); }
+
+  .app-frame {
+    position: relative; background: var(--card); border: 1px solid var(--border);
+    border-radius: 12px; overflow: hidden; display: flex; flex-direction: column; min-height: 670px;
+  }
+  .topbar {
+    height: 52px; background: var(--card); border-bottom: 1px solid var(--border);
+    padding: 0 16px; display: flex; align-items: center; justify-content: space-between; gap: 12px;
+  }
+  .brand-wrap { display: flex; align-items: center; gap: 10px; }
+  .brand-badge {
+    width: 26px; height: 26px; border-radius: 8px; background: var(--primary);
+    color: var(--primary-fg); display: grid; place-items: center; font-weight: 800; font-size: 13px;
+  }
+  .brand-name { font-weight: 700; font-size: 15px; letter-spacing: -0.01em; }
+  .role-pill { font-size: 11px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.04em; padding: 3px 9px; border-radius: 9999px; background: var(--muted); color: var(--ink); }
+  .topbar-right { display: flex; align-items: center; gap: 10px; font-size: 12.5px; color: var(--ink-muted); }
+  .btn-ghost { border: 1px solid var(--border); background: var(--surface); color: var(--ink); border-radius: 8px; padding: 6px 10px; font-size: 12.5px; font-weight: 600; cursor: pointer; }
+
+  .split-40-60 { display: grid; grid-template-columns: 40% 60%; flex: 1; min-height: 618px; }
+  @media (max-width: 980px) { .split-40-60 { grid-template-columns: 1fr; } }
+
+  .left-panel { background: var(--surface); border-right: 1px solid var(--border); display: flex; flex-direction: column; min-width: 0; }
+  .panel-tabs { display: flex; background: var(--card); border-bottom: 1px solid var(--border); padding: 0 12px; gap: 6px; }
+  .panel-tab {
+    border: 0; background: transparent; color: var(--ink-muted); font-family: inherit;
+    font-size: 13px; font-weight: 600; padding: 12px 10px; border-bottom: 2px solid transparent;
+    cursor: pointer; display: inline-flex; align-items: center; gap: 6px;
+  }
+  .panel-tab.active { color: var(--primary); border-bottom-color: var(--primary); }
+  .count-badge { font-size: 11px; font-weight: 700; padding: 1px 7px; border-radius: 9999px; background: var(--muted); color: var(--ink); }
+  .panel-scroll { padding: 14px; display: flex; flex-direction: column; gap: 12px; overflow-y: auto; flex: 1; }
+
+  .card { background: var(--card); border: 1px solid var(--border); border-radius: 12px; padding: 12px 14px; }
+  .form-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+  .field { display: flex; flex-direction: column; gap: 4px; }
+  .field.full { grid-column: 1 / -1; }
+  .field label { font-size: 12px; font-weight: 600; color: var(--ink); display: flex; justify-content: space-between; align-items: center; }
+  .field label span.opt { font-weight: 400; color: var(--ink-muted); font-size: 11px; }
+  .input {
+    width: 100%; min-height: 36px; padding: 7px 10px; border-radius: 8px;
+    border: 1px solid var(--border); background: var(--card); color: var(--ink); font-family: inherit; font-size: 13.5px;
+  }
+  .input.locked { background: var(--muted); color: var(--ink-muted); cursor: not-allowed; }
+  textarea.input { min-height: 52px; resize: vertical; }
+
+  .saved-pins { display: flex; flex-direction: column; gap: 6px; margin-top: 4px; }
+  .pin-chip {
+    display: flex; justify-content: space-between; align-items: center; gap: 8px;
+    padding: 7px 10px; border: 1px solid var(--border); border-radius: 8px;
+    background: var(--surface); cursor: pointer; text-align: left; font-size: 12.5px; color: var(--ink);
+  }
+  .pin-chip.active { border-color: var(--accent); background: var(--ok-bg); color: var(--ok-fg); }
+  .pin-chip small { display: block; font-size: 11px; opacity: .88; }
+
+  .banner { border-radius: 8px; border: 1px solid var(--border); padding: 10px 12px; font-size: 12.5px; display: flex; flex-direction: column; gap: 6px; }
+  .banner-warn { background: var(--warn-bg); color: var(--warn-fg); }
+  .banner-danger { background: var(--danger-bg); color: var(--danger-fg); }
+  .banner-title { font-weight: 700; display: flex; justify-content: space-between; align-items: center; gap: 8px; }
+  .banner-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 2px; }
+
+  .pin-result-card { border-radius: 12px; padding: 11px 13px; border: 1px solid var(--border); display: flex; flex-direction: column; gap: 4px; }
+  .pin-result-card.ok { background: var(--ok-bg); color: var(--ok-fg); }
+  .pin-result-card.warn { background: var(--warn-bg); color: var(--warn-fg); }
+  .pin-result-card.danger { background: var(--danger-bg); color: var(--danger-fg); }
+  .pin-result-card.neutral { background: var(--muted); color: var(--ink); }
+  .pin-result-head { font-weight: 700; font-size: 13.5px; display: flex; justify-content: space-between; gap: 8px; }
+
+  .actions-bar { display: flex; gap: 8px; justify-content: flex-end; flex-wrap: wrap; padding-top: 2px; }
+  .btn-primary {
+    min-height: 36px; padding: 0 14px; border-radius: 8px; border: 0;
+    background: var(--primary); color: var(--primary-fg); font-family: inherit; font-size: 13.5px; font-weight: 600; cursor: pointer;
+  }
+  .btn-primary:disabled { opacity: 0.45; cursor: not-allowed; }
+  .btn-accent {
+    min-height: 36px; padding: 0 12px; border-radius: 8px; border: 0;
+    background: var(--accent); color: var(--accent-fg); font-family: inherit; font-size: 13px; font-weight: 600; cursor: pointer;
+  }
+  .btn-accent:disabled { opacity: 0.45; cursor: not-allowed; }
+  .btn-danger-outline {
+    min-height: 34px; padding: 0 12px; border-radius: 8px; border: 1px solid var(--danger-fg);
+    background: var(--danger-bg); color: var(--danger-fg); font-family: inherit; font-size: 12.5px; font-weight: 600; cursor: pointer;
+  }
+  .btn-sm { min-height: 30px; padding: 0 10px; font-size: 12px; }
+
+  .search-row { display: flex; gap: 8px; align-items: center; }
+  .data-table { width: 100%; border-collapse: collapse; background: var(--card); border: 1px solid var(--border); border-radius: 12px; overflow: hidden; }
+  .data-table th {
+    text-align: left; font-size: 11px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.04em;
+    color: var(--ink-muted); padding: 9px 10px; border-bottom: 1px solid var(--border); background: var(--surface);
+  }
+  .data-table td { padding: 9px 10px; border-bottom: 1px solid var(--border); font-size: 13px; vertical-align: middle; }
+  .data-table tr.order-row { cursor: pointer; }
+  .data-table tr.order-row.active { background: var(--muted); outline: 2px solid var(--primary); outline-offset: -2px; }
+  .status-pill { display: inline-block; padding: 2px 9px; border-radius: 9999px; font-size: 11.5px; font-weight: 700; white-space: nowrap; }
+  .pill-ok { background: var(--ok-bg); color: var(--ok-fg); }
+  .pill-warn { background: var(--warn-bg); color: var(--warn-fg); }
+  .pill-danger { background: var(--danger-bg); color: var(--danger-fg); }
+  .pill-neutral { background: var(--muted); color: var(--ink); }
+
+  .detail-drawer {
+    background: var(--surface); border: 1px solid var(--border); border-left: 4px solid var(--primary);
+    border-radius: 12px; padding: 12px 14px; display: flex; flex-direction: column; gap: 10px;
+  }
+  .detail-head { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
+  .empty-box {
+    background: var(--card); border: 1px dashed var(--border); border-radius: 12px;
+    padding: 28px 18px; text-align: center; display: flex; flex-direction: column; gap: 10px; align-items: center;
+  }
+
+  .map-panel { position: relative; background: var(--map-bg); overflow: hidden; display: flex; flex-direction: column; min-height: 460px; }
+  .map-top-hint { position: absolute; top: 12px; left: 12px; right: 12px; display: flex; justify-content: space-between; align-items: flex-start; gap: 10px; pointer-events: none; z-index: 2; }
+  .map-pill { pointer-events: auto; background: var(--card); border: 1px solid var(--border); border-radius: 8px; padding: 7px 11px; font-size: 12.5px; display: flex; align-items: center; gap: 8px; }
+  .map-legend { position: absolute; bottom: 12px; left: 12px; background: var(--card); border: 1px solid var(--border); border-radius: 8px; padding: 8px 12px; font-size: 12px; display: flex; flex-wrap: wrap; gap: 12px; z-index: 2; }
+  .leg-item { display: inline-flex; align-items: center; gap: 6px; }
+  .dot { width: 10px; height: 10px; border-radius: 9999px; display: inline-block; }
+  .line-swatch { width: 18px; height: 3px; border-radius: 2px; display: inline-block; }
+  svg.map-svg { width: 100%; height: 100%; display: block; flex: 1; }
+
+  /* Modal único */
+  .modal-backdrop { position: absolute; inset: 0; background: rgba(15, 23, 42, 0.55); display: flex; align-items: center; justify-content: center; padding: 20px; z-index: 20; }
+  .modal { width: 100%; max-width: 440px; background: var(--card); border: 1px solid var(--border); border-radius: 12px; padding: 18px 20px; display: flex; flex-direction: column; gap: 12px; }
+  .modal h3 { margin: 0; font-size: 16px; font-weight: 700; }
+</style>
+</head>
+<body>
+<div class="eval-shell">
+  <div class="eval-bar">
+    <div class="eval-head">
+      <h1>Mostrador del Vendedor (40% / 60% · Pestañas Fijas)</h1>
+      <div class="seg">
+        <button id="btn-day" class="active" onclick="setTheme('light')">Modo Día</button>
+        <button id="btn-night" onclick="setTheme('dark')">Modo Noche</button>
+      </div>
+    </div>
+    <div class="seg" aria-label="Estados del mostrador">
+      <button id="sc-ok" class="accent-active" onclick="setScenario('ok')">Ruta disponible</button>
+      <button id="sc-loading" onclick="setScenario('loading')">Validando OSRM</button>
+      <button id="sc-joint" onclick="setScenario('joint')">Entrega conjunta (hoy)</button>
+      <button id="sc-ooc" onclick="setScenario('ooc')">Fuera de cobertura</button>
+      <button id="sc-down" onclick="setScenario('down')">Ruteo no disponible</button>
+      <button id="sc-nocd" onclick="setScenario('nocd')">Centro sin configurar</button>
+      <button id="sc-orders" onclick="setScenario('orders')">Pedidos (Editar/Cancelar)</button>
+      <button id="sc-empty" onclick="setScenario('empty')">Pedidos vacío</button>
+      <button id="sc-modal" onclick="setScenario('modal')">Modal cancelar</button>
+    </div>
+  </div>
+
+  <div class="app-frame">
+    <header class="topbar">
+      <div class="brand-wrap">
+        <div class="brand-badge">G</div>
+        <span class="brand-name">Geokontrol</span>
+        <span class="role-pill">Vendedor · Mostrador</span>
+      </div>
+      <div class="topbar-right">
+        <span id="top-cd">Centro: Matriz Norte</span>
+        <span>·</span>
+        <span>vendedor: <strong>c.mendoza</strong></span>
+        <button class="btn-ghost" type="button">Cerrar sesión</button>
+      </div>
+    </header>
+
+    <div class="split-40-60">
+      <aside class="left-panel">
+        <div class="panel-tabs">
+          <button id="tab-capture" class="panel-tab active" onclick="setView('capture')">Capturar pedido</button>
+          <button id="tab-orders" class="panel-tab" onclick="setView('orders')">Pedidos del día <span id="orders-count" class="count-badge tnum">3</span></button>
+        </div>
+
+        <!-- CAPTURA -->
+        <div id="view-capture" class="panel-scroll">
+          <div id="nocd-banner" class="banner banner-danger hidden">
+            <strong>Centro de distribución sin configurar</strong>
+            El administrador debe fijar el punto del centro de distribución antes de validar rutas y guardar pedidos.
+          </div>
+
+          <div id="joint-banner" class="banner banner-warn hidden">
+            <div class="banner-title">
+              <span>Este cliente ya tiene un pedido activo hoy</span>
+              <span class="mono">REM-4809</span>
+            </div>
+            <div>Destino previo: <strong>Blvd. Adolfo López Mateos 1420</strong> · 09:42 · <span class="status-pill pill-neutral">Capturado</span></div>
+            <div class="banner-actions">
+              <button class="btn-accent btn-sm" type="button" onclick="setJointMode(true)">Vincular entrega conjunta</button>
+              <button class="btn-ghost btn-sm" type="button" onclick="setJointMode(false)">Es otro domicilio</button>
+            </div>
+            <div id="joint-linked" style="font-weight:600;">✓ Vinculado como entrega conjunta sugerida con REM-4809.</div>
+            <div id="joint-blocked" class="hidden" style="font-weight:600;">Al cambiar a un domicilio distinto, los pedidos quedan separados sin agrupar.</div>
+          </div>
+
+          <div class="card">
+            <div class="form-grid">
+              <div class="field">
+                <label>Folio ERP * <span class="opt">Remisión / Factura</span></label>
+                <input class="input mono" value="REM-4821">
+              </div>
+              <div class="field">
+                <label>Fecha probable *</label>
+                <input class="input tnum" type="date" value="2026-12-07">
+              </div>
+              <div class="field full">
+                <label>Cliente * <span class="opt">Autocompletado</span></label>
+                <input class="input" value="Constructora del Bajío S.A.">
+                <div class="saved-pins">
+                  <button type="button" class="pin-chip active">
+                    <div>
+                      <strong>Obra Blvd. López Mateos 1420 (Pin verificado)</strong>
+                      <small>4 pedidos previos · Arrastra el pin para actualizar futuros envíos</small>
+                    </div>
+                    <span class="status-pill pill-ok">Activo</span>
+                  </button>
+                  <button type="button" class="pin-chip">
+                    <div>
+                      <strong>Bodega Parque Industrial Sur #88</strong>
+                      <small>Pin verificado · Usado hace 5 días</small>
+                    </div>
+                    <span class="status-pill pill-neutral">Elegir</span>
+                  </button>
+                </div>
+              </div>
+              <div class="field full">
+                <label>Domicilio de entrega *</label>
+                <input class="input" value="Blvd. Adolfo López Mateos 1420, Col. Industrial">
+              </div>
+              <div class="field">
+                <label>Teléfono *</label>
+                <input class="input tnum" value="477 812 3490">
+              </div>
+              <div class="field">
+                <label>Horarios de entrega *</label>
+                <input class="input" value="08:00 a 14:00 y 16:00 a 18:00">
+              </div>
+              <div class="field full">
+                <label>Observaciones <span class="opt">Opcional</span></label>
+                <textarea class="input">Entregar en portón lateral con descargue de varilla.</textarea>
+              </div>
+            </div>
+          </div>
+
+          <div id="osrm-ok" class="pin-result-card ok">
+            <div class="pin-result-head">
+              <span>Ruta disponible · <span class="tnum">38 min (24.6 km)</span></span>
+              <span class="mono tnum">21.1167, -101.6833</span>
+            </div>
+            <div>Primer tiempo estimado desde Matriz Norte. Coordenadas congeladas al guardar.</div>
+          </div>
+
+          <div id="osrm-loading" class="pin-result-card neutral hidden">
+            <div class="pin-result-head">
+              <span>Validando ruta desde Matriz Norte...</span>
+              <span class="mono">Consultando OSRM</span>
+            </div>
+            <div>El guardado permanece deshabilitado hasta recibir respuesta vial del backend.</div>
+          </div>
+
+          <div id="osrm-ooc" class="pin-result-card warn hidden">
+            <div class="pin-result-head">
+              <span>Fuera de cobertura: mueve el pin a una vía transitable</span>
+              <span class="mono">Guardado bloqueado</span>
+            </div>
+            <div>El servicio de ruteo no encontró acceso vial. Ajusta el pin en el mapa y vuelve a validar.</div>
+          </div>
+
+          <div id="osrm-down" class="pin-result-card danger hidden">
+            <div class="pin-result-head">
+              <span>Ruteo no disponible: el servicio interno no respondió</span>
+              <span class="mono">Incidente registrado</span>
+            </div>
+            <div>No se puede guardar sin validación vial ni estimar tiempos a mano. Reintenta en unos segundos.</div>
+          </div>
+
+          <div class="actions-bar">
+            <button id="btn-validate" class="btn-accent" type="button">Validar pin</button>
+            <button id="btn-save-order" class="btn-primary" type="button">Guardar pedido</button>
+          </div>
+        </div>
+
+        <!-- PEDIDOS DEL DÍA -->
+        <div id="view-orders" class="panel-scroll hidden">
+          <div class="search-row">
+            <input class="input" placeholder="Buscar por folio ERP, cliente o domicilio...">
+            <select class="input" style="width:140px;">
+              <option>Todos (3)</option>
+              <option>Capturado</option>
+              <option>Asignado</option>
+              <option>Cancelado</option>
+            </select>
+          </div>
+
+          <div id="orders-empty" class="empty-box hidden">
+            <strong>Sin pedidos capturados hoy (0)</strong>
+            <span style="font-size:12.5px;color:var(--ink-muted);">Los pedidos registrados en mostrador aparecerán aquí para editar datos o cancelar.</span>
+            <button class="btn-primary btn-sm" type="button" onclick="setScenario('ok')">Capturar primer pedido</button>
+          </div>
+
+          <div id="orders-populated">
+            <table class="data-table" style="margin-bottom:12px;">
+              <thead>
+                <tr><th>Folio</th><th>Cliente / Domicilio</th><th>Estado</th><th>1er ETA</th></tr>
+              </thead>
+              <tbody>
+                <tr id="row-1" class="order-row active" onclick="selectOrder(1)">
+                  <td class="mono">REM-4809</td>
+                  <td><strong>Constructora del Bajío</strong><br><span style="font-size:11.5px;color:var(--ink-muted);">Blvd. López Mateos 1420</span></td>
+                  <td><span class="status-pill pill-ok">Capturado</span></td>
+                  <td class="tnum">38 min</td>
+                </tr>
+                <tr id="row-2" class="order-row" onclick="selectOrder(2)">
+                  <td class="mono">FAC-1092</td>
+                  <td><strong>Materiales El Roble</strong><br><span style="font-size:11.5px;color:var(--ink-muted);">Camino a Comanjilla km 4.5</span></td>
+                  <td><span class="status-pill pill-warn">Asignado</span></td>
+                  <td class="tnum">46 min</td>
+                </tr>
+                <tr id="row-3" class="order-row" onclick="selectOrder(3)">
+                  <td class="mono">REM-4798</td>
+                  <td><strong>Arq. Javier Morales</strong><br><span style="font-size:11.5px;color:var(--ink-muted);">Calle Hidalgo 310, Centro</span></td>
+                  <td><span class="status-pill pill-neutral">Cancelado</span></td>
+                  <td class="tnum">14 min</td>
+                </tr>
+              </tbody>
+            </table>
+
+            <div id="detail-1" class="detail-drawer">
+              <div class="detail-head">
+                <div><span class="mono">REM-4809</span> · <strong>Capturado</strong></div>
+                <span class="status-pill pill-ok">Editable</span>
+              </div>
+              <div style="font-size:12px;color:var(--ink-muted);">
+                Edita folio, fecha, cliente, teléfono, horarios y observaciones. <strong>Domicilio y pin quedan bloqueados</strong>; si la ubicación cambió, cancela y recaptura.
+              </div>
+              <div class="form-grid">
+                <div class="field"><label>Folio ERP</label><input class="input mono" value="REM-4809"></div>
+                <div class="field"><label>Teléfono</label><input class="input tnum" value="477 812 3490"></div>
+                <div class="field full"><label>Domicilio <span class="opt">Bloqueado</span></label><input class="input locked" value="Blvd. Adolfo López Mateos 1420" readonly></div>
+              </div>
+              <div style="font-size:11.5px;color:var(--ink-muted);">Capturado por <strong>c.mendoza</strong> · <span class="tnum">09:42 UTC-6</span></div>
+              <div class="actions-bar" style="justify-content:space-between;">
+                <button class="btn-danger-outline" type="button" onclick="setScenario('modal')">Cancelar pedido directo</button>
+                <button class="btn-primary" type="button">Guardar cambios</button>
+              </div>
+            </div>
+
+            <div id="detail-2" class="detail-drawer hidden">
+              <div class="detail-head">
+                <div><span class="mono">FAC-1092</span> · <strong>Asignado a Unidad U-07</strong></div>
+                <span class="status-pill pill-warn">Solo lectura</span>
+              </div>
+              <div class="banner banner-warn">
+                <strong>Edición bloqueada</strong>
+                Pedido asignado a reparto. Si el cliente cancela, envía solicitud inmediata al supervisor.
+              </div>
+              <div class="actions-bar" style="justify-content:space-between;">
+                <span style="font-size:12px;color:var(--ink-muted);">Mod.: l.ramirez · <span class="tnum">08:15</span></span>
+                <button class="btn-danger-outline" type="button">Solicitar cancelación al supervisor</button>
+              </div>
+            </div>
+
+            <div id="detail-3" class="detail-drawer hidden">
+              <div class="detail-head">
+                <div><span class="mono">REM-4798</span> · <strong>Cancelado</strong></div>
+                <span class="status-pill pill-neutral">Cerrado</span>
+              </div>
+              <div style="font-size:12.5px;color:var(--ink-muted);">Cancelado en mostrador por <strong>c.mendoza</strong> (<span class="tnum">09:12</span>). Aviso publicado en tablero.</div>
+            </div>
+          </div>
+        </div>
+      </aside>
+
+      <!-- MAPA 60% -->
+      <section class="map-panel" aria-label="Mapa de pin verificado">
+        <div class="map-top-hint">
+          <div class="map-pill">
+            <strong>Pin de entrega:</strong>
+            <span id="map-hint-text">Haz clic o arrastra el pin en Google Maps para validar ruta desde Matriz Norte</span>
+          </div>
+          <div class="map-pill tnum"><span>1er ETA:</span> <strong id="map-eta-val">38 min · 24.6 km</strong></div>
+        </div>
+
+        <svg class="map-svg" viewBox="0 0 800 620" preserveAspectRatio="xMidYMid slice">
+          <rect width="800" height="620" fill="var(--map-bg)"/>
+          <g stroke="var(--map-grid)" stroke-width="1">
+            <path d="M0 100 H800 M0 200 H800 M0 300 H800 M0 400 H800 M0 500 H800"/>
+            <path d="M120 0 V620 M240 0 V620 M360 0 V620 M480 0 V620 M600 0 V620 M720 0 V620"/>
+          </g>
+          <rect x="490" y="90" width="140" height="90" rx="8" fill="var(--map-park)"/>
+          <g stroke="var(--map-road)" stroke-linecap="round" fill="none">
+            <path d="M-20 470 Q 220 420 420 310 T 820 170" stroke-width="16"/>
+            <path d="M160 0 L 260 620" stroke-width="10"/>
+            <path d="M40 240 L 760 440" stroke-width="9"/>
+          </g>
+          <path id="svg-route" d="M195 435 C 280 405, 360 350, 420 310 C 480 275, 550 250, 612 228"
+                fill="none" stroke="var(--primary)" stroke-width="5" stroke-dasharray="8 6" stroke-linecap="round"/>
+          <g transform="translate(195,435)">
+            <circle r="16" fill="var(--primary)" opacity="0.18"/>
+            <rect x="-11" y="-11" width="22" height="22" rx="6" fill="var(--primary)" stroke="var(--card)" stroke-width="2.5"/>
+            <text x="0" y="4" text-anchor="middle" fill="var(--primary-fg)" font-size="11" font-weight="700">CD</text>
+            <text x="0" y="28" text-anchor="middle" fill="var(--ink)" font-size="12" font-weight="700">Matriz Norte</text>
+          </g>
+          <g transform="translate(612,228)">
+            <circle id="pin-halo" r="22" fill="var(--accent)" opacity="0.20"/>
+            <path d="M0 -24 C-10 -24 -17 -16 -17 -7 C-17 5 0 18 0 18 C0 18 17 5 17 -7 C17 -16 10 -24 0 -24 Z"
+                  fill="var(--accent)" stroke="var(--card)" stroke-width="2.5"/>
+            <circle cx="0" cy="-7" r="5" fill="var(--accent-fg)"/>
+            <rect x="-78" y="24" width="156" height="24" rx="6" fill="var(--card)" stroke="var(--border)"/>
+            <text x="0" y="40" text-anchor="middle" fill="var(--ink)" font-size="11.5" font-weight="600">Pin verificado · REM-4821</text>
+          </g>
+        </svg>
+
+        <div class="map-legend">
+          <div class="leg-item"><span class="dot" style="background:var(--primary)"></span> Centro de distribución</div>
+          <div class="leg-item"><span class="line-swatch" style="background:var(--primary)"></span> Ruta OSRM validada</div>
+          <div class="leg-item"><span class="dot" style="background:var(--accent)"></span> Pin único de entrega</div>
+        </div>
+      </section>
+    </div>
+
+    <!-- MODAL ÚNICO DE CONFIRMACIÓN DE CANCELACIÓN -->
+    <div id="modal-cancel" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="mc-title">
+      <div class="modal">
+        <div style="display:flex;justify-content:space-between;align-items:center;">
+          <h3 id="mc-title">Confirmar cancelación directa</h3>
+          <button class="btn-ghost" type="button" onclick="setScenario('orders')">✕</button>
+        </div>
+        <div style="font-size:13px;">
+          El pedido <span class="mono">REM-4809</span> pasará a estado <strong>Cancelado</strong> sin intervención del supervisor y publicará un aviso informativo en el tablero.
+        </div>
+        <div class="field">
+          <label>Motivo breve <span class="opt">Opcional</span></label>
+          <input class="input" value="Error en pin de entrega; se capturará nuevo pedido.">
+        </div>
+        <div style="display:flex;justify-content:flex-end;gap:8px;">
+          <button class="btn-ghost" type="button" onclick="setScenario('orders')">Volver</button>
+          <button class="btn-danger-outline" type="button" onclick="setScenario('orders')">Confirmar cancelación</button>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<script>
+  function setTheme(mode) {
+    document.body.classList.toggle('dark', mode === 'dark');
+    document.getElementById('btn-day').classList.toggle('active', mode === 'light');
+    document.getElementById('btn-night').classList.toggle('active', mode === 'dark');
+  }
+  function setView(view) {
+    document.getElementById('view-capture').classList.toggle('hidden', view !== 'capture');
+    document.getElementById('view-orders').classList.toggle('hidden', view !== 'orders');
+    document.getElementById('tab-capture').classList.toggle('active', view === 'capture');
+    document.getElementById('tab-orders').classList.toggle('active', view === 'orders');
+  }
+  function setJointMode(same) {
+    document.getElementById('joint-linked').classList.toggle('hidden', !same);
+    document.getElementById('joint-blocked').classList.toggle('hidden', same);
+  }
+  function selectOrder(n) {
+    [1,2,3].forEach(i => {
+      document.getElementById('row-' + i).classList.toggle('active', i === n);
+      document.getElementById('detail-' + i).classList.toggle('hidden', i !== n);
+    });
+  }
+  function setScenario(sc) {
+    ['sc-ok','sc-loading','sc-joint','sc-ooc','sc-down','sc-nocd','sc-orders','sc-empty','sc-modal'].forEach(id => {
+      document.getElementById(id).classList.remove('accent-active');
+    });
+    document.getElementById('sc-' + sc).classList.add('accent-active');
+    document.getElementById('modal-cancel').classList.toggle('hidden', sc !== 'modal');
+
+    if (sc === 'orders' || sc === 'empty' || sc === 'modal') {
+      setView('orders');
+      const isEmpty = (sc === 'empty');
+      document.getElementById('orders-empty').classList.toggle('hidden', !isEmpty);
+      document.getElementById('orders-populated').classList.toggle('hidden', isEmpty);
+      document.getElementById('orders-count').textContent = isEmpty ? '0' : '3';
+      document.getElementById('map-hint-text').textContent = 'Pin congelado del pedido seleccionado (no editable tras guardar)';
+      return;
+    }
+
+    setView('capture');
+    document.getElementById('nocd-banner').classList.toggle('hidden', sc !== 'nocd');
+    document.getElementById('joint-banner').classList.toggle('hidden', sc !== 'joint');
+    document.getElementById('osrm-ok').classList.toggle('hidden', sc !== 'ok' && sc !== 'joint');
+    document.getElementById('osrm-loading').classList.toggle('hidden', sc !== 'loading');
+    document.getElementById('osrm-ooc').classList.toggle('hidden', sc !== 'ooc');
+    document.getElementById('osrm-down').classList.toggle('hidden', sc !== 'down');
+
+    const saveBtn = document.getElementById('btn-save-order');
+    const valBtn = document.getElementById('btn-validate');
+    const route = document.getElementById('svg-route');
+    const etaVal = document.getElementById('map-eta-val');
+    const halo = document.getElementById('pin-halo');
+
+    valBtn.disabled = (sc === 'loading' || sc === 'nocd');
+    saveBtn.disabled = (sc !== 'ok' && sc !== 'joint');
+    document.getElementById('top-cd').textContent = sc === 'nocd' ? 'Centro: Sin configurar' : 'Centro: Matriz Norte';
+
+    if (sc === 'ok' || sc === 'joint') {
+      route.style.opacity = '1'; etaVal.textContent = '38 min · 24.6 km'; halo.setAttribute('fill', 'var(--accent)');
+    } else if (sc === 'loading') {
+      route.style.opacity = '0.35'; etaVal.textContent = 'Calculando...'; halo.setAttribute('fill', 'var(--primary)');
+    } else if (sc === 'ooc') {
+      route.style.opacity = '0.15'; etaVal.textContent = 'Sin ruta'; halo.setAttribute('fill', 'var(--warn-fg)');
+    } else {
+      route.style.opacity = '0.15'; etaVal.textContent = 'Bloqueado'; halo.setAttribute('fill', 'var(--route-deviation)');
+    }
+  }
+</script>
+</body>
+</html>

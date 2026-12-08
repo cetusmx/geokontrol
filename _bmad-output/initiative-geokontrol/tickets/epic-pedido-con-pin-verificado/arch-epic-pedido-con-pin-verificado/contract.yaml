@@ -1,0 +1,303 @@
+contract: geokontrol-e01-comercial-auth
+version: 1.1.0
+epic: epic-pedido-con-pin-verificado
+status: final
+owners:
+  producer: E01 (apps/api)
+  consumers:
+    - E01 (apps/web)
+    - E02 (despacho y tablero del supervisor)
+conventions:
+  id_format: uuidv7
+  timestamps: utc_iso8601
+  timezone_env: APP_TIMEZONE
+  error_envelope:
+    code: string
+    message: string
+    fields: "Record<string, string[]> (optional)"
+  auth_cookie:
+    name: gk_session
+    http_only: true
+    same_site: Lax
+    secure_env: COOKIE_SECURE
+    sliding_ttl_hours: 12
+    absolute_max_days: 7
+roles:
+  - vendedor
+  - supervisor
+  - dueno
+  - administrador
+redirect_map:
+  vendedor: /mostrador
+  supervisor: /despacho
+  dueno: /analisis
+  administrador: /admin/cuentas
+  must_change_password: /cambiar-clave
+enums:
+  user_status:
+    - active
+    - inactive
+  order_status:
+    - capturado
+    - asignado
+    - cancelacion_solicitada
+    - cancelado
+  osrm_outcome:
+    - ruta_disponible
+    - fuera_de_cobertura
+    - ruteo_no_disponible
+  board_notice_type:
+    - direct_cancellation_notice
+    - cancellation_requested
+  board_notice_status:
+    - info
+    - pending
+    - resolved
+dtos:
+  AuthUser:
+    id: uuid
+    username: string
+    fullName: string
+    role: roles
+    mustChangePassword: boolean
+  DistributionCenter:
+    lat: number
+    lng: number
+  UserSummary:
+    id: uuid
+    username: string
+    fullName: string
+    role: roles
+    status: user_status
+    mustChangePassword: boolean
+    createdAt: utc_iso8601
+    updatedAt: utc_iso8601
+  CompanySettings:
+    legalName: string
+    tradeName: string
+    rfc: string | null
+    phone: string | null
+    addressText: string
+    distCenterLat: number | null
+    distCenterLng: number | null
+    distCenterUpdatedAt: utc_iso8601 | null
+    updatedAt: utc_iso8601
+  DeliveryPoint:
+    id: uuid
+    customerId: uuid
+    addressText: string
+    lat: number
+    lng: number
+    lastVerifiedAt: utc_iso8601
+    updatedAt: utc_iso8601
+  ActiveTodayOrder:
+    id: uuid
+    erpFolio: string
+    deliveryPointId: uuid
+    deliveryAddressSnapshot: string
+    status: "capturado | asignado"
+    jointDeliveryGroupId: uuid | null
+    createdAt: utc_iso8601
+  CustomerSearchItem:
+    id: uuid
+    name: string
+    phone: string
+    deliveryPoints: DeliveryPoint[]
+    activeTodayOrders: ActiveTodayOrder[]
+  OrderSummary:
+    id: uuid
+    erpFolio: string
+    probableDeliveryDate: "YYYY-MM-DD"
+    customerId: uuid
+    customerNameSnapshot: string
+    deliveryAddressSnapshot: string
+    deliveryLat: number
+    deliveryLng: number
+    initialEtaSeconds: number
+    initialDistanceMeters: number
+    jointDeliveryGroupId: uuid | null
+    status: order_status
+    createdBy: uuid
+    createdAt: utc_iso8601
+    updatedAt: utc_iso8601
+  OrderDetail:
+    id: uuid
+    erpFolio: string
+    probableDeliveryDate: "YYYY-MM-DD"
+    customerId: uuid
+    customerNameSnapshot: string
+    deliveryPointId: uuid
+    deliveryAddressSnapshot: string
+    deliveryLat: number
+    deliveryLng: number
+    contactPhone: string
+    deliveryWindowText: string
+    notes: string | null
+    distCenterLat: number
+    distCenterLng: number
+    initialEtaSeconds: number
+    initialDistanceMeters: number
+    osrmSnapDistanceMeters: number
+    osrmValidationId: uuid
+    jointDeliveryGroupId: uuid | null
+    status: order_status
+    createdBy: uuid
+    createdAt: utc_iso8601
+    updatedBy: uuid | null
+    updatedAt: utc_iso8601
+    cancelledBy: uuid | null
+    cancelledAt: utc_iso8601 | null
+  OrderAuditEvent:
+    id: uuid
+    orderId: uuid
+    eventType: "created | edited | direct_cancelled | cancellation_requested"
+    payload: object
+    authorId: uuid
+    createdAt: utc_iso8601
+  BoardNotice:
+    id: uuid
+    orderId: uuid
+    noticeType: board_notice_type
+    status: board_notice_status
+    erpFolioSnapshot: string
+    customerNameSnapshot: string
+    reason: string | null
+    createdBy: uuid
+    createdAt: utc_iso8601
+    resolvedBy: uuid | null
+    resolvedAt: utc_iso8601 | null
+endpoints:
+  auth:
+    - method: POST
+      path: /api/v1/auth/login
+      auth: public
+      request: "{ username, password }"
+      response_200: "{ user: AuthUser, redirectTo: string }"
+      errors: [401 INVALID_CREDENTIALS]
+    - method: POST
+      path: /api/v1/auth/logout
+      auth: session_allow_must_change
+      response_204: empty
+    - method: GET
+      path: /api/v1/auth/me
+      auth: session_allow_must_change
+      response_200: "{ user: AuthUser, companyConfigured: boolean, distributionCenter: DistributionCenter | null }"
+    - method: POST
+      path: /api/v1/auth/change-password
+      auth: session_allow_must_change
+      request: "{ currentPassword, newPassword }"
+      response_200: "{ redirectTo: string }"
+      errors: [400 PASSWORD_POLICY_VIOLATION, 401 INVALID_CURRENT_PASSWORD]
+  admin_users:
+    - method: GET
+      path: /api/v1/admin/users
+      roles: [administrador]
+      query: "{ limit?: number (default 50, max 200), cursor?: uuid }"
+      response_200: "{ items: UserSummary[], nextCursor: uuid | null }"
+    - method: POST
+      path: /api/v1/admin/users
+      roles: [administrador]
+      request: "{ username, fullName, role, temporaryPassword }"
+      response_201: "{ user: UserSummary }"
+      errors: [400 PASSWORD_POLICY_VIOLATION, 409 USERNAME_TAKEN]
+    - method: PATCH
+      path: /api/v1/admin/users/:id
+      roles: [administrador]
+      request: "{ fullName?, role?, status? }"
+      response_200: "{ user: UserSummary }"
+      effects: "Revokes all active sessions when status='inactive' or role changes"
+      errors: [404 USER_NOT_FOUND, 409 LAST_ACTIVE_ADMIN_PROTECTED]
+    - method: POST
+      path: /api/v1/admin/users/:id/reset-password
+      roles: [administrador]
+      request: "{ temporaryPassword }"
+      response_200: "{ user: UserSummary }"
+      effects: "Sets must_change_password=true and revokes all active sessions"
+      errors: [400 PASSWORD_POLICY_VIOLATION, 404 USER_NOT_FOUND]
+  admin_company:
+    - method: GET
+      path: /api/v1/admin/company
+      roles: [administrador]
+      response_200: CompanySettings
+    - method: PUT
+      path: /api/v1/admin/company
+      roles: [administrador]
+      request: "{ legalName, tradeName, rfc?: string|null, phone?: string|null, addressText, distCenterLat, distCenterLng }"
+      response_200: CompanySettings
+  customers:
+    - method: GET
+      path: /api/v1/customers/search
+      roles: [vendedor]
+      query: "{ q: string (min 2 chars), limit?: number (default 10, max 25) }"
+      response_200: "{ items: CustomerSearchItem[] }"
+  orders:
+    - method: POST
+      path: /api/v1/orders/validate-pin
+      roles: [vendedor]
+      request: "{ lat, lng }"
+      response_200: "{ validationId: uuid, outcome: osrm_outcome, etaSeconds: number|null, distanceMeters: number|null, snapDistanceMeters: number|null, distCenterLat: number, distCenterLng: number, validatedAt: utc_iso8601 }"
+      errors: [409 DISTRIBUTION_CENTER_NOT_CONFIGURED]
+      notes: "Calls internal OSRM with radiuses=500;2000. Creates operational_incidents row only on ruteo_no_disponible."
+    - method: GET
+      path: /api/v1/orders
+      roles: [vendedor, supervisor, dueno]
+      query: "{ date?: 'YYYY-MM-DD' (default today in APP_TIMEZONE), q?: string, status?: order_status, limit?: number (default 50, max 200), cursor?: uuid }"
+      response_200: "{ items: OrderSummary[], counts: { total: number }, nextCursor: uuid | null }"
+    - method: GET
+      path: /api/v1/orders/:id
+      roles: [vendedor, supervisor, dueno]
+      response_200: "{ order: OrderDetail, auditEvents: OrderAuditEvent[] }"
+      errors: [404 ORDER_NOT_FOUND]
+    - method: POST
+      path: /api/v1/orders
+      roles: [vendedor]
+      request: "{ erpFolio, probableDeliveryDate, customerId?: uuid, customerName, deliveryPointId?: uuid, deliveryAddressText, contactPhone, deliveryWindowText, notes?: string|null, lat, lng, validationId, jointDeliveryWithOrderId?: uuid }"
+      response_201: "{ order: OrderDetail }"
+      errors:
+        - 409 DISTRIBUTION_CENTER_NOT_CONFIGURED
+        - 409 VALIDATION_ALREADY_USED
+        - 422 VALIDATION_NOT_FOUND
+        - 422 VALIDATION_NOT_ROUTABLE
+        - 422 VALIDATION_COORDS_MISMATCH
+        - 422 DELIVERY_POINT_CUSTOMER_MISMATCH
+        - 422 JOINT_DELIVERY_DIFFERENT_POINT
+        - 422 JOINT_DELIVERY_INELIGIBLE
+    - method: PATCH
+      path: /api/v1/orders/:id
+      roles: [vendedor]
+      request: "{ erpFolio?, probableDeliveryDate?, customerName?, contactPhone?, deliveryWindowText?, notes? }"
+      response_200: "{ order: OrderDetail }"
+      errors:
+        - 400 LOCATION_FIELDS_IMMUTABLE
+        - 404 ORDER_NOT_FOUND
+        - 409 ORDER_NOT_EDITABLE_IN_STATUS
+    - method: POST
+      path: /api/v1/orders/:id/cancel
+      roles: [vendedor]
+      request: "{ reason?: string|null }"
+      response_200: "{ order: OrderDetail }"
+      effects: "Transitions capturado -> cancelado and writes direct_cancellation_notice to order_board_notices"
+      errors:
+        - 404 ORDER_NOT_FOUND
+        - 409 ORDER_ALREADY_ASSIGNED
+        - 409 ORDER_NOT_CANCELLABLE_IN_STATUS
+    - method: POST
+      path: /api/v1/orders/:id/request-cancellation
+      roles: [vendedor]
+      request: "{ reason?: string|null }"
+      response_200: "{ order: OrderDetail }"
+      effects: "Transitions asignado -> cancelacion_solicitada and writes cancellation_requested to order_board_notices"
+      errors:
+        - 404 ORDER_NOT_FOUND
+        - 409 ORDER_NOT_ASSIGNED_FOR_REQUEST
+  board_notices:
+    - method: GET
+      path: /api/v1/board-notices
+      roles: [supervisor, dueno]
+      query: "{ status?: board_notice_status, noticeType?: board_notice_type, since?: utc_iso8601, limit?: number (default 50, max 200), cursor?: uuid }"
+      response_200: "{ items: BoardNotice[], nextCursor: uuid | null }"
+    - method: POST
+      path: /api/v1/board-notices/:id/ack
+      roles: [supervisor]
+      status: reserved_for_e02
+      notes: "E02 implements supervisor acknowledgement and final cancellation from cancelacion_solicitada -> cancelado"

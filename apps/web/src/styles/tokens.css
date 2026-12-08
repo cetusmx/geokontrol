@@ -1,0 +1,67 @@
+@import "tailwindcss";
+
+:root {
+  --surface: #F4F7FA;
+  --card: #FFFFFF;
+  --muted: #E6ECF2;
+  --ink: #0F172A;
+  --ink-muted: #475569;
+  --primary: #0B4F8A;
+  --primary-fg: #FFFFFF;
+  --accent: #0B6E6D;
+  --accent-fg: #FFFFFF;
+  --border: #CBD5E1;
+  --focus-ring: #0B4F8A;
+  --route-deviation: #DC2626;
+  --ok-bg: #D1FAE5;
+  --ok-fg: #065F46;
+  --warn-bg: #FEF3C7;
+  --warn-fg: #78350F;
+  --danger-bg: #FEE2E2;
+  --danger-fg: #991B1B;
+  --map-bg: #EBF1F6;
+  --map-grid: #DCE5EE;
+  --map-road: #FFFFFF;
+}
+
+.dark {
+  --surface: #0B121B;
+  --card: #121C29;
+  --muted: #192638;
+  --ink: #E8EEF5;
+  --ink-muted: #9FB0C4;
+  --primary: #5AA9F0;
+  --primary-fg: #091624;
+  --accent: #2EC4B6;
+  --accent-fg: #081C1A;
+  --border: #233246;
+  --focus-ring: #5AA9F0;
+  --route-deviation: #F87171;
+  --ok-bg: #0E2E24;
+  --ok-fg: #6EE7B7;
+  --warn-bg: #2B200B;
+  --warn-fg: #FCD34D;
+  --danger-bg: #321318;
+  --danger-fg: #FCA5A5;
+  --map-bg: #0F1A26;
+  --map-grid: #182738;
+  --map-road: #203347;
+}
+
+body {
+  margin: 0;
+  font-family: Inter, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  background-color: var(--surface);
+  color: var(--ink);
+  font-size: 14px;
+  line-height: 1.45;
+}
+
+.tnum {
+  font-variant-numeric: tabular-nums;
+}
+
+.gk-focus:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 2px;
+}

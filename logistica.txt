@@ -1,0 +1,185 @@
+Documento de Lineamientos Arquitectónicos: Sistema de Trazabilidad y Ruteo de 
+Reparto 
+Propósito del documento: Servir como insumo técnico y arquitectónico base para la 
+elaboración del PRD (Product Requirements Document) dentro del ﬂujo de trabajo 
+BMAD. Deﬁne las fronteras del sistema, el stack tecnológico seleccionado, el rol de 
+cada herramienta y los ﬂujos de interacción principales entre componentes. 
+1. Contexto Operativo y Alcance del Sistema 
+ Dominio del problema: Trazabilidad integral de entregas y unidades de 
+reparto de una empresa comercializadora de mercancías (relación exacta 
+entre unidad, operador, viaje, paradas, pedidos entregados, trayectoria real y 
+tiempos). 
+ Geografía operativa: Radio constante de aproximadamente 100 km a la 
+redonda desde el centro de distribución, cubriendo una ciudad principal 
+pequeña, poblados satélite y ciudades cercanas (rutas mixtas urbanas y 
+carreteras regionales). 
+ Objetivo estratégico: Optimizar recursos logísticos, controlar tiempos de 
+entrega mediante alertas con ventanas de tolerancia conﬁgurables y mantener 
+costos de infraestructura previsibles y acotados. 
+2. Stack Tecnológico y Herramientas Seleccionadas 
+La solución adopta una arquitectura híbrida y desacoplada, alineada al ecosistema 
+JavaScript/TypeScript y desplegada sobre infraestructura Linux (VPS Ubuntu): 
+Capa / Función Herramienta / Tecnología Rol Arquitectónico 
+Aplicación Web 
+(Gestión, Ventas 
+y Monitoreo) 
+React.js 
+Interfaz para alta de clientes con 
+pin geográﬁco, despacho de 
+viajes multi-pedido, monitoreo 
+en vivo y auditoría de 
+tiempos/alertas. 
+Capa / Función Herramienta / Tecnología Rol Arquitectónico 
+Aplicación Móvil 
+(Operadores en 
+Ruta) 
+React Native 
+Captura de telemetría GPS en 
+segundo plano (con cola oƯline 
+local), visualización de paradas y 
+registro de eventos/evidencias de 
+entrega. 
+Backend / 
+Orquestador 
+Central 
+Node.js 
+API REST y motor de eventos en 
+tiempo real. Centraliza la lógica 
+de negocio, vincula viajes con 
+pedidos, consulta el motor de 
+ruteo y evalúa reglas de retraso. 
+Captura 
+Geográﬁca y 
+Mapa Visual 
+(Frontend) 
+Google Maps 
+Platform (Places 
+Autocomplete + 
+Maps JS API) 
+Utilizado únicamente en la 
+captura/visualización visual para 
+búsqueda asistida y vista 
+satelital al ﬁjar el pin del cliente 
+en una sola pantalla. 
+Motor de Ruteo y 
+Cálculo Espacial 
+OSRM (osrm-
+backend en 
+contenedor Docker) 
+Motor open source autoalojado 
+en VPS Ubuntu con recorte 
+cartográﬁco OpenStreetMap 
+(~100 km). Provee distancias, 
+tiempos por tramo, validación de 
+acceso vial y reconstrucción de 
+rutas. 
+Persistencia de 
+Datos 
+Base de Datos 
+Relacional + 
+Almacenamiento de 
+Telemetría 
+Almacena el catálogo de clientes 
+(coordenadas veriﬁcadas), 
+viajes, paradas, pedidos, 
+tiempos estimados vs. reales, 
+alertas e histórico de puntos 
+GPS. 
+Capa / Función Herramienta / Tecnología Rol Arquitectónico 
+Infraestructura y 
+Despliegue 
+VPS Ubuntu + 
+Docker 
+Entorno de ejecución aislado 
+donde Node.js y OSRM se 
+comunican mediante red privada 
+interna. 
+3. Lineamientos Generales de Arquitectura 
+1. Desacoplamiento del motor de ruteo: OSRM funciona como un servicio 
+interno stateless (sin estado). Nunca se expone directamente a internet ni a 
+los clientes web/móviles; toda comunicación pasa exclusivamente por la API 
+de Node.js. 
+2. Persistencia de coordenadas veriﬁcadas en origen: OSRM no almacena 
+direcciones ni clientes. La ubicación exacta (lat, lng) se captura una sola vez 
+durante el alta del cliente/pedido mediante pin interactivo y se persiste en la 
+base de datos propia, evitando geocodiﬁcaciones repetitivas y costos 
+recurrentes. 
+3. Separación de rutas planeadas vs. trayectos reales: El sistema conserva 
+por separado la geometría y tiempos estimados al momento del despacho 
+frente a la telemetría real enviada por la app móvil, permitiendo auditar 
+desviaciones y tiempos muertos. 
+4. Tolerancia a intermitencia de conectividad: Dado que las rutas incluyen 
+tramos carreteros hacia poblados satélite, la app en React Native debe 
+encolar localmente los puntos GPS y eventos de parada cuando no exista 
+cobertura móvil, sincronizando automáticamente al recuperar señal. 
+5. Evaluación centralizada de tiempos y alertas: El cálculo del tiempo 
+estimado de viaje (ETA) y la detección de retrasos reside exclusivamente en el 
+backend de Node.js, evitando que la lógica de negocio dependa del reloj o 
+estado del dispositivo móvil. 
+6. Mantenimiento cartográﬁco fuera de línea: La compilación/indexación del 
+mapa recortado (.osm.pbf) en OSRM es una tarea administrativa periódica 
+(mensual/trimestral) ejecutada fuera de la operación diaria; las operaciones 
+de despacho y viaje consultan el grafo ya cargado en memoria en 
+milisegundos. 
+4. Flujos de Interacción entre Herramientas 
+Flujo A: Captura y Validación de Ubicación del Cliente (Experiencia en una sola 
+pantalla) 
+1. React Web ↔ Google Maps: El vendedor o supervisor busca la zona mediante 
+autocompletado o navega en vista satelital/mapa y coloca/arrastra un pin 
+exactamente sobre el punto de entrega del cliente. 
+2. React Web → Node.js: Al ﬁjar el pin, el frontend envía las coordenadas (lat, 
+lng) al backend para validación. 
+3. Node.js ↔ OSRM: El backend veriﬁca que el punto esté dentro del radio 
+operativo (~100 km) y consulta el endpoint /nearest de OSRM para conﬁrmar 
+proximidad a una vialidad transitable. 
+4. Node.js → React Web → Base de Datos: El backend devuelve conﬁrmación 
+visual (distancia al centro de distribución y acceso vial válido). Al guardar el 
+cliente/pedido, la coordenada veriﬁcada queda almacenada 
+permanentemente en el sistema. 
+Flujo B: Planiﬁcación de Viaje Multi-Pedido y Cálculo de ETA 
+1. React Web → Node.js: El supervisor selecciona una unidad, un operador y uno 
+o varios pedidos (con coordenadas ya veriﬁcadas) para conformar un viaje. 
+2. Node.js ↔ OSRM: El backend envía la secuencia de coordenadas a OSRM 
+(/route o /trip) y recibe la distancia total, la polilínea de ruta y la duración vial 
+estimada desglosada por cada tramo (legs). 
+3. Node.js (Cálculo de compromiso): El backend suma: 
+o Duración vial estimada por tramo (OSRM + factor de calibración si 
+aplica). 
+o Tiempos estimados de atención/descarga por parada. 
+o Ventana de tolerancia conﬁgurable (por zona, tipo de ruta o política 
+operativa). 
+4. Node.js → Base de Datos y React Native: Se persiste el plan del viaje y se 
+envía la hoja de ruta al dispositivo del operador. 
+Flujo C: Ejecución en Ruta, Telemetría y Emisión de Alertas 
+1. React Native → Node.js: Durante el recorrido, la app móvil envía lotes 
+periódicos de coordenadas (lat, lng, timestamp, velocidad, precisión) y reporta 
+cambios de estado por parada (salida de base, arribo, entrega completada, 
+incidencia). 
+2. Node.js (Monitoreo y Recálculo): 
+o Persiste la telemetría y los hitos de parada. 
+o Compara el tiempo real transcurrido contra el tiempo estimado por 
+tramo y acumulado. 
+o Opcionalmente consulta a OSRM desde la posición GPS actual hacia 
+las paradas pendientes para actualizar el ETA restante. 
+3. Node.js → React Web (Alertas y Visibilidad): 
+o Si el tiempo real supera tiempo_estimado + ventana_tolerancia, el 
+backend genera una alerta de retraso y la notiﬁca en tiempo real al 
+panel web del supervisor. 
+o Al ﬁnalizar el viaje, el backend consolida la ruta real (opcionalmente 
+ajustada a vialidades mediante OSRM /match) y deja disponible el 
+reporte completo de trazabilidad por pedido y por viaje. 
+5. Resumen de Responsabilidades para el PRD (Checklist BMAD) 
+ Módulo de Catálogo Georreferenciado: Alta/edición de puntos de entrega 
+con Google Maps (pin arrastrable) y validación vial vía OSRM. 
+ Módulo de Despacho y Ruteo: Agrupación de pedidos en viajes, cálculo de 
+rutas/tramos con OSRM y parametrización de tiempos de servicio y 
+tolerancias. 
+ App Móvil de Reparto (React Native): Gestión de paradas, captura de 
+evidencias/estados y rastreo GPS en segundo plano con soporte oƯline-ﬁrst. 
+ Motor de Seguimiento y Alertas (Node.js): Ingesta de telemetría, monitoreo 
+en tiempo real, evaluación de desviaciones de tiempo y emisión de 
+notiﬁcaciones. 
+ Tablero de Control y Trazabilidad (React Web): Mapa en vivo, gestión de 
+alertas activas e historial analítico (ruta planeada vs. real, tiempos por entrega 
+y cumplimiento). 
+ 

@@ -1,0 +1,36 @@
+FROM node:22-alpine AS base
+RUN corepack enable && corepack prepare pnpm@10.34.9 --activate
+WORKDIR /app
+
+FROM base AS build
+COPY package.json pnpm-workspace.yaml pnpm-lock.yaml tsconfig.base.json ./
+COPY packages/core/package.json packages/core/tsconfig.json ./packages/core/
+COPY apps/api/package.json apps/api/tsconfig.json ./apps/api/
+COPY apps/worker/package.json apps/worker/tsconfig.json ./apps/worker/
+RUN pnpm install --frozen-lockfile
+
+COPY packages/core/src ./packages/core/src
+COPY apps/api/src ./apps/api/src
+COPY apps/worker/src ./apps/worker/src
+COPY infra/migrations ./infra/migrations
+
+RUN pnpm --filter @geokontrol/core build && \
+    pnpm --filter @geokontrol/api build && \
+    pnpm --filter @geokontrol/worker build
+
+FROM base AS runtime
+ENV NODE_ENV=production
+COPY --from=build /app/package.json /app/pnpm-workspace.yaml ./
+COPY --from=build /app/node_modules ./node_modules
+COPY --from=build /app/packages/core/package.json ./packages/core/package.json
+COPY --from=build /app/packages/core/dist ./packages/core/dist
+COPY --from=build /app/packages/core/node_modules ./packages/core/node_modules
+COPY --from=build /app/apps/api/package.json ./apps/api/package.json
+COPY --from=build /app/apps/api/dist ./apps/api/dist
+COPY --from=build /app/apps/api/node_modules ./apps/api/node_modules
+COPY --from=build /app/apps/worker/package.json ./apps/worker/package.json
+COPY --from=build /app/apps/worker/dist ./apps/worker/dist
+COPY --from=build /app/apps/worker/node_modules ./apps/worker/node_modules
+COPY --from=build /app/infra/migrations ./infra/migrations
+
+CMD ["node", "apps/api/dist/server.js"]

@@ -1,0 +1,184 @@
+import {
+  ERROR_CODES,
+  type AuthMeResponse,
+  type CompanySettings,
+  type CreateUserRequest,
+  type ErrorEnvelope,
+  type ListUsersResponse,
+  type LoginRequest,
+  type LoginResponse,
+  type ResetPasswordRequest,
+  type UpdateCompanyRequest,
+  type UpdateUserRequest,
+  type UserSummary,
+} from '@geokontrol/core';
+
+export class ApiError extends Error {
+  readonly status: number;
+  readonly code: string;
+  readonly fields?: Record<string, string[]>;
+
+  constructor(status: number, envelope: ErrorEnvelope) {
+    super(envelope.message);
+    this.name = 'ApiError';
+    this.status = status;
+    this.code = envelope.code;
+    this.fields = envelope.fields;
+  }
+}
+
+export function formatApiError(err: unknown, fallbackMessage: string): string {
+  if (!(err instanceof ApiError)) {
+    return fallbackMessage;
+  }
+  if (!err.fields) {
+    return err.message;
+  }
+  const extra = Object.values(err.fields)
+    .flat()
+    .map((msg) => msg.trim())
+    .filter((msg) => msg.length > 0 && msg !== err.message);
+  const uniqueExtra = [...new Set(extra)];
+  if (uniqueExtra.length === 0) {
+    return err.message;
+  }
+  return `${err.message} (${uniqueExtra.join(' ')})`;
+}
+
+export interface ApiHooks {
+  onUnauthorized?: () => void;
+  onPasswordChangeRequired?: () => void;
+}
+
+let hooks: ApiHooks = {};
+
+export function registerApiHooks(nextHooks: ApiHooks): void {
+  hooks = nextHooks;
+}
+
+const API_BASE = (import.meta.env.VITE_API_BASE_URL as string | undefined) || '/api/v1';
+
+async function requestJson<T>(
+  path: string,
+  init: RequestInit = {},
+  options: { handleAuthErrors?: boolean } = { handleAuthErrors: true },
+): Promise<T> {
+  const headers = new Headers(init.headers);
+  if (init.body !== undefined && !headers.has('Content-Type')) {
+    headers.set('Content-Type', 'application/json');
+  }
+
+  const response = await fetch(`${API_BASE}${path}`, {
+    ...init,
+    headers,
+    credentials: 'include',
+  });
+
+  if (response.status === 204) {
+    return undefined as T;
+  }
+
+  const contentType = response.headers.get('content-type') ?? '';
+  const payload = contentType.includes('application/json') ? await response.json() : null;
+
+  if (!response.ok) {
+    const envelope: ErrorEnvelope =
+      payload && typeof payload.code === 'string' && typeof payload.message === 'string'
+        ? (payload as ErrorEnvelope)
+        : {
+            code: ERROR_CODES.INTERNAL_ERROR,
+            message: 'No se pudo completar la operación. Intenta de nuevo.',
+          };
+
+    if (options.handleAuthErrors !== false) {
+      if (
+        response.status === 401 &&
+        envelope.code !== ERROR_CODES.INVALID_CURRENT_PASSWORD
+      ) {
+        hooks.onUnauthorized?.();
+      } else if (
+        response.status === 403 &&
+        envelope.code === ERROR_CODES.PASSWORD_CHANGE_REQUIRED
+      ) {
+        hooks.onPasswordChangeRequired?.();
+      }
+    }
+
+    throw new ApiError(response.status, envelope);
+  }
+
+  return payload as T;
+}
+
+export const api = {
+  login(body: LoginRequest): Promise<LoginResponse> {
+    return requestJson<LoginResponse>(
+      '/auth/login',
+      { method: 'POST', body: JSON.stringify(body) },
+      { handleAuthErrors: false },
+    );
+  },
+
+  logout(): Promise<void> {
+    return requestJson<void>(
+      '/auth/logout',
+      { method: 'POST' },
+      { handleAuthErrors: false },
+    );
+  },
+
+  me(): Promise<AuthMeResponse> {
+    return requestJson<AuthMeResponse>(
+      '/auth/me',
+      { method: 'GET' },
+      { handleAuthErrors: false },
+    );
+  },
+
+  changePassword(body: { currentPassword: string; newPassword: string }): Promise<{ redirectTo: string }> {
+    return requestJson<{ redirectTo: string }>('/auth/change-password', {
+      method: 'POST',
+      body: JSON.stringify(body),
+    });
+  },
+
+  listUsers(params?: { limit?: number; cursor?: string }): Promise<ListUsersResponse> {
+    const search = new URLSearchParams();
+    if (params?.limit) search.set('limit', String(params.limit));
+    if (params?.cursor) search.set('cursor', params.cursor);
+    const qs = search.toString();
+    return requestJson<ListUsersResponse>(`/admin/users${qs ? `?${qs}` : ''}`);
+  },
+
+  createUser(body: CreateUserRequest): Promise<{ user: UserSummary }> {
+    return requestJson<{ user: UserSummary }>('/admin/users', {
+      method: 'POST',
+      body: JSON.stringify(body),
+    });
+  },
+
+  updateUser(id: string, body: UpdateUserRequest): Promise<{ user: UserSummary }> {
+    return requestJson<{ user: UserSummary }>(`/admin/users/${id}`, {
+      method: 'PATCH',
+      body: JSON.stringify(body),
+    });
+  },
+
+  resetUserPassword(id: string, body: ResetPasswordRequest): Promise<{ user: UserSummary }> {
+    return requestJson<{ user: UserSummary }>(`/admin/users/${id}/reset-password`, {
+      method: 'POST',
+      body: JSON.stringify(body),
+    });
+  },
+
+  getCompany(): Promise<CompanySettings> {
+    return requestJson<CompanySettings>('/admin/company');
+  },
+
+  updateCompany(body: UpdateCompanyRequest): Promise<CompanySettings> {
+    return requestJson<CompanySettings>('/admin/company', {
+      method: 'PUT',
+      body: JSON.stringify(body),
+    });
+  },
+};

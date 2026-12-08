@@ -1,0 +1,591 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Geokontrol E01 — Consola del Administrador (Opción A Pestañas vs Opción B Sidebar)</title>
+<style>
+  /* Contrato visual heredado: ux-system-geokontrol/DESIGN.md & EXPERIENCE.md */
+  :root {
+    --surface: #F4F7FA;
+    --card: #FFFFFF;
+    --muted: #E6ECF2;
+    --ink: #0F172A;
+    --ink-muted: #475569;
+    --primary: #0B4F8A;
+    --primary-fg: #FFFFFF;
+    --accent: #0B6E6D;
+    --accent-fg: #FFFFFF;
+    --border: #CBD5E1;
+    --focus-ring: #0B4F8A;
+    --ok-bg: #D1FAE5;
+    --ok-fg: #065F46;
+    --warn-bg: #FEF3C7;
+    --warn-fg: #78350F;
+    --danger-bg: #FEE2E2;
+    --danger-fg: #991B1B;
+    --map-bg: #EBF1F6;
+    --map-grid: #DCE5EE;
+    --map-road: #FFFFFF;
+  }
+  body.dark {
+    --surface: #0B121B;
+    --card: #121C29;
+    --muted: #192638;
+    --ink: #E8EEF5;
+    --ink-muted: #9FB0C4;
+    --primary: #5AA9F0;
+    --primary-fg: #091624;
+    --accent: #2EC4B6;
+    --accent-fg: #081C1A;
+    --border: #233246;
+    --focus-ring: #5AA9F0;
+    --ok-bg: #0E2E24;
+    --ok-fg: #6EE7B7;
+    --warn-bg: #2B200B;
+    --warn-fg: #FCD34D;
+    --danger-bg: #321318;
+    --danger-fg: #FCA5A5;
+    --map-bg: #0F1A26;
+    --map-grid: #182738;
+    --map-road: #203347;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    font-family: Inter, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+    background: var(--surface);
+    color: var(--ink);
+    font-size: 14px;
+    line-height: 1.45;
+  }
+  .tnum { font-variant-numeric: tabular-nums; }
+  .mono { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 13px; font-weight: 600; }
+  button:focus-visible, input:focus-visible, select:focus-visible {
+    outline: 2px solid var(--focus-ring);
+    outline-offset: 2px;
+  }
+  .hidden { display: none !important; }
+
+  .eval-shell { max-width: 1440px; margin: 0 auto; padding: 16px 20px 36px; }
+  .eval-bar {
+    background: var(--card);
+    border: 1px solid var(--border);
+    border-radius: 12px;
+    padding: 14px 16px;
+    margin-bottom: 14px;
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+  }
+  .eval-head { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: flex-start; gap: 12px; }
+  .eval-head h1 { margin: 0 0 2px; font-size: 18px; font-weight: 700; letter-spacing: -0.02em; }
+  .eval-head p { margin: 0; font-size: 13px; color: var(--ink-muted); max-width: 82ch; }
+  .controls-row { display: flex; flex-wrap: wrap; gap: 12px; align-items: flex-end; }
+  .ctrl-group { display: flex; flex-direction: column; gap: 4px; }
+  .ctrl-label { font-size: 11px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.04em; color: var(--ink-muted); }
+  .seg { display: inline-flex; flex-wrap: wrap; gap: 4px; background: var(--muted); padding: 3px; border-radius: 8px; border: 1px solid var(--border); }
+  .seg button {
+    border: 0; background: transparent; color: var(--ink-muted); font-family: inherit;
+    font-size: 12.5px; font-weight: 600; padding: 6px 11px; border-radius: 6px; cursor: pointer;
+  }
+  .seg button.active { background: var(--primary); color: var(--primary-fg); }
+  .seg button.accent-active { background: var(--accent); color: var(--accent-fg); }
+
+  .option-summary { display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: 10px; padding-top: 8px; border-top: 1px solid var(--border); }
+  .opt-card { background: var(--surface); border: 1px solid var(--border); border-radius: 8px; padding: 10px 12px; font-size: 12.5px; }
+  .opt-card.selected { border-color: var(--primary); box-shadow: inset 3px 0 0 var(--primary); }
+  .opt-card strong { display: block; margin-bottom: 2px; font-size: 13px; }
+
+  /* Marco App */
+  .app-frame {
+    position: relative;
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: 12px;
+    overflow: hidden;
+    display: flex;
+    flex-direction: column;
+    min-height: 640px;
+  }
+  .topbar {
+    height: 52px;
+    background: var(--card);
+    border-bottom: 1px solid var(--border);
+    padding: 0 16px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+  }
+  .brand-wrap { display: flex; align-items: center; gap: 10px; }
+  .brand-badge {
+    width: 26px; height: 26px; border-radius: 8px; background: var(--primary);
+    color: var(--primary-fg); display: grid; place-items: center; font-weight: 800; font-size: 13px;
+  }
+  .brand-name { font-weight: 700; font-size: 15px; letter-spacing: -0.01em; }
+  .role-pill { font-size: 11px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.04em; padding: 3px 9px; border-radius: 9999px; background: var(--muted); color: var(--ink); }
+  .top-tabs { display: flex; gap: 6px; margin-left: 16px; }
+  .top-tab {
+    border: 0; background: transparent; color: var(--ink-muted); font-family: inherit;
+    font-size: 13px; font-weight: 600; padding: 15px 12px; border-bottom: 2px solid transparent; cursor: pointer;
+  }
+  .top-tab.active { color: var(--primary); border-bottom-color: var(--primary); }
+  .topbar-right { display: flex; align-items: center; gap: 10px; font-size: 12.5px; color: var(--ink-muted); }
+
+  /* Shell con sidebar (Opción B: 205px colapsable) */
+  .workspace-body { display: flex; flex: 1; min-height: 588px; }
+  .sidebar {
+    width: 205px;
+    flex-shrink: 0;
+    background: var(--card);
+    border-right: 1px solid var(--border);
+    padding: 14px 10px;
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    transition: width .15s ease;
+  }
+  .sidebar.collapsed { width: 0; padding: 0; overflow: hidden; border-right: 0; }
+  .side-section { font-size: 11px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.04em; color: var(--ink-muted); padding: 6px 10px 4px; }
+  .side-btn {
+    width: 100%;
+    text-align: left;
+    border: 0;
+    background: transparent;
+    color: var(--ink);
+    font-family: inherit;
+    font-size: 13.5px;
+    font-weight: 600;
+    padding: 9px 10px;
+    border-radius: 8px;
+    cursor: pointer;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+  }
+  .side-btn:hover { background: var(--surface); }
+  .side-btn.active { background: var(--muted); color: var(--primary); box-shadow: inset 3px 0 0 var(--primary); }
+  .side-note {
+    margin-top: auto;
+    padding: 10px;
+    border-radius: 8px;
+    background: var(--surface);
+    border: 1px solid var(--border);
+    font-size: 11.5px;
+    color: var(--ink-muted);
+  }
+
+  .main-content { flex: 1; padding: 20px 24px; overflow-y: auto; min-width: 0; display: flex; flex-direction: column; gap: 14px; }
+  .page-head { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 12px; }
+  .page-head h2 { margin: 0; font-size: 20px; font-weight: 700; letter-spacing: -0.02em; }
+  .page-head p { margin: 2px 0 0; font-size: 13px; color: var(--ink-muted); }
+
+  .btn-primary {
+    min-height: 36px; padding: 0 14px; border-radius: 8px; border: 0;
+    background: var(--primary); color: var(--primary-fg); font-family: inherit; font-size: 13px; font-weight: 600; cursor: pointer;
+  }
+  .btn-accent {
+    min-height: 36px; padding: 0 14px; border-radius: 8px; border: 0;
+    background: var(--accent); color: var(--accent-fg); font-family: inherit; font-size: 13px; font-weight: 600; cursor: pointer;
+  }
+  .btn-ghost {
+    min-height: 32px; padding: 0 10px; border-radius: 8px; border: 1px solid var(--border);
+    background: var(--card); color: var(--ink); font-family: inherit; font-size: 12.5px; font-weight: 600; cursor: pointer;
+  }
+  .btn-danger {
+    min-height: 30px; padding: 0 10px; border-radius: 8px; border: 1px solid var(--danger-fg);
+    background: var(--danger-bg); color: var(--danger-fg); font-family: inherit; font-size: 12px; font-weight: 600; cursor: pointer;
+  }
+
+  .banner { border-radius: 8px; border: 1px solid var(--border); padding: 10px 14px; font-size: 13px; }
+  .banner-danger { background: var(--danger-bg); color: var(--danger-fg); }
+  .banner-warn { background: var(--warn-bg); color: var(--warn-fg); }
+  .banner-ok { background: var(--ok-bg); color: var(--ok-fg); }
+
+  .card { background: var(--card); border: 1px solid var(--border); border-radius: 12px; padding: 16px; }
+  .data-table { width: 100%; border-collapse: collapse; background: var(--card); border: 1px solid var(--border); border-radius: 12px; overflow: hidden; }
+  .data-table th {
+    text-align: left; font-size: 11px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.04em;
+    color: var(--ink-muted); padding: 10px 12px; border-bottom: 1px solid var(--border); background: var(--surface);
+  }
+  .data-table td { padding: 10px 12px; border-bottom: 1px solid var(--border); font-size: 13px; vertical-align: middle; }
+  .status-pill { display: inline-block; padding: 2px 9px; border-radius: 9999px; font-size: 11.5px; font-weight: 700; white-space: nowrap; }
+  .pill-ok { background: var(--ok-bg); color: var(--ok-fg); }
+  .pill-warn { background: var(--warn-bg); color: var(--warn-fg); }
+  .pill-neutral { background: var(--muted); color: var(--ink); }
+
+  /* Empresa + mapa de centro de distribución */
+  .company-grid { display: grid; grid-template-columns: 42% 58%; gap: 16px; align-items: stretch; }
+  @media (max-width: 960px) { .company-grid { grid-template-columns: 1fr; } }
+  .field { display: flex; flex-direction: column; gap: 4px; margin-bottom: 10px; }
+  .field label { font-size: 12px; font-weight: 600; }
+  .input {
+    width: 100%; min-height: 36px; padding: 7px 10px; border-radius: 8px;
+    border: 1px solid var(--border); background: var(--card); color: var(--ink); font-family: inherit; font-size: 13.5px;
+  }
+  .map-box {
+    position: relative; background: var(--map-bg); border: 1px solid var(--border);
+    border-radius: 12px; overflow: hidden; min-height: 390px; display: flex; flex-direction: column;
+  }
+  .map-box svg { width: 100%; height: 100%; flex: 1; display: block; }
+  .map-overlay-top {
+    position: absolute; top: 10px; left: 10px; right: 10px;
+    background: var(--card); border: 1px solid var(--border); border-radius: 8px;
+    padding: 8px 12px; font-size: 12.5px; display: flex; justify-content: space-between; align-items: center; gap: 8px;
+  }
+
+  /* Modal único */
+  .modal-backdrop {
+    position: absolute; inset: 0; background: rgba(15, 23, 42, 0.55);
+    display: flex; align-items: center; justify-content: center; padding: 20px; z-index: 20;
+  }
+  .modal {
+    width: 100%; max-width: 460px; background: var(--card); border: 1px solid var(--border);
+    border-radius: 12px; padding: 18px 20px; display: flex; flex-direction: column; gap: 12px;
+  }
+  .modal h3 { margin: 0; font-size: 16px; font-weight: 700; }
+</style>
+</head>
+<body>
+<div class="eval-shell">
+  <div class="eval-bar">
+    <div class="eval-head">
+      <div>
+        <h1>Consola del Administrador — Opción A (Pestañas arriba) vs Opción B (Sidebar colapsable 205px)</h1>
+        <p>Compara la propuesta con pestañas en barra superior contra tu preferencia de sidebar (alineado al patrón de 205 px de Supervisor y Dueño) y prueba los flujos críticos de E01.</p>
+      </div>
+      <div class="seg">
+        <button id="btn-day" class="active" onclick="setTheme('light')">Modo Día</button>
+        <button id="btn-night" onclick="setTheme('dark')">Modo Noche</button>
+      </div>
+    </div>
+
+    <div class="controls-row">
+      <div class="ctrl-group">
+        <span class="ctrl-label">Navegación del Administrador</span>
+        <div class="seg">
+          <button id="opt-a-btn" onclick="setOption('A')">Opción A · Pestañas en barra superior</button>
+          <button id="opt-b-btn" class="active" onclick="setOption('B')">Opción B · Sidebar colapsable (tuya)</button>
+        </div>
+      </div>
+
+      <div class="ctrl-group">
+        <span class="ctrl-label">Sub-vista / Estado</span>
+        <div class="seg">
+          <button id="st-users" class="accent-active" onclick="setStateView('users')">Cuentas y roles</button>
+          <button id="st-lastadmin" onclick="setStateView('lastadmin')">Protección último admin</button>
+          <button id="st-reset" onclick="setStateView('reset')">Modal contraseña temporal</button>
+          <button id="st-company" onclick="setStateView('company')">Empresa y pin del centro</button>
+          <button id="st-nopin" onclick="setStateView('nopin')">Centro sin configurar</button>
+        </div>
+      </div>
+    </div>
+
+    <div class="option-summary">
+      <div id="card-opt-a" class="opt-card">
+        <strong>Opción A — Barra superior con pestañas (sin sidebar)</strong>
+        Mantiene al pie de la letra la nota actual de <code>EXPERIENCE.md</code> ("ancho completo sin barra lateral"), dejando el 100% del ancho horizontal para la tabla de cuentas.
+      </div>
+      <div id="card-opt-b" class="opt-card selected">
+        <strong>Opción B — Sidebar izquierdo colapsable (205 px, consistente con Supervisor/Dueño)</strong>
+        Reutiliza el mismo patrón de menú lateral de <code>DESIGN.md</code> (`205px`) para separar claramente <em>Cuentas y roles</em> de <em>Empresa y centro de distribución</em>, y permite colapsarlo a todo lo ancho cuando se necesite.
+      </div>
+    </div>
+  </div>
+
+  <div class="app-frame">
+    <header class="topbar">
+      <div class="brand-wrap">
+        <button id="btn-toggle-sidebar" class="btn-ghost" type="button" onclick="toggleSidebar()" title="Mostrar u ocultar menú">☰</button>
+        <div class="brand-badge">G</div>
+        <span class="brand-name">Geokontrol</span>
+        <span class="role-pill">Administrador</span>
+
+        <!-- Pestañas Opción A -->
+        <nav id="top-tabs-a" class="top-tabs hidden" aria-label="Secciones de administración">
+          <button id="top-tab-users" class="top-tab active" onclick="setSection('users')">Cuentas y roles</button>
+          <button id="top-tab-company" class="top-tab" onclick="setSection('company')">Empresa y centro de distribución</button>
+        </nav>
+      </div>
+      <div class="topbar-right">
+        <span>admin: <strong>r.salazar</strong></span>
+        <button class="btn-ghost" type="button">Cerrar sesión</button>
+      </div>
+    </header>
+
+    <div class="workspace-body">
+      <!-- Sidebar Opción B -->
+      <aside id="sidebar-b" class="sidebar" aria-label="Menú de administración">
+        <div class="side-section">Administración</div>
+        <button id="side-users" class="side-btn active" onclick="setSection('users')">
+          <span>Cuentas y roles</span>
+          <span class="tnum" style="font-size:11px;color:var(--ink-muted);">5</span>
+        </button>
+        <button id="side-company" class="side-btn" onclick="setSection('company')">
+          <span>Empresa y centro</span>
+        </button>
+
+        <div class="side-note">
+          Sin permisos operativos de pedidos, despacho ni auditoría de viajes (<code>AD-14</code>).
+        </div>
+      </aside>
+
+      <!-- Contenido principal -->
+      <main class="main-content">
+        <!-- SECCIÓN: CUENTAS Y ROLES -->
+        <section id="sec-users">
+          <div class="page-head" style="margin-bottom:14px;">
+            <div>
+              <h2>Cuentas y roles</h2>
+              <p>Una cuenta individual por persona. Desactivar, cambiar de rol o emitir contraseña temporal revoca sesiones activas al instante.</p>
+            </div>
+            <button class="btn-primary" type="button">+ Nueva cuenta</button>
+          </div>
+
+          <div id="banner-last-admin" class="banner banner-danger hidden" style="margin-bottom:12px;">
+            <strong>Operación rechazada:</strong> No puedes desactivar ni cambiar de rol a <code>r.salazar</code> porque es el último <strong>administrador</strong> activo de la instalación. Crea o habilita otro administrador primero.
+          </div>
+
+          <table class="data-table">
+            <thead>
+              <tr>
+                <th>Username</th>
+                <th>Nombre</th>
+                <th>Rol fijo</th>
+                <th>Estado</th>
+                <th>Acceso / Seguridad</th>
+                <th>Acciones</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr>
+                <td class="mono">r.salazar</td>
+                <td>Roberto Salazar</td>
+                <td><span class="status-pill pill-neutral">Administrador</span></td>
+                <td><span class="status-pill pill-ok">Activo</span></td>
+                <td>Último admin activo</td>
+                <td>
+                  <button class="btn-ghost" type="button">Clave temporal</button>
+                  <button class="btn-danger" type="button" onclick="setStateView('lastadmin')">Desactivar</button>
+                </td>
+              </tr>
+              <tr>
+                <td class="mono">c.mendoza</td>
+                <td>Carla Mendoza</td>
+                <td><span class="status-pill pill-neutral">Vendedor</span></td>
+                <td><span class="status-pill pill-ok">Activo</span></td>
+                <td>Sesión vigente</td>
+                <td>
+                  <button class="btn-ghost" type="button" onclick="setStateView('reset')">Clave temporal</button>
+                  <button class="btn-ghost" type="button">Editar rol</button>
+                  <button class="btn-danger" type="button">Desactivar</button>
+                </td>
+              </tr>
+              <tr>
+                <td class="mono">l.ramirez</td>
+                <td>Luis Ramírez</td>
+                <td><span class="status-pill pill-neutral">Supervisor</span></td>
+                <td><span class="status-pill pill-ok">Activo</span></td>
+                <td><span class="status-pill pill-warn">Cambio obligatorio pendiente</span></td>
+                <td>
+                  <button class="btn-ghost" type="button">Clave temporal</button>
+                  <button class="btn-ghost" type="button">Editar rol</button>
+                </td>
+              </tr>
+              <tr>
+                <td class="mono">j.villanueva</td>
+                <td>Jorge Villanueva</td>
+                <td><span class="status-pill pill-neutral">Dueño</span></td>
+                <td><span class="status-pill pill-ok">Activo</span></td>
+                <td>Solo lectura operativa</td>
+                <td>
+                  <button class="btn-ghost" type="button">Clave temporal</button>
+                  <button class="btn-ghost" type="button">Editar rol</button>
+                </td>
+              </tr>
+              <tr style="opacity:0.68;">
+                <td class="mono">m.torres</td>
+                <td>Mario Torres</td>
+                <td><span class="status-pill pill-neutral">Vendedor</span></td>
+                <td><span class="status-pill pill-neutral">Inactivo</span></td>
+                <td>Sesiones revocadas</td>
+                <td>
+                  <button class="btn-ghost" type="button">Reactivar</button>
+                </td>
+              </tr>
+            </tbody>
+          </table>
+        </section>
+
+        <!-- SECCIÓN: EMPRESA Y CENTRO DE DISTRIBUCIÓN -->
+        <section id="sec-company" class="hidden">
+          <div class="page-head" style="margin-bottom:14px;">
+            <div>
+              <h2>Empresa y centro de distribución</h2>
+              <p>Datos institucionales de la instalación y punto oficial de origen para todos los cálculos viales en OSRM.</p>
+            </div>
+          </div>
+
+          <div id="banner-nopin" class="banner banner-warn hidden" style="margin-bottom:12px;">
+            <strong>Centro de distribución sin configurar:</strong> mientras no guardes este pin en el mapa, el mostrador de vendedores bloqueará la validación de pedidos nuevos.
+          </div>
+
+          <div class="company-grid">
+            <div class="card">
+              <div class="field">
+                <label>Nombre comercial / Razón social *</label>
+                <input class="input" value="Materiales del Bajío S.A. de C.V.">
+              </div>
+              <div class="field">
+                <label>Nombre del centro de distribución *</label>
+                <input class="input" value="Matriz Norte · Blvd. Aeropuerto">
+              </div>
+              <div class="field">
+                <label>Domicilio fiscal / referencia de almacén</label>
+                <input class="input" value="Blvd. Aeropuerto Km 3.2, León, Gto.">
+              </div>
+              <div class="field">
+                <label>Coordenadas del centro (desde mapa)</label>
+                <input id="cd-coords" class="input mono tnum" value="21.10421, -101.62184" readonly>
+              </div>
+
+              <div class="banner banner-ok" style="margin-top:8px;margin-bottom:12px;font-size:12px;">
+                Cambiar el pin del centro de distribución afecta únicamente a los pedidos capturados a partir del guardado; los pedidos históricos conservan su primer ETA.
+              </div>
+
+              <div style="display:flex;justify-content:flex-end;gap:8px;">
+                <button class="btn-primary" type="button">Guardar empresa y pin</button>
+              </div>
+            </div>
+
+            <div class="map-box">
+              <div class="map-overlay-top">
+                <span><strong>Pin del centro de distribución:</strong> haz clic o arrastra sobre la entrada de vehículos pesados</span>
+                <span id="cd-pill" class="status-pill pill-ok">Configurado</span>
+              </div>
+              <svg viewBox="0 0 700 420" preserveAspectRatio="xMidYMid slice">
+                <rect width="700" height="420" fill="var(--map-bg)"/>
+                <g stroke="var(--map-grid)" stroke-width="1">
+                  <path d="M0 80 H700 M0 160 H700 M0 240 H700 M0 320 H700"/>
+                  <path d="M100 0 V420 M200 0 V420 M300 0 V420 M400 0 V420 M500 0 V420 M600 0 V420"/>
+                </g>
+                <g stroke="var(--map-road)" stroke-linecap="round" fill="none">
+                  <path d="M-20 290 Q 240 240 460 190 T 720 140" stroke-width="16"/>
+                  <path d="M240 0 L 310 420" stroke-width="10"/>
+                </g>
+                <g id="cd-pin-svg" transform="translate(340,215)">
+                  <circle r="28" fill="var(--primary)" opacity="0.16"/>
+                  <rect x="-14" y="-14" width="28" height="28" rx="8" fill="var(--primary)" stroke="var(--card)" stroke-width="2.5"/>
+                  <text x="0" y="5" text-anchor="middle" fill="var(--primary-fg)" font-size="12" font-weight="800">CD</text>
+                  <rect x="-80" y="22" width="160" height="24" rx="6" fill="var(--card)" stroke="var(--border)"/>
+                  <text x="0" y="38" text-anchor="middle" fill="var(--ink)" font-size="11.5" font-weight="700">Centro de distribución</text>
+                </g>
+              </svg>
+            </div>
+          </div>
+        </section>
+      </main>
+    </div>
+
+    <!-- MODAL ÚNICO: Emitir contraseña temporal -->
+    <div id="modal-reset" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="modal-title">
+      <div class="modal">
+        <div style="display:flex;justify-content:space-between;align-items:center;">
+          <h3 id="modal-title">Emitir contraseña temporal</h3>
+          <button class="btn-ghost" type="button" onclick="setStateView('users')">✕</button>
+        </div>
+        <div style="font-size:13px;color:var(--ink-muted);">
+          Cuenta seleccionada: <span class="mono">c.mendoza</span> · Carla Mendoza (<span class="status-pill pill-neutral">Vendedor</span>)
+        </div>
+        <div class="banner banner-warn" style="font-size:12.5px;">
+          Al confirmar, se <strong>revocarán al instante</strong> todas las sesiones abiertas de esta cuenta y el sistema le exigirá definir una contraseña nueva al volver a ingresar.
+        </div>
+        <div class="field" style="margin-bottom:0;">
+          <label>Contraseña temporal generada (entregar por canal interno seguro)</label>
+          <div style="display:flex;gap:8px;">
+            <input class="input mono" value="GK-7492-Temp!" readonly>
+            <button class="btn-ghost" type="button">Copiar</button>
+          </div>
+        </div>
+        <div style="display:flex;justify-content:flex-end;gap:8px;margin-top:4px;">
+          <button class="btn-ghost" type="button" onclick="setStateView('users')">Cancelar</button>
+          <button class="btn-primary" type="button" onclick="setStateView('users')">Confirmar y revocar sesiones</button>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<script>
+  let currentOption = 'B';
+  let sidebarOpen = true;
+
+  function setTheme(mode) {
+    document.body.classList.toggle('dark', mode === 'dark');
+    document.getElementById('btn-day').classList.toggle('active', mode === 'light');
+    document.getElementById('btn-night').classList.toggle('active', mode === 'dark');
+  }
+
+  function setOption(opt) {
+    currentOption = opt;
+    document.getElementById('opt-a-btn').classList.toggle('active', opt === 'A');
+    document.getElementById('opt-b-btn').classList.toggle('active', opt === 'B');
+    document.getElementById('card-opt-a').classList.toggle('selected', opt === 'A');
+    document.getElementById('card-opt-b').classList.toggle('selected', opt === 'B');
+
+    document.getElementById('top-tabs-a').classList.toggle('hidden', opt !== 'A');
+    document.getElementById('sidebar-b').classList.toggle('hidden', opt !== 'B');
+    document.getElementById('btn-toggle-sidebar').classList.toggle('hidden', opt !== 'B');
+  }
+
+  function toggleSidebar() {
+    sidebarOpen = !sidebarOpen;
+    document.getElementById('sidebar-b').classList.toggle('collapsed', !sidebarOpen);
+  }
+
+  function setSection(sec) {
+    document.getElementById('sec-users').classList.toggle('hidden', sec !== 'users');
+    document.getElementById('sec-company').classList.toggle('hidden', sec !== 'company');
+    document.getElementById('top-tab-users').classList.toggle('active', sec === 'users');
+    document.getElementById('top-tab-company').classList.toggle('active', sec === 'company');
+    document.getElementById('side-users').classList.toggle('active', sec === 'users');
+    document.getElementById('side-company').classList.toggle('active', sec === 'company');
+  }
+
+  function setStateView(st) {
+    ['st-users','st-lastadmin','st-reset','st-company','st-nopin'].forEach(id => {
+      document.getElementById(id).classList.remove('accent-active');
+    });
+    document.getElementById('st-' + st).classList.add('accent-active');
+
+    document.getElementById('banner-last-admin').classList.add('hidden');
+    document.getElementById('modal-reset').classList.add('hidden');
+    document.getElementById('banner-nopin').classList.add('hidden');
+    document.getElementById('cd-pin-svg').style.opacity = '1';
+    document.getElementById('cd-coords').value = '21.10421, -101.62184';
+    document.getElementById('cd-pill').textContent = 'Configurado';
+    document.getElementById('cd-pill').className = 'status-pill pill-ok';
+
+    if (st === 'users') {
+      setSection('users');
+    } else if (st === 'lastadmin') {
+      setSection('users');
+      document.getElementById('banner-last-admin').classList.remove('hidden');
+    } else if (st === 'reset') {
+      setSection('users');
+      document.getElementById('modal-reset').classList.remove('hidden');
+    } else if (st === 'company') {
+      setSection('company');
+    } else if (st === 'nopin') {
+      setSection('company');
+      document.getElementById('banner-nopin').classList.remove('hidden');
+      document.getElementById('cd-pin-svg').style.opacity = '0.2';
+      document.getElementById('cd-coords').value = 'Sin definir — haz clic en el mapa';
+      document.getElementById('cd-pill').textContent = 'Pendiente';
+      document.getElementById('cd-pill').className = 'status-pill pill-warn';
+    }
+  }
+</script>
+</body>
+</html>

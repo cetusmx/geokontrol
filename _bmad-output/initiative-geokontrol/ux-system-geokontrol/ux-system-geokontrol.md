@@ -1,0 +1,71 @@
+---
+title: "Geokontrol — Sistema UX de la iniciativa"
+template: ux-system
+label: "System UX Design"
+version: 1.0.0
+category: ux-product
+status: final
+created: "2026-12-06"
+updated: "2026-12-06"
+sources:
+  - "_bmad-output/initiative-geokontrol/initiative-geokontrol.md"
+  - "_bmad-output/initiative-geokontrol/prd-geokontrol/prd-geokontrol.md"
+  - "_bmad-output/initiative-geokontrol/arch-spine-geokontrol/arch-spine-geokontrol.md"
+  - "_bmad-output/architecture-geokontrol/decisiones-tecnicas.md"
+  - "AGENTS.md"
+---
+
+# Geokontrol — Sistema UX de la iniciativa
+
+## Table of Contents
+
+- [Design brief and foundation](#design-brief-and-foundation)
+- [Visual identity and tokens](#visual-identity-and-tokens)
+- [Information architecture](#information-architecture)
+- [Component and state patterns](#component-and-state-patterns)
+- [Interaction and accessibility](#interaction-and-accessibility)
+- [Key system flows](#key-system-flows)
+- [Artifacts and handoffs](#artifacts-and-handoffs)
+- [Open questions](#open-questions)
+
+## Design brief and foundation
+
+- **Iniciativa:** [initiative-geokontrol.md](../initiative-geokontrol.md) · **PRD:** [prd-geokontrol.md](../prd-geokontrol/prd-geokontrol.md) · **Espina técnica:** [arch-spine-geokontrol.md](../arch-spine-geokontrol/arch-spine-geokontrol.md) · **Decisiones:** [decisiones-tecnicas.md](../../architecture-geokontrol/decisiones-tecnicas.md)
+- **Contratos pares:** [DESIGN.md](DESIGN.md) y [EXPERIENCE.md](EXPERIENCE.md).
+- **Plataformas:** Web en React 19 (`apps/web`) para Vendedor, Supervisor, Dueño y Administrador; app móvil en React Native (`apps/mobile`, E03) para Operador y firma del cliente final.
+- **Postura visual:** Capa de marca sobre **Tailwind CSS**, con **legibilidad práctica de operación** y **logotipo diferido** (marca tipográfica temporal *Geokontrol*).
+
+## Visual identity and tokens
+
+- **Paleta aprobada:** **2. Cartografía Táctica** en **Modo Día** y **Modo Noche** (ver comparativa en [color-themes.html](mockups/color-themes.html) y tokens completos en [DESIGN.md#colors](DESIGN.md#colors)).
+- **Tipografía, formas y densidad:** Sans-serif Tailwind con cifras tabulares (`tabular-nums`), monoespaciada para folios/IMEI y bordes nítidos de herramienta operativa — ver [DESIGN.md#typography](DESIGN.md#typography) y [DESIGN.md#shapes](DESIGN.md#shapes).
+
+## Information architecture
+
+- Arquitectura separada por permisos de rol (`AD-14` / `D-11`) con proporción unificada **40% panel operativo / 60% mapa** para los roles operativos/auditoría, menú lateral ocultable en Supervisor y Dueño, y vista administrativa dedicada sin mapa para Administrador — contrato completo en [EXPERIENCE.md#information-architecture](EXPERIENCE.md#information-architecture).
+
+## Component and state patterns
+
+- Patrón Maestro-Detalle desplegable en línea, franja de avisos exclusiva en tablero (`D-8`), tres resultados excluyentes de pin (`AD-12`), cola offline móvil (`INV-14`) y marcación explícita de reparto (`INV-7`) e incompletitud (`INV-9`) — ver [EXPERIENCE.md#component-patterns](EXPERIENCE.md#component-patterns) y [EXPERIENCE.md#state-patterns](EXPERIENCE.md#state-patterns).
+
+## Interaction and accessibility
+
+- Selección directa en tabla con sincronización de mapa, máximo un modal encima en web, objetivos táctiles `≥ 44px` en ruta y firma inmutable al guardar (`INV-16`) — ver [EXPERIENCE.md#interaction-primitives](EXPERIENCE.md#interaction-primitives).
+
+## Key system flows
+
+- Recorridos maestros del sistema estructurados por protagonista, clímax y rutas de fallo en [EXPERIENCE.md#key-flows](EXPERIENCE.md#key-flows): `UJ-1 — Del pedido a la entrega firmada`, `UJ-1a — Cuando el operador no lleva teléfono` y `UJ-2 — La consulta del dueño`.
+
+> En caso de conflicto entre prototipos o bocetos y los contratos escritos, prevalecen [DESIGN.md](DESIGN.md) y [EXPERIENCE.md](EXPERIENCE.md).
+
+## Artifacts and handoffs
+
+- **Prototipos promovidos (referencia):** [system-direction.html](mockups/system-direction.html) (dirección unificada por rol `40/60`, sidebar ocultable, Maestro-Detalle y Día/Noche) y [color-themes.html](mockups/color-themes.html) (selección de paleta Cartografía Táctica). En caso de conflicto, prevalecen [DESIGN.md](DESIGN.md) y [EXPERIENCE.md](EXPERIENCE.md).
+- **Historial de exploración:** `.working/color-themes-1..3.html` y `.working/directions-1..4.html`.
+
+## Open questions
+
+| Tema pendiente | Responsable | Cuándo se retoma |
+|---|---|---|
+| Logotipo corporativo e identidad completa de marca | Usuario / Diseño (`brand-identity`) | Cuando se decida crear la marca definitiva; mientras tanto opera con *Geokontrol*. |
+| Confirmar en detalle qué vistas secundarias de `E02`, `E04`, `E06` y `E07` sin mapa ocupan ancho completo vs `40/60` | Diseño (`ux-epic`) | Al abrir cada épica correspondiente. |

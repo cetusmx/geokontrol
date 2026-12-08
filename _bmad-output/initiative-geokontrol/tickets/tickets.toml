@@ -1,0 +1,86 @@
+# Épicas de Geokontrol en orden de arranque del PRD (`Orden de arranque`: E01 -> E02 -> E05 -> E04 -> E08 -> E06; E03 y E07 donde haya espacio).
+# El orden de las tablas es el orden de construcción; `id` coincide con E01..E08 del PRD.
+
+[[epic]]
+id = 1
+slug = "epic-pedido-con-pin-verificado"
+title = "E01: Pedido con pin verificado"
+description = "El vendedor registra el pedido con folio, cliente, domicilio, fecha y pin validado contra la red vial delante del cliente, y obtiene el primer tiempo estimado. Incluye la base inicial compartida del monorepo, PostgreSQL, OSRM y autenticación."
+covers = ["CAP-1"]
+okrs = ["OKR-1"]
+
+[[epic]]
+id = 2
+slug = "epic-agrupacion-y-asignacion"
+title = "E02: Agrupación y asignación"
+description = "El supervisor administra el catálogo base de unidades y operadores, agrupa pedidos por punto confirmado, asigna viajes encadenables (con corrección de tripulación INV-19) y obtiene la ruta planeada y el tiempo."
+covers = ["CAP-2"]
+okrs = ["OKR-1"]
+after = [{ epic = 1, needs = "pedidos con punto de entrega verificado, base de API/DB/OSRM y autenticación" }]
+
+[[epic]]
+id = 5
+slug = "epic-seguimiento-en-vivo"
+title = "E05: Seguimiento en vivo"
+description = "El supervisor y el dueño monitorean la flota en vivo y la jornada de cada unidad levantando Traccar, el worker normalizador (con resolución mínima IMEI a unidad), alertas de arranque/demora/corredor/corralón y cierre con veredicto de continuidad."
+covers = ["CAP-4", "CAP-5", "CAP-9"]
+okrs = ["OKR-1", "OKR-3"]
+after = [{ epic = 2, needs = "catálogo de unidades/operadores y viajes asignados con ruta planeada y paradas" }]
+
+[[epic]]
+id = 4
+slug = "epic-combustible"
+title = "E04: Combustible"
+description = "El supervisor registra salidas y cargas de combustible y el sistema atribuye el consumo por tramo entre cargas y por viaje como reparto contra la referencia de la unidad."
+covers = ["CAP-6"]
+okrs = ["OKR-2"]
+after = [
+  { epic = 2, needs = "viajes asignados y encadenables (INV-21)" },
+  { epic = 5, needs = "telemetría normalizada y kilómetros recorridos por viaje" },
+]
+
+[[epic]]
+id = 8
+slug = "epic-planeado-contra-real"
+title = "E08: Planeado contra real"
+description = "El dueño abre cualquier viaje pasado y consulta tiempo planeado contra real, desvío del corredor y combustible atribuido por viaje y por pedido sin llamar a nadie."
+covers = ["CAP-10"]
+okrs = ["OKR-1"]
+after = [
+  { epic = 4, needs = "atribución de combustible por viaje y por tramo" },
+  { epic = 5, needs = "trayectoria real, desvíos del corredor y veredicto de continuidad" },
+]
+
+[[epic]]
+id = 6
+slug = "epic-comparacion-historica"
+title = "E06: Comparación histórica"
+description = "El dueño obtiene comparaciones automáticas de consumo, desvíos y tiempos entre periodos y contra la referencia de cada unidad excluyendo o marcando viajes incompletos."
+covers = ["CAP-8"]
+okrs = ["OKR-1", "OKR-2"]
+after = [
+  { epic = 4, needs = "tramos y consumos atribuidos por unidad" },
+  { epic = 5, needs = "veredictos de continuidad y métricas consolidadas de viaje" },
+  { epic = 8, needs = "base del módulo análisis y consulta de viaje planeado contra real" },
+]
+
+[[epic]]
+id = 3
+slug = "epic-entrega-firmada"
+title = "E03: Entrega firmada"
+description = "El operador ejecuta la hoja de ruta sin cobertura capturando firma digital inmutable y nota de faltantes con cola offline, y el supervisor captura eventos de mostrador cuando no hubo teléfono."
+covers = ["CAP-3"]
+okrs = ["OKR-1"]
+after = [
+  { epic = 2, needs = "viajes asignados con paradas y pedidos pendientes de entrega" },
+  { epic = 5, needs = "normalizador único de telemetría (AD-8) para sincronizar puntos GPS en cola offline del teléfono" },
+]
+
+[[epic]]
+id = 7
+slug = "epic-dispositivos"
+title = "E07: Dispositivos"
+description = "El supervisor da de alta localizadores FMC130 por IMEI y SIM, los vincula a unidades y consulta su salud y la línea diaria de equipos sin reporte."
+covers = ["CAP-7"]
+okrs = ["OKR-3"]
+after = [{ epic = 5, needs = "contenedor de Traccar, worker normalizador de telemetría y resolución base IMEI a unidad para verificar el alta en sitio" }]

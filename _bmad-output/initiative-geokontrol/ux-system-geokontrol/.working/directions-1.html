@@ -1,0 +1,945 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Geokontrol — Direcciones Visuales y Arquitectura (Cartografía Táctica)</title>
+<style>
+  :root {
+    --surface: #F4F7FA;
+    --card: #FFFFFF;
+    --muted: #E6ECF2;
+    --ink: #0F172A;
+    --ink-muted: #475569;
+    --primary: #0B4F8A;
+    --primary-fg: #FFFFFF;
+    --accent: #0B6E6D;
+    --accent-fg: #FFFFFF;
+    --border: #CBD5E1;
+    --ok-bg: #D1FAE5;
+    --ok-fg: #065F46;
+    --warn-bg: #FEF3C7;
+    --warn-fg: #78350F;
+    --danger-bg: #FEE2E2;
+    --danger-fg: #991B1B;
+    --map-bg: #EBF1F6;
+    --map-grid: #DCE5EE;
+    --map-road: #FFFFFF;
+    --map-park: #D8EDE3;
+  }
+  body.dark {
+    --surface: #0B121B;
+    --card: #121C29;
+    --muted: #192638;
+    --ink: #E8EEF5;
+    --ink-muted: #9FB0C4;
+    --primary: #5AA9F0;
+    --primary-fg: #091624;
+    --accent: #2EC4B6;
+    --accent-fg: #081C1A;
+    --border: #233246;
+    --ok-bg: #0E2E24;
+    --ok-fg: #6EE7B7;
+    --warn-bg: #2B200B;
+    --warn-fg: #FCD34D;
+    --danger-bg: #321318;
+    --danger-fg: #FCA5A5;
+    --map-bg: #0F1A26;
+    --map-grid: #182738;
+    --map-road: #203347;
+    --map-park: #122923;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Inter, Roboto, sans-serif;
+    background: var(--surface);
+    color: var(--ink);
+    line-height: 1.45;
+  }
+  .shell {
+    max-width: 1440px;
+    margin: 0 auto;
+    padding: 18px 20px 44px;
+  }
+  .toolbar {
+    background: var(--card);
+    border: 1px solid var(--border);
+    border-radius: 12px;
+    padding: 16px;
+    margin-bottom: 18px;
+    display: flex;
+    flex-direction: column;
+    gap: 14px;
+  }
+  .toolbar-top {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: space-between;
+    align-items: flex-start;
+    gap: 12px;
+  }
+  .toolbar-top h1 {
+    margin: 0 0 4px;
+    font-size: 1.25rem;
+    letter-spacing: -0.02em;
+  }
+  .toolbar-top p {
+    margin: 0;
+    font-size: 0.9rem;
+    color: var(--ink-muted);
+  }
+  .controls-row {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 10px;
+    align-items: center;
+  }
+  .seg-group {
+    display: inline-flex;
+    flex-wrap: wrap;
+    gap: 4px;
+    background: var(--muted);
+    padding: 4px;
+    border-radius: 9px;
+    border: 1px solid var(--border);
+  }
+  .seg-btn {
+    border: 0;
+    background: transparent;
+    color: var(--ink-muted);
+    padding: 7px 12px;
+    min-height: 36px;
+    border-radius: 6px;
+    font-size: 0.82rem;
+    font-weight: 600;
+    cursor: pointer;
+  }
+  .seg-btn.active {
+    background: var(--primary);
+    color: var(--primary-fg);
+  }
+  .rationale-bar {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
+    gap: 10px;
+    padding-top: 10px;
+    border-top: 1px solid var(--border);
+  }
+  .rat-pill {
+    padding: 10px 12px;
+    border-radius: 8px;
+    border: 1px solid var(--border);
+    background: var(--surface);
+    font-size: 0.83rem;
+  }
+  .rat-pill strong { display: block; margin-bottom: 2px; }
+  .rat-pill span { color: var(--ink-muted); }
+
+  /* Preview Stage */
+  .stage-wrap {
+    display: flex;
+    justify-content: center;
+  }
+  .stage {
+    width: 100%;
+    background: var(--card);
+    border: 1px solid var(--border);
+    border-radius: 14px;
+    overflow: hidden;
+    box-shadow: 0 8px 24px rgba(15, 23, 42, 0.08);
+    transition: max-width 0.2s ease;
+  }
+  .stage.mobile-mode {
+    max-width: 410px;
+    border-width: 2px;
+    border-radius: 26px;
+  }
+
+  /* Common UI atoms */
+  .brand {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    font-weight: 800;
+    letter-spacing: -0.02em;
+    font-size: 0.98rem;
+  }
+  .brand-mark {
+    width: 26px;
+    height: 26px;
+    border-radius: 7px;
+    background: var(--primary);
+    color: var(--primary-fg);
+    display: grid;
+    place-items: center;
+    font-size: 0.82rem;
+    font-weight: 900;
+  }
+  .pill {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    padding: 3px 9px;
+    border-radius: 999px;
+    font-size: 0.74rem;
+    font-weight: 700;
+    white-space: nowrap;
+  }
+  .pill.ok { background: var(--ok-bg); color: var(--ok-fg); }
+  .pill.warn { background: var(--warn-bg); color: var(--warn-fg); }
+  .pill.danger { background: var(--danger-bg); color: var(--danger-fg); }
+  .pill.neutral { background: var(--muted); color: var(--ink); border: 1px solid var(--border); }
+  .num { font-variant-numeric: tabular-nums; }
+  .mono { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
+  .btn {
+    min-height: 40px;
+    padding: 8px 14px;
+    border-radius: 8px;
+    font-weight: 700;
+    font-size: 0.84rem;
+    cursor: pointer;
+    border: 1px solid transparent;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 6px;
+  }
+  .btn-pri { background: var(--primary); color: var(--primary-fg); }
+  .btn-acc { background: var(--accent); color: var(--accent-fg); }
+  .btn-ghost { background: var(--surface); color: var(--ink); border-color: var(--border); }
+
+  .alert-banner {
+    background: var(--warn-bg);
+    color: var(--warn-fg);
+    border-bottom: 1px solid var(--border);
+    padding: 9px 16px;
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    font-size: 0.83rem;
+    font-weight: 600;
+  }
+  .alert-banner.critical {
+    background: var(--danger-bg);
+    color: var(--danger-fg);
+  }
+
+  /* Direction A: Sidebar + Hero Map */
+  .layout-a {
+    display: grid;
+    grid-template-columns: 210px 1fr;
+    min-height: 580px;
+  }
+  .sidebar-a {
+    background: var(--surface);
+    border-right: 1px solid var(--border);
+    padding: 16px 12px;
+    display: flex;
+    flex-direction: column;
+    gap: 16px;
+  }
+  .nav-list {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+  }
+  .nav-item {
+    padding: 9px 11px;
+    border-radius: 8px;
+    font-size: 0.85rem;
+    font-weight: 600;
+    color: var(--ink-muted);
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+  }
+  .nav-item.active {
+    background: var(--primary);
+    color: var(--primary-fg);
+  }
+  .main-a {
+    position: relative;
+    display: flex;
+    flex-direction: column;
+  }
+  .topbar-a {
+    padding: 12px 16px;
+    border-bottom: 1px solid var(--border);
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 10px;
+    flex-wrap: wrap;
+  }
+  .canvas-a {
+    position: relative;
+    flex: 1;
+    min-height: 490px;
+    background: var(--map-bg);
+    display: grid;
+    grid-template-columns: 1fr 330px;
+  }
+  .floating-panel {
+    background: var(--card);
+    border-left: 1px solid var(--border);
+    padding: 16px;
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+    overflow-y: auto;
+  }
+
+  /* Direction B: Topnav + 50/50 Clean Split */
+  .layout-b {
+    display: flex;
+    flex-direction: column;
+    min-height: 580px;
+  }
+  .topnav-b {
+    padding: 12px 20px;
+    border-bottom: 1px solid var(--border);
+    background: var(--card);
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+  }
+  .top-links {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+  }
+  .top-link {
+    padding: 7px 12px;
+    border-radius: 8px;
+    font-size: 0.85rem;
+    font-weight: 600;
+    color: var(--ink-muted);
+  }
+  .top-link.active {
+    background: var(--muted);
+    color: var(--primary);
+  }
+  .split-b {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 18px;
+    padding: 18px 20px;
+    background: var(--surface);
+    flex: 1;
+  }
+  .panel-b {
+    background: var(--card);
+    border: 1px solid var(--border);
+    border-radius: 12px;
+    padding: 18px;
+    display: flex;
+    flex-direction: column;
+    gap: 14px;
+  }
+
+  /* Direction C: Dense Master Table + Contextual Map */
+  .layout-c {
+    display: flex;
+    flex-direction: column;
+    min-height: 580px;
+  }
+  .topnav-c {
+    padding: 10px 16px;
+    background: var(--ink);
+    color: var(--card);
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+  }
+  body.dark .topnav-c {
+    background: #070C12;
+    color: var(--ink);
+    border-bottom: 1px solid var(--border);
+  }
+  .split-c {
+    display: grid;
+    grid-template-columns: 1.3fr 1fr;
+    flex: 1;
+  }
+  .table-pane {
+    padding: 14px 16px;
+    border-right: 1px solid var(--border);
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+  }
+  .kpi-strip {
+    display: grid;
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    gap: 8px;
+  }
+  .kpi-box {
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    padding: 8px 10px;
+  }
+  .kpi-lbl {
+    font-size: 0.68rem;
+    text-transform: uppercase;
+    letter-spacing: 0.04em;
+    color: var(--ink-muted);
+    font-weight: 700;
+  }
+  .kpi-val {
+    font-size: 1.05rem;
+    font-weight: 800;
+    margin-top: 2px;
+  }
+  table.dense {
+    width: 100%;
+    border-collapse: collapse;
+    font-size: 0.8rem;
+  }
+  table.dense th {
+    text-align: left;
+    font-size: 0.7rem;
+    text-transform: uppercase;
+    letter-spacing: 0.04em;
+    color: var(--ink-muted);
+    padding: 7px 8px;
+    border-bottom: 1px solid var(--border);
+  }
+  table.dense td {
+    padding: 9px 8px;
+    border-bottom: 1px solid var(--border);
+    vertical-align: middle;
+  }
+  table.dense tr.row-active {
+    background: var(--muted);
+  }
+
+  /* Form / Pin capture UI */
+  .field-group { display: flex; flex-direction: column; gap: 4px; }
+  .field-lbl { font-size: 0.76rem; font-weight: 700; color: var(--ink-muted); }
+  .field-box {
+    border: 1px solid var(--border);
+    background: var(--surface);
+    border-radius: 8px;
+    padding: 9px 11px;
+    font-size: 0.86rem;
+    font-weight: 500;
+  }
+  .form-2col {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 10px;
+  }
+  .osrm-box {
+    border-radius: 10px;
+    padding: 12px;
+    border: 1px solid var(--border);
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+  }
+  .osrm-box.ok { background: var(--ok-bg); color: var(--ok-fg); border-color: transparent; }
+  .osrm-box.warn { background: var(--warn-bg); color: var(--warn-fg); border-color: transparent; }
+  .osrm-box.danger { background: var(--danger-bg); color: var(--danger-fg); border-color: transparent; }
+
+  /* Mobile Operator Screen */
+  .mobile-shell {
+    display: flex;
+    flex-direction: column;
+    min-height: 640px;
+    background: var(--surface);
+  }
+  .mob-head {
+    background: var(--card);
+    padding: 14px 16px;
+    border-bottom: 1px solid var(--border);
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+  }
+  .mob-body {
+    padding: 14px 16px;
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+    flex: 1;
+  }
+  .mob-card {
+    background: var(--card);
+    border: 1px solid var(--border);
+    border-radius: 12px;
+    padding: 14px;
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+  }
+  .sig-pad {
+    height: 92px;
+    border: 2px dashed var(--border);
+    border-radius: 10px;
+    background: var(--surface);
+    display: grid;
+    place-items: center;
+    color: var(--ink-muted);
+    font-size: 0.82rem;
+    font-weight: 600;
+  }
+  .mob-cta {
+    min-height: 48px;
+    width: 100%;
+    font-size: 0.94rem;
+  }
+
+  .map-box {
+    position: relative;
+    width: 100%;
+    height: 100%;
+    min-height: 300px;
+    background: var(--map-bg);
+    overflow: hidden;
+  }
+  .map-legend {
+    position: absolute;
+    left: 12px;
+    bottom: 12px;
+    background: var(--card);
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    padding: 6px 10px;
+    font-size: 0.72rem;
+    display: flex;
+    gap: 10px;
+    flex-wrap: wrap;
+  }
+  .leg-dot {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    font-weight: 600;
+  }
+  .swatch { width: 12px; height: 4px; border-radius: 2px; display: inline-block; }
+
+  @media (max-width: 960px) {
+    .layout-a { grid-template-columns: 1fr; }
+    .sidebar-a { border-right: 0; border-bottom: 1px solid var(--border); }
+    .nav-list { flex-direction: row; overflow-x: auto; }
+    .canvas-a, .split-b, .split-c { grid-template-columns: 1fr; }
+    .floating-panel { border-left: 0; border-top: 1px solid var(--border); }
+    .table-pane { border-right: 0; border-bottom: 1px solid var(--border); }
+    .kpi-strip { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  }
+</style>
+</head>
+<body>
+<div class="shell">
+  <section class="toolbar">
+    <div class="toolbar-top">
+      <div>
+        <h1>Geokontrol — 3 Direcciones Visuales (con paleta Cartografía Táctica)</h1>
+        <p>Compara cómo se organiza el espacio, la jerarquía tipográfica y la relación mapa-datos. Cambia entre pantallas, estados reales, escritorio/móvil y modo día/noche.</p>
+      </div>
+      <div class="controls-row">
+        <div class="seg-group" aria-label="Modo">
+          <button class="seg-btn active" id="mDay" onclick="setMode('day')">Día</button>
+          <button class="seg-btn" id="mNight" onclick="setMode('night')">Noche</button>
+        </div>
+        <div class="seg-group" aria-label="Dispositivo">
+          <button class="seg-btn active" id="vDesk" onclick="setViewport('desktop')">Escritorio Web</button>
+          <button class="seg-btn" id="vMob" onclick="setViewport('mobile')">Móvil Operador (E03)</button>
+        </div>
+      </div>
+    </div>
+
+    <div class="controls-row">
+      <div class="seg-group" aria-label="Dirección visual">
+        <button class="seg-btn active" id="dA" onclick="setDir('A')">A. Cabina de Mando (Sidebar + Mapa 65%)</button>
+        <button class="seg-btn" id="dB" onclick="setDir('B')">B. Mostrador Ágil (Barra Superior + 50/50)</button>
+        <button class="seg-btn" id="dC" onclick="setDir('C')">C. Bitácora de Flota (Tabla Densa + Mapa)</button>
+      </div>
+      <div class="seg-group" aria-label="Pantalla">
+        <button class="seg-btn active" id="sE05" onclick="setScreen('E05')">Tablero Vivo (E05)</button>
+        <button class="seg-btn" id="sE01" onclick="setScreen('E01')">Captura Pin Mostrador (E01)</button>
+      </div>
+      <div class="seg-group" aria-label="Estado">
+        <button class="seg-btn active" id="stOk" onclick="setState('ok')">Con datos</button>
+        <button class="seg-btn" id="stEmpty" onclick="setState('empty')">Sin ruta / Vacío</button>
+        <button class="seg-btn" id="stAlert" onclick="setState('alert')">Alerta tablero / Offline</button>
+      </div>
+    </div>
+
+    <div class="rationale-bar">
+      <div class="rat-pill">
+        <strong>A · Cabina de Mando</strong>
+        <span>Mapa protagónico con barra lateral compacta por rol y panel derecho contextual. Ideal si el supervisor vive en el mapa.</span>
+      </div>
+      <div class="rat-pill">
+        <strong>B · Mostrador Ágil</strong>
+        <span>Barra superior sin barra lateral, tarjetas amplias 50/50 y bordes nítidos. Ideal para captura rápida de vendedor frente al cliente y dueño.</span>
+      </div>
+      <div class="rat-pill">
+        <strong>C · Bitácora de Flota</strong>
+        <span>Tabla maestra de alta densidad a la izquierda y mapa sincronizado a la derecha. Ideal para manejar 40 viajes/día y auditoría de combustible.</span>
+      </div>
+    </div>
+  </section>
+
+  <div class="stage-wrap">
+    <div class="stage" id="stage"></div>
+  </div>
+</div>
+
+<script>
+let dir = 'A';
+let screen = 'E05';
+let state = 'ok';
+let viewport = 'desktop';
+let mode = 'day';
+
+function setDir(v){ dir = v; syncBtns(); render(); }
+function setScreen(v){ screen = v; syncBtns(); render(); }
+function setState(v){ state = v; syncBtns(); render(); }
+function setViewport(v){ viewport = v; syncBtns(); render(); }
+function setMode(v){
+  mode = v;
+  document.body.classList.toggle('dark', v === 'night');
+  syncBtns();
+  render();
+}
+
+function syncBtns(){
+  ['A','B','C'].forEach(x => document.getElementById('d'+x).classList.toggle('active', dir===x));
+  ['E05','E01'].forEach(x => document.getElementById('s'+x).classList.toggle('active', screen===x));
+  document.getElementById('stOk').classList.toggle('active', state==='ok');
+  document.getElementById('stEmpty').classList.toggle('active', state==='empty');
+  document.getElementById('stAlert').classList.toggle('active', state==='alert');
+  document.getElementById('vDesk').classList.toggle('active', viewport==='desktop');
+  document.getElementById('vMob').classList.toggle('active', viewport==='mobile');
+  document.getElementById('mDay').classList.toggle('active', mode==='day');
+  document.getElementById('mNight').classList.toggle('active', mode==='night');
+  document.getElementById('stage').classList.toggle('mobile-mode', viewport==='mobile');
+}
+
+function svgMap(kind){
+  const isAlert = state === 'alert';
+  const isEmpty = state === 'empty';
+  const showPin = kind === 'E01';
+  const realColor = isAlert ? '#DC2626' : '#0B6E6D';
+  return `
+  <div class="map-box">
+    <svg viewBox="0 0 640 380" width="100%" height="100%" preserveAspectRatio="xMidYMid slice" aria-label="Mapa operativo Geokontrol">
+      <rect width="640" height="380" fill="var(--map-bg)"/>
+      <path d="M0 70 H640 M0 160 H640 M0 260 H640 M120 0 V380 M290 0 V380 M470 0 V380" stroke="var(--map-grid)" stroke-width="2"/>
+      <path d="M-20 290 C120 260, 210 190, 320 175 C430 160, 520 120, 660 85" stroke="var(--map-road)" stroke-width="14" fill="none"/>
+      <path d="M100 -10 L240 390 M420 -10 L390 390" stroke="var(--map-road)" stroke-width="9" fill="none"/>
+      <rect x="30" y="210" width="95" height="65" rx="8" fill="var(--map-park)" opacity="0.7"/>
+      <!-- Corralon geofence -->
+      <circle cx="110" cy="270" r="34" fill="var(--primary)" opacity="0.12" stroke="var(--primary)" stroke-dasharray="4 4" stroke-width="1.5"/>
+      <circle cx="110" cy="270" r="7" fill="var(--primary)"/>
+      <text x="122" y="286" font-size="11" font-weight="700" fill="var(--ink)">Corralón / CEDIS</text>
+
+      ${!isEmpty ? `
+        <!-- Planned route (INV-10 intact) -->
+        <path d="M110 270 C190 245, 250 195, 320 175 C400 155, 455 130, 515 110" stroke="var(--primary)" stroke-width="4.5" fill="none" stroke-linecap="round"/>
+        ${!showPin ? `
+          <!-- Actual telemetry trajectory -->
+          <path d="${isAlert ? 'M110 270 C180 250, 235 235, 295 255 C345 270, 395 225, 425 205' : 'M110 270 C188 246, 252 198, 318 178 C365 164, 395 152, 420 144'}" stroke="${realColor}" stroke-width="3.5" stroke-dasharray="7 5" fill="none" stroke-linecap="round"/>
+          <!-- Active Unit Marker -->
+          <g transform="translate(${isAlert ? 425 : 420}, ${isAlert ? 205 : 144})">
+            <circle r="16" fill="${realColor}" opacity="0.22"/>
+            <circle r="8" fill="${realColor}" stroke="#FFFFFF" stroke-width="2"/>
+            <rect x="12" y="-12" width="56" height="22" rx="6" fill="var(--card)" stroke="${realColor}" stroke-width="1.5"/>
+            <text x="20" y="3" font-size="11" font-weight="800" fill="var(--ink)">U-07</text>
+          </g>
+        ` : ''}
+        <!-- Delivery Pin -->
+        <g transform="translate(515, 110)">
+          <circle r="18" fill="var(--accent)" opacity="0.16"/>
+          <path d="M0 -22 C-8 -22 -14 -16 -14 -8 C-14 3 0 14 0 14 C0 14 14 3 14 -8 C14 -16 8 -22 0 -22 Z" fill="var(--accent)"/>
+          <circle cx="0" cy="-8" r="4.5" fill="#FFFFFF"/>
+          <rect x="-56" y="-44" width="124" height="19" rx="5" fill="var(--card)" stroke="var(--border)"/>
+          <text x="-48" y="-31" font-size="10.5" font-weight="700" fill="var(--ink)">Pin obra · 38 min</text>
+        </g>
+      ` : `
+        <!-- Outside coverage pin -->
+        <g transform="translate(555, 58)">
+          <circle r="22" fill="#DC2626" opacity="0.18"/>
+          <path d="M0 -20 C-8 -20 -13 -14 -13 -7 C-13 2 0 12 0 12 C0 12 13 2 13 -7 C13 -14 8 -20 0 -20 Z" fill="#DC2626"/>
+          <rect x="-126" y="16" width="142" height="20" rx="5" fill="var(--danger-bg)"/>
+          <text x="-118" y="30" font-size="10.5" font-weight="700" fill="var(--danger-fg)">Sin ruta vial (OSRM)</text>
+        </g>
+      `}
+    </svg>
+    <div class="map-legend">
+      <span class="leg-dot"><span class="swatch" style="background:var(--primary)"></span>Ruta planeada (INV-10)</span>
+      ${!showPin ? `<span class="leg-dot"><span class="swatch" style="background:${realColor}"></span>${isAlert ? 'Desvío de corredor' : 'Trayectoria real (FMC130)'}</span>` : `<span class="leg-dot"><span class="swatch" style="background:var(--accent)"></span>Pin único (INV-12)</span>`}
+    </div>
+  </div>`;
+}
+
+function alertRibbon(){
+  if (state === 'alert') {
+    return `<div class="alert-banner critical">
+      <span>Aviso en tablero (D-8): Unidad 04 arrancó sin primer punto de telemetría · Unidad 07 fuera de corredor (+1.4 km)</span>
+      <button class="btn btn-ghost" style="min-height:30px;padding:4px 10px;font-size:0.76rem">Registrar decisión</button>
+    </div>`;
+  }
+  if (state === 'empty') {
+    return `<div class="alert-banner">
+      <span>${screen==='E01' ? 'Validación OSRM: el punto marcado está fuera de cobertura vial (AD-12).' : 'Sin viajes activos en ruta ahora mismo. 18 unidades registradas en corralón.'}</span>
+    </div>`;
+  }
+  return '';
+}
+
+function e05DetailContent(){
+  if (state === 'empty') {
+    return `
+      <div style="padding:18px;border:1px dashed var(--border);border-radius:10px;text-align:center">
+        <strong>Sin viajes en curso</strong>
+        <p style="font-size:0.82rem;color:var(--ink-muted);margin:6px 0 12px">Cuando asignes pedidos en Despacho, verás aquí su ETA, corredor y telemetría viva.</p>
+        <button class="btn btn-pri">Ir a asignar viaje</button>
+      </div>`;
+  }
+  return `
+    <div style="display:flex;justify-content:space-between;align-items:center;gap:8px">
+      <div>
+        <strong style="font-size:1rem">Unidad 07 · Torton</strong>
+        <div style="font-size:0.78rem;color:var(--ink-muted)">Operador: J. Ramírez · Viaje #V-104</div>
+      </div>
+      <span class="pill ${state==='alert' ? 'danger' : 'ok'}">${state==='alert' ? 'Fuera de corredor' : 'En corredor'}</span>
+    </div>
+    <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px">
+      <div class="kpi-box"><div class="kpi-lbl">ETA Backend</div><div class="kpi-val num">38 min</div></div>
+      <div class="kpi-box"><div class="kpi-lbl">Fuente activa</div><div class="kpi-val mono" style="font-size:0.9rem">FMC130</div></div>
+      <div class="kpi-box"><div class="kpi-lbl">Combustible</div><div class="kpi-val num" style="font-size:0.92rem">18.4 L <span style="font-weight:500;color:var(--ink-muted)">(reparto)</span></div></div>
+      <div class="kpi-box"><div class="kpi-lbl">Paradas</div><div class="kpi-val num">1 / 2</div></div>
+    </div>
+    <div style="border-top:1px solid var(--border);padding-top:10px;display:flex;flex-direction:column;gap:6px;font-size:0.8rem">
+      <div style="display:flex;justify-content:space-between"><span>08:15 · Salida corralón</span><span class="pill neutral">Geocerca</span></div>
+      <div style="display:flex;justify-content:space-between"><span>08:42 · Parada 1 (ERP-4819)</span><span class="pill ok">Firmada</span></div>
+      <div style="display:flex;justify-content:space-between"><span>09:10 · En ruta a Parada 2</span><span class="pill ${state==='alert'?'danger':'neutral'}">${state==='alert'?'+1.4 km desvío':'hace 42 s'}</span></div>
+    </div>
+    <div style="display:flex;gap:8px;margin-top:auto">
+      <button class="btn btn-pri" style="flex:1">Ver jornada</button>
+      <button class="btn btn-ghost">Cierre manual</button>
+    </div>`;
+}
+
+function e01FormContent(){
+  const osrmClass = state === 'ok' ? 'ok' : state === 'empty' ? 'danger' : 'warn';
+  const osrmTitle = state === 'ok'
+    ? 'Ruta disponible · ETA inicial 38 min (24.6 km)'
+    : state === 'empty'
+      ? 'Fuera de cobertura (AD-12) · Bloqueado'
+      : 'Ruteo no disponible (AD-12) · Incidente';
+  const osrmBody = state === 'ok'
+    ? 'Pin validado contra la red vial en OSRM. Se guardará una sola vez (INV-12).'
+    : state === 'empty'
+      ? 'OSRM no devolvió ruta para este punto. Mueve el pin al acceso transitable más cercano.'
+      : 'El servicio interno OSRM no responde. No se permite guardar ni estimar a mano.';
+
+  return `
+    <div style="display:flex;justify-content:space-between;align-items:center">
+      <strong style="font-size:1rem">Nuevo pedido en mostrador</strong>
+      <span class="pill neutral">Vendedor</span>
+    </div>
+    <div class="form-2col">
+      <div class="field-group"><span class="field-lbl">Folio ERP</span><div class="field-box mono">ERP-4821</div></div>
+      <div class="field-group"><span class="field-lbl">Fecha aprox. entrega</span><div class="field-box num">07/12/2026</div></div>
+    </div>
+    <div class="field-group"><span class="field-lbl">Cliente y obra</span><div class="field-box">Constructora del Valle · Obra Norte</div></div>
+    <div class="field-group"><span class="field-lbl">Domicilio de referencia</span><div class="field-box">Camino Real Km 14, acceso por terracería</div></div>
+    <div class="osrm-box ${osrmClass}">
+      <strong>${osrmTitle}</strong>
+      <span style="font-size:0.8rem">${osrmBody}</span>
+    </div>
+    <div style="display:flex;gap:8px;margin-top:auto">
+      <button class="btn btn-pri" style="flex:1" ${state!=='ok'?'disabled style="opacity:0.45;cursor:not-allowed;flex:1"':''}>Guardar pedido y pin</button>
+      <button class="btn btn-acc">Reubicar pin</button>
+    </div>`;
+}
+
+function renderMobile(){
+  const offline = state === 'alert';
+  const empty = state === 'empty';
+  return `
+  <div class="mobile-shell">
+    <div class="mob-head">
+      <div class="brand"><span class="brand-mark">G</span>Geokontrol Ruta</div>
+      <span class="pill ${offline ? 'warn' : 'ok'}">${offline ? 'Sin señal · Cola (3)' : 'En línea'}</span>
+    </div>
+    <div class="mob-body">
+      <div class="mob-card">
+        <div style="display:flex;justify-content:space-between;align-items:center">
+          <strong>Unidad 07 · Viaje #V-104</strong>
+          <span class="pill neutral">Dispositivo</span>
+        </div>
+        <span style="font-size:0.8rem;color:var(--ink-muted)">
+          ${offline ? 'Los puntos GPS y entregas se guardan en el teléfono y sincronizan al volver al Wi-Fi (INV-14).' : '2 paradas asignadas · Orden definido por supervisor.'}
+        </span>
+      </div>
+      ${empty ? `
+        <div class="mob-card" style="text-align:center;padding:24px 16px">
+          <strong>Sin paradas asignadas</strong>
+          <span style="font-size:0.82rem;color:var(--ink-muted)">Cuando despacho asigne tu unidad, aparecerá aquí la hoja de ruta.</span>
+        </div>
+      ` : `
+        <div class="mob-card">
+          <div style="display:flex;justify-content:space-between;align-items:center">
+            <strong>Parada 2 · Constructora del Valle</strong>
+            <span class="pill warn">Pendiente</span>
+          </div>
+          <span class="mono" style="font-size:0.78rem;color:var(--ink-muted)">Folio ERP-4821 · Camino Real Km 14</span>
+          <button class="btn btn-acc mob-cta">Abrir mapa hacia el pin</button>
+        </div>
+        <div class="mob-card">
+          <strong>Firma digital del cliente (INV-16)</strong>
+          <span style="font-size:0.76rem;color:var(--ink-muted)">Solo corregible antes de guardar. Incluye nota de faltantes si aplica.</span>
+          <div class="sig-pad">Área táctil para firma con el dedo</div>
+          <button class="btn btn-ghost" style="min-height:44px">+ Agregar nota de faltantes</button>
+          <button class="btn btn-pri mob-cta">${offline ? 'Guardar entrega en cola offline' : 'Confirmar entrega firmada'}</button>
+        </div>
+      `}
+    </div>
+  </div>`;
+}
+
+function renderDesktop(){
+  const rightContent = screen === 'E05' ? e05DetailContent() : e01FormContent();
+  const screenTitle = screen === 'E05' ? 'Tablero de seguimiento en vivo' : 'Captura de pedido con pin verificado';
+
+  if (dir === 'A') {
+    return `
+    <div class="layout-a">
+      <aside class="sidebar-a">
+        <div class="brand"><span class="brand-mark">G</span>Geokontrol</div>
+        <nav class="nav-list">
+          <div class="nav-item ${screen==='E01'?'active':''}">Mostrador (E01)</div>
+          <div class="nav-item">Despacho (E02)</div>
+          <div class="nav-item ${screen==='E05'?'active':''}">Mapa en vivo (E05)</div>
+          <div class="nav-item">Combustible (E04)</div>
+          <div class="nav-item">Análisis (E08/E06)</div>
+          <div class="nav-item">Dispositivos (E07)</div>
+        </nav>
+        <div style="margin-top:auto;font-size:0.75rem;color:var(--ink-muted)">
+          Dirección A · Cabina de Mando<br>Supervisor: A. Méndez
+        </div>
+      </aside>
+      <div class="main-a">
+        ${alertRibbon()}
+        <div class="topbar-a">
+          <strong>${screenTitle}</strong>
+          <div style="display:flex;gap:8px;align-items:center">
+            <span class="pill ok">SSE Activo</span>
+            <span class="pill neutral">20 unidades</span>
+          </div>
+        </div>
+        <div class="canvas-a">
+          ${svgMap(screen)}
+          <div class="floating-panel">${rightContent}</div>
+        </div>
+      </div>
+    </div>`;
+  }
+
+  if (dir === 'B') {
+    return `
+    <div class="layout-b">
+      <header class="topnav-b">
+        <div class="brand"><span class="brand-mark">G</span>Geokontrol</div>
+        <nav class="top-links">
+          <span class="top-link ${screen==='E01'?'active':''}">Mostrador</span>
+          <span class="top-link">Despacho</span>
+          <span class="top-link ${screen==='E05'?'active':''}">Mapa en vivo</span>
+          <span class="top-link">Combustible</span>
+          <span class="top-link">Análisis</span>
+          <span class="top-link">Dispositivos</span>
+        </nav>
+        <span class="pill neutral">Dirección B · Mostrador Ágil</span>
+      </header>
+      ${alertRibbon()}
+      <div class="split-b">
+        <div class="panel-b">${rightContent}</div>
+        <div class="panel-b" style="padding:0;overflow:hidden">${svgMap(screen)}</div>
+      </div>
+    </div>`;
+  }
+
+  // Direction C
+  return `
+  <div class="layout-c">
+    <header class="topnav-c">
+      <div class="brand"><span class="brand-mark" style="background:var(--accent);color:var(--accent-fg)">G</span>Geokontrol · Bitácora Operativa</div>
+      <div style="display:flex;gap:10px;align-items:center;font-size:0.8rem">
+        <span>Mostrador · Despacho · Vivo · Combustible · Análisis · Equipos</span>
+        <span class="pill ok">40 viajes/día</span>
+      </div>
+    </header>
+    ${alertRibbon()}
+    <div class="split-c">
+      <div class="table-pane">
+        <div class="kpi-strip">
+          <div class="kpi-box"><div class="kpi-lbl">En ruta</div><div class="kpi-val num">9</div></div>
+          <div class="kpi-box"><div class="kpi-lbl">Alertas tablero</div><div class="kpi-val num" style="color:${state==='alert'?'var(--danger-fg)':'var(--ink)'}">${state==='alert'?'2':'0'}</div></div>
+          <div class="kpi-box"><div class="kpi-lbl">Continuidad</div><div class="kpi-val num">92%</div></div>
+          <div class="kpi-box"><div class="kpi-lbl">En corralón</div><div class="kpi-val num">11</div></div>
+        </div>
+        ${screen === 'E05' ? `
+          <table class="dense">
+            <thead>
+              <tr><th>Unidad</th><th>Viaje / Folio</th><th>Fuente</th><th>ETA / Estado</th><th>Combustible</th></tr>
+            </thead>
+            <tbody>
+              <tr class="row-active">
+                <td><strong>U-07</strong></td>
+                <td>#V-104 · ERP-4821</td>
+                <td class="mono">FMC130</td>
+                <td><span class="pill ${state==='alert'?'danger':'ok'}">${state==='alert'?'Desvío +1.4 km':'38 min · OK'}</span></td>
+                <td class="num">18.4 L (reparto)</td>
+              </tr>
+              <tr>
+                <td><strong>U-04</strong></td>
+                <td>#V-105 · ERP-4822</td>
+                <td class="mono">Sin fix</td>
+                <td><span class="pill ${state==='alert'?'warn':'neutral'}">${state==='alert'?'Sin telemetría':'En patio'}</span></td>
+                <td class="num">—</td>
+              </tr>
+              <tr>
+                <td><strong>U-12</strong></td>
+                <td>#V-101 · ERP-4810</td>
+                <td class="mono">Ambos</td>
+                <td><span class="pill ok">Cerrado · Completo</span></td>
+                <td class="num">14.2 L (reparto)</td>
+              </tr>
+              <tr>
+                <td><strong>U-03</strong></td>
+                <td>#V-099 · ERP-4805</td>
+                <td class="mono">Teléfono</td>
+                <td><span class="pill warn">Métrica incompleta</span></td>
+                <td class="num">11.0 L*</td>
+              </tr>
+            </tbody>
+          </table>
+          <div style="font-size:0.75rem;color:var(--ink-muted)">* INV-9: las métricas con telemetría incompleta se marcan y no se comparan contra completas.</div>
+        ` : `<div style="padding-top:4px">${rightContent}</div>`}
+      </div>
+      <div>${svgMap(screen)}</div>
+    </div>
+  </div>`;
+}
+
+function render(){
+  document.getElementById('stage').innerHTML = viewport === 'mobile' ? renderMobile() : renderDesktop();
+}
+
+render();
+</script>
+</body>
+</html>
