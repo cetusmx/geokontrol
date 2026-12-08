@@ -5,6 +5,7 @@ import {
   type CreateOrderRequest,
   type CreateOrderResponse,
   type CreateUserRequest,
+  type CustomerSearchResponse,
   type ErrorEnvelope,
   type ListUsersResponse,
   type LoginRequest,
@@ -190,6 +191,20 @@ export const api = {
     return requestJson<ValidatePinResponse>('/orders/validate-pin', {
       method: 'POST',
       body: JSON.stringify(body),
+    });
+  },
+
+  searchCustomers(
+    q: string,
+    limit?: number,
+    options?: { signal?: AbortSignal },
+  ): Promise<CustomerSearchResponse> {
+    const search = new URLSearchParams();
+    search.set('q', q);
+    if (limit !== undefined) search.set('limit', String(limit));
+    return requestJson<CustomerSearchResponse>(`/customers/search?${search.toString()}`, {
+      method: 'GET',
+      signal: options?.signal,
     });
   },
 

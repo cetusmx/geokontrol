@@ -634,4 +634,367 @@ describe.skipIf(!TEST_DB_URL)('PostgreSQL 18 integration & concurrency suite', (
     );
     expect(dbAudit.rows).toEqual([{ event_type: 'created' }]);
   });
+
+  it('verifies pg_trgm customer search, APP_TIMEZONE crossover, delivery_points update vs INV-12 snapshot preservation, 422 rejections, and joint delivery on PostgreSQL 18', async () => {
+    const adminLogin = await app.inject({
+      method: 'POST',
+      url: '/api/v1/auth/login',
+      payload: { username: 'r.salazar', password: 'AdminPassword123!' },
+    });
+    const adminCookie = parseSetCookieValue(adminLogin.headers['set-cookie']);
+
+    const vLogin = await app.inject({
+      method: 'POST',
+      url: '/api/v1/auth/login',
+      payload: { username: 'v.mostrador', password: 'VendorFinal123!' },
+    });
+    const vendorCookie = parseSetCookieValue(vLogin.headers['set-cookie']);
+
+    // Role check, <2 chars 400, diacritics-only []
+    const forbiddenSearch = await app.inject({
+      method: 'GET',
+      url: '/api/v1/customers/search?q=Leon',
+      cookies: { [SESSION_COOKIE_NAME]: adminCookie },
+    });
+    expect(forbiddenSearch.statusCode).toBe(403);
+
+    const shortSearch = await app.inject({
+      method: 'GET',
+      url: '/api/v1/customers/search?q=%20%20a%20',
+      cookies: { [SESSION_COOKIE_NAME]: vendorCookie },
+    });
+    expect(shortSearch.statusCode).toBe(400);
+    expect(shortSearch.json().code).toBe('VALIDATION_ERROR');
+
+    const diacriticSearch = await app.inject({
+      method: 'GET',
+      url: `/api/v1/customers/search?q=${encodeURIComponent('\u0301\u0301')}`,
+      cookies: { [SESSION_COOKIE_NAME]: vendorCookie },
+    });
+    expect(diacriticSearch.statusCode).toBe(200);
+    expect(diacriticSearch.json()).toEqual({ items: [] });
+
+    // pg_trgm accent-insensitive search finds 'Ferretera León Centro' created in previous test
+    const searchRes = await app.inject({
+      method: 'GET',
+      url: '/api/v1/customers/search?q=Leon',
+      cookies: { [SESSION_COOKIE_NAME]: vendorCookie },
+    });
+    expect(searchRes.statusCode).toBe(200);
+    expect(searchRes.json().items).toHaveLength(1);
+    const leonItem = searchRes.json().items[0];
+    expect(leonItem.name).toBe('Ferretera León Centro');
+    expect(leonItem.deliveryPoints).toHaveLength(1);
+    expect(leonItem.activeTodayOrders).toHaveLength(1);
+    const firstOrderId = leonItem.activeTodayOrders[0].id as string;
+    const point1Id = leonItem.deliveryPoints[0].id as string;
+
+    // Create a second customer + order for cross-customer mismatch tests
+    osrmMockHandler = async () =>
+      new Response(
+        JSON.stringify({
+          code: 'Ok',
+          routes: [{ duration: 2700, distance: 28000 }],
+          waypoints: [{ distance: 10 }, { distance: 25 }],
+        }),
+        { status: 200 },
+      );
+
+    const validate = async (lat: number, lng: number) => {
+      const r = await app.inject({
+        method: 'POST',
+        url: '/api/v1/orders/validate-pin',
+        cookies: { [SESSION_COOKIE_NAME]: vendorCookie },
+        payload: { lat, lng },
+      });
+      expect(r.statusCode).toBe(200);
+      return r.json().validationId as string;
+    };
+
+    const todayMx = getTodayInTimezone('America/Mexico_City');
+    const valOther = await validate(21.14, -101.66);
+    const otherOrderRes = await app.inject({
+      method: 'POST',
+      url: '/api/v1/orders',
+      cookies: { [SESSION_COOKIE_NAME]: vendorCookie },
+      payload: {
+        erpFolio: 'REM-PG18-OTHER',
+        probableDeliveryDate: todayMx,
+        customerName: 'Cliente Secundario 100% Real',
+        deliveryAddressText: 'Blvd Secundario 50',
+        contactPhone: '477 888 9999',
+        deliveryWindowText: '10:00 a 14:00',
+        lat: 21.14,
+        lng: -101.66,
+        validationId: valOther,
+      },
+    });
+    expect(otherOrderRes.statusCode).toBe(201);
+    const otherOrder = otherOrderRes.json().order;
+
+    // Escaped LIKE '%' search
+    const pctSearch = await app.inject({
+      method: 'GET',
+      url: `/api/v1/customers/search?q=${encodeURIComponent('100%')}`,
+      cookies: { [SESSION_COOKIE_NAME]: vendorCookie },
+    });
+    expect(pctSearch.statusCode).toBe(200);
+    expect(pctSearch.json().items).toHaveLength(1);
+    expect(pctSearch.json().items[0].name).toBe('Cliente Secundario 100% Real');
+
+    // Add 2nd delivery point for Ferretera León Centro (no deliveryPointId)
+    const valP2 = await validate(21.13, -101.69);
+    const p2OrderRes = await app.inject({
+      method: 'POST',
+      url: '/api/v1/orders',
+      cookies: { [SESSION_COOKIE_NAME]: vendorCookie },
+      payload: {
+        erpFolio: 'REM-PG18-P2',
+        probableDeliveryDate: todayMx,
+        customerId: leonItem.id,
+        customerName: leonItem.name,
+        deliveryAddressText: 'Sucursal Norte 900',
+        contactPhone: '477 555 0101',
+        deliveryWindowText: '11:00 a 15:00',
+        lat: 21.13,
+        lng: -101.69,
+        validationId: valP2,
+      },
+    });
+    expect(p2OrderRes.statusCode).toBe(201);
+    const p2Order = p2OrderRes.json().order;
+    expect(p2Order.deliveryPointId).not.toBe(point1Id);
+
+    // 422 rejections in PostgreSQL 18
+    const valRej = await validate(21.119, -101.686);
+
+    const badCustomerRes = await app.inject({
+      method: 'POST',
+      url: '/api/v1/orders',
+      cookies: { [SESSION_COOKIE_NAME]: vendorCookie },
+      payload: {
+        erpFolio: 'REM-PG18-REJ1',
+        probableDeliveryDate: todayMx,
+        customerId: '01950000-0000-7000-8000-000000009999',
+        customerName: 'No Existe',
+        deliveryAddressText: 'Dir',
+        contactPhone: '477 555 0101',
+        deliveryWindowText: '11:00',
+        lat: 21.119,
+        lng: -101.686,
+        validationId: valRej,
+      },
+    });
+    expect(badCustomerRes.statusCode).toBe(422);
+    expect(badCustomerRes.json().code).toBe('VALIDATION_ERROR');
+
+    const foreignPointRes = await app.inject({
+      method: 'POST',
+      url: '/api/v1/orders',
+      cookies: { [SESSION_COOKIE_NAME]: vendorCookie },
+      payload: {
+        erpFolio: 'REM-PG18-REJ2',
+        probableDeliveryDate: todayMx,
+        customerId: leonItem.id,
+        customerName: leonItem.name,
+        deliveryPointId: otherOrder.deliveryPointId,
+        deliveryAddressText: 'Dir',
+        contactPhone: '477 555 0101',
+        deliveryWindowText: '11:00',
+        lat: 21.119,
+        lng: -101.686,
+        validationId: valRej,
+      },
+    });
+    expect(foreignPointRes.statusCode).toBe(422);
+    expect(foreignPointRes.json().code).toBe('DELIVERY_POINT_CUSTOMER_MISMATCH');
+
+    const diffPointJointRes = await app.inject({
+      method: 'POST',
+      url: '/api/v1/orders',
+      cookies: { [SESSION_COOKIE_NAME]: vendorCookie },
+      payload: {
+        erpFolio: 'REM-PG18-REJ3',
+        probableDeliveryDate: todayMx,
+        customerId: leonItem.id,
+        customerName: leonItem.name,
+        deliveryPointId: p2Order.deliveryPointId,
+        deliveryAddressText: 'Sucursal Norte 900',
+        contactPhone: '477 555 0101',
+        deliveryWindowText: '11:00',
+        lat: 21.119,
+        lng: -101.686,
+        validationId: valRej,
+        jointDeliveryWithOrderId: firstOrderId,
+      },
+    });
+    expect(diffPointJointRes.statusCode).toBe(422);
+    expect(diffPointJointRes.json().code).toBe('JOINT_DELIVERY_DIFFERENT_POINT');
+
+    const foreignJointRes = await app.inject({
+      method: 'POST',
+      url: '/api/v1/orders',
+      cookies: { [SESSION_COOKIE_NAME]: vendorCookie },
+      payload: {
+        erpFolio: 'REM-PG18-REJ4',
+        probableDeliveryDate: todayMx,
+        customerId: leonItem.id,
+        customerName: leonItem.name,
+        deliveryPointId: point1Id,
+        deliveryAddressText: 'Calle Madero 210',
+        contactPhone: '477 555 0101',
+        deliveryWindowText: '11:00',
+        lat: 21.119,
+        lng: -101.686,
+        validationId: valRej,
+        jointDeliveryWithOrderId: otherOrder.id,
+      },
+    });
+    expect(foreignJointRes.statusCode).toBe(422);
+    expect(foreignJointRes.json().code).toBe('JOINT_DELIVERY_INELIGIBLE');
+
+    // Mark p2Order cancelado -> ineligible
+    await pool.query(`UPDATE orders SET status = 'cancelado' WHERE id = $1`, [p2Order.id]);
+    const cancelledJointRes = await app.inject({
+      method: 'POST',
+      url: '/api/v1/orders',
+      cookies: { [SESSION_COOKIE_NAME]: vendorCookie },
+      payload: {
+        erpFolio: 'REM-PG18-REJ5',
+        probableDeliveryDate: todayMx,
+        customerId: leonItem.id,
+        customerName: leonItem.name,
+        deliveryPointId: p2Order.deliveryPointId,
+        deliveryAddressText: 'Sucursal Norte 900',
+        contactPhone: '477 555 0101',
+        deliveryWindowText: '11:00',
+        lat: 21.119,
+        lng: -101.686,
+        validationId: valRej,
+        jointDeliveryWithOrderId: p2Order.id,
+      },
+    });
+    expect(cancelledJointRes.statusCode).toBe(422);
+    expect(cancelledJointRes.json().code).toBe('JOINT_DELIVERY_INELIGIBLE');
+
+    // Concurrent joint delivery on point1Id with moved pin -> updates delivery_points, preserves firstOrderId snapshot (INV-12)
+    const valJ1 = await validate(21.119, -101.686);
+    const valJ2 = await validate(21.119, -101.686);
+
+    const [jointRes1, jointRes2] = await Promise.all([
+      app.inject({
+        method: 'POST',
+        url: '/api/v1/orders',
+        cookies: { [SESSION_COOKIE_NAME]: vendorCookie },
+        payload: {
+          erpFolio: 'REM-PG18-J1',
+          probableDeliveryDate: todayMx,
+          customerId: leonItem.id,
+          customerName: leonItem.name,
+          deliveryPointId: point1Id,
+          deliveryAddressText: 'Calle Madero 210 (Acceso B)',
+          contactPhone: '477 555 0101',
+          deliveryWindowText: '14:00 a 18:00',
+          lat: 21.119,
+          lng: -101.686,
+          validationId: valJ1,
+          jointDeliveryWithOrderId: firstOrderId,
+        },
+      }),
+      app.inject({
+        method: 'POST',
+        url: '/api/v1/orders',
+        cookies: { [SESSION_COOKIE_NAME]: vendorCookie },
+        payload: {
+          erpFolio: 'REM-PG18-J2',
+          probableDeliveryDate: todayMx,
+          customerId: leonItem.id,
+          customerName: leonItem.name,
+          deliveryPointId: point1Id,
+          deliveryAddressText: 'Calle Madero 210 (Acceso B)',
+          contactPhone: '477 555 0101',
+          deliveryWindowText: '14:00 a 18:00',
+          lat: 21.119,
+          lng: -101.686,
+          validationId: valJ2,
+          jointDeliveryWithOrderId: firstOrderId,
+        },
+      }),
+    ]);
+
+    expect(jointRes1.statusCode).toBe(201);
+    expect(jointRes2.statusCode).toBe(201);
+    const groupId = jointRes1.json().order.jointDeliveryGroupId as string;
+    expect(groupId).toBeTruthy();
+    expect(jointRes2.json().order.jointDeliveryGroupId).toBe(groupId);
+
+    const dbFirstOrder = await pool.query<{
+      delivery_address_snapshot: string;
+      delivery_lat: string;
+      delivery_lng: string;
+      initial_eta_seconds: number;
+      joint_delivery_group_id: string | null;
+    }>(
+      `SELECT delivery_address_snapshot, delivery_lat, delivery_lng, initial_eta_seconds, joint_delivery_group_id
+       FROM orders WHERE id = $1`,
+      [firstOrderId],
+    );
+    expect(dbFirstOrder.rows[0]).toMatchObject({
+      delivery_address_snapshot: 'Calle Madero 210',
+      initial_eta_seconds: 2280,
+      joint_delivery_group_id: groupId,
+    });
+    expect(Number(dbFirstOrder.rows[0]!.delivery_lat)).toBeCloseTo(21.1167, 6);
+    expect(Number(dbFirstOrder.rows[0]!.delivery_lng)).toBeCloseTo(-101.6833, 6);
+
+    const dbPoint1 = await pool.query<{ address_text: string; lat: string; lng: string }>(
+      `SELECT address_text, lat, lng FROM delivery_points WHERE id = $1`,
+      [point1Id],
+    );
+    expect(dbPoint1.rows[0]!.address_text).toBe('Calle Madero 210 (Acceso B)');
+    expect(Number(dbPoint1.rows[0]!.lat)).toBeCloseTo(21.119, 6);
+    expect(Number(dbPoint1.rows[0]!.lng)).toBeCloseTo(-101.686, 6);
+
+    // Verify APP_TIMEZONE day boundary in PostgreSQL 18 (yesterday in MX is excluded from activeTodayOrders & rejected)
+    await pool.query(
+      `UPDATE orders
+       SET created_at = (
+         ((now() AT TIME ZONE 'America/Mexico_City')::date - interval '1 day' + time '20:00')
+         AT TIME ZONE 'America/Mexico_City'
+       )
+       WHERE id = $1`,
+      [otherOrder.id],
+    );
+
+    const searchOtherYesterday = await app.inject({
+      method: 'GET',
+      url: '/api/v1/customers/search?q=Secundario',
+      cookies: { [SESSION_COOKIE_NAME]: vendorCookie },
+    });
+    expect(searchOtherYesterday.statusCode).toBe(200);
+    expect(searchOtherYesterday.json().items[0].activeTodayOrders).toEqual([]);
+
+    const valYesterday = await validate(21.14, -101.66);
+    const yesterdayJointRes = await app.inject({
+      method: 'POST',
+      url: '/api/v1/orders',
+      cookies: { [SESSION_COOKIE_NAME]: vendorCookie },
+      payload: {
+        erpFolio: 'REM-PG18-YDAY',
+        probableDeliveryDate: todayMx,
+        customerId: otherOrder.customerId,
+        customerName: otherOrder.customerNameSnapshot,
+        deliveryPointId: otherOrder.deliveryPointId,
+        deliveryAddressText: 'Blvd Secundario 50',
+        contactPhone: '477 888 9999',
+        deliveryWindowText: '10:00 a 14:00',
+        lat: 21.14,
+        lng: -101.66,
+        validationId: valYesterday,
+        jointDeliveryWithOrderId: otherOrder.id,
+      },
+    });
+    expect(yesterdayJointRes.statusCode).toBe(422);
+    expect(yesterdayJointRes.json().code).toBe('JOINT_DELIVERY_INELIGIBLE');
+  });
 });

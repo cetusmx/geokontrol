@@ -2,6 +2,8 @@ import { describe, expect, it } from 'vitest';
 import {
   CreateOrderRequestSchema,
   CreateUserRequestSchema,
+  CustomerSearchQuerySchema,
+  CustomerSearchResponseSchema,
   ERROR_CODES,
   LoginRequestSchema,
   MUST_CHANGE_PASSWORD_ROUTE,
@@ -160,5 +162,95 @@ describe('E01-S2 order capture schemas, phone digits, and timezone date checks',
     expect(normalizeCustomerName('  Constructora   del   Bajío  S.A. ')).toBe(
       'constructora del bajio s.a.',
     );
+  });
+});
+
+describe('E01-S3 customer search, pin reuse, and joint delivery schemas', () => {
+  it('exposes joint delivery and mismatch error codes', () => {
+    expect(ERROR_CODES.DELIVERY_POINT_CUSTOMER_MISMATCH).toBe('DELIVERY_POINT_CUSTOMER_MISMATCH');
+    expect(ERROR_CODES.JOINT_DELIVERY_DIFFERENT_POINT).toBe('JOINT_DELIVERY_DIFFERENT_POINT');
+    expect(ERROR_CODES.JOINT_DELIVERY_INELIGIBLE).toBe('JOINT_DELIVERY_INELIGIBLE');
+  });
+
+  it('validates customer search query min length after trim and limit bounds', () => {
+    expect(CustomerSearchQuerySchema.safeParse({ q: '  a ' }).success).toBe(false);
+    expect(CustomerSearchQuerySchema.safeParse({ q: 'ba', limit: '26' }).success).toBe(false);
+    expect(CustomerSearchQuerySchema.safeParse({ q: 'ba', limit: '0' }).success).toBe(false);
+    expect(CustomerSearchQuerySchema.parse({ q: '  Bajío  ' })).toEqual({
+      q: 'Bajío',
+      limit: 10,
+    });
+    expect(CustomerSearchQuerySchema.parse({ q: 'ba', limit: '25' })).toEqual({
+      q: 'ba',
+      limit: 25,
+    });
+  });
+
+  it('validates CustomerSearchResponseSchema and optional S3 fields on CreateOrderRequestSchema', () => {
+    const parsedResp = CustomerSearchResponseSchema.parse({
+      items: [
+        {
+          id: '01950000-0000-7000-8000-000000000010',
+          name: 'Constructora del Bajío S.A.',
+          phone: '477 812 3490',
+          deliveryPoints: [
+            {
+              id: '01950000-0000-7000-8000-000000000020',
+              customerId: '01950000-0000-7000-8000-000000000010',
+              addressText: 'Blvd. López Mateos 1420',
+              lat: 21.1167,
+              lng: -101.6833,
+              lastVerifiedAt: '2026-12-08T01:00:00.000Z',
+              updatedAt: '2026-12-08T01:00:00.000Z',
+            },
+          ],
+          activeTodayOrders: [
+            {
+              id: '01950000-0000-7000-8000-000000000030',
+              erpFolio: 'REM-4809',
+              deliveryPointId: '01950000-0000-7000-8000-000000000020',
+              deliveryAddressSnapshot: 'Blvd. López Mateos 1420',
+              status: 'capturado',
+              jointDeliveryGroupId: null,
+              createdAt: '2026-12-08T01:00:00.000Z',
+            },
+          ],
+        },
+      ],
+    });
+    expect(parsedResp.items).toHaveLength(1);
+
+    const parsedOrder = CreateOrderRequestSchema.parse({
+      erpFolio: 'REM-4821',
+      probableDeliveryDate: '2026-12-08',
+      customerId: '01950000-0000-7000-8000-000000000010',
+      customerName: 'Constructora del Bajío S.A.',
+      deliveryPointId: '01950000-0000-7000-8000-000000000020',
+      deliveryAddressText: 'Blvd. López Mateos 1420',
+      contactPhone: '477 812 3490',
+      deliveryWindowText: '08:00 a 14:00',
+      lat: 21.1167,
+      lng: -101.6833,
+      validationId: '01950000-0000-7000-8000-000000000001',
+      jointDeliveryWithOrderId: '01950000-0000-7000-8000-000000000030',
+    });
+    expect(parsedOrder.customerId).toBe('01950000-0000-7000-8000-000000000010');
+    expect(parsedOrder.deliveryPointId).toBe('01950000-0000-7000-8000-000000000020');
+    expect(parsedOrder.jointDeliveryWithOrderId).toBe('01950000-0000-7000-8000-000000000030');
+
+    expect(
+      CreateOrderRequestSchema.safeParse({
+        erpFolio: 'REM-4821',
+        probableDeliveryDate: '2026-12-08',
+        customerId: 'not-a-uuid',
+        customerName: 'Test',
+        deliveryAddressText: 'Dir',
+        contactPhone: '4771234567',
+        deliveryWindowText: '08:00',
+        lat: 21.1,
+        lng: -101.6,
+        validationId: '01950000-0000-7000-8000-000000000001',
+      }).success,
+    ).toBe(false);
   });
 });

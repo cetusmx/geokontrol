@@ -288,6 +288,48 @@ export const ContactPhoneSchema = z
     message: 'El teléfono debe contener dígitos.',
   });
 
+export const CustomerSearchQuerySchema = z.object({
+  q: z.string().trim().min(2, 'Ingresa al menos 2 caracteres para buscar.').max(200),
+  limit: z.coerce.number().int().min(1).max(25).optional().default(10),
+});
+export type CustomerSearchQuery = z.infer<typeof CustomerSearchQuerySchema>;
+
+export const DeliveryPointSchema = z.object({
+  id: z.string().uuid(),
+  customerId: z.string().uuid(),
+  addressText: z.string(),
+  lat: z.number(),
+  lng: z.number(),
+  lastVerifiedAt: z.string(),
+  updatedAt: z.string(),
+});
+export type DeliveryPoint = z.infer<typeof DeliveryPointSchema>;
+
+export const ActiveTodayOrderSchema = z.object({
+  id: z.string().uuid(),
+  erpFolio: z.string(),
+  deliveryPointId: z.string().uuid(),
+  deliveryAddressSnapshot: z.string(),
+  status: z.enum(['capturado', 'asignado']),
+  jointDeliveryGroupId: z.string().uuid().nullable(),
+  createdAt: z.string(),
+});
+export type ActiveTodayOrder = z.infer<typeof ActiveTodayOrderSchema>;
+
+export const CustomerSearchItemSchema = z.object({
+  id: z.string().uuid(),
+  name: z.string(),
+  phone: z.string(),
+  deliveryPoints: z.array(DeliveryPointSchema),
+  activeTodayOrders: z.array(ActiveTodayOrderSchema),
+});
+export type CustomerSearchItem = z.infer<typeof CustomerSearchItemSchema>;
+
+export const CustomerSearchResponseSchema = z.object({
+  items: z.array(CustomerSearchItemSchema),
+});
+export type CustomerSearchResponse = z.infer<typeof CustomerSearchResponseSchema>;
+
 export const ValidatePinRequestSchema = z.object({
   lat: LatitudeSchema,
   lng: LongitudeSchema,
@@ -313,7 +355,9 @@ export const CreateOrderRequestSchema = z.object({
     .trim()
     .regex(/^\d{4}-\d{2}-\d{2}$/, 'La fecha probable debe tener formato YYYY-MM-DD.')
     .refine(isValidCalendarDate, 'La fecha probable de entrega no es válida.'),
+  customerId: z.string().uuid('customerId inválido.').optional(),
   customerName: z.string().trim().min(1, 'Ingresa el nombre del cliente.').max(200),
+  deliveryPointId: z.string().uuid('deliveryPointId inválido.').optional(),
   deliveryAddressText: z.string().trim().min(1, 'Ingresa el domicilio de entrega.').max(400),
   contactPhone: ContactPhoneSchema,
   deliveryWindowText: z.string().trim().min(1, 'Ingresa los horarios de entrega.').max(200),
@@ -321,6 +365,7 @@ export const CreateOrderRequestSchema = z.object({
   lat: LatitudeSchema,
   lng: LongitudeSchema,
   validationId: z.string().uuid('validationId inválido.'),
+  jointDeliveryWithOrderId: z.string().uuid('jointDeliveryWithOrderId inválido.').optional(),
 });
 export type CreateOrderRequest = z.infer<typeof CreateOrderRequestSchema>;
 

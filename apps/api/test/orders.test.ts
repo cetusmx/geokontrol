@@ -1,5 +1,5 @@
 import crypto from 'node:crypto';
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { Pool } from 'pg';
 import { getTodayInTimezone, type OrderStatus, type OsrmOutcome, type Role, type UserStatus } from '@geokontrol/core';
 import { buildApp } from '../src/app.js';
@@ -341,6 +341,129 @@ function createOrdersInMemoryPool() {
       return { rows: match ? [{ id: match.id }] : [], rowCount: match ? 1 : 0 };
     }
 
+    if (normalized.startsWith('SELECT id, name, phone FROM customers WHERE normalized_name LIKE')) {
+      const escapedNeedle = String(params[0]);
+      const norm = String(params[1]);
+      const limit = Number(params[2]);
+      const unescapedNeedle = escapedNeedle.replace(/\\(.)/g, '$1');
+      const trigrams = (s: string) => {
+        const padded = `  ${s} `;
+        const set = new Set<string>();
+        for (let i = 0; i <= padded.length - 3; i += 1) {
+          set.add(padded.slice(i, i + 3));
+        }
+        return set;
+      };
+      const sim = (a: string, b: string) => {
+        const ta = trigrams(a);
+        const tb = trigrams(b);
+        let inter = 0;
+        for (const t of ta) if (tb.has(t)) inter += 1;
+        const union = ta.size + tb.size - inter;
+        return union === 0 ? 0 : inter / union;
+      };
+
+      const matched = [...customers.values()]
+        .filter((c) => c.normalized_name.includes(unescapedNeedle) || sim(c.normalized_name, norm) >= 0.3)
+        .sort((a, b) => {
+          const aPrefix = a.normalized_name.startsWith(unescapedNeedle) ? 1 : 0;
+          const bPrefix = b.normalized_name.startsWith(unescapedNeedle) ? 1 : 0;
+          if (bPrefix !== aPrefix) return bPrefix - aPrefix;
+          const simDiff = sim(b.normalized_name, norm) - sim(a.normalized_name, norm);
+          if (simDiff !== 0) return simDiff;
+          return a.name.localeCompare(b.name) || a.id.localeCompare(b.id);
+        })
+        .slice(0, limit)
+        .map((c) => ({ id: c.id, name: c.name, phone: c.phone }));
+
+      return { rows: matched, rowCount: matched.length };
+    }
+
+    if (normalized.startsWith('SELECT id, customer_id, address_text, lat, lng, last_verified_at, updated_at FROM delivery_points WHERE customer_id = ANY($1::uuid[])')) {
+      const customerIds = new Set(params[0] as string[]);
+      const matched = [...deliveryPoints.values()]
+        .filter((dp) => customerIds.has(dp.customer_id))
+        .sort((a, b) => {
+          const vDiff = b.last_verified_at.getTime() - a.last_verified_at.getTime();
+          if (vDiff !== 0) return vDiff;
+          const uDiff = b.updated_at.getTime() - a.updated_at.getTime();
+          if (uDiff !== 0) return uDiff;
+          return a.id.localeCompare(b.id);
+        });
+      return { rows: matched, rowCount: matched.length };
+    }
+
+    if (normalized.startsWith('SELECT id, erp_folio, customer_id, delivery_point_id, delivery_address_snapshot, status, joint_delivery_group_id, created_at FROM orders WHERE customer_id = ANY($1::uuid[])')) {
+      const customerIds = new Set(params[0] as string[]);
+      const tz = String(params[1]);
+      const today = getTodayInTimezone(tz, new Date());
+      const matched = [...orders.values()]
+        .filter(
+          (o) =>
+            customerIds.has(o.customer_id) &&
+            (o.status === 'capturado' || o.status === 'asignado') &&
+            getTodayInTimezone(tz, o.created_at) === today,
+        )
+        .sort((a, b) => b.created_at.getTime() - a.created_at.getTime() || a.id.localeCompare(b.id));
+      return { rows: matched, rowCount: matched.length };
+    }
+
+    if (normalized.startsWith('SELECT id FROM customers WHERE id = $1')) {
+      const customer = customers.get(String(params[0]));
+      return { rows: customer ? [{ id: customer.id }] : [], rowCount: customer ? 1 : 0 };
+    }
+
+    if (normalized.startsWith('SELECT id, customer_id FROM delivery_points WHERE id = $1 FOR UPDATE')) {
+      const dp = deliveryPoints.get(String(params[0]));
+      return {
+        rows: dp ? [{ id: dp.id, customer_id: dp.customer_id }] : [],
+        rowCount: dp ? 1 : 0,
+      };
+    }
+
+    if (normalized.startsWith('SELECT id, customer_id, delivery_point_id, status, joint_delivery_group_id,')) {
+      const order = orders.get(String(params[0]));
+      const tz = String(params[1]);
+      if (!order) return { rows: [], rowCount: 0 };
+      const isToday = getTodayInTimezone(tz, order.created_at) === getTodayInTimezone(tz, new Date());
+      return {
+        rows: [
+          {
+            id: order.id,
+            customer_id: order.customer_id,
+            delivery_point_id: order.delivery_point_id,
+            status: order.status,
+            joint_delivery_group_id: order.joint_delivery_group_id,
+            is_today: isToday,
+          },
+        ],
+        rowCount: 1,
+      };
+    }
+
+    if (normalized.startsWith('UPDATE orders SET joint_delivery_group_id = uuidv7() WHERE id = $1')) {
+      const order = orders.get(String(params[0]));
+      if (!order) return { rows: [], rowCount: 0 };
+      order.joint_delivery_group_id = crypto.randomUUID();
+      return {
+        rows: [{ joint_delivery_group_id: order.joint_delivery_group_id }],
+        rowCount: 1,
+      };
+    }
+
+    if (normalized.startsWith('UPDATE delivery_points SET address_text = $2,')) {
+      const dp = deliveryPoints.get(String(params[0]));
+      if (!dp) return { rows: [], rowCount: 0 };
+      const now = new Date();
+      dp.address_text = String(params[1]);
+      dp.lat = Number(params[2]).toFixed(6);
+      dp.lng = Number(params[3]).toFixed(6);
+      dp.last_verified_at = now;
+      dp.updated_by = String(params[4]);
+      dp.updated_at = now;
+      return { rows: [dp], rowCount: 1 };
+    }
+
     if (normalized.startsWith('INSERT INTO customers (')) {
       const record: CustomerRecord = {
         id: crypto.randomUUID(),
@@ -399,11 +522,11 @@ function createOrdersInMemoryPool() {
         initial_distance_meters: Number(params[14]),
         osrm_snap_distance_meters: Number(params[15]),
         osrm_validation_id: valId,
-        joint_delivery_group_id: null,
+        joint_delivery_group_id: (params[17] as string | null) ?? null,
         status: 'capturado',
-        created_by: String(params[17]),
+        created_by: String(params[18]),
         created_at: now,
-        updated_by: String(params[17]),
+        updated_by: String(params[18]),
         updated_at: now,
         cancelled_by: null,
         cancelled_at: null,
@@ -825,4 +948,539 @@ describe('Orders capture & OSRM validation routes (E01-S2)', () => {
 
     await app.close();
   }, 20_000);
+});
+
+describe('Customer autocomplete, saved pin reuse, and joint delivery (E01-S3)', () => {
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  async function setupS3App() {
+    const pool = createOrdersInMemoryPool();
+    let routeDuration = 2280;
+    let routeDistance = 24600;
+
+    const app = await buildApp({
+      pool,
+      cookieSecure: false,
+      appTimezone: 'America/Mexico_City',
+      osrm: {
+        baseUrl: 'http://osrm:5000',
+        originSnapRadiusM: 500,
+        destSnapRadiusM: 2000,
+        timeoutMs: 3000,
+        fetch: async () =>
+          new Response(
+            JSON.stringify({
+              code: 'Ok',
+              routes: [{ duration: routeDuration, distance: routeDistance }],
+              waypoints: [{ distance: 10 }, { distance: 35 }],
+            }),
+            { status: 200 },
+          ),
+      },
+    });
+
+    await seedInitialAdmin({
+      pool,
+      username: 'r.salazar',
+      fullName: 'Roberto Salazar',
+      password: 'AdminPassword123!',
+    });
+
+    const adminLogin = await app.inject({
+      method: 'POST',
+      url: '/api/v1/auth/login',
+      payload: { username: 'r.salazar', password: 'AdminPassword123!' },
+    });
+    const adminCookie = getCookie(adminLogin.headers['set-cookie']);
+
+    await app.inject({
+      method: 'PUT',
+      url: '/api/v1/admin/company',
+      cookies: { [SESSION_COOKIE_NAME]: adminCookie },
+      payload: {
+        legalName: 'Materiales del Bajío SA',
+        tradeName: 'Matriz Norte',
+        addressText: 'Blvd Aeropuerto Km 3',
+        distCenterLat: 21.10421,
+        distCenterLng: -101.62184,
+      },
+    });
+
+    const seller = await createLoggedInUser(app, adminCookie, 'c.mendoza', 'vendedor');
+    const supervisor = await createLoggedInUser(app, adminCookie, 'l.ramirez', 'supervisor');
+
+    const validatePin = async (lat: number, lng: number) => {
+      const res = await app.inject({
+        method: 'POST',
+        url: '/api/v1/orders/validate-pin',
+        cookies: { [SESSION_COOKIE_NAME]: seller.cookie },
+        payload: { lat, lng },
+      });
+      expect(res.statusCode).toBe(200);
+      return res.json().validationId as string;
+    };
+
+    return {
+      pool,
+      app,
+      seller,
+      supervisor,
+      validatePin,
+      setOsrmRoute: (duration: number, distance: number) => {
+        routeDuration = duration;
+        routeDistance = distance;
+      },
+    };
+  }
+
+  it('supports accent-insensitive customer search, role check, query validation, diacritics short-circuit, LIKE escaping, and APP_TIMEZONE day boundary', async () => {
+    const { pool, app, seller, supervisor, validatePin } = await setupS3App();
+
+    // Role isolation
+    const forbidden = await app.inject({
+      method: 'GET',
+      url: '/api/v1/customers/search?q=Bajio',
+      cookies: { [SESSION_COOKIE_NAME]: supervisor.cookie },
+    });
+    expect(forbidden.statusCode).toBe(403);
+    expect(forbidden.json().code).toBe('FORBIDDEN');
+
+    // Too short after trim -> 400 VALIDATION_ERROR
+    const tooShort = await app.inject({
+      method: 'GET',
+      url: '/api/v1/customers/search?q=%20%20a%20',
+      cookies: { [SESSION_COOKIE_NAME]: seller.cookie },
+    });
+    expect(tooShort.statusCode).toBe(400);
+    expect(tooShort.json().code).toBe('VALIDATION_ERROR');
+
+    // Only diacritics -> 200 []
+    const onlyDiacritics = await app.inject({
+      method: 'GET',
+      url: `/api/v1/customers/search?q=${encodeURIComponent('\u0301\u0301')}`,
+      cookies: { [SESSION_COOKIE_NAME]: seller.cookie },
+    });
+    expect(onlyDiacritics.statusCode).toBe(200);
+    expect(onlyDiacritics.json()).toEqual({ items: [] });
+
+    // Create customer & initial order at 2026-12-08T02:00:00Z (= 2026-12-07 20:00 MX)
+    vi.useFakeTimers({ toFake: ['Date'] });
+    vi.setSystemTime(new Date('2026-12-08T02:00:00.000Z'));
+
+    const val1 = await validatePin(21.1167, -101.6833);
+    const todayMx = getTodayInTimezone('America/Mexico_City');
+    expect(todayMx).toBe('2026-12-07');
+
+    const create1 = await app.inject({
+      method: 'POST',
+      url: '/api/v1/orders',
+      cookies: { [SESSION_COOKIE_NAME]: seller.cookie },
+      payload: {
+        erpFolio: 'REM-4809',
+        probableDeliveryDate: todayMx,
+        customerName: 'Constructora del Bajío S.A.',
+        deliveryAddressText: 'Blvd. López Mateos 1420',
+        contactPhone: '477 812 3490',
+        deliveryWindowText: '08:00 a 14:00',
+        lat: 21.1167,
+        lng: -101.6833,
+        validationId: val1,
+      },
+    });
+    expect(create1.statusCode).toBe(201);
+    const order1 = create1.json().order;
+
+    // Create a second customer with 100% literal in name and a cancelled order today
+    const val2 = await validatePin(21.12, -101.67);
+    const create2 = await app.inject({
+      method: 'POST',
+      url: '/api/v1/orders',
+      cookies: { [SESSION_COOKIE_NAME]: seller.cookie },
+      payload: {
+        erpFolio: 'REM-4810',
+        probableDeliveryDate: todayMx,
+        customerName: 'Materiales 100% Norte',
+        deliveryAddressText: 'Av. Norte 100',
+        contactPhone: '477 999 0000',
+        deliveryWindowText: '09:00 a 12:00',
+        lat: 21.12,
+        lng: -101.67,
+        validationId: val2,
+      },
+    });
+    expect(create2.statusCode).toBe(201);
+    const order2 = create2.json().order;
+    pool.orders.get(order2.id)!.status = 'cancelado';
+
+    // At 2026-12-08T03:00:00Z (= 2026-12-07 21:00 MX), order1 is STILL today in MX!
+    vi.setSystemTime(new Date('2026-12-08T03:00:00.000Z'));
+    const searchMxSameDay = await app.inject({
+      method: 'GET',
+      url: '/api/v1/customers/search?q=Bajio',
+      cookies: { [SESSION_COOKIE_NAME]: seller.cookie },
+    });
+    expect(searchMxSameDay.statusCode).toBe(200);
+    expect(searchMxSameDay.json().items).toHaveLength(1);
+    expect(searchMxSameDay.json().items[0]).toMatchObject({
+      id: order1.customerId,
+      name: 'Constructora del Bajío S.A.',
+      phone: '477 812 3490',
+    });
+    expect(searchMxSameDay.json().items[0].deliveryPoints).toHaveLength(1);
+    expect(searchMxSameDay.json().items[0].activeTodayOrders).toHaveLength(1);
+    expect(searchMxSameDay.json().items[0].activeTodayOrders[0].erpFolio).toBe('REM-4809');
+
+    // Escaped LIKE wildcard '%' should only match 'Materiales 100% Norte'
+    const wildcardSearch = await app.inject({
+      method: 'GET',
+      url: `/api/v1/customers/search?q=${encodeURIComponent('100%')}`,
+      cookies: { [SESSION_COOKIE_NAME]: seller.cookie },
+    });
+    expect(wildcardSearch.statusCode).toBe(200);
+    expect(wildcardSearch.json().items).toHaveLength(1);
+    expect(wildcardSearch.json().items[0].name).toBe('Materiales 100% Norte');
+    // Cancelled order is excluded from activeTodayOrders
+    expect(wildcardSearch.json().items[0].activeTodayOrders).toEqual([]);
+
+    // Next MX day (2026-12-08T07:00:00Z = 2026-12-08 01:00 MX): order1 is no longer today
+    vi.setSystemTime(new Date('2026-12-08T07:00:00.000Z'));
+    const searchNextDay = await app.inject({
+      method: 'GET',
+      url: '/api/v1/customers/search?q=Bajio',
+      cookies: { [SESSION_COOKIE_NAME]: seller.cookie },
+    });
+    expect(searchNextDay.statusCode).toBe(200);
+    expect(searchNextDay.json().items[0].activeTodayOrders).toEqual([]);
+
+    await app.close();
+  });
+
+  it('reuses/updates delivery_points without mutating historical orders (INV-12), enforces mismatches, and manages joint delivery groups with FOR UPDATE concurrency', async () => {
+    const { pool, app, seller, validatePin, setOsrmRoute } = await setupS3App();
+    const todayMx = getTodayInTimezone('America/Mexico_City');
+
+    // 1. Create customer A with initial order O1 at point P1
+    const val1 = await validatePin(21.1167, -101.6833);
+    const res1 = await app.inject({
+      method: 'POST',
+      url: '/api/v1/orders',
+      cookies: { [SESSION_COOKIE_NAME]: seller.cookie },
+      payload: {
+        erpFolio: 'REM-1001',
+        probableDeliveryDate: todayMx,
+        customerName: 'Constructora Alpha',
+        deliveryAddressText: 'Obra Original 100',
+        contactPhone: '477 111 2233',
+        deliveryWindowText: '08:00 a 14:00',
+        lat: 21.1167,
+        lng: -101.6833,
+        validationId: val1,
+      },
+    });
+    expect(res1.statusCode).toBe(201);
+    const order1 = res1.json().order;
+
+    // Create customer B with order O_B at point P_B
+    const valB = await validatePin(21.14, -101.65);
+    const resB = await app.inject({
+      method: 'POST',
+      url: '/api/v1/orders',
+      cookies: { [SESSION_COOKIE_NAME]: seller.cookie },
+      payload: {
+        erpFolio: 'REM-2001',
+        probableDeliveryDate: todayMx,
+        customerName: 'Ferretera Beta',
+        deliveryAddressText: 'Av. Beta 200',
+        contactPhone: '477 444 5566',
+        deliveryWindowText: '10:00 a 16:00',
+        lat: 21.14,
+        lng: -101.65,
+        validationId: valB,
+      },
+    });
+    expect(resB.statusCode).toBe(201);
+    const orderB = resB.json().order;
+
+    // 2. Rejections for customerId / deliveryPointId
+    const valErr = await validatePin(21.125, -101.69);
+
+    const missingCustomerRes = await app.inject({
+      method: 'POST',
+      url: '/api/v1/orders',
+      cookies: { [SESSION_COOKIE_NAME]: seller.cookie },
+      payload: {
+        erpFolio: 'REM-ERR1',
+        probableDeliveryDate: todayMx,
+        customerId: '01950000-0000-7000-8000-000000009999',
+        customerName: 'Inexistente',
+        deliveryAddressText: 'Dir',
+        contactPhone: '4771234567',
+        deliveryWindowText: '08:00',
+        lat: 21.125,
+        lng: -101.69,
+        validationId: valErr,
+      },
+    });
+    expect(missingCustomerRes.statusCode).toBe(422);
+    expect(missingCustomerRes.json().code).toBe('VALIDATION_ERROR');
+
+    const pointWithoutCustomerRes = await app.inject({
+      method: 'POST',
+      url: '/api/v1/orders',
+      cookies: { [SESSION_COOKIE_NAME]: seller.cookie },
+      payload: {
+        erpFolio: 'REM-ERR2',
+        probableDeliveryDate: todayMx,
+        customerName: 'Constructora Alpha',
+        deliveryPointId: order1.deliveryPointId,
+        deliveryAddressText: 'Dir',
+        contactPhone: '4771234567',
+        deliveryWindowText: '08:00',
+        lat: 21.125,
+        lng: -101.69,
+        validationId: valErr,
+      },
+    });
+    expect(pointWithoutCustomerRes.statusCode).toBe(422);
+    expect(pointWithoutCustomerRes.json().code).toBe('DELIVERY_POINT_CUSTOMER_MISMATCH');
+
+    const foreignPointRes = await app.inject({
+      method: 'POST',
+      url: '/api/v1/orders',
+      cookies: { [SESSION_COOKIE_NAME]: seller.cookie },
+      payload: {
+        erpFolio: 'REM-ERR3',
+        probableDeliveryDate: todayMx,
+        customerId: order1.customerId,
+        customerName: 'Constructora Alpha',
+        deliveryPointId: orderB.deliveryPointId,
+        deliveryAddressText: 'Dir',
+        contactPhone: '4771234567',
+        deliveryWindowText: '08:00',
+        lat: 21.125,
+        lng: -101.69,
+        validationId: valErr,
+      },
+    });
+    expect(foreignPointRes.statusCode).toBe(422);
+    expect(foreignPointRes.json().code).toBe('DELIVERY_POINT_CUSTOMER_MISMATCH');
+
+    // 3. Existing customerId without deliveryPointId creates a 2nd delivery_point P2
+    const resNewPoint = await app.inject({
+      method: 'POST',
+      url: '/api/v1/orders',
+      cookies: { [SESSION_COOKIE_NAME]: seller.cookie },
+      payload: {
+        erpFolio: 'REM-1002',
+        probableDeliveryDate: todayMx,
+        customerId: order1.customerId,
+        customerName: 'Constructora Alpha',
+        deliveryAddressText: 'Sucursal Sur 500',
+        contactPhone: '477 111 2233',
+        deliveryWindowText: '09:00 a 13:00',
+        lat: 21.125,
+        lng: -101.69,
+        validationId: valErr,
+      },
+    });
+    expect(resNewPoint.statusCode).toBe(201);
+    const order2 = resNewPoint.json().order;
+    expect(order2.customerId).toBe(order1.customerId);
+    expect(order2.deliveryPointId).not.toBe(order1.deliveryPointId);
+    expect(pool.customers.size).toBe(2);
+    expect(pool.deliveryPoints.size).toBe(3);
+
+    // 4. Joint delivery rejections
+    const valJointErr = await validatePin(21.118, -101.685);
+
+    // Different deliveryPointId -> 422 JOINT_DELIVERY_DIFFERENT_POINT
+    const diffPointJoint = await app.inject({
+      method: 'POST',
+      url: '/api/v1/orders',
+      cookies: { [SESSION_COOKIE_NAME]: seller.cookie },
+      payload: {
+        erpFolio: 'REM-JERR1',
+        probableDeliveryDate: todayMx,
+        customerId: order1.customerId,
+        customerName: 'Constructora Alpha',
+        deliveryPointId: order2.deliveryPointId,
+        deliveryAddressText: 'Sucursal Sur 500',
+        contactPhone: '477 111 2233',
+        deliveryWindowText: '09:00 a 13:00',
+        lat: 21.118,
+        lng: -101.685,
+        validationId: valJointErr,
+        jointDeliveryWithOrderId: order1.id,
+      },
+    });
+    expect(diffPointJoint.statusCode).toBe(422);
+    expect(diffPointJoint.json().code).toBe('JOINT_DELIVERY_DIFFERENT_POINT');
+
+    // No deliveryPointId -> 422 JOINT_DELIVERY_DIFFERENT_POINT
+    const noPointJoint = await app.inject({
+      method: 'POST',
+      url: '/api/v1/orders',
+      cookies: { [SESSION_COOKIE_NAME]: seller.cookie },
+      payload: {
+        erpFolio: 'REM-JERR2',
+        probableDeliveryDate: todayMx,
+        customerId: order1.customerId,
+        customerName: 'Constructora Alpha',
+        deliveryAddressText: 'Otro',
+        contactPhone: '477 111 2233',
+        deliveryWindowText: '09:00 a 13:00',
+        lat: 21.118,
+        lng: -101.685,
+        validationId: valJointErr,
+        jointDeliveryWithOrderId: order1.id,
+      },
+    });
+    expect(noPointJoint.statusCode).toBe(422);
+    expect(noPointJoint.json().code).toBe('JOINT_DELIVERY_DIFFERENT_POINT');
+
+    // Other customer -> 422 JOINT_DELIVERY_INELIGIBLE
+    const otherCustJoint = await app.inject({
+      method: 'POST',
+      url: '/api/v1/orders',
+      cookies: { [SESSION_COOKIE_NAME]: seller.cookie },
+      payload: {
+        erpFolio: 'REM-JERR3',
+        probableDeliveryDate: todayMx,
+        customerId: order1.customerId,
+        customerName: 'Constructora Alpha',
+        deliveryPointId: order1.deliveryPointId,
+        deliveryAddressText: 'Obra Original 100',
+        contactPhone: '477 111 2233',
+        deliveryWindowText: '09:00 a 13:00',
+        lat: 21.118,
+        lng: -101.685,
+        validationId: valJointErr,
+        jointDeliveryWithOrderId: orderB.id,
+      },
+    });
+    expect(otherCustJoint.statusCode).toBe(422);
+    expect(otherCustJoint.json().code).toBe('JOINT_DELIVERY_INELIGIBLE');
+
+    // Cancelled / cancelacion_solicitada / yesterday -> 422 JOINT_DELIVERY_INELIGIBLE
+    pool.orders.get(order2.id)!.status = 'cancelacion_solicitada';
+    const reqCancelJoint = await app.inject({
+      method: 'POST',
+      url: '/api/v1/orders',
+      cookies: { [SESSION_COOKIE_NAME]: seller.cookie },
+      payload: {
+        erpFolio: 'REM-JERR4',
+        probableDeliveryDate: todayMx,
+        customerId: order1.customerId,
+        customerName: 'Constructora Alpha',
+        deliveryPointId: order2.deliveryPointId,
+        deliveryAddressText: 'Sucursal Sur 500',
+        contactPhone: '477 111 2233',
+        deliveryWindowText: '09:00 a 13:00',
+        lat: 21.118,
+        lng: -101.685,
+        validationId: valJointErr,
+        jointDeliveryWithOrderId: order2.id,
+      },
+    });
+    expect(reqCancelJoint.statusCode).toBe(422);
+    expect(reqCancelJoint.json().code).toBe('JOINT_DELIVERY_INELIGIBLE');
+
+    pool.orders.get(order2.id)!.status = 'capturado';
+    pool.orders.get(order2.id)!.created_at = new Date(Date.now() - 48 * 3600_000);
+    const yesterdayJoint = await app.inject({
+      method: 'POST',
+      url: '/api/v1/orders',
+      cookies: { [SESSION_COOKIE_NAME]: seller.cookie },
+      payload: {
+        erpFolio: 'REM-JERR5',
+        probableDeliveryDate: todayMx,
+        customerId: order1.customerId,
+        customerName: 'Constructora Alpha',
+        deliveryPointId: order2.deliveryPointId,
+        deliveryAddressText: 'Sucursal Sur 500',
+        contactPhone: '477 111 2233',
+        deliveryWindowText: '09:00 a 13:00',
+        lat: 21.118,
+        lng: -101.685,
+        validationId: valJointErr,
+        jointDeliveryWithOrderId: order2.id,
+      },
+    });
+    expect(yesterdayJoint.statusCode).toBe(422);
+    expect(yesterdayJoint.json().code).toBe('JOINT_DELIVERY_INELIGIBLE');
+
+    // 5. Reuse P1 with moved pin + new address + joint delivery with order1!
+    // Must update delivery_points P1, share joint_delivery_group_id, and NOT alter order1 snapshots (INV-12)
+    setOsrmRoute(3120, 31400);
+    const valJointMoveA = await validatePin(21.118, -101.685);
+    const valJointMoveB = await validatePin(21.118, -101.685);
+
+    const [jointA, jointB] = await Promise.all([
+      app.inject({
+        method: 'POST',
+        url: '/api/v1/orders',
+        cookies: { [SESSION_COOKIE_NAME]: seller.cookie },
+        payload: {
+          erpFolio: 'REM-1003',
+          probableDeliveryDate: todayMx,
+          customerId: order1.customerId,
+          customerName: 'Constructora Alpha',
+          deliveryPointId: order1.deliveryPointId,
+          deliveryAddressText: 'Obra Original 100 (Portón 2)',
+          contactPhone: '477 111 2233',
+          deliveryWindowText: '12:00 a 16:00',
+          lat: 21.118,
+          lng: -101.685,
+          validationId: valJointMoveA,
+          jointDeliveryWithOrderId: order1.id,
+        },
+      }),
+      app.inject({
+        method: 'POST',
+        url: '/api/v1/orders',
+        cookies: { [SESSION_COOKIE_NAME]: seller.cookie },
+        payload: {
+          erpFolio: 'REM-1004',
+          probableDeliveryDate: todayMx,
+          customerId: order1.customerId,
+          customerName: 'Constructora Alpha',
+          deliveryPointId: order1.deliveryPointId,
+          deliveryAddressText: 'Obra Original 100 (Portón 2)',
+          contactPhone: '477 111 2233',
+          deliveryWindowText: '12:00 a 16:00',
+          lat: 21.118,
+          lng: -101.685,
+          validationId: valJointMoveB,
+          jointDeliveryWithOrderId: order1.id,
+        },
+      }),
+    ]);
+
+    expect(jointA.statusCode).toBe(201);
+    expect(jointB.statusCode).toBe(201);
+
+    const groupA = jointA.json().order.jointDeliveryGroupId;
+    const groupB = jointB.json().order.jointDeliveryGroupId;
+    const targetAfter = pool.orders.get(order1.id)!;
+
+    expect(groupA).toBeTruthy();
+    expect(groupA).toBe(groupB);
+    expect(targetAfter.joint_delivery_group_id).toBe(groupA);
+
+    // INV-12: historical order1 snapshot and initial_eta_seconds remain untouched!
+    expect(targetAfter.delivery_address_snapshot).toBe('Obra Original 100');
+    expect(Number(targetAfter.delivery_lat)).toBeCloseTo(21.1167, 6);
+    expect(Number(targetAfter.delivery_lng)).toBeCloseTo(-101.6833, 6);
+    expect(targetAfter.initial_eta_seconds).toBe(2280);
+
+    // delivery_points P1 updated for future searches/sales!
+    const updatedPoint = pool.deliveryPoints.get(order1.deliveryPointId)!;
+    expect(updatedPoint.address_text).toBe('Obra Original 100 (Portón 2)');
+    expect(Number(updatedPoint.lat)).toBeCloseTo(21.118, 6);
+    expect(Number(updatedPoint.lng)).toBeCloseTo(-101.685, 6);
+
+    await app.close();
+  });
 });

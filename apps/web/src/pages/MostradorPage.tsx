@@ -17,6 +17,9 @@ import {
 import {
   ERROR_CODES,
   getTodayInTimezone,
+  type ActiveTodayOrder,
+  type CustomerSearchItem,
+  type DeliveryPoint,
   type ValidatePinResponse,
 } from '@geokontrol/core';
 import { ApiError, api, formatApiError } from '../lib/api.js';
@@ -58,6 +61,21 @@ function formatDistanceKm(meters: number): string {
 
 function clamp(value: number, min: number, max: number): number {
   return Math.min(max, Math.max(min, value));
+}
+
+function formatTimeInTimezone(iso: string, timeZone: string): string {
+  const date = new Date(iso);
+  if (Number.isNaN(date.getTime())) return '';
+  return new Intl.DateTimeFormat('es-MX', {
+    timeZone,
+    hour: '2-digit',
+    minute: '2-digit',
+    hour12: false,
+  }).format(date);
+}
+
+function formatOrderStatusLabel(status: 'capturado' | 'asignado'): string {
+  return status === 'asignado' ? 'Asignado' : 'Capturado';
 }
 
 class MapErrorBoundary extends Component<
@@ -348,6 +366,16 @@ export function MostradorPage() {
   const [validation, setValidation] = useState<ValidatePinResponse | null>(null);
   const [validating, setValidating] = useState(false);
 
+  // Customer autocomplete, saved delivery points, and joint delivery state (E01-S3)
+  const [customerSuggestions, setCustomerSuggestions] = useState<CustomerSearchItem[]>([]);
+  const [dropdownOpen, setDropdownOpen] = useState(false);
+  const [searchingCustomers, setSearchingCustomers] = useState(false);
+  const [selectedCustomer, setSelectedCustomer] = useState<CustomerSearchItem | null>(null);
+  const [selectedDeliveryPointId, setSelectedDeliveryPointId] = useState<string | null>(null);
+  const [selectedJointTargetId, setSelectedJointTargetId] = useState<string | null>(null);
+  const [jointDeliveryWithOrderId, setJointDeliveryWithOrderId] = useState<string | null>(null);
+  const [jointMismatchNote, setJointMismatchNote] = useState(false);
+
   // Submission & feedback state
   const [submitting, setSubmitting] = useState(false);
   const [formError, setFormError] = useState<string | null>(null);
@@ -361,6 +389,15 @@ export function MostradorPage() {
   const validationSeqRef = useRef(0);
   const activePinRef = useRef<LatLng | null>(pin);
   activePinRef.current = pin;
+  const phoneAutoFilledRef = useRef(false);
+  const searchSeqRef = useRef(0);
+  const searchAbortRef = useRef<AbortController | null>(null);
+
+  useEffect(() => {
+    return () => {
+      searchAbortRef.current?.abort();
+    };
+  }, []);
 
   useEffect(() => {
     if (!pin && distributionCenter) {
@@ -390,6 +427,27 @@ export function MostradorPage() {
     validation.outcome === 'ruta_disponible' &&
     !interactionLocked;
 
+  const activeTodayOrders = selectedCustomer?.activeTodayOrders ?? [];
+  const activeJointTargetOrder: ActiveTodayOrder | null = useMemo(() => {
+    if (activeTodayOrders.length === 0) return null;
+    return activeTodayOrders.find((order) => order.id === selectedJointTargetId) ?? activeTodayOrders[0] ?? null;
+  }, [activeTodayOrders, selectedJointTargetId]);
+  const canLinkJoint = Boolean(
+    activeJointTargetOrder &&
+      selectedDeliveryPointId &&
+      selectedDeliveryPointId === activeJointTargetOrder.deliveryPointId,
+  );
+  const isJointLinked = Boolean(
+    canLinkJoint && activeJointTargetOrder && jointDeliveryWithOrderId === activeJointTargetOrder.id,
+  );
+
+  const cancelCustomerSearch = () => {
+    searchSeqRef.current += 1;
+    searchAbortRef.current?.abort();
+    searchAbortRef.current = null;
+    setSearchingCustomers(false);
+  };
+
   const updatePin = (lat: number, lng: number) => {
     if (interactionLocked) return;
     const roundedLat = Number(lat.toFixed(6));
@@ -404,16 +462,155 @@ export function MostradorPage() {
     setSaveSuccess(null);
   };
 
+  const handleCustomerNameChange = (nextName: string) => {
+    setCustomerName(nextName);
+    setSaveSuccess(null);
+
+    if (selectedCustomer !== null) {
+      setSelectedCustomer(null);
+      setSelectedDeliveryPointId(null);
+      setSelectedJointTargetId(null);
+      setJointDeliveryWithOrderId(null);
+      setJointMismatchNote(false);
+      if (phoneAutoFilledRef.current) {
+        setContactPhone('');
+        phoneAutoFilledRef.current = false;
+      }
+    }
+
+    const trimmed = nextName.trim();
+    if (trimmed.length < 2) {
+      cancelCustomerSearch();
+      setCustomerSuggestions([]);
+      setDropdownOpen(false);
+      return;
+    }
+
+    const seq = ++searchSeqRef.current;
+    searchAbortRef.current?.abort();
+    const controller = new AbortController();
+    searchAbortRef.current = controller;
+    setSearchingCustomers(true);
+    setDropdownOpen(true);
+
+    void api
+      .searchCustomers(trimmed, 10, { signal: controller.signal })
+      .then((res) => {
+        if (searchSeqRef.current !== seq) return;
+        setCustomerSuggestions(res.items);
+        setDropdownOpen(res.items.length > 0);
+      })
+      .catch(() => {
+        if (searchSeqRef.current !== seq) return;
+        setCustomerSuggestions([]);
+        setDropdownOpen(false);
+      })
+      .finally(() => {
+        if (searchSeqRef.current === seq) {
+          setSearchingCustomers(false);
+        }
+      });
+  };
+
+  const handleSelectCustomer = (item: CustomerSearchItem) => {
+    cancelCustomerSearch();
+    setCustomerName(item.name);
+    setSelectedCustomer(item);
+    setCustomerSuggestions([]);
+    setDropdownOpen(false);
+    setSelectedDeliveryPointId(null);
+    setJointDeliveryWithOrderId(null);
+    setJointMismatchNote(false);
+    setSelectedJointTargetId(item.activeTodayOrders[0]?.id ?? null);
+    setFormError(null);
+    setSaveSuccess(null);
+
+    if (contactPhone.trim() === '' && item.phone.trim() !== '') {
+      setContactPhone(item.phone);
+      phoneAutoFilledRef.current = true;
+    } else {
+      phoneAutoFilledRef.current = false;
+    }
+  };
+
+  const handleContactPhoneChange = (nextPhone: string) => {
+    phoneAutoFilledRef.current = false;
+    setContactPhone(nextPhone);
+  };
+
+  const handleSelectDeliveryPoint = (point: DeliveryPoint) => {
+    if (interactionLocked) return;
+    setSelectedDeliveryPointId(point.id);
+    setDeliveryAddressText(point.addressText);
+    updatePin(point.lat, point.lng);
+    if (activeJointTargetOrder && point.id !== activeJointTargetOrder.deliveryPointId) {
+      setJointDeliveryWithOrderId(null);
+      setJointMismatchNote(true);
+    } else {
+      setJointMismatchNote(false);
+    }
+  };
+
+  const releaseSelectedDeliveryPoint = () => {
+    const prevPoint = selectedCustomer?.deliveryPoints.find((p) => p.id === selectedDeliveryPointId);
+    setSelectedDeliveryPointId(null);
+    setJointDeliveryWithOrderId(null);
+    if (activeTodayOrders.length > 0) {
+      setJointMismatchNote(true);
+    }
+    return prevPoint;
+  };
+
+  const handleNewAddress = () => {
+    if (interactionLocked) return;
+    const prevPoint = releaseSelectedDeliveryPoint();
+    if (prevPoint && deliveryAddressText === prevPoint.addressText) {
+      setDeliveryAddressText('');
+    }
+  };
+
   const handleSelectPlace = (place: {
     lat: number;
     lng: number;
     formattedAddress: string | null;
   }) => {
     if (interactionLocked) return;
+    const prevPoint = releaseSelectedDeliveryPoint();
     updatePin(place.lat, place.lng);
-    if (deliveryAddressText.trim() === '' && place.formattedAddress) {
+    if (
+      place.formattedAddress &&
+      (deliveryAddressText.trim() === '' ||
+        (prevPoint && deliveryAddressText === prevPoint.addressText))
+    ) {
       setDeliveryAddressText(place.formattedAddress);
     }
+  };
+
+  const handleLinkJointDelivery = () => {
+    if (!canLinkJoint || !activeJointTargetOrder || interactionLocked) return;
+    setJointDeliveryWithOrderId(activeJointTargetOrder.id);
+    setJointMismatchNote(false);
+  };
+
+  const handleSeparateJointDelivery = () => {
+    if (interactionLocked) return;
+    const prevPoint = releaseSelectedDeliveryPoint();
+    if (prevPoint && deliveryAddressText === prevPoint.addressText) {
+      setDeliveryAddressText('');
+    }
+  };
+
+  const handleChangeJointTargetOrder = (nextOrderId: string) => {
+    setSelectedJointTargetId(nextOrderId);
+    setJointDeliveryWithOrderId(null);
+    const nextTarget = activeTodayOrders.find((order) => order.id === nextOrderId) ?? null;
+    setJointMismatchNote(
+      Boolean(
+        selectedDeliveryPointId &&
+          nextTarget &&
+          selectedDeliveryPointId !== nextTarget.deliveryPointId,
+      ),
+    );
   };
 
   const handleValidatePin = async () => {
@@ -457,7 +654,9 @@ export function MostradorPage() {
       const res = await api.createOrder({
         erpFolio,
         probableDeliveryDate,
+        ...(selectedCustomer ? { customerId: selectedCustomer.id } : {}),
         customerName,
+        ...(selectedDeliveryPointId ? { deliveryPointId: selectedDeliveryPointId } : {}),
         deliveryAddressText,
         contactPhone,
         deliveryWindowText,
@@ -465,6 +664,9 @@ export function MostradorPage() {
         lat: pin.lat,
         lng: pin.lng,
         validationId: validation.validationId,
+        ...(isJointLinked && activeJointTargetOrder
+          ? { jointDeliveryWithOrderId: activeJointTargetOrder.id }
+          : {}),
       });
 
       setSaveSuccess({
@@ -472,6 +674,7 @@ export function MostradorPage() {
         initialEtaSeconds: res.order.initialEtaSeconds,
         initialDistanceMeters: res.order.initialDistanceMeters,
       });
+      cancelCustomerSearch();
       setErpFolio('');
       setProbableDeliveryDate(getTodayInTimezone(APP_TIMEZONE));
       setCustomerName('');
@@ -482,6 +685,14 @@ export function MostradorPage() {
       setPin(null);
       setValidation(null);
       setCameraCenter(distributionCenter ?? defaultCenter);
+      setSelectedCustomer(null);
+      setCustomerSuggestions([]);
+      setDropdownOpen(false);
+      setSelectedDeliveryPointId(null);
+      setSelectedJointTargetId(null);
+      setJointDeliveryWithOrderId(null);
+      setJointMismatchNote(false);
+      phoneAutoFilledRef.current = false;
     } catch (err) {
       if (err instanceof ApiError) {
         setFormError(formatApiError(err, 'No se pudo guardar el pedido.'));
@@ -588,6 +799,90 @@ export function MostradorPage() {
             </div>
           )}
 
+          {selectedCustomer && activeJointTargetOrder && (
+            <div
+              data-testid="joint-delivery-banner"
+              role="region"
+              aria-label="Aviso de entrega conjunta"
+              className="flex flex-col gap-1.5 rounded-[8px] border border-[var(--border)] bg-[var(--warn-bg)] px-3.5 py-2.5 text-[12.5px] text-[var(--warn-fg)]"
+            >
+              <div className="flex items-center justify-between gap-2 font-bold">
+                <span>Este cliente ya tiene un pedido activo hoy</span>
+                <span className="font-mono">{activeJointTargetOrder.erpFolio}</span>
+              </div>
+
+              <div>
+                Destino previo: <strong>{activeJointTargetOrder.deliveryAddressSnapshot}</strong>{' '}
+                ·{' '}
+                <span className="tnum">
+                  {formatTimeInTimezone(activeJointTargetOrder.createdAt, APP_TIMEZONE)}
+                </span>{' '}
+                ·{' '}
+                <span className="inline-block rounded-full bg-[var(--muted)] px-2 py-0.5 text-[11px] font-bold text-[var(--ink)]">
+                  {formatOrderStatusLabel(activeJointTargetOrder.status)}
+                </span>
+              </div>
+
+              <div className="flex flex-col gap-1">
+                <label
+                  htmlFor="joint-target-order-select"
+                  className="text-[11.5px] font-semibold"
+                >
+                  Pedido elegible de hoy
+                </label>
+                <select
+                  id="joint-target-order-select"
+                  aria-label="Pedido elegible de hoy"
+                  value={activeJointTargetOrder.id}
+                  onChange={(e) => handleChangeJointTargetOrder(e.target.value)}
+                  disabled={interactionLocked}
+                  className="gk-focus min-h-[32px] rounded-[8px] border border-[var(--border)] bg-[var(--card)] px-2 text-[12.5px] text-[var(--ink)]"
+                >
+                  {activeTodayOrders.map((order) => (
+                    <option key={order.id} value={order.id}>
+                      {order.erpFolio} · {order.deliveryAddressSnapshot} (
+                      {formatOrderStatusLabel(order.status)})
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              <div className="flex flex-wrap gap-2 pt-0.5">
+                <button
+                  type="button"
+                  disabled={!canLinkJoint || interactionLocked}
+                  onClick={handleLinkJointDelivery}
+                  className="gk-focus min-h-[30px] cursor-pointer rounded-[8px] border-0 bg-[var(--accent)] px-2.5 text-[12px] font-semibold text-[var(--accent-fg)] disabled:cursor-not-allowed disabled:opacity-45"
+                >
+                  Vincular entrega conjunta
+                </button>
+                <button
+                  type="button"
+                  disabled={interactionLocked}
+                  onClick={handleSeparateJointDelivery}
+                  className="gk-focus min-h-[30px] cursor-pointer rounded-[8px] border border-[var(--border)] bg-[var(--surface)] px-2.5 text-[12px] font-semibold text-[var(--ink)] disabled:cursor-not-allowed disabled:opacity-45"
+                >
+                  Es otro domicilio
+                </button>
+              </div>
+
+              {isJointLinked ? (
+                <div data-testid="joint-linked-note" className="font-semibold">
+                  ✓ Vinculado como entrega conjunta con {activeJointTargetOrder.erpFolio}.
+                </div>
+              ) : jointMismatchNote ? (
+                <div data-testid="joint-separated-note" className="font-semibold">
+                  Al cambiar a un domicilio distinto, los pedidos quedan separados sin agrupar.
+                </div>
+              ) : !canLinkJoint ? (
+                <div data-testid="joint-select-point-note" className="font-semibold">
+                  Selecciona el mismo punto de entrega verificado para habilitar la entrega
+                  conjunta.
+                </div>
+              ) : null}
+            </div>
+          )}
+
           <form onSubmit={handleSubmit} noValidate className="flex flex-col gap-3">
             <div className="rounded-[12px] border border-[var(--border)] bg-[var(--card)] p-3.5">
               <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
@@ -629,16 +924,121 @@ export function MostradorPage() {
                 </div>
 
                 <div className="flex flex-col gap-1 sm:col-span-2">
-                  <label htmlFor="order-customer-name" className="text-[12px] font-semibold">
-                    Cliente *
-                  </label>
-                  <input
-                    id="order-customer-name"
-                    value={customerName}
-                    onChange={(e) => setCustomerName(e.target.value)}
-                    placeholder="Constructora del Bajío S.A."
-                    className="gk-focus min-h-[36px] rounded-[8px] border border-[var(--border)] bg-[var(--card)] px-2.5 text-[13.5px] text-[var(--ink)]"
-                  />
+                  <div className="flex items-center justify-between">
+                    <label htmlFor="order-customer-name" className="text-[12px] font-semibold">
+                      Cliente *
+                    </label>
+                    <span className="text-[11px] text-[var(--ink-muted)]">
+                      {searchingCustomers ? 'Buscando...' : 'Autocompletado'}
+                    </span>
+                  </div>
+                  <div className="relative">
+                    <input
+                      id="order-customer-name"
+                      value={customerName}
+                      autoComplete="off"
+                      onChange={(e) => handleCustomerNameChange(e.target.value)}
+                      placeholder="Constructora del Bajío S.A."
+                      className="gk-focus min-h-[36px] w-full rounded-[8px] border border-[var(--border)] bg-[var(--card)] px-2.5 text-[13.5px] text-[var(--ink)]"
+                    />
+                    {dropdownOpen && customerSuggestions.length > 0 && (
+                      <div
+                        role="listbox"
+                        aria-label="Sugerencias de clientes"
+                        className="absolute left-0 right-0 top-full z-20 mt-1 flex max-h-56 flex-col gap-0.5 overflow-y-auto rounded-[8px] border border-[var(--border)] bg-[var(--card)] p-1"
+                      >
+                        {customerSuggestions.map((item) => (
+                          <button
+                            key={item.id}
+                            type="button"
+                            role="option"
+                            aria-selected={selectedCustomer?.id === item.id}
+                            onClick={() => handleSelectCustomer(item)}
+                            className="gk-focus flex w-full cursor-pointer items-center justify-between gap-2 rounded-[6px] px-2.5 py-2 text-left text-[12.5px] text-[var(--ink)] hover:bg-[var(--muted)]"
+                          >
+                            <div>
+                              <div className="font-semibold">{item.name}</div>
+                              <div className="tnum text-[11px] text-[var(--ink-muted)]">
+                                {item.phone}
+                              </div>
+                            </div>
+                            <div className="flex shrink-0 items-center gap-1.5">
+                              <span className="rounded-full bg-[var(--muted)] px-2 py-0.5 text-[11px] font-semibold text-[var(--ink)]">
+                                {item.deliveryPoints.length} punto(s)
+                              </span>
+                              {item.activeTodayOrders.length > 0 && (
+                                <span className="rounded-full bg-[var(--warn-bg)] px-2 py-0.5 text-[11px] font-bold text-[var(--warn-fg)]">
+                                  {item.activeTodayOrders.length} hoy
+                                </span>
+                              )}
+                            </div>
+                          </button>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+
+                  {selectedCustomer && (
+                    <div
+                      data-testid="saved-pins-list"
+                      className="saved-pins mt-1 flex flex-col gap-1.5"
+                    >
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="text-[11.5px] font-semibold text-[var(--ink-muted)]">
+                          Puntos de entrega guardados
+                        </span>
+                        <button
+                          type="button"
+                          disabled={interactionLocked}
+                          onClick={handleNewAddress}
+                          className="gk-focus min-h-[26px] cursor-pointer rounded-[8px] border border-[var(--border)] bg-[var(--surface)] px-2 text-[11.5px] font-semibold text-[var(--ink)] disabled:cursor-not-allowed disabled:opacity-45"
+                        >
+                          Nuevo domicilio
+                        </button>
+                      </div>
+
+                      {selectedCustomer.deliveryPoints.length > 0 ? (
+                        selectedCustomer.deliveryPoints.map((point) => {
+                          const isActive = selectedDeliveryPointId === point.id;
+                          return (
+                            <button
+                              key={point.id}
+                              type="button"
+                              disabled={interactionLocked}
+                              onClick={() => handleSelectDeliveryPoint(point)}
+                              data-active={isActive ? 'true' : 'false'}
+                              className={`pin-chip gk-focus flex cursor-pointer items-center justify-between gap-2 rounded-[8px] border px-2.5 py-2 text-left text-[12.5px] ${
+                                isActive
+                                  ? 'active border-[var(--accent)] bg-[var(--ok-bg)] text-[var(--ok-fg)]'
+                                  : 'border-[var(--border)] bg-[var(--surface)] text-[var(--ink)]'
+                              }`}
+                            >
+                              <div>
+                                <strong className="block">{point.addressText}</strong>
+                                <small className="tnum block text-[11px] opacity-90">
+                                  Pin verificado · {point.lat.toFixed(5)}, {point.lng.toFixed(5)}
+                                </small>
+                              </div>
+                              <span
+                                className={`rounded-full px-2 py-0.5 text-[11px] font-bold ${
+                                  isActive
+                                    ? 'bg-[var(--card)] text-[var(--ok-fg)]'
+                                    : 'bg-[var(--muted)] text-[var(--ink)]'
+                                }`}
+                              >
+                                {isActive ? 'Activo' : 'Elegir'}
+                              </span>
+                            </button>
+                          );
+                        })
+                      ) : (
+                        <div className="text-[11.5px] text-[var(--ink-muted)]">
+                          Este cliente aún no tiene puntos verificados guardados.
+                        </div>
+                      )}
+                    </div>
+                  )}
+
                   {fieldErrors.customerName && (
                     <span className="text-[11.5px] text-[var(--danger-fg)]">
                       {fieldErrors.customerName[0]}
@@ -671,7 +1071,7 @@ export function MostradorPage() {
                   <input
                     id="order-contact-phone"
                     value={contactPhone}
-                    onChange={(e) => setContactPhone(e.target.value)}
+                    onChange={(e) => handleContactPhoneChange(e.target.value)}
                     placeholder="477 812 3490"
                     className="gk-focus tnum min-h-[36px] rounded-[8px] border border-[var(--border)] bg-[var(--card)] px-2.5 text-[13.5px] text-[var(--ink)]"
                   />

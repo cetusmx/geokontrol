@@ -76,6 +76,9 @@ describe('MostradorPage E01-S2 flows', () => {
           distributionCenter: { lat: 21.10421, lng: -101.62184 },
         });
       }
+      if (url.includes('/customers/search')) {
+        return jsonResponse({ items: [] });
+      }
       if (url.endsWith('/orders/validate-pin') && init?.method === 'POST') {
         validateCalls += 1;
         if (outcomeMode === 'ooc') {
@@ -288,6 +291,9 @@ describe('MostradorPage E01-S2 flows', () => {
           distributionCenter: { lat: 21.10421, lng: -101.62184 },
         });
       }
+      if (url.includes('/customers/search')) {
+        return jsonResponse({ items: [] });
+      }
       if (url.endsWith('/orders/validate-pin') && init?.method === 'POST') {
         valCount += 1;
         if (valCount === 1) {
@@ -418,12 +424,16 @@ describe('MostradorPage Google Places configuration (mx, ±100 km)', () => {
     }));
 
     vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
-      if (String(input).endsWith('/auth/me')) {
+      const url = String(input);
+      if (url.endsWith('/auth/me')) {
         return jsonResponse({
           user: VENDOR_USER,
           companyConfigured: true,
           distributionCenter: { lat: 21.10421, lng: -101.62184 },
         });
+      }
+      if (url.includes('/customers/search')) {
+        return jsonResponse({ items: [] });
       }
       return jsonResponse({}, 404);
     });
@@ -482,6 +492,479 @@ describe('MostradorPage Google Places configuration (mx, ±100 km)', () => {
       triggerApiError?.(new Error('Google Maps script failed'));
     });
     expect(await screen.findByTestId('mostrador-fallback-map')).toBeInTheDocument();
+
+    vi.doUnmock('@vis.gl/react-google-maps');
+  });
+});
+
+describe('MostradorPage E01-S3 autocomplete, saved pins, and joint delivery', () => {
+  beforeEach(() => {
+    vi.restoreAllMocks();
+    vi.unstubAllEnvs();
+  });
+
+  const CUSTOMER_ITEM = {
+    id: '01950000-0000-7000-8000-000000001001',
+    name: 'Constructora del Bajío S.A.',
+    phone: '477 812 3490',
+    deliveryPoints: [
+      {
+        id: '01950000-0000-7000-8000-000000002001',
+        customerId: '01950000-0000-7000-8000-000000001001',
+        addressText: 'Obra Blvd. López Mateos 1420',
+        lat: 21.1167,
+        lng: -101.6833,
+        lastVerifiedAt: '2026-12-08T01:00:00.000Z',
+        updatedAt: '2026-12-08T01:00:00.000Z',
+      },
+      {
+        id: '01950000-0000-7000-8000-000000002002',
+        customerId: '01950000-0000-7000-8000-000000001001',
+        addressText: 'Bodega Parque Industrial Sur #88',
+        lat: 21.09,
+        lng: -101.64,
+        lastVerifiedAt: '2026-12-05T01:00:00.000Z',
+        updatedAt: '2026-12-05T01:00:00.000Z',
+      },
+    ],
+    activeTodayOrders: [
+      {
+        id: '01950000-0000-7000-8000-000000003001',
+        erpFolio: 'REM-4809',
+        deliveryPointId: '01950000-0000-7000-8000-000000002001',
+        deliveryAddressSnapshot: 'Obra Blvd. López Mateos 1420',
+        status: 'capturado' as const,
+        jointDeliveryGroupId: null,
+        createdAt: '2026-12-08T15:42:00.000Z',
+      },
+      {
+        id: '01950000-0000-7000-8000-000000003002',
+        erpFolio: 'REM-4812',
+        deliveryPointId: '01950000-0000-7000-8000-000000002002',
+        deliveryAddressSnapshot: 'Bodega Parque Industrial Sur #88',
+        status: 'asignado' as const,
+        jointDeliveryGroupId: null,
+        createdAt: '2026-12-08T16:10:00.000Z',
+      },
+    ],
+  };
+
+  it('cancels stale search requests without setting formError, fills phone only when empty, and clears identity on manual name edit', async () => {
+    const searchUrls: string[] = [];
+    const abortedSignals: boolean[] = [];
+    let resolveFirst!: (res: Response) => void;
+    let callNum = 0;
+
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
+      const url = String(input);
+      if (url.endsWith('/auth/me')) {
+        return jsonResponse({
+          user: VENDOR_USER,
+          companyConfigured: true,
+          distributionCenter: { lat: 21.10421, lng: -101.62184 },
+        });
+      }
+      if (url.includes('/customers/search')) {
+        callNum += 1;
+        searchUrls.push(url);
+        const idx = abortedSignals.length;
+        abortedSignals.push(false);
+        init?.signal?.addEventListener('abort', () => {
+          abortedSignals[idx] = true;
+        });
+
+        if (callNum === 1) {
+          return new Promise<Response>((resolve) => {
+            resolveFirst = resolve;
+          });
+        }
+        if (callNum === 2) {
+          // Transient 500 error must NOT render formError
+          return jsonResponse({ code: 'INTERNAL_ERROR', message: 'Fallo búsqueda' }, 500);
+        }
+        return jsonResponse({ items: [CUSTOMER_ITEM] });
+      }
+      return jsonResponse({}, 404);
+    });
+
+    const user = userEvent.setup();
+    renderMostrador();
+    await screen.findByText('Mostrador de ventas');
+
+    const customerInput = screen.getByLabelText('Cliente *') as HTMLInputElement;
+
+    // < 2 trimmed chars must NOT query backend
+    await user.type(customerInput, ' B ');
+    expect(searchUrls).toHaveLength(0);
+
+    // Clear and type 'Ba' -> triggers call 1 (pending)
+    await user.clear(customerInput);
+    await user.type(customerInput, 'Ba');
+    expect(searchUrls).toHaveLength(1);
+
+    // Type 'j' -> 'Baj' -> aborts call 1, triggers call 2 (returns 500)
+    await user.type(customerInput, 'j');
+    expect(abortedSignals[0]).toBe(true);
+    await waitFor(() => {
+      expect(searchUrls).toHaveLength(2);
+    });
+    expect(screen.queryByRole('alert')).toBeNull();
+
+    // Resolve stale call 1 after call 2 -> must be ignored
+    await act(async () => {
+      resolveFirst(jsonResponse({ items: [{ ...CUSTOMER_ITEM, name: 'Stale Result' }] }));
+    });
+    expect(screen.queryByText('Stale Result')).toBeNull();
+
+    // Type 'i' -> 'Baji' -> call 3 returns CUSTOMER_ITEM
+    await user.type(customerInput, 'i');
+    const option = await screen.findByRole('option', { name: /Constructora del Bajío S\.A\./i });
+    await user.click(option);
+
+    // Phone was empty -> auto-filled
+    const phoneInput = screen.getByLabelText('Teléfono *') as HTMLInputElement;
+    expect(phoneInput.value).toBe('477 812 3490');
+    expect(screen.getByTestId('saved-pins-list')).toBeInTheDocument();
+    expect(screen.getByTestId('joint-delivery-banner')).toBeInTheDocument();
+
+    // Manual edit of customerName clears customer identity & auto-filled phone
+    await user.type(customerInput, ' X');
+    expect(phoneInput.value).toBe('');
+    expect(screen.queryByTestId('saved-pins-list')).toBeNull();
+    expect(screen.queryByTestId('joint-delivery-banner')).toBeNull();
+
+    // Pre-typed phone is preserved when selecting a customer
+    await user.type(phoneInput, '477 000 1111');
+    await user.clear(customerInput);
+    await user.type(customerInput, 'Baji');
+    const option2 = await screen.findByRole('option', { name: /Constructora del Bajío S\.A\./i });
+    await user.click(option2);
+    expect(phoneInput.value).toBe('477 000 1111');
+  });
+
+  it('supports pin-chip selection, pin adjustment preserving deliveryPointId, joint delivery linking/blocking, Nuevo domicilio, and reset on 201', async () => {
+    const submittedBodies: Array<Record<string, unknown>> = [];
+    let valCount = 0;
+
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
+      const url = String(input);
+      if (url.endsWith('/auth/me')) {
+        return jsonResponse({
+          user: VENDOR_USER,
+          companyConfigured: true,
+          distributionCenter: { lat: 21.10421, lng: -101.62184 },
+        });
+      }
+      if (url.includes('/customers/search')) {
+        return jsonResponse({ items: [CUSTOMER_ITEM] });
+      }
+      if (url.endsWith('/orders/validate-pin') && init?.method === 'POST') {
+        valCount += 1;
+        return jsonResponse({
+          validationId: `01950000-0000-7000-8000-00000000500${valCount}`,
+          outcome: 'ruta_disponible',
+          etaSeconds: 2280,
+          distanceMeters: 24600,
+          snapDistanceMeters: 30,
+          distCenterLat: 21.10421,
+          distCenterLng: -101.62184,
+          validatedAt: '2026-12-08T16:00:00.000Z',
+        });
+      }
+      if (url.endsWith('/orders') && init?.method === 'POST') {
+        const body = JSON.parse(String(init.body ?? '{}')) as Record<string, unknown>;
+        submittedBodies.push(body);
+        return jsonResponse(
+          {
+            order: {
+              id: `01950000-0000-7000-8000-00000000600${submittedBodies.length}`,
+              erpFolio: body.erpFolio,
+              probableDeliveryDate: body.probableDeliveryDate,
+              customerId: CUSTOMER_ITEM.id,
+              customerNameSnapshot: body.customerName,
+              deliveryPointId: body.deliveryPointId ?? CUSTOMER_ITEM.deliveryPoints[0]!.id,
+              deliveryAddressSnapshot: body.deliveryAddressText,
+              deliveryLat: body.lat,
+              deliveryLng: body.lng,
+              contactPhone: body.contactPhone,
+              deliveryWindowText: body.deliveryWindowText,
+              notes: body.notes ?? null,
+              distCenterLat: 21.10421,
+              distCenterLng: -101.62184,
+              initialEtaSeconds: 2280,
+              initialDistanceMeters: 24600,
+              osrmSnapDistanceMeters: 30,
+              osrmValidationId: body.validationId,
+              jointDeliveryGroupId: body.jointDeliveryWithOrderId
+                ? '01950000-0000-7000-8000-000000007001'
+                : null,
+              status: 'capturado',
+              createdBy: VENDOR_USER.id,
+              createdAt: '2026-12-08T16:05:00.000Z',
+              updatedBy: VENDOR_USER.id,
+              updatedAt: '2026-12-08T16:05:00.000Z',
+              cancelledBy: null,
+              cancelledAt: null,
+            },
+          },
+          201,
+        );
+      }
+      return jsonResponse({}, 404);
+    });
+
+    const user = userEvent.setup();
+    renderMostrador();
+    await screen.findByText('Mostrador de ventas');
+
+    const mapSvg = screen.getByTestId('mostrador-fallback-map');
+    vi.spyOn(mapSvg, 'getBoundingClientRect').mockReturnValue({
+      left: 0,
+      top: 0,
+      width: 800,
+      height: 620,
+      right: 800,
+      bottom: 620,
+      x: 0,
+      y: 0,
+      toJSON: () => ({}),
+    });
+
+    await user.type(screen.getByLabelText('Folio ERP *'), 'REM-4821');
+    await user.type(screen.getByLabelText('Cliente *'), 'Bajio');
+    await user.click(await screen.findByRole('option', { name: /Constructora del Bajío S\.A\./i }));
+
+    // Before picking a pin-chip, joint link button is disabled
+    const linkBtn = screen.getByRole('button', { name: 'Vincular entrega conjunta' });
+    expect(linkBtn).toBeDisabled();
+
+    // Pick chip 1 (matches REM-4809) -> centers pin, fills address, Guardar remains disabled until Validar pin
+    await user.click(screen.getByRole('button', { name: /Obra Blvd\. López Mateos 1420/i }));
+    expect((screen.getByLabelText('Domicilio de entrega *') as HTMLInputElement).value).toBe(
+      'Obra Blvd. López Mateos 1420',
+    );
+    expect(screen.getByTestId('pin-result-card')).toHaveTextContent('21.116700, -101.683300');
+    expect(screen.getByRole('button', { name: 'Guardar pedido' })).toBeDisabled();
+    expect(linkBtn).toBeEnabled();
+
+    // Link joint delivery with REM-4809
+    await user.click(linkBtn);
+    expect(screen.getByTestId('joint-linked-note')).toHaveTextContent('REM-4809');
+
+    // Switch to chip 2 (different deliveryPointId from REM-4809) -> clears link, disables button, shows separation note
+    await user.click(screen.getByRole('button', { name: /Bodega Parque Industrial Sur #88/i }));
+    expect(linkBtn).toBeDisabled();
+    expect(screen.getByTestId('joint-separated-note')).toBeInTheDocument();
+
+    // Switching selector to REM-4812 (which matches chip 2) re-enables linking
+    await user.selectOptions(
+      screen.getByLabelText('Pedido elegible de hoy'),
+      '01950000-0000-7000-8000-000000003002',
+    );
+    expect(linkBtn).toBeEnabled();
+    await user.click(linkBtn);
+    expect(screen.getByTestId('joint-linked-note')).toHaveTextContent('REM-4812');
+
+    // Move pin on map -> keeps deliveryPointId and joint link, requires Validar pin
+    fireEvent.click(mapSvg, { clientX: 520, clientY: 240 });
+    expect(screen.getByTestId('pin-result-card')).toHaveAttribute('data-state', 'pending');
+    expect(screen.getByRole('button', { name: 'Guardar pedido' })).toBeDisabled();
+
+    await user.click(screen.getByRole('button', { name: 'Validar pin' }));
+    await waitFor(() => {
+      expect(screen.getByTestId('pin-result-card')).toHaveAttribute('data-state', 'ruta_disponible');
+    });
+
+    await user.type(screen.getByLabelText('Horarios de entrega *'), '08:00 a 14:00');
+    await user.click(screen.getByRole('button', { name: 'Guardar pedido' }));
+
+    await screen.findByText(/guardado en estado/i);
+    expect(submittedBodies[0]).toMatchObject({
+      customerId: CUSTOMER_ITEM.id,
+      deliveryPointId: '01950000-0000-7000-8000-000000002002',
+      jointDeliveryWithOrderId: '01950000-0000-7000-8000-000000003002',
+    });
+
+    // Form & S3 state reset cleanly after 201
+    expect(screen.queryByTestId('saved-pins-list')).toBeNull();
+    expect(screen.queryByTestId('joint-delivery-banner')).toBeNull();
+
+    // Second submission using "Nuevo domicilio" drops deliveryPointId
+    await user.type(screen.getByLabelText('Folio ERP *'), 'REM-4822');
+    await user.type(screen.getByLabelText('Cliente *'), 'Bajio');
+    await user.click(await screen.findByRole('option', { name: /Constructora del Bajío S\.A\./i }));
+    await user.click(screen.getByRole('button', { name: /Obra Blvd\. López Mateos 1420/i }));
+    await user.click(screen.getByRole('button', { name: 'Nuevo domicilio' }));
+
+    expect(screen.getByRole('button', { name: 'Vincular entrega conjunta' })).toBeDisabled();
+    await user.type(screen.getByLabelText('Domicilio de entrega *'), 'Calle Nueva 45');
+    fireEvent.click(mapSvg, { clientX: 480, clientY: 220 });
+    await user.click(screen.getByRole('button', { name: 'Validar pin' }));
+    await waitFor(() => {
+      expect(screen.getByTestId('pin-result-card')).toHaveAttribute('data-state', 'ruta_disponible');
+    });
+    await user.type(screen.getByLabelText('Horarios de entrega *'), '09:00 a 18:00');
+    await user.click(screen.getByRole('button', { name: 'Guardar pedido' }));
+
+    await screen.findByText(/REM-4822/);
+    expect(submittedBodies[1]!.customerId).toBe(CUSTOMER_ITEM.id);
+    expect(submittedBodies[1]!.deliveryPointId).toBeUndefined();
+    expect(submittedBodies[1]!.jointDeliveryWithOrderId).toBeUndefined();
+  });
+
+  it('releases deliveryPointId and jointDeliveryWithOrderId when gmp-select fires from PlaceAutocompleteElement', async () => {
+    vi.stubEnv('VITE_GOOGLE_MAPS_API_KEY', 'test-maps-key');
+    const submittedBodies: Array<Record<string, unknown>> = [];
+    let createdElement: HTMLElement | null = null;
+
+    class MockLatLngBounds {
+      constructor(
+        public readonly sw: { lat: number; lng: number },
+        public readonly ne: { lat: number; lng: number },
+      ) {}
+    }
+
+    class MockPlaceAutocompleteElement extends HTMLElement {
+      constructor() {
+        super();
+        createdElement = this;
+      }
+    }
+    if (!customElements.get('mock-place-autocomplete-s3')) {
+      customElements.define('mock-place-autocomplete-s3', MockPlaceAutocompleteElement);
+    }
+
+    vi.resetModules();
+    vi.doMock('@vis.gl/react-google-maps', () => ({
+      APIProvider: ({ children }: { children: React.ReactNode }) => <div>{children}</div>,
+      Map: ({ children }: { children: React.ReactNode }) => <div>{children}</div>,
+      AdvancedMarker: () => <div />,
+      useMapsLibrary: (name: string) => {
+        if (name === 'core') return { LatLngBounds: MockLatLngBounds };
+        if (name === 'places') return { PlaceAutocompleteElement: MockPlaceAutocompleteElement };
+        return null;
+      },
+    }));
+
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
+      const url = String(input);
+      if (url.endsWith('/auth/me')) {
+        return jsonResponse({
+          user: VENDOR_USER,
+          companyConfigured: true,
+          distributionCenter: { lat: 21.10421, lng: -101.62184 },
+        });
+      }
+      if (url.includes('/customers/search')) {
+        return jsonResponse({ items: [CUSTOMER_ITEM] });
+      }
+      if (url.endsWith('/orders/validate-pin') && init?.method === 'POST') {
+        return jsonResponse({
+          validationId: '01950000-0000-7000-8000-000000009001',
+          outcome: 'ruta_disponible',
+          etaSeconds: 1500,
+          distanceMeters: 12000,
+          snapDistanceMeters: 20,
+          distCenterLat: 21.10421,
+          distCenterLng: -101.62184,
+          validatedAt: '2026-12-08T16:00:00.000Z',
+        });
+      }
+      if (url.endsWith('/orders') && init?.method === 'POST') {
+        const body = JSON.parse(String(init.body ?? '{}')) as Record<string, unknown>;
+        submittedBodies.push(body);
+        return jsonResponse(
+          {
+            order: {
+              id: '01950000-0000-7000-8000-000000009002',
+              erpFolio: body.erpFolio,
+              probableDeliveryDate: body.probableDeliveryDate,
+              customerId: CUSTOMER_ITEM.id,
+              customerNameSnapshot: body.customerName,
+              deliveryPointId: '01950000-0000-7000-8000-000000009003',
+              deliveryAddressSnapshot: body.deliveryAddressText,
+              deliveryLat: body.lat,
+              deliveryLng: body.lng,
+              contactPhone: body.contactPhone,
+              deliveryWindowText: body.deliveryWindowText,
+              notes: null,
+              distCenterLat: 21.10421,
+              distCenterLng: -101.62184,
+              initialEtaSeconds: 1500,
+              initialDistanceMeters: 12000,
+              osrmSnapDistanceMeters: 20,
+              osrmValidationId: body.validationId,
+              jointDeliveryGroupId: null,
+              status: 'capturado',
+              createdBy: VENDOR_USER.id,
+              createdAt: '2026-12-08T16:05:00.000Z',
+              updatedBy: VENDOR_USER.id,
+              updatedAt: '2026-12-08T16:05:00.000Z',
+              cancelledBy: null,
+              cancelledAt: null,
+            },
+          },
+          201,
+        );
+      }
+      return jsonResponse({}, 404);
+    });
+
+    const { AuthProvider: FreshAuthProvider } = await import('../src/auth/AuthContext.js');
+    const { AppRoutes: FreshAppRoutes } = await import('../src/App.js');
+    const user = userEvent.setup();
+
+    window.history.pushState({}, '', '/mostrador');
+    render(
+      <FreshAuthProvider>
+        <MemoryRouter initialEntries={['/mostrador']}>
+          <FreshAppRoutes />
+        </MemoryRouter>
+      </FreshAuthProvider>,
+    );
+
+    await screen.findByTestId('places-autocomplete-host');
+    await user.type(screen.getByLabelText('Folio ERP *'), 'REM-4899');
+    await user.type(screen.getByLabelText('Cliente *'), 'Bajio');
+    await user.click(await screen.findByRole('option', { name: /Constructora del Bajío S\.A\./i }));
+    await user.click(screen.getByRole('button', { name: /Obra Blvd\. López Mateos 1420/i }));
+    await user.click(screen.getByRole('button', { name: 'Vincular entrega conjunta' }));
+    expect(screen.getByTestId('joint-linked-note')).toBeInTheDocument();
+
+    // gmp-select drops deliveryPointId and jointDeliveryWithOrderId
+    const selectEvent = new Event('gmp-select') as Event & { placePrediction?: unknown };
+    selectEvent.placePrediction = {
+      toPlace: () => ({
+        fetchFields: async () => ({
+          place: {
+            location: { lat: () => 21.18, lng: () => -101.7 },
+            formattedAddress: 'Blvd. Campestre 999, León, Gto.',
+          },
+        }),
+      }),
+    };
+
+    await act(async () => {
+      createdElement!.dispatchEvent(selectEvent);
+    });
+
+    await waitFor(() => {
+      expect(screen.getByTestId('pin-result-card')).toHaveTextContent('21.180000, -101.700000');
+    });
+    expect(screen.getByRole('button', { name: 'Vincular entrega conjunta' })).toBeDisabled();
+    expect(screen.getByTestId('joint-separated-note')).toBeInTheDocument();
+
+    await user.click(screen.getByRole('button', { name: 'Validar pin' }));
+    await waitFor(() => {
+      expect(screen.getByTestId('pin-result-card')).toHaveAttribute('data-state', 'ruta_disponible');
+    });
+    await user.type(screen.getByLabelText('Horarios de entrega *'), '08:00 a 14:00');
+    await user.click(screen.getByRole('button', { name: 'Guardar pedido' }));
+
+    await screen.findByText(/REM-4899/);
+    expect(submittedBodies[0]!.customerId).toBe(CUSTOMER_ITEM.id);
+    expect(submittedBodies[0]!.deliveryPointId).toBeUndefined();
+    expect(submittedBodies[0]!.jointDeliveryWithOrderId).toBeUndefined();
 
     vi.doUnmock('@vis.gl/react-google-maps');
   });
