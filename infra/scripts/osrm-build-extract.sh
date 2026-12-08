@@ -75,9 +75,9 @@ docker run -d --rm --name "${CONTAINER_NAME}" -v "${WORK_DIR}:/data:ro" "${OSRM_
   osrm-routed --algorithm mld /data/region.osrm >/dev/null
 
 READY=0
-for _ in $(seq 1 15); do
+for _ in $(seq 1 30); do
   if docker exec "${CONTAINER_NAME}" wget -qO- \
-    "http://localhost:5000/nearest/v1/driving/${CD_LNG},${CD_LAT}" >/dev/null 2>&1; then
+    "http://127.0.0.1:5000/nearest/v1/driving/${CD_LNG},${CD_LAT}" >/dev/null 2>&1; then
     READY=1
     break
   fi
@@ -85,6 +85,7 @@ for _ in $(seq 1 15); do
 done
 if [[ "${READY}" -ne 1 ]]; then
   echo "Error: ephemeral osrm-routed did not become ready." >&2
+  docker logs --tail=20 "${CONTAINER_NAME}" >&2 || true
   exit 1
 fi
 
@@ -102,7 +103,7 @@ print(f"{lng + d_lng:.6f},{lat + d_lat:.6f}")
 PY
 )
   RESP=$(docker exec "${CONTAINER_NAME}" wget -qO- \
-    "http://localhost:5000/route/v1/driving/${CD_LNG},${CD_LAT};${TARGET_COORDS}?overview=false&radiuses=500;5000" 2>/dev/null || true)
+    "http://127.0.0.1:5000/route/v1/driving/${CD_LNG},${CD_LAT};${TARGET_COORDS}?overview=false&radiuses=500;5000" 2>/dev/null || true)
   if [[ -z "${RESP}" || "${RESP}" != *'"code":"Ok"'* ]]; then
     echo "Warning: validation route ${i} (${TARGET_COORDS}) did not return code=Ok" >&2
     VALIDATION_FAILED=$((VALIDATION_FAILED + 1))
