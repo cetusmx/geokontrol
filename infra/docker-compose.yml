@@ -98,6 +98,7 @@ services:
       dockerfile: infra/proxy.Dockerfile
       args:
         VITE_API_BASE_URL: /api/v1
+        VITE_APP_TIMEZONE: ${VITE_APP_TIMEZONE:-${APP_TIMEZONE:-America/Mexico_City}}
         VITE_GOOGLE_MAPS_API_KEY: ${VITE_GOOGLE_MAPS_API_KEY:-}
         VITE_DEFAULT_MAP_CENTER_LAT: ${VITE_DEFAULT_MAP_CENTER_LAT:-21.1219}
         VITE_DEFAULT_MAP_CENTER_LNG: ${VITE_DEFAULT_MAP_CENTER_LNG:--101.6824}

@@ -2,7 +2,7 @@ import { describe, expect, it, vi } from 'vitest';
 import { createOsrmClient } from '../src/routing/osrm-client.js';
 
 describe('OSRM HTTP client', () => {
-  it('calls OSRM with overview=simplified, geometries=geojson, alternatives=false, steps=false, radiuses=500;2000 and maps Ok + routeGeometry', async () => {
+  it('calls OSRM with overview=full, geometries=geojson, alternatives=false, steps=false, radiuses=500;2000 and maps Ok + routeGeometry', async () => {
     const fetchMock = vi.fn<typeof fetch>(async () => {
       return new Response(
         JSON.stringify({
@@ -45,7 +45,7 @@ describe('OSRM HTTP client', () => {
     expect(fetchMock).toHaveBeenCalledTimes(1);
     const [calledUrl] = fetchMock.mock.calls[0]!;
     expect(calledUrl).toBe(
-      'http://osrm:5000/route/v1/driving/-101.62184,21.10421;-101.6833,21.1167?overview=simplified&geometries=geojson&alternatives=false&steps=false&radiuses=500;2000',
+      'http://osrm:5000/route/v1/driving/-101.62184,21.10421;-101.6833,21.1167?overview=full&geometries=geojson&alternatives=false&steps=false&radiuses=500;2000',
     );
     expect(result).toEqual({
       outcome: 'ruta_disponible',

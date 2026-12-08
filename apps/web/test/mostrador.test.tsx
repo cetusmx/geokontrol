@@ -483,7 +483,9 @@ describe('MostradorPage Google Places configuration (mx, ±100 km)', () => {
     );
 
     await screen.findByTestId('places-autocomplete-host');
-    expect(capturedAutocompleteOpts).toHaveLength(1);
+    await waitFor(() => {
+      expect(capturedAutocompleteOpts).toHaveLength(1);
+    });
     const opts = capturedAutocompleteOpts[0]!;
     expect(opts.includedRegionCodes).toEqual(['mx']);
     expect(opts.locationBias).toBeInstanceOf(MockLatLngBounds);
@@ -1836,5 +1838,122 @@ describe('MostradorPage E01-S4 Pedidos del día, detail-drawer, and cancellation
     });
     expect(screen.queryByText('REM-STALE-2')).toBeNull();
     expect(screen.queryByRole('button', { name: /Cargar más/i })).toBeNull();
+  });
+
+  it('prevents silent ordersLoading hang, ignores stale drawer PATCH after switching rows, and closes customer dropdown on Escape/outside click', async () => {
+    const order1 = makeOrderDetail({
+      id: '01950000-0000-7000-8000-000000060001',
+      erpFolio: 'REM-RACE-1',
+    });
+    const order2 = makeOrderDetail({
+      id: '01950000-0000-7000-8000-000000060002',
+      erpFolio: 'REM-RACE-2',
+      customerNameSnapshot: 'Segundo Cliente',
+    });
+
+    let resolvePatch!: (res: Response) => void;
+    let resolveSlowList!: (res: Response) => void;
+    let listCallCount = 0;
+
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
+      const url = new URL(String(input), 'http://localhost');
+      const method = init?.method ?? 'GET';
+
+      if (url.pathname.endsWith('/auth/me')) {
+        return jsonResponse({
+          user: VENDOR_USER,
+          companyConfigured: true,
+          distributionCenter: { lat: 21.10421, lng: -101.62184 },
+        });
+      }
+      if (url.pathname.includes('/customers/search')) {
+        return jsonResponse({
+          items: [
+            {
+              id: '01950000-0000-7000-8000-000000060101',
+              name: 'Constructora del Bajío S.A.',
+              phone: '477 812 3490',
+              deliveryPoints: [],
+              activeTodayOrders: [],
+            },
+          ],
+        });
+      }
+      if (url.pathname.endsWith('/orders') && method === 'GET') {
+        listCallCount += 1;
+        // Call 1: initial badge count, Call 2: tab open list, Call 3: slow non-silent filter load, Call 4+: silent refresh after PATCH
+        if (listCallCount === 3) {
+          return new Promise<Response>((resolve) => {
+            resolveSlowList = resolve;
+          });
+        }
+        return jsonResponse({
+          items: [toSummary(order1), toSummary(order2)],
+          counts: { total: 2 },
+          nextCursor: null,
+        });
+      }
+      if (url.pathname === `/api/v1/orders/${order1.id}` && method === 'GET') {
+        return jsonResponse({ order: order1, auditEvents: [] });
+      }
+      if (url.pathname === `/api/v1/orders/${order2.id}` && method === 'GET') {
+        return jsonResponse({ order: order2, auditEvents: [] });
+      }
+      if (url.pathname === `/api/v1/orders/${order1.id}` && method === 'PATCH') {
+        return new Promise<Response>((resolve) => {
+          resolvePatch = resolve;
+        });
+      }
+      return jsonResponse({}, 404);
+    });
+
+    const user = userEvent.setup();
+    renderMostrador();
+    await screen.findByText('Mostrador de ventas');
+
+    // Customer dropdown closes on Escape and outside click
+    await user.type(screen.getByLabelText('Cliente *'), 'Bajio');
+    await screen.findByRole('listbox', { name: 'Sugerencias de clientes' });
+    await user.keyboard('{Escape}');
+    expect(screen.queryByRole('listbox', { name: 'Sugerencias de clientes' })).toBeNull();
+
+    await user.type(screen.getByLabelText('Cliente *'), ' ');
+    await screen.findByRole('listbox', { name: 'Sugerencias de clientes' });
+    fireEvent.mouseDown(document.body);
+    expect(screen.queryByRole('listbox', { name: 'Sugerencias de clientes' })).toBeNull();
+
+    // Open Pedidos del día, select order1, start PATCH, trigger slow non-silent filter + switch to order2 while PATCH is in flight
+    await user.click(screen.getByRole('tab', { name: /Pedidos del día/i }));
+    await screen.findByText('REM-RACE-1');
+    await user.click(screen.getByText('REM-RACE-1'));
+    await screen.findByTestId('order-detail-drawer');
+
+    await user.clear(screen.getByLabelText('Folio ERP'));
+    await user.type(screen.getByLabelText('Folio ERP'), 'REM-RACE-1B');
+    await user.click(screen.getByRole('button', { name: 'Guardar cambios' }));
+
+    // Switch row to order2 while order1 PATCH is in flight, then trigger slow non-silent filter (Call 3 -> ordersLoading=true)
+    await user.click(screen.getByText('REM-RACE-2'));
+    await waitFor(() => {
+      expect((screen.getByLabelText('Folio ERP') as HTMLInputElement).value).toBe('REM-RACE-2');
+    });
+    await user.selectOptions(screen.getByLabelText('Filtrar por estado'), 'capturado');
+    await waitFor(() => {
+      expect(screen.getByText('Cargando pedidos del día...')).toBeInTheDocument();
+    });
+
+    // Resolving old order1 PATCH triggers silent refresh (preempts Call 3) without clobbering order2 drawer or leaving ordersLoading stuck
+    await act(async () => {
+      resolvePatch(jsonResponse({ order: { ...order1, erpFolio: 'REM-RACE-1B' } }));
+      resolveSlowList?.(
+        jsonResponse({ items: [toSummary(order1)], counts: { total: 2 }, nextCursor: null }),
+      );
+    });
+
+    await waitFor(() => {
+      expect(screen.queryByText('Cargando pedidos del día...')).toBeNull();
+    });
+    expect((screen.getByLabelText('Folio ERP') as HTMLInputElement).value).toBe('REM-RACE-2');
+    expect(screen.getByRole('table')).toBeInTheDocument();
   });
 });

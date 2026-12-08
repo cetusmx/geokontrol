@@ -1,0 +1,2 @@
+- (dynamic) E01 retro roundtable surfaced 3 high cross-story gaps (ordersLoading silent preempt, orphan singleton joint_delivery_group_id, VITE_APP_TIMEZONE build-arg) plus PG18 filter coverage; user wants to resolve them before moving on.
+- (outcome) E01 retro accepted-with-open-items; user approved both ADRs in docs/decisions and chose surgical Package B remediation next while deferring MostradorPage/orders-routes modularization.

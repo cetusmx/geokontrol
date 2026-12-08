@@ -1150,33 +1150,6 @@ export async function ordersRoutes(
           deliveryWindowText !== undefined ? deliveryWindowText : current.delivery_window_text;
         const nextNotes = notes !== undefined ? notes : current.notes;
 
-        const updateRes = await client.query<OrderRow>(
-          `UPDATE orders
-           SET erp_folio = $2,
-               probable_delivery_date = $3::date,
-               customer_name_snapshot = $4,
-               delivery_references_snapshot = $5,
-               contact_phone = $6,
-               delivery_window_text = $7,
-               notes = $8,
-               updated_by = $9,
-               updated_at = now()
-           WHERE id = $1
-           RETURNING ${ORDER_DETAIL_COLUMNS}`,
-          [
-            id,
-            nextErpFolio,
-            nextProbableDeliveryDate,
-            nextCustomerName,
-            nextDeliveryReferences,
-            nextContactPhone,
-            nextDeliveryWindow,
-            nextNotes,
-            actor.id,
-          ],
-        );
-        const updatedRow = updateRes.rows[0]!;
-
         const changes: Record<string, { from: unknown; to: unknown }> = {};
         if (erpFolio !== undefined && nextErpFolio !== current.erp_folio) {
           changes.erpFolio = { from: current.erp_folio, to: nextErpFolio };
@@ -1221,6 +1194,37 @@ export async function ordersRoutes(
           changes.notes = { from: current.notes, to: nextNotes };
         }
 
+        if (Object.keys(changes).length === 0) {
+          return mapOrderDetail(current);
+        }
+
+        const updateRes = await client.query<OrderRow>(
+          `UPDATE orders
+           SET erp_folio = $2,
+               probable_delivery_date = $3::date,
+               customer_name_snapshot = $4,
+               delivery_references_snapshot = $5,
+               contact_phone = $6,
+               delivery_window_text = $7,
+               notes = $8,
+               updated_by = $9,
+               updated_at = now()
+           WHERE id = $1
+           RETURNING ${ORDER_DETAIL_COLUMNS}`,
+          [
+            id,
+            nextErpFolio,
+            nextProbableDeliveryDate,
+            nextCustomerName,
+            nextDeliveryReferences,
+            nextContactPhone,
+            nextDeliveryWindow,
+            nextNotes,
+            actor.id,
+          ],
+        );
+        const updatedRow = updateRes.rows[0]!;
+
         await client.query(
           `INSERT INTO order_audit_events (order_id, event_type, payload, author_id)
            VALUES ($1, $2, $3::jsonb, $4)`,
@@ -1250,6 +1254,25 @@ export async function ordersRoutes(
       const reason = request.body?.reason ?? null;
 
       const updatedOrder = await withTransaction(options.pool, async (client) => {
+        // Pre-lock any group members in ascending id order so concurrent cancellations in the same group never deadlock.
+        const groupPeekRes = await client.query<{ joint_delivery_group_id: string | null }>(
+          `SELECT joint_delivery_group_id
+           FROM orders
+           WHERE id = $1`,
+          [id],
+        );
+        const peekGroupId = groupPeekRes.rows[0]?.joint_delivery_group_id ?? null;
+        if (peekGroupId) {
+          await client.query<{ id: string }>(
+            `SELECT id
+             FROM orders
+             WHERE joint_delivery_group_id = $1
+             ORDER BY id ASC
+             FOR UPDATE`,
+            [peekGroupId],
+          );
+        }
+
         const current = await lockOrderForUpdate(client, id);
 
         if (current.status === 'asignado') {
@@ -1268,6 +1291,7 @@ export async function ordersRoutes(
           );
         }
 
+        const priorGroupId = current.joint_delivery_group_id;
         const updateRes = await client.query<OrderRow>(
           `UPDATE orders
            SET status = 'cancelado',
@@ -1282,6 +1306,27 @@ export async function ordersRoutes(
         );
         const updatedRow = updateRes.rows[0]!;
 
+        if (priorGroupId) {
+          const survivingRes = await client.query<{ id: string }>(
+            `SELECT id
+             FROM orders
+             WHERE joint_delivery_group_id = $1
+               AND status <> 'cancelado'
+             ORDER BY id ASC
+             FOR UPDATE`,
+            [priorGroupId],
+          );
+          if (survivingRes.rows.length === 1) {
+            await client.query(
+              `UPDATE orders
+               SET joint_delivery_group_id = NULL,
+                   updated_at = now()
+               WHERE id = $1`,
+              [survivingRes.rows[0]!.id],
+            );
+          }
+        }
+
         await client.query(
           `INSERT INTO order_audit_events (order_id, event_type, payload, author_id)
            VALUES ($1, $2, $3::jsonb, $4)`,
@@ -1291,7 +1336,7 @@ export async function ordersRoutes(
             JSON.stringify({
               reason,
               previousStatus: current.status,
-              clearedJointDeliveryGroupId: current.joint_delivery_group_id,
+              clearedJointDeliveryGroupId: priorGroupId,
             }),
             actor.id,
           ],

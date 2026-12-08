@@ -1,8 +1,31 @@
-import { useEffect, useState, type FormEvent, type MouseEvent } from 'react';
+import { Component, useEffect, useState, type FormEvent, type MouseEvent, type ReactNode } from 'react';
 import { APIProvider, AdvancedMarker, Map } from '@vis.gl/react-google-maps';
 import { api, formatApiError } from '../lib/api.js';
 import { useAuth } from '../auth/AuthContext.js';
 import { AdminLayout } from '../components/AdminLayout.js';
+
+class CompanyMapErrorBoundary extends Component<
+  { onError: () => void; children: ReactNode },
+  { hasError: boolean }
+> {
+  constructor(props: { onError: () => void; children: ReactNode }) {
+    super(props);
+    this.state = { hasError: false };
+  }
+
+  static getDerivedStateFromError(): { hasError: boolean } {
+    return { hasError: true };
+  }
+
+  override componentDidCatch(): void {
+    this.props.onError();
+  }
+
+  override render() {
+    if (this.state.hasError) return null;
+    return this.props.children;
+  }
+}
 
 function getDefaultCenter(): { lat: number; lng: number } {
   const rawLat = Number(import.meta.env.VITE_DEFAULT_MAP_CENTER_LAT ?? 21.1219);
@@ -17,6 +40,7 @@ export function AdminCompanyPage() {
   const { refreshMe } = useAuth();
   const defaultCenter = getDefaultCenter();
   const googleMapsApiKey = (import.meta.env.VITE_GOOGLE_MAPS_API_KEY as string | undefined) || '';
+  const [mapsFailed, setMapsFailed] = useState(false);
 
   const [legalName, setLegalName] = useState('');
   const [tradeName, setTradeName] = useState('');
@@ -69,6 +93,18 @@ export function AdminCompanyPage() {
     };
   }, []);
 
+  useEffect(() => {
+    if (!googleMapsApiKey) return;
+    const win = window as unknown as { gm_authFailure?: () => void };
+    const prevHandler = win.gm_authFailure;
+    win.gm_authFailure = () => {
+      setMapsFailed(true);
+    };
+    return () => {
+      win.gm_authFailure = prevHandler;
+    };
+  }, [googleMapsApiKey]);
+
   const parsedLat = latInput.trim() === '' ? null : Number(latInput);
   const parsedLng = lngInput.trim() === '' ? null : Number(lngInput);
   const pinValid =
@@ -119,9 +155,10 @@ export function AdminCompanyPage() {
         distCenterLng: parsedLng!,
       });
       setHasSavedPin(updated.distCenterLat !== null && updated.distCenterLng !== null);
-      setOkMessage('Empresa y centro de distribución guardados.');
       await refreshMe();
+      setOkMessage('Empresa y centro de distribución guardados.');
     } catch (err) {
+      setOkMessage(null);
       setErrorMessage(formatApiError(err, 'Error al guardar la configuración de empresa.'));
     } finally {
       setSaving(false);
@@ -310,35 +347,41 @@ export function AdminCompanyPage() {
               </span>
             </div>
 
-            {googleMapsApiKey ? (
-              <APIProvider apiKey={googleMapsApiKey} libraries={['marker']}>
-                <Map
-                  defaultCenter={defaultCenter}
-                  center={cameraCenter}
-                  defaultZoom={13}
-                  mapId="geokontrol-admin-cd"
-                  mapTypeControl
-                  onCenterChanged={(ev) => setCameraCenter(ev.detail.center)}
-                  onClick={(ev) => {
-                    if (ev.detail.latLng) {
-                      setCoordinates(ev.detail.latLng.lat, ev.detail.latLng.lng);
-                    }
-                  }}
-                  className="h-full min-h-[390px] w-full flex-1"
+            {googleMapsApiKey && !mapsFailed ? (
+              <CompanyMapErrorBoundary onError={() => setMapsFailed(true)}>
+                <APIProvider
+                  apiKey={googleMapsApiKey}
+                  libraries={['marker']}
+                  onError={() => setMapsFailed(true)}
                 >
-                  {pinValid && (
-                    <AdvancedMarker
-                      position={{ lat: parsedLat!, lng: parsedLng! }}
-                      draggable
-                      onDragEnd={(ev) => {
-                        if (ev.latLng) {
-                          setCoordinates(ev.latLng.lat(), ev.latLng.lng());
-                        }
-                      }}
-                    />
-                  )}
-                </Map>
-              </APIProvider>
+                  <Map
+                    defaultCenter={defaultCenter}
+                    center={cameraCenter}
+                    defaultZoom={13}
+                    mapId="geokontrol-admin-cd"
+                    mapTypeControl
+                    onCenterChanged={(ev) => setCameraCenter(ev.detail.center)}
+                    onClick={(ev) => {
+                      if (ev.detail.latLng) {
+                        setCoordinates(ev.detail.latLng.lat, ev.detail.latLng.lng);
+                      }
+                    }}
+                    className="h-full min-h-[390px] w-full flex-1"
+                  >
+                    {pinValid && (
+                      <AdvancedMarker
+                        position={{ lat: parsedLat!, lng: parsedLng! }}
+                        draggable
+                        onDragEnd={(ev) => {
+                          if (ev.latLng) {
+                            setCoordinates(ev.latLng.lat(), ev.latLng.lng());
+                          }
+                        }}
+                      />
+                    )}
+                  </Map>
+                </APIProvider>
+              </CompanyMapErrorBoundary>
             ) : (
               <svg
                 data-testid="company-fallback-map"
@@ -357,7 +400,15 @@ export function AdminCompanyPage() {
                   <path d="M240 0 L 310 420" strokeWidth="10" />
                 </g>
                 <g
-                  transform="translate(350,210)"
+                  transform={`translate(${
+                    pinValid
+                      ? Math.min(672, Math.max(28, (0.5 + (parsedLng! - defaultCenter.lng) / 0.1) * 700))
+                      : 350
+                  },${
+                    pinValid
+                      ? Math.min(392, Math.max(28, (0.5 - (parsedLat! - defaultCenter.lat) / 0.08) * 420))
+                      : 210
+                  })`}
                   style={{ opacity: pinValid ? 1 : 0.28 }}
                 >
                   <circle r="28" fill="var(--primary)" opacity="0.16" />

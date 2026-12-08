@@ -77,7 +77,7 @@ export function createOsrmClient(options: OsrmClientOptions) {
       const url =
         `${baseUrl}/route/v1/driving/` +
         `${params.originLng},${params.originLat};${params.destLng},${params.destLat}` +
-        `?overview=simplified&geometries=geojson&alternatives=false&steps=false` +
+        `?overview=full&geometries=geojson&alternatives=false&steps=false` +
         `&radiuses=${options.originSnapRadiusM};${options.destSnapRadiusM}`;
 
       const controller = new AbortController();

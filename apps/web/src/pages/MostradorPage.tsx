@@ -543,6 +543,7 @@ export function MostradorPage() {
   const referencesAutoFilledRef = useRef(false);
   const searchSeqRef = useRef(0);
   const searchAbortRef = useRef<AbortController | null>(null);
+  const customerAutocompleteRef = useRef<HTMLDivElement | null>(null);
 
   // Pedidos del día tab state (E01-S4)
   const [activeTab, setActiveTab] = useState<'capture' | 'orders'>('capture');
@@ -585,6 +586,8 @@ export function MostradorPage() {
   const ordersListAbortRef = useRef<AbortController | null>(null);
   const detailSeqRef = useRef(0);
   const detailAbortRef = useRef<AbortController | null>(null);
+  const selectedOrderIdRef = useRef<string | null>(selectedOrderId);
+  selectedOrderIdRef.current = selectedOrderId;
 
   useEffect(() => {
     return () => {
@@ -643,7 +646,7 @@ export function MostradorPage() {
           setOrdersError(formatApiError(err, 'No se pudieron cargar los pedidos del día.'));
         }
       } finally {
-        if (ordersListSeqRef.current === seq && !opts.silent) {
+        if (ordersListSeqRef.current === seq) {
           setOrdersLoading(false);
         }
       }
@@ -721,6 +724,23 @@ export function MostradorPage() {
       window.removeEventListener('keydown', handleKeyDown);
     };
   }, [cancelModalMode, cancelSubmitting]);
+
+  // Close customer autocomplete dropdown on outside click
+  useEffect(() => {
+    if (!dropdownOpen) return;
+    const handlePointerDown = (event: globalThis.MouseEvent) => {
+      if (
+        customerAutocompleteRef.current &&
+        !customerAutocompleteRef.current.contains(event.target as Node)
+      ) {
+        setDropdownOpen(false);
+      }
+    };
+    document.addEventListener('mousedown', handlePointerDown);
+    return () => {
+      document.removeEventListener('mousedown', handlePointerDown);
+    };
+  }, [dropdownOpen]);
 
   useEffect(() => {
     if (!pin && distributionCenter) {
@@ -1178,33 +1198,42 @@ export function MostradorPage() {
     const patch = buildPatchPayload(activeOrderDetail);
     if (Object.keys(patch).length === 0) return;
 
+    const targetOrderId = activeOrderDetail.id;
     setDrawerSaving(true);
     setDrawerError(null);
     setDrawerFieldErrors({});
     setDrawerSuccess(null);
 
     try {
-      const res = await api.patchOrder(activeOrderDetail.id, patch);
-      setSelectedOrderDetail(res.order);
-      syncDrawerFieldsFromOrder(res.order);
-      setDrawerSuccess('Cambios guardados en el pedido.');
-      await Promise.all([
-        loadOrderDetail(res.order.id),
-        fetchOrdersList({ q: ordersQuery, status: ordersStatusFilter, silent: true }),
-      ]);
+      const res = await api.patchOrder(targetOrderId, patch);
+      if (selectedOrderIdRef.current === targetOrderId) {
+        setSelectedOrderDetail(res.order);
+        syncDrawerFieldsFromOrder(res.order);
+        setDrawerSuccess('Cambios guardados en el pedido.');
+        await Promise.all([
+          loadOrderDetail(res.order.id),
+          fetchOrdersList({ q: ordersQuery, status: ordersStatusFilter, silent: true }),
+        ]);
+      } else {
+        await fetchOrdersList({ q: ordersQuery, status: ordersStatusFilter, silent: true });
+      }
     } catch (err) {
       if (err instanceof ApiError) {
-        setDrawerError(formatApiError(err, 'No se pudieron guardar los cambios.'));
-        if (err.fields) {
-          setDrawerFieldErrors(err.fields);
+        if (selectedOrderIdRef.current === targetOrderId) {
+          setDrawerError(formatApiError(err, 'No se pudieron guardar los cambios.'));
+          if (err.fields) {
+            setDrawerFieldErrors(err.fields);
+          }
+          if (err.status === 409) {
+            await Promise.all([
+              loadOrderDetail(targetOrderId),
+              fetchOrdersList({ q: ordersQuery, status: ordersStatusFilter, silent: true }),
+            ]);
+          }
+        } else if (err.status === 409) {
+          await fetchOrdersList({ q: ordersQuery, status: ordersStatusFilter, silent: true });
         }
-        if (err.status === 409) {
-          await Promise.all([
-            loadOrderDetail(activeOrderDetail.id),
-            fetchOrdersList({ q: ordersQuery, status: ordersStatusFilter, silent: true }),
-          ]);
-        }
-      } else {
+      } else if (selectedOrderIdRef.current === targetOrderId) {
         setDrawerError('No se pudo conectar con el servidor. Intenta de nuevo.');
       }
     } finally {
@@ -1226,6 +1255,8 @@ export function MostradorPage() {
 
   const handleConfirmCancelModal = async () => {
     if (!activeOrderDetail || !cancelModalMode || cancelSubmitting) return;
+    const targetOrderId = activeOrderDetail.id;
+    const modeAtSubmit = cancelModalMode;
     setCancelSubmitting(true);
     setCancelModalError(null);
     setDrawerError(null);
@@ -1235,29 +1266,37 @@ export function MostradorPage() {
 
     try {
       const res =
-        cancelModalMode === 'direct'
-          ? await api.cancelOrder(activeOrderDetail.id, payload)
-          : await api.requestOrderCancellation(activeOrderDetail.id, payload);
-      setSelectedOrderDetail(res.order);
-      syncDrawerFieldsFromOrder(res.order);
+        modeAtSubmit === 'direct'
+          ? await api.cancelOrder(targetOrderId, payload)
+          : await api.requestOrderCancellation(targetOrderId, payload);
       setCancelModalMode(null);
-      setDrawerSuccess(
-        cancelModalMode === 'direct'
-          ? 'Pedido cancelado directamente. Aviso publicado en el tablero.'
-          : 'Solicitud de cancelación enviada al supervisor.',
-      );
-      await Promise.all([
-        loadOrderDetail(res.order.id),
-        fetchOrdersList({ q: ordersQuery, status: ordersStatusFilter, silent: true }),
-      ]);
+      if (selectedOrderIdRef.current === targetOrderId) {
+        setSelectedOrderDetail(res.order);
+        syncDrawerFieldsFromOrder(res.order);
+        setDrawerSuccess(
+          modeAtSubmit === 'direct'
+            ? 'Pedido cancelado directamente. Aviso publicado en el tablero.'
+            : 'Solicitud de cancelación enviada al supervisor.',
+        );
+        await Promise.all([
+          loadOrderDetail(res.order.id),
+          fetchOrdersList({ q: ordersQuery, status: ordersStatusFilter, silent: true }),
+        ]);
+      } else {
+        await fetchOrdersList({ q: ordersQuery, status: ordersStatusFilter, silent: true });
+      }
     } catch (err) {
       if (err instanceof ApiError && err.status === 409) {
         setCancelModalMode(null);
-        setDrawerError(formatApiError(err, 'El estado del pedido cambió.'));
-        await Promise.all([
-          loadOrderDetail(activeOrderDetail.id),
-          fetchOrdersList({ q: ordersQuery, status: ordersStatusFilter, silent: true }),
-        ]);
+        if (selectedOrderIdRef.current === targetOrderId) {
+          setDrawerError(formatApiError(err, 'El estado del pedido cambió.'));
+          await Promise.all([
+            loadOrderDetail(targetOrderId),
+            fetchOrdersList({ q: ordersQuery, status: ordersStatusFilter, silent: true }),
+          ]);
+        } else {
+          await fetchOrdersList({ q: ordersQuery, status: ordersStatusFilter, silent: true });
+        }
       } else {
         setCancelModalError(
           formatApiError(err, 'No se pudo completar la operación de cancelación.'),
@@ -1580,12 +1619,17 @@ export function MostradorPage() {
                       {searchingCustomers ? 'Buscando...' : 'Autocompletado'}
                     </span>
                   </div>
-                  <div className="relative">
+                  <div ref={customerAutocompleteRef} className="relative">
                     <input
                       id="order-customer-name"
                       value={customerName}
                       autoComplete="off"
                       onChange={(e) => handleCustomerNameChange(e.target.value)}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Escape') {
+                          setDropdownOpen(false);
+                        }
+                      }}
                       placeholder="Constructora del Bajío S.A."
                       className="gk-focus min-h-[36px] w-full rounded-[8px] border border-[var(--border)] bg-[var(--card)] px-2.5 text-[13.5px] text-[var(--ink)]"
                     />

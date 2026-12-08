@@ -82,7 +82,7 @@ context:
 
 ## Plan Change Log
 
-- **2026-12-08 (ajuste post-cierre E01, vía ligera):** `osrm-client.ts` consulta OSRM con `overview=simplified&geometries=geojson` y `POST /api/v1/orders/validate-pin` devuelve `routeGeometry` efímera (sin persistir en BD ni alterar `INV-10` de `E02`). `/mostrador` traza la polilínea de referencia tras `Validar pin`, ejecuta `fitBounds` automático (origen, trayecto y destino) para verificar localidades/calles homónimas frente al cliente y limpia el trazo al mover el pin. Actualizados `contract.yaml`, `arch-epic-pedido-con-pin-verificado.md`, `EXPERIENCE.md`, `story-captura-de-pedido-con-pin-verificado-y-primer-eta.md` y `epic-pedido-con-pin-verificado.md`.
+- **2026-12-08 (ajuste post-cierre E01, vía ligera):** `osrm-client.ts` consulta OSRM con `overview=full&geometries=geojson` y `POST /api/v1/orders/validate-pin` devuelve `routeGeometry` efímera (sin persistir en BD ni alterar `INV-10` de `E02`). `/mostrador` traza la polilínea de referencia con fidelidad de calles tras `Validar pin`, ejecuta `fitBounds` automático (origen, trayecto y destino) para verificar localidades/calles homónimas frente al cliente y limpia el trazo al mover el pin. Actualizados `contract.yaml`, `arch-epic-pedido-con-pin-verificado.md`, `EXPERIENCE.md`, `story-captura-de-pedido-con-pin-verificado-y-primer-eta.md` y `epic-pedido-con-pin-verificado.md`.
 
 ## Review Triage Log
 

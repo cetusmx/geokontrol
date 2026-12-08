@@ -87,7 +87,7 @@ El contrato legible por máquina con DTOs exactos, códigos de error y parámetr
 - **Contrato `POST /api/v1/orders/validate-pin` (`vendedor`):**
   - El backend lee `dist_center_lat/lng` de `company_settings`; si falta, responde `409 DISTRIBUTION_CENTER_NOT_CONFIGURED`.
   - Consulta al contenedor interno `osrm` (`INV-11`, sin puerto público):
-    `GET http://osrm:5000/route/v1/driving/{cdLng},{cdLat};{destLng},{destLat}?overview=simplified&geometries=geojson&alternatives=false&steps=false&radiuses={OSRM_ORIGIN_SNAP_RADIUS_M};{OSRM_DEST_SNAP_RADIUS_M}`
+    `GET http://osrm:5000/route/v1/driving/{cdLng},{cdLat};{destLng},{destLat}?overview=full&geometries=geojson&alternatives=false&steps=false&radiuses={OSRM_ORIGIN_SNAP_RADIUS_M};{OSRM_DEST_SNAP_RADIUS_M}`
   - Parámetros operativos fijados: `OSRM_ORIGIN_SNAP_RADIUS_M=500`, `OSRM_DEST_SNAP_RADIUS_M=2000`, timeout `3 000 ms` sin reintento automático en captura.
   - Mapeo excluyente (`AD-12`, `E01-REQ-05`, `E01-REQ-06`, `E01-REQ-22`):
     - HTTP 200 y `code === "Ok"` con ruta válida: persiste `osrm_validations` (`outcome = 'ruta_disponible'`, `eta_seconds`, `distance_meters`, `snap_distance_meters = Math.round(waypoints[1].distance)`) sin almacenar geometría en PostgreSQL (`INV-10`), y devuelve `200` con `validationId` más `routeGeometry` efímera (`[{ lat, lng }]`) para trazo de referencia y `fitBounds` en `/mostrador`.

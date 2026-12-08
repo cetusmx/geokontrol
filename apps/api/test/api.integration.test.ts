@@ -1124,13 +1124,22 @@ describe.skipIf(!TEST_DB_URL)('PostgreSQL 18 integration & concurrency suite', (
 
     const pagedList = await app.inject({
       method: 'GET',
-      url: '/api/v1/orders?limit=1',
+      url: `/api/v1/orders?q=REM-S4&status=capturado&date=${todayMx}&limit=1`,
       cookies: { [SESSION_COOKIE_NAME]: vendorCookie },
     });
     expect(pagedList.statusCode).toBe(200);
     expect(pagedList.json().items).toHaveLength(1);
-    expect(pagedList.json().counts.total).toBeGreaterThanOrEqual(2);
+    expect(pagedList.json().counts.total).toBe(2);
     expect(pagedList.json().nextCursor).toBeTruthy();
+
+    const page2List = await app.inject({
+      method: 'GET',
+      url: `/api/v1/orders?q=REM-S4&status=capturado&date=${todayMx}&limit=1&cursor=${pagedList.json().nextCursor}`,
+      cookies: { [SESSION_COOKIE_NAME]: vendorCookie },
+    });
+    expect(page2List.statusCode).toBe(200);
+    expect(page2List.json().items).toHaveLength(1);
+    expect(page2List.json().items[0].id).not.toBe(pagedList.json().items[0].id);
 
     // PATCH validation: location immutable + empty {} + valid partial edit
     const locPatch = await app.inject({
@@ -1165,6 +1174,24 @@ describe.skipIf(!TEST_DB_URL)('PostgreSQL 18 integration & concurrency suite', (
     ]);
     expect(custCheck.rows[0]!.name).toBe('Cliente S4 PG18');
 
+    // No-op PATCH matching current values must not add another 'edited' audit event on PG18
+    const editCountBefore = await pool.query<{ count: string }>(
+      `SELECT count(*)::text AS count FROM order_audit_events WHERE order_id = $1 AND event_type = 'edited'`,
+      [o1.id],
+    );
+    const noopPgPatch = await app.inject({
+      method: 'PATCH',
+      url: `/api/v1/orders/${o1.id}`,
+      cookies: { [SESSION_COOKIE_NAME]: vendorCookie },
+      payload: { customerName: 'Nombre Snapshot Editado', notes: 'Nota S4' },
+    });
+    expect(noopPgPatch.statusCode).toBe(200);
+    const editCountAfter = await pool.query<{ count: string }>(
+      `SELECT count(*)::text AS count FROM order_audit_events WHERE order_id = $1 AND event_type = 'edited'`,
+      [o1.id],
+    );
+    expect(Number(editCountAfter.rows[0]!.count)).toBe(Number(editCountBefore.rows[0]!.count));
+
     // Concurrent PATCH + /cancel on o1 serialized via FOR UPDATE
     const [patchRace, cancelRace] = await Promise.all([
       app.inject({
@@ -1183,6 +1210,12 @@ describe.skipIf(!TEST_DB_URL)('PostgreSQL 18 integration & concurrency suite', (
     expect(cancelRace.statusCode).toBe(200);
     expect(cancelRace.json().order.status).toBe('cancelado');
     expect(cancelRace.json().order.jointDeliveryGroupId).toBeNull();
+
+    const survivingGroupRes = await pool.query<{ joint_delivery_group_id: string | null }>(
+      `SELECT joint_delivery_group_id FROM orders WHERE id = $1`,
+      [o2.id],
+    );
+    expect(survivingGroupRes.rows[0]!.joint_delivery_group_id).toBeNull();
 
     // Fixture SQL: set o2 to asignado -> PATCH 409, /cancel 409 ORDER_ALREADY_ASSIGNED, /request-cancellation 200
     await pool.query(`UPDATE orders SET status = 'asignado' WHERE id = $1`, [o2.id]);
@@ -1240,5 +1273,32 @@ describe.skipIf(!TEST_DB_URL)('PostgreSQL 18 integration & concurrency suite', (
     expect(duenoNotices.json().items.some((n: { orderId: string }) => n.orderId === o1.id)).toBe(
       true,
     );
+
+    // PG18 cursor pagination and since filtering on GET /api/v1/board-notices
+    const noticesPage1 = await app.inject({
+      method: 'GET',
+      url: '/api/v1/board-notices?limit=1',
+      cookies: { [SESSION_COOKIE_NAME]: supervisorCookie },
+    });
+    expect(noticesPage1.statusCode).toBe(200);
+    expect(noticesPage1.json().items).toHaveLength(1);
+    expect(noticesPage1.json().nextCursor).toBeTruthy();
+
+    const noticesPage2 = await app.inject({
+      method: 'GET',
+      url: `/api/v1/board-notices?limit=1&cursor=${noticesPage1.json().nextCursor}`,
+      cookies: { [SESSION_COOKIE_NAME]: supervisorCookie },
+    });
+    expect(noticesPage2.statusCode).toBe(200);
+    expect(noticesPage2.json().items).toHaveLength(1);
+    expect(noticesPage2.json().items[0].id).not.toBe(noticesPage1.json().items[0].id);
+
+    const futureNotices = await app.inject({
+      method: 'GET',
+      url: `/api/v1/board-notices?since=${encodeURIComponent('2099-01-01T00:00:00.000Z')}`,
+      cookies: { [SESSION_COOKIE_NAME]: supervisorCookie },
+    });
+    expect(futureNotices.statusCode).toBe(200);
+    expect(futureNotices.json().items).toEqual([]);
   });
 });

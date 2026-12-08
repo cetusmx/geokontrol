@@ -647,7 +647,7 @@ function createOrdersInMemoryPool() {
       normalized.includes('FROM orders WHERE id = $1')
     ) {
       const order = orders.get(String(params[0]));
-      return { rows: order ? [order] : [], rowCount: order ? 1 : 0 };
+      return { rows: order ? [{ ...order }] : [], rowCount: order ? 1 : 0 };
     }
 
     if (
@@ -675,6 +675,46 @@ function createOrdersInMemoryPool() {
       order.updated_by = String(params[8]);
       order.updated_at = new Date();
       return { rows: [order], rowCount: 1 };
+    }
+
+    if (normalized.startsWith('SELECT joint_delivery_group_id FROM orders WHERE id = $1')) {
+      const order = orders.get(String(params[0]));
+      return {
+        rows: order ? [{ joint_delivery_group_id: order.joint_delivery_group_id }] : [],
+        rowCount: order ? 1 : 0,
+      };
+    }
+
+    if (
+      normalized.startsWith(
+        "SELECT id FROM orders WHERE joint_delivery_group_id = $1 AND status <> 'cancelado'",
+      )
+    ) {
+      const groupId = String(params[0]);
+      const rows = Array.from(orders.values())
+        .filter((o) => o.joint_delivery_group_id === groupId && o.status !== 'cancelado')
+        .sort((a, b) => a.id.localeCompare(b.id))
+        .map((o) => ({ id: o.id }));
+      return { rows, rowCount: rows.length };
+    }
+
+    if (normalized.startsWith('SELECT id FROM orders WHERE joint_delivery_group_id = $1')) {
+      const groupId = String(params[0]);
+      const rows = Array.from(orders.values())
+        .filter((o) => o.joint_delivery_group_id === groupId)
+        .sort((a, b) => a.id.localeCompare(b.id))
+        .map((o) => ({ id: o.id }));
+      return { rows, rowCount: rows.length };
+    }
+
+    if (
+      normalized.startsWith('UPDATE orders SET joint_delivery_group_id = NULL, updated_at = now()')
+    ) {
+      const order = orders.get(String(params[0]));
+      if (!order) return { rows: [], rowCount: 0 };
+      order.joint_delivery_group_id = null;
+      order.updated_at = new Date();
+      return { rows: [], rowCount: 1 };
     }
 
     if (
@@ -877,7 +917,7 @@ describe('Orders capture & OSRM validation routes (E01-S2)', () => {
         timeoutMs: 30,
         fetch: async (url, init) => {
           expect(String(url)).toContain(
-            'overview=simplified&geometries=geojson&alternatives=false&steps=false&radiuses=500;2000',
+            'overview=full&geometries=geojson&alternatives=false&steps=false&radiuses=500;2000',
           );
           if (osrmMode === 'timeout') {
             return new Promise<Response>((_res, reject) => {
@@ -2032,6 +2072,17 @@ describe('Orders listing, detail, PATCH, cancellation, and board-notices (E01-S4
     expect(untouchedDatePatch.statusCode).toBe(200);
     expect(untouchedDatePatch.json().order.notes).toBeNull();
 
+    // No-op PATCH matching current values must not append an empty 'edited' audit event
+    const auditCountBeforeNoop = pool.auditEvents.length;
+    const noopPatch = await app.inject({
+      method: 'PATCH',
+      url: `/api/v1/orders/${order.id}`,
+      cookies: { [SESSION_COOKIE_NAME]: seller.cookie },
+      payload: { notes: null, erpFolio: 'REM-5001' },
+    });
+    expect(noopPatch.statusCode).toBe(200);
+    expect(pool.auditEvents).toHaveLength(auditCountBeforeNoop);
+
     const changedPastDate = await app.inject({
       method: 'PATCH',
       url: `/api/v1/orders/${order.id}`,
@@ -2080,6 +2131,33 @@ describe('Orders listing, detail, PATCH, cancellation, and board-notices (E01-S4
     expect(cancelO1.json().order.jointDeliveryGroupId).toBeNull();
     expect(cancelO1.json().order.cancelledBy).toBe(seller.userId);
     expect(cancelO1.json().order.cancelledAt).toBeTruthy();
+    // Singleton partner surviving cancellation also clears its orphaned joint_delivery_group_id
+    expect(pool.orders.get(o2.id)!.joint_delivery_group_id).toBeNull();
+
+    // When 3 orders share a group and 1 cancels, the remaining 2 keep the group ID
+    const g1 = await createOrder({ erpFolio: 'REM-G1' });
+    const g2 = await createOrder({
+      erpFolio: 'REM-G2',
+      customerId: g1.customerId,
+      deliveryPointId: g1.deliveryPointId,
+      jointDeliveryWithOrderId: g1.id,
+    });
+    const g3 = await createOrder({
+      erpFolio: 'REM-G3',
+      customerId: g1.customerId,
+      deliveryPointId: g1.deliveryPointId,
+      jointDeliveryWithOrderId: g1.id,
+    });
+    const cancelG1 = await app.inject({
+      method: 'POST',
+      url: `/api/v1/orders/${g1.id}/cancel`,
+      cookies: { [SESSION_COOKIE_NAME]: seller.cookie },
+    });
+    expect(cancelG1.statusCode).toBe(200);
+    expect(pool.orders.get(g2.id)!.joint_delivery_group_id).toBeTruthy();
+    expect(pool.orders.get(g2.id)!.joint_delivery_group_id).toBe(
+      pool.orders.get(g3.id)!.joint_delivery_group_id,
+    );
 
     // Cancel already cancelado -> 409 ORDER_NOT_CANCELLABLE_IN_STATUS
     const cancelAgain = await app.inject({

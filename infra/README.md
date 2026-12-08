@@ -79,3 +79,10 @@ Geokontrol no expone puertos de `postgres`, `osrm`, `api` ni `worker` al host; �
 El workflow [ci-cd.yml](../.github/workflows/ci-cd.yml) corre en cada `push` a `main`:
 1. **CI:** `typecheck`, builds, tests `core`/`web`, tests de integración/concurrencia `api` contra `postgres:18-alpine` y validación de Compose.
 2. **CD:** Si están configurados los secrets en GitHub (`VPS_HOST`, `VPS_USER`, `VPS_SSH_KEY`, opcionales `VPS_PORT`, `VPS_DEPLOY_PATH`), actualiza `/opt/geokontrol` por SSH y ejecuta `bash infra/scripts/deploy.sh`.
+
+## 4. Reconstrucción periódica del extracto OSRM
+
+Si reconstruyes `infra/osrm-data` con `infra/scripts/osrm-build-extract.sh` mientras `osrm` ya está corriendo, recrea el contenedor para que monte el nuevo inodo del directorio:
+```bash
+docker compose -f infra/docker-compose.yml --env-file .env up -d --force-recreate osrm
+```

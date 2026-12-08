@@ -362,4 +362,102 @@ describe('Geokontrol Web E01-S1 flows', () => {
       /Datos de entrada inválidos\. \(Solo se permiten letras/,
     );
   });
+
+  it('activates SVG fallback in AdminCompanyPage on Google Maps onError and avoids showing simultaneous success/error banners', async () => {
+    vi.stubEnv('VITE_GOOGLE_MAPS_API_KEY', 'test-key');
+    vi.resetModules();
+
+    vi.doMock('@vis.gl/react-google-maps', () => ({
+      APIProvider: ({
+        children,
+        onError,
+      }: {
+        children: React.ReactNode;
+        onError?: (err: unknown) => void;
+      }) => (
+        <div data-testid="admin-mock-api">
+          <button
+            type="button"
+            data-testid="trigger-admin-maps-error"
+            onClick={() => onError?.(new Error('Maps load failure'))}
+          >
+            Trigger Maps error
+          </button>
+          {children}
+        </div>
+      ),
+      Map: ({ children }: { children: React.ReactNode }) => <div>{children}</div>,
+      AdvancedMarker: () => <div />,
+    }));
+
+    let meCalls = 0;
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
+      const url = String(input);
+      const method = init?.method ?? 'GET';
+      if (url.endsWith('/auth/me')) {
+        meCalls += 1;
+        if (meCalls > 1) {
+          return jsonResponse({ code: 'INTERNAL_ERROR', message: 'Error refrescando sesión.' }, 500);
+        }
+        return jsonResponse({
+          user: {
+            id: '01950000-0000-7000-8000-000000000010',
+            username: 'r.salazar',
+            fullName: 'Roberto Salazar',
+            role: 'administrador',
+            mustChangePassword: false,
+          },
+          companyConfigured: true,
+          distributionCenter: { lat: 21.1, lng: -101.6 },
+        });
+      }
+      if (url.endsWith('/admin/company') && method === 'GET') {
+        return jsonResponse({
+          legalName: 'Materiales SA',
+          tradeName: 'Matriz',
+          rfc: null,
+          phone: null,
+          addressText: 'Blvd Centro 1',
+          distCenterLat: 21.12,
+          distCenterLng: -101.68,
+        });
+      }
+      if (url.endsWith('/admin/company') && method === 'PUT') {
+        return jsonResponse({
+          legalName: 'Materiales SA',
+          tradeName: 'Matriz',
+          rfc: null,
+          phone: null,
+          addressText: 'Blvd Centro 1',
+          distCenterLat: 21.14,
+          distCenterLng: -101.65,
+        });
+      }
+      return jsonResponse({}, 404);
+    });
+
+    const { AuthProvider: FreshAuthProvider } = await import('../src/auth/AuthContext.js');
+    const { AppRoutes: FreshAppRoutes } = await import('../src/App.js');
+    const user = userEvent.setup();
+
+    window.history.pushState({}, '', '/admin/empresa');
+    render(
+      <FreshAuthProvider>
+        <MemoryRouter initialEntries={['/admin/empresa']}>
+          <FreshAppRoutes />
+        </MemoryRouter>
+      </FreshAuthProvider>,
+    );
+
+    await screen.findByTestId('trigger-admin-maps-error');
+    await user.click(screen.getByTestId('trigger-admin-maps-error'));
+    await screen.findByTestId('company-fallback-map');
+
+    await user.click(screen.getByRole('button', { name: 'Guardar empresa y pin' }));
+    await screen.findByRole('alert');
+    expect(screen.queryByRole('status')).toBeNull();
+
+    vi.doUnmock('@vis.gl/react-google-maps');
+    vi.unstubAllEnvs();
+  });
 });
