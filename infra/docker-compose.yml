@@ -36,10 +36,10 @@ services:
     entrypoint: ["/bin/sh", "-c"]
     command:
       - |
-        if [ -f /data/region.osrm ]; then
+        if [ -f /data/region.osrm.mldgr ]; then
           exec osrm-routed --algorithm mld /data/region.osrm
         else
-          echo "Waiting for /data/region.osrm (run infra/scripts/osrm-build-extract.sh)"
+          echo "Waiting for /data/region.osrm.mldgr (run infra/scripts/osrm-build-extract.sh)"
           exec sleep infinity
         fi
     expose:

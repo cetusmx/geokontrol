@@ -10,13 +10,9 @@ OSMIUM_IMAGE="${OSMIUM_IMAGE:-iboates/osmium:latest}"
 RADIUS_KM="${OSRM_REGION_RADIUS_KM:-200}"
 OUTPUT_DIR="${OSRM_OUTPUT_DIR:-$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)/osrm-data}"
 SOURCE_PBF="${1:-${OSRM_SOURCE_PBF:-}}"
+PBF_URL="${OSRM_PBF_URL:-}"
 CD_LAT="${CD_LAT:-}"
 CD_LNG="${CD_LNG:-}"
-
-if [[ -z "${SOURCE_PBF}" || ! -f "${SOURCE_PBF}" ]]; then
-  echo "Usage: CD_LAT=<lat> CD_LNG=<lng> $0 <path-to-source.osm.pbf>" >&2
-  exit 1
-fi
 
 if [[ -z "${CD_LAT}" || -z "${CD_LNG}" ]]; then
   echo "Error: CD_LAT and CD_LNG must be set (distribution center coordinates)." >&2
@@ -24,10 +20,29 @@ if [[ -z "${CD_LAT}" || -z "${CD_LNG}" ]]; then
 fi
 
 WORK_DIR="$(mktemp -d)"
+CONTAINER_NAME="gk-osrm-validate-$$"
+stop_validator() {
+  docker stop "${CONTAINER_NAME}" >/dev/null 2>&1 || true
+}
 cleanup() {
+  stop_validator
   rm -rf "${WORK_DIR}"
 }
 trap cleanup EXIT
+
+if [[ -z "${SOURCE_PBF}" ]]; then
+  if [[ -n "${PBF_URL}" ]]; then
+    echo "Downloading source PBF from ${PBF_URL}..."
+    SOURCE_PBF="${WORK_DIR}/source.osm.pbf"
+    curl -fSL "${PBF_URL}" -o "${SOURCE_PBF}"
+  else
+    echo "Usage: CD_LAT=<lat> CD_LNG=<lng> $0 <path-to-source.osm.pbf> (or set OSRM_PBF_URL)" >&2
+    exit 1
+  fi
+elif [[ ! -f "${SOURCE_PBF}" ]]; then
+  echo "Error: source PBF not found at '${SOURCE_PBF}'." >&2
+  exit 1
+fi
 
 BBOX=$(python3 - <<PY
 import math
@@ -56,16 +71,22 @@ docker run --rm -v "${WORK_DIR}:/data" "${OSRM_IMAGE}" osrm-partition /data/regi
 docker run --rm -v "${WORK_DIR}:/data" "${OSRM_IMAGE}" osrm-customize /data/region.osrm
 
 echo "Validating ~20 fixed radial routes against ephemeral osrm-routed..."
-CONTAINER_NAME="gk-osrm-validate-$$"
 docker run -d --rm --name "${CONTAINER_NAME}" -v "${WORK_DIR}:/data:ro" "${OSRM_IMAGE}" \
   osrm-routed --algorithm mld /data/region.osrm >/dev/null
 
-stop_validator() {
-  docker stop "${CONTAINER_NAME}" >/dev/null 2>&1 || true
-}
-trap 'stop_validator; cleanup' EXIT
-
-sleep 3
+READY=0
+for _ in $(seq 1 15); do
+  if docker exec "${CONTAINER_NAME}" wget -qO- \
+    "http://localhost:5000/nearest/v1/driving/${CD_LNG},${CD_LAT}" >/dev/null 2>&1; then
+    READY=1
+    break
+  fi
+  sleep 1
+done
+if [[ "${READY}" -ne 1 ]]; then
+  echo "Error: ephemeral osrm-routed did not become ready." >&2
+  exit 1
+fi
 
 VALIDATION_FAILED=0
 for i in $(seq 1 20); do
@@ -80,8 +101,8 @@ d_lng = (dist_km * math.cos(angle)) / (111.32 * max(0.1, math.cos(math.radians(l
 print(f"{lng + d_lng:.6f},{lat + d_lat:.6f}")
 PY
 )
-  RESP=$(docker exec "${CONTAINER_NAME}" curl -sf \
-    "http://localhost:5000/route/v1/driving/${CD_LNG},${CD_LAT};${TARGET_COORDS}?overview=false" || true)
+  RESP=$(docker exec "${CONTAINER_NAME}" wget -qO- \
+    "http://localhost:5000/route/v1/driving/${CD_LNG},${CD_LAT};${TARGET_COORDS}?overview=false&radiuses=500;5000" 2>/dev/null || true)
   if [[ -z "${RESP}" || "${RESP}" != *'"code":"Ok"'* ]]; then
     echo "Warning: validation route ${i} (${TARGET_COORDS}) did not return code=Ok" >&2
     VALIDATION_FAILED=$((VALIDATION_FAILED + 1))
@@ -95,7 +116,16 @@ if [[ "${VALIDATION_FAILED}" -ge 10 ]]; then
   exit 1
 fi
 
-mkdir -p "${OUTPUT_DIR}"
-rm -f "${OUTPUT_DIR}"/region.osrm* "${OUTPUT_DIR}"/region.osm.pbf
-cp "${WORK_DIR}"/region.osrm* "${OUTPUT_DIR}/"
-echo "OSRM extract successfully built and installed in ${OUTPUT_DIR} (failed checks: ${VALIDATION_FAILED}/20)."
+STAGE_DIR="${OUTPUT_DIR}.next"
+PREV_DIR="${OUTPUT_DIR}.prev"
+rm -rf "${STAGE_DIR}"
+mkdir -p "${STAGE_DIR}"
+cp "${WORK_DIR}"/region.osrm* "${STAGE_DIR}/"
+
+if [[ -d "${OUTPUT_DIR}" ]]; then
+  rm -rf "${PREV_DIR}"
+  mv "${OUTPUT_DIR}" "${PREV_DIR}"
+fi
+mv "${STAGE_DIR}" "${OUTPUT_DIR}"
+
+echo "OSRM extract successfully built and installed in ${OUTPUT_DIR} (failed checks: ${VALIDATION_FAILED}/20; rollback kept in ${PREV_DIR})."
