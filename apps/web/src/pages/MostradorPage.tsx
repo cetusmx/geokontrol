@@ -274,7 +274,7 @@ function MostradorFallbackMap({
       viewBox="0 0 800 620"
       preserveAspectRatio="xMidYMid slice"
       onClick={handleSvgClick}
-      className="h-full min-h-[460px] w-full flex-1 cursor-crosshair"
+      className="h-full min-h-[460px] w-full flex-1 cursor-crosshair lg:min-h-0"
     >
       <rect width="800" height="620" fill="var(--map-bg)" />
       <g stroke="var(--map-grid)" strokeWidth="1">
@@ -755,7 +755,7 @@ export function MostradorPage() {
   const useGoogleMaps = Boolean(googleMapsApiKey && !mapsFailed);
 
   return (
-    <div className="flex min-h-screen flex-col bg-[var(--surface)] text-[var(--ink)]">
+    <div className="flex min-h-screen flex-col bg-[var(--surface)] text-[var(--ink)] lg:h-[100dvh] lg:min-h-0 lg:overflow-hidden">
       <header className="flex h-[52px] shrink-0 items-center justify-between gap-3 border-b border-[var(--border)] bg-[var(--card)] px-4">
         <div className="flex items-center gap-2.5">
           <div className="grid h-[26px] w-[26px] place-items-center rounded-[8px] bg-[var(--primary)] text-[13px] font-extrabold text-[var(--primary-fg)]">
@@ -783,10 +783,10 @@ export function MostradorPage() {
         </div>
       </header>
 
-      <main className="grid flex-1 grid-cols-1 lg:grid-cols-[40fr_60fr]">
+      <main className="grid flex-1 grid-cols-1 lg:min-h-0 lg:grid-cols-[40fr_60fr] lg:overflow-hidden">
         <section
           aria-label="Capturar pedido"
-          className="flex min-w-0 flex-col gap-3 border-b border-[var(--border)] bg-[var(--surface)] p-4 lg:border-b-0 lg:border-r"
+          className="gk-scrollbar-hidden flex min-w-0 flex-col gap-3 border-b border-[var(--border)] bg-[var(--surface)] p-4 lg:min-h-0 lg:overflow-y-auto lg:border-b-0 lg:border-r"
         >
           <div className="flex items-baseline justify-between gap-2">
             <h1 className="m-0 text-[20px] font-bold tracking-[-0.02em]">
@@ -1306,7 +1306,7 @@ export function MostradorPage() {
 
         <section
           aria-label="Mapa de pin verificado"
-          className="relative flex min-h-[460px] flex-col overflow-hidden bg-[var(--map-bg)]"
+          className="relative flex min-h-[460px] flex-col overflow-hidden bg-[var(--map-bg)] lg:h-full lg:min-h-0"
         >
           <div className="pointer-events-none absolute left-3 right-3 top-3 z-10 flex flex-wrap items-start justify-between gap-2.5">
             <div className="flex flex-col gap-2">
@@ -1356,7 +1356,7 @@ export function MostradorPage() {
                       updatePin(ev.detail.latLng.lat, ev.detail.latLng.lng);
                     }
                   }}
-                  className="h-full min-h-[460px] w-full flex-1"
+                  className="h-full min-h-[460px] w-full flex-1 lg:min-h-0"
                 >
                   {distributionCenter && (
                     <AdvancedMarker position={distributionCenter} title="Centro de distribución" />

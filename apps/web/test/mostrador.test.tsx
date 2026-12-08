@@ -52,6 +52,14 @@ describe('MostradorPage E01-S2 flows', () => {
 
     renderMostrador();
     await screen.findByText('Mostrador de ventas');
+
+    const formPanel = screen.getByRole('region', { name: 'Capturar pedido' });
+    const mapPanel = screen.getByRole('region', { name: 'Mapa de pin verificado' });
+    expect(formPanel.className).toContain('lg:overflow-y-auto');
+    expect(formPanel.className).toContain('gk-scrollbar-hidden');
+    expect(mapPanel.className).toContain('lg:h-full');
+    expect(formPanel.closest('main')?.className).toContain('lg:overflow-hidden');
+    expect(formPanel.closest('main')?.parentElement?.className).toContain('lg:h-[100dvh]');
     expect(screen.getByText(/Centro de distribución sin configurar/i)).toBeInTheDocument();
     expect(screen.getByText('Centro: Sin configurar')).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Validar pin' })).toBeDisabled();
@@ -147,6 +155,14 @@ describe('MostradorPage E01-S2 flows', () => {
     renderMostrador();
 
     await screen.findByText('Mostrador de ventas');
+
+    const formPanel = screen.getByRole('region', { name: 'Capturar pedido' });
+    const mapPanel = screen.getByRole('region', { name: 'Mapa de pin verificado' });
+    expect(formPanel.className).toContain('lg:overflow-y-auto');
+    expect(formPanel.className).toContain('gk-scrollbar-hidden');
+    expect(mapPanel.className).toContain('lg:h-full');
+    expect(formPanel.closest('main')?.className).toContain('lg:overflow-hidden');
+    expect(formPanel.closest('main')?.parentElement?.className).toContain('lg:h-[100dvh]');
     const mapSvg = screen.getByTestId('mostrador-fallback-map');
     vi.spyOn(mapSvg, 'getBoundingClientRect').mockReturnValue({
       left: 0,
@@ -319,6 +335,14 @@ describe('MostradorPage E01-S2 flows', () => {
     renderMostrador();
 
     await screen.findByText('Mostrador de ventas');
+
+    const formPanel = screen.getByRole('region', { name: 'Capturar pedido' });
+    const mapPanel = screen.getByRole('region', { name: 'Mapa de pin verificado' });
+    expect(formPanel.className).toContain('lg:overflow-y-auto');
+    expect(formPanel.className).toContain('gk-scrollbar-hidden');
+    expect(mapPanel.className).toContain('lg:h-full');
+    expect(formPanel.closest('main')?.className).toContain('lg:overflow-hidden');
+    expect(formPanel.closest('main')?.parentElement?.className).toContain('lg:h-[100dvh]');
     const mapSvg = screen.getByTestId('mostrador-fallback-map');
     vi.spyOn(mapSvg, 'getBoundingClientRect').mockReturnValue({
       left: 0,
@@ -593,6 +617,14 @@ describe('MostradorPage E01-S3 autocomplete, saved pins, and joint delivery', ()
     renderMostrador();
     await screen.findByText('Mostrador de ventas');
 
+    const formPanel = screen.getByRole('region', { name: 'Capturar pedido' });
+    const mapPanel = screen.getByRole('region', { name: 'Mapa de pin verificado' });
+    expect(formPanel.className).toContain('lg:overflow-y-auto');
+    expect(formPanel.className).toContain('gk-scrollbar-hidden');
+    expect(mapPanel.className).toContain('lg:h-full');
+    expect(formPanel.closest('main')?.className).toContain('lg:overflow-hidden');
+    expect(formPanel.closest('main')?.parentElement?.className).toContain('lg:h-[100dvh]');
+
     const customerInput = screen.getByLabelText('Cliente *') as HTMLInputElement;
 
     // < 2 trimmed chars must NOT query backend
@@ -718,6 +750,14 @@ describe('MostradorPage E01-S3 autocomplete, saved pins, and joint delivery', ()
     const user = userEvent.setup();
     renderMostrador();
     await screen.findByText('Mostrador de ventas');
+
+    const formPanel = screen.getByRole('region', { name: 'Capturar pedido' });
+    const mapPanel = screen.getByRole('region', { name: 'Mapa de pin verificado' });
+    expect(formPanel.className).toContain('lg:overflow-y-auto');
+    expect(formPanel.className).toContain('gk-scrollbar-hidden');
+    expect(mapPanel.className).toContain('lg:h-full');
+    expect(formPanel.closest('main')?.className).toContain('lg:overflow-hidden');
+    expect(formPanel.closest('main')?.parentElement?.className).toContain('lg:h-[100dvh]');
 
     const mapSvg = screen.getByTestId('mostrador-fallback-map');
     vi.spyOn(mapSvg, 'getBoundingClientRect').mockReturnValue({

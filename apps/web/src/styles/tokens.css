@@ -65,3 +65,12 @@ body {
   outline: 2px solid var(--focus-ring);
   outline-offset: 2px;
 }
+
+.gk-scrollbar-hidden {
+  scrollbar-width: none;
+  -ms-overflow-style: none;
+}
+
+.gk-scrollbar-hidden::-webkit-scrollbar {
+  display: none;
+}
