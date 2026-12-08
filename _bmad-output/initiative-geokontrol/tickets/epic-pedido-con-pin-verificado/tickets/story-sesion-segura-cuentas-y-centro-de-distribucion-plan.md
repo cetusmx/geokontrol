@@ -3,7 +3,7 @@ title: 'Sesión segura, cuentas y centro de distribución'
 type: feature
 ticket: '1'
 created: '2026-12-07'
-status: built
+status: done
 baseline_revision: 'NO_VCS'
 route: full
 route_source: auto

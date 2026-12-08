@@ -19,6 +19,7 @@ companions:
   - "_bmad-output/initiative-geokontrol/ux-system-geokontrol/DESIGN.md"
 after: []
 refined: true
+status: done
 risk: high
 ---
 

@@ -3,7 +3,7 @@ title: 'Autocompletado, historial de pines y entrega conjunta'
 type: feature
 ticket: '3'
 created: '2026-12-08'
-status: built
+status: done
 baseline_revision: '08502d06f4f9514ac55f8faeb82d99d3e6e7c18c'
 route: full
 route_source: auto

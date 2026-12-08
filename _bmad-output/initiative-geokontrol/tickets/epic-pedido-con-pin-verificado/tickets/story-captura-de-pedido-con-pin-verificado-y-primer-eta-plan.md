@@ -3,7 +3,7 @@ title: 'Captura de pedido con pin verificado y primer ETA'
 type: feature
 ticket: '2'
 created: '2026-12-07'
-status: built
+status: done
 baseline_revision: 'f932c79e5c18df31eb976c0bba7419ffb1b1b7b0'
 route: full
 route_source: auto

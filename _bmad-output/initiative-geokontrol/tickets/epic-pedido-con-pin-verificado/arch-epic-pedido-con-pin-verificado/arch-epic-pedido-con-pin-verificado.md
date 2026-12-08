@@ -147,10 +147,11 @@ erDiagram
 ### Secuencia de migraciones `dbmate` (`infra/migrations/`)
 
 1. `202612070001_auth_company_settings.sql`: crea `users`, `sessions`, `company_settings` y el índice `UNIQUE (lower(username))`.
-2. `202612070002_customers_delivery_points.sql`: crea `customers` y `delivery_points` con índices de búsqueda por nombre.
-3. `202612070003_osrm_validations_incidents.sql`: crea `osrm_validations` y `operational_incidents`.
-4. `202612070004_orders_audit_board_notices.sql`: crea `orders`, `order_audit_events` y `order_board_notices`.
+2. `202612080001_customers_delivery_points.sql`: crea `customers` y `delivery_points` con índices `pg_trgm` de búsqueda por nombre.
+3. `202612080002_osrm_validations_incidents.sql`: crea `osrm_validations` y `operational_incidents`.
+4. `202612080003_orders_and_audit.sql`: crea `orders` y `order_audit_events`.
 5. `202612080004_delivery_references.sql`: agrega `references_text TEXT` a `delivery_points` y `delivery_references_snapshot TEXT` a `orders`.
+6. `202612080005_order_board_notices.sql`: crea `order_board_notices` con índice parcial para avisos pendientes.
 
 Cada migración incluye `-- migrate:up` y `-- migrate:down` transaccional por defecto en `dbmate`. En producción, el script de despliegue ejecuta `dbmate up` antes de iniciar `api` y bloquea el arranque si quedan migraciones pendientes.
 
@@ -225,7 +226,7 @@ stateDiagram-v2
 
 - **Binds:** E01-S2, E01-S3
 - **Prevents:** que el valor por defecto `unlimited` de OSRM enganche pines fuera de cobertura a vías lejanas devolviendo un falso `ruta disponible` (`AD-12`), o que un radio urbano corto rechace obras en terracería.
-- **Rule:** `apps/api` consulta OSRM con `overview=false&alternatives=false&steps=false&radiuses={origin};{dest}` usando `OSRM_ORIGIN_SNAP_RADIUS_M=500` y `OSRM_DEST_SNAP_RADIUS_M=2000`. El backend persiste `snap_distance_meters` junto al primer ETA.
+- **Rule:** `apps/api` consulta OSRM con `overview=full&geometries=geojson&alternatives=false&steps=false&radiuses={origin};{dest}` usando `OSRM_ORIGIN_SNAP_RADIUS_M=500` y `OSRM_DEST_SNAP_RADIUS_M=2000`. El backend persiste `snap_distance_meters` junto al primer ETA y devuelve `routeGeometry` efímero solo en la respuesta de `validate-pin` (`docs/decisions/adr-ephemeral-osrm-validation-preview.md`).
 - **Why:** 500 m exige que el centro de distribución esté junto a red vial conocida y 2 000 m tolera el último tramo sin mapear en poblados o brechas sin falsear cobertura regional.
 
 ### AD-18 — Validación OSRM vinculada por identificador antes de persistir el pedido

@@ -16,6 +16,7 @@ companions:
   - "_bmad-output/initiative-geokontrol/ux-system-geokontrol/DESIGN.md"
   - "_bmad-output/initiative-geokontrol/ux-system-geokontrol/EXPERIENCE.md"
 risk: high
+status: in-progress
 ---
 
 # Trazabilidad y ruteo verificable de entregas y combustible

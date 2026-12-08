@@ -3,7 +3,7 @@ title: 'Corrección de captura y cancelación en mostrador o solicitada'
 type: feature
 ticket: '4'
 created: '2026-12-08'
-status: built
+status: done
 baseline_revision: '399d13cf66dd8c322e9a28a69ac1e3a788ea63c8'
 route: full
 route_source: auto
