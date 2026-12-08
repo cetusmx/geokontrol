@@ -1128,3 +1128,613 @@ describe('MostradorPage E01-S3 autocomplete, saved pins, and joint delivery', ()
     vi.doUnmock('@vis.gl/react-google-maps');
   });
 });
+
+describe('MostradorPage E01-S4 Pedidos del día, detail-drawer, and cancellation modal', () => {
+  beforeEach(() => {
+    vi.restoreAllMocks();
+    vi.unstubAllEnvs();
+  });
+
+  const makeOrderDetail = (
+    overrides: Partial<{
+      id: string;
+      erpFolio: string;
+      probableDeliveryDate: string;
+      customerId: string;
+      customerNameSnapshot: string;
+      deliveryPointId: string;
+      deliveryAddressSnapshot: string;
+      deliveryReferencesSnapshot: string | null;
+      deliveryLat: number;
+      deliveryLng: number;
+      contactPhone: string;
+      deliveryWindowText: string;
+      notes: string | null;
+      status: 'capturado' | 'asignado' | 'cancelacion_solicitada' | 'cancelado';
+      createdBy: string;
+      createdAt: string;
+      updatedBy: string | null;
+      updatedAt: string;
+      cancelledBy: string | null;
+      cancelledAt: string | null;
+    }> = {},
+  ) => ({
+    id: overrides.id ?? '01950000-0000-7000-8000-000000010001',
+    erpFolio: overrides.erpFolio ?? 'REM-4809',
+    probableDeliveryDate: overrides.probableDeliveryDate ?? '2026-12-08',
+    customerId: overrides.customerId ?? '01950000-0000-7000-8000-000000010101',
+    customerNameSnapshot: overrides.customerNameSnapshot ?? 'Constructora del Bajío S.A.',
+    deliveryPointId: overrides.deliveryPointId ?? '01950000-0000-7000-8000-000000010201',
+    deliveryAddressSnapshot: overrides.deliveryAddressSnapshot ?? 'Blvd. López Mateos 1420',
+    deliveryReferencesSnapshot:
+      overrides.deliveryReferencesSnapshot !== undefined
+        ? overrides.deliveryReferencesSnapshot
+        : 'Portón azul frente a Pemex',
+    deliveryLat: overrides.deliveryLat ?? 21.1167,
+    deliveryLng: overrides.deliveryLng ?? -101.6833,
+    contactPhone: overrides.contactPhone ?? '477 812 3490',
+    deliveryWindowText: overrides.deliveryWindowText ?? '08:00 a 14:00',
+    notes: overrides.notes !== undefined ? overrides.notes : 'Descarga en portón lateral',
+    distCenterLat: 21.10421,
+    distCenterLng: -101.62184,
+    initialEtaSeconds: 2280,
+    initialDistanceMeters: 24600,
+    osrmSnapDistanceMeters: 35,
+    osrmValidationId: '01950000-0000-7000-8000-000000010301',
+    jointDeliveryGroupId: null,
+    status: overrides.status ?? 'capturado',
+    createdBy: overrides.createdBy ?? VENDOR_USER.id,
+    createdAt: overrides.createdAt ?? '2026-12-08T15:42:00.000Z',
+    updatedBy: overrides.updatedBy ?? VENDOR_USER.id,
+    updatedAt: overrides.updatedAt ?? '2026-12-08T15:42:00.000Z',
+    cancelledBy: overrides.cancelledBy ?? null,
+    cancelledAt: overrides.cancelledAt ?? null,
+  });
+
+  const toSummary = (d: ReturnType<typeof makeOrderDetail>) => ({
+    id: d.id,
+    erpFolio: d.erpFolio,
+    probableDeliveryDate: d.probableDeliveryDate,
+    customerId: d.customerId,
+    customerNameSnapshot: d.customerNameSnapshot,
+    deliveryAddressSnapshot: d.deliveryAddressSnapshot,
+    deliveryLat: d.deliveryLat,
+    deliveryLng: d.deliveryLng,
+    initialEtaSeconds: d.initialEtaSeconds,
+    initialDistanceMeters: d.initialDistanceMeters,
+    jointDeliveryGroupId: d.jointDeliveryGroupId,
+    status: d.status,
+    createdBy: d.createdBy,
+    createdAt: d.createdAt,
+    updatedAt: d.updatedAt,
+  });
+
+  it('distinguishes empty today vs empty search results and returns to capture via CTA', async () => {
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
+      const url = String(input);
+      if (url.endsWith('/auth/me')) {
+        return jsonResponse({
+          user: VENDOR_USER,
+          companyConfigured: true,
+          distributionCenter: { lat: 21.10421, lng: -101.62184 },
+        });
+      }
+      if (url.includes('/orders')) {
+        return jsonResponse({ items: [], counts: { total: 0 }, nextCursor: null });
+      }
+      return jsonResponse({}, 404);
+    });
+
+    const user = userEvent.setup();
+    renderMostrador();
+    await screen.findByText('Mostrador de ventas');
+
+    expect(screen.getByTestId('orders-count')).toHaveTextContent('0');
+    await user.click(screen.getByRole('tab', { name: /Pedidos del día/i }));
+
+    expect(await screen.findByTestId('orders-empty-today')).toBeInTheDocument();
+    expect(screen.getByText('Sin pedidos capturados hoy (0)')).toBeInTheDocument();
+
+    // Filtering shows distinct empty-filtered state
+    await user.type(screen.getByLabelText('Buscar pedidos del día'), 'NOEXISTE');
+    expect(await screen.findByTestId('orders-empty-filtered')).toBeInTheDocument();
+    expect(screen.queryByTestId('orders-empty-today')).toBeNull();
+
+    await user.click(screen.getByRole('button', { name: 'Limpiar filtros' }));
+    expect(await screen.findByTestId('orders-empty-today')).toBeInTheDocument();
+
+    // Capturar primer pedido CTA switches back to capture tab
+    await user.click(screen.getByRole('button', { name: 'Capturar primer pedido' }));
+    expect(screen.getByRole('region', { name: 'Capturar pedido' })).toBeInTheDocument();
+  });
+
+  it('supports filtering, keyboard selection, read-only frozen map, capture preservation, PATCH editing, and 409 refresh', async () => {
+    const order1 = makeOrderDetail({
+      id: '01950000-0000-7000-8000-000000010001',
+      erpFolio: 'REM-4809',
+      status: 'capturado',
+    });
+    const order2 = makeOrderDetail({
+      id: '01950000-0000-7000-8000-000000010002',
+      erpFolio: 'FAC-1092',
+      customerNameSnapshot: 'Materiales El Roble',
+      deliveryAddressSnapshot: 'Camino a Comanjilla km 4.5',
+      deliveryLat: 21.145,
+      deliveryLng: -101.645,
+      status: 'asignado',
+      createdBy: '01950000-0000-7000-8000-000000999999',
+    });
+
+    let ordersDb = [order1, order2];
+    let auditDb: Record<string, Array<{
+      id: string;
+      orderId: string;
+      eventType: 'created' | 'edited' | 'direct_cancelled' | 'cancellation_requested';
+      payload: Record<string, unknown>;
+      authorId: string;
+      createdAt: string;
+    }>> = {
+      [order1.id]: [
+        {
+          id: '01950000-0000-7000-8000-000000020001',
+          orderId: order1.id,
+          eventType: 'created',
+          payload: { status: 'capturado' },
+          authorId: VENDOR_USER.id,
+          createdAt: order1.createdAt,
+        },
+      ],
+      [order2.id]: [
+        {
+          id: '01950000-0000-7000-8000-000000020002',
+          orderId: order2.id,
+          eventType: 'created',
+          payload: { status: 'capturado' },
+          authorId: order2.createdBy,
+          createdAt: order2.createdAt,
+        },
+      ],
+    };
+
+    let patchCalls = 0;
+
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
+      const url = new URL(String(input), 'http://localhost');
+      if (url.pathname.endsWith('/auth/me')) {
+        return jsonResponse({
+          user: VENDOR_USER,
+          companyConfigured: true,
+          distributionCenter: { lat: 21.10421, lng: -101.62184 },
+        });
+      }
+      if (url.pathname.endsWith('/orders') && (!init?.method || init.method === 'GET')) {
+        const q = (url.searchParams.get('q') ?? '').toLowerCase();
+        const st = url.searchParams.get('status') ?? '';
+        const filtered = ordersDb.filter((o) => {
+          if (st && o.status !== st) return false;
+          if (
+            q &&
+            !o.erpFolio.toLowerCase().includes(q) &&
+            !o.customerNameSnapshot.toLowerCase().includes(q) &&
+            !o.deliveryAddressSnapshot.toLowerCase().includes(q)
+          ) {
+            return false;
+          }
+          return true;
+        });
+        return jsonResponse({
+          items: filtered.map(toSummary),
+          counts: { total: filtered.length },
+          nextCursor: null,
+        });
+      }
+      if (url.pathname.match(/\/orders\/[^/]+$/) && (!init?.method || init.method === 'GET')) {
+        const id = url.pathname.split('/').pop()!;
+        const found = ordersDb.find((o) => o.id === id);
+        if (!found) return jsonResponse({ code: 'ORDER_NOT_FOUND', message: 'No existe' }, 404);
+        return jsonResponse({ order: found, auditEvents: auditDb[id] ?? [] });
+      }
+      if (url.pathname.match(/\/orders\/[^/]+$/) && init?.method === 'PATCH') {
+        patchCalls += 1;
+        const id = url.pathname.split('/').pop()!;
+        const target = ordersDb.find((o) => o.id === id)!;
+        const body = JSON.parse(String(init.body ?? '{}')) as Record<string, string | null>;
+        if (patchCalls === 2) {
+          // Simulate supervisor assigning order concurrently before 2nd PATCH
+          target.status = 'asignado';
+          return jsonResponse(
+            {
+              code: 'ORDER_NOT_EDITABLE_IN_STATUS',
+              message: 'El pedido solo puede editarse mientras está en estado capturado.',
+            },
+            409,
+          );
+        }
+        if (body.erpFolio !== undefined) target.erpFolio = body.erpFolio!;
+        if (body.deliveryReferencesText !== undefined) {
+          target.deliveryReferencesSnapshot = body.deliveryReferencesText;
+        }
+        if (body.contactPhone !== undefined) target.contactPhone = body.contactPhone!;
+        auditDb[id] = [
+          ...(auditDb[id] ?? []),
+          {
+            id: '01950000-0000-7000-8000-000000020099',
+            orderId: id,
+            eventType: 'edited',
+            payload: { changes: body },
+            authorId: VENDOR_USER.id,
+            createdAt: '2026-12-08T16:00:00.000Z',
+          },
+        ];
+        return jsonResponse({ order: target });
+      }
+      return jsonResponse({}, 404);
+    });
+
+    const user = userEvent.setup();
+    renderMostrador();
+    await screen.findByText('Mostrador de ventas');
+
+    await waitFor(() => {
+      expect(screen.getByTestId('orders-count')).toHaveTextContent('2');
+    });
+
+    // Start filling capture form + placing pin before switching tabs
+    await user.type(screen.getByLabelText('Folio ERP *'), 'REM-BORRADOR');
+    const mapSvg = screen.getByTestId('mostrador-fallback-map');
+    vi.spyOn(mapSvg, 'getBoundingClientRect').mockReturnValue({
+      left: 0,
+      top: 0,
+      width: 800,
+      height: 620,
+      right: 800,
+      bottom: 620,
+      x: 0,
+      y: 0,
+      toJSON: () => ({}),
+    });
+    fireEvent.click(mapSvg, { clientX: 500, clientY: 200 });
+    const draftCoords = screen.getByTestId('pin-result-card').textContent;
+
+    // Switch to Pedidos del día
+    await user.click(screen.getByRole('tab', { name: /Pedidos del día/i }));
+    await screen.findByText('REM-4809');
+    expect(screen.getByText('FAC-1092')).toBeInTheDocument();
+
+    // Filter by status (all 4 options exist)
+    const statusSelect = screen.getByLabelText('Filtrar por estado') as HTMLSelectElement;
+    expect([...statusSelect.options].map((o) => o.value)).toEqual([
+      '',
+      'capturado',
+      'asignado',
+      'cancelacion_solicitada',
+      'cancelado',
+    ]);
+    await user.selectOptions(statusSelect, 'asignado');
+    await waitFor(() => {
+      expect(screen.queryByText('REM-4809')).toBeNull();
+    });
+    expect(screen.getByText('FAC-1092')).toBeInTheDocument();
+
+    await user.selectOptions(statusSelect, '');
+    await screen.findByText('REM-4809');
+
+    // Open REM-4809 via keyboard Enter on its row
+    const row1 = screen.getByText('REM-4809').closest('tr')!;
+    row1.focus();
+    await user.keyboard('{Enter}');
+
+    const drawer = await screen.findByTestId('order-detail-drawer');
+    expect(drawer).toBeInTheDocument();
+    expect(screen.getByLabelText('Domicilio')).toHaveAttribute('readonly');
+    expect(screen.getByText(/21\.116700, -101\.683300 · Solo lectura/)).toBeInTheDocument();
+
+    // Map click while in Pedidos del día must NOT alter draft capture pin when returning
+    fireEvent.click(screen.getByTestId('mostrador-fallback-map'), { clientX: 200, clientY: 500 });
+
+    // Edit Folio ERP & Referencias in capturado
+    const folioInput = screen.getByLabelText('Folio ERP');
+    await user.clear(folioInput);
+    await user.type(folioInput, 'REM-4809-B');
+    const refsInput = screen.getByLabelText('Referencias');
+    await user.clear(refsInput);
+    await user.type(refsInput, 'Portón verde nuevo');
+
+    await user.click(screen.getByRole('button', { name: 'Guardar cambios' }));
+    await screen.findByText('Cambios guardados en el pedido.');
+    expect(screen.getByTestId('order-audit-list')).toHaveTextContent('Datos actualizados');
+    expect(screen.getAllByText('REM-4809-B')).toHaveLength(2);
+
+    // Second PATCH hits 409 -> refreshes drawer to 'asignado' solo lectura
+    const phoneInput = screen.getByLabelText('Teléfono');
+    await user.clear(phoneInput);
+    await user.type(phoneInput, '477 999 8888');
+    await user.click(screen.getByRole('button', { name: 'Guardar cambios' }));
+
+    await screen.findByText(/Asignado a reparto · Solo lectura/i);
+    expect(screen.getByLabelText('Folio ERP')).toHaveAttribute('readonly');
+    expect(screen.queryByRole('button', { name: 'Guardar cambios' })).toBeNull();
+    expect(
+      screen.getByRole('button', { name: 'Solicitar cancelación al supervisor' }),
+    ).toBeInTheDocument();
+
+    // Switch back to Capturar pedido -> draft form & pin untouched!
+    await user.click(screen.getByRole('tab', { name: /Capturar pedido/i }));
+    expect((screen.getByLabelText('Folio ERP *') as HTMLInputElement).value).toBe('REM-BORRADOR');
+    expect(screen.getByTestId('pin-result-card').textContent).toBe(draftCoords);
+  });
+
+  it('handles cancellation modal close triggers (Escape/backdrop/X) and confirms direct + requested cancellations', async () => {
+    const orderCap = makeOrderDetail({
+      id: '01950000-0000-7000-8000-000000030001',
+      erpFolio: 'REM-CAP',
+      status: 'capturado',
+    });
+    const orderAsg = makeOrderDetail({
+      id: '01950000-0000-7000-8000-000000030002',
+      erpFolio: 'FAC-ASG',
+      status: 'asignado',
+    });
+
+    const ordersDb = [orderCap, orderAsg];
+    const cancelRequests: Array<{ url: string; body: unknown }> = [];
+
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
+      const url = new URL(String(input), 'http://localhost');
+      if (url.pathname.endsWith('/auth/me')) {
+        return jsonResponse({
+          user: VENDOR_USER,
+          companyConfigured: true,
+          distributionCenter: { lat: 21.10421, lng: -101.62184 },
+        });
+      }
+      if (url.pathname.endsWith('/orders') && (!init?.method || init.method === 'GET')) {
+        return jsonResponse({
+          items: ordersDb.map(toSummary),
+          counts: { total: ordersDb.length },
+          nextCursor: null,
+        });
+      }
+      if (url.pathname.match(/\/orders\/[^/]+$/) && (!init?.method || init.method === 'GET')) {
+        const id = url.pathname.split('/').pop()!;
+        const found = ordersDb.find((o) => o.id === id)!;
+        return jsonResponse({ order: found, auditEvents: [] });
+      }
+      if (url.pathname.endsWith('/cancel') && init?.method === 'POST') {
+        const body = JSON.parse(String(init.body ?? '{}'));
+        cancelRequests.push({ url: url.pathname, body });
+        orderCap.status = 'cancelado';
+        orderCap.cancelledBy = VENDOR_USER.id;
+        orderCap.cancelledAt = '2026-12-08T17:00:00.000Z';
+        return jsonResponse({ order: orderCap });
+      }
+      if (url.pathname.endsWith('/request-cancellation') && init?.method === 'POST') {
+        const body = JSON.parse(String(init.body ?? '{}'));
+        cancelRequests.push({ url: url.pathname, body });
+        orderAsg.status = 'cancelacion_solicitada';
+        return jsonResponse({ order: orderAsg });
+      }
+      return jsonResponse({}, 404);
+    });
+
+    const user = userEvent.setup();
+    renderMostrador();
+    await screen.findByText('Mostrador de ventas');
+
+    await user.click(screen.getByRole('tab', { name: /Pedidos del día/i }));
+    await screen.findByText('REM-CAP');
+
+    // Select capturado order and test Escape / backdrop / X close without mutating
+    await user.click(screen.getByText('REM-CAP'));
+    await screen.findByTestId('order-detail-drawer');
+
+    await user.click(screen.getByRole('button', { name: 'Cancelar pedido directo' }));
+    expect(screen.getByTestId('cancel-order-modal')).toBeInTheDocument();
+    await user.keyboard('{Escape}');
+    expect(screen.queryByTestId('cancel-order-modal')).toBeNull();
+
+    await user.click(screen.getByRole('button', { name: 'Cancelar pedido directo' }));
+    await user.click(screen.getByTestId('cancel-order-modal'));
+    expect(screen.queryByTestId('cancel-order-modal')).toBeNull();
+
+    await user.click(screen.getByRole('button', { name: 'Cancelar pedido directo' }));
+    await user.click(screen.getByRole('button', { name: 'Cerrar modal' }));
+    expect(screen.queryByTestId('cancel-order-modal')).toBeNull();
+    expect(cancelRequests).toHaveLength(0);
+
+    // Confirm direct cancellation with reason
+    await user.click(screen.getByRole('button', { name: 'Cancelar pedido directo' }));
+    await user.type(screen.getByLabelText(/Motivo breve/i), 'Pin equivocado');
+    await user.click(screen.getByRole('button', { name: 'Confirmar cancelación' }));
+
+    await screen.findByText(/Pedido cancelado directamente/i);
+    expect(cancelRequests[0]).toEqual({
+      url: `/api/v1/orders/${orderCap.id}/cancel`,
+      body: { reason: 'Pin equivocado' },
+    });
+    expect(screen.getByText(/Cancelado en mostrador por/i)).toBeInTheDocument();
+
+    // Select asignado order and confirm request cancellation
+    await user.click(screen.getByText('FAC-ASG'));
+    await screen.findByRole('button', { name: 'Solicitar cancelación al supervisor' });
+    await user.click(screen.getByRole('button', { name: 'Solicitar cancelación al supervisor' }));
+    await user.type(screen.getByLabelText(/Motivo breve/i), 'Cliente canceló pedido');
+    await user.click(screen.getByRole('button', { name: 'Enviar solicitud' }));
+
+    await screen.findByText(/Solicitud de cancelación enviada al supervisor/i);
+    expect(cancelRequests[1]).toEqual({
+      url: `/api/v1/orders/${orderAsg.id}/request-cancellation`,
+      body: { reason: 'Cliente canceló pedido' },
+    });
+    expect(screen.getByText(/Cancelación solicitada · Solo lectura/i)).toBeInTheDocument();
+  });
+
+  it('clears previous drawer detail immediately when switching rows so detailError is shown on failure', async () => {
+    const order1 = makeOrderDetail({
+      id: '01950000-0000-7000-8000-000000040001',
+      erpFolio: 'REM-OK-1',
+    });
+    const order2 = makeOrderDetail({
+      id: '01950000-0000-7000-8000-000000040002',
+      erpFolio: 'REM-ERR-2',
+    });
+
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
+      const url = new URL(String(input), 'http://localhost');
+      if (url.pathname.endsWith('/auth/me')) {
+        return jsonResponse({
+          user: VENDOR_USER,
+          companyConfigured: true,
+          distributionCenter: { lat: 21.10421, lng: -101.62184 },
+        });
+      }
+      if (url.pathname.endsWith('/orders')) {
+        return jsonResponse({
+          items: [toSummary(order1), toSummary(order2)],
+          counts: { total: 2 },
+          nextCursor: null,
+        });
+      }
+      if (url.pathname.endsWith(`/orders/${order1.id}`)) {
+        return jsonResponse({ order: order1, auditEvents: [] });
+      }
+      if (url.pathname.endsWith(`/orders/${order2.id}`)) {
+        return jsonResponse({ code: 'INTERNAL_ERROR', message: 'Fallo al leer pedido 2' }, 500);
+      }
+      return jsonResponse({}, 404);
+    });
+
+    const user = userEvent.setup();
+    renderMostrador();
+    await screen.findByText('Mostrador de ventas');
+
+    await user.click(screen.getByRole('tab', { name: /Pedidos del día/i }));
+    await screen.findByText('REM-OK-1');
+
+    await user.click(screen.getByText('REM-OK-1'));
+    const drawer = await screen.findByTestId('order-detail-drawer');
+    expect(drawer).toHaveTextContent('REM-OK-1');
+
+    // Selecting order 2 clears order 1 immediately and exposes detailError on 500
+    await user.click(screen.getByText('REM-ERR-2'));
+    await waitFor(() => {
+      expect(screen.getByTestId('order-detail-drawer')).toHaveTextContent('Fallo al leer pedido 2');
+    });
+    expect(screen.getByTestId('order-detail-drawer')).not.toHaveTextContent('REM-OK-1');
+    expect(screen.queryByRole('button', { name: 'Guardar cambios' })).toBeNull();
+  });
+
+  it('does not render an empty table when orders list fails with 0 rows', async () => {
+    let ordersCalls = 0;
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
+      const url = new URL(String(input), 'http://localhost');
+      if (url.pathname.endsWith('/auth/me')) {
+        return jsonResponse({
+          user: VENDOR_USER,
+          companyConfigured: true,
+          distributionCenter: { lat: 21.10421, lng: -101.62184 },
+        });
+      }
+      if (url.pathname.endsWith('/orders')) {
+        ordersCalls += 1;
+        return jsonResponse({ code: 'INTERNAL_ERROR', message: 'Error de red en listado' }, 500);
+      }
+      return jsonResponse({}, 404);
+    });
+
+    const user = userEvent.setup();
+    renderMostrador();
+    await screen.findByText('Mostrador de ventas');
+
+    await user.click(screen.getByRole('tab', { name: /Pedidos del día/i }));
+    await screen.findByText('Error de red en listado');
+    expect(ordersCalls).toBeGreaterThanOrEqual(1);
+    expect(screen.queryByRole('table', { name: 'Tabla de pedidos del día' })).toBeNull();
+  });
+
+  it('aborts and ignores stale load-more pagination when filters change mid-request', async () => {
+    const page1Order = makeOrderDetail({
+      id: '01950000-0000-7000-8000-000000050001',
+      erpFolio: 'REM-PAGE-1',
+    });
+    const stalePage2Order = makeOrderDetail({
+      id: '01950000-0000-7000-8000-000000050002',
+      erpFolio: 'REM-STALE-2',
+    });
+    const filteredOrder = makeOrderDetail({
+      id: '01950000-0000-7000-8000-000000050003',
+      erpFolio: 'REM-FILTERED-3',
+      status: 'asignado',
+    });
+
+    let resolveLoadMore!: (res: Response) => void;
+    let loadMoreAborted = false;
+
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
+      const url = new URL(String(input), 'http://localhost');
+      if (url.pathname.endsWith('/auth/me')) {
+        return jsonResponse({
+          user: VENDOR_USER,
+          companyConfigured: true,
+          distributionCenter: { lat: 21.10421, lng: -101.62184 },
+        });
+      }
+      if (url.pathname.endsWith('/orders')) {
+        const cursor = url.searchParams.get('cursor');
+        const status = url.searchParams.get('status');
+        if (cursor) {
+          init?.signal?.addEventListener('abort', () => {
+            loadMoreAborted = true;
+          });
+          return new Promise<Response>((resolve) => {
+            resolveLoadMore = resolve;
+          });
+        }
+        if (status === 'asignado') {
+          return jsonResponse({
+            items: [toSummary(filteredOrder)],
+            counts: { total: 1 },
+            nextCursor: null,
+          });
+        }
+        return jsonResponse({
+          items: [toSummary(page1Order)],
+          counts: { total: 2 },
+          nextCursor: page1Order.id,
+        });
+      }
+      return jsonResponse({}, 404);
+    });
+
+    const user = userEvent.setup();
+    renderMostrador();
+    await screen.findByText('Mostrador de ventas');
+
+    await user.click(screen.getByRole('tab', { name: /Pedidos del día/i }));
+    await screen.findByText('REM-PAGE-1');
+
+    await user.click(screen.getByRole('button', { name: 'Cargar más pedidos' }));
+    await waitFor(() => {
+      expect(screen.getByRole('button', { name: 'Cargando...' })).toBeDisabled();
+    });
+
+    // Change filter while load-more is pending -> aborts load-more and renders filtered results
+    await user.selectOptions(screen.getByLabelText('Filtrar por estado'), 'asignado');
+    expect(loadMoreAborted).toBe(true);
+    await screen.findByText('REM-FILTERED-3');
+    expect(screen.queryByRole('button', { name: /Cargar más/i })).toBeNull();
+
+    // Resolving the stale load-more request must NOT append REM-STALE-2 or restore nextCursor
+    await act(async () => {
+      resolveLoadMore(
+        jsonResponse({
+          items: [toSummary(stalePage2Order)],
+          counts: { total: 2 },
+          nextCursor: stalePage2Order.id,
+        }),
+      );
+    });
+    expect(screen.queryByText('REM-STALE-2')).toBeNull();
+    expect(screen.queryByRole('button', { name: /Cargar más/i })).toBeNull();
+  });
+});

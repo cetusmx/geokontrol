@@ -1,10 +1,12 @@
 import React, {
   Component,
+  useCallback,
   useEffect,
   useMemo,
   useRef,
   useState,
   type FormEvent,
+  type KeyboardEvent,
   type MouseEvent,
 } from 'react';
 import { useNavigate } from 'react-router-dom';
@@ -18,8 +20,15 @@ import {
   ERROR_CODES,
   getTodayInTimezone,
   type ActiveTodayOrder,
+  type AuthUser,
   type CustomerSearchItem,
   type DeliveryPoint,
+  type OrderAuditEvent,
+  type OrderAuditEventType,
+  type OrderDetail,
+  type OrderStatus,
+  type OrderSummary,
+  type PatchOrderRequest,
   type ValidatePinResponse,
 } from '@geokontrol/core';
 import { ApiError, api, formatApiError } from '../lib/api.js';
@@ -74,8 +83,52 @@ function formatTimeInTimezone(iso: string, timeZone: string): string {
   }).format(date);
 }
 
-function formatOrderStatusLabel(status: 'capturado' | 'asignado'): string {
-  return status === 'asignado' ? 'Asignado' : 'Capturado';
+function formatOrderStatusLabel(status: OrderStatus): string {
+  switch (status) {
+    case 'asignado':
+      return 'Asignado';
+    case 'cancelacion_solicitada':
+      return 'Cancelación solicitada';
+    case 'cancelado':
+      return 'Cancelado';
+    case 'capturado':
+    default:
+      return 'Capturado';
+  }
+}
+
+function getOrderStatusPillClass(status: OrderStatus): string {
+  switch (status) {
+    case 'capturado':
+      return 'bg-[var(--ok-bg)] text-[var(--ok-fg)]';
+    case 'asignado':
+    case 'cancelacion_solicitada':
+      return 'bg-[var(--warn-bg)] text-[var(--warn-fg)]';
+    case 'cancelado':
+    default:
+      return 'bg-[var(--muted)] text-[var(--ink)]';
+  }
+}
+
+function formatAuditEventLabel(eventType: OrderAuditEventType): string {
+  switch (eventType) {
+    case 'created':
+      return 'Pedido capturado';
+    case 'edited':
+      return 'Datos actualizados';
+    case 'direct_cancelled':
+      return 'Cancelación directa en mostrador';
+    case 'cancellation_requested':
+      return 'Solicitud de cancelación enviada';
+  }
+}
+
+function formatActorLabel(actorId: string | null, currentUser: AuthUser | null): string {
+  if (!actorId) return 'desconocido';
+  if (currentUser && currentUser.id === actorId) {
+    return currentUser.username;
+  }
+  return `usuario #${actorId.slice(-6)}`;
 }
 
 class MapErrorBoundary extends Component<
@@ -274,7 +327,9 @@ function MostradorFallbackMap({
       viewBox="0 0 800 620"
       preserveAspectRatio="xMidYMid slice"
       onClick={handleSvgClick}
-      className="h-full min-h-[460px] w-full flex-1 cursor-crosshair lg:min-h-0"
+      className={`h-full min-h-[460px] w-full flex-1 lg:min-h-0 ${
+        disabled ? 'cursor-default' : 'cursor-crosshair'
+      }`}
     >
       <rect width="800" height="620" fill="var(--map-bg)" />
       <g stroke="var(--map-grid)" strokeWidth="1">
@@ -395,11 +450,183 @@ export function MostradorPage() {
   const searchSeqRef = useRef(0);
   const searchAbortRef = useRef<AbortController | null>(null);
 
+  // Pedidos del día tab state (E01-S4)
+  const [activeTab, setActiveTab] = useState<'capture' | 'orders'>('capture');
+  const [ordersCount, setOrdersCount] = useState<number>(0);
+  const [ordersList, setOrdersList] = useState<OrderSummary[]>([]);
+  const [ordersNextCursor, setOrdersNextCursor] = useState<string | null>(null);
+  const [ordersLoading, setOrdersLoading] = useState(false);
+  const [ordersLoadingMore, setOrdersLoadingMore] = useState(false);
+  const [ordersError, setOrdersError] = useState<string | null>(null);
+  const [ordersQuery, setOrdersQuery] = useState('');
+  const [ordersStatusFilter, setOrdersStatusFilter] = useState<'' | OrderStatus>('');
+
+  // Selected order & detail-drawer state
+  const [selectedOrderId, setSelectedOrderId] = useState<string | null>(null);
+  const [selectedOrderDetail, setSelectedOrderDetail] = useState<OrderDetail | null>(null);
+  const [selectedOrderAudit, setSelectedOrderAudit] = useState<OrderAuditEvent[]>([]);
+  const [detailLoading, setDetailLoading] = useState(false);
+  const [detailError, setDetailError] = useState<string | null>(null);
+
+  // Drawer edit fields
+  const [drawerErpFolio, setDrawerErpFolio] = useState('');
+  const [drawerProbableDate, setDrawerProbableDate] = useState('');
+  const [drawerCustomerName, setDrawerCustomerName] = useState('');
+  const [drawerReferences, setDrawerReferences] = useState('');
+  const [drawerPhone, setDrawerPhone] = useState('');
+  const [drawerWindow, setDrawerWindow] = useState('');
+  const [drawerNotes, setDrawerNotes] = useState('');
+  const [drawerSaving, setDrawerSaving] = useState(false);
+  const [drawerError, setDrawerError] = useState<string | null>(null);
+  const [drawerFieldErrors, setDrawerFieldErrors] = useState<Record<string, string[]>>({});
+  const [drawerSuccess, setDrawerSuccess] = useState<string | null>(null);
+
+  // Single cancel confirmation modal
+  const [cancelModalMode, setCancelModalMode] = useState<'direct' | 'request' | null>(null);
+  const [cancelReason, setCancelReason] = useState('');
+  const [cancelSubmitting, setCancelSubmitting] = useState(false);
+  const [cancelModalError, setCancelModalError] = useState<string | null>(null);
+
+  const ordersListSeqRef = useRef(0);
+  const ordersListAbortRef = useRef<AbortController | null>(null);
+  const detailSeqRef = useRef(0);
+  const detailAbortRef = useRef<AbortController | null>(null);
+
   useEffect(() => {
     return () => {
       searchAbortRef.current?.abort();
+      ordersListAbortRef.current?.abort();
+      detailAbortRef.current?.abort();
     };
   }, []);
+
+  const syncDrawerFieldsFromOrder = useCallback((order: OrderDetail) => {
+    setDrawerErpFolio(order.erpFolio);
+    setDrawerProbableDate(order.probableDeliveryDate);
+    setDrawerCustomerName(order.customerNameSnapshot);
+    setDrawerReferences(order.deliveryReferencesSnapshot ?? '');
+    setDrawerPhone(order.contactPhone);
+    setDrawerWindow(order.deliveryWindowText);
+    setDrawerNotes(order.notes ?? '');
+    setDrawerFieldErrors({});
+  }, []);
+
+  const fetchOrdersList = useCallback(
+    async (opts: {
+      q: string;
+      status: '' | OrderStatus;
+      silent?: boolean;
+    }) => {
+      const seq = ++ordersListSeqRef.current;
+      ordersListAbortRef.current?.abort();
+      const controller = new AbortController();
+      ordersListAbortRef.current = controller;
+
+      if (!opts.silent) {
+        setOrdersLoading(true);
+        setOrdersError(null);
+      }
+      setOrdersLoadingMore(false);
+
+      try {
+        const res = await api.listOrders(
+          {
+            q: opts.q.trim() || undefined,
+            status: opts.status || undefined,
+          },
+          { signal: controller.signal },
+        );
+        if (ordersListSeqRef.current !== seq) return;
+        setOrdersList(res.items);
+        setOrdersNextCursor(res.nextCursor);
+        if (opts.q.trim() === '' && opts.status === '') {
+          setOrdersCount(res.counts.total);
+        }
+      } catch (err) {
+        if (ordersListSeqRef.current !== seq) return;
+        if (err instanceof DOMException && err.name === 'AbortError') return;
+        if (!opts.silent) {
+          setOrdersError(formatApiError(err, 'No se pudieron cargar los pedidos del día.'));
+        }
+      } finally {
+        if (ordersListSeqRef.current === seq && !opts.silent) {
+          setOrdersLoading(false);
+        }
+      }
+    },
+    [],
+  );
+
+  const loadOrderDetail = useCallback(
+    async (orderId: string) => {
+      const seq = ++detailSeqRef.current;
+      detailAbortRef.current?.abort();
+      const controller = new AbortController();
+      detailAbortRef.current = controller;
+
+      setDetailLoading(true);
+      setDetailError(null);
+
+      try {
+        const res = await api.getOrderDetail(orderId, { signal: controller.signal });
+        if (detailSeqRef.current !== seq) return;
+        setSelectedOrderDetail(res.order);
+        setSelectedOrderAudit(res.auditEvents);
+        syncDrawerFieldsFromOrder(res.order);
+        setOrdersList((prev) =>
+          prev.map((row) =>
+            row.id === res.order.id
+              ? {
+                  ...row,
+                  erpFolio: res.order.erpFolio,
+                  probableDeliveryDate: res.order.probableDeliveryDate,
+                  customerNameSnapshot: res.order.customerNameSnapshot,
+                  status: res.order.status,
+                  jointDeliveryGroupId: res.order.jointDeliveryGroupId,
+                  updatedAt: res.order.updatedAt,
+                }
+              : row,
+          ),
+        );
+      } catch (err) {
+        if (detailSeqRef.current !== seq) return;
+        if (err instanceof DOMException && err.name === 'AbortError') return;
+        setDetailError(formatApiError(err, 'No se pudo cargar el detalle del pedido.'));
+      } finally {
+        if (detailSeqRef.current === seq) {
+          setDetailLoading(false);
+        }
+      }
+    },
+    [syncDrawerFieldsFromOrder],
+  );
+
+  // Silent initial count fetch for the "Pedidos del día" badge
+  useEffect(() => {
+    if (!user) return;
+    void fetchOrdersList({ q: '', status: '', silent: true });
+  }, [user, fetchOrdersList]);
+
+  // Load filtered list whenever "Pedidos del día" tab is open or filters change
+  useEffect(() => {
+    if (activeTab !== 'orders' || !user) return;
+    void fetchOrdersList({ q: ordersQuery, status: ordersStatusFilter });
+  }, [activeTab, user, ordersQuery, ordersStatusFilter, fetchOrdersList]);
+
+  // Close confirmation modal on Escape
+  useEffect(() => {
+    if (!cancelModalMode) return;
+    const handleKeyDown = (event: globalThis.KeyboardEvent) => {
+      if (event.key === 'Escape' && !cancelSubmitting) {
+        setCancelModalMode(null);
+        setCancelModalError(null);
+      }
+    };
+    window.addEventListener('keydown', handleKeyDown);
+    return () => {
+      window.removeEventListener('keydown', handleKeyDown);
+    };
+  }, [cancelModalMode, cancelSubmitting]);
 
   useEffect(() => {
     if (!pin && distributionCenter) {
@@ -727,6 +954,8 @@ export function MostradorPage() {
       setJointMismatchNote(false);
       phoneAutoFilledRef.current = false;
       referencesAutoFilledRef.current = false;
+      setOrdersCount((prev) => prev + 1);
+      void fetchOrdersList({ q: '', status: '', silent: true });
     } catch (err) {
       if (err instanceof ApiError) {
         setFormError(formatApiError(err, 'No se pudo guardar el pedido.'));
@@ -750,17 +979,268 @@ export function MostradorPage() {
     navigate('/login', { replace: true });
   };
 
-  const etaPillText = validating
-    ? 'Calculando...'
-    : validation?.outcome === 'ruta_disponible' &&
-        validation.etaSeconds !== null &&
-        validation.distanceMeters !== null
-      ? `${formatEtaMinutes(validation.etaSeconds)} · ${formatDistanceKm(validation.distanceMeters)}`
-      : validation?.outcome === 'fuera_de_cobertura'
-        ? 'Sin ruta'
-        : validation?.outcome === 'ruteo_no_disponible'
-          ? 'Bloqueado'
-          : 'Sin validar';
+  const handleSelectOrderRow = (orderId: string) => {
+    setSelectedOrderId(orderId);
+    setSelectedOrderDetail(null);
+    setSelectedOrderAudit([]);
+    setDrawerError(null);
+    setDrawerSuccess(null);
+    setDrawerFieldErrors({});
+    void loadOrderDetail(orderId);
+  };
+
+  const handleOrderRowKeyDown = (event: KeyboardEvent<HTMLTableRowElement>, orderId: string) => {
+    if (event.key === 'Enter' || event.key === ' ') {
+      event.preventDefault();
+      handleSelectOrderRow(orderId);
+    }
+  };
+
+  const handleLoadMoreOrders = async () => {
+    if (!ordersNextCursor || ordersLoadingMore) return;
+    const seq = ++ordersListSeqRef.current;
+    ordersListAbortRef.current?.abort();
+    const controller = new AbortController();
+    ordersListAbortRef.current = controller;
+
+    setOrdersLoadingMore(true);
+    setOrdersError(null);
+    try {
+      const res = await api.listOrders(
+        {
+          q: ordersQuery.trim() || undefined,
+          status: ordersStatusFilter || undefined,
+          cursor: ordersNextCursor,
+        },
+        { signal: controller.signal },
+      );
+      if (ordersListSeqRef.current !== seq) return;
+      setOrdersList((prev) => {
+        const seen = new Set(prev.map((item) => item.id));
+        const added = res.items.filter((item) => !seen.has(item.id));
+        return [...prev, ...added];
+      });
+      setOrdersNextCursor(res.nextCursor);
+    } catch (err) {
+      if (ordersListSeqRef.current !== seq) return;
+      if (err instanceof DOMException && err.name === 'AbortError') return;
+      setOrdersError(formatApiError(err, 'No se pudieron cargar más pedidos.'));
+    } finally {
+      if (ordersListSeqRef.current === seq) {
+        setOrdersLoadingMore(false);
+      }
+    }
+  };
+
+  const buildPatchPayload = (current: OrderDetail): PatchOrderRequest => {
+    const patch: PatchOrderRequest = {};
+    if (drawerErpFolio.trim() !== current.erpFolio) {
+      patch.erpFolio = drawerErpFolio.trim();
+    }
+    if (drawerProbableDate !== current.probableDeliveryDate) {
+      patch.probableDeliveryDate = drawerProbableDate;
+    }
+    if (drawerCustomerName.trim() !== current.customerNameSnapshot) {
+      patch.customerName = drawerCustomerName.trim();
+    }
+    const normalizedRefs = drawerReferences.trim() ? drawerReferences.trim() : null;
+    if (normalizedRefs !== (current.deliveryReferencesSnapshot ?? null)) {
+      patch.deliveryReferencesText = normalizedRefs;
+    }
+    if (drawerPhone.trim() !== current.contactPhone) {
+      patch.contactPhone = drawerPhone.trim();
+    }
+    if (drawerWindow.trim() !== current.deliveryWindowText) {
+      patch.deliveryWindowText = drawerWindow.trim();
+    }
+    const normalizedNotes = drawerNotes.trim() ? drawerNotes.trim() : null;
+    if (normalizedNotes !== (current.notes ?? null)) {
+      patch.notes = normalizedNotes;
+    }
+    return patch;
+  };
+
+  const activeOrderDetail =
+    selectedOrderDetail && selectedOrderDetail.id === selectedOrderId ? selectedOrderDetail : null;
+
+  const isDrawerDirty = useMemo(() => {
+    if (!activeOrderDetail || activeOrderDetail.status !== 'capturado') return false;
+    return Object.keys(buildPatchPayload(activeOrderDetail)).length > 0;
+  }, [
+    activeOrderDetail,
+    drawerErpFolio,
+    drawerProbableDate,
+    drawerCustomerName,
+    drawerReferences,
+    drawerPhone,
+    drawerWindow,
+    drawerNotes,
+  ]);
+
+  const handleSaveOrderChanges = async (event: FormEvent) => {
+    event.preventDefault();
+    if (!activeOrderDetail || activeOrderDetail.status !== 'capturado' || drawerSaving) {
+      return;
+    }
+    const patch = buildPatchPayload(activeOrderDetail);
+    if (Object.keys(patch).length === 0) return;
+
+    setDrawerSaving(true);
+    setDrawerError(null);
+    setDrawerFieldErrors({});
+    setDrawerSuccess(null);
+
+    try {
+      const res = await api.patchOrder(activeOrderDetail.id, patch);
+      setSelectedOrderDetail(res.order);
+      syncDrawerFieldsFromOrder(res.order);
+      setDrawerSuccess('Cambios guardados en el pedido.');
+      await Promise.all([
+        loadOrderDetail(res.order.id),
+        fetchOrdersList({ q: ordersQuery, status: ordersStatusFilter, silent: true }),
+      ]);
+    } catch (err) {
+      if (err instanceof ApiError) {
+        setDrawerError(formatApiError(err, 'No se pudieron guardar los cambios.'));
+        if (err.fields) {
+          setDrawerFieldErrors(err.fields);
+        }
+        if (err.status === 409) {
+          await Promise.all([
+            loadOrderDetail(activeOrderDetail.id),
+            fetchOrdersList({ q: ordersQuery, status: ordersStatusFilter, silent: true }),
+          ]);
+        }
+      } else {
+        setDrawerError('No se pudo conectar con el servidor. Intenta de nuevo.');
+      }
+    } finally {
+      setDrawerSaving(false);
+    }
+  };
+
+  const openCancelModal = (mode: 'direct' | 'request') => {
+    setCancelReason('');
+    setCancelModalError(null);
+    setCancelModalMode(mode);
+  };
+
+  const closeCancelModal = () => {
+    if (cancelSubmitting) return;
+    setCancelModalMode(null);
+    setCancelModalError(null);
+  };
+
+  const handleConfirmCancelModal = async () => {
+    if (!activeOrderDetail || !cancelModalMode || cancelSubmitting) return;
+    setCancelSubmitting(true);
+    setCancelModalError(null);
+    setDrawerError(null);
+    setDrawerSuccess(null);
+
+    const payload = { reason: cancelReason.trim() ? cancelReason.trim() : null };
+
+    try {
+      const res =
+        cancelModalMode === 'direct'
+          ? await api.cancelOrder(activeOrderDetail.id, payload)
+          : await api.requestOrderCancellation(activeOrderDetail.id, payload);
+      setSelectedOrderDetail(res.order);
+      syncDrawerFieldsFromOrder(res.order);
+      setCancelModalMode(null);
+      setDrawerSuccess(
+        cancelModalMode === 'direct'
+          ? 'Pedido cancelado directamente. Aviso publicado en el tablero.'
+          : 'Solicitud de cancelación enviada al supervisor.',
+      );
+      await Promise.all([
+        loadOrderDetail(res.order.id),
+        fetchOrdersList({ q: ordersQuery, status: ordersStatusFilter, silent: true }),
+      ]);
+    } catch (err) {
+      if (err instanceof ApiError && err.status === 409) {
+        setCancelModalMode(null);
+        setDrawerError(formatApiError(err, 'El estado del pedido cambió.'));
+        await Promise.all([
+          loadOrderDetail(activeOrderDetail.id),
+          fetchOrdersList({ q: ordersQuery, status: ordersStatusFilter, silent: true }),
+        ]);
+      } else {
+        setCancelModalError(
+          formatApiError(err, 'No se pudo completar la operación de cancelación.'),
+        );
+      }
+    } finally {
+      setCancelSubmitting(false);
+    }
+  };
+
+  const selectedSummaryOrder = useMemo(
+    () => ordersList.find((row) => row.id === selectedOrderId) ?? null,
+    [ordersList, selectedOrderId],
+  );
+
+  const frozenOrderForMap =
+    activeTab === 'orders'
+      ? selectedOrderDetail && selectedOrderDetail.id === selectedOrderId
+        ? {
+            lat: selectedOrderDetail.deliveryLat,
+            lng: selectedOrderDetail.deliveryLng,
+            etaSeconds: selectedOrderDetail.initialEtaSeconds,
+            distanceMeters: selectedOrderDetail.initialDistanceMeters,
+            distCenter: {
+              lat: selectedOrderDetail.distCenterLat,
+              lng: selectedOrderDetail.distCenterLng,
+            },
+          }
+        : selectedSummaryOrder
+          ? {
+              lat: selectedSummaryOrder.deliveryLat,
+              lng: selectedSummaryOrder.deliveryLng,
+              etaSeconds: selectedSummaryOrder.initialEtaSeconds,
+              distanceMeters: selectedSummaryOrder.initialDistanceMeters,
+              distCenter: distributionCenter,
+            }
+          : null
+      : null;
+
+  const etaPillText =
+    activeTab === 'orders'
+      ? frozenOrderForMap
+        ? `${formatEtaMinutes(frozenOrderForMap.etaSeconds)} · ${formatDistanceKm(frozenOrderForMap.distanceMeters)}`
+        : 'Sin selección'
+      : validating
+        ? 'Calculando...'
+        : validation?.outcome === 'ruta_disponible' &&
+            validation.etaSeconds !== null &&
+            validation.distanceMeters !== null
+          ? `${formatEtaMinutes(validation.etaSeconds)} · ${formatDistanceKm(validation.distanceMeters)}`
+          : validation?.outcome === 'fuera_de_cobertura'
+            ? 'Sin ruta'
+            : validation?.outcome === 'ruteo_no_disponible'
+              ? 'Bloqueado'
+              : 'Sin validar';
+
+  const activeMapPin: LatLng | null =
+    activeTab === 'orders'
+      ? frozenOrderForMap
+        ? { lat: frozenOrderForMap.lat, lng: frozenOrderForMap.lng }
+        : null
+      : pin;
+
+  const activeMapDistributionCenter: LatLng | null =
+    activeTab === 'orders'
+      ? (frozenOrderForMap?.distCenter ?? distributionCenter)
+      : distributionCenter;
+
+  const activeMapCenter: LatLng =
+    activeTab === 'orders'
+      ? (activeMapPin ?? initialCenter)
+      : cameraCenter;
+
+  const mapReadOnly = activeTab === 'orders' || interactionLocked;
+  const hasActiveOrdersFilters = ordersQuery.trim() !== '' || ordersStatusFilter !== '';
+  const isDrawerEditable = activeOrderDetail?.status === 'capturado';
 
   const useGoogleMaps = Boolean(googleMapsApiKey && !mapsFailed);
 
@@ -794,10 +1274,51 @@ export function MostradorPage() {
       </header>
 
       <main className="grid flex-1 grid-cols-1 lg:min-h-0 lg:grid-cols-[40fr_60fr] lg:overflow-hidden">
-        <section
-          aria-label="Capturar pedido"
-          className="gk-scrollbar-hidden flex min-w-0 flex-col gap-3 border-b border-[var(--border)] bg-[var(--surface)] p-4 lg:min-h-0 lg:overflow-y-auto lg:border-b-0 lg:border-r"
-        >
+        <aside className="flex min-w-0 flex-col border-b border-[var(--border)] bg-[var(--surface)] lg:min-h-0 lg:overflow-hidden lg:border-b-0 lg:border-r">
+          <div
+            role="tablist"
+            aria-label="Vistas de mostrador"
+            className="flex shrink-0 gap-1.5 border-b border-[var(--border)] bg-[var(--card)] px-3"
+          >
+            <button
+              type="button"
+              role="tab"
+              aria-selected={activeTab === 'capture'}
+              onClick={() => setActiveTab('capture')}
+              className={`gk-focus inline-flex cursor-pointer items-center gap-1.5 border-b-2 px-2.5 py-2.5 text-[13px] font-semibold ${
+                activeTab === 'capture'
+                  ? 'border-[var(--primary)] text-[var(--primary)]'
+                  : 'border-transparent text-[var(--ink-muted)]'
+              }`}
+            >
+              Capturar pedido
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={activeTab === 'orders'}
+              onClick={() => setActiveTab('orders')}
+              className={`gk-focus inline-flex cursor-pointer items-center gap-1.5 border-b-2 px-2.5 py-2.5 text-[13px] font-semibold ${
+                activeTab === 'orders'
+                  ? 'border-[var(--primary)] text-[var(--primary)]'
+                  : 'border-transparent text-[var(--ink-muted)]'
+              }`}
+            >
+              <span>Pedidos del día</span>
+              <span
+                data-testid="orders-count"
+                className="tnum rounded-full bg-[var(--muted)] px-2 py-0.5 text-[11px] font-bold text-[var(--ink)]"
+              >
+                {ordersCount}
+              </span>
+            </button>
+          </div>
+
+          {activeTab === 'capture' ? (
+            <section
+              aria-label="Capturar pedido"
+              className="gk-scrollbar-hidden flex min-w-0 flex-1 flex-col gap-3 p-4 lg:min-h-0 lg:overflow-y-auto"
+            >
           <div className="flex items-baseline justify-between gap-2">
             <h1 className="m-0 text-[20px] font-bold tracking-[-0.02em]">
               Mostrador de ventas
@@ -1313,6 +1834,545 @@ export function MostradorPage() {
             )}
           </form>
         </section>
+          ) : (
+            <section
+              aria-label="Pedidos del día"
+              className="gk-scrollbar-hidden flex min-w-0 flex-1 flex-col gap-3 p-4 lg:min-h-0 lg:overflow-y-auto"
+            >
+              <div className="flex flex-wrap items-center gap-2">
+                <input
+                  type="search"
+                  aria-label="Buscar pedidos del día"
+                  value={ordersQuery}
+                  onChange={(e) => setOrdersQuery(e.target.value)}
+                  placeholder="Buscar por folio ERP, cliente o domicilio..."
+                  className="gk-focus min-h-[36px] min-w-[180px] flex-1 rounded-[8px] border border-[var(--border)] bg-[var(--card)] px-2.5 text-[13px] text-[var(--ink)]"
+                />
+                <select
+                  aria-label="Filtrar por estado"
+                  value={ordersStatusFilter}
+                  onChange={(e) => setOrdersStatusFilter(e.target.value as '' | OrderStatus)}
+                  className="gk-focus min-h-[36px] rounded-[8px] border border-[var(--border)] bg-[var(--card)] px-2.5 text-[13px] text-[var(--ink)]"
+                >
+                  <option value="">Todos ({ordersCount})</option>
+                  <option value="capturado">Capturado</option>
+                  <option value="asignado">Asignado</option>
+                  <option value="cancelacion_solicitada">Cancelación solicitada</option>
+                  <option value="cancelado">Cancelado</option>
+                </select>
+              </div>
+
+              {ordersError && (
+                <div
+                  role="alert"
+                  className="flex items-center justify-between gap-2 rounded-[8px] border border-[var(--border)] bg-[var(--danger-bg)] px-3.5 py-2.5 text-[12.5px] text-[var(--danger-fg)]"
+                >
+                  <span>{ordersError}</span>
+                  <button
+                    type="button"
+                    onClick={() => void fetchOrdersList({ q: ordersQuery, status: ordersStatusFilter })}
+                    className="gk-focus cursor-pointer rounded-[8px] border border-[var(--border)] bg-[var(--card)] px-2.5 py-1 text-[12px] font-semibold text-[var(--ink)]"
+                  >
+                    Reintentar
+                  </button>
+                </div>
+              )}
+
+              {ordersLoading ? (
+                <div
+                  data-testid="orders-loading"
+                  className="rounded-[12px] border border-[var(--border)] bg-[var(--card)] px-4 py-6 text-center text-[13px] text-[var(--ink-muted)]"
+                >
+                  Cargando pedidos del día...
+                </div>
+              ) : ordersList.length === 0 ? (
+                ordersError ? null : hasActiveOrdersFilters ? (
+                  <div
+                    data-testid="orders-empty-filtered"
+                    className="flex flex-col items-center gap-2 rounded-[12px] border border-dashed border-[var(--border)] bg-[var(--card)] px-4 py-7 text-center"
+                  >
+                    <strong className="text-[13.5px]">
+                      Sin coincidencias con los filtros actuales
+                    </strong>
+                    <span className="text-[12.5px] text-[var(--ink-muted)]">
+                      Prueba con otro folio, nombre de cliente o cambia el estado seleccionado.
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setOrdersQuery('');
+                        setOrdersStatusFilter('');
+                      }}
+                      className="gk-focus min-h-[32px] cursor-pointer rounded-[8px] border border-[var(--border)] bg-[var(--surface)] px-3 text-[12.5px] font-semibold text-[var(--ink)]"
+                    >
+                      Limpiar filtros
+                    </button>
+                  </div>
+                ) : (
+                  <div
+                    data-testid="orders-empty-today"
+                    className="flex flex-col items-center gap-2 rounded-[12px] border border-dashed border-[var(--border)] bg-[var(--card)] px-4 py-7 text-center"
+                  >
+                    <strong className="text-[13.5px]">Sin pedidos capturados hoy (0)</strong>
+                    <span className="text-[12.5px] text-[var(--ink-muted)]">
+                      Los pedidos registrados en mostrador aparecerán aquí para editar datos o
+                      cancelar.
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => setActiveTab('capture')}
+                      className="gk-focus min-h-[32px] cursor-pointer rounded-[8px] border-0 bg-[var(--primary)] px-3 text-[12.5px] font-semibold text-[var(--primary-fg)]"
+                    >
+                      Capturar primer pedido
+                    </button>
+                  </div>
+                )
+              ) : (
+                <div className="flex flex-col gap-2">
+                  <div className="overflow-hidden rounded-[12px] border border-[var(--border)] bg-[var(--card)]">
+                    <table className="w-full border-collapse" aria-label="Tabla de pedidos del día">
+                      <thead>
+                        <tr className="border-b border-[var(--border)] bg-[var(--surface)] text-left text-[11px] font-bold uppercase tracking-[0.04em] text-[var(--ink-muted)]">
+                          <th className="px-2.5 py-2">Folio</th>
+                          <th className="px-2.5 py-2">Cliente / Domicilio</th>
+                          <th className="px-2.5 py-2">Estado</th>
+                          <th className="px-2.5 py-2">1er ETA</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {ordersList.map((order) => {
+                          const isSelected = selectedOrderId === order.id;
+                          return (
+                            <tr
+                              key={order.id}
+                              tabIndex={0}
+                              aria-selected={isSelected}
+                              onClick={() => handleSelectOrderRow(order.id)}
+                              onKeyDown={(e) => handleOrderRowKeyDown(e, order.id)}
+                              className={`gk-focus cursor-pointer border-b border-[var(--border)] last:border-b-0 ${
+                                isSelected
+                                  ? 'bg-[var(--muted)] outline-2 -outline-offset-2 outline-[var(--primary)]'
+                                  : 'hover:bg-[var(--surface)]'
+                              }`}
+                            >
+                              <td className="px-2.5 py-2 align-middle font-mono text-[12.5px] font-semibold">
+                                {order.erpFolio}
+                              </td>
+                              <td className="px-2.5 py-2 align-middle text-[12.5px]">
+                                <strong className="block font-semibold">
+                                  {order.customerNameSnapshot}
+                                </strong>
+                                <span className="block text-[11.5px] text-[var(--ink-muted)]">
+                                  {order.deliveryAddressSnapshot}
+                                </span>
+                              </td>
+                              <td className="px-2.5 py-2 align-middle">
+                                <span
+                                  className={`inline-block whitespace-nowrap rounded-full px-2 py-0.5 text-[11px] font-bold ${getOrderStatusPillClass(order.status)}`}
+                                >
+                                  {formatOrderStatusLabel(order.status)}
+                                </span>
+                              </td>
+                              <td className="tnum px-2.5 py-2 align-middle text-[12.5px]">
+                                {formatEtaMinutes(order.initialEtaSeconds)}
+                              </td>
+                            </tr>
+                          );
+                        })}
+                      </tbody>
+                    </table>
+                  </div>
+
+                  {ordersNextCursor && (
+                    <button
+                      type="button"
+                      disabled={ordersLoadingMore}
+                      onClick={() => void handleLoadMoreOrders()}
+                      className="gk-focus min-h-[32px] cursor-pointer self-center rounded-[8px] border border-[var(--border)] bg-[var(--card)] px-3 text-[12.5px] font-semibold text-[var(--ink)] disabled:opacity-45"
+                    >
+                      {ordersLoadingMore ? 'Cargando...' : 'Cargar más pedidos'}
+                    </button>
+                  )}
+                </div>
+              )}
+
+              {selectedOrderId && (
+                <div
+                  data-testid="order-detail-drawer"
+                  className="flex flex-col gap-2.5 rounded-[12px] border border-[var(--border)] border-l-4 border-l-[var(--primary)] bg-[var(--surface)] p-3.5"
+                >
+                  {detailLoading && !activeOrderDetail ? (
+                    <div className="text-[12.5px] text-[var(--ink-muted)]">
+                      Cargando detalle del pedido...
+                    </div>
+                  ) : detailError && !activeOrderDetail ? (
+                    <div
+                      role="alert"
+                      className="rounded-[8px] border border-[var(--border)] bg-[var(--danger-bg)] px-3 py-2 text-[12.5px] text-[var(--danger-fg)]"
+                    >
+                      {detailError}
+                    </div>
+                  ) : activeOrderDetail ? (
+                    <>
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <div className="flex items-center gap-2">
+                          <span className="font-mono text-[13px] font-bold">
+                            {activeOrderDetail.erpFolio}
+                          </span>
+                          <span>·</span>
+                          <strong className="text-[13px]">
+                            {formatOrderStatusLabel(activeOrderDetail.status)}
+                          </strong>
+                        </div>
+                        <span
+                          className={`inline-block rounded-full px-2.5 py-0.5 text-[11px] font-bold ${getOrderStatusPillClass(activeOrderDetail.status)}`}
+                        >
+                          {activeOrderDetail.status === 'capturado'
+                            ? 'Editable'
+                            : activeOrderDetail.status === 'cancelado'
+                              ? 'Cerrado'
+                              : 'Solo lectura'}
+                        </span>
+                      </div>
+
+                      {activeOrderDetail.status === 'capturado' && (
+                        <div className="text-[12px] text-[var(--ink-muted)]">
+                          Domicilio y pin quedan bloqueados después de guardar. Si la ubicación está
+                          mal, cancela y recaptura.
+                        </div>
+                      )}
+
+                      {activeOrderDetail.status === 'asignado' && (
+                        <div className="rounded-[8px] border border-[var(--border)] bg-[var(--warn-bg)] px-3 py-2 text-[12.5px] text-[var(--warn-fg)]">
+                          <strong className="block">Asignado a reparto · Solo lectura</strong>
+                          Si el cliente cancela, envía una solicitud inmediata al supervisor.
+                        </div>
+                      )}
+
+                      {activeOrderDetail.status === 'cancelacion_solicitada' && (
+                        <div className="rounded-[8px] border border-[var(--border)] bg-[var(--warn-bg)] px-3 py-2 text-[12.5px] text-[var(--warn-fg)]">
+                          <strong className="block">
+                            Cancelación solicitada · Solo lectura
+                          </strong>
+                          El aviso ya está pendiente en el tablero del supervisor.
+                        </div>
+                      )}
+
+                      {activeOrderDetail.status === 'cancelado' && (
+                        <div className="rounded-[8px] border border-[var(--border)] bg-[var(--card)] px-3 py-2 text-[12.5px] text-[var(--ink-muted)]">
+                          Cancelado en mostrador por{' '}
+                          <strong className="text-[var(--ink)]">
+                            {formatActorLabel(activeOrderDetail.cancelledBy, user)}
+                          </strong>
+                          {activeOrderDetail.cancelledAt && (
+                            <>
+                              {' '}
+                              (<span className="tnum">
+                                {formatTimeInTimezone(
+                                  activeOrderDetail.cancelledAt,
+                                  APP_TIMEZONE,
+                                )}
+                              </span>)
+                            </>
+                          )}
+                          . Aviso publicado en tablero.
+                        </div>
+                      )}
+
+                      {drawerSuccess && (
+                        <div
+                          role="status"
+                          className="rounded-[8px] border border-[var(--border)] bg-[var(--ok-bg)] px-3 py-2 text-[12.5px] text-[var(--ok-fg)]"
+                        >
+                          {drawerSuccess}
+                        </div>
+                      )}
+
+                      {drawerError && (
+                        <div
+                          role="alert"
+                          className="rounded-[8px] border border-[var(--border)] bg-[var(--danger-bg)] px-3 py-2 text-[12.5px] text-[var(--danger-fg)]"
+                        >
+                          {drawerError}
+                        </div>
+                      )}
+
+                      <form onSubmit={handleSaveOrderChanges} noValidate className="flex flex-col gap-2.5">
+                        <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                          <div className="flex flex-col gap-1">
+                            <label htmlFor="drawer-erp-folio" className="text-[12px] font-semibold">
+                              Folio ERP
+                            </label>
+                            <input
+                              id="drawer-erp-folio"
+                              value={drawerErpFolio}
+                              readOnly={!isDrawerEditable}
+                              onChange={(e) => setDrawerErpFolio(e.target.value)}
+                              className={`gk-focus min-h-[34px] rounded-[8px] border border-[var(--border)] px-2.5 font-mono text-[13px] ${
+                                isDrawerEditable
+                                  ? 'bg-[var(--card)] text-[var(--ink)]'
+                                  : 'bg-[var(--muted)] text-[var(--ink-muted)]'
+                              }`}
+                            />
+                            {drawerFieldErrors.erpFolio && (
+                              <span className="text-[11.5px] text-[var(--danger-fg)]">
+                                {drawerFieldErrors.erpFolio[0]}
+                              </span>
+                            )}
+                          </div>
+
+                          <div className="flex flex-col gap-1">
+                            <label
+                              htmlFor="drawer-probable-date"
+                              className="text-[12px] font-semibold"
+                            >
+                              Fecha probable
+                            </label>
+                            <input
+                              id="drawer-probable-date"
+                              type="date"
+                              value={drawerProbableDate}
+                              min={isDrawerEditable ? todayInTz : undefined}
+                              readOnly={!isDrawerEditable}
+                              onChange={(e) => setDrawerProbableDate(e.target.value)}
+                              className={`gk-focus tnum min-h-[34px] rounded-[8px] border border-[var(--border)] px-2.5 text-[13px] ${
+                                isDrawerEditable
+                                  ? 'bg-[var(--card)] text-[var(--ink)]'
+                                  : 'bg-[var(--muted)] text-[var(--ink-muted)]'
+                              }`}
+                            />
+                            {drawerFieldErrors.probableDeliveryDate && (
+                              <span className="text-[11.5px] text-[var(--danger-fg)]">
+                                {drawerFieldErrors.probableDeliveryDate[0]}
+                              </span>
+                            )}
+                          </div>
+
+                          <div className="flex flex-col gap-1 sm:col-span-2">
+                            <label
+                              htmlFor="drawer-customer-name"
+                              className="text-[12px] font-semibold"
+                            >
+                              Cliente
+                            </label>
+                            <input
+                              id="drawer-customer-name"
+                              value={drawerCustomerName}
+                              readOnly={!isDrawerEditable}
+                              onChange={(e) => setDrawerCustomerName(e.target.value)}
+                              className={`gk-focus min-h-[34px] rounded-[8px] border border-[var(--border)] px-2.5 text-[13px] ${
+                                isDrawerEditable
+                                  ? 'bg-[var(--card)] text-[var(--ink)]'
+                                  : 'bg-[var(--muted)] text-[var(--ink-muted)]'
+                              }`}
+                            />
+                            {drawerFieldErrors.customerName && (
+                              <span className="text-[11.5px] text-[var(--danger-fg)]">
+                                {drawerFieldErrors.customerName[0]}
+                              </span>
+                            )}
+                          </div>
+
+                          <div className="flex flex-col gap-1 sm:col-span-2">
+                            <div className="flex items-center justify-between">
+                              <label
+                                htmlFor="drawer-address-locked"
+                                className="text-[12px] font-semibold"
+                              >
+                                Domicilio
+                              </label>
+                              <span className="text-[11px] text-[var(--ink-muted)]">
+                                Bloqueado · INV-12
+                              </span>
+                            </div>
+                            <input
+                              id="drawer-address-locked"
+                              value={activeOrderDetail.deliveryAddressSnapshot}
+                              readOnly
+                              className="gk-focus min-h-[34px] cursor-not-allowed rounded-[8px] border border-[var(--border)] bg-[var(--muted)] px-2.5 text-[13px] text-[var(--ink-muted)]"
+                            />
+                            <div className="tnum flex flex-wrap items-center justify-between gap-2 text-[11.5px] text-[var(--ink-muted)]">
+                              <span className="font-mono">
+                                Pin congelado: {activeOrderDetail.deliveryLat.toFixed(6)},{' '}
+                                {activeOrderDetail.deliveryLng.toFixed(6)}
+                              </span>
+                              <span>
+                                1er ETA: {formatEtaMinutes(activeOrderDetail.initialEtaSeconds)} (
+                                {formatDistanceKm(activeOrderDetail.initialDistanceMeters)})
+                              </span>
+                            </div>
+                          </div>
+
+                          <div className="flex flex-col gap-1 sm:col-span-2">
+                            <label htmlFor="drawer-references" className="text-[12px] font-semibold">
+                              Referencias
+                            </label>
+                            <textarea
+                              id="drawer-references"
+                              rows={2}
+                              value={drawerReferences}
+                              readOnly={!isDrawerEditable}
+                              onChange={(e) => setDrawerReferences(e.target.value)}
+                              className={`gk-focus rounded-[8px] border border-[var(--border)] px-2.5 py-1.5 text-[13px] ${
+                                isDrawerEditable
+                                  ? 'bg-[var(--card)] text-[var(--ink)]'
+                                  : 'bg-[var(--muted)] text-[var(--ink-muted)]'
+                              }`}
+                            />
+                            {drawerFieldErrors.deliveryReferencesText && (
+                              <span className="text-[11.5px] text-[var(--danger-fg)]">
+                                {drawerFieldErrors.deliveryReferencesText[0]}
+                              </span>
+                            )}
+                          </div>
+
+                          <div className="flex flex-col gap-1">
+                            <label htmlFor="drawer-phone" className="text-[12px] font-semibold">
+                              Teléfono
+                            </label>
+                            <input
+                              id="drawer-phone"
+                              value={drawerPhone}
+                              readOnly={!isDrawerEditable}
+                              onChange={(e) => setDrawerPhone(e.target.value)}
+                              className={`gk-focus tnum min-h-[34px] rounded-[8px] border border-[var(--border)] px-2.5 text-[13px] ${
+                                isDrawerEditable
+                                  ? 'bg-[var(--card)] text-[var(--ink)]'
+                                  : 'bg-[var(--muted)] text-[var(--ink-muted)]'
+                              }`}
+                            />
+                            {drawerFieldErrors.contactPhone && (
+                              <span className="text-[11.5px] text-[var(--danger-fg)]">
+                                {drawerFieldErrors.contactPhone[0]}
+                              </span>
+                            )}
+                          </div>
+
+                          <div className="flex flex-col gap-1">
+                            <label htmlFor="drawer-window" className="text-[12px] font-semibold">
+                              Horarios de entrega
+                            </label>
+                            <input
+                              id="drawer-window"
+                              value={drawerWindow}
+                              readOnly={!isDrawerEditable}
+                              onChange={(e) => setDrawerWindow(e.target.value)}
+                              className={`gk-focus min-h-[34px] rounded-[8px] border border-[var(--border)] px-2.5 text-[13px] ${
+                                isDrawerEditable
+                                  ? 'bg-[var(--card)] text-[var(--ink)]'
+                                  : 'bg-[var(--muted)] text-[var(--ink-muted)]'
+                              }`}
+                            />
+                            {drawerFieldErrors.deliveryWindowText && (
+                              <span className="text-[11.5px] text-[var(--danger-fg)]">
+                                {drawerFieldErrors.deliveryWindowText[0]}
+                              </span>
+                            )}
+                          </div>
+
+                          <div className="flex flex-col gap-1 sm:col-span-2">
+                            <label htmlFor="drawer-notes" className="text-[12px] font-semibold">
+                              Observaciones
+                            </label>
+                            <textarea
+                              id="drawer-notes"
+                              rows={2}
+                              value={drawerNotes}
+                              readOnly={!isDrawerEditable}
+                              onChange={(e) => setDrawerNotes(e.target.value)}
+                              className={`gk-focus rounded-[8px] border border-[var(--border)] px-2.5 py-1.5 text-[13px] ${
+                                isDrawerEditable
+                                  ? 'bg-[var(--card)] text-[var(--ink)]'
+                                  : 'bg-[var(--muted)] text-[var(--ink-muted)]'
+                              }`}
+                            />
+                            {drawerFieldErrors.notes && (
+                              <span className="text-[11.5px] text-[var(--danger-fg)]">
+                                {drawerFieldErrors.notes[0]}
+                              </span>
+                            )}
+                          </div>
+                        </div>
+
+                        <div className="text-[11.5px] text-[var(--ink-muted)]">
+                          Capturado por{' '}
+                          <strong className="text-[var(--ink)]">
+                            {formatActorLabel(activeOrderDetail.createdBy, user)}
+                          </strong>{' '}
+                          ·{' '}
+                          <span className="tnum">
+                            {formatTimeInTimezone(activeOrderDetail.createdAt, APP_TIMEZONE)}
+                          </span>
+                        </div>
+
+                        {activeOrderDetail.status === 'capturado' && (
+                          <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
+                            <button
+                              type="button"
+                              disabled={drawerSaving}
+                              onClick={() => openCancelModal('direct')}
+                              className="gk-focus min-h-[34px] cursor-pointer rounded-[8px] border border-[var(--danger-fg)] bg-[var(--danger-bg)] px-3 text-[12.5px] font-semibold text-[var(--danger-fg)] disabled:opacity-45"
+                            >
+                              Cancelar pedido directo
+                            </button>
+                            <button
+                              type="submit"
+                              disabled={!isDrawerDirty || drawerSaving}
+                              className="gk-focus min-h-[34px] cursor-pointer rounded-[8px] border-0 bg-[var(--primary)] px-3.5 text-[13px] font-semibold text-[var(--primary-fg)] disabled:cursor-not-allowed disabled:opacity-45"
+                            >
+                              {drawerSaving ? 'Guardando...' : 'Guardar cambios'}
+                            </button>
+                          </div>
+                        )}
+
+                        {activeOrderDetail.status === 'asignado' && (
+                          <div className="flex justify-end pt-1">
+                            <button
+                              type="button"
+                              onClick={() => openCancelModal('request')}
+                              className="gk-focus min-h-[34px] cursor-pointer rounded-[8px] border border-[var(--danger-fg)] bg-[var(--danger-bg)] px-3 text-[12.5px] font-semibold text-[var(--danger-fg)]"
+                            >
+                              Solicitar cancelación al supervisor
+                            </button>
+                          </div>
+                        )}
+                      </form>
+
+                      {selectedOrderAudit.length > 0 && (
+                        <div className="mt-1 border-t border-[var(--border)] pt-2">
+                          <div className="mb-1 text-[11px] font-bold uppercase tracking-[0.04em] text-[var(--ink-muted)]">
+                            Historial de auditoría
+                          </div>
+                          <ul
+                            data-testid="order-audit-list"
+                            className="m-0 flex list-none flex-col gap-1 p-0 text-[12px]"
+                          >
+                            {selectedOrderAudit.map((ev) => (
+                              <li
+                                key={ev.id}
+                                className="flex flex-wrap items-center justify-between gap-2 rounded-[6px] bg-[var(--card)] px-2.5 py-1.5"
+                              >
+                                <span>
+                                  <strong>{formatAuditEventLabel(ev.eventType)}</strong> ·{' '}
+                                  <span className="text-[var(--ink-muted)]">
+                                    {formatActorLabel(ev.authorId, user)}
+                                  </span>
+                                </span>
+                                <span className="tnum text-[11px] text-[var(--ink-muted)]">
+                                  {formatTimeInTimezone(ev.createdAt, APP_TIMEZONE)}
+                                </span>
+                              </li>
+                            ))}
+                          </ul>
+                        </div>
+                      )}
+                    </>
+                  ) : null}
+                </div>
+              )}
+            </section>
+          )}
+        </aside>
 
         <section
           aria-label="Mapa de pin verificado"
@@ -1321,11 +2381,19 @@ export function MostradorPage() {
           <div className="pointer-events-none absolute left-3 right-3 top-3 z-10 flex flex-wrap items-start justify-between gap-2.5">
             <div className="flex flex-col gap-2">
               <div className="pointer-events-auto flex items-center gap-2 rounded-[8px] border border-[var(--border)] bg-[var(--card)] px-3 py-1.5 text-[12.5px]">
-                <strong>Pin de entrega:</strong>
+                <strong>{activeTab === 'orders' ? 'Pin congelado:' : 'Pin de entrega:'}</strong>
                 <span>
-                  {pin ? (
+                  {activeTab === 'orders' ? (
+                    activeMapPin ? (
+                      <span className="tnum font-mono">
+                        {activeMapPin.lat.toFixed(6)}, {activeMapPin.lng.toFixed(6)} · Solo lectura
+                      </span>
+                    ) : (
+                      'Selecciona un pedido para ver su pin congelado'
+                    )
+                  ) : activeMapPin ? (
                     <span className="tnum font-mono">
-                      {pin.lat.toFixed(6)}, {pin.lng.toFixed(6)}
+                      {activeMapPin.lat.toFixed(6)}, {activeMapPin.lng.toFixed(6)}
                     </span>
                   ) : (
                     'Haz clic o arrastra el pin en el mapa'
@@ -1347,37 +2415,48 @@ export function MostradorPage() {
                 libraries={['places', 'marker']}
                 onError={() => setMapsFailed(true)}
               >
-                <div className="pointer-events-none absolute left-3 top-14 z-10">
-                  <PlacesSearchControl
-                    biasCenter={initialCenter}
-                    disabled={!centerConfigured || interactionLocked}
-                    onSelectPlace={handleSelectPlace}
-                  />
-                </div>
+                {activeTab === 'capture' && (
+                  <div className="pointer-events-none absolute left-3 top-14 z-10">
+                    <PlacesSearchControl
+                      biasCenter={initialCenter}
+                      disabled={!centerConfigured || interactionLocked}
+                      onSelectPlace={handleSelectPlace}
+                    />
+                  </div>
+                )}
                 <Map
                   defaultCenter={initialCenter}
-                  center={cameraCenter}
+                  center={activeMapCenter}
                   defaultZoom={13}
                   mapId="geokontrol-mostrador"
                   mapTypeControl
-                  onCenterChanged={(ev) => setCameraCenter(ev.detail.center)}
+                  onCenterChanged={(ev) => {
+                    if (activeTab === 'capture') {
+                      setCameraCenter(ev.detail.center);
+                    }
+                  }}
                   onClick={(ev) => {
-                    if (!interactionLocked && ev.detail.latLng) {
+                    if (activeTab === 'capture' && !interactionLocked && ev.detail.latLng) {
                       updatePin(ev.detail.latLng.lat, ev.detail.latLng.lng);
                     }
                   }}
                   className="h-full min-h-[460px] w-full flex-1 lg:min-h-0"
                 >
-                  {distributionCenter && (
-                    <AdvancedMarker position={distributionCenter} title="Centro de distribución" />
-                  )}
-                  {pin && (
+                  {activeMapDistributionCenter && (
                     <AdvancedMarker
-                      position={pin}
-                      draggable={!interactionLocked}
-                      title="Pin de entrega"
+                      position={activeMapDistributionCenter}
+                      title="Centro de distribución"
+                    />
+                  )}
+                  {activeMapPin && (
+                    <AdvancedMarker
+                      position={activeMapPin}
+                      draggable={!mapReadOnly}
+                      title={
+                        activeTab === 'orders' ? 'Pin congelado de entrega' : 'Pin de entrega'
+                      }
                       onDragEnd={(ev) => {
-                        if (!interactionLocked && ev.latLng) {
+                        if (activeTab === 'capture' && !interactionLocked && ev.latLng) {
                           updatePin(ev.latLng.lat(), ev.latLng.lng());
                         }
                       }}
@@ -1388,11 +2467,11 @@ export function MostradorPage() {
             </MapErrorBoundary>
           ) : (
             <MostradorFallbackMap
-              mapCenter={initialCenter}
-              distributionCenter={distributionCenter}
-              pin={pin}
-              validation={validation}
-              disabled={interactionLocked}
+              mapCenter={activeTab === 'orders' ? activeMapCenter : initialCenter}
+              distributionCenter={activeMapDistributionCenter}
+              pin={activeMapPin}
+              validation={activeTab === 'capture' ? validation : null}
+              disabled={mapReadOnly}
               onSelectCoords={updatePin}
             />
           )}
@@ -1409,6 +2488,107 @@ export function MostradorPage() {
           </div>
         </section>
       </main>
+
+      {cancelModalMode && activeOrderDetail && (
+        <div
+          data-testid="cancel-order-modal"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="cancel-modal-title"
+          onClick={(e) => {
+            if (e.target === e.currentTarget) {
+              closeCancelModal();
+            }
+          }}
+          className="fixed inset-0 z-30 flex items-center justify-center bg-slate-900/55 p-5"
+        >
+          <div className="flex w-full max-w-[440px] flex-col gap-3 rounded-[12px] border border-[var(--border)] bg-[var(--card)] p-5 text-[var(--ink)]">
+            <div className="flex items-center justify-between gap-2">
+              <h3 id="cancel-modal-title" className="m-0 text-[16px] font-bold">
+                {cancelModalMode === 'direct'
+                  ? 'Confirmar cancelación directa'
+                  : 'Solicitar cancelación al supervisor'}
+              </h3>
+              <button
+                type="button"
+                aria-label="Cerrar modal"
+                disabled={cancelSubmitting}
+                onClick={closeCancelModal}
+                className="gk-focus cursor-pointer rounded-[8px] border border-[var(--border)] bg-[var(--surface)] px-2 py-1 text-[12.5px] font-semibold text-[var(--ink)] disabled:opacity-45"
+              >
+                ✕
+              </button>
+            </div>
+
+            <div className="text-[13px]">
+              {cancelModalMode === 'direct' ? (
+                <>
+                  El pedido <span className="font-mono font-bold">{activeOrderDetail.erpFolio}</span>{' '}
+                  pasará a estado <strong>Cancelado</strong> sin intervención del supervisor y
+                  publicará un aviso informativo en el tablero.
+                </>
+              ) : (
+                <>
+                  El pedido <span className="font-mono font-bold">{activeOrderDetail.erpFolio}</span>{' '}
+                  ya está asignado a reparto. Se enviará una solicitud de cancelación pendiente al
+                  tablero del supervisor.
+                </>
+              )}
+            </div>
+
+            <div className="flex flex-col gap-1">
+              <label
+                htmlFor="cancel-reason-input"
+                className="flex items-center justify-between text-[12px] font-semibold"
+              >
+                <span>Motivo breve</span>
+                <span className="text-[11px] font-normal text-[var(--ink-muted)]">Opcional</span>
+              </label>
+              <input
+                id="cancel-reason-input"
+                value={cancelReason}
+                maxLength={500}
+                disabled={cancelSubmitting}
+                onChange={(e) => setCancelReason(e.target.value)}
+                placeholder="Ej. Error en pin de entrega; se capturará nuevo pedido."
+                className="gk-focus min-h-[36px] rounded-[8px] border border-[var(--border)] bg-[var(--card)] px-2.5 text-[13px] text-[var(--ink)]"
+              />
+            </div>
+
+            {cancelModalError && (
+              <div
+                role="alert"
+                className="rounded-[8px] border border-[var(--border)] bg-[var(--danger-bg)] px-3 py-2 text-[12.5px] text-[var(--danger-fg)]"
+              >
+                {cancelModalError}
+              </div>
+            )}
+
+            <div className="flex justify-end gap-2">
+              <button
+                type="button"
+                disabled={cancelSubmitting}
+                onClick={closeCancelModal}
+                className="gk-focus min-h-[34px] cursor-pointer rounded-[8px] border border-[var(--border)] bg-[var(--surface)] px-3 text-[12.5px] font-semibold text-[var(--ink)] disabled:opacity-45"
+              >
+                Volver
+              </button>
+              <button
+                type="button"
+                disabled={cancelSubmitting}
+                onClick={() => void handleConfirmCancelModal()}
+                className="gk-focus min-h-[34px] cursor-pointer rounded-[8px] border border-[var(--danger-fg)] bg-[var(--danger-bg)] px-3 text-[12.5px] font-semibold text-[var(--danger-fg)] disabled:opacity-45"
+              >
+                {cancelSubmitting
+                  ? 'Procesando...'
+                  : cancelModalMode === 'direct'
+                    ? 'Confirmar cancelación'
+                    : 'Enviar solicitud'}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

@@ -46,6 +46,7 @@ const MIGRATION_FILES = [
   { version: '202612080002', file: '202612080002_osrm_validations_incidents.sql' },
   { version: '202612080003', file: '202612080003_orders_and_audit.sql' },
   { version: '202612080004', file: '202612080004_delivery_references.sql' },
+  { version: '202612080005', file: '202612080005_order_board_notices.sql' },
 ] as const;
 
 describe.skipIf(!TEST_DB_URL)('PostgreSQL 18 integration & concurrency suite', () => {
@@ -1011,5 +1012,215 @@ describe.skipIf(!TEST_DB_URL)('PostgreSQL 18 integration & concurrency suite', (
     });
     expect(yesterdayJointRes.statusCode).toBe(422);
     expect(yesterdayJointRes.json().code).toBe('JOINT_DELIVERY_INELIGIBLE');
+  });
+
+  it('supports E01-S4 order listing, detail, PATCH immutability, direct/requested cancellations, board-notices, and FOR UPDATE concurrency on PostgreSQL 18', async () => {
+    const adminLogin = await app.inject({
+      method: 'POST',
+      url: '/api/v1/auth/login',
+      payload: { username: 'r.salazar', password: 'AdminPassword123!' },
+    });
+    const adminCookie = parseSetCookieValue(adminLogin.headers['set-cookie']);
+
+    const createRoleUser = async (username: string, role: 'supervisor' | 'dueno') => {
+      await app.inject({
+        method: 'POST',
+        url: '/api/v1/admin/users',
+        cookies: { [SESSION_COOKIE_NAME]: adminCookie },
+        payload: {
+          username,
+          fullName: username,
+          role,
+          temporaryPassword: 'TempRolePass123!',
+        },
+      });
+      const l = await app.inject({
+        method: 'POST',
+        url: '/api/v1/auth/login',
+        payload: { username, password: 'TempRolePass123!' },
+      });
+      const cookie = parseSetCookieValue(l.headers['set-cookie']);
+      await app.inject({
+        method: 'POST',
+        url: '/api/v1/auth/change-password',
+        cookies: { [SESSION_COOKIE_NAME]: cookie },
+        payload: { currentPassword: 'TempRolePass123!', newPassword: 'FinalRolePass123!' },
+      });
+      return cookie;
+    };
+
+    const supervisorCookie = await createRoleUser('s.s4', 'supervisor');
+    const duenoCookie = await createRoleUser('d.s4', 'dueno');
+
+    const vLogin = await app.inject({
+      method: 'POST',
+      url: '/api/v1/auth/login',
+      payload: { username: 'v.mostrador', password: 'VendorFinal123!' },
+    });
+    const vendorCookie = parseSetCookieValue(vLogin.headers['set-cookie']);
+
+    const todayMx = getTodayInTimezone('America/Mexico_City');
+    const createOne = async (folio: string, jointWithId?: string, customerId?: string, deliveryPointId?: string) => {
+      const val = await app.inject({
+        method: 'POST',
+        url: '/api/v1/orders/validate-pin',
+        cookies: { [SESSION_COOKIE_NAME]: vendorCookie },
+        payload: { lat: 21.12, lng: -101.67 },
+      });
+      expect(val.statusCode).toBe(200);
+      const res = await app.inject({
+        method: 'POST',
+        url: '/api/v1/orders',
+        cookies: { [SESSION_COOKIE_NAME]: vendorCookie },
+        payload: {
+          erpFolio: folio,
+          probableDeliveryDate: todayMx,
+          ...(customerId ? { customerId } : {}),
+          customerName: 'Cliente S4 PG18',
+          ...(deliveryPointId ? { deliveryPointId } : {}),
+          deliveryAddressText: 'Av. S4 100',
+          deliveryReferencesText: 'Portón S4',
+          contactPhone: '477 222 3344',
+          deliveryWindowText: '09:00 a 14:00',
+          notes: 'Nota S4',
+          lat: 21.12,
+          lng: -101.67,
+          validationId: val.json().validationId,
+          ...(jointWithId ? { jointDeliveryWithOrderId: jointWithId } : {}),
+        },
+      });
+      expect(res.statusCode).toBe(201);
+      return res.json().order;
+    };
+
+    const o1 = await createOne('REM-S4-1');
+    const o2 = await createOne('REM-S4-2', o1.id, o1.customerId, o1.deliveryPointId);
+
+    // List orders: admin -> 403; vendedor/supervisor/dueno -> 200 with counts.total independent of limit
+    const adminList = await app.inject({
+      method: 'GET',
+      url: '/api/v1/orders',
+      cookies: { [SESSION_COOKIE_NAME]: adminCookie },
+    });
+    expect(adminList.statusCode).toBe(403);
+
+    const pagedList = await app.inject({
+      method: 'GET',
+      url: '/api/v1/orders?limit=1',
+      cookies: { [SESSION_COOKIE_NAME]: vendorCookie },
+    });
+    expect(pagedList.statusCode).toBe(200);
+    expect(pagedList.json().items).toHaveLength(1);
+    expect(pagedList.json().counts.total).toBeGreaterThanOrEqual(2);
+    expect(pagedList.json().nextCursor).toBeTruthy();
+
+    // PATCH validation: location immutable + empty {} + valid partial edit
+    const locPatch = await app.inject({
+      method: 'PATCH',
+      url: `/api/v1/orders/${o1.id}`,
+      cookies: { [SESSION_COOKIE_NAME]: vendorCookie },
+      payload: { deliveryLat: 21.5 },
+    });
+    expect(locPatch.statusCode).toBe(400);
+    expect(locPatch.json().code).toBe('LOCATION_FIELDS_IMMUTABLE');
+
+    const emptyPatch = await app.inject({
+      method: 'PATCH',
+      url: `/api/v1/orders/${o1.id}`,
+      cookies: { [SESSION_COOKIE_NAME]: vendorCookie },
+      payload: {},
+    });
+    expect(emptyPatch.statusCode).toBe(400);
+    expect(emptyPatch.json().code).toBe('EMPTY_PATCH_PAYLOAD');
+
+    const validPatch = await app.inject({
+      method: 'PATCH',
+      url: `/api/v1/orders/${o1.id}`,
+      cookies: { [SESSION_COOKIE_NAME]: vendorCookie },
+      payload: { customerName: 'Nombre Snapshot Editado', deliveryReferencesText: 'Portón Nuevo' },
+    });
+    expect(validPatch.statusCode).toBe(200);
+    expect(validPatch.json().order.customerNameSnapshot).toBe('Nombre Snapshot Editado');
+
+    const custCheck = await pool.query<{ name: string }>(`SELECT name FROM customers WHERE id = $1`, [
+      o1.customerId,
+    ]);
+    expect(custCheck.rows[0]!.name).toBe('Cliente S4 PG18');
+
+    // Concurrent PATCH + /cancel on o1 serialized via FOR UPDATE
+    const [patchRace, cancelRace] = await Promise.all([
+      app.inject({
+        method: 'PATCH',
+        url: `/api/v1/orders/${o1.id}`,
+        cookies: { [SESSION_COOKIE_NAME]: vendorCookie },
+        payload: { notes: 'Edit concurrente' },
+      }),
+      app.inject({
+        method: 'POST',
+        url: `/api/v1/orders/${o1.id}/cancel`,
+        cookies: { [SESSION_COOKIE_NAME]: vendorCookie },
+      }),
+    ]);
+    expect([patchRace.statusCode, cancelRace.statusCode]).toContain(200);
+    expect(cancelRace.statusCode).toBe(200);
+    expect(cancelRace.json().order.status).toBe('cancelado');
+    expect(cancelRace.json().order.jointDeliveryGroupId).toBeNull();
+
+    // Fixture SQL: set o2 to asignado -> PATCH 409, /cancel 409 ORDER_ALREADY_ASSIGNED, /request-cancellation 200
+    await pool.query(`UPDATE orders SET status = 'asignado' WHERE id = $1`, [o2.id]);
+
+    const patchAssigned = await app.inject({
+      method: 'PATCH',
+      url: `/api/v1/orders/${o2.id}`,
+      cookies: { [SESSION_COOKIE_NAME]: vendorCookie },
+      payload: { notes: 'No debe dejar' },
+    });
+    expect(patchAssigned.statusCode).toBe(409);
+    expect(patchAssigned.json().code).toBe('ORDER_NOT_EDITABLE_IN_STATUS');
+
+    const cancelAssigned = await app.inject({
+      method: 'POST',
+      url: `/api/v1/orders/${o2.id}/cancel`,
+      cookies: { [SESSION_COOKIE_NAME]: vendorCookie },
+      payload: { reason: 'Intento directo' },
+    });
+    expect(cancelAssigned.statusCode).toBe(409);
+    expect(cancelAssigned.json().code).toBe('ORDER_ALREADY_ASSIGNED');
+
+    const reqCancelRes = await app.inject({
+      method: 'POST',
+      url: `/api/v1/orders/${o2.id}/request-cancellation`,
+      cookies: { [SESSION_COOKIE_NAME]: vendorCookie },
+      payload: { reason: 'Cliente canceló por teléfono' },
+    });
+    expect(reqCancelRes.statusCode).toBe(200);
+    expect(reqCancelRes.json().order.status).toBe('cancelacion_solicitada');
+    expect(reqCancelRes.json().order.cancelledBy).toBeNull();
+
+    // Board notices visible to supervisor & dueno; forbidden to vendedor
+    const vendorNotices = await app.inject({
+      method: 'GET',
+      url: '/api/v1/board-notices',
+      cookies: { [SESSION_COOKIE_NAME]: vendorCookie },
+    });
+    expect(vendorNotices.statusCode).toBe(403);
+
+    const supNotices = await app.inject({
+      method: 'GET',
+      url: '/api/v1/board-notices?status=pending',
+      cookies: { [SESSION_COOKIE_NAME]: supervisorCookie },
+    });
+    expect(supNotices.statusCode).toBe(200);
+    expect(supNotices.json().items.some((n: { orderId: string }) => n.orderId === o2.id)).toBe(true);
+
+    const duenoNotices = await app.inject({
+      method: 'GET',
+      url: '/api/v1/board-notices?noticeType=direct_cancellation_notice',
+      cookies: { [SESSION_COOKIE_NAME]: duenoCookie },
+    });
+    expect(duenoNotices.statusCode).toBe(200);
+    expect(duenoNotices.json().items.some((n: { orderId: string }) => n.orderId === o1.id)).toBe(
+      true,
+    );
   });
 });

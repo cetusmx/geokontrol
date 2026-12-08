@@ -1,22 +1,34 @@
 import type { FastifyInstance } from 'fastify';
 import type { ZodTypeProvider } from 'fastify-type-provider-zod';
-import type { Pool } from 'pg';
+import type { Pool, PoolClient } from 'pg';
 import {
   AppError,
+  CancelOrderRequestSchema,
+  CancelOrderResponseSchema,
   CreateOrderRequestSchema,
   CreateOrderResponseSchema,
   CustomerSearchQuerySchema,
   CustomerSearchResponseSchema,
   ERROR_CODES,
+  GetOrderDetailResponseSchema,
+  ListOrdersQuerySchema,
+  ListOrdersResponseSchema,
+  OrderIdParamsSchema,
+  PatchOrderRequestSchema,
+  PatchOrderResponseSchema,
   ValidatePinRequestSchema,
   ValidatePinResponseSchema,
+  getTodayInTimezone,
   isPastDateInTimezone,
   normalizeCustomerName,
   type ActiveTodayOrder,
   type CustomerSearchItem,
   type DeliveryPoint,
+  type OrderAuditEvent,
+  type OrderAuditEventType,
   type OrderDetail,
   type OrderStatus,
+  type OrderSummary,
   type OsrmOutcome,
 } from '@geokontrol/core';
 import { withTransaction } from '../db.js';
@@ -29,6 +41,46 @@ export interface OrdersRoutesOptions {
 }
 
 const COORD_TOLERANCE = 1e-6;
+
+const IMMUTABLE_LOCATION_KEYS = [
+  'addressText',
+  'lat',
+  'lng',
+  'deliveryAddressText',
+  'deliveryLat',
+  'deliveryLng',
+  'deliveryPointId',
+] as const;
+
+const ORDER_DETAIL_COLUMNS = `
+  id,
+  erp_folio,
+  probable_delivery_date::text AS probable_delivery_date,
+  customer_id,
+  customer_name_snapshot,
+  delivery_point_id,
+  delivery_address_snapshot,
+  delivery_references_snapshot,
+  delivery_lat,
+  delivery_lng,
+  contact_phone,
+  delivery_window_text,
+  notes,
+  dist_center_lat,
+  dist_center_lng,
+  initial_eta_seconds,
+  initial_distance_meters,
+  osrm_snap_distance_meters,
+  osrm_validation_id,
+  joint_delivery_group_id,
+  status,
+  created_by,
+  created_at,
+  updated_by,
+  updated_at,
+  cancelled_by,
+  cancelled_at
+`;
 
 interface CompanyCenterRow {
   dist_center_lat: string | null;
@@ -108,6 +160,79 @@ function mapOrderDetail(row: OrderRow): OrderDetail {
     cancelledBy: row.cancelled_by,
     cancelledAt: row.cancelled_at ? new Date(row.cancelled_at).toISOString() : null,
   };
+}
+
+interface OrderSummaryRow {
+  id: string;
+  erp_folio: string;
+  probable_delivery_date: string;
+  customer_id: string;
+  customer_name_snapshot: string;
+  delivery_address_snapshot: string;
+  delivery_lat: string;
+  delivery_lng: string;
+  initial_eta_seconds: number;
+  initial_distance_meters: number;
+  joint_delivery_group_id: string | null;
+  status: OrderStatus;
+  created_by: string;
+  created_at: Date | string;
+  updated_at: Date | string;
+}
+
+interface OrderAuditEventRow {
+  id: string;
+  order_id: string;
+  event_type: OrderAuditEventType;
+  payload: Record<string, unknown>;
+  author_id: string;
+  created_at: Date | string;
+}
+
+function mapOrderSummary(row: OrderSummaryRow): OrderSummary {
+  return {
+    id: row.id,
+    erpFolio: row.erp_folio,
+    probableDeliveryDate: row.probable_delivery_date,
+    customerId: row.customer_id,
+    customerNameSnapshot: row.customer_name_snapshot,
+    deliveryAddressSnapshot: row.delivery_address_snapshot,
+    deliveryLat: Number(row.delivery_lat),
+    deliveryLng: Number(row.delivery_lng),
+    initialEtaSeconds: Number(row.initial_eta_seconds),
+    initialDistanceMeters: Number(row.initial_distance_meters),
+    jointDeliveryGroupId: row.joint_delivery_group_id,
+    status: row.status,
+    createdBy: row.created_by,
+    createdAt: new Date(row.created_at).toISOString(),
+    updatedAt: new Date(row.updated_at).toISOString(),
+  };
+}
+
+function mapOrderAuditEvent(row: OrderAuditEventRow): OrderAuditEvent {
+  return {
+    id: row.id,
+    orderId: row.order_id,
+    eventType: row.event_type,
+    payload: row.payload,
+    authorId: row.author_id,
+    createdAt: new Date(row.created_at).toISOString(),
+  };
+}
+
+async function lockOrderForUpdate(client: PoolClient, orderId: string): Promise<OrderRow> {
+  const res = await client.query<OrderRow>(
+    `SELECT ${ORDER_DETAIL_COLUMNS}
+     FROM orders
+     WHERE id = $1
+     FOR UPDATE`,
+    [orderId],
+  );
+  const row = res.rows[0];
+  if (!row) {
+    throw new AppError(404, ERROR_CODES.ORDER_NOT_FOUND, 'Pedido no encontrado.');
+  }
+  return row;
 }
 
 function coordsDiffer(a: number, b: number): boolean {
@@ -787,6 +912,496 @@ export async function ordersRoutes(
       });
 
       return reply.status(201).send({ order: createdOrder });
+    },
+  );
+
+  app.get(
+    '/api/v1/orders',
+    {
+      config: { roles: ['vendedor', 'supervisor', 'dueno'] },
+      schema: {
+        querystring: ListOrdersQuerySchema,
+        response: { 200: ListOrdersResponseSchema },
+      },
+    },
+    async (request) => {
+      const { date, q, status, limit, cursor } = request.query;
+      const effectiveDate = date ?? getTodayInTimezone(options.appTimezone);
+
+      const baseConditions: string[] = [`(created_at AT TIME ZONE $1)::date = $2::date`];
+      const baseParams: unknown[] = [options.appTimezone, effectiveDate];
+
+      if (status) {
+        baseParams.push(status);
+        baseConditions.push(`status = $${baseParams.length}`);
+      }
+
+      if (q) {
+        baseParams.push(escapeLikePattern(q));
+        const qParam = `$${baseParams.length}`;
+        baseConditions.push(
+          `(erp_folio ILIKE '%' || ${qParam} || '%' ESCAPE '\\' OR customer_name_snapshot ILIKE '%' || ${qParam} || '%' ESCAPE '\\' OR delivery_address_snapshot ILIKE '%' || ${qParam} || '%' ESCAPE '\\')`,
+        );
+      }
+
+      const baseWhereClause = baseConditions.join(' AND ');
+      const countRes = await options.pool.query<{ total: number }>(
+        `SELECT count(*)::int AS total
+         FROM orders
+         WHERE ${baseWhereClause}`,
+        baseParams,
+      );
+      const total = countRes.rows[0]?.total ?? 0;
+
+      const pageConditions = [...baseConditions];
+      const pageParams = [...baseParams];
+
+      if (cursor) {
+        const cursorRes = await options.pool.query<{
+          id: string;
+          created_at: Date | string;
+        }>(`SELECT id, created_at FROM orders WHERE id = $1`, [cursor]);
+        const cursorRow = cursorRes.rows[0];
+        if (!cursorRow) {
+          return {
+            items: [],
+            counts: { total },
+            nextCursor: null,
+          };
+        }
+        pageParams.push(cursorRow.created_at, cursorRow.id);
+        pageConditions.push(
+          `(created_at, id) < ($${pageParams.length - 1}, $${pageParams.length})`,
+        );
+      }
+
+      const fetchLimit = limit + 1;
+      pageParams.push(fetchLimit);
+
+      const listRes = await options.pool.query<OrderSummaryRow>(
+        `SELECT
+           id,
+           erp_folio,
+           probable_delivery_date::text AS probable_delivery_date,
+           customer_id,
+           customer_name_snapshot,
+           delivery_address_snapshot,
+           delivery_lat,
+           delivery_lng,
+           initial_eta_seconds,
+           initial_distance_meters,
+           joint_delivery_group_id,
+           status,
+           created_by,
+           created_at,
+           updated_at
+         FROM orders
+         WHERE ${pageConditions.join(' AND ')}
+         ORDER BY created_at DESC, id DESC
+         LIMIT $${pageParams.length}`,
+        pageParams,
+      );
+
+      const hasMore = listRes.rows.length > limit;
+      const slice = hasMore ? listRes.rows.slice(0, limit) : listRes.rows;
+      const lastItem = slice[slice.length - 1];
+
+      return {
+        items: slice.map(mapOrderSummary),
+        counts: { total },
+        nextCursor: hasMore && lastItem ? lastItem.id : null,
+      };
+    },
+  );
+
+  app.get(
+    '/api/v1/orders/:id',
+    {
+      config: { roles: ['vendedor', 'supervisor', 'dueno'] },
+      schema: {
+        params: OrderIdParamsSchema,
+        response: { 200: GetOrderDetailResponseSchema },
+      },
+    },
+    async (request) => {
+      const { id } = request.params;
+
+      const orderRes = await options.pool.query<OrderRow>(
+        `SELECT ${ORDER_DETAIL_COLUMNS}
+         FROM orders
+         WHERE id = $1`,
+        [id],
+      );
+      const orderRow = orderRes.rows[0];
+      if (!orderRow) {
+        throw new AppError(404, ERROR_CODES.ORDER_NOT_FOUND, 'Pedido no encontrado.');
+      }
+
+      const auditRes = await options.pool.query<OrderAuditEventRow>(
+        `SELECT id, order_id, event_type, payload, author_id, created_at
+         FROM order_audit_events
+         WHERE order_id = $1
+         ORDER BY created_at ASC, id ASC`,
+        [id],
+      );
+
+      return {
+        order: mapOrderDetail(orderRow),
+        auditEvents: auditRes.rows.map(mapOrderAuditEvent),
+      };
+    },
+  );
+
+  app.patch(
+    '/api/v1/orders/:id',
+    {
+      config: { roles: ['vendedor'] },
+      preValidation: async (request) => {
+        const rawBody = request.body;
+        if (rawBody !== null && typeof rawBody === 'object' && !Array.isArray(rawBody)) {
+          const invalidKeys = IMMUTABLE_LOCATION_KEYS.filter((key) => Object.hasOwn(rawBody, key));
+          if (invalidKeys.length > 0) {
+            const fields: Record<string, string[]> = {};
+            for (const key of invalidKeys) {
+              fields[key] = ['El domicilio y el pin de entrega son inmutables tras guardar.'];
+            }
+            throw new AppError(
+              400,
+              ERROR_CODES.LOCATION_FIELDS_IMMUTABLE,
+              'El domicilio y las coordenadas del pedido son inmutables después de guardar.',
+              fields,
+            );
+          }
+        }
+      },
+      schema: {
+        params: OrderIdParamsSchema,
+        body: PatchOrderRequestSchema,
+        response: { 200: PatchOrderResponseSchema },
+      },
+    },
+    async (request) => {
+      const actor = request.authUser!;
+      const { id } = request.params;
+      const {
+        erpFolio,
+        probableDeliveryDate,
+        customerName,
+        deliveryReferencesText,
+        contactPhone,
+        deliveryWindowText,
+        notes,
+      } = request.body;
+
+      if (
+        erpFolio === undefined &&
+        probableDeliveryDate === undefined &&
+        customerName === undefined &&
+        deliveryReferencesText === undefined &&
+        contactPhone === undefined &&
+        deliveryWindowText === undefined &&
+        notes === undefined
+      ) {
+        throw new AppError(
+          400,
+          ERROR_CODES.EMPTY_PATCH_PAYLOAD,
+          'Debes enviar al menos un campo permitido para actualizar.',
+        );
+      }
+
+      const updatedOrder = await withTransaction(options.pool, async (client) => {
+        const current = await lockOrderForUpdate(client, id);
+
+        if (current.status !== 'capturado') {
+          throw new AppError(
+            409,
+            ERROR_CODES.ORDER_NOT_EDITABLE_IN_STATUS,
+            'El pedido solo puede editarse mientras está en estado capturado.',
+          );
+        }
+
+        if (
+          probableDeliveryDate !== undefined &&
+          probableDeliveryDate !== current.probable_delivery_date &&
+          isPastDateInTimezone(probableDeliveryDate, options.appTimezone)
+        ) {
+          throw new AppError(400, ERROR_CODES.VALIDATION_ERROR, 'Datos de entrada inválidos.', {
+            probableDeliveryDate: [
+              'La fecha probable de entrega no puede ser anterior a hoy.',
+            ],
+          });
+        }
+
+        const nextErpFolio = erpFolio !== undefined ? erpFolio : current.erp_folio;
+        const nextProbableDeliveryDate =
+          probableDeliveryDate !== undefined
+            ? probableDeliveryDate
+            : current.probable_delivery_date;
+        const nextCustomerName =
+          customerName !== undefined ? customerName : current.customer_name_snapshot;
+        const nextDeliveryReferences =
+          deliveryReferencesText !== undefined
+            ? deliveryReferencesText
+            : current.delivery_references_snapshot;
+        const nextContactPhone =
+          contactPhone !== undefined ? contactPhone : current.contact_phone;
+        const nextDeliveryWindow =
+          deliveryWindowText !== undefined ? deliveryWindowText : current.delivery_window_text;
+        const nextNotes = notes !== undefined ? notes : current.notes;
+
+        const updateRes = await client.query<OrderRow>(
+          `UPDATE orders
+           SET erp_folio = $2,
+               probable_delivery_date = $3::date,
+               customer_name_snapshot = $4,
+               delivery_references_snapshot = $5,
+               contact_phone = $6,
+               delivery_window_text = $7,
+               notes = $8,
+               updated_by = $9,
+               updated_at = now()
+           WHERE id = $1
+           RETURNING ${ORDER_DETAIL_COLUMNS}`,
+          [
+            id,
+            nextErpFolio,
+            nextProbableDeliveryDate,
+            nextCustomerName,
+            nextDeliveryReferences,
+            nextContactPhone,
+            nextDeliveryWindow,
+            nextNotes,
+            actor.id,
+          ],
+        );
+        const updatedRow = updateRes.rows[0]!;
+
+        const changes: Record<string, { from: unknown; to: unknown }> = {};
+        if (erpFolio !== undefined && nextErpFolio !== current.erp_folio) {
+          changes.erpFolio = { from: current.erp_folio, to: nextErpFolio };
+        }
+        if (
+          probableDeliveryDate !== undefined &&
+          nextProbableDeliveryDate !== current.probable_delivery_date
+        ) {
+          changes.probableDeliveryDate = {
+            from: current.probable_delivery_date,
+            to: nextProbableDeliveryDate,
+          };
+        }
+        if (customerName !== undefined && nextCustomerName !== current.customer_name_snapshot) {
+          changes.customerName = {
+            from: current.customer_name_snapshot,
+            to: nextCustomerName,
+          };
+        }
+        if (
+          deliveryReferencesText !== undefined &&
+          nextDeliveryReferences !== current.delivery_references_snapshot
+        ) {
+          changes.deliveryReferencesText = {
+            from: current.delivery_references_snapshot,
+            to: nextDeliveryReferences,
+          };
+        }
+        if (contactPhone !== undefined && nextContactPhone !== current.contact_phone) {
+          changes.contactPhone = { from: current.contact_phone, to: nextContactPhone };
+        }
+        if (
+          deliveryWindowText !== undefined &&
+          nextDeliveryWindow !== current.delivery_window_text
+        ) {
+          changes.deliveryWindowText = {
+            from: current.delivery_window_text,
+            to: nextDeliveryWindow,
+          };
+        }
+        if (notes !== undefined && nextNotes !== current.notes) {
+          changes.notes = { from: current.notes, to: nextNotes };
+        }
+
+        await client.query(
+          `INSERT INTO order_audit_events (order_id, event_type, payload, author_id)
+           VALUES ($1, $2, $3::jsonb, $4)`,
+          [updatedRow.id, 'edited', JSON.stringify({ changes }), actor.id],
+        );
+
+        return mapOrderDetail(updatedRow);
+      });
+
+      return { order: updatedOrder };
+    },
+  );
+
+  app.post(
+    '/api/v1/orders/:id/cancel',
+    {
+      config: { roles: ['vendedor'] },
+      schema: {
+        params: OrderIdParamsSchema,
+        body: CancelOrderRequestSchema,
+        response: { 200: CancelOrderResponseSchema },
+      },
+    },
+    async (request) => {
+      const actor = request.authUser!;
+      const { id } = request.params;
+      const reason = request.body?.reason ?? null;
+
+      const updatedOrder = await withTransaction(options.pool, async (client) => {
+        const current = await lockOrderForUpdate(client, id);
+
+        if (current.status === 'asignado') {
+          throw new AppError(
+            409,
+            ERROR_CODES.ORDER_ALREADY_ASSIGNED,
+            'El pedido ya fue asignado a reparto. Solicita la cancelación al supervisor.',
+          );
+        }
+
+        if (current.status !== 'capturado') {
+          throw new AppError(
+            409,
+            ERROR_CODES.ORDER_NOT_CANCELLABLE_IN_STATUS,
+            'El pedido no puede cancelarse directamente en su estado actual.',
+          );
+        }
+
+        const updateRes = await client.query<OrderRow>(
+          `UPDATE orders
+           SET status = 'cancelado',
+               joint_delivery_group_id = NULL,
+               cancelled_by = $2,
+               cancelled_at = now(),
+               updated_by = $2,
+               updated_at = now()
+           WHERE id = $1
+           RETURNING ${ORDER_DETAIL_COLUMNS}`,
+          [id, actor.id],
+        );
+        const updatedRow = updateRes.rows[0]!;
+
+        await client.query(
+          `INSERT INTO order_audit_events (order_id, event_type, payload, author_id)
+           VALUES ($1, $2, $3::jsonb, $4)`,
+          [
+            updatedRow.id,
+            'direct_cancelled',
+            JSON.stringify({
+              reason,
+              previousStatus: current.status,
+              clearedJointDeliveryGroupId: current.joint_delivery_group_id,
+            }),
+            actor.id,
+          ],
+        );
+
+        await client.query(
+          `INSERT INTO order_board_notices (
+             order_id,
+             notice_type,
+             status,
+             erp_folio_snapshot,
+             customer_name_snapshot,
+             reason,
+             created_by
+           )
+           VALUES ($1, $2, $3, $4, $5, $6, $7)`,
+          [
+            updatedRow.id,
+            'direct_cancellation_notice',
+            'info',
+            updatedRow.erp_folio,
+            updatedRow.customer_name_snapshot,
+            reason,
+            actor.id,
+          ],
+        );
+
+        return mapOrderDetail(updatedRow);
+      });
+
+      return { order: updatedOrder };
+    },
+  );
+
+  app.post(
+    '/api/v1/orders/:id/request-cancellation',
+    {
+      config: { roles: ['vendedor'] },
+      schema: {
+        params: OrderIdParamsSchema,
+        body: CancelOrderRequestSchema,
+        response: { 200: CancelOrderResponseSchema },
+      },
+    },
+    async (request) => {
+      const actor = request.authUser!;
+      const { id } = request.params;
+      const reason = request.body?.reason ?? null;
+
+      const updatedOrder = await withTransaction(options.pool, async (client) => {
+        const current = await lockOrderForUpdate(client, id);
+
+        if (current.status !== 'asignado') {
+          throw new AppError(
+            409,
+            ERROR_CODES.ORDER_NOT_ASSIGNED_FOR_REQUEST,
+            'Solo se puede solicitar cancelación al supervisor cuando el pedido está en estado asignado.',
+          );
+        }
+
+        const updateRes = await client.query<OrderRow>(
+          `UPDATE orders
+           SET status = 'cancelacion_solicitada',
+               updated_by = $2,
+               updated_at = now()
+           WHERE id = $1
+           RETURNING ${ORDER_DETAIL_COLUMNS}`,
+          [id, actor.id],
+        );
+        const updatedRow = updateRes.rows[0]!;
+
+        await client.query(
+          `INSERT INTO order_audit_events (order_id, event_type, payload, author_id)
+           VALUES ($1, $2, $3::jsonb, $4)`,
+          [
+            updatedRow.id,
+            'cancellation_requested',
+            JSON.stringify({
+              reason,
+              previousStatus: current.status,
+            }),
+            actor.id,
+          ],
+        );
+
+        await client.query(
+          `INSERT INTO order_board_notices (
+             order_id,
+             notice_type,
+             status,
+             erp_folio_snapshot,
+             customer_name_snapshot,
+             reason,
+             created_by
+           )
+           VALUES ($1, $2, $3, $4, $5, $6, $7)`,
+          [
+            updatedRow.id,
+            'cancellation_requested',
+            'pending',
+            updatedRow.erp_folio,
+            updatedRow.customer_name_snapshot,
+            reason,
+            actor.id,
+          ],
+        );
+
+        return mapOrderDetail(updatedRow);
+      });
+
+      return { order: updatedOrder };
     },
   );
 }

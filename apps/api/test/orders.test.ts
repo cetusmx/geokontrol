@@ -1,7 +1,15 @@
 import crypto from 'node:crypto';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { Pool } from 'pg';
-import { getTodayInTimezone, type OrderStatus, type OsrmOutcome, type Role, type UserStatus } from '@geokontrol/core';
+import {
+  getTodayInTimezone,
+  type BoardNoticeStatus,
+  type BoardNoticeType,
+  type OrderStatus,
+  type OsrmOutcome,
+  type Role,
+  type UserStatus,
+} from '@geokontrol/core';
 import { buildApp } from '../src/app.js';
 import { SESSION_COOKIE_NAME } from '../src/auth/session.js';
 import { seedInitialAdmin } from '../src/admin/seed.js';
@@ -129,6 +137,20 @@ interface AuditRecord {
   created_at: Date;
 }
 
+interface BoardNoticeRecord {
+  id: string;
+  order_id: string;
+  notice_type: BoardNoticeType;
+  status: BoardNoticeStatus;
+  erp_folio_snapshot: string;
+  customer_name_snapshot: string;
+  reason: string | null;
+  created_by: string;
+  created_at: Date;
+  resolved_by: string | null;
+  resolved_at: Date | null;
+}
+
 function createOrdersInMemoryPool() {
   const users = new Map<string, UserRecord>();
   const sessions = new Map<string, SessionRecord>();
@@ -139,7 +161,50 @@ function createOrdersInMemoryPool() {
   const deliveryPoints = new Map<string, DeliveryPointRecord>();
   const orders = new Map<string, OrderRecord>();
   const auditEvents: AuditRecord[] = [];
+  const boardNotices = new Map<string, BoardNoticeRecord>();
   let txLock: Promise<void> = Promise.resolve();
+
+  const filterOrdersForList = (normalized: string, params: unknown[]) => {
+    const tz = String(params[0]);
+    const effectiveDate = String(params[1]);
+    let idx = 2;
+    let statusFilter: string | null = null;
+    if (normalized.includes('AND status = $')) {
+      statusFilter = String(params[idx++]);
+    }
+    let qLower: string | null = null;
+    if (normalized.includes('erp_folio ILIKE')) {
+      const escaped = String(params[idx++]);
+      qLower = escaped.replace(/\\(.)/g, '$1').toLowerCase();
+    }
+    let cursorTs: Date | null = null;
+    let cursorId: string | null = null;
+    if (normalized.includes('(created_at, id) <')) {
+      cursorTs = new Date(params[idx++] as Date | string);
+      cursorId = String(params[idx++]);
+    }
+
+    return [...orders.values()]
+      .filter((o) => {
+        if (getTodayInTimezone(tz, o.created_at) !== effectiveDate) return false;
+        if (statusFilter && o.status !== statusFilter) return false;
+        if (
+          qLower !== null &&
+          !o.erp_folio.toLowerCase().includes(qLower) &&
+          !o.customer_name_snapshot.toLowerCase().includes(qLower) &&
+          !o.delivery_address_snapshot.toLowerCase().includes(qLower)
+        ) {
+          return false;
+        }
+        if (cursorTs && cursorId) {
+          const ot = o.created_at.getTime();
+          const ct = cursorTs.getTime();
+          if (ot > ct || (ot === ct && o.id >= cursorId)) return false;
+        }
+        return true;
+      })
+      .sort((a, b) => b.created_at.getTime() - a.created_at.getTime() || b.id.localeCompare(a.id));
+  };
 
   const runQuery = async (sql: string, params: unknown[] = []) => {
     const normalized = sql.replace(/\s+/g, ' ').trim();
@@ -552,6 +617,162 @@ function createOrdersInMemoryPool() {
       return { rows: [], rowCount: 1 };
     }
 
+    if (normalized.startsWith('SELECT count(*)::int AS total FROM orders WHERE')) {
+      const matched = filterOrdersForList(normalized, params);
+      return { rows: [{ total: matched.length }], rowCount: 1 };
+    }
+
+    if (normalized.startsWith('SELECT id, created_at FROM orders WHERE id = $1')) {
+      const order = orders.get(String(params[0]));
+      return {
+        rows: order ? [{ id: order.id, created_at: order.created_at }] : [],
+        rowCount: order ? 1 : 0,
+      };
+    }
+
+    if (
+      normalized.startsWith(
+        'SELECT id, erp_folio, probable_delivery_date::text AS probable_delivery_date, customer_id, customer_name_snapshot, delivery_address_snapshot, delivery_lat, delivery_lng, initial_eta_seconds, initial_distance_meters, joint_delivery_group_id, status, created_by, created_at, updated_at FROM orders WHERE',
+      )
+    ) {
+      const limit = Number(params[params.length - 1]);
+      const matched = filterOrdersForList(normalized, params).slice(0, limit);
+      return { rows: matched, rowCount: matched.length };
+    }
+
+    if (
+      normalized.startsWith(
+        'SELECT id, erp_folio, probable_delivery_date::text AS probable_delivery_date, customer_id, customer_name_snapshot, delivery_point_id,',
+      ) &&
+      normalized.includes('FROM orders WHERE id = $1')
+    ) {
+      const order = orders.get(String(params[0]));
+      return { rows: order ? [order] : [], rowCount: order ? 1 : 0 };
+    }
+
+    if (
+      normalized.startsWith(
+        'SELECT id, order_id, event_type, payload, author_id, created_at FROM order_audit_events WHERE order_id = $1',
+      )
+    ) {
+      const orderId = String(params[0]);
+      const rows = auditEvents
+        .filter((ev) => ev.order_id === orderId)
+        .sort((a, b) => a.created_at.getTime() - b.created_at.getTime() || a.id.localeCompare(b.id));
+      return { rows, rowCount: rows.length };
+    }
+
+    if (normalized.startsWith('UPDATE orders SET erp_folio = $2,')) {
+      const order = orders.get(String(params[0]));
+      if (!order) return { rows: [], rowCount: 0 };
+      order.erp_folio = String(params[1]);
+      order.probable_delivery_date = String(params[2]);
+      order.customer_name_snapshot = String(params[3]);
+      order.delivery_references_snapshot = (params[4] as string | null) ?? null;
+      order.contact_phone = String(params[5]);
+      order.delivery_window_text = String(params[6]);
+      order.notes = (params[7] as string | null) ?? null;
+      order.updated_by = String(params[8]);
+      order.updated_at = new Date();
+      return { rows: [order], rowCount: 1 };
+    }
+
+    if (
+      normalized.startsWith(
+        "UPDATE orders SET status = 'cancelado', joint_delivery_group_id = NULL,",
+      )
+    ) {
+      const order = orders.get(String(params[0]));
+      if (!order) return { rows: [], rowCount: 0 };
+      const now = new Date();
+      order.status = 'cancelado';
+      order.joint_delivery_group_id = null;
+      order.cancelled_by = String(params[1]);
+      order.cancelled_at = now;
+      order.updated_by = String(params[1]);
+      order.updated_at = now;
+      return { rows: [order], rowCount: 1 };
+    }
+
+    if (normalized.startsWith("UPDATE orders SET status = 'cancelacion_solicitada',")) {
+      const order = orders.get(String(params[0]));
+      if (!order) return { rows: [], rowCount: 0 };
+      order.status = 'cancelacion_solicitada';
+      order.updated_by = String(params[1]);
+      order.updated_at = new Date();
+      return { rows: [order], rowCount: 1 };
+    }
+
+    if (normalized.startsWith('INSERT INTO order_board_notices (')) {
+      const record: BoardNoticeRecord = {
+        id: crypto.randomUUID(),
+        order_id: String(params[0]),
+        notice_type: params[1] as BoardNoticeType,
+        status: params[2] as BoardNoticeStatus,
+        erp_folio_snapshot: String(params[3]),
+        customer_name_snapshot: String(params[4]),
+        reason: (params[5] as string | null) ?? null,
+        created_by: String(params[6]),
+        created_at: new Date(),
+        resolved_by: null,
+        resolved_at: null,
+      };
+      boardNotices.set(record.id, record);
+      return { rows: [record], rowCount: 1 };
+    }
+
+    if (normalized.startsWith('SELECT id, created_at FROM order_board_notices WHERE id = $1')) {
+      const notice = boardNotices.get(String(params[0]));
+      return {
+        rows: notice ? [{ id: notice.id, created_at: notice.created_at }] : [],
+        rowCount: notice ? 1 : 0,
+      };
+    }
+
+    if (
+      normalized.startsWith(
+        'SELECT id, order_id, notice_type, status, erp_folio_snapshot, customer_name_snapshot, reason, created_by, created_at, resolved_by, resolved_at FROM order_board_notices',
+      )
+    ) {
+      let idx = 0;
+      let statusFilter: string | null = null;
+      if (normalized.includes('status = $')) {
+        statusFilter = String(params[idx++]);
+      }
+      let noticeTypeFilter: string | null = null;
+      if (normalized.includes('notice_type = $')) {
+        noticeTypeFilter = String(params[idx++]);
+      }
+      let sinceDate: Date | null = null;
+      if (normalized.includes('created_at >= $')) {
+        sinceDate = new Date(String(params[idx++]));
+      }
+      let cursorTs: Date | null = null;
+      let cursorId: string | null = null;
+      if (normalized.includes('(created_at, id) <')) {
+        cursorTs = new Date(params[idx++] as Date | string);
+        cursorId = String(params[idx++]);
+      }
+      const limit = Number(params[idx]);
+
+      const rows = [...boardNotices.values()]
+        .filter((n) => {
+          if (statusFilter && n.status !== statusFilter) return false;
+          if (noticeTypeFilter && n.notice_type !== noticeTypeFilter) return false;
+          if (sinceDate && n.created_at < sinceDate) return false;
+          if (cursorTs && cursorId) {
+            const nt = n.created_at.getTime();
+            const ct = cursorTs.getTime();
+            if (nt > ct || (nt === ct && n.id >= cursorId)) return false;
+          }
+          return true;
+        })
+        .sort((a, b) => b.created_at.getTime() - a.created_at.getTime() || b.id.localeCompare(a.id))
+        .slice(0, limit);
+
+      return { rows, rowCount: rows.length };
+    }
+
     throw new Error(`Unhandled query in fake orders pool: ${normalized}`);
   };
 
@@ -562,6 +783,7 @@ function createOrdersInMemoryPool() {
     deliveryPoints,
     orders,
     auditEvents,
+    boardNotices,
     query: (sql: string, params?: unknown[]) => runQuery(sql, params),
     connect: async () => {
       let releasePrev!: () => void;
@@ -592,6 +814,7 @@ function createOrdersInMemoryPool() {
     deliveryPoints: Map<string, DeliveryPointRecord>;
     orders: Map<string, OrderRecord>;
     auditEvents: AuditRecord[];
+    boardNotices: Map<string, BoardNoticeRecord>;
   };
 }
 
@@ -1490,6 +1713,457 @@ describe('Customer autocomplete, saved pin reuse, and joint delivery (E01-S3)', 
     expect(updatedPoint.references_text).toBe('Acceso por portón lateral sur');
     expect(Number(updatedPoint.lat)).toBeCloseTo(21.118, 6);
     expect(Number(updatedPoint.lng)).toBeCloseTo(-101.685, 6);
+
+    await app.close();
+  });
+});
+
+describe('Orders listing, detail, PATCH, cancellation, and board-notices (E01-S4)', () => {
+  async function setupS4App() {
+    const pool = createOrdersInMemoryPool();
+    const app = await buildApp({
+      pool,
+      cookieSecure: false,
+      appTimezone: 'America/Mexico_City',
+      osrm: {
+        baseUrl: 'http://osrm:5000',
+        originSnapRadiusM: 500,
+        destSnapRadiusM: 2000,
+        timeoutMs: 3000,
+        fetch: async () =>
+          new Response(
+            JSON.stringify({
+              code: 'Ok',
+              routes: [{ duration: 2280, distance: 24600 }],
+              waypoints: [{ distance: 10 }, { distance: 35 }],
+            }),
+            { status: 200 },
+          ),
+      },
+    });
+
+    await seedInitialAdmin({
+      pool,
+      username: 'r.salazar',
+      fullName: 'Roberto Salazar',
+      password: 'AdminPassword123!',
+    });
+
+    const adminLogin = await app.inject({
+      method: 'POST',
+      url: '/api/v1/auth/login',
+      payload: { username: 'r.salazar', password: 'AdminPassword123!' },
+    });
+    const adminCookie = getCookie(adminLogin.headers['set-cookie']);
+
+    await app.inject({
+      method: 'PUT',
+      url: '/api/v1/admin/company',
+      cookies: { [SESSION_COOKIE_NAME]: adminCookie },
+      payload: {
+        legalName: 'Materiales del Bajío SA',
+        tradeName: 'Matriz Norte',
+        addressText: 'Blvd Aeropuerto Km 3',
+        distCenterLat: 21.10421,
+        distCenterLng: -101.62184,
+      },
+    });
+
+    const seller = await createLoggedInUser(app, adminCookie, 'c.mendoza', 'vendedor');
+    const supervisor = await createLoggedInUser(app, adminCookie, 'l.ramirez', 'supervisor');
+    const dueno = await createLoggedInUser(app, adminCookie, 'j.dueno', 'dueno');
+
+    const createOrder = async (overrides: Partial<{
+      erpFolio: string;
+      customerName: string;
+      deliveryAddressText: string;
+      deliveryReferencesText: string | null;
+      notes: string | null;
+      jointDeliveryWithOrderId: string;
+      customerId: string;
+      deliveryPointId: string;
+    }> = {}) => {
+      const valRes = await app.inject({
+        method: 'POST',
+        url: '/api/v1/orders/validate-pin',
+        cookies: { [SESSION_COOKIE_NAME]: seller.cookie },
+        payload: { lat: 21.1167, lng: -101.6833 },
+      });
+      const validationId = valRes.json().validationId as string;
+
+      const res = await app.inject({
+        method: 'POST',
+        url: '/api/v1/orders',
+        cookies: { [SESSION_COOKIE_NAME]: seller.cookie },
+        payload: {
+          erpFolio: overrides.erpFolio ?? 'REM-5001',
+          probableDeliveryDate: getTodayInTimezone('America/Mexico_City'),
+          ...(overrides.customerId ? { customerId: overrides.customerId } : {}),
+          customerName: overrides.customerName ?? 'Constructora del Bajío S.A.',
+          ...(overrides.deliveryPointId ? { deliveryPointId: overrides.deliveryPointId } : {}),
+          deliveryAddressText: overrides.deliveryAddressText ?? 'Blvd. López Mateos 1420',
+          deliveryReferencesText:
+            overrides.deliveryReferencesText !== undefined
+              ? overrides.deliveryReferencesText
+              : 'Portón azul',
+          contactPhone: '477 812 3490',
+          deliveryWindowText: '08:00 a 14:00',
+          notes: overrides.notes !== undefined ? overrides.notes : 'Nota inicial',
+          lat: 21.1167,
+          lng: -101.6833,
+          validationId,
+          ...(overrides.jointDeliveryWithOrderId
+            ? { jointDeliveryWithOrderId: overrides.jointDeliveryWithOrderId }
+            : {}),
+        },
+      });
+      expect(res.statusCode).toBe(201);
+      return res.json().order as Record<string, unknown> & {
+        id: string;
+        customerId: string;
+        deliveryPointId: string;
+      };
+    };
+
+    return { pool, app, adminCookie, seller, supervisor, dueno, createOrder };
+  }
+
+  it('lists orders by operational date with counts.total, cursor pagination, detail audit events, and role access', async () => {
+    const { pool, app, adminCookie, seller, supervisor, dueno, createOrder } = await setupS4App();
+
+    const o1 = await createOrder({ erpFolio: 'REM-1001', customerName: 'Cliente Uno 100%' });
+    const o2 = await createOrder({ erpFolio: 'REM-1002', customerName: 'Cliente Dos' });
+    const o3 = await createOrder({ erpFolio: 'FAC-1003', customerName: 'Cliente Tres' });
+
+    // Deterministic timestamps for cursor ordering
+    const baseTime = Date.now();
+    pool.orders.get(o1.id)!.created_at = new Date(baseTime - 3000);
+    pool.orders.get(o2.id)!.created_at = new Date(baseTime - 2000);
+    pool.orders.get(o3.id)!.created_at = new Date(baseTime - 1000);
+
+    // Role isolation: vendedor, supervisor, dueno -> 200; administrador -> 403
+    for (const cookie of [seller.cookie, supervisor.cookie, dueno.cookie]) {
+      const r = await app.inject({
+        method: 'GET',
+        url: '/api/v1/orders',
+        cookies: { [SESSION_COOKIE_NAME]: cookie },
+      });
+      expect(r.statusCode).toBe(200);
+    }
+    const adminList = await app.inject({
+      method: 'GET',
+      url: '/api/v1/orders',
+      cookies: { [SESSION_COOKIE_NAME]: adminCookie },
+    });
+    expect(adminList.statusCode).toBe(403);
+    expect(adminList.json().code).toBe('FORBIDDEN');
+
+    // Pagination keeps counts.total independent of limit & cursor
+    const page1 = await app.inject({
+      method: 'GET',
+      url: '/api/v1/orders?limit=2',
+      cookies: { [SESSION_COOKIE_NAME]: seller.cookie },
+    });
+    expect(page1.statusCode).toBe(200);
+    expect(page1.json().counts.total).toBe(3);
+    expect(page1.json().items).toHaveLength(2);
+    expect(page1.json().items.map((x: { erpFolio: string }) => x.erpFolio)).toEqual([
+      'FAC-1003',
+      'REM-1002',
+    ]);
+    const nextCursor = page1.json().nextCursor as string;
+    expect(nextCursor).toBeTruthy();
+
+    const page2 = await app.inject({
+      method: 'GET',
+      url: `/api/v1/orders?limit=2&cursor=${nextCursor}`,
+      cookies: { [SESSION_COOKIE_NAME]: seller.cookie },
+    });
+    expect(page2.statusCode).toBe(200);
+    expect(page2.json().counts.total).toBe(3);
+    expect(page2.json().items).toHaveLength(1);
+    expect(page2.json().items[0].erpFolio).toBe('REM-1001');
+    expect(page2.json().nextCursor).toBeNull();
+
+    // Non-existent cursor returns empty items cleanly without 500
+    const missingCursor = await app.inject({
+      method: 'GET',
+      url: '/api/v1/orders?cursor=01950000-0000-7000-8000-000000009999',
+      cookies: { [SESSION_COOKIE_NAME]: seller.cookie },
+    });
+    expect(missingCursor.statusCode).toBe(200);
+    expect(missingCursor.json()).toEqual({ items: [], counts: { total: 3 }, nextCursor: null });
+
+    // Escaped LIKE search for '100%'
+    const qRes = await app.inject({
+      method: 'GET',
+      url: `/api/v1/orders?q=${encodeURIComponent('100%')}`,
+      cookies: { [SESSION_COOKIE_NAME]: seller.cookie },
+    });
+    expect(qRes.statusCode).toBe(200);
+    expect(qRes.json().counts.total).toBe(1);
+    expect(qRes.json().items[0].id).toBe(o1.id);
+
+    // Order detail + 404
+    const detailRes = await app.inject({
+      method: 'GET',
+      url: `/api/v1/orders/${o1.id}`,
+      cookies: { [SESSION_COOKIE_NAME]: supervisor.cookie },
+    });
+    expect(detailRes.statusCode).toBe(200);
+    expect(detailRes.json().order.id).toBe(o1.id);
+    expect(detailRes.json().auditEvents).toHaveLength(1);
+    expect(detailRes.json().auditEvents[0].eventType).toBe('created');
+
+    const notFoundRes = await app.inject({
+      method: 'GET',
+      url: '/api/v1/orders/01950000-0000-7000-8000-000000009999',
+      cookies: { [SESSION_COOKIE_NAME]: seller.cookie },
+    });
+    expect(notFoundRes.statusCode).toBe(404);
+    expect(notFoundRes.json().code).toBe('ORDER_NOT_FOUND');
+
+    await app.close();
+  });
+
+  it('enforces PATCH immutability before Zod strip, rejects {}, preserves omitted fields, and guards status', async () => {
+    const { pool, app, adminCookie, seller, supervisor, dueno, createOrder } = await setupS4App();
+
+    const order = await createOrder();
+    const originalCustomerName = pool.customers.get(order.customerId)!.name;
+    const originalPointRefs = pool.deliveryPoints.get(order.deliveryPointId)!.references_text;
+
+    // Non-vendedor -> 403 FORBIDDEN
+    for (const cookie of [supervisor.cookie, dueno.cookie, adminCookie]) {
+      const r = await app.inject({
+        method: 'PATCH',
+        url: `/api/v1/orders/${order.id}`,
+        cookies: { [SESSION_COOKIE_NAME]: cookie },
+        payload: { erpFolio: 'NEW-1' },
+      });
+      expect(r.statusCode).toBe(403);
+    }
+
+    // Forbidden location keys rejected in preValidation BEFORE Zod strip/type checks
+    for (const badPayload of [
+      { addressText: 'Otra calle' },
+      { lat: 'not-even-a-number', erpFolio: 'REM-X' },
+      { lng: -101.5 },
+      { deliveryAddressText: 'Calle falsa' },
+      { deliveryLat: 21.2 },
+      { deliveryLng: -101.2 },
+      { deliveryPointId: 'not-a-uuid' },
+    ]) {
+      const locRes = await app.inject({
+        method: 'PATCH',
+        url: `/api/v1/orders/${order.id}`,
+        cookies: { [SESSION_COOKIE_NAME]: seller.cookie },
+        payload: badPayload,
+      });
+      expect(locRes.statusCode).toBe(400);
+      expect(locRes.json().code).toBe('LOCATION_FIELDS_IMMUTABLE');
+    }
+
+    // Empty {} rejected with 400 EMPTY_PATCH_PAYLOAD and 0 new audit events
+    const auditCountBefore = pool.auditEvents.length;
+    const emptyRes = await app.inject({
+      method: 'PATCH',
+      url: `/api/v1/orders/${order.id}`,
+      cookies: { [SESSION_COOKIE_NAME]: seller.cookie },
+      payload: {},
+    });
+    expect(emptyRes.statusCode).toBe(400);
+    expect(emptyRes.json().code).toBe('EMPTY_PATCH_PAYLOAD');
+    expect(pool.auditEvents).toHaveLength(auditCountBefore);
+
+    // Partial PATCH updates only specified fields, preserves omitted ones, does NOT mutate customers or delivery_points
+    const patchRes = await app.inject({
+      method: 'PATCH',
+      url: `/api/v1/orders/${order.id}`,
+      cookies: { [SESSION_COOKIE_NAME]: seller.cookie },
+      payload: {
+        customerName: 'Razón Social Corregida S.A.',
+        deliveryReferencesText: 'Portón rojo actualizado',
+        contactPhone: '477 000 9999',
+      },
+    });
+    expect(patchRes.statusCode).toBe(200);
+    expect(patchRes.json().order).toMatchObject({
+      erpFolio: 'REM-5001',
+      customerNameSnapshot: 'Razón Social Corregida S.A.',
+      deliveryReferencesSnapshot: 'Portón rojo actualizado',
+      contactPhone: '477 000 9999',
+      deliveryWindowText: '08:00 a 14:00',
+      notes: 'Nota inicial',
+    });
+
+    expect(pool.customers.get(order.customerId)!.name).toBe(originalCustomerName);
+    expect(pool.deliveryPoints.get(order.deliveryPointId)!.references_text).toBe(originalPointRefs);
+    expect(pool.auditEvents[pool.auditEvents.length - 1]?.event_type).toBe('edited');
+
+    // Past probableDeliveryDate rejected when changed, allowed when untouched
+    pool.orders.get(order.id)!.probable_delivery_date = '2020-01-01';
+    const untouchedDatePatch = await app.inject({
+      method: 'PATCH',
+      url: `/api/v1/orders/${order.id}`,
+      cookies: { [SESSION_COOKIE_NAME]: seller.cookie },
+      payload: { notes: '   ' },
+    });
+    expect(untouchedDatePatch.statusCode).toBe(200);
+    expect(untouchedDatePatch.json().order.notes).toBeNull();
+
+    const changedPastDate = await app.inject({
+      method: 'PATCH',
+      url: `/api/v1/orders/${order.id}`,
+      cookies: { [SESSION_COOKIE_NAME]: seller.cookie },
+      payload: { probableDeliveryDate: '2021-05-01' },
+    });
+    expect(changedPastDate.statusCode).toBe(400);
+    expect(changedPastDate.json().code).toBe('VALIDATION_ERROR');
+
+    // Non-capturado -> 409 ORDER_NOT_EDITABLE_IN_STATUS
+    for (const status of ['asignado', 'cancelacion_solicitada', 'cancelado'] as const) {
+      pool.orders.get(order.id)!.status = status;
+      const lockedRes = await app.inject({
+        method: 'PATCH',
+        url: `/api/v1/orders/${order.id}`,
+        cookies: { [SESSION_COOKIE_NAME]: seller.cookie },
+        payload: { erpFolio: 'REM-LOCKED' },
+      });
+      expect(lockedRes.statusCode).toBe(409);
+      expect(lockedRes.json().code).toBe('ORDER_NOT_EDITABLE_IN_STATUS');
+    }
+
+    await app.close();
+  });
+
+  it('handles direct cancel, request-cancellation, omitted body, joint_delivery_group_id cleanup, and board-notices', async () => {
+    const { pool, app, adminCookie, seller, supervisor, dueno, createOrder } = await setupS4App();
+
+    const o1 = await createOrder({ erpFolio: 'REM-C1' });
+    const o2 = await createOrder({
+      erpFolio: 'REM-C2',
+      customerId: o1.customerId,
+      deliveryPointId: o1.deliveryPointId,
+      jointDeliveryWithOrderId: o1.id,
+    });
+    const o3 = await createOrder({ erpFolio: 'REM-REQ' });
+
+    // Omitted body on /cancel in capturado clears joint_delivery_group_id and emits info notice
+    const cancelO1 = await app.inject({
+      method: 'POST',
+      url: `/api/v1/orders/${o1.id}/cancel`,
+      cookies: { [SESSION_COOKIE_NAME]: seller.cookie },
+    });
+    expect(cancelO1.statusCode).toBe(200);
+    expect(cancelO1.json().order.status).toBe('cancelado');
+    expect(cancelO1.json().order.jointDeliveryGroupId).toBeNull();
+    expect(cancelO1.json().order.cancelledBy).toBe(seller.userId);
+    expect(cancelO1.json().order.cancelledAt).toBeTruthy();
+
+    // Cancel already cancelado -> 409 ORDER_NOT_CANCELLABLE_IN_STATUS
+    const cancelAgain = await app.inject({
+      method: 'POST',
+      url: `/api/v1/orders/${o1.id}/cancel`,
+      cookies: { [SESSION_COOKIE_NAME]: seller.cookie },
+      payload: { reason: 'duplicado' },
+    });
+    expect(cancelAgain.statusCode).toBe(409);
+    expect(cancelAgain.json().code).toBe('ORDER_NOT_CANCELLABLE_IN_STATUS');
+
+    // Request-cancellation on capturado -> 409 ORDER_NOT_ASSIGNED_FOR_REQUEST
+    const reqOnCapturado = await app.inject({
+      method: 'POST',
+      url: `/api/v1/orders/${o2.id}/request-cancellation`,
+      cookies: { [SESSION_COOKIE_NAME]: seller.cookie },
+      payload: {},
+    });
+    expect(reqOnCapturado.statusCode).toBe(409);
+    expect(reqOnCapturado.json().code).toBe('ORDER_NOT_ASSIGNED_FOR_REQUEST');
+
+    // Mark o3 as asignado -> direct cancel fails with ORDER_ALREADY_ASSIGNED; request-cancellation succeeds
+    pool.orders.get(o3.id)!.status = 'asignado';
+    pool.orders.get(o3.id)!.joint_delivery_group_id = '01950000-0000-7000-8000-000000007777';
+
+    const directOnAssigned = await app.inject({
+      method: 'POST',
+      url: `/api/v1/orders/${o3.id}/cancel`,
+      cookies: { [SESSION_COOKIE_NAME]: seller.cookie },
+      payload: { reason: 'Cliente canceló' },
+    });
+    expect(directOnAssigned.statusCode).toBe(409);
+    expect(directOnAssigned.json().code).toBe('ORDER_ALREADY_ASSIGNED');
+
+    const reqCancel = await app.inject({
+      method: 'POST',
+      url: `/api/v1/orders/${o3.id}/request-cancellation`,
+      cookies: { [SESSION_COOKIE_NAME]: seller.cookie },
+      payload: { reason: 'Cliente ya no recibe material' },
+    });
+    expect(reqCancel.statusCode).toBe(200);
+    expect(reqCancel.json().order.status).toBe('cancelacion_solicitada');
+    expect(reqCancel.json().order.cancelledBy).toBeNull();
+    expect(reqCancel.json().order.cancelledAt).toBeNull();
+    expect(reqCancel.json().order.jointDeliveryGroupId).toBe(
+      '01950000-0000-7000-8000-000000007777',
+    );
+
+    // board-notices role isolation: vendedor & admin -> 403; supervisor & dueno -> 200
+    for (const cookie of [seller.cookie, adminCookie]) {
+      const r = await app.inject({
+        method: 'GET',
+        url: '/api/v1/board-notices',
+        cookies: { [SESSION_COOKIE_NAME]: cookie },
+      });
+      expect(r.statusCode).toBe(403);
+      expect(r.json().code).toBe('FORBIDDEN');
+    }
+
+    const noticesSup = await app.inject({
+      method: 'GET',
+      url: '/api/v1/board-notices?status=pending',
+      cookies: { [SESSION_COOKIE_NAME]: supervisor.cookie },
+    });
+    expect(noticesSup.statusCode).toBe(200);
+    expect(noticesSup.json().items).toHaveLength(1);
+    expect(noticesSup.json().items[0]).toMatchObject({
+      orderId: o3.id,
+      noticeType: 'cancellation_requested',
+      status: 'pending',
+      reason: 'Cliente ya no recibe material',
+    });
+
+    const noticesDueno = await app.inject({
+      method: 'GET',
+      url: '/api/v1/board-notices?limit=1',
+      cookies: { [SESSION_COOKIE_NAME]: dueno.cookie },
+    });
+    expect(noticesDueno.statusCode).toBe(200);
+    expect(noticesDueno.json().items).toHaveLength(1);
+    expect(noticesDueno.json().nextCursor).toBeTruthy();
+
+    // Invalid since -> 400; missing cursor -> empty items; ack endpoint not implemented (404)
+    const badSince = await app.inject({
+      method: 'GET',
+      url: '/api/v1/board-notices?since=2026-12-08',
+      cookies: { [SESSION_COOKIE_NAME]: supervisor.cookie },
+    });
+    expect(badSince.statusCode).toBe(400);
+
+    const missingNoticeCursor = await app.inject({
+      method: 'GET',
+      url: '/api/v1/board-notices?cursor=01950000-0000-7000-8000-000000009999',
+      cookies: { [SESSION_COOKIE_NAME]: supervisor.cookie },
+    });
+    expect(missingNoticeCursor.statusCode).toBe(200);
+    expect(missingNoticeCursor.json()).toEqual({ items: [], nextCursor: null });
+
+    const ackUnimplemented = await app.inject({
+      method: 'POST',
+      url: `/api/v1/board-notices/${noticesSup.json().items[0].id}/ack`,
+      cookies: { [SESSION_COOKIE_NAME]: supervisor.cookie },
+    });
+    expect(ackUnimplemented.statusCode).toBe(404);
 
     await app.close();
   });

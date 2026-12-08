@@ -1,12 +1,18 @@
 import { describe, expect, it } from 'vitest';
 import {
+  CancelOrderRequestSchema,
   CreateOrderRequestSchema,
   CreateUserRequestSchema,
   CustomerSearchQuerySchema,
   CustomerSearchResponseSchema,
   ERROR_CODES,
+  GetOrderDetailResponseSchema,
+  ListBoardNoticesQuerySchema,
+  ListOrdersQuerySchema,
+  ListOrdersResponseSchema,
   LoginRequestSchema,
   MUST_CHANGE_PASSWORD_ROUTE,
+  PatchOrderRequestSchema,
   REDIRECT_MAP,
   ROLES,
   UpdateCompanyRequestSchema,
@@ -270,5 +276,130 @@ describe('E01-S3 customer search, pin reuse, and joint delivery schemas', () => 
         validationId: '01950000-0000-7000-8000-000000000001',
       }).success,
     ).toBe(false);
+  });
+});
+
+describe('E01-S4 order edit, cancellation, and board-notice schemas', () => {
+  it('exposes the 7 E01-S4 error codes', () => {
+    expect(ERROR_CODES.ORDER_NOT_FOUND).toBe('ORDER_NOT_FOUND');
+    expect(ERROR_CODES.EMPTY_PATCH_PAYLOAD).toBe('EMPTY_PATCH_PAYLOAD');
+    expect(ERROR_CODES.LOCATION_FIELDS_IMMUTABLE).toBe('LOCATION_FIELDS_IMMUTABLE');
+    expect(ERROR_CODES.ORDER_NOT_EDITABLE_IN_STATUS).toBe('ORDER_NOT_EDITABLE_IN_STATUS');
+    expect(ERROR_CODES.ORDER_ALREADY_ASSIGNED).toBe('ORDER_ALREADY_ASSIGNED');
+    expect(ERROR_CODES.ORDER_NOT_CANCELLABLE_IN_STATUS).toBe('ORDER_NOT_CANCELLABLE_IN_STATUS');
+    expect(ERROR_CODES.ORDER_NOT_ASSIGNED_FOR_REQUEST).toBe('ORDER_NOT_ASSIGNED_FOR_REQUEST');
+  });
+
+  it('preserves undefined on PatchOrderRequestSchema without converting omitted fields to null', () => {
+    const emptyParsed = PatchOrderRequestSchema.parse({});
+    expect(emptyParsed.erpFolio).toBeUndefined();
+    expect(emptyParsed.deliveryReferencesText).toBeUndefined();
+    expect(emptyParsed.notes).toBeUndefined();
+
+    const cleared = PatchOrderRequestSchema.parse({
+      deliveryReferencesText: '   ',
+      notes: null,
+    });
+    expect(cleared.deliveryReferencesText).toBeNull();
+    expect(cleared.notes).toBeNull();
+    expect(cleared.erpFolio).toBeUndefined();
+
+    const partial = PatchOrderRequestSchema.parse({
+      erpFolio: '  REM-9999  ',
+      deliveryReferencesText: '  Portón verde  ',
+      contactPhone: '  477 123 4567 ',
+    });
+    expect(partial.erpFolio).toBe('REM-9999');
+    expect(partial.deliveryReferencesText).toBe('Portón verde');
+    expect(partial.contactPhone).toBe('477 123 4567');
+    expect(partial.notes).toBeUndefined();
+
+    expect(
+      PatchOrderRequestSchema.safeParse({ deliveryReferencesText: 'x'.repeat(501) }).success,
+    ).toBe(false);
+    expect(PatchOrderRequestSchema.safeParse({ contactPhone: 'abc' }).success).toBe(false);
+    expect(
+      PatchOrderRequestSchema.safeParse({ probableDeliveryDate: '2026-02-29' }).success,
+    ).toBe(false);
+  });
+
+  it('defaults omitted CancelOrderRequestSchema body to { reason: null }', () => {
+    expect(CancelOrderRequestSchema.parse(undefined)).toEqual({ reason: null });
+    expect(CancelOrderRequestSchema.parse({})).toEqual({ reason: null });
+    expect(CancelOrderRequestSchema.parse({ reason: '   ' })).toEqual({ reason: null });
+    expect(CancelOrderRequestSchema.parse({ reason: '  Error en pin  ' })).toEqual({
+      reason: 'Error en pin',
+    });
+  });
+
+  it('validates ListOrdersQuery/Response, GetOrderDetailResponse, and strict ISO since on ListBoardNoticesQuery', () => {
+    expect(ListOrdersQuerySchema.parse({ q: '   ' })).toEqual({
+      q: undefined,
+      limit: 50,
+    });
+    expect(ListOrdersQuerySchema.safeParse({ date: '2026-02-30' }).success).toBe(false);
+
+    expect(
+      ListOrdersResponseSchema.parse({
+        items: [],
+        counts: { total: 0 },
+        nextCursor: null,
+      }),
+    ).toEqual({ items: [], counts: { total: 0 }, nextCursor: null });
+
+    expect(
+      GetOrderDetailResponseSchema.safeParse({
+        order: {
+          id: '01950000-0000-7000-8000-000000000001',
+          erpFolio: 'REM-1',
+          probableDeliveryDate: '2026-12-08',
+          customerId: '01950000-0000-7000-8000-000000000002',
+          customerNameSnapshot: 'Cliente',
+          deliveryPointId: '01950000-0000-7000-8000-000000000003',
+          deliveryAddressSnapshot: 'Calle 1',
+          deliveryReferencesSnapshot: null,
+          deliveryLat: 21.1,
+          deliveryLng: -101.6,
+          contactPhone: '477 111 2233',
+          deliveryWindowText: '09:00',
+          notes: null,
+          distCenterLat: 21.1,
+          distCenterLng: -101.6,
+          initialEtaSeconds: 1200,
+          initialDistanceMeters: 5000,
+          osrmSnapDistanceMeters: 10,
+          osrmValidationId: '01950000-0000-7000-8000-000000000004',
+          jointDeliveryGroupId: null,
+          status: 'capturado',
+          createdBy: '01950000-0000-7000-8000-000000000005',
+          createdAt: '2026-12-08T10:00:00.000Z',
+          updatedBy: '01950000-0000-7000-8000-000000000005',
+          updatedAt: '2026-12-08T10:00:00.000Z',
+          cancelledBy: null,
+          cancelledAt: null,
+        },
+        auditEvents: [
+          {
+            id: '01950000-0000-7000-8000-000000000006',
+            orderId: '01950000-0000-7000-8000-000000000001',
+            eventType: 'created',
+            payload: { status: 'capturado' },
+            authorId: '01950000-0000-7000-8000-000000000005',
+            createdAt: '2026-12-08T10:00:00.000Z',
+          },
+        ],
+      }).success,
+    ).toBe(true);
+
+    expect(
+      ListBoardNoticesQuerySchema.safeParse({ since: '2026-12-08T10:00:00.000Z' }).success,
+    ).toBe(true);
+    expect(
+      ListBoardNoticesQuerySchema.safeParse({ since: '2026-12-08T10:00:00-06:00' }).success,
+    ).toBe(true);
+    expect(
+      ListBoardNoticesQuerySchema.safeParse({ since: '2026-12-08T10:00:00' }).success,
+    ).toBe(false);
+    expect(ListBoardNoticesQuerySchema.safeParse({ since: '2026-12-08' }).success).toBe(false);
   });
 });

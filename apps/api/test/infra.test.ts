@@ -49,6 +49,7 @@ describe('Infrastructure, INV-15 DDL, and OSRM isolation', () => {
       '202612080002_osrm_validations_incidents.sql',
       '202612080003_orders_and_audit.sql',
       '202612080004_delivery_references.sql',
+      '202612080005_order_board_notices.sql',
     ];
     for (const file of files) {
       const sql = await fs.readFile(path.join(migrationsDir, file), 'utf8');
@@ -74,6 +75,13 @@ describe('Infrastructure, INV-15 DDL, and OSRM isolation', () => {
     expect(m3).toContain('order_audit_events');
     expect(m3).toContain('DROP TABLE IF EXISTS order_audit_events');
     expect(m3).toContain('DROP TABLE IF EXISTS orders');
+
+    const m5 = await fs.readFile(path.join(migrationsDir, files[4]!), 'utf8');
+    expect(m5).toContain('CREATE TABLE order_board_notices');
+    expect(m5).toContain("WHERE status = 'pending'");
+    expect(m5).toContain('(created_at DESC, id DESC)');
+    expect(m5).toContain('(order_id)');
+    expect(m5).toContain('DROP TABLE IF EXISTS order_board_notices');
   });
 });
 
@@ -127,6 +135,7 @@ describe('Password scrypt hashing & migration guard', () => {
               { version: '202612080002' },
               { version: '202612080003' },
               { version: '202612080004' },
+              { version: '202612080005' },
             ],
           }),
         } as never,

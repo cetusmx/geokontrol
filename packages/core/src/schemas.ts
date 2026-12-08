@@ -191,6 +191,16 @@ const nullableTrimmed = (max: number) =>
     .optional()
     .transform((v) => (v === undefined || v === null || v === '' ? null : v));
 
+const patchNullableTrimmed = (max: number) =>
+  z
+    .union([z.string().trim().max(max), z.null()])
+    .optional()
+    .transform((v) => {
+      if (v === undefined) return undefined;
+      if (v === null || v === '') return null;
+      return v;
+    });
+
 export const LatitudeSchema = z
   .number({ error: 'Latitud inválida.' })
   .finite('Latitud inválida.')
@@ -406,6 +416,166 @@ export const CreateOrderResponseSchema = z.object({
   order: OrderDetailSchema,
 });
 export type CreateOrderResponse = z.infer<typeof CreateOrderResponseSchema>;
+
+export const ORDER_AUDIT_EVENT_TYPES = [
+  'created',
+  'edited',
+  'direct_cancelled',
+  'cancellation_requested',
+] as const;
+export type OrderAuditEventType = (typeof ORDER_AUDIT_EVENT_TYPES)[number];
+export const OrderAuditEventTypeSchema = z.enum(ORDER_AUDIT_EVENT_TYPES);
+
+export const BOARD_NOTICE_TYPES = [
+  'direct_cancellation_notice',
+  'cancellation_requested',
+] as const;
+export type BoardNoticeType = (typeof BOARD_NOTICE_TYPES)[number];
+export const BoardNoticeTypeSchema = z.enum(BOARD_NOTICE_TYPES);
+
+export const BOARD_NOTICE_STATUSES = ['info', 'pending', 'resolved'] as const;
+export type BoardNoticeStatus = (typeof BOARD_NOTICE_STATUSES)[number];
+export const BoardNoticeStatusSchema = z.enum(BOARD_NOTICE_STATUSES);
+
+export const OrderIdParamsSchema = z.object({
+  id: z.string().uuid('ID de pedido inválido.'),
+});
+export type OrderIdParams = z.infer<typeof OrderIdParamsSchema>;
+
+export const OrderSummarySchema = z.object({
+  id: z.string().uuid(),
+  erpFolio: z.string(),
+  probableDeliveryDate: z.string(),
+  customerId: z.string().uuid(),
+  customerNameSnapshot: z.string(),
+  deliveryAddressSnapshot: z.string(),
+  deliveryLat: z.number(),
+  deliveryLng: z.number(),
+  initialEtaSeconds: z.number().int(),
+  initialDistanceMeters: z.number().int(),
+  jointDeliveryGroupId: z.string().uuid().nullable(),
+  status: OrderStatusSchema,
+  createdBy: z.string().uuid(),
+  createdAt: z.string(),
+  updatedAt: z.string(),
+});
+export type OrderSummary = z.infer<typeof OrderSummarySchema>;
+
+export const OrderAuditEventSchema = z.object({
+  id: z.string().uuid(),
+  orderId: z.string().uuid(),
+  eventType: OrderAuditEventTypeSchema,
+  payload: z.record(z.string(), z.unknown()),
+  authorId: z.string().uuid(),
+  createdAt: z.string(),
+});
+export type OrderAuditEvent = z.infer<typeof OrderAuditEventSchema>;
+
+export const ListOrdersQuerySchema = z.object({
+  date: z
+    .string()
+    .trim()
+    .regex(/^\d{4}-\d{2}-\d{2}$/, 'La fecha debe tener formato YYYY-MM-DD.')
+    .refine(isValidCalendarDate, 'La fecha no es válida.')
+    .optional(),
+  q: z
+    .string()
+    .trim()
+    .max(200)
+    .optional()
+    .transform((v) => (v === undefined || v === '' ? undefined : v)),
+  status: OrderStatusSchema.optional(),
+  limit: z.coerce.number().int().min(1).max(200).optional().default(50),
+  cursor: z.string().uuid().optional(),
+});
+export type ListOrdersQuery = z.infer<typeof ListOrdersQuerySchema>;
+
+export const ListOrdersResponseSchema = z.object({
+  items: z.array(OrderSummarySchema),
+  counts: z.object({
+    total: z.number().int().nonnegative(),
+  }),
+  nextCursor: z.string().uuid().nullable(),
+});
+export type ListOrdersResponse = z.infer<typeof ListOrdersResponseSchema>;
+
+export const GetOrderDetailResponseSchema = z.object({
+  order: OrderDetailSchema,
+  auditEvents: z.array(OrderAuditEventSchema),
+});
+export type GetOrderDetailResponse = z.infer<typeof GetOrderDetailResponseSchema>;
+
+export const PatchOrderRequestSchema = z.object({
+  erpFolio: z.string().trim().min(1, 'Ingresa el folio ERP.').max(64).optional(),
+  probableDeliveryDate: z
+    .string()
+    .trim()
+    .regex(/^\d{4}-\d{2}-\d{2}$/, 'La fecha probable debe tener formato YYYY-MM-DD.')
+    .refine(isValidCalendarDate, 'La fecha probable de entrega no es válida.')
+    .optional(),
+  customerName: z.string().trim().min(1, 'Ingresa el nombre del cliente.').max(200).optional(),
+  deliveryReferencesText: patchNullableTrimmed(500),
+  contactPhone: ContactPhoneSchema.optional(),
+  deliveryWindowText: z
+    .string()
+    .trim()
+    .min(1, 'Ingresa los horarios de entrega.')
+    .max(200)
+    .optional(),
+  notes: patchNullableTrimmed(500),
+});
+export type PatchOrderRequest = z.input<typeof PatchOrderRequestSchema>;
+
+export const PatchOrderResponseSchema = z.object({
+  order: OrderDetailSchema,
+});
+export type PatchOrderResponse = z.infer<typeof PatchOrderResponseSchema>;
+
+export const CancelOrderRequestSchema = z
+  .union([
+    z.object({
+      reason: nullableTrimmed(500),
+    }),
+    z.null(),
+  ])
+  .optional()
+  .transform((v) => v ?? { reason: null });
+export type CancelOrderRequest = z.infer<typeof CancelOrderRequestSchema>;
+
+export const CancelOrderResponseSchema = z.object({
+  order: OrderDetailSchema,
+});
+export type CancelOrderResponse = z.infer<typeof CancelOrderResponseSchema>;
+
+export const BoardNoticeSchema = z.object({
+  id: z.string().uuid(),
+  orderId: z.string().uuid(),
+  noticeType: BoardNoticeTypeSchema,
+  status: BoardNoticeStatusSchema,
+  erpFolioSnapshot: z.string(),
+  customerNameSnapshot: z.string(),
+  reason: z.string().nullable(),
+  createdBy: z.string().uuid(),
+  createdAt: z.string(),
+  resolvedBy: z.string().uuid().nullable(),
+  resolvedAt: z.string().nullable(),
+});
+export type BoardNotice = z.infer<typeof BoardNoticeSchema>;
+
+export const ListBoardNoticesQuerySchema = z.object({
+  status: BoardNoticeStatusSchema.optional(),
+  noticeType: BoardNoticeTypeSchema.optional(),
+  since: z.iso.datetime({ offset: true, error: 'El parámetro since debe ser ISO-8601 con zona horaria.' }).optional(),
+  limit: z.coerce.number().int().min(1).max(200).optional().default(50),
+  cursor: z.string().uuid().optional(),
+});
+export type ListBoardNoticesQuery = z.infer<typeof ListBoardNoticesQuerySchema>;
+
+export const ListBoardNoticesResponseSchema = z.object({
+  items: z.array(BoardNoticeSchema),
+  nextCursor: z.string().uuid().nullable(),
+});
+export type ListBoardNoticesResponse = z.infer<typeof ListBoardNoticesResponseSchema>;
 
 export const ErrorEnvelopeSchema = z.object({
   code: z.string(),

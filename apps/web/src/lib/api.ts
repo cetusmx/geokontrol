@@ -1,15 +1,21 @@
 import {
   ERROR_CODES,
   type AuthMeResponse,
+  type CancelOrderResponse,
   type CompanySettings,
   type CreateOrderRequest,
   type CreateOrderResponse,
   type CreateUserRequest,
   type CustomerSearchResponse,
   type ErrorEnvelope,
+  type GetOrderDetailResponse,
+  type ListOrdersResponse,
   type ListUsersResponse,
   type LoginRequest,
   type LoginResponse,
+  type OrderStatus,
+  type PatchOrderRequest,
+  type PatchOrderResponse,
   type ResetPasswordRequest,
   type UpdateCompanyRequest,
   type UpdateUserRequest,
@@ -212,6 +218,63 @@ export const api = {
     return requestJson<CreateOrderResponse>('/orders', {
       method: 'POST',
       body: JSON.stringify(body),
+    });
+  },
+
+  listOrders(
+    params?: {
+      date?: string;
+      q?: string;
+      status?: OrderStatus;
+      limit?: number;
+      cursor?: string;
+    },
+    options?: { signal?: AbortSignal },
+  ): Promise<ListOrdersResponse> {
+    const search = new URLSearchParams();
+    if (params?.date) search.set('date', params.date);
+    if (params?.q) search.set('q', params.q);
+    if (params?.status) search.set('status', params.status);
+    if (params?.limit !== undefined) search.set('limit', String(params.limit));
+    if (params?.cursor) search.set('cursor', params.cursor);
+    const qs = search.toString();
+    return requestJson<ListOrdersResponse>(`/orders${qs ? `?${qs}` : ''}`, {
+      method: 'GET',
+      signal: options?.signal,
+    });
+  },
+
+  getOrderDetail(
+    id: string,
+    options?: { signal?: AbortSignal },
+  ): Promise<GetOrderDetailResponse> {
+    return requestJson<GetOrderDetailResponse>(`/orders/${id}`, {
+      method: 'GET',
+      signal: options?.signal,
+    });
+  },
+
+  patchOrder(id: string, body: PatchOrderRequest): Promise<PatchOrderResponse> {
+    return requestJson<PatchOrderResponse>(`/orders/${id}`, {
+      method: 'PATCH',
+      body: JSON.stringify(body),
+    });
+  },
+
+  cancelOrder(id: string, body?: { reason?: string | null }): Promise<CancelOrderResponse> {
+    return requestJson<CancelOrderResponse>(`/orders/${id}/cancel`, {
+      method: 'POST',
+      body: JSON.stringify({ reason: body?.reason ?? null }),
+    });
+  },
+
+  requestOrderCancellation(
+    id: string,
+    body?: { reason?: string | null },
+  ): Promise<CancelOrderResponse> {
+    return requestJson<CancelOrderResponse>(`/orders/${id}/request-cancellation`, {
+      method: 'POST',
+      body: JSON.stringify({ reason: body?.reason ?? null }),
     });
   },
 };
