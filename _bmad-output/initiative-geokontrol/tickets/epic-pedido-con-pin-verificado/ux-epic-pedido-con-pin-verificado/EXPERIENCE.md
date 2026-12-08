@@ -67,7 +67,7 @@ La aplicación muestra al usuario únicamente las rutas autorizadas para su rol 
 | **Entrega conjunta con domicilio distinto** | `/mostrador` | El sistema deshabilita el vínculo conjunto y muestra nota aclaratoria manteniendo ambos pedidos independientes (`E01-REQ-10`). |
 | **Error de guardado en formulario** | `/mostrador` y `/admin/*` | El sistema conserva todos los datos capturados y muestra el mensaje de error debajo del formulario sin recargar. |
 | **Lista de pedidos del día vacía** | `/mostrador` | El panel muestra conteo `0` y botón primario `Capturar primer pedido` que cambia a la pestaña de captura. |
-| **Pedido en estado `capturado`** | `/mostrador` | `detail-drawer` permite editar los 6 campos permitidos, bloquea domicilio y pin, muestra autor y hora y habilita `Cancelar pedido directo` (`E01-REQ-11`, `E01-REQ-12`, `E01-REQ-14`). |
+| **Pedido en estado `capturado`** | `/mostrador` | `detail-drawer` permite editar los 7 campos permitidos (incluyendo referencias), bloquea domicilio y pin, muestra autor y hora y habilita `Cancelar pedido directo` (`E01-REQ-11`, `E01-REQ-12`, `E01-REQ-14`). |
 | **Pedido en estado `asignado`** | `/mostrador` | `detail-drawer` bloquea todo campo de edición, muestra estado `Solo lectura` y habilita `Solicitar cancelación al supervisor` (`E01-REQ-13`, `E01-REQ-15`). |
 | **Último administrador activo** | `/admin/cuentas` | El backend rechaza desactivar o cambiar el rol del último `administrador` y la vista muestra alerta `{colors.danger-bg}` (`E01-REQ-20`). |
 | **Acceso por URL no autorizada** | Cualquier ruta web | El sistema bloquea la vista no permitida y redirige al usuario a su ruta inicial según su rol (`E01-REQ-17`). |
@@ -97,7 +97,7 @@ La aplicación muestra al usuario únicamente las rutas autorizadas para su rol 
 
 1. El vendedor inicia sesión en `/login` y abre `/mostrador` en la pestaña `Capturar pedido` (`E01-REQ-16`, `E01-REQ-17`).
 2. Captura folio ERP y fecha probable, y escribe el nombre del cliente para activar sugerencias previas (`E01-REQ-01`, `E01-REQ-02`).
-3. Selecciona un `Punto de entrega` guardado o captura un domicilio nuevo, completa teléfono, horarios y observaciones (`E01-REQ-01`, `E01-REQ-03`).
+3. Selecciona un `Punto de entrega` guardado o captura un domicilio nuevo, completa referencias opcionales, teléfono, horarios y observaciones (`E01-REQ-01`, `E01-REQ-03`).
 4. Ajusta el pin en el mapa derecho si cambió la entrada de la obra frente al cliente (`E01-REQ-03`).
 5. Pulsa `Validar pin`; el backend consulta OSRM desde el centro de distribución y devuelve `Ruta disponible` con primer ETA (`E01-REQ-05`, `E01-REQ-07`).
 6. **Clímax:** Pulsa `Guardar pedido`; el sistema congela coordenadas y primer ETA en `capturado` (`E01-REQ-07`, `E01-REQ-22`, `INV-12`).
@@ -114,7 +114,7 @@ La aplicación muestra al usuario únicamente las rutas autorizadas para su rol 
 ### E01-UJ-3 & E01-UJ-4 — Corrección en `capturado` y cancelación directa o solicitada
 
 1. El vendedor abre la pestaña `Pedidos del día`, filtra por folio o cliente y selecciona una fila (`E01-REQ-11`).
-2. **Si está `capturado`:** Edita folio, fecha, cliente, teléfono, horarios u observaciones en `detail-drawer` mientras domicilio y pin permanecen bloqueados (`E01-REQ-11`, `E01-REQ-12`).
+2. **Si está `capturado`:** Edita folio, fecha, cliente, referencias, teléfono, horarios u observaciones en `detail-drawer` mientras domicilio y pin permanecen bloqueados (`E01-REQ-11`, `E01-REQ-12`).
 3. **Si está `capturado` y cancela:** Confirma `Cancelar pedido directo`; el pedido pasa a `cancelado` y publica aviso en tablero (`E01-REQ-14`).
 4. **Si está `asignado` (`E02`):** `detail-drawer` bloquea toda edición; al confirmar `Solicitar cancelación al supervisor`, pasa a `cancelación solicitada` y notifica al supervisor (`E01-REQ-13`, `E01-REQ-15`).
 

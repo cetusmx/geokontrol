@@ -80,6 +80,7 @@ interface DeliveryPointRecord {
   id: string;
   customer_id: string;
   address_text: string;
+  references_text: string | null;
   lat: string;
   lng: string;
   last_verified_at: Date;
@@ -97,6 +98,7 @@ interface OrderRecord {
   customer_name_snapshot: string;
   delivery_point_id: string;
   delivery_address_snapshot: string;
+  delivery_references_snapshot: string | null;
   delivery_lat: string;
   delivery_lng: string;
   contact_phone: string;
@@ -379,7 +381,7 @@ function createOrdersInMemoryPool() {
       return { rows: matched, rowCount: matched.length };
     }
 
-    if (normalized.startsWith('SELECT id, customer_id, address_text, lat, lng, last_verified_at, updated_at FROM delivery_points WHERE customer_id = ANY($1::uuid[])')) {
+    if (normalized.startsWith('SELECT id, customer_id, address_text, references_text, lat, lng, last_verified_at, updated_at FROM delivery_points WHERE customer_id = ANY($1::uuid[])')) {
       const customerIds = new Set(params[0] as string[]);
       const matched = [...deliveryPoints.values()]
         .filter((dp) => customerIds.has(dp.customer_id))
@@ -451,15 +453,16 @@ function createOrdersInMemoryPool() {
       };
     }
 
-    if (normalized.startsWith('UPDATE delivery_points SET address_text = $2,')) {
+    if (normalized.startsWith('UPDATE delivery_points SET address_text = $2, references_text = $3,')) {
       const dp = deliveryPoints.get(String(params[0]));
       if (!dp) return { rows: [], rowCount: 0 };
       const now = new Date();
       dp.address_text = String(params[1]);
-      dp.lat = Number(params[2]).toFixed(6);
-      dp.lng = Number(params[3]).toFixed(6);
+      dp.references_text = (params[2] as string | null) ?? null;
+      dp.lat = Number(params[3]).toFixed(6);
+      dp.lng = Number(params[4]).toFixed(6);
       dp.last_verified_at = now;
-      dp.updated_by = String(params[4]);
+      dp.updated_by = String(params[5]);
       dp.updated_at = now;
       return { rows: [dp], rowCount: 1 };
     }
@@ -483,12 +486,13 @@ function createOrdersInMemoryPool() {
         id: crypto.randomUUID(),
         customer_id: String(params[0]),
         address_text: String(params[1]),
-        lat: Number(params[2]).toFixed(6),
-        lng: Number(params[3]).toFixed(6),
+        references_text: (params[2] as string | null) ?? null,
+        lat: Number(params[3]).toFixed(6),
+        lng: Number(params[4]).toFixed(6),
         last_verified_at: now,
-        created_by: String(params[4]),
+        created_by: String(params[5]),
         created_at: now,
-        updated_by: String(params[4]),
+        updated_by: String(params[5]),
         updated_at: now,
       };
       deliveryPoints.set(record.id, record);
@@ -496,7 +500,7 @@ function createOrdersInMemoryPool() {
     }
 
     if (normalized.startsWith('INSERT INTO orders (')) {
-      const valId = String(params[16]);
+      const valId = String(params[17]);
       if ([...orders.values()].some((o) => o.osrm_validation_id === valId)) {
         const err = new Error('duplicate') as Error & { code: string };
         err.code = '23505';
@@ -511,22 +515,23 @@ function createOrdersInMemoryPool() {
         customer_name_snapshot: String(params[3]),
         delivery_point_id: String(params[4]),
         delivery_address_snapshot: String(params[5]),
-        delivery_lat: Number(params[6]).toFixed(6),
-        delivery_lng: Number(params[7]).toFixed(6),
-        contact_phone: String(params[8]),
-        delivery_window_text: String(params[9]),
-        notes: (params[10] as string | null) ?? null,
-        dist_center_lat: Number(params[11]).toFixed(6),
-        dist_center_lng: Number(params[12]).toFixed(6),
-        initial_eta_seconds: Number(params[13]),
-        initial_distance_meters: Number(params[14]),
-        osrm_snap_distance_meters: Number(params[15]),
+        delivery_references_snapshot: (params[6] as string | null) ?? null,
+        delivery_lat: Number(params[7]).toFixed(6),
+        delivery_lng: Number(params[8]).toFixed(6),
+        contact_phone: String(params[9]),
+        delivery_window_text: String(params[10]),
+        notes: (params[11] as string | null) ?? null,
+        dist_center_lat: Number(params[12]).toFixed(6),
+        dist_center_lng: Number(params[13]).toFixed(6),
+        initial_eta_seconds: Number(params[14]),
+        initial_distance_meters: Number(params[15]),
+        osrm_snap_distance_meters: Number(params[16]),
         osrm_validation_id: valId,
-        joint_delivery_group_id: (params[17] as string | null) ?? null,
+        joint_delivery_group_id: (params[18] as string | null) ?? null,
         status: 'capturado',
-        created_by: String(params[18]),
+        created_by: String(params[19]),
         created_at: now,
-        updated_by: String(params[18]),
+        updated_by: String(params[19]),
         updated_at: now,
         cancelled_by: null,
         cancelled_at: null,
@@ -1172,6 +1177,7 @@ describe('Customer autocomplete, saved pin reuse, and joint delivery (E01-S3)', 
         probableDeliveryDate: todayMx,
         customerName: 'Constructora Alpha',
         deliveryAddressText: 'Obra Original 100',
+        deliveryReferencesText: 'Portón azul frente a Pemex',
         contactPhone: '477 111 2233',
         deliveryWindowText: '08:00 a 14:00',
         lat: 21.1167,
@@ -1429,6 +1435,7 @@ describe('Customer autocomplete, saved pin reuse, and joint delivery (E01-S3)', 
           customerName: 'Constructora Alpha',
           deliveryPointId: order1.deliveryPointId,
           deliveryAddressText: 'Obra Original 100 (Portón 2)',
+          deliveryReferencesText: 'Acceso por portón lateral sur',
           contactPhone: '477 111 2233',
           deliveryWindowText: '12:00 a 16:00',
           lat: 21.118,
@@ -1448,6 +1455,7 @@ describe('Customer autocomplete, saved pin reuse, and joint delivery (E01-S3)', 
           customerName: 'Constructora Alpha',
           deliveryPointId: order1.deliveryPointId,
           deliveryAddressText: 'Obra Original 100 (Portón 2)',
+          deliveryReferencesText: 'Acceso por portón lateral sur',
           contactPhone: '477 111 2233',
           deliveryWindowText: '12:00 a 16:00',
           lat: 21.118,
@@ -1471,6 +1479,7 @@ describe('Customer autocomplete, saved pin reuse, and joint delivery (E01-S3)', 
 
     // INV-12: historical order1 snapshot and initial_eta_seconds remain untouched!
     expect(targetAfter.delivery_address_snapshot).toBe('Obra Original 100');
+    expect(targetAfter.delivery_references_snapshot).toBe('Portón azul frente a Pemex');
     expect(Number(targetAfter.delivery_lat)).toBeCloseTo(21.1167, 6);
     expect(Number(targetAfter.delivery_lng)).toBeCloseTo(-101.6833, 6);
     expect(targetAfter.initial_eta_seconds).toBe(2280);
@@ -1478,6 +1487,7 @@ describe('Customer autocomplete, saved pin reuse, and joint delivery (E01-S3)', 
     // delivery_points P1 updated for future searches/sales!
     const updatedPoint = pool.deliveryPoints.get(order1.deliveryPointId)!;
     expect(updatedPoint.address_text).toBe('Obra Original 100 (Portón 2)');
+    expect(updatedPoint.references_text).toBe('Acceso por portón lateral sur');
     expect(Number(updatedPoint.lat)).toBeCloseTo(21.118, 6);
     expect(Number(updatedPoint.lng)).toBeCloseTo(-101.685, 6);
 

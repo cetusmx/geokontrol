@@ -45,6 +45,7 @@ const MIGRATION_FILES = [
   { version: '202612080001', file: '202612080001_customers_delivery_points.sql' },
   { version: '202612080002', file: '202612080002_osrm_validations_incidents.sql' },
   { version: '202612080003', file: '202612080003_orders_and_audit.sql' },
+  { version: '202612080004', file: '202612080004_delivery_references.sql' },
 ] as const;
 
 describe.skipIf(!TEST_DB_URL)('PostgreSQL 18 integration & concurrency suite', () => {
@@ -893,6 +894,7 @@ describe.skipIf(!TEST_DB_URL)('PostgreSQL 18 integration & concurrency suite', (
           customerName: leonItem.name,
           deliveryPointId: point1Id,
           deliveryAddressText: 'Calle Madero 210 (Acceso B)',
+          deliveryReferencesText: 'Portón lateral verde',
           contactPhone: '477 555 0101',
           deliveryWindowText: '14:00 a 18:00',
           lat: 21.119,
@@ -912,6 +914,7 @@ describe.skipIf(!TEST_DB_URL)('PostgreSQL 18 integration & concurrency suite', (
           customerName: leonItem.name,
           deliveryPointId: point1Id,
           deliveryAddressText: 'Calle Madero 210 (Acceso B)',
+          deliveryReferencesText: 'Portón lateral verde',
           contactPhone: '477 555 0101',
           deliveryWindowText: '14:00 a 18:00',
           lat: 21.119,
@@ -930,30 +933,42 @@ describe.skipIf(!TEST_DB_URL)('PostgreSQL 18 integration & concurrency suite', (
 
     const dbFirstOrder = await pool.query<{
       delivery_address_snapshot: string;
+      delivery_references_snapshot: string | null;
       delivery_lat: string;
       delivery_lng: string;
       initial_eta_seconds: number;
       joint_delivery_group_id: string | null;
     }>(
-      `SELECT delivery_address_snapshot, delivery_lat, delivery_lng, initial_eta_seconds, joint_delivery_group_id
+      `SELECT delivery_address_snapshot, delivery_references_snapshot, delivery_lat, delivery_lng, initial_eta_seconds, joint_delivery_group_id
        FROM orders WHERE id = $1`,
       [firstOrderId],
     );
     expect(dbFirstOrder.rows[0]).toMatchObject({
       delivery_address_snapshot: 'Calle Madero 210',
+      delivery_references_snapshot: null,
       initial_eta_seconds: 2280,
       joint_delivery_group_id: groupId,
     });
     expect(Number(dbFirstOrder.rows[0]!.delivery_lat)).toBeCloseTo(21.1167, 6);
     expect(Number(dbFirstOrder.rows[0]!.delivery_lng)).toBeCloseTo(-101.6833, 6);
 
-    const dbPoint1 = await pool.query<{ address_text: string; lat: string; lng: string }>(
-      `SELECT address_text, lat, lng FROM delivery_points WHERE id = $1`,
+    const dbPoint1 = await pool.query<{ address_text: string; references_text: string | null; lat: string; lng: string }>(
+      `SELECT address_text, references_text, lat, lng FROM delivery_points WHERE id = $1`,
       [point1Id],
     );
     expect(dbPoint1.rows[0]!.address_text).toBe('Calle Madero 210 (Acceso B)');
+    expect(dbPoint1.rows[0]!.references_text).toBe('Portón lateral verde');
     expect(Number(dbPoint1.rows[0]!.lat)).toBeCloseTo(21.119, 6);
     expect(Number(dbPoint1.rows[0]!.lng)).toBeCloseTo(-101.686, 6);
+
+    // Search returns updated referencesText on the saved delivery point
+    const searchAfterRefs = await app.inject({
+      method: 'GET',
+      url: '/api/v1/customers/search?q=Leon',
+      cookies: { [SESSION_COOKIE_NAME]: vendorCookie },
+    });
+    expect(searchAfterRefs.statusCode).toBe(200);
+    expect(searchAfterRefs.json().items[0].deliveryPoints[0].referencesText).toBe('Portón lateral verde');
 
     // Verify APP_TIMEZONE day boundary in PostgreSQL 18 (yesterday in MX is excluded from activeTodayOrders & rejected)
     await pool.query(

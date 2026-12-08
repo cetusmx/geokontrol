@@ -48,6 +48,7 @@ describe('Infrastructure, INV-15 DDL, and OSRM isolation', () => {
       '202612080001_customers_delivery_points.sql',
       '202612080002_osrm_validations_incidents.sql',
       '202612080003_orders_and_audit.sql',
+      '202612080004_delivery_references.sql',
     ];
     for (const file of files) {
       const sql = await fs.readFile(path.join(migrationsDir, file), 'utf8');
@@ -125,6 +126,7 @@ describe('Password scrypt hashing & migration guard', () => {
               { version: '202612080001' },
               { version: '202612080002' },
               { version: '202612080003' },
+              { version: '202612080004' },
             ],
           }),
         } as never,

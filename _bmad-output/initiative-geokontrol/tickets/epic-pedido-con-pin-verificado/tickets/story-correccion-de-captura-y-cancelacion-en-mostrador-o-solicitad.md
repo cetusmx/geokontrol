@@ -21,7 +21,7 @@ Sobre los pedidos capturados y `/mostrador` entregados por las historias 2 y 3, 
 ## Requirements
 
 - **E01-REQ-11 — Listado operativo en Pedidos del día:** WHEN el vendedor abre `Pedidos del día` en `/mostrador`, la vista shall listar los pedidos creados en el día operativo con búsqueda y panel de detalle.
-- **E01-REQ-11 — Edición permitida en estado capturado:** WHILE el pedido está en `capturado`, el vendedor shall poder editar folio, fecha probable, cliente, teléfono, horarios y observaciones con registro de auditoría.
+- **E01-REQ-11 — Edición permitida en estado capturado:** WHILE el pedido está en `capturado`, el vendedor shall poder editar folio, fecha probable, cliente, referencias, teléfono, horarios y observaciones con registro de auditoría.
 - **E01-REQ-11 — Rechazo de actualización vacía:** IF la petición de edición omite todos los campos modificables, THEN el backend shall rechazarla sin registrar evento de auditoría.
 - **E01-REQ-12 — Bloqueo de ubicación tras guardar:** IF una petición modifica domicilio, coordenadas o punto de un pedido guardado, THEN el backend shall rechazarla manteniendo la ubicación congelada.
 - **E01-REQ-13 — Bloqueo total de pedido asignado:** WHILE el pedido está en `asignado` o posterior, el sistema shall bloquear toda edición del vendedor y mostrar el detalle en solo lectura.

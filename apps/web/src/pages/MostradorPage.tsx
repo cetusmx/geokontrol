@@ -351,11 +351,12 @@ export function MostradorPage() {
   const initialCenter = distributionCenter ?? defaultCenter;
   const todayInTz = useMemo(() => getTodayInTimezone(APP_TIMEZONE), []);
 
-  // 7 capture fields
+  // 8 capture fields
   const [erpFolio, setErpFolio] = useState('');
   const [probableDeliveryDate, setProbableDeliveryDate] = useState(todayInTz);
   const [customerName, setCustomerName] = useState('');
   const [deliveryAddressText, setDeliveryAddressText] = useState('');
+  const [deliveryReferencesText, setDeliveryReferencesText] = useState('');
   const [contactPhone, setContactPhone] = useState('');
   const [deliveryWindowText, setDeliveryWindowText] = useState('');
   const [notes, setNotes] = useState('');
@@ -390,6 +391,7 @@ export function MostradorPage() {
   const activePinRef = useRef<LatLng | null>(pin);
   activePinRef.current = pin;
   const phoneAutoFilledRef = useRef(false);
+  const referencesAutoFilledRef = useRef(false);
   const searchSeqRef = useRef(0);
   const searchAbortRef = useRef<AbortController | null>(null);
 
@@ -476,6 +478,10 @@ export function MostradorPage() {
         setContactPhone('');
         phoneAutoFilledRef.current = false;
       }
+      if (referencesAutoFilledRef.current) {
+        setDeliveryReferencesText('');
+        referencesAutoFilledRef.current = false;
+      }
     }
 
     const trimmed = nextName.trim();
@@ -538,10 +544,27 @@ export function MostradorPage() {
     setContactPhone(nextPhone);
   };
 
+  const clearAutoFilledPointFields = (prevPoint: DeliveryPoint | undefined) => {
+    if (prevPoint && deliveryAddressText === prevPoint.addressText) {
+      setDeliveryAddressText('');
+    }
+    if (prevPoint && deliveryReferencesText === (prevPoint.referencesText ?? '')) {
+      setDeliveryReferencesText('');
+    }
+    referencesAutoFilledRef.current = false;
+  };
+
+  const handleDeliveryReferencesChange = (nextRefs: string) => {
+    referencesAutoFilledRef.current = false;
+    setDeliveryReferencesText(nextRefs);
+  };
+
   const handleSelectDeliveryPoint = (point: DeliveryPoint) => {
     if (interactionLocked) return;
     setSelectedDeliveryPointId(point.id);
     setDeliveryAddressText(point.addressText);
+    setDeliveryReferencesText(point.referencesText ?? '');
+    referencesAutoFilledRef.current = true;
     updatePin(point.lat, point.lng);
     if (activeJointTargetOrder && point.id !== activeJointTargetOrder.deliveryPointId) {
       setJointDeliveryWithOrderId(null);
@@ -563,10 +586,7 @@ export function MostradorPage() {
 
   const handleNewAddress = () => {
     if (interactionLocked) return;
-    const prevPoint = releaseSelectedDeliveryPoint();
-    if (prevPoint && deliveryAddressText === prevPoint.addressText) {
-      setDeliveryAddressText('');
-    }
+    clearAutoFilledPointFields(releaseSelectedDeliveryPoint());
   };
 
   const handleSelectPlace = (place: {
@@ -584,6 +604,10 @@ export function MostradorPage() {
     ) {
       setDeliveryAddressText(place.formattedAddress);
     }
+    if (prevPoint && deliveryReferencesText === (prevPoint.referencesText ?? '')) {
+      setDeliveryReferencesText('');
+    }
+    referencesAutoFilledRef.current = false;
   };
 
   const handleLinkJointDelivery = () => {
@@ -594,10 +618,7 @@ export function MostradorPage() {
 
   const handleSeparateJointDelivery = () => {
     if (interactionLocked) return;
-    const prevPoint = releaseSelectedDeliveryPoint();
-    if (prevPoint && deliveryAddressText === prevPoint.addressText) {
-      setDeliveryAddressText('');
-    }
+    clearAutoFilledPointFields(releaseSelectedDeliveryPoint());
   };
 
   const handleChangeJointTargetOrder = (nextOrderId: string) => {
@@ -658,6 +679,7 @@ export function MostradorPage() {
         customerName,
         ...(selectedDeliveryPointId ? { deliveryPointId: selectedDeliveryPointId } : {}),
         deliveryAddressText,
+        deliveryReferencesText: deliveryReferencesText.trim() ? deliveryReferencesText : null,
         contactPhone,
         deliveryWindowText,
         notes: notes.trim() ? notes : null,
@@ -679,6 +701,7 @@ export function MostradorPage() {
       setProbableDeliveryDate(getTodayInTimezone(APP_TIMEZONE));
       setCustomerName('');
       setDeliveryAddressText('');
+      setDeliveryReferencesText('');
       setContactPhone('');
       setDeliveryWindowText('');
       setNotes('');
@@ -693,6 +716,7 @@ export function MostradorPage() {
       setJointDeliveryWithOrderId(null);
       setJointMismatchNote(false);
       phoneAutoFilledRef.current = false;
+      referencesAutoFilledRef.current = false;
     } catch (err) {
       if (err instanceof ApiError) {
         setFormError(formatApiError(err, 'No se pudo guardar el pedido.'));
@@ -1015,6 +1039,11 @@ export function MostradorPage() {
                             >
                               <div>
                                 <strong className="block">{point.addressText}</strong>
+                                {point.referencesText && (
+                                  <small className="block text-[11px] opacity-95">
+                                    Ref.: {point.referencesText}
+                                  </small>
+                                )}
                                 <small className="tnum block text-[11px] opacity-90">
                                   Pin verificado · {point.lat.toFixed(5)}, {point.lng.toFixed(5)}
                                 </small>
@@ -1060,6 +1089,31 @@ export function MostradorPage() {
                   {fieldErrors.deliveryAddressText && (
                     <span className="text-[11.5px] text-[var(--danger-fg)]">
                       {fieldErrors.deliveryAddressText[0]}
+                    </span>
+                  )}
+                </div>
+
+                <div className="flex flex-col gap-1 sm:col-span-2">
+                  <label
+                    htmlFor="order-delivery-references"
+                    className="flex items-center justify-between text-[12px] font-semibold"
+                  >
+                    <span>Referencias</span>
+                    <span className="text-[11px] font-normal text-[var(--ink-muted)]">
+                      Opcional
+                    </span>
+                  </label>
+                  <textarea
+                    id="order-delivery-references"
+                    rows={2}
+                    value={deliveryReferencesText}
+                    onChange={(e) => handleDeliveryReferencesChange(e.target.value)}
+                    placeholder="Entre qué calles, color de fachada o puntos de referencia para el operador"
+                    className="gk-focus rounded-[8px] border border-[var(--border)] bg-[var(--card)] px-2.5 py-1.5 text-[13.5px] text-[var(--ink)]"
+                  />
+                  {fieldErrors.deliveryReferencesText && (
+                    <span className="text-[11.5px] text-[var(--danger-fg)]">
+                      {fieldErrors.deliveryReferencesText[0]}
                     </span>
                   )}
                 </div>

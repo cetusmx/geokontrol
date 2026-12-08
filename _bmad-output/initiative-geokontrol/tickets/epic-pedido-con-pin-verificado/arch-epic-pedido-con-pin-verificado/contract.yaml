@@ -86,6 +86,7 @@ dtos:
     id: uuid
     customerId: uuid
     addressText: string
+    referencesText: string | null
     lat: number
     lng: number
     lastVerifiedAt: utc_iso8601
@@ -128,6 +129,7 @@ dtos:
     customerNameSnapshot: string
     deliveryPointId: uuid
     deliveryAddressSnapshot: string
+    deliveryReferencesSnapshot: string | null
     deliveryLat: number
     deliveryLng: number
     contactPhone: string
@@ -251,7 +253,7 @@ endpoints:
     - method: POST
       path: /api/v1/orders
       roles: [vendedor]
-      request: "{ erpFolio, probableDeliveryDate, customerId?: uuid, customerName, deliveryPointId?: uuid, deliveryAddressText, contactPhone, deliveryWindowText, notes?: string|null, lat, lng, validationId, jointDeliveryWithOrderId?: uuid }"
+      request: "{ erpFolio, probableDeliveryDate, customerId?: uuid, customerName, deliveryPointId?: uuid, deliveryAddressText, deliveryReferencesText?: string|null, contactPhone, deliveryWindowText, notes?: string|null, lat, lng, validationId, jointDeliveryWithOrderId?: uuid }"
       response_201: "{ order: OrderDetail }"
       errors:
         - 409 DISTRIBUTION_CENTER_NOT_CONFIGURED
@@ -265,7 +267,7 @@ endpoints:
     - method: PATCH
       path: /api/v1/orders/:id
       roles: [vendedor]
-      request: "{ erpFolio?, probableDeliveryDate?, customerName?, contactPhone?, deliveryWindowText?, notes? }"
+      request: "{ erpFolio?, probableDeliveryDate?, customerName?, deliveryReferencesText?, contactPhone?, deliveryWindowText?, notes? }"
       response_200: "{ order: OrderDetail }"
       errors:
         - 400 LOCATION_FIELDS_IMMUTABLE

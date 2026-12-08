@@ -17,11 +17,11 @@ risk: high
 
 ## Description
 
-Con la sesión de vendedor, el servicio OSRM y el centro de distribución habilitados en la historia 1, el vendedor captura los siete campos del pedido en `/mostrador`, valida el pin en el backend y guarda el primer ETA en estado `capturado`. Esta historia entrega pedidos capturados y el flujo base de captura para reutilización en la historia 3 y consulta/cancelación en la historia 4.
+Con la sesión de vendedor, el servicio OSRM y el centro de distribución habilitados en la historia 1, el vendedor captura los ocho campos del pedido en `/mostrador`, valida el pin en el backend y guarda el primer ETA en estado `capturado`. Esta historia entrega pedidos capturados y el flujo base de captura para reutilización en la historia 3 y consulta/cancelación en la historia 4.
 
 ## Requirements
 
-- **E01-REQ-01 — Captura de campos del pedido:** WHEN el vendedor captura en `/mostrador`, el formulario shall requerir folio, fecha probable vigente, cliente, domicilio, teléfono y horarios, con observaciones opcional.
+- **E01-REQ-01 — Captura de campos del pedido:** WHEN el vendedor captura en `/mostrador`, el formulario shall requerir folio, fecha probable vigente, cliente, domicilio, teléfono y horarios, con referencias y observaciones opcionales.
 - **E01-REQ-01 — Bloqueo sin centro de distribución:** IF el centro de distribución no está configurado, THEN el sistema shall bloquear la validación de pines y mostrar un aviso al vendedor.
 - **E01-REQ-05 — Validación vial en backend:** WHEN el vendedor valida un pin, el backend shall consultar OSRM desde el centro de distribución sin exponer OSRM al navegador (`INV-11`).
 - **E01-REQ-05 — Invalidación al mover el pin:** WHEN el vendedor recoloca el pin tras validar, la aplicación web shall invalidar la validación previa antes de permitir guardar.

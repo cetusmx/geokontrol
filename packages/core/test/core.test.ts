@@ -119,7 +119,24 @@ describe('E01-S2 order capture schemas, phone digits, and timezone date checks',
     expect(parsed.deliveryAddressText).toBe('Blvd. Adolfo López Mateos 1420');
     expect(parsed.contactPhone).toBe('477 812 3490');
     expect(parsed.deliveryWindowText).toBe('08:00 a 14:00');
+    expect(parsed.deliveryReferencesText).toBeNull();
     expect(parsed.notes).toBeNull();
+
+    const parsedWithRefs = CreateOrderRequestSchema.parse({
+      ...validPayload,
+      deliveryReferencesText: '  Portón azul frente a Pemex  ',
+    });
+    expect(parsedWithRefs.deliveryReferencesText).toBe('Portón azul frente a Pemex');
+    expect(
+      CreateOrderRequestSchema.parse({ ...validPayload, deliveryReferencesText: '   ' })
+        .deliveryReferencesText,
+    ).toBeNull();
+    expect(
+      CreateOrderRequestSchema.safeParse({
+        ...validPayload,
+        deliveryReferencesText: 'x'.repeat(501),
+      }).success,
+    ).toBe(false);
 
     expect(
       CreateOrderRequestSchema.safeParse({ ...validPayload, erpFolio: '   ' }).success,
@@ -198,6 +215,7 @@ describe('E01-S3 customer search, pin reuse, and joint delivery schemas', () => 
               id: '01950000-0000-7000-8000-000000000020',
               customerId: '01950000-0000-7000-8000-000000000010',
               addressText: 'Blvd. López Mateos 1420',
+              referencesText: 'Frente a gasolinera Pemex',
               lat: 21.1167,
               lng: -101.6833,
               lastVerifiedAt: '2026-12-08T01:00:00.000Z',

@@ -45,7 +45,7 @@ Superficies definidas en [EXPERIENCE.md#information-architecture](EXPERIENCE.md#
 |---|---|---|---|
 | **Iniciar sesión** (`/login`) | Entrada pública / sesión cerrada | Autenticación por `username` y contraseña con cookie `HttpOnly` | `E01-REQ-16` |
 | **Cambio obligatorio de contraseña** (`/cambiar-clave`) | Login con clave temporal | Reemplazo forzado antes de abrir la app del rol | `E01-REQ-21` |
-| **Mostrador: Capturar pedido** (`/mostrador`) | Inicio de `vendedor` (`40/60`, pestaña 1) | Captura 7 campos, autocompletado, pin previo, entrega conjunta y OSRM | `E01-REQ-01`..`10`, `E01-REQ-22` |
+| **Mostrador: Capturar pedido** (`/mostrador`) | Inicio de `vendedor` (`40/60`, pestaña 1) | Captura 8 campos, autocompletado, pin previo, entrega conjunta y OSRM | `E01-REQ-01`..`10`, `E01-REQ-22` |
 | **Mostrador: Pedidos del día** (`/mostrador`) | Pestaña 2 del panel `40%` | Búsqueda, edición en `capturado`, bloqueo asignado y cancelación | `E01-REQ-11`..`15`, `E01-REQ-22` |
 | **Consola admin: Cuentas y roles** (`/admin/cuentas`) | Inicio de `administrador` (sidebar `205px`) | Alta, cambio de rol, baja con revocación, resguardo último admin y clave temporal | `E01-REQ-17`, `E01-REQ-19`..`21` |
 | **Consola admin: Empresa y centro** (`/admin/empresa`) | Sidebar `205px` de `administrador` | Datos de empresa (`AD-1`) y pin oficial del centro de distribución | `E01-REQ-18` |

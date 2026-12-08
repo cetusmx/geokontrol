@@ -54,7 +54,7 @@ sources:
 - **Inicio:** El cliente concluye la compra en el ERP y el vendedor recibe el folio de remisión, ticket o factura.
 - **Recorrido:**
   1. El vendedor inicia sesión con su cuenta y abre la vista de captura y pedidos del día (`E01-REQ-16`, `E01-REQ-17`).
-  2. Captura **Folio de remisión / factura**, **Fecha probable de entrega**, **Nombre del cliente**, **Domicilio de entrega**, **Teléfono**, **Horarios de entrega** y **Observaciones** (`E01-REQ-01`).
+  2. Captura **Folio de remisión / factura**, **Fecha probable de entrega**, **Nombre del cliente**, **Domicilio de entrega**, **Referencias** (opcional, para ubicar el domicilio), **Teléfono**, **Horarios de entrega** y **Observaciones** (`E01-REQ-01`).
   3. Al escribir el nombre del cliente, el sistema ofrece autocompletado con clientes existentes; al elegir uno, muestra sus domicilios verificados previos con su pin asociado (`E01-REQ-02`, `E01-REQ-03`).
   4. El vendedor selecciona un domicilio previo (el pin se ubica automáticamente) o captura uno nuevo; si ajusta el pin en el mapa antes de guardar, el sistema actualiza ese punto de entrega guardado para futuras ventas sin modificar pedidos previos (`E01-REQ-03`, `E01-REQ-04`).
   5. El cliente valida en pantalla que el domicilio y la posición del pin son correctos.
@@ -74,7 +74,7 @@ sources:
 
 ### E01-UJ-3 — Corrección de datos de captura (sin tocar domicilio ni pin)
 
-- **Protagonista:** `vendedor` que detecta un error en folio, fecha probable de entrega, nombre, teléfono, horarios u observaciones después de guardar.
+- **Protagonista:** `vendedor` que detecta un error en folio, fecha probable de entrega, nombre, referencias, teléfono, horarios u observaciones después de guardar.
 - **Recorrido:**
   1. Mientras el pedido siga en estado `capturado`, el vendedor abre el registro y corrige cualquiera de esos campos permitidos (`E01-REQ-11`).
   2. El domicilio de entrega y la posición del pin permanecen bloqueados; si el error está en la ubicación, debe cancelar el pedido y capturar uno nuevo (`E01-REQ-12`, `E01-REQ-14`).
@@ -126,7 +126,7 @@ flowchart TD
 
 ### Captura, pin y entrega conjunta
 
-- **E01-REQ-01 — Captura de campos del pedido:** WHEN el vendedor captura un pedido, el formulario shall requerir folio, fecha probable, cliente, domicilio, teléfono y horarios, con observaciones opcional.
+- **E01-REQ-01 — Captura de campos del pedido:** WHEN el vendedor captura un pedido, el formulario shall requerir folio, fecha probable, cliente, domicilio, teléfono y horarios, con referencias y observaciones opcionales.
 - **E01-REQ-02 — Autocompletado de clientes previos:** WHEN el vendedor escribe el nombre del cliente, el sistema shall sugerir clientes previos y mostrar sus puntos de entrega verificados al elegir uno.
 - **E01-REQ-03 — Reutilización y ajuste de pin previo:** WHEN el vendedor elige un punto de entrega guardado, el mapa shall ubicar el pin en sus coordenadas y permitir moverlo antes de guardar.
 - **E01-REQ-04 — Actualización del punto sin alterar históricos:** WHEN el vendedor guarda un pedido tras mover un pin guardado, el sistema shall actualizar ese punto de entrega sin modificar pedidos previos.
@@ -139,7 +139,7 @@ flowchart TD
 
 ### Edición y cancelación de pedidos
 
-- **E01-REQ-11 — Edición permitida en estado capturado:** WHILE el pedido está en `capturado`, el sistema shall permitir al vendedor editar folio, fecha, cliente, teléfono, horarios y observaciones con autor y hora.
+- **E01-REQ-11 — Edición permitida en estado capturado:** WHILE el pedido está en `capturado`, el sistema shall permitir al vendedor editar folio, fecha, cliente, referencias, teléfono, horarios y observaciones con autor y hora.
 - **E01-REQ-12 — Bloqueo de ubicación tras guardar:** El sistema shall bloquear la edición de domicilio y pin en todo pedido ya guardado.
 - **E01-REQ-13 — Bloqueo total de pedido asignado:** WHILE el pedido está asignado a una unidad, el sistema shall bloquear toda edición del vendedor sobre el pedido.
 - **E01-REQ-14 — Cancelación directa sin asignar:** WHILE el pedido está en `capturado`, WHEN el vendedor lo cancela, el sistema shall pasarlo a `cancelado` y publicar aviso en tablero.
@@ -211,7 +211,7 @@ Cambios aplicados en línea al [PRD de la iniciativa](../../prd-geokontrol/prd-g
 | Historia | Resultado verificable de punta a punta | Pasos de jornada (`E01-UJ-N`) |
 |---|---|---|
 | **E01-S1 — Sesión segura, cuentas y centro de distribución** | El `administrador` (sembrado por CLI sobre la semilla de monorepo, Docker Compose, PostgreSQL y sesión opaca) administra cuentas por rol, reseteos temporales, datos de empresa y el pin del centro de distribución, aislando vistas por rol. | `E01-UJ-5` (1–3), `E01-UJ-1` (1) |
-| **E01-S2 — Captura de pedido con pin verificado y primer ETA** | El `vendedor` captura los 7 campos del pedido, fija el pin en Google Maps, valida el pin vía backend en OSRM desde el centro de distribución (bloqueando sin cobertura o falla con incidente) y guarda en `capturado` con su primer ETA. | `E01-UJ-1` (1, 2, 5, 6) |
+| **E01-S2 — Captura de pedido con pin verificado y primer ETA** | El `vendedor` captura los 8 campos del pedido, fija el pin en Google Maps, valida el pin vía backend en OSRM desde el centro de distribución (bloqueando sin cobertura o falla con incidente) y guarda en `capturado` con su primer ETA. | `E01-UJ-1` (1, 2, 5, 6) |
 | **E01-S3 — Autocompletado, historial de pines y entrega conjunta** | El `vendedor` autocompleta clientes, reutiliza o actualiza el pin de un domicilio guardado sin tocar pedidos históricos, ve el aviso de pedido previo del día y asocia entrega conjunta solo si comparten domicilio. | `E01-UJ-1` (3, 4), `E01-UJ-2` (1–4) |
 | **E01-S4 — Corrección de captura y cancelación en mostrador o solicitada** | El `vendedor` edita campos permitidos en `capturado`, cancela directo con aviso en tablero o, si ya está asignado en `E02`, queda bloqueado para edición y dispara `cancelación solicitada` inmediata al supervisor. | `E01-UJ-3` (1–3), `E01-UJ-4` (Flujo A, Flujo B) |
 

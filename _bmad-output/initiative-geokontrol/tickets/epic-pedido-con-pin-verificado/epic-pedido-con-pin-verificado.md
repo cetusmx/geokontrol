@@ -26,7 +26,7 @@ risk: high
 
 ## Description
 
-El vendedor en mostrador captura cada pedido con el cliente delante (folio del ERP, fecha probable, cliente, domicilio, teléfono, horarios y observaciones opcional), reutiliza o ajusta domicilios verificados del cliente y obtiene el primer tiempo estimado desde el centro de distribución vía OSRM en el backend ([PRD de la épica](prd-epic-pedido-con-pin-verificado/prd-epic-pedido-con-pin-verificado.md)). Como épica de arranque sobre la [Espina de arquitectura](../../arch-spine-geokontrol/arch-spine-geokontrol.md), incluye la semilla del monorepo, `docker-compose`, PostgreSQL, OSRM, la sesión opaca con cuatro roles web (`AD-14`) y la consola del administrador para cuentas, datos de empresa y pin del centro de distribución.
+El vendedor en mostrador captura cada pedido con el cliente delante (folio del ERP, fecha probable, cliente, domicilio, referencias opcional, teléfono, horarios y observaciones opcional), reutiliza o ajusta domicilios verificados del cliente y obtiene el primer tiempo estimado desde el centro de distribución vía OSRM en el backend ([PRD de la épica](prd-epic-pedido-con-pin-verificado/prd-epic-pedido-con-pin-verificado.md)). Como épica de arranque sobre la [Espina de arquitectura](../../arch-spine-geokontrol/arch-spine-geokontrol.md), incluye la semilla del monorepo, `docker-compose`, PostgreSQL, OSRM, la sesión opaca con cuatro roles web (`AD-14`) y la consola del administrador para cuentas, datos de empresa y pin del centro de distribución.
 
 ## Outcome
 
@@ -47,7 +47,7 @@ El vendedor registra cada pedido con un punto de entrega georreferenciado una so
 
 ## Requirements
 
-- **E01-REQ-01 — Captura de campos del pedido:** WHEN el vendedor captura un pedido, el formulario shall requerir folio, fecha probable, cliente, domicilio, teléfono y horarios, con observaciones opcional.
+- **E01-REQ-01 — Captura de campos del pedido:** WHEN el vendedor captura un pedido, el formulario shall requerir folio, fecha probable, cliente, domicilio, teléfono y horarios, con referencias y observaciones opcionales.
 - **E01-REQ-02 — Autocompletado de clientes previos:** WHEN el vendedor escribe el nombre del cliente, el sistema shall sugerir clientes previos y mostrar sus puntos de entrega verificados al elegir uno.
 - **E01-REQ-03 — Reutilización y ajuste de pin previo:** WHEN el vendedor elige un punto de entrega guardado, el mapa shall ubicar el pin en sus coordenadas y permitir moverlo antes de guardar.
 - **E01-REQ-04 — Actualización del punto sin alterar históricos:** WHEN el vendedor guarda un pedido tras mover un pin guardado, el sistema shall actualizar ese punto de entrega sin modificar pedidos previos.
@@ -57,7 +57,7 @@ El vendedor registra cada pedido con un punto de entrega georreferenciado una so
 - **E01-REQ-08 — Aviso de pedido previo del mismo día:** WHEN el vendedor elige un cliente con un pedido activo creado hoy, el sistema shall mostrar un aviso sugiriendo entrega conjunta.
 - **E01-REQ-09 — Asociación por mismo domicilio:** WHEN el vendedor confirma entrega conjunta sobre el mismo punto de entrega del día, el sistema shall vincular ambos pedidos para el supervisor.
 - **E01-REQ-10 — Separación por domicilio distinto:** IF el pedido del mismo día apunta a otro domicilio, THEN el sistema shall impedir la asociación como entrega conjunta.
-- **E01-REQ-11 — Edición permitida en estado capturado:** WHILE el pedido está en `capturado`, el sistema shall permitir al vendedor editar folio, fecha, cliente, teléfono, horarios y observaciones con autor y hora.
+- **E01-REQ-11 — Edición permitida en estado capturado:** WHILE el pedido está en `capturado`, el sistema shall permitir al vendedor editar folio, fecha, cliente, referencias, teléfono, horarios y observaciones con autor y hora.
 - **E01-REQ-12 — Bloqueo de ubicación tras guardar:** El sistema shall bloquear la edición de domicilio y pin en todo pedido ya guardado.
 - **E01-REQ-13 — Bloqueo total de pedido asignado:** WHILE el pedido está asignado a una unidad, el sistema shall bloquear toda edición del vendedor sobre el pedido.
 - **E01-REQ-14 — Cancelación directa sin asignar:** WHILE el pedido está en `capturado`, WHEN el vendedor lo cancela, el sistema shall pasarlo a `cancelado` y publicar aviso en tablero.
@@ -82,7 +82,7 @@ El vendedor registra cada pedido con un punto de entrega georreferenciado una so
 ## Done when
 
 - El `administrador` (sembrado el primero por CLI en `infra/`) administra cuentas con cuatro roles fijos (`vendedor`, `supervisor`, `dueño`, `administrador`), revoca sesiones al desactivar/cambiar rol/emitir contraseña temporal (`must_change_password`), protege al último administrador activo y fija el pin del centro de distribución sobre monorepo, PostgreSQL, OSRM y sesión opaca verificados (`AD-1`, `AD-7`, `AD-14`, `INV-15`).
-- Un `vendedor` autenticado captura los 7 campos del pedido, reutiliza o actualiza domicilios verificados sin alterar pedidos históricos y recibe el primer tiempo estimado desde el centro de distribución sin exponer OSRM al navegador (`INV-11`, `INV-12`, `INV-13`, `OKR-1 / KR-1.1`).
+- Un `vendedor` autenticado captura los 8 campos del pedido, reutiliza o actualiza domicilios verificados sin alterar pedidos históricos y recibe el primer tiempo estimado desde el centro de distribución sin exponer OSRM al navegador (`INV-11`, `INV-12`, `INV-13`, `OKR-1 / KR-1.1`).
 - Al detectar pedidos activos del cliente en el día, el vendedor puede vincular entrega conjunta sugerida solo cuando comparten punto de entrega.
 - El sistema distingue `ruta disponible`, `fuera de cobertura` y `ruteo no disponible`, guardando únicamente pines con ruta disponible y registrando incidente solo por indisponibilidad (`AD-12`).
 - El pedido permite corregir datos permitidos (nunca domicilio ni pin) en `capturado` y cancelar directo a `cancelado` con aviso en tablero; una vez asignado en E02, bloquea toda edición y convierte la cancelación en `cancelación solicitada` inmediata al supervisor.

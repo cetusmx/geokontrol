@@ -56,6 +56,7 @@ interface OrderRow {
   customer_name_snapshot: string;
   delivery_point_id: string;
   delivery_address_snapshot: string;
+  delivery_references_snapshot: string | null;
   delivery_lat: string;
   delivery_lng: string;
   contact_phone: string;
@@ -86,6 +87,7 @@ function mapOrderDetail(row: OrderRow): OrderDetail {
     customerNameSnapshot: row.customer_name_snapshot,
     deliveryPointId: row.delivery_point_id,
     deliveryAddressSnapshot: row.delivery_address_snapshot,
+    deliveryReferencesSnapshot: row.delivery_references_snapshot,
     deliveryLat: Number(row.delivery_lat),
     deliveryLng: Number(row.delivery_lng),
     contactPhone: row.contact_phone,
@@ -126,6 +128,7 @@ interface DeliveryPointRow {
   id: string;
   customer_id: string;
   address_text: string;
+  references_text: string | null;
   lat: string;
   lng: string;
   last_verified_at: Date | string;
@@ -201,6 +204,7 @@ export async function ordersRoutes(
              id,
              customer_id,
              address_text,
+             references_text,
              lat,
              lng,
              last_verified_at,
@@ -236,6 +240,7 @@ export async function ordersRoutes(
           id: row.id,
           customerId: row.customer_id,
           addressText: row.address_text,
+          referencesText: row.references_text,
           lat: Number(row.lat),
           lng: Number(row.lng),
           lastVerifiedAt: new Date(row.last_verified_at).toISOString(),
@@ -613,15 +618,17 @@ export async function ordersRoutes(
           await client.query(
             `UPDATE delivery_points
              SET address_text = $2,
-                 lat = $3,
-                 lng = $4,
+                 references_text = $3,
+                 lat = $4,
+                 lng = $5,
                  last_verified_at = now(),
-                 updated_by = $5,
+                 updated_by = $6,
                  updated_at = now()
              WHERE id = $1`,
             [
               body.deliveryPointId,
               body.deliveryAddressText,
+              body.deliveryReferencesText,
               valDestLat,
               valDestLng,
               actor.id,
@@ -633,17 +640,19 @@ export async function ordersRoutes(
             `INSERT INTO delivery_points (
                customer_id,
                address_text,
+               references_text,
                lat,
                lng,
                last_verified_at,
                created_by,
                updated_by
              )
-             VALUES ($1, $2, $3, $4, now(), $5, $5)
+             VALUES ($1, $2, $3, $4, $5, now(), $6, $6)
              RETURNING id`,
             [
               customerId,
               body.deliveryAddressText,
+              body.deliveryReferencesText,
               valDestLat,
               valDestLng,
               actor.id,
@@ -662,6 +671,7 @@ export async function ordersRoutes(
                customer_name_snapshot,
                delivery_point_id,
                delivery_address_snapshot,
+               delivery_references_snapshot,
                delivery_lat,
                delivery_lng,
                contact_phone,
@@ -679,8 +689,8 @@ export async function ordersRoutes(
                updated_by
              )
              VALUES (
-               $1, $2::date, $3, $4, $5, $6, $7, $8, $9, $10, $11,
-               $12, $13, $14, $15, $16, $17, $18, 'capturado', $19, $19
+               $1, $2::date, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12,
+               $13, $14, $15, $16, $17, $18, $19, 'capturado', $20, $20
              )
              RETURNING
                id,
@@ -690,6 +700,7 @@ export async function ordersRoutes(
                customer_name_snapshot,
                delivery_point_id,
                delivery_address_snapshot,
+               delivery_references_snapshot,
                delivery_lat,
                delivery_lng,
                contact_phone,
@@ -716,6 +727,7 @@ export async function ordersRoutes(
               body.customerName,
               deliveryPointId,
               body.deliveryAddressText,
+              body.deliveryReferencesText,
               valDestLat,
               valDestLng,
               body.contactPhone,
@@ -755,6 +767,7 @@ export async function ordersRoutes(
               probableDeliveryDate: orderRow.probable_delivery_date,
               customerId: orderRow.customer_id,
               deliveryPointId: orderRow.delivery_point_id,
+              deliveryReferencesSnapshot: orderRow.delivery_references_snapshot,
               deliveryLat: Number(orderRow.delivery_lat),
               deliveryLng: Number(orderRow.delivery_lng),
               distCenterLat: Number(orderRow.dist_center_lat),

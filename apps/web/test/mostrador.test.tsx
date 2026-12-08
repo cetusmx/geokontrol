@@ -512,6 +512,7 @@ describe('MostradorPage E01-S3 autocomplete, saved pins, and joint delivery', ()
         id: '01950000-0000-7000-8000-000000002001',
         customerId: '01950000-0000-7000-8000-000000001001',
         addressText: 'Obra Blvd. López Mateos 1420',
+        referencesText: 'Portón azul frente a Pemex',
         lat: 21.1167,
         lng: -101.6833,
         lastVerifiedAt: '2026-12-08T01:00:00.000Z',
@@ -521,6 +522,7 @@ describe('MostradorPage E01-S3 autocomplete, saved pins, and joint delivery', ()
         id: '01950000-0000-7000-8000-000000002002',
         customerId: '01950000-0000-7000-8000-000000001001',
         addressText: 'Bodega Parque Industrial Sur #88',
+        referencesText: 'Nave 4 junto al Oxxo',
         lat: 21.09,
         lng: -101.64,
         lastVerifiedAt: '2026-12-05T01:00:00.000Z',
@@ -738,10 +740,13 @@ describe('MostradorPage E01-S3 autocomplete, saved pins, and joint delivery', ()
     const linkBtn = screen.getByRole('button', { name: 'Vincular entrega conjunta' });
     expect(linkBtn).toBeDisabled();
 
-    // Pick chip 1 (matches REM-4809) -> centers pin, fills address, Guardar remains disabled until Validar pin
+    // Pick chip 1 (matches REM-4809) -> centers pin, fills address & references, Guardar remains disabled until Validar pin
     await user.click(screen.getByRole('button', { name: /Obra Blvd\. López Mateos 1420/i }));
     expect((screen.getByLabelText('Domicilio de entrega *') as HTMLInputElement).value).toBe(
       'Obra Blvd. López Mateos 1420',
+    );
+    expect((screen.getByLabelText(/Referencias/i) as HTMLTextAreaElement).value).toBe(
+      'Portón azul frente a Pemex',
     );
     expect(screen.getByTestId('pin-result-card')).toHaveTextContent('21.116700, -101.683300');
     expect(screen.getByRole('button', { name: 'Guardar pedido' })).toBeDisabled();
@@ -751,8 +756,11 @@ describe('MostradorPage E01-S3 autocomplete, saved pins, and joint delivery', ()
     await user.click(linkBtn);
     expect(screen.getByTestId('joint-linked-note')).toHaveTextContent('REM-4809');
 
-    // Switch to chip 2 (different deliveryPointId from REM-4809) -> clears link, disables button, shows separation note
+    // Switch to chip 2 (different deliveryPointId from REM-4809) -> fills chip 2 references, clears link, disables button, shows separation note
     await user.click(screen.getByRole('button', { name: /Bodega Parque Industrial Sur #88/i }));
+    expect((screen.getByLabelText(/Referencias/i) as HTMLTextAreaElement).value).toBe(
+      'Nave 4 junto al Oxxo',
+    );
     expect(linkBtn).toBeDisabled();
     expect(screen.getByTestId('joint-separated-note')).toBeInTheDocument();
 
@@ -782,22 +790,26 @@ describe('MostradorPage E01-S3 autocomplete, saved pins, and joint delivery', ()
     expect(submittedBodies[0]).toMatchObject({
       customerId: CUSTOMER_ITEM.id,
       deliveryPointId: '01950000-0000-7000-8000-000000002002',
+      deliveryReferencesText: 'Nave 4 junto al Oxxo',
       jointDeliveryWithOrderId: '01950000-0000-7000-8000-000000003002',
     });
 
     // Form & S3 state reset cleanly after 201
+    expect((screen.getByLabelText(/Referencias/i) as HTMLTextAreaElement).value).toBe('');
     expect(screen.queryByTestId('saved-pins-list')).toBeNull();
     expect(screen.queryByTestId('joint-delivery-banner')).toBeNull();
 
-    // Second submission using "Nuevo domicilio" drops deliveryPointId
+    // Second submission using "Nuevo domicilio" drops deliveryPointId and clears auto-filled references
     await user.type(screen.getByLabelText('Folio ERP *'), 'REM-4822');
     await user.type(screen.getByLabelText('Cliente *'), 'Bajio');
     await user.click(await screen.findByRole('option', { name: /Constructora del Bajío S\.A\./i }));
     await user.click(screen.getByRole('button', { name: /Obra Blvd\. López Mateos 1420/i }));
     await user.click(screen.getByRole('button', { name: 'Nuevo domicilio' }));
 
+    expect((screen.getByLabelText(/Referencias/i) as HTMLTextAreaElement).value).toBe('');
     expect(screen.getByRole('button', { name: 'Vincular entrega conjunta' })).toBeDisabled();
     await user.type(screen.getByLabelText('Domicilio de entrega *'), 'Calle Nueva 45');
+    await user.type(screen.getByLabelText(/Referencias/i), 'Casa esquina reja blanca');
     fireEvent.click(mapSvg, { clientX: 480, clientY: 220 });
     await user.click(screen.getByRole('button', { name: 'Validar pin' }));
     await waitFor(() => {
@@ -809,6 +821,7 @@ describe('MostradorPage E01-S3 autocomplete, saved pins, and joint delivery', ()
     await screen.findByText(/REM-4822/);
     expect(submittedBodies[1]!.customerId).toBe(CUSTOMER_ITEM.id);
     expect(submittedBodies[1]!.deliveryPointId).toBeUndefined();
+    expect(submittedBodies[1]!.deliveryReferencesText).toBe('Casa esquina reja blanca');
     expect(submittedBodies[1]!.jointDeliveryWithOrderId).toBeUndefined();
   });
 
