@@ -1,0 +1,1369 @@
+<!DOCTYPE html>
+<html lang="es" data-theme="light">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>E02 · Agrupación y asignación — Diseño Técnico</title>
+<style>
+  :root{
+    --surface:#F4F7FA; --card:#FFFFFF; --muted:#E6ECF2; --ink:#0F172A; --ink-muted:#475569;
+    --primary:#0B4F8A; --primary-fg:#FFFFFF; --accent:#0B6E6D; --accent-fg:#FFFFFF;
+    --border:#CBD5E1; --focus:#0B4F8A;
+    --ok-bg:#D1FAE5; --ok-fg:#065F46; --warn-bg:#FEF3C7; --warn-fg:#78350F;
+    --danger-bg:#FEE2E2; --danger-fg:#991B1B; --danger:#DC2626;
+    --r-sm:4px; --r-md:8px; --r-lg:12px;
+    --mono:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;
+    --sans:system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;
+    --sidebar:236px;
+  }
+  html[data-theme="dark"]{
+    --surface:#0B121B; --card:#121C29; --muted:#192638; --ink:#E8EEF5; --ink-muted:#9FB0C4;
+    --primary:#5AA9F0; --primary-fg:#091624; --accent:#2EC4B6; --accent-fg:#081C1A;
+    --border:#233246; --focus:#5AA9F0;
+    --ok-bg:#0E2E24; --ok-fg:#6EE7B7; --warn-bg:#2B200B; --warn-fg:#FCD34D;
+    --danger-bg:#321318; --danger-fg:#FCA5A5; --danger:#F87171;
+  }
+  *{box-sizing:border-box}
+  html,body{margin:0;padding:0}
+  body{
+    background:var(--surface); color:var(--ink); font-family:var(--sans);
+    font-size:14px; line-height:1.5; -webkit-font-smoothing:antialiased;
+  }
+  a{color:var(--primary); text-decoration:none}
+  a:hover{text-decoration:underline}
+  code,.mono{font-family:var(--mono); font-size:12.5px}
+  .tnum{font-variant-numeric:tabular-nums}
+
+  /* ---------- layout ---------- */
+  .shell{display:flex; min-height:100vh}
+  .nav{
+    width:var(--sidebar); flex:0 0 var(--sidebar); position:sticky; top:0; height:100vh;
+    overflow-y:auto; border-right:1px solid var(--border); background:var(--card);
+    padding:20px 14px 40px;
+  }
+  .brand{display:flex; align-items:center; gap:10px; margin-bottom:6px}
+  .brand-badge{
+    width:26px;height:26px;border-radius:var(--r-md);background:var(--primary);color:var(--primary-fg);
+    display:grid;place-items:center;font-weight:700;font-size:12px;flex:0 0 26px;
+  }
+  .brand b{font-size:13px;letter-spacing:-.01em}
+  .brand small{display:block;color:var(--ink-muted);font-size:11px;font-weight:600}
+  .nav-group{margin-top:20px}
+  .nav-group h4{
+    margin:0 0 6px; font-size:10.5px; text-transform:uppercase; letter-spacing:.08em;
+    color:var(--ink-muted); font-weight:700;
+  }
+  .nav a{
+    display:block; padding:6px 8px; border-radius:var(--r-sm); color:var(--ink-muted);
+    font-size:12.5px; font-weight:600; border-left:2px solid transparent; margin-left:-2px;
+  }
+  .nav a:hover{background:var(--muted); text-decoration:none; color:var(--ink)}
+  .nav a.on{background:var(--muted); color:var(--primary); border-left-color:var(--primary)}
+  .nav .num{font-family:var(--mono); font-size:10.5px; opacity:.65; margin-right:6px}
+
+  main{flex:1; min-width:0; padding:0 0 120px}
+  .wrap{max-width:1120px; margin:0 auto; padding:0 32px}
+
+  /* ---------- header ---------- */
+  header.hero{
+    border-bottom:1px solid var(--border); background:var(--card);
+    padding:32px 0 26px; margin-bottom:34px;
+  }
+  .eyebrow{
+    font-family:var(--mono); font-size:11px; font-weight:700; letter-spacing:.1em;
+    text-transform:uppercase; color:var(--primary); margin-bottom:10px;
+  }
+  h1{font-size:30px; line-height:1.15; letter-spacing:-.025em; margin:0 0 10px; font-weight:700}
+  .lede{font-size:15px; color:var(--ink-muted); max-width:74ch; margin:0 0 20px}
+  .metabar{display:flex; flex-wrap:wrap; gap:8px; align-items:center}
+  .pill{
+    display:inline-flex; align-items:center; gap:6px; padding:3px 9px; border-radius:999px;
+    font-size:11.5px; font-weight:700; background:var(--muted); color:var(--ink-muted);
+    border:1px solid var(--border); white-space:nowrap;
+  }
+  .pill.ok{background:var(--ok-bg); color:var(--ok-fg); border-color:transparent}
+  .pill.warn{background:var(--warn-bg); color:var(--warn-fg); border-color:transparent}
+  .pill.danger{background:var(--danger-bg); color:var(--danger-fg); border-color:transparent}
+  .pill.solid{background:var(--primary); color:var(--primary-fg); border-color:transparent}
+  .spacer{flex:1}
+  button.ghost{
+    font:inherit; font-size:12px; font-weight:700; padding:6px 12px; border-radius:var(--r-md);
+    border:1px solid var(--border); background:var(--card); color:var(--ink); cursor:pointer;
+  }
+  button.ghost:hover{background:var(--muted)}
+
+  /* ---------- sections ---------- */
+  section{margin:0 0 46px; scroll-margin-top:20px}
+  h2{
+    font-size:18px; letter-spacing:-.015em; margin:0 0 6px; font-weight:700;
+    display:flex; align-items:baseline; gap:10px;
+  }
+  h2 .idx{font-family:var(--mono); font-size:11px; color:var(--ink-muted); font-weight:700}
+  .sub{color:var(--ink-muted); font-size:13px; margin:0 0 18px; max-width:80ch}
+  h3{font-size:14px; margin:26px 0 10px; font-weight:700; letter-spacing:-.01em}
+
+  .card{
+    background:var(--card); border:1px solid var(--border); border-radius:var(--r-lg);
+    padding:16px 18px;
+  }
+  .grid{display:grid; gap:12px}
+  .g2{grid-template-columns:repeat(2,minmax(0,1fr))}
+  .g3{grid-template-columns:repeat(3,minmax(0,1fr))}
+  @media (max-width:1000px){ .g2,.g3{grid-template-columns:1fr} }
+
+  .callout{
+    border-left:3px solid var(--primary); background:var(--card); border-radius:0 var(--r-md) var(--r-md) 0;
+    padding:12px 16px; border-top:1px solid var(--border); border-right:1px solid var(--border); border-bottom:1px solid var(--border);
+  }
+  .callout.warn{border-left-color:#D97706}
+  .callout.danger{border-left-color:var(--danger)}
+  .callout b{display:block; margin-bottom:3px}
+  .callout p{margin:0; color:var(--ink-muted); font-size:13px}
+
+  table{width:100%; border-collapse:collapse; font-size:12.5px}
+  th,td{text-align:left; padding:8px 10px; border-bottom:1px solid var(--border); vertical-align:top}
+  th{font-size:11px; text-transform:uppercase; letter-spacing:.05em; color:var(--ink-muted); font-weight:700}
+  tr:last-child td{border-bottom:none}
+  td.mono,th.mono{font-family:var(--mono); font-size:11.5px}
+  .tbl{background:var(--card); border:1px solid var(--border); border-radius:var(--r-lg); overflow:hidden}
+
+  .chips{display:flex; flex-wrap:wrap; gap:6px}
+  .chip{
+    font-family:var(--mono); font-size:11px; font-weight:700; padding:3px 7px;
+    border-radius:var(--r-sm); background:var(--muted); color:var(--ink-muted); border:1px solid var(--border);
+  }
+  .chip.tagged{background:transparent; color:var(--primary); border-color:var(--primary)}
+  .chip.inv{background:var(--accent); color:var(--accent-fg); border-color:transparent}
+
+  /* ---------- endpoints ---------- */
+  .search{
+    width:100%; font:inherit; font-size:13px; padding:10px 12px; border-radius:var(--r-md);
+    border:1px solid var(--border); background:var(--card); color:var(--ink); margin-bottom:14px;
+  }
+  .search:focus{outline:2px solid var(--focus); outline-offset:1px}
+  .ep-group{margin-bottom:10px}
+  .ep-group > .ghead{
+    display:flex; align-items:center; gap:8px; margin-bottom:8px;
+    font-size:11px; text-transform:uppercase; letter-spacing:.07em; font-weight:700; color:var(--ink-muted);
+  }
+  .ep{
+    background:var(--card); border:1px solid var(--border); border-radius:var(--r-md);
+    padding:11px 13px; margin-bottom:7px; display:grid; gap:6px;
+    grid-template-columns:66px 1fr; align-items:start;
+  }
+  .ep:hover{border-color:var(--primary)}
+  .m{
+    font-family:var(--mono); font-size:10.5px; font-weight:700; padding:3px 0; text-align:center;
+    border-radius:var(--r-sm); background:var(--muted); color:var(--ink-muted);
+  }
+  .m.GET{background:var(--ok-bg); color:var(--ok-fg)}
+  .m.POST{background:var(--primary); color:var(--primary-fg)}
+  .m.PATCH{background:var(--warn-bg); color:var(--warn-fg)}
+  .m.DELETE{background:var(--danger-bg); color:var(--danger-fg)}
+  .ep .path{
+    font-family:var(--mono); font-size:12.5px; font-weight:600; word-break:break-all; cursor:pointer;
+    display:inline; padding:1px 3px; margin:-1px -3px; border-radius:var(--r-sm);
+  }
+  .ep .path:hover{background:var(--muted)}
+  .ep .desc{grid-column:2; color:var(--ink-muted); font-size:12.5px; margin:0}
+  .ep .notes{grid-column:2; color:var(--ink-muted); font-size:12px; border-left:2px solid var(--border); padding-left:9px}
+  .ep .roles{grid-column:2; display:flex; gap:5px; flex-wrap:wrap}
+  .copied{position:fixed; bottom:20px; left:50%; transform:translateX(-50%) translateY(20px);
+    background:var(--ink); color:var(--card); padding:8px 16px; border-radius:var(--r-md);
+    font-size:12px; font-weight:700; opacity:0; transition:.18s; pointer-events:none; z-index:50}
+  .copied.show{opacity:1; transform:translateX(-50%) translateY(0)}
+
+  /* ---------- schema ---------- */
+  .ent{
+    background:var(--card); border:1px solid var(--border); border-radius:var(--r-md); overflow:hidden;
+  }
+  .ent > .head{
+    padding:9px 12px; background:var(--muted); border-bottom:1px solid var(--border);
+    display:flex; align-items:center; justify-content:space-between; gap:8px;
+  }
+  .ent > .head b{font-family:var(--mono); font-size:12px}
+  .ent .head .tag{font-size:10px; font-weight:700; text-transform:uppercase; letter-spacing:.05em; color:var(--ink-muted)}
+  .ent ul{margin:0; padding:8px 12px; list-style:none; font-family:var(--mono); font-size:11px; color:var(--ink-muted)}
+  .ent ul li{padding:2px 0}
+  .ent ul li b{color:var(--ink); font-weight:600}
+  .ent .fks{padding:0 12px 10px; display:flex; flex-wrap:wrap; gap:4px}
+  .fk{font-family:var(--mono); font-size:10px; padding:2px 5px; border-radius:var(--r-sm); background:var(--muted); color:var(--ink-muted)}
+  .rule{font-family:var(--mono); font-size:10.5px; color:var(--accent); padding:0 12px 10px; display:block}
+
+  .mig{position:relative; padding-left:22px}
+  .mig:before{content:""; position:absolute; left:7px; top:6px; bottom:6px; width:1px; background:var(--border)}
+  .mig .step{position:relative; margin-bottom:14px}
+  .mig .step:before{
+    content:""; position:absolute; left:-19px; top:5px; width:9px; height:9px; border-radius:50%;
+    background:var(--primary); border:2px solid var(--surface);
+  }
+  .mig .step b{font-family:var(--mono); font-size:11.5px; display:block}
+  .mig .step span{color:var(--ink-muted); font-size:12.5px}
+
+  /* ---------- diagrams ---------- */
+  .diagram{background:var(--card); border:1px solid var(--border); border-radius:var(--r-lg); padding:14px 10px 6px; overflow-x:auto}
+  .diagram svg{display:block; width:100%; height:auto; min-width:600px}
+  .cap{font-size:11.5px; color:var(--ink-muted); padding:6px 10px 8px}
+
+  /* ---------- AD cards ---------- */
+  .ad{background:var(--card); border:1px solid var(--border); border-radius:var(--r-lg); padding:15px 17px; border-top:3px solid var(--primary)}
+  .ad h4{margin:0 0 2px; font-size:13.5px; letter-spacing:-.01em}
+  .ad .id{font-family:var(--mono); font-size:10.5px; font-weight:700; color:var(--primary); letter-spacing:.04em}
+  .ad dl{margin:10px 0 0; display:grid; grid-template-columns:88px 1fr; gap:5px 10px}
+  .ad dt{font-size:10.5px; text-transform:uppercase; letter-spacing:.05em; font-weight:700; color:var(--ink-muted); padding-top:2px}
+  .ad dd{margin:0; font-size:12.5px}
+  .ad dd.why{color:var(--ink-muted); font-style:italic}
+
+  /* ---------- flow steps ---------- */
+  .flow{display:grid; gap:0; border:1px solid var(--border); border-radius:var(--r-lg); overflow:hidden; background:var(--card)}
+  .flow .step{display:grid; grid-template-columns:34px 1fr; gap:12px; padding:11px 14px; border-bottom:1px solid var(--border)}
+  .flow .step:last-child{border-bottom:none}
+  .flow .n{font-family:var(--mono); font-size:11px; font-weight:700; color:var(--primary); padding-top:1px}
+  .flow .step b{display:block; font-size:12.5px}
+  .flow .step span{color:var(--ink-muted); font-size:12px}
+  .flow .step.fail{background:var(--danger-bg)}
+  .flow .step.fail .n{color:var(--danger-fg)}
+
+  .kv{display:grid; grid-template-columns:130px 1fr; gap:6px 12px; font-size:12.5px}
+  .kv dt{color:var(--ink-muted); font-weight:600}
+  .kv dd{margin:0}
+
+  footer{border-top:1px solid var(--border); padding:22px 0 0; color:var(--ink-muted); font-size:12px}
+  @media (max-width:860px){
+    .nav{display:none}
+    .wrap{padding:0 16px}
+    h1{font-size:23px}
+  }
+  @media print{
+    .nav,button.ghost{display:none}
+    main{padding:0}
+    section{break-inside:avoid}
+  }
+</style>
+</head>
+<body>
+<div class="shell">
+
+<nav class="nav" aria-label="Índice del documento">
+  <div class="brand">
+    <div class="brand-badge">GK</div>
+    <div>
+      <b>Geokontrol</b>
+      <small>E02 · Diseño técnico</small>
+    </div>
+  </div>
+
+  <div class="nav-group">
+    <h4>Lectura</h4>
+    <a href="#resumen"><span class="num">00</span>Resumen</a>
+    <a href="#contexto"><span class="num">01</span>Contexto y herencia</a>
+    <a href="#codigo"><span class="num">02</span>Estado del código</a>
+  </div>
+  <div class="nav-group">
+    <h4>Contrato</h4>
+    <a href="#endpoints"><span class="num">03</span>Endpoints</a>
+    <a href="#esquema"><span class="num">04</span>Esquema y migraciones</a>
+  </div>
+  <div class="nav-group">
+    <h4>Comportamiento</h4>
+    <a href="#flujos"><span class="num">05</span>Guardado y cálculo</a>
+    <a href="#vida"><span class="num">06</span>Vida del viaje</a>
+    <a href="#reserva"><span class="num">07</span>Reserva del armado</a>
+    <a href="#cancelacion"><span class="num">08</span>Cancelación</a>
+  </div>
+  <div class="nav-group">
+    <h4>Decisiones</h4>
+    <a href="#decisiones"><span class="num">09</span>AD-20 a AD-28</a>
+    <a href="#espina"><span class="num">10</span>Impacto en la espina</a>
+    <a href="#abiertas"><span class="num">11</span>Decisiones cerradas</a>
+  </div>
+</nav>
+
+<main>
+
+<header class="hero">
+  <div class="wrap">
+    <div class="eyebrow">Epic Technical Design · arch-epic</div>
+    <h1>E02 — Agrupación y asignación</h1>
+    <p class="lede">
+      Cómo se convierte un pedido <code>capturado</code> en un viaje asignado con paradas agrupadas por punto,
+      ruta planeada versionada y tiempo estimado calculado en el backend. Diseñado contra el código que E01
+      ya entregó, no contra un repositorio vacío.
+    </p>
+    <div class="metabar">
+      <span class="pill solid">final</span>
+      <span class="pill">2026-12-09</span>
+      <span class="pill">CAP-2 · habilita OKR-1</span>
+      <span class="pill ok">spec_lint sin hallazgos</span>
+      <span class="pill ok">4 decisiones cerradas</span>
+      <span class="spacer"></span>
+      <button class="ghost" id="themeBtn" type="button">Modo Noche</button>
+    </div>
+  </div>
+</header>
+
+<div class="wrap">
+
+<!-- ============ 00 ============ -->
+<section id="resumen">
+  <h2><span class="idx">00</span>Resumen en tres decisiones</h2>
+  <p class="sub">Lo que este diseño cambia respecto a lo que un constructor podría asumir leyendo solo el PRD.</p>
+
+  <div class="grid g3">
+    <div class="card">
+      <div class="pill" style="margin-bottom:8px">AD-20</div>
+      <b style="display:block;margin-bottom:4px">El envío se persiste y agrupa por coordenada</b>
+      <p style="font-size:12.5px;color:var(--ink-muted);margin:0">
+        <code>delivery_points</code> es del cliente: dos clientes nunca comparten llave aunque su pin sea el mismo predio.
+        Agrupar «por punto y no por cliente» exige una entidad propia con índice único <code>(lat, lng)</code>.
+      </p>
+    </div>
+    <div class="card">
+      <div class="pill" style="margin-bottom:8px">AD-25</div>
+      <b style="display:block;margin-bottom:4px">E02 fija el esquema de los catálogos</b>
+      <p style="font-size:12.5px;color:var(--ink-muted);margin:0">
+        Unidades, operadores, ayudantes, gasolineras y almacenes se crean aquí. E09 los administra sin cambiar
+        las columnas que E02 lee. S3 y S4 dejan de esperar un diseño que no existe.
+      </p>
+    </div>
+    <div class="card">
+      <div class="pill" style="margin-bottom:8px">AD-22</div>
+      <b style="display:block;margin-bottom:4px">El orden lo resuelve OSRM, el manual no se re-optimiza</b>
+      <p style="font-size:12.5px;color:var(--ink-muted);margin:0">
+        El extracto ya es MLD, así que <code>/trip</code> está disponible sin tocar infraestructura.
+        Con orden manual se pide <code>/route</code> en la secuencia exacta y nunca se reordena.
+      </p>
+    </div>
+  </div>
+
+  <h3>Las cuentas del epic</h3>
+  <div class="grid g3">
+    <div class="card"><div class="tnum" style="font-size:26px;font-weight:700;letter-spacing:-.02em">54/54</div><div style="font-size:12px;color:var(--ink-muted)">requisitos E02-REQ con soporte concreto en el diseño</div></div>
+    <div class="card"><div class="tnum" style="font-size:26px;font-weight:700;letter-spacing:-.02em">17</div><div style="font-size:12px;color:var(--ink-muted)">endpoints, uno de ellos interno para E05</div></div>
+    <div class="card"><div class="tnum" style="font-size:26px;font-weight:700;letter-spacing:-.02em">3</div><div style="font-size:12px;color:var(--ink-muted)">migraciones <code>dbmate</code> reversibles, 13 tablas y 2 alteraciones</div></div>
+  </div>
+</section>
+
+<!-- ============ 01 ============ -->
+<section id="contexto">
+  <h2><span class="idx">01</span>Contexto y herencia</h2>
+  <p class="sub">
+    Este diseño hereda en solo lectura la espina de la iniciativa y el diseño de E01. No rediscute ninguna decisión
+    anterior; solo agrega las locales necesarias para construir el despacho.
+  </p>
+
+  <div class="tbl" style="margin-bottom:14px">
+    <table>
+      <thead><tr><th>Documento</th><th>Qué aporta</th></tr></thead>
+      <tbody>
+        <tr><td class="mono">epic-agrupacion-y-asignacion.md</td><td>54 requisitos <code>E02-REQ-01..54</code> y 5 historias <code>E02-S1..S5</code>.</td></tr>
+        <tr><td class="mono">prd-epic-agrupacion-y-asignacion.md</td><td>Recorridos, reglas de borde, costuras y semántica de envío, viaje y jornada.</td></tr>
+        <tr><td class="mono">EXPERIENCE.md (E02)</td><td>Superficies, patrones de estado y microcopy operativo.</td></tr>
+        <tr><td class="mono">arch-spine-geokontrol.md</td><td><code>AD-1</code>..<code>AD-14</code> y bandas de OKR que la arquitectura no puede violar.</td></tr>
+        <tr><td class="mono">arch-epic-pedido-con-pin-verificado.md</td><td><code>AD-15</code>..<code>AD-19</code>: semilla técnica, OSRM y Google Maps.</td></tr>
+      </tbody>
+    </table>
+  </div>
+
+  <h3>Invariantes vinculantes</h3>
+  <div class="chips" style="margin-bottom:16px">
+    <span class="chip inv">INV-3 · aviso de arranque</span>
+    <span class="chip inv">INV-10 · ruta planeada intacta</span>
+    <span class="chip inv">INV-11 · ruteo solo por el backend</span>
+    <span class="chip inv">INV-12 · pin capturado una vez</span>
+    <span class="chip inv">INV-13 · ETA y alertas en el backend</span>
+    <span class="chip inv">INV-15 · aislamiento por empresa</span>
+    <span class="chip inv">INV-19 · se corrige la persona, no la unidad</span>
+  </div>
+
+  <h3>Decisiones heredadas que más atan a E02</h3>
+  <div class="grid g2">
+    <div class="card">
+      <dl class="kv">
+        <dt>AD-1</dt><dd>Una instalación por empresa. Ninguna tabla lleva columna de empresa; la configuración es la fila única <code>company_settings</code> con <code>CHECK (id = 1)</code>.</dd>
+        <dt>AD-2</dt><dd>La unidad es el sujeto del dato operativo. El viaje se ancla a la unidad; el operador es atribución.</dd>
+        <dt>AD-10</dt><dd>La geometría se calcula en el backend y se guarda como coordenadas. Sin PostGIS.</dd>
+        <dt>AD-11</dt><dd><code>api</code> y <code>worker</code> en procesos separados, sin estado compartido en memoria.</dd>
+      </dl>
+    </div>
+    <div class="card">
+      <dl class="kv">
+        <dt>AD-12</dt><dd>La captura del pin nombra tres resultados y no admite excepciones de cobertura. E02 reutiliza ese mapeo para el plan.</dd>
+        <dt>AD-13</dt><dd>Extracto propio de 200 km, reconstruido por calendario, fuera del flujo de despacho.</dd>
+        <dt>AD-14</dt><dd>Sesión opaca en PostgreSQL y cuatro roles. <code>supervisor</code> opera; <code>dueño</code> lee.</dd>
+        <dt>AD-17</dt><dd>Enganche vial <code>radiuses=500;2000</code>, heredado tal cual al cálculo del viaje.</dd>
+      </dl>
+    </div>
+  </div>
+
+  <div class="callout warn" style="margin-top:16px">
+    <b>La diferencia con E01 que condiciona todo el modelo</b>
+    <p>
+      <code>delivery_points.customer_id</code> es <code>NOT NULL</code>: los pines pertenecen al cliente. Entonces dos
+      clientes en el mismo predio producen dos <code>delivery_point_id</code> distintos, y ninguna llave foránea puede
+      expresar «mismo punto». Eso obliga a agrupar por coordenada y explica por qué existe <code>E02-REQ-08</code>.
+    </p>
+  </div>
+</section>
+
+<!-- ============ 02 ============ -->
+<section id="codigo">
+  <h2><span class="idx">02</span>Estado del código</h2>
+  <p class="sub">Módulos reales del repositorio que E02 extiende sin reemplazar, y el hueco que deja E01.</p>
+
+  <div class="tbl" style="margin-bottom:16px">
+    <table>
+      <thead><tr><th style="width:34%">Seam vivo</th><th style="width:33%">Estado real</th><th>Qué hace E02</th></tr></thead>
+      <tbody>
+        <tr>
+          <td class="mono">apps/api/src/app.ts</td>
+          <td><code>buildApp()</code> registra plugins sin <code>prefix</code>; cada ruta declara su ruta absoluta. Recibe <code>pool</code>, <code>osrmClient</code> y <code>appTimezone</code>.</td>
+          <td>Registra <code>dispatchRoutes</code> con el mismo patrón y reutiliza el <code>osrmClient</code> ya construido.</td>
+        </tr>
+        <tr>
+          <td class="mono">commercial/orders-routes.ts</td>
+          <td>8 endpoints de los 20 de la API. Todos los de escritura son <code>vendedor</code>; dos GET ya admiten <code>supervisor</code> y <code>dueno</code>. Protege <code>status</code> con <code>FOR UPDATE</code>.</td>
+          <td>Escribe la transición a <code>asignado</code> y <code>cancelado</code>, que hoy no existe en ningún endpoint.</td>
+        </tr>
+        <tr>
+          <td class="mono">routing/osrm-client.ts</td>
+          <td>Único llamador de OSRM. Solo <code>/route/v1/driving/</code> con <code>overview=full&amp;geometries=geojson&amp;alternatives=false&amp;steps=false&amp;radiuses=500;2000</code>. Nunca lanza: devuelve uno de tres resultados.</td>
+          <td>Se amplía con <code>plan()</code> multiparada (<code>/trip</code> y <code>/route</code>) conservando el mapeo y el <code>fetch</code> inyectable para pruebas.</td>
+        </tr>
+        <tr>
+          <td class="mono">notices/board-notices-routes.ts</td>
+          <td><code>GET /board-notices</code> para <code>supervisor</code> y <code>dueno</code> con cursor. Ningún endpoint marca <code>resolved</code>.</td>
+          <td>Cierra el aviso al concluir la cancelación.</td>
+        </tr>
+        <tr>
+          <td class="mono">packages/core/src/schemas.ts</td>
+          <td>Zod con <code>type X = z.infer</code>. <code>ORDER_STATUSES</code> ya incluye <code>asignado</code>; los tipos de evento de auditoría no.</td>
+          <td>Añade esquemas de despacho y los eventos <code>assigned</code> y <code>assignment_cancelled</code>.</td>
+        </tr>
+        <tr>
+          <td class="mono">infra/migrations/</td>
+          <td>6 archivos <code>YYYYMMDDNNNN_*.sql</code> reversibles con <code>dbmate</code>; <code>uuidv7()</code>, <code>TIMESTAMPTZ</code>, <code>NUMERIC(9,6)</code>, texto + <code>CHECK ... IN (...)</code> en vez de enums.</td>
+          <td>Añade tres migraciones siguiendo exactamente ese patrón.</td>
+        </tr>
+        <tr>
+          <td class="mono">apps/web/src/App.tsx</td>
+          <td><code>/despacho</code> existe para <code>supervisor</code> pero renderiza el placeholder <code>RoleShell</code>.</td>
+          <td>Reemplaza el placeholder por la consola de despacho.</td>
+        </tr>
+        <tr>
+          <td class="mono">apps/worker/src/index.ts</td>
+          <td>Esqueleto: guard de migraciones y latido de 60 s. <b>Sin cola, sin cron, sin biblioteca de trabajos.</b></td>
+          <td>No añade trabajos: el vencimiento de reservas y el aviso de viaje sin arrancar se evalúan al leer.</td>
+        </tr>
+      </tbody>
+    </table>
+  </div>
+
+  <div class="callout">
+    <b>El hueco concreto</b>
+    <p>
+      Ningún endpoint escribe <code>status = 'asignado'</code>: solo lo escriben fixtures de prueba con SQL directo.
+      No existe tabla de viajes, paradas, unidades ni operadores, ni canal de tiempo real: <code>AD-9</code> reserva SSE a E05.
+    </p>
+  </div>
+</section>
+
+<!-- ============ 03 ============ -->
+<section id="endpoints">
+  <h2><span class="idx">03</span>Endpoints</h2>
+  <p class="sub">
+    17 rutas bajo <code>/api/v1/dispatch</code>, más una interna para E05. Escritura: <code>supervisor</code>.
+    Lectura de tablero y viajes: <code>supervisor</code> y <code>dueno</code>. Clic en una ruta para copiarla.
+  </p>
+
+  <input class="search" id="epSearch" type="search" placeholder="Filtrar por ruta, método, requisito o comportamiento…" aria-label="Filtrar endpoints">
+
+  <div id="epList">
+
+    <div class="ep-group" data-group="envios">
+      <div class="ghead">Envíos y agrupación · E02-S1</div>
+
+      <div class="ep">
+        <span class="m GET">GET</span>
+        <span><span class="path">/api/v1/dispatch/shipments</span></span>
+        <div class="roles"><span class="chip">supervisor</span><span class="chip">dueno</span><span class="chip tagged">REQ-01 · 02 · 04 · 05 · 06</span></div>
+        <p class="desc">Envíos del día operativo y, en <code>overdue</code>, los pendientes de fechas anteriores. Agrupa por coordenada persistida. <code>suggestedPairs</code> propone los pines a 30 m o menos sin unirlos.</p>
+        <p class="notes">Materializa los envíos con <code>ensureShipmentsForOrders</code> dentro de la misma transacción, de modo que dos lecturas simultáneas no crean duplicados.</p>
+      </div>
+
+      <div class="ep">
+        <span class="m GET">GET</span>
+        <span><span class="path">/api/v1/dispatch/shipments/:id/route</span></span>
+        <div class="roles"><span class="chip">supervisor</span><span class="chip">dueno</span><span class="chip tagged">REQ-03 · INV-10 · INV-11</span></div>
+        <p class="desc">Ruta del centro al pin, con geometría <b>efímera</b>: no se persiste, porque no es la ruta planeada del viaje.</p>
+        <p class="notes">Error <code>409 DISTRIBUTION_CENTER_NOT_CONFIGURED</code> si falta el centro. Mismos <code>radiuses</code> que <code>AD-17</code>.</p>
+      </div>
+
+      <div class="ep">
+        <span class="m POST">POST</span>
+        <span><span class="path">/api/v1/dispatch/shipments/:id/merge</span></span>
+        <div class="roles"><span class="chip">supervisor</span><span class="chip tagged">REQ-04 · REQ-07</span></div>
+        <p class="desc">Fusiona dos envíos con pines a 30 m o menos: reasigna los pedidos al conservado y elimina el sobrante. Registra autor y hora.</p>
+        <p class="notes">«Mantener separados» no se persiste: descarta la sugerencia en la sesión. Errores <code>SHIPMENT_MERGE_TOO_FAR</code>, <code>SHIPMENT_MERGE_DIFFERENT_TRIP</code>, <code>SHIPMENT_RESERVED</code>.</p>
+      </div>
+
+      <div class="ep">
+        <span class="m GET">GET</span>
+        <span><span class="path">/api/v1/dispatch/catalogs</span></span>
+        <div class="roles"><span class="chip">supervisor</span><span class="chip">dueno</span><span class="chip tagged">AD-25</span></div>
+        <p class="desc">Las cinco listas activas más los dos parámetros del despacho, en una sola llamada. Son listas cortas y estables: evita cinco viajes al abrir el armado.</p>
+      </div>
+    </div>
+
+    <div class="ep-group" data-group="reservas">
+      <div class="ghead">Reserva del armado · E02-S2</div>
+
+      <div class="ep">
+        <span class="m POST">POST</span>
+        <span><span class="path">/api/v1/dispatch/drafts/:draftId/reservations</span></span>
+        <div class="roles"><span class="chip">supervisor</span><span class="chip tagged">REQ-20 · REQ-21 · REQ-52</span></div>
+        <p class="desc">Reserva los envíos a nombre del supervisor con vencimiento deslizante.</p>
+        <p class="notes">Un conflicto parcial <b>no es error</b>: responde <code>200</code> con <code>conflicts[]</code> nombrando al dueño y su hora, para que la UI diga «Reservado por Ana desde 09:12».</p>
+      </div>
+
+      <div class="ep">
+        <span class="m DELETE">DELETE</span>
+        <span><span class="path">/api/v1/dispatch/drafts/:draftId/reservations</span></span>
+        <div class="roles"><span class="chip">supervisor</span></div>
+        <p class="desc">Libera el armado completo al salir o descartar. Responde <code>204</code>.</p>
+        <p class="notes">Marca <code>released_at</code>; nunca borra filas.</p>
+      </div>
+    </div>
+
+    <div class="ep-group" data-group="plan">
+      <div class="ghead">Cálculo del plan · E02-S2</div>
+
+      <div class="ep">
+        <span class="m POST">POST</span>
+        <span><span class="path">/api/v1/dispatch/drafts/:draftId/plan</span></span>
+        <div class="roles"><span class="chip">supervisor</span><span class="chip tagged">REQ-09…13 · REQ-17…19 · REQ-22</span></div>
+        <p class="desc">Calcula geometría, hora estimada por parada, duración y distancia, <b>sin guardar</b>. Es la llamada que deshabilita «Guardar viaje» mientras se recalcula.</p>
+        <p class="notes">Orden propuesto: <code>/trip</code> con <code>roundtrip=true&amp;source=first&amp;destination=first</code>. Orden manual: <code>/route</code> con la secuencia exacta. <code>pivotShipmentId</code> nunca se fija en la posición 1.</p>
+      </div>
+    </div>
+
+    <div class="ep-group" data-group="viajes">
+      <div class="ghead">Viajes y tripulación · E02-S3, E02-S5</div>
+
+      <div class="ep">
+        <span class="m POST">POST</span>
+        <span><span class="path">/api/v1/dispatch/trips</span></span>
+        <div class="roles"><span class="chip">supervisor</span><span class="chip tagged">REQ-22 · 28 · 36 · 38 · 40 · 41</span></div>
+        <p class="desc">Guarda el viaje: paradas, tripulación y versión 1 de la ruta planeada. Pasa los pedidos a <code>asignado</code>.</p>
+        <p class="notes">El plan se calcula <b>antes</b> de abrir la transacción, para no solapar el timeout de 3 s de OSRM con los <code>FOR UPDATE</code>. La unidad libre se garantiza con el índice parcial único de <code>AD-21</code>. El folio diario se asigna bajo <code>pg_advisory_xact_lock</code>.</p>
+      </div>
+
+      <div class="ep">
+        <span class="m GET">GET</span>
+        <span><span class="path">/api/v1/dispatch/trips</span></span>
+        <div class="roles"><span class="chip">supervisor</span><span class="chip">dueno</span></div>
+        <p class="desc">Viajes del día operativo con estado, tripulación, paradas y totales. Cursor y <code>limit</code> hasta 200.</p>
+      </div>
+
+      <div class="ep">
+        <span class="m GET">GET</span>
+        <span><span class="path">/api/v1/dispatch/trips/:id</span></span>
+        <div class="roles"><span class="chip">supervisor</span><span class="chip">dueno</span><span class="chip tagged">REQ-42</span></div>
+        <p class="desc">Payload completo: paradas, orden, ruta vigente, horas estimadas y datos de entrega.</p>
+        <p class="notes">La lectura desde la app del operador con autenticación por dispositivo es de E03.</p>
+      </div>
+
+      <div class="ep">
+        <span class="m PATCH">PATCH</span>
+        <span><span class="path">/api/v1/dispatch/trips/:id/stops</span></span>
+        <div class="roles"><span class="chip">supervisor</span><span class="chip tagged">REQ-23 · AD-23</span></div>
+        <p class="desc">Edita paradas, orden y hora de salida. Solo con <code>status = asignado</code>. Inserta una versión nueva de la ruta planeada.</p>
+        <p class="notes">Error <code>409 TRIP_NOT_EDITABLE_IN_STATUS</code> tras el arranque. El historial de rutas queda intacto.</p>
+      </div>
+
+      <div class="ep">
+        <span class="m PATCH">PATCH</span>
+        <span><span class="path">/api/v1/dispatch/trips/:id/crew</span></span>
+        <div class="roles"><span class="chip">supervisor</span><span class="chip tagged">REQ-26 · REQ-27 · INV-19</span></div>
+        <p class="desc">Corrige operador y ayudantes con autor, hora y valores anteriores y nuevos.</p>
+        <p class="notes">La unidad es <b>inmutable</b>: si llega <code>unitId</code> distinto responde <code>409 TRIP_UNIT_IMMUTABLE</code>. Permitido con <code>asignado</code> o <code>en_curso</code>.</p>
+      </div>
+
+      <div class="ep">
+        <span class="m POST">POST</span>
+        <span><span class="path">/api/v1/dispatch/trips/:id/depart</span></span>
+        <div class="roles"><span class="chip">supervisor</span><span class="chip tagged">REQ-24 · REQ-25 · INV-3</span></div>
+        <p class="desc">Registra la salida a mano: <code>en_curso</code>, con autor y hora. Bloquea paradas y orden.</p>
+      </div>
+
+      <div class="ep">
+        <span class="m POST">POST</span>
+        <span><span class="path">/api/v1/dispatch/trips/:id/cancel</span></span>
+        <div class="roles"><span class="chip">supervisor</span><span class="chip tagged">REQ-29 · REQ-30</span></div>
+        <p class="desc">Anula un viaje no iniciado: pedidos a <code>capturado</code>, viaje <code>cancelado</code>, unidad y operador liberados.</p>
+        <p class="notes">Tras el arranque responde <code>409 TRIP_NOT_CANCELLABLE</code> y remite al cierre manual de E05.</p>
+      </div>
+
+      <div class="ep">
+        <span class="m POST">POST</span>
+        <span><span class="path">/api/v1/dispatch/trips/:id/conclude-cancellation</span></span>
+        <div class="roles"><span class="chip">supervisor</span><span class="chip tagged">REQ-44 · 45 · 46</span></div>
+        <p class="desc">Retira el pedido, elimina la parada vacía, recalcula, pasa el pedido a <code>cancelado</code> y resuelve el aviso del tablero.</p>
+        <p class="notes"><b>Única escritura de paradas permitida tras el arranque</b>: acepta <code>asignado</code> y <code>en_curso</code>. Solo quita, nunca agrega ni reordena, y deja versión nueva de ruta.</p>
+      </div>
+    </div>
+
+    <div class="ep-group" data-group="tablero">
+      <div class="ghead">Tablero</div>
+      <div class="ep">
+        <span class="m GET">GET</span>
+        <span><span class="path">/api/v1/dispatch/board</span></span>
+        <div class="roles"><span class="chip">supervisor</span><span class="chip">dueno</span><span class="chip tagged">REQ-43 · REQ-54 · AD-26</span></div>
+        <p class="desc">Avisos <code>pending</code> de <code>order_board_notices</code> más los viajes <code>asignado</code> que excedieron 20 minutos su hora de salida sin arrancar.</p>
+        <p class="notes">Todo derivado al leer: sin fila propia y sin cron. La web sondea cada 30 s hasta que E05 entregue SSE.</p>
+      </div>
+    </div>
+
+    <div class="ep-group" data-group="interno">
+      <div class="ghead">Interno · costura con E05</div>
+      <div class="ep">
+        <span class="m POST">POST</span>
+        <span><span class="path">/api/v1/internal/dispatch/trips/start-by-unit</span></span>
+        <div class="roles"><span class="chip">internal_token</span><span class="chip tagged">REQ-24 · INV-3</span></div>
+        <p class="desc">Marca <code>en_curso</code> el viaje de una unidad cuando llega su primer punto de telemetría. Idempotente: si ya está en curso responde <code>started=false</code> sin escribir.</p>
+        <p class="notes">Fuera de la cookie de sesión: lo llama <code>apps/worker</code> con <code>X-Internal-Token</code>. Sin este contrato, la salida solo puede registrarse a mano.</p>
+      </div>
+    </div>
+
+  </div>
+  <p id="epEmpty" style="display:none;color:var(--ink-muted);font-size:13px;padding:14px 0">Ningún endpoint coincide con el filtro.</p>
+</section>
+
+<!-- ============ 04 ============ -->
+<section id="esquema">
+  <h2><span class="idx">04</span>Esquema y migraciones</h2>
+  <p class="sub">
+    PostgreSQL 18 con <code>uuidv7()</code> nativo, <code>TIMESTAMPTZ</code> en UTC y <code>NUMERIC(9,6)</code> para
+    coordenadas. Ninguna tabla lleva columna de empresa. Los destinos de llave foránea se listan en cada entidad.
+  </p>
+
+  <h3>Catálogos operativos y parámetros · esquema fijado por E02 (AD-25)</h3>
+  <div class="grid g3">
+    <div class="ent">
+      <div class="head"><b>units</b><span class="tag">E09 administra</span></div>
+      <ul><li><b>id</b> uuid pk</li><li><b>code</b> text not null — «unidad 07»</li><li><b>plate</b> text</li><li><b>is_active</b> bool</li><li>auditoría de 4 columnas</li></ul>
+      <span class="rule">UNIQUE (code)</span>
+    </div>
+    <div class="ent">
+      <div class="head"><b>operators</b><span class="tag">E09 administra</span></div>
+      <ul><li><b>id</b> uuid pk</li><li><b>full_name</b> text not null</li><li><b>phone</b> text</li><li><b>is_active</b> bool</li></ul>
+      <div class="fks"><span class="fk">sin cuenta de sistema · AD-5</span></div>
+    </div>
+    <div class="ent">
+      <div class="head"><b>assistants</b><span class="tag">E09 administra</span></div>
+      <ul><li><b>id</b> uuid pk</li><li><b>full_name</b> text not null</li><li><b>is_active</b> bool</li></ul>
+      <div class="fks"><span class="fk">solo nombre · REQ-37</span></div>
+    </div>
+    <div class="ent">
+      <div class="head"><b>fuel_stations</b><span class="tag">E09 administra</span></div>
+      <ul><li><b>id</b> uuid pk</li><li><b>name</b> text not null</li><li><b>lat</b> / <b>lng</b> numeric(9,6)</li><li><b>is_active</b> bool</li></ul>
+      <div class="fks"><span class="fk">pin propio · REQ-31</span></div>
+    </div>
+    <div class="ent">
+      <div class="head"><b>warehouses</b><span class="tag">E09 administra</span></div>
+      <ul><li><b>id</b> uuid pk</li><li><b>name</b> text not null</li><li><b>lat</b> / <b>lng</b> numeric(9,6)</li><li><b>loading_minutes</b> int default 30</li><li><b>is_active</b> bool</li></ul>
+      <span class="rule">CHECK (loading_minutes BETWEEN 1 AND 480)</span>
+    </div>
+    <div class="ent">
+      <div class="head"><b>company_settings</b><span class="tag">alterada</span></div>
+      <ul><li><b>+ stop_service_minutes</b> int default 15</li><li><b>+ dispatch_reservation_minutes</b> int default 20</li><li><b>+ dispatch_settings_updated_by</b> uuid</li><li><b>+ dispatch_settings_updated_at</b> timestamptz</li></ul>
+      <span class="rule">CHECK 1..240 en ambos plazos</span>
+    </div>
+  </div>
+
+  <h3>Envíos, reservas y auditoría</h3>
+  <div class="grid g3">
+    <div class="ent">
+      <div class="head"><b>dispatch_shipments</b><span class="tag">nueva</span></div>
+      <ul><li><b>id</b> uuid pk</li><li><b>delivery_point_id</b> uuid null</li><li><b>lat</b> / <b>lng</b> numeric(9,6)</li><li><b>created_by</b> / <b>created_at</b></li></ul>
+      <div class="fks"><span class="fk">→ delivery_points</span></div>
+      <span class="rule">UNIQUE (lat, lng) — la coordenada es la identidad</span>
+    </div>
+    <div class="ent">
+      <div class="head"><b>orders</b><span class="tag">alterada</span></div>
+      <ul><li><b>+ shipment_id</b> uuid null</li></ul>
+      <div class="fks"><span class="fk">→ dispatch_shipments</span></div>
+      <span class="rule">INDEX (shipment_id)</span>
+    </div>
+    <div class="ent">
+      <div class="head"><b>dispatch_reservations</b><span class="tag">nueva</span></div>
+      <ul><li><b>id</b> uuid pk</li><li><b>shipment_id</b> uuid not null</li><li><b>draft_id</b> uuid not null</li><li><b>supervisor_id</b> uuid not null</li><li><b>expires_at</b> / <b>last_action_at</b></li><li><b>released_at</b> timestamptz null</li></ul>
+      <div class="fks"><span class="fk">→ dispatch_shipments</span><span class="fk">→ users</span></div>
+      <span class="rule">UNIQUE (shipment_id) WHERE released_at IS NULL</span>
+    </div>
+    <div class="ent">
+      <div class="head"><b>dispatch_events</b><span class="tag">nueva</span></div>
+      <ul><li><b>id</b> uuid pk</li><li><b>entity_type</b> trip | shipment</li><li><b>entity_id</b> uuid</li><li><b>event_type</b> text</li><li><b>payload</b> jsonb</li><li><b>author_id</b> uuid not null</li><li><b>created_at</b></li></ul>
+      <div class="fks"><span class="fk">→ users</span></div>
+      <span class="rule">append-only · mismo patrón que order_audit_events</span>
+    </div>
+  </div>
+
+  <h3>Viajes</h3>
+  <div class="grid g3">
+    <div class="ent">
+      <div class="head"><b>trips</b><span class="tag">nueva</span></div>
+      <ul>
+        <li><b>id</b> uuid pk</li>
+        <li><b>operational_date</b> date, <b>trip_number</b> int</li>
+        <li><b>unit_id</b> uuid not null</li>
+        <li><b>operator_id</b> uuid not null</li>
+        <li><b>status</b> asignado | en_curso | cerrado | cancelado</li>
+        <li><b>planned_departure_at</b>, <b>planned_return_at</b></li>
+        <li><b>started_at</b>, <b>started_by</b>, <b>start_source</b></li>
+        <li><b>closed_at</b>, <b>cancelled_at</b>, <b>cancelled_by</b>, <b>cancel_reason</b></li>
+      </ul>
+      <div class="fks"><span class="fk">→ units</span><span class="fk">→ operators</span><span class="fk">→ users ×3</span></div>
+      <span class="rule">UNIQUE (unit_id) WHERE status IN (asignado, en_curso)</span>
+    </div>
+    <div class="ent">
+      <div class="head"><b>trip_assistants</b><span class="tag">nueva</span></div>
+      <ul><li><b>trip_id</b> uuid</li><li><b>assistant_id</b> uuid</li><li><b>position</b> smallint</li></ul>
+      <div class="fks"><span class="fk">→ trips</span><span class="fk">→ assistants</span></div>
+      <span class="rule">PK (trip_id, assistant_id) · UNIQUE (trip_id, position) · CHECK 1..5</span>
+    </div>
+    <div class="ent">
+      <div class="head"><b>trip_stops</b><span class="tag">nueva</span></div>
+      <ul>
+        <li><b>id</b> uuid pk, <b>trip_id</b> uuid</li>
+        <li><b>sequence</b> int ≥ 1</li>
+        <li><b>stop_type</b> entrega | gasolinera | comida | almacen</li>
+        <li><b>delivery_point_id</b>, <b>fuel_station_id</b>, <b>warehouse_id</b></li>
+        <li><b>lat</b> / <b>lng</b> numeric(9,6) — nulos solo en comida</li>
+        <li><b>service_minutes</b>, <b>eta_at</b></li>
+      </ul>
+      <div class="fks"><span class="fk">→ trips</span><span class="fk">→ delivery_points</span><span class="fk">→ fuel_stations</span><span class="fk">→ warehouses</span></div>
+      <span class="rule">UNIQUE (trip_id, sequence) DEFERRABLE · CHECK (comida OR lat/lng not null)</span>
+    </div>
+    <div class="ent">
+      <div class="head"><b>trip_stop_orders</b><span class="tag">nueva</span></div>
+      <ul><li><b>trip_stop_id</b> uuid</li><li><b>order_id</b> uuid</li></ul>
+      <div class="fks"><span class="fk">→ trip_stops</span><span class="fk">→ orders</span></div>
+      <span class="rule">PK (trip_stop_id, order_id) — sin único global sobre order_id</span>
+    </div>
+    <div class="ent" style="grid-column:span 2">
+      <div class="head"><b>trip_planned_routes</b><span class="tag">nueva · append-only</span></div>
+      <ul>
+        <li><b>id</b> uuid pk, <b>trip_id</b> uuid, <b>version</b> int</li>
+        <li><b>is_current</b> bool, <b>order_mode</b> propuesto | manual, <b>osrm_service</b> trip | route</li>
+        <li><b>geometry</b> jsonb — arreglo <code>[{lat,lng}]</code>, el corredor de E05 y E08</li>
+        <li><b>legs</b> jsonb — duración y distancia por tramo, alineadas a la secuencia</li>
+        <li><b>total_duration_seconds</b>, <b>total_distance_meters</b>, <b>service_seconds</b></li>
+        <li><b>computed_by</b>, <b>computed_at</b></li>
+      </ul>
+      <div class="fks"><span class="fk">→ trips</span><span class="fk">→ users</span></div>
+      <span class="rule">UNIQUE (trip_id, version) · UNIQUE (trip_id) WHERE is_current</span>
+    </div>
+  </div>
+
+  <div class="callout" style="margin-top:16px">
+    <b>Por qué la ruta planeada es una tabla y no una columna</b>
+    <p>
+      Cada recálculo inserta una versión nueva y desmarca la anterior. Nadie hace <code>UPDATE</code> ni
+      <code>DELETE</code> sobre <code>geometry</code> ni <code>legs</code>. Eso es lo que permite que E08 compare el
+      plan contra la trayectoria real sin que el plan se haya movido debajo (<code>INV-10</code>).
+    </p>
+  </div>
+
+  <h3>Secuencia de migraciones <code>dbmate</code></h3>
+  <div class="card mig" style="background:var(--card)">
+    <div class="step">
+      <b>202612090001_dispatch_catalogs.sql</b>
+      <span>Crea <code>units</code>, <code>operators</code>, <code>assistants</code>, <code>fuel_stations</code>, <code>warehouses</code>; agrega las cuatro columnas de despacho a <code>company_settings</code>.</span>
+    </div>
+    <div class="step">
+      <b>202612090002_dispatch_shipments.sql</b>
+      <span>Crea <code>dispatch_shipments</code>, <code>dispatch_reservations</code> y <code>dispatch_events</code>; agrega <code>orders.shipment_id</code>.</span>
+    </div>
+    <div class="step">
+      <b>202612090003_dispatch_trips.sql</b>
+      <span>Crea <code>trips</code>, <code>trip_assistants</code>, <code>trip_stops</code>, <code>trip_stop_orders</code> y <code>trip_planned_routes</code> con sus índices parciales.</span>
+    </div>
+  </div>
+  <p class="sub" style="margin-top:12px">
+    La 002 no referencia <code>trips</code>: las reservas se identifican por <code>draft_id</code>. Por eso la secuencia
+    aplica en orden y revierte en orden inverso sin dependencias cruzadas. Los tres nombres deben sumarse a
+    <code>MIGRATION_FILES</code> en <code>api.integration.test.ts</code>.
+  </p>
+</section>
+
+<!-- ============ 05 ============ -->
+<section id="flujos">
+  <h2><span class="idx">05</span>Guardado y cálculo del viaje</h2>
+  <p class="sub">
+    El cliente nunca calcula orden, ruta ni tiempo estimado: solo muestra lo que el servidor devuelve
+    (<code>REQ-13</code>, <code>INV-11</code>, <code>INV-13</code>). Los pines salen de <code>orders.delivery_lat/lng</code>
+    ya persistidos: E02 no vuelve a geocodificar (<code>REQ-14</code>, <code>INV-12</code>).
+  </p>
+
+  <div class="flow">
+    <div class="step">
+      <div class="n">01</div>
+      <div><b>El supervisor pide el plan</b><span><code>POST /drafts/:draftId/plan</code> con la secuencia pretendida, su <code>orderMode</code> y el <code>pivotShipmentId</code>. El pivote entra siempre a la secuencia y nunca se fija en la posición 1.</span></div>
+    </div>
+    <div class="step">
+      <div class="n">02</div>
+      <div><b>El backend lee y consulta OSRM</b><span>Lee <code>company_settings</code>, los pines y los catálogos. Con orden propuesto pide <code>/trip</code> cerrado en el centro; con orden manual pide <code>/route</code> en la secuencia exacta.</span></div>
+    </div>
+    <div class="step">
+      <div class="n">03</div>
+      <div><b>Se compone el tiempo en un solo módulo</b><span><code>total = Σ tramos OSRM + Σ service_minutes</code>. Entrega = configuración de empresa (15 min), comida = 60, almacén = tiempo de carga del almacén, gasolinera = 0. Cada <code>eta_at</code> acumula desde la hora de salida.</span></div>
+    </div>
+    <div class="step">
+      <div class="n">04</div>
+      <div><b>El plan vuelve sin guardarse</b><span>Geometría, hora por parada, duración y distancia. La UI habilita «Guardar viaje» cuando el recálculo termina.</span></div>
+    </div>
+    <div class="step">
+      <div class="n">05</div>
+      <div><b>Guardar repite el cálculo y luego escribe</b><span><code>POST /trips</code> vuelve a planear, abre transacción, toma el bloqueo de aviso del folio y revalida reservas, folio y unidad libre. Inserta viaje, paradas, tripulación y ruta v1; pasa los pedidos a <code>asignado</code>; libera reservas y escribe auditoría.</span></div>
+    </div>
+    <div class="step fail">
+      <div class="n">✕</div>
+      <div><b>Falla de ruteo</b><span>Fuera de cobertura o ruteo no disponible: <code>409 ROUTE_UNAVAILABLE</code>, no se guarda y no se estima a mano. El timeout abre incidente operativo, igual que en E01.</span></div>
+    </div>
+  </div>
+
+  <div class="callout warn" style="margin-top:14px">
+    <b>OSRM se consulta fuera de la transacción</b>
+    <p>
+      El plan se calcula antes de abrir la transacción de escritura. Así el timeout de 3 000 ms no se solapa con
+      los <code>SELECT … FOR UPDATE</code> que protegen reservas, folio y unidad.
+    </p>
+  </div>
+
+  <h3>Paradas especiales · E02-S4</h3>
+  <div class="tbl">
+    <table>
+      <thead><tr><th style="width:26%">Regla</th><th>Comportamiento por contrato</th></tr></thead>
+      <tbody>
+        <tr><td>Alta al inicio</td><td>Una parada <code>gasolinera</code>, o un <code>almacen</code> cuando es la única del viaje, entra justo después de la salida del centro y es reubicable como cualquier otra (<code>REQ-32</code>, <code>REQ-49</code>). El backend no la reubica por su cuenta.</td></tr>
+        <tr><td>Varios almacenes</td><td>Dos o más paradas <code>almacen</code> se ordenan con el criterio de <code>AD-22</code> y el supervisor puede reordenarlas (<code>REQ-50</code>).</td></tr>
+        <tr><td>Viaje solo de carga</td><td>Un viaje es válido con <b>cero paradas <code>entrega</code></b> si tiene al menos una <code>gasolinera</code>. <code>TRIP_EMPTY</code> solo aplica a un viaje sin ninguna parada (<code>REQ-33</code>).</td></tr>
+        <tr><td>Sin almacén configurado</td><td>Una parada <code>almacen</code> exige <code>warehouseId</code> explícito; sin él responde <code>409 WAREHOUSE_NOT_CONFIGURED</code>. Nunca se aceptan coordenadas escritas a mano; la UI deshabilita «＋ Almacén» (<code>REQ-47</code>, <code>REQ-48</code>).</td></tr>
+        <tr><td>Tiempos</td><td>Comida = 60 min donde el supervisor la coloque. Almacén = <code>loading_minutes</code> del almacén (30 por defecto). Entrega = configuración de empresa (15 por defecto). Gasolinera = 0.</td></tr>
+      </tbody>
+    </table>
+  </div>
+</section>
+
+<!-- ============ 06 ============ -->
+<section id="vida">
+  <h2><span class="idx">06</span>Vida del viaje</h2>
+  <p class="sub">Cuatro estados. <code>cerrado</code> no lo escribe E02: lo escribe el cierre de E05.</p>
+
+  <div class="diagram">
+    <svg viewBox="0 0 900 300" role="img" aria-label="Diagrama de estados del viaje: asignado, en curso, cancelado y cerrado">
+      <defs>
+        <marker id="a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+          <path d="M0,0 L10,5 L0,10 z" fill="currentColor"/>
+        </marker>
+      </defs>
+      <g fill="none" stroke="currentColor" stroke-width="1.5" marker-end="url(#a)" color="#475569">
+        <!-- start -->
+        <line x1="42" y1="80" x2="96" y2="80"/>
+        <!-- asignado self loop -->
+        <path d="M150,50 C150,24 220,24 220,50"/>
+        <!-- asignado -> en_curso -->
+        <line x1="270" y1="80" x2="396" y2="80"/>
+        <!-- asignado -> cancelado -->
+        <line x1="185" y1="110" x2="185" y2="196"/>
+        <!-- en_curso self loop -->
+        <path d="M450,50 C450,24 520,24 520,50"/>
+        <!-- en_curso -> cerrado -->
+        <line x1="485" y1="110" x2="485" y2="196"/>
+      </g>
+      <circle cx="36" cy="80" r="6" fill="#0B4F8A"/>
+      <g font-family="system-ui,sans-serif" font-size="11.5" fill="#475569">
+        <text x="335" y="72" text-anchor="middle">salida · telemetría</text>
+        <text x="185" y="16" text-anchor="middle">PATCH stops · crew</text>
+        <text x="193" y="158">cancel</text>
+        <text x="485" y="16" text-anchor="middle">PATCH crew</text>
+        <text x="493" y="158">cierre E05</text>
+      </g>
+      <g font-family="system-ui,sans-serif" font-size="13" font-weight="700" fill="#0F172A">
+        <rect x="100" y="50" width="170" height="60" rx="8" fill="#FFFFFF" stroke="#CBD5E1" stroke-width="1.5"/>
+        <text x="185" y="76" text-anchor="middle">asignado</text>
+        <text x="185" y="94" text-anchor="middle" font-size="10" font-weight="600" fill="#475569">editable</text>
+
+        <rect x="400" y="50" width="170" height="60" rx="8" fill="#FFFFFF" stroke="#CBD5E1" stroke-width="1.5"/>
+        <text x="485" y="76" text-anchor="middle">en_curso</text>
+        <text x="485" y="94" text-anchor="middle" font-size="10" font-weight="600" fill="#475569">solo tripulación</text>
+
+        <rect x="100" y="200" width="170" height="60" rx="8" fill="#FEE2E2" stroke="#DC2626" stroke-width="1.5"/>
+        <text x="185" y="226" text-anchor="middle" fill="#991B1B">cancelado</text>
+        <text x="185" y="244" text-anchor="middle" font-size="10" font-weight="600" fill="#991B1B">pedidos a capturado</text>
+
+        <rect x="400" y="200" width="170" height="60" rx="8" fill="#E6ECF2" stroke="#CBD5E1" stroke-width="1.5"/>
+        <text x="485" y="226" text-anchor="middle">cerrado</text>
+        <text x="485" y="244" text-anchor="middle" font-size="10" font-weight="600" fill="#475569">solo lectura</text>
+      </g>
+      <g font-family="ui-monospace,monospace" font-size="10.5" fill="#0B4F8A">
+        <text x="640" y="120">UNIQUE (unit_id)</text>
+        <text x="640" y="136">WHERE status IN</text>
+        <text x="640" y="152">('asignado','en_curso')</text>
+        <text x="640" y="176" fill="#475569">una unidad no puede tener</text>
+        <text x="640" y="191" fill="#475569">dos viajes abiertos · ENFORCED</text>
+      </g>
+    </svg>
+    <div class="cap">La jornada de la unidad no se valida en código: la garantiza el índice parcial único.</div>
+  </div>
+
+  <div class="grid g2" style="margin-top:14px">
+    <div class="card">
+      <b style="display:block;margin-bottom:6px">Lo que se bloquea y cuándo</b>
+      <dl class="kv">
+        <dt>asignado</dt><dd>Paradas, orden, hora de salida y tripulación editables. Anulación disponible.</dd>
+        <dt>en_curso</dt><dd>Paradas y orden bloqueados. Solo corrección de tripulación sin cambiar la unidad.</dd>
+        <dt>cerrado</dt><dd>Solo lectura. Se rechaza anular y corregir tripulación.</dd>
+        <dt>cancelado</dt><dd>Terminal. Pedidos devueltos a <code>capturado</code>; unidad y operador libres.</dd>
+      </dl>
+    </div>
+    <div class="card">
+      <b style="display:block;margin-bottom:6px">Dos disparadores de arranque</b>
+      <dl class="kv">
+        <dt>Manual</dt><dd><code>POST /trips/:id/depart</code>, con autor y hora de la sesión.</dd>
+        <dt>Telemetría</dt><dd><code>POST /api/v1/internal/dispatch/trips/start-by-unit</code> desde <code>apps/worker</code>, idempotente.</dd>
+        <dt>Invariante</dt><dd><code>INV-3</code>: si la unidad sale sin localizador, el supervisor registra la salida y el sistema guarda autor y hora.</dd>
+      </dl>
+    </div>
+  </div>
+
+  <h3>El reloj del viaje se ancla en la salida del centro</h3>
+  <p class="sub" style="margin-bottom:10px">
+    <code>planned_departure_at</code> es la hora planeada de salida del centro de distribución: la fija el supervisor
+    en el armado, con la hora actual por defecto, y es editable mientras el viaje no haya arrancado.
+    <code>started_at</code> es la salida real. Toda duración se cuenta entre esos dos extremos y nunca antes.
+  </p>
+  <div class="tbl">
+    <table>
+      <thead><tr><th style="width:26%">Medida</th><th>Cálculo</th><th style="width:30%">Qué excluye</th></tr></thead>
+      <tbody>
+        <tr><td>Duración planeada</td><td><code>planned_return_at = planned_departure_at + total_duration_seconds</code></td><td>La carga en el centro</td></tr>
+        <tr><td>Duración real</td><td><code>closed_at − started_at</code></td><td>El tiempo entre el guardado y la salida</td></tr>
+        <tr><td>Aviso de no arranque</td><td><code>now() &gt; planned_departure_at + 20 min</code> con <code>status = asignado</code></td><td>—</td></tr>
+      </tbody>
+    </table>
+  </div>
+  <div class="callout warn" style="margin-top:12px">
+    <b>Por qué importa</b>
+    <p>
+      El intervalo entre el guardado y la salida es carga en el centro, no viaje. Si se contara desde
+      <code>created_at</code>, una unidad que carga cuarenta minutos aparecería retrasada antes de moverse y el aviso
+      de <code>REQ-54</code> se dispararía durante la carga. E08 compara plan contra real entre
+      <code>started_at</code> y <code>closed_at</code>, nunca contra el guardado.
+    </p>
+  </div>
+</section>
+
+<!-- ============ 07 ============ -->
+<section id="reserva">
+  <h2><span class="idx">07</span>Reserva del armado</h2>
+  <p class="sub">
+    Varios supervisores trabajan a la vez. El envío se reserva al agregarlo, con plazo deslizante configurable por
+    empresa (20 minutos por defecto). Nada vive en memoria: <code>AD-11</code> lo prohíbe y el worker no tiene planificador.
+  </p>
+
+  <div class="diagram">
+    <svg viewBox="0 0 800 250" role="img" aria-label="Diagrama de estados de la reserva: activa, vencida y liberada">
+      <defs>
+        <marker id="b" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+          <path d="M0,0 L10,5 L0,10 z" fill="currentColor"/>
+        </marker>
+      </defs>
+      <g fill="none" stroke="currentColor" stroke-width="1.5" marker-end="url(#b)" color="#475569">
+        <line x1="42" y1="70" x2="86" y2="70"/>
+        <!-- activa self loop -->
+        <path d="M120,40 C120,16 230,16 230,40"/>
+        <!-- activa -> vencida -->
+        <line x1="256" y1="70" x2="332" y2="70"/>
+        <!-- vencida -> activa (retomar) -->
+        <path d="M336,94 L300,94 L300,140 L172,140 L172,104"/>
+        <!-- vencida -> liberada -->
+        <line x1="415" y1="104" x2="415" y2="166"/>
+        <!-- activa -> liberada -->
+        <path d="M90,96 L62,96 L62,204 L338,204"/>
+      </g>
+      <circle cx="36" cy="70" r="6" fill="#0B4F8A"/>
+      <g font-family="system-ui,sans-serif" font-size="11.5" fill="#475569">
+        <text x="175" y="12" text-anchor="middle">acción real del armado</text>
+        <text x="294" y="62" text-anchor="middle">vence</text>
+        <text x="238" y="134" text-anchor="middle">Retomar viaje</text>
+        <text x="430" y="140">Descartar</text>
+        <text x="150" y="198">DELETE del armado</text>
+      </g>
+      <g font-family="system-ui,sans-serif" font-size="13" font-weight="700" fill="#0F172A">
+        <rect x="90" y="40" width="166" height="64" rx="8" fill="#FFFFFF" stroke="#CBD5E1" stroke-width="1.5"/>
+        <text x="173" y="66" text-anchor="middle">activa</text>
+        <text x="173" y="84" text-anchor="middle" font-size="10" font-weight="600" fill="#475569">expires_at deslizante</text>
+
+        <rect x="336" y="40" width="158" height="64" rx="8" fill="#FEF3C7" stroke="#D97706" stroke-width="1.5"/>
+        <text x="415" y="66" text-anchor="middle" fill="#78350F">vencida</text>
+        <text x="415" y="84" text-anchor="middle" font-size="10" font-weight="600" fill="#78350F">evaluada al leer</text>
+
+        <rect x="336" y="170" width="158" height="64" rx="8" fill="#E6ECF2" stroke="#CBD5E1" stroke-width="1.5"/>
+        <text x="415" y="196" text-anchor="middle">liberada</text>
+        <text x="415" y="214" text-anchor="middle" font-size="10" font-weight="600" fill="#475569">released_at marcado</text>
+      </g>
+      <g font-family="ui-monospace,monospace" font-size="10.5" fill="#0B4F8A">
+        <text x="560" y="60">UNIQUE (shipment_id)</text>
+        <text x="560" y="76">WHERE released_at IS NULL</text>
+        <text x="560" y="100" fill="#475569">un envío, una reserva.</text>
+        <text x="560" y="115" fill="#475569">No hay cron: la expiración</text>
+        <text x="560" y="130" fill="#475569">se compara con now() en</text>
+        <text x="560" y="145" fill="#475569">cada lectura y se barre en</text>
+        <text x="560" y="160" fill="#475569">cada escritura del armado.</text>
+      </g>
+    </svg>
+    <div class="cap">Al vencer no se pierde nada: el armado vive en el cliente y «Retomar viaje» solo re-reserva lo que siga libre.</div>
+  </div>
+</section>
+
+<!-- ============ 08 ============ -->
+<section id="cancelacion">
+  <h2><span class="idx">08</span>Cancelación solicitada desde mostrador</h2>
+  <p class="sub">E01 ya escribe el aviso y deja el pedido en <code>cancelacion_solicitada</code>. E02 lo atiende.</p>
+
+  <div class="flow">
+    <div class="step"><div class="n">01</div><div><b>E01 publica</b><span>Fila <code>cancellation_requested</code> con estado <code>pending</code> en <code>order_board_notices</code>; el pedido queda en <code>cancelacion_solicitada</code>.</span></div></div>
+    <div class="step"><div class="n">02</div><div><b>El tablero avisa sin recargar</b><span><code>GET /dispatch/board</code> por sondeo cada 30 s. La franja muestra la acción «Atender» sin modal intermedio.</span></div></div>
+    <div class="step"><div class="n">03</div><div><b>El supervisor retira y confirma</b><span><code>POST /trips/:id/conclude-cancellation</code>: retira el pedido de su parada y elimina la parada si queda vacía.</span></div></div>
+    <div class="step"><div class="n">04</div><div><b>Cierre trazable, con dos comportamientos</b><span>Pedido a <code>cancelado</code>, aviso a <code>resolved</code>, autor y hora en la auditoría, todo en una transacción. Con el viaje <code>asignado</code> se recalcula el plan y se inserta una versión nueva de ruta; con el viaje <code>en_curso</code> <b>no se recalcula</b> y el plan vigente queda como registro de lo que se había planeado.</span></div></div>
+  </div>
+
+  <div class="callout danger" style="margin-top:14px">
+    <b>Excepción explícita a REQ-25, con alcance acotado a REQ-46</b>
+    <p>
+      <code>conclude-cancellation</code> acepta el viaje <code>en_curso</code>: es la <b>única</b> escritura de paradas
+      permitida tras el arranque, y solo retira, nunca agrega ni reordena. Pero una ruta recalculada desde el centro a
+      mitad de viaje sería falsa y reordenaría paradas ya visitadas, así que <code>REQ-46</code> se cumple completo
+      solo antes del arranque. Después, el propio PRD manda: el plan no se reescribe, E05 ajusta con el movimiento real.
+    </p>
+  </div>
+</section>
+
+<!-- ============ 09 ============ -->
+<section id="decisiones">
+  <h2><span class="idx">09</span>Decisiones locales · AD-20 a AD-28</h2>
+  <p class="sub">
+    Continúan por encima de <code>AD-19</code>, el más alto de la espina y del diseño de E01. Ninguna modifica ni
+    debilita una decisión heredada.
+  </p>
+
+  <div class="grid g2">
+
+    <div class="ad">
+      <div class="id">AD-20</div>
+      <h4>El envío es una entidad persistida que agrupa por coordenada</h4>
+      <dl>
+        <dt>Binds</dt><dd>S1, S2, S5</dd>
+        <dt>Prevents</dt><dd>Que la agrupación se derive de <code>delivery_point_id</code> y nunca una dos clientes en el mismo predio; que la fusión a 30 m se olvide al recargar; que dos supervisores reserven el mismo pedido.</dd>
+        <dt>Rule</dt><dd>Identidad en <code>lat</code>/<code>lng</code> con índice único. <code>ensureShipmentsForOrders(tx, orderIds)</code> materializa de forma idempotente al inicio de toda lectura y escritura. La reserva se ancla al envío, nunca al pedido.</dd>
+        <dt>Why</dt><dd class="why"><code>delivery_points</code> es del cliente: la llave foránea no puede expresar «mismo predio, distinto cliente»; la coordenada sí.</dd>
+      </dl>
+    </div>
+
+    <div class="ad">
+      <div class="id">AD-21</div>
+      <h4>La jornada de la unidad se garantiza con un índice parcial único</h4>
+      <dl>
+        <dt>Binds</dt><dd>S3, S5</dd>
+        <dt>Prevents</dt><dd>Dos viajes abiertos para la misma unidad por carrera entre supervisores, y la validación en aplicación que se olvida en el segundo endpoint que crea viajes.</dd>
+        <dt>Rule</dt><dd><code>UNIQUE INDEX (unit_id) ON trips WHERE status IN ('asignado','en_curso')</code>. La violación responde <code>409 TRIP_UNIT_BUSY</code> con el folio del viaje abierto. No se implementa con un <code>SELECT</code> previo.</dd>
+        <dt>Why</dt><dd class="why">Es una restricción de negocio que sobrevive a cualquier camino de escritura; el índice es el único lugar donde no se puede olvidar.</dd>
+      </dl>
+    </div>
+
+    <div class="ad">
+      <div class="id">AD-22</div>
+      <h4>El orden propuesto lo resuelve OSRM <code>/trip</code>; el manual nunca se re-optimiza</h4>
+      <dl>
+        <dt>Binds</dt><dd>S2, S4, S5</dd>
+        <dt>Prevents</dt><dd>Un algoritmo propio de optimización que discrepe del ruteo real, y que un recálculo silencioso reordene un plan que el supervisor ya fijó.</dd>
+        <dt>Rule</dt><dd>Propuesto: <code>/trip</code> con <code>roundtrip=true&amp;source=first&amp;destination=first</code>, orden recuperado de <code>waypoints[i].waypoint_index</code>. Manual: <code>/route</code> con la secuencia exacta y sin reordenar. Ambas pasan los <code>radiuses</code> de <code>AD-17</code> y mapean a los tres resultados de <code>AD-12</code>.</dd>
+        <dt>Why</dt><dd class="why">El extracto se compila con <code>osrm-partition</code> y <code>osrm-customize</code> y se sirve con <code>--algorithm mld</code>: <code>/trip</code> ya está disponible sin tocar infraestructura.</dd>
+      </dl>
+    </div>
+
+    <div class="ad">
+      <div class="id">AD-23</div>
+      <h4>La ruta planeada es append-only y versionada</h4>
+      <dl>
+        <dt>Binds</dt><dd>S2, S5, E05, E08</dd>
+        <dt>Prevents</dt><dd>Que una edición del viaje destruya el plan que después hay que comparar, y que el corredor de referencia se mueva bajo los pies de la evaluación de desvíos.</dd>
+        <dt>Rule</dt><dd>Cada cálculo exitoso inserta una fila nueva y desmarca la anterior; el índice parcial único <code>(trip_id) WHERE is_current</code> mantiene exactamente una vigente. Nadie hace <code>UPDATE</code> ni <code>DELETE</code> sobre <code>geometry</code> ni <code>legs</code>.</dd>
+        <dt>Why</dt><dd class="why"><code>INV-10</code> no pide «la última ruta»: pide que el plan sea auditable frente a la trayectoria real.</dd>
+      </dl>
+    </div>
+
+    <div class="ad">
+      <div class="id">AD-24</div>
+      <h4>La reserva es un arriendo en base con vencimiento</h4>
+      <dl>
+        <dt>Binds</dt><dd>S2, S5</dd>
+        <dt>Prevents</dt><dd>Reservas que mueren con el reinicio del API, supervisores que se pisan por no haber canal compartido, y un cron nuevo para algo que se resuelve al leer.</dd>
+        <dt>Rule</dt><dd>Índice parcial único <code>(shipment_id) WHERE released_at IS NULL</code>; <code>expires_at = last_action_at + dispatch_reservation_minutes</code>. La expiración se evalúa con <code>now()</code> en cada lectura y se barre en cada escritura. El armado se identifica con <code>draft_id</code> UUIDv7 generado en el navegador.</dd>
+        <dt>Why</dt><dd class="why"><code>AD-11</code> prohíbe estado en memoria y el worker no tiene planificador.</dd>
+      </dl>
+    </div>
+
+    <div class="ad">
+      <div class="id">AD-25</div>
+      <h4>E02 fija el esquema de los catálogos; E09 solo los administra</h4>
+      <dl>
+        <dt>Binds</dt><dd>S3, S4, E09</dd>
+        <dt>Prevents</dt><dd>Que E09 diseñe los catálogos con otra forma y rompa historias ya construidas, y que S3 y S4 queden bloqueadas esperando un diseño que no existe.</dd>
+        <dt>Rule</dt><dd>Las cinco tablas se crean en <code>202612090001</code>. E09 construye alta, edición, baja lógica y pantallas sin renombrar ni cambiar tipo o nulabilidad de las columnas que E02 lee. Puede agregar columnas nullable en su propia migración.</dd>
+        <dt>Why</dt><dd class="why">El esquema es exactamente el contrato que dos épicas podrían implementar de forma incompatible: fijarlo cuesta una migración y ahorra un rediseño.</dd>
+      </dl>
+    </div>
+
+    <div class="ad">
+      <div class="id">AD-26</div>
+      <h4>Los avisos del despacho se leen por sondeo hasta que E05 traiga SSE</h4>
+      <dl>
+        <dt>Binds</dt><dd>S5, E05</dd>
+        <dt>Prevents</dt><dd>Que nazca un segundo canal de tiempo real que E05 tendría que reemplazar, y que el aviso de viaje sin arrancar se vuelva un cron con su propio estado.</dd>
+        <dt>Rule</dt><dd><code>GET /dispatch/board</code> devuelve los avisos <code>pending</code> más los viajes <code>asignado</code> con <code>planned_departure_at + interval '20 minutes' &lt; now()</code>, derivados en la consulta. La web sondea cada 30 s. Cuando E05 entregue SSE, el mismo cálculo se empuja y el sondeo se retira.</dd>
+        <dt>Why</dt><dd class="why">El umbral de 20 minutos no es configurable y el estado se deduce de <code>trips</code>; almacenarlo obligaría a un barrido que puede desactualizarse. No toca <code>AD-9</code>.</dd>
+      </dl>
+    </div>
+
+    <div class="ad">
+      <div class="id">AD-27</div>
+      <h4>El tiempo estimado se compone en un solo módulo del backend</h4>
+      <dl>
+        <dt>Binds</dt><dd>S2, S4, S5, E05, E08</dd>
+        <dt>Prevents</dt><dd>Que la UI sume servicios por su cuenta y muestre un total distinto del guardado, y que E05 o E08 recalculen la duración con otra regla.</dd>
+        <dt>Rule</dt><dd><code>total = Σ tramos OSRM + Σ service_minutes</code>, en <code>apps/api/src/dispatch/plan.ts</code>. Los minutos se congelan al armar: entrega = configuración de empresa, comida = 60, almacén = tiempo de carga, gasolinera = 0. Nadie lo recalcula después.</dd>
+        <dt>Why</dt><dd class="why">Tres fuentes distintas de tiempo: con dos implementaciones, el total impreso y el total auditado se separan.</dd>
+      </dl>
+    </div>
+
+    <div class="ad" style="grid-column:1/-1">
+      <div class="id">AD-28</div>
+      <h4>La unidad de un viaje es inmutable; la tripulación se corrige con bitácora</h4>
+      <dl>
+        <dt>Binds</dt><dd>S5, E05</dd>
+        <dt>Prevents</dt><dd>Que «corregir tripulación» se convierta en reasignar el vehículo y se pierda la continuidad de la unidad como sujeto del dato operativo.</dd>
+        <dt>Rule</dt><dd><code>PATCH /trips/:id/crew</code> acepta operador y ayudantes y rechaza <code>unitId</code> con <code>409 TRIP_UNIT_IMMUTABLE</code>. Cada corrección inserta <code>crew_corrected</code> con valores anteriores y nuevos, autor y hora. Permitido con <code>asignado</code> o <code>en_curso</code>; rechazado con <code>cerrado</code> o <code>cancelado</code>.</dd>
+        <dt>Why</dt><dd class="why"><code>AD-2</code> hace de la unidad el sujeto; cambiar el vehículo partiría en dos la historia que E05 y E08 necesitan continua.</dd>
+      </dl>
+    </div>
+  </div>
+</section>
+
+<!-- ============ 10 ============ -->
+<section id="espina">
+  <h2><span class="idx">10</span>Impacto en la espina</h2>
+  <p class="sub">Lo que hay que registrar o enmendar en <code>arch-spine-geokontrol.md</code>, y la obligación que este diseño crea sobre E09.</p>
+
+  <div class="tbl" style="margin-bottom:16px">
+    <table>
+      <thead><tr><th>Contrato</th><th>Estado</th><th>Épica dueña</th><th>Acción</th></tr></thead>
+      <tbody>
+        <tr><td>Ruta planeada del viaje y corredor de geocercas</td><td><span class="pill ok">decided</span></td><td>E02, E08</td><td>Pasa de «se detalla en el diseño de E02» a apuntar a este documento, con <code>AD-22</code> y <code>AD-23</code>.</td></tr>
+        <tr><td>Ciclo de vida del viaje y arranque por telemetría</td><td><span class="pill warn">nueva fila</span></td><td>E02, E05</td><td>E02 produce; E05 consume y cierra. Incluye el contrato interno <code>start-by-unit</code>.</td></tr>
+        <tr><td>Catálogos operativos y parámetros de despacho</td><td><span class="pill warn">nueva fila</span></td><td>E02, E09</td><td>Esquema fijado por E02 (<code>AD-25</code>), administración por E09.</td></tr>
+        <tr><td>Folio del ERP como clave externa</td><td><span class="pill ok">decided</span></td><td>E01, E02</td><td>Ya existe y menciona «tablero en E02»; el tablero queda cubierto por <code>AD-26</code>.</td></tr>
+      </tbody>
+    </table>
+  </div>
+
+  <div class="callout">
+    <b>Sin conflicto con AD-1..AD-19</b>
+    <p>Ninguna decisión local debilita un invariante ni una decisión heredada. <code>AD-26</code> no toca <code>AD-9</code>: no se introduce canal de tiempo real, solo sondeo HTTP.</p>
+  </div>
+
+  <h3>Obligación que este diseño crea sobre E09</h3>
+  <div class="grid g3">
+    <div class="card">
+      <b style="display:block;margin-bottom:4px;font-size:12.5px">1 · E09 lee este documento</b>
+      <p style="margin:0;font-size:12.5px;color:var(--ink-muted)">Debe construir su CRUD sobre las tablas de <code>202612090001</code> y no escribir su propio esquema.</p>
+    </div>
+    <div class="card">
+      <b style="display:block;margin-bottom:4px;font-size:12.5px">2 · S3 y S4 se desbloquean</b>
+      <p style="margin:0;font-size:12.5px;color:var(--ink-muted)">Dejan de esperar el <em>diseño</em> de E09. Siguen necesitando sus <em>datos</em> para operar; mientras tanto las pruebas siembran las filas.</p>
+    </div>
+    <div class="card">
+      <b style="display:block;margin-bottom:4px;font-size:12.5px">3 · El ticket queda desactualizado</b>
+      <p style="margin:0;font-size:12.5px;color:var(--ink-muted)">Hoy dice que S3 y S4 «quedan tras ella». Debería decir «dependen de sus datos, no de su diseño». Lo ajusta Sofía.</p>
+    </div>
+  </div>
+
+  <h3>Diferido a otras épicas</h3>
+  <div class="tbl">
+    <table>
+      <thead><tr><th style="width:70px">Épica</th><th>Qué queda fuera de E02</th></tr></thead>
+      <tbody>
+        <tr><td class="mono">E03</td><td>Consumo del viaje publicado con autenticación por dispositivo y cola sin conexión (<code>INV-14</code>).</td></tr>
+        <tr><td class="mono">E04</td><td>Litros, costo y odómetro sobre la parada de tipo <code>gasolinera</code>; eventual tiempo de servicio por gasolinera.</td></tr>
+        <tr><td class="mono">E05</td><td>Cierre del viaje, posición viva, alertas de corredor y la llamada al contrato de arranque. El ancho del corredor sigue abierto.</td></tr>
+        <tr><td class="mono">E08</td><td>Comparación de <code>trip_planned_routes</code> contra la trayectoria real.</td></tr>
+        <tr><td class="mono">E09</td><td>Alta, edición y baja lógica de los cinco catálogos, y edición de los parámetros del despacho.</td></tr>
+      </tbody>
+    </table>
+  </div>
+</section>
+
+<!-- ============ 11 ============ -->
+<section id="abiertas">
+  <h2><span class="idx">11</span>Decisiones cerradas</h2>
+  <p class="sub">
+    Los tres supuestos del borrador se cerraron con el dueño el 2026-12-09. Ninguna pregunta abierta bloquea
+    el inicio de <code>E02-S1</code> ni de <code>E02-S2</code>.
+  </p>
+
+  <div class="grid g2">
+    <div class="card">
+      <span class="pill ok" style="margin-bottom:8px">Decisión 1</span>
+      <b style="display:block;margin-bottom:4px;font-size:12.5px">La hora de salida es editable y el reloj arranca en el centro</b>
+      <p style="margin:0;font-size:12.5px;color:var(--ink-muted)">
+        La fija el supervisor en el armado, con la hora actual por defecto. Es la salida <b>planeada del centro</b>:
+        la duración del viaje se cuenta desde ahí, con <code>started_at</code> como salida real y
+        <code>closed_at − started_at</code> como duración real. La carga en el centro queda fuera de todo cálculo.
+      </p>
+    </div>
+    <div class="card">
+      <span class="pill ok" style="margin-bottom:8px">Decisión 2</span>
+      <b style="display:block;margin-bottom:4px;font-size:12.5px">La gasolinera suma cero minutos</b>
+      <p style="margin:0;font-size:12.5px;color:var(--ink-muted)">
+        El PRD solo declara tiempo para comida y almacén. Es un <b>optimismo declarado</b>: la ETA de las paradas
+        posteriores queda corta por el tiempo real de carga. Se acepta a propósito, porque inventar quince minutos
+        pondría en el plan un número que nadie explica después. <code>service_minutes</code> es por parada, así que
+        E04 puede fijarle un valor sin migración.
+      </p>
+    </div>
+    <div class="card">
+      <span class="pill ok" style="margin-bottom:8px">Decisión 3</span>
+      <b style="display:block;margin-bottom:4px;font-size:12.5px">En ruta se retira la parada, pero no se recalcula</b>
+      <p style="margin:0;font-size:12.5px;color:var(--ink-muted)">
+        <code>conclude-cancellation</code> acepta <code>asignado</code> y <code>en_curso</code>, pero solo recalcula
+        con el viaje <code>asignado</code>. Con <code>en_curso</code> retira el pedido y la parada vacía sin reescribir
+        el plan: una ruta recalculada desde el centro a mitad de viaje sería falsa. <code>REQ-46</code> se cumple
+        completo antes del arranque; después, E05 ajusta con el movimiento real.
+      </p>
+    </div>
+    <div class="card">
+      <span class="pill ok" style="margin-bottom:8px">Decisión 4</span>
+      <b style="display:block;margin-bottom:4px;font-size:12.5px">Sin borradores en servidor</b>
+      <p style="margin:0;font-size:12.5px;color:var(--ink-muted)">
+        <code>POST /trips</code> exige tripulación completa y no acepta guardados parciales: <code>REQ-36</code>
+        rechaza guardar sin operador o sin vehículo y <code>EXPERIENCE.md</code> descarta borradores múltiples.
+      </p>
+    </div>
+  </div>
+
+  <div class="callout" style="margin-top:14px">
+    <b>Lo que el ticket de E02 debe reflejar</b>
+    <p>
+      Las decisiones 1 y 3 <em>precisan cómo se leen</em> requisitos existentes, sin cambiar el alcance ni el número de
+      requisitos: quién fija la hora de salida y desde cuándo se cuenta el viaje, y que «recalcular la ruta» de
+      <code>REQ-46</code> aplica completo solo antes del arranque. Conviene que Sofía lo asiente antes de desglosar
+      <code>E02-S2</code> y <code>E02-S5</code>.
+    </p>
+  </div>
+</section>
+
+<footer>
+  <p style="margin:0 0 6px">
+    <b style="color:var(--ink)">E02 · Agrupación y asignación — Diseño Técnico de Épica</b> ·
+    <code>arch-epic-agrupacion-y-asignacion.md</code> + <code>contract.yaml</code> · estado <b>final</b>, 2026-12-09.
+  </p>
+  <p style="margin:0">
+    El documento markdown es el registro canónico. Esta vista es su proyección de lectura: si hay divergencia,
+    manda el markdown.
+  </p>
+</footer>
+
+</div>
+</main>
+</div>
+
+<div class="copied" id="copied">Ruta copiada</div>
+
+<script>
+(function(){
+  /* theme */
+  var root=document.documentElement, btn=document.getElementById('themeBtn');
+  function setTheme(t){
+    root.setAttribute('data-theme',t);
+    btn.textContent = t==='dark' ? 'Modo Día' : 'Modo Noche';
+    try{ localStorage.setItem('gk-e02-theme',t); }catch(e){}
+  }
+  var saved=null;
+  try{ saved=localStorage.getItem('gk-e02-theme'); }catch(e){}
+  setTheme(saved || (window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light'));
+  btn.addEventListener('click',function(){
+    setTheme(root.getAttribute('data-theme')==='dark'?'light':'dark');
+  });
+
+  /* scroll spy */
+  var links=[].slice.call(document.querySelectorAll('.nav a'));
+  var targets=links.map(function(a){ return document.querySelector(a.getAttribute('href')); });
+  function spy(){
+    var y=window.scrollY+120, best=0;
+    targets.forEach(function(t,i){ if(t && t.offsetTop<=y) best=i; });
+    links.forEach(function(a,i){ a.classList.toggle('on', i===best); });
+  }
+  window.addEventListener('scroll',spy,{passive:true});
+  window.addEventListener('resize',spy);
+  spy();
+
+  /* endpoint filter */
+  var search=document.getElementById('epSearch');
+  var groups=[].slice.call(document.querySelectorAll('.ep-group'));
+  var empty=document.getElementById('epEmpty');
+  function filter(){
+    var q=search.value.trim().toLowerCase();
+    var total=0;
+    groups.forEach(function(g){
+      var eps=[].slice.call(g.querySelectorAll('.ep'));
+      var shown=0;
+      eps.forEach(function(ep){
+        var hit = !q || ep.textContent.toLowerCase().indexOf(q)!==-1;
+        ep.style.display = hit ? '' : 'none';
+        if(hit) shown++;
+      });
+      g.style.display = shown ? '' : 'none';
+      total+=shown;
+    });
+    empty.style.display = total ? 'none' : '';
+  }
+  search.addEventListener('input',filter);
+
+  /* copy path */
+  var toast=document.getElementById('copied'), t=null;
+  [].slice.call(document.querySelectorAll('.ep .path')).forEach(function(el){
+    el.title='Clic para copiar';
+    el.setAttribute('role','button');
+    el.setAttribute('tabindex','0');
+    function copy(){
+      var txt=el.textContent;
+      var done=function(){
+        toast.classList.add('show');
+        clearTimeout(t);
+        t=setTimeout(function(){ toast.classList.remove('show'); },1400);
+      };
+      if(navigator.clipboard && navigator.clipboard.writeText){
+        navigator.clipboard.writeText(txt).then(done, done);
+      } else { done(); }
+    }
+    el.addEventListener('click',copy);
+    el.addEventListener('keydown',function(e){
+      if(e.key==='Enter'||e.key===' '){ e.preventDefault(); copy(); }
+    });
+  });
+})();
+</script>
+</body>
+</html>

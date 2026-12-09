@@ -1,0 +1,164 @@
+# Desglose de E02: Agrupación y asignación (`tickets/tickets.toml`)
+# Orden de la tabla = orden de construcción (1 -> 2 -> 3 -> 4 -> 5), sobre la misma línea de código de `/despacho` en `apps/web` y del módulo de despacho en `apps/api`.
+# Las historias 3 y 4 consumen los catálogos de `epic-catalogos-operativos` (E09). El esquema lo fija el diseño de E02 (`AD-25`), así que la dependencia es de datos y no de diseño: se construyen y se prueban sembrando las filas, y operan cuando E09 carga el catálogo. Se dice aquí y en la Decisión del ticket, no como enlace de tablero, porque un bloqueo por épica trabaría trabajo que sí se puede construir.
+
+[[entry]]
+id = 1
+type = "story"
+title = "Consola de despacho"
+description = "Sobre los pedidos `capturado` de E01, el supervisor ve los envíos del día con sus pedidos y su pin, recibe la sugerencia de agrupar pines a 30 m, reconoce el vínculo de entrega conjunta y lee cada tramo en el color de su envío."
+verify = "En `/despacho`, el supervisor ve los envíos del día con los atrasados plegados al final, la tarjeta une dos pines a 30 m solo con su confirmación, el mapa dibuja la ruta del envío seleccionado y cada envío lleva el color fijo que tendrá en el viaje."
+covers = ["E02-REQ-01", "E02-REQ-02", "E02-REQ-03", "E02-REQ-04", "E02-REQ-05", "E02-REQ-06", "E02-REQ-07", "E02-REQ-08"]
+invariants = ["INV-15"]
+context = [
+  "_bmad-output/initiative-geokontrol/ux-system-geokontrol/DESIGN.md",
+  "_bmad-output/initiative-geokontrol/tickets/epic-agrupacion-y-asignacion/ux-epic-agrupacion-y-asignacion/EXPERIENCE.md",
+  "_bmad-output/initiative-geokontrol/tickets/epic-agrupacion-y-asignacion/ux-epic-agrupacion-y-asignacion/mockups/despacho-supervisor.html",
+  "_bmad-output/initiative-geokontrol/tickets/epic-agrupacion-y-asignacion/arch-epic-agrupacion-y-asignacion/arch-epic-agrupacion-y-asignacion.md",
+  "_bmad-output/initiative-geokontrol/tickets/epic-agrupacion-y-asignacion/arch-epic-agrupacion-y-asignacion/contract.yaml",
+]
+references = [
+  "design — _bmad-output/initiative-geokontrol/ux-system-geokontrol/DESIGN.md",
+  "design — _bmad-output/initiative-geokontrol/tickets/epic-agrupacion-y-asignacion/ux-epic-agrupacion-y-asignacion/EXPERIENCE.md#information-architecture",
+  "design — _bmad-output/initiative-geokontrol/tickets/epic-agrupacion-y-asignacion/ux-epic-agrupacion-y-asignacion/EXPERIENCE.md#component-patterns",
+  "design — _bmad-output/initiative-geokontrol/tickets/epic-agrupacion-y-asignacion/ux-epic-agrupacion-y-asignacion/EXPERIENCE.md#key-flows",
+  "design — _bmad-output/initiative-geokontrol/tickets/epic-agrupacion-y-asignacion/ux-epic-agrupacion-y-asignacion/EXPERIENCE.md#state-patterns",
+  "design — _bmad-output/initiative-geokontrol/tickets/epic-agrupacion-y-asignacion/ux-epic-agrupacion-y-asignacion/mockups/despacho-supervisor.html",
+  "architecture — _bmad-output/initiative-geokontrol/tickets/epic-agrupacion-y-asignacion/arch-epic-agrupacion-y-asignacion/arch-epic-agrupacion-y-asignacion.md#invariants-and-decisions (AD-20)",
+  "contract — _bmad-output/initiative-geokontrol/tickets/epic-agrupacion-y-asignacion/arch-epic-agrupacion-y-asignacion/contract.yaml, group envios",
+]
+after = ["epic-pedido-con-pin-verificado"]
+hitl = false
+risk = "medium"
+refine = true
+
+[[entry]]
+id = 2
+type = "story"
+title = "Armado de viaje con ruta y tiempos"
+description = "Desde un envío pivote, el supervisor arma un viaje agregando envíos con reserva por supervisor y plazo configurable por empresa, acepta o corrige el orden y guarda la ruta planeada con su corredor, su duración, el servicio por parada y la hora estimada de cada parada."
+verify = "El supervisor arma un viaje con tres envíos, reordena a mano y guarda; la ruta planeada queda con corredor, duración, servicio por parada y horas por parada, calculadas desde la hora de salida que el supervisor puede corregir antes del arranque; con OSRM caído el guardado se bloquea sin estimar a mano; tras veinte minutos sin acciones las reservas se liberan y lo armado se conserva para retomar."
+covers = ["E02-REQ-09", "E02-REQ-10", "E02-REQ-11", "E02-REQ-12", "E02-REQ-13", "E02-REQ-14", "E02-REQ-15", "E02-REQ-16", "E02-REQ-17", "E02-REQ-18", "E02-REQ-19", "E02-REQ-20", "E02-REQ-21", "E02-REQ-22", "E02-REQ-52", "E02-REQ-53"]
+okrs = ["OKR-1"]
+invariants = ["INV-10", "INV-11", "INV-12", "INV-13", "INV-15"]
+context = [
+  "_bmad-output/initiative-geokontrol/ux-system-geokontrol/DESIGN.md",
+  "_bmad-output/initiative-geokontrol/tickets/epic-agrupacion-y-asignacion/ux-epic-agrupacion-y-asignacion/EXPERIENCE.md",
+  "_bmad-output/initiative-geokontrol/tickets/epic-agrupacion-y-asignacion/ux-epic-agrupacion-y-asignacion/mockups/despacho-supervisor.html",
+  "_bmad-output/initiative-geokontrol/arch-spine-geokontrol/arch-spine-geokontrol.md",
+  "_bmad-output/initiative-geokontrol/tickets/epic-agrupacion-y-asignacion/arch-epic-agrupacion-y-asignacion/arch-epic-agrupacion-y-asignacion.md",
+  "_bmad-output/initiative-geokontrol/tickets/epic-agrupacion-y-asignacion/arch-epic-agrupacion-y-asignacion/contract.yaml",
+]
+references = [
+  "design — _bmad-output/initiative-geokontrol/ux-system-geokontrol/DESIGN.md",
+  "design — _bmad-output/initiative-geokontrol/tickets/epic-agrupacion-y-asignacion/ux-epic-agrupacion-y-asignacion/EXPERIENCE.md#component-patterns",
+  "design — _bmad-output/initiative-geokontrol/tickets/epic-agrupacion-y-asignacion/ux-epic-agrupacion-y-asignacion/EXPERIENCE.md#interaction-primitives",
+  "design — _bmad-output/initiative-geokontrol/tickets/epic-agrupacion-y-asignacion/ux-epic-agrupacion-y-asignacion/EXPERIENCE.md#key-flows",
+  "design — _bmad-output/initiative-geokontrol/tickets/epic-agrupacion-y-asignacion/ux-epic-agrupacion-y-asignacion/EXPERIENCE.md#state-patterns",
+  "design — _bmad-output/initiative-geokontrol/tickets/epic-agrupacion-y-asignacion/ux-epic-agrupacion-y-asignacion/EXPERIENCE.md#microcopy-and-accessibility",
+  "design — _bmad-output/initiative-geokontrol/tickets/epic-agrupacion-y-asignacion/ux-epic-agrupacion-y-asignacion/mockups/despacho-supervisor.html",
+  "architecture — _bmad-output/initiative-geokontrol/arch-spine-geokontrol/arch-spine-geokontrol.md (AD-12, AD-13)",
+  "architecture — _bmad-output/initiative-geokontrol/tickets/epic-agrupacion-y-asignacion/arch-epic-agrupacion-y-asignacion/arch-epic-agrupacion-y-asignacion.md#invariants-and-decisions (AD-22, AD-23, AD-24, AD-27)",
+  "architecture — _bmad-output/initiative-geokontrol/tickets/epic-agrupacion-y-asignacion/arch-epic-agrupacion-y-asignacion/arch-epic-agrupacion-y-asignacion.md#story-seam-contracts, sección Cálculo del plan",
+  "contract — _bmad-output/initiative-geokontrol/tickets/epic-agrupacion-y-asignacion/arch-epic-agrupacion-y-asignacion/contract.yaml, groups plan y reservas",
+]
+after = [1]
+hitl = false
+risk = "high"
+refine = true
+
+[[entry]]
+id = 3
+type = "story"
+title = "Tripulación, disponibilidad y publicación"
+description = "Con los catálogos de E09, el supervisor asigna operador, vehículo y hasta cinco ayudantes; el sistema rechaza la unidad con viaje abierto y avisa del operador ocupado con confirmación; al guardar, los pedidos pasan a `asignado` y el viaje queda publicado completo para el operador."
+verify = "El supervisor guarda un viaje con tripulación completa; la unidad con viaje abierto se rechaza, el operador ocupado exige confirmación, los pedidos quedan `asignado` sin edición en mostrador y la consulta HTTP del viaje publicado devuelve paradas, orden, ruta, horas estimadas y datos de entrega."
+covers = ["E02-REQ-28", "E02-REQ-36", "E02-REQ-37", "E02-REQ-38", "E02-REQ-39", "E02-REQ-40", "E02-REQ-41", "E02-REQ-42"]
+okrs = ["OKR-1"]
+invariants = ["INV-15"]
+context = [
+  "_bmad-output/initiative-geokontrol/ux-system-geokontrol/DESIGN.md",
+  "_bmad-output/initiative-geokontrol/tickets/epic-agrupacion-y-asignacion/ux-epic-agrupacion-y-asignacion/EXPERIENCE.md",
+  "_bmad-output/initiative-geokontrol/tickets/epic-agrupacion-y-asignacion/ux-epic-agrupacion-y-asignacion/mockups/despacho-supervisor.html",
+  "_bmad-output/initiative-geokontrol/tickets/epic-agrupacion-y-asignacion/arch-epic-agrupacion-y-asignacion/arch-epic-agrupacion-y-asignacion.md",
+  "_bmad-output/initiative-geokontrol/tickets/epic-agrupacion-y-asignacion/arch-epic-agrupacion-y-asignacion/contract.yaml",
+]
+references = [
+  "design — _bmad-output/initiative-geokontrol/ux-system-geokontrol/DESIGN.md",
+  "design — _bmad-output/initiative-geokontrol/tickets/epic-agrupacion-y-asignacion/ux-epic-agrupacion-y-asignacion/EXPERIENCE.md#component-patterns",
+  "design — _bmad-output/initiative-geokontrol/tickets/epic-agrupacion-y-asignacion/ux-epic-agrupacion-y-asignacion/EXPERIENCE.md#key-flows",
+  "design — _bmad-output/initiative-geokontrol/tickets/epic-agrupacion-y-asignacion/ux-epic-agrupacion-y-asignacion/EXPERIENCE.md#state-patterns",
+  "design — _bmad-output/initiative-geokontrol/tickets/epic-agrupacion-y-asignacion/ux-epic-agrupacion-y-asignacion/EXPERIENCE.md#microcopy-and-accessibility",
+  "design — _bmad-output/initiative-geokontrol/tickets/epic-agrupacion-y-asignacion/ux-epic-agrupacion-y-asignacion/mockups/despacho-supervisor.html",
+  "architecture — _bmad-output/initiative-geokontrol/tickets/epic-agrupacion-y-asignacion/arch-epic-agrupacion-y-asignacion/arch-epic-agrupacion-y-asignacion.md#invariants-and-decisions (AD-21, AD-25, AD-27)",
+  "contract — _bmad-output/initiative-geokontrol/tickets/epic-agrupacion-y-asignacion/arch-epic-agrupacion-y-asignacion/contract.yaml, groups viajes y catalogos",
+]
+after = [2]
+hitl = false
+risk = "medium"
+refine = true
+
+[[entry]]
+id = 4
+type = "story"
+title = "Paradas especiales: carga, comida y almacén"
+description = "Con los catálogos de gasolineras y almacenes de E09, el supervisor agrega en el armado una gasolinera al inicio de la secuencia, la reubica, reserva una hora de comida en la posición elegida, agrega la parada de un almacén (única al inicio; varias, por el criterio de siempre) y guarda un viaje especial solo de carga."
+verify = "Un viaje guarda con la gasolinera reubicada, una hora de comida que corre las horas siguientes y un almacén con su tiempo de carga (30 min por defecto) en los totales; sin almacenes configurados la acción queda deshabilitada sin coordenadas a mano; el viaje especial solo de carga se guarda sin envíos."
+covers = ["E02-REQ-31", "E02-REQ-32", "E02-REQ-33", "E02-REQ-34", "E02-REQ-35", "E02-REQ-47", "E02-REQ-48", "E02-REQ-49", "E02-REQ-50", "E02-REQ-51"]
+invariants = ["INV-15"]
+context = [
+  "_bmad-output/initiative-geokontrol/ux-system-geokontrol/DESIGN.md",
+  "_bmad-output/initiative-geokontrol/tickets/epic-agrupacion-y-asignacion/ux-epic-agrupacion-y-asignacion/EXPERIENCE.md",
+  "_bmad-output/initiative-geokontrol/tickets/epic-agrupacion-y-asignacion/ux-epic-agrupacion-y-asignacion/mockups/despacho-supervisor.html",
+  "_bmad-output/initiative-geokontrol/tickets/epic-agrupacion-y-asignacion/ux-epic-agrupacion-y-asignacion/mockups/despacho-lofi.html",
+  "_bmad-output/initiative-geokontrol/tickets/epic-agrupacion-y-asignacion/arch-epic-agrupacion-y-asignacion/arch-epic-agrupacion-y-asignacion.md",
+  "_bmad-output/initiative-geokontrol/tickets/epic-agrupacion-y-asignacion/arch-epic-agrupacion-y-asignacion/contract.yaml",
+]
+references = [
+  "design — _bmad-output/initiative-geokontrol/ux-system-geokontrol/DESIGN.md",
+  "design — _bmad-output/initiative-geokontrol/tickets/epic-agrupacion-y-asignacion/ux-epic-agrupacion-y-asignacion/EXPERIENCE.md#component-patterns",
+  "design — _bmad-output/initiative-geokontrol/tickets/epic-agrupacion-y-asignacion/ux-epic-agrupacion-y-asignacion/EXPERIENCE.md#interaction-primitives",
+  "design — _bmad-output/initiative-geokontrol/tickets/epic-agrupacion-y-asignacion/ux-epic-agrupacion-y-asignacion/EXPERIENCE.md#key-flows",
+  "design — _bmad-output/initiative-geokontrol/tickets/epic-agrupacion-y-asignacion/ux-epic-agrupacion-y-asignacion/EXPERIENCE.md#state-patterns",
+  "design — _bmad-output/initiative-geokontrol/tickets/epic-agrupacion-y-asignacion/ux-epic-agrupacion-y-asignacion/EXPERIENCE.md#microcopy-and-accessibility",
+  "design — _bmad-output/initiative-geokontrol/tickets/epic-agrupacion-y-asignacion/ux-epic-agrupacion-y-asignacion/mockups/despacho-supervisor.html",
+  "design — _bmad-output/initiative-geokontrol/tickets/epic-agrupacion-y-asignacion/ux-epic-agrupacion-y-asignacion/mockups/despacho-lofi.html",
+  "architecture — _bmad-output/initiative-geokontrol/tickets/epic-agrupacion-y-asignacion/arch-epic-agrupacion-y-asignacion/arch-epic-agrupacion-y-asignacion.md#story-seam-contracts, sección Paradas especiales",
+  "architecture — _bmad-output/initiative-geokontrol/tickets/epic-agrupacion-y-asignacion/arch-epic-agrupacion-y-asignacion/arch-epic-agrupacion-y-asignacion.md#invariants-and-decisions (AD-22, AD-25, AD-27)",
+  "contract — _bmad-output/initiative-geokontrol/tickets/epic-agrupacion-y-asignacion/arch-epic-agrupacion-y-asignacion/contract.yaml, special_stop_rules",
+]
+after = [3]
+hitl = false
+risk = "medium"
+refine = true
+
+[[entry]]
+id = 5
+type = "story"
+title = "Vida del viaje y cancelación"
+description = "El supervisor edita el viaje hasta el arranque, lo anula devolviendo pedidos a `capturado`, corrige la tripulación después sin cambiar la unidad, concluye una cancelación solicitada —recalculando la ruta solo antes del arranque— y recibe el aviso del viaje que no arrancó."
+verify = "Un viaje `asignado` se edita y se anula antes del arranque (pedidos a `capturado`, unidad y operador libres); tras el arranque solo se corrige tripulación con autor y hora; una cancelación solicitada retira el pedido y elimina la parada vacía, y recalcula la ruta solo si el viaje sigue `asignado`, mientras que con el viaje `en_curso` conserva el plan vigente; y el viaje que pasa veinte minutos su hora de salida sin arrancar produce su aviso en el tablero."
+covers = ["E02-REQ-23", "E02-REQ-24", "E02-REQ-25", "E02-REQ-26", "E02-REQ-27", "E02-REQ-29", "E02-REQ-30", "E02-REQ-43", "E02-REQ-44", "E02-REQ-45", "E02-REQ-46", "E02-REQ-54"]
+invariants = ["INV-3", "INV-15", "INV-19"]
+context = [
+  "_bmad-output/initiative-geokontrol/ux-system-geokontrol/DESIGN.md",
+  "_bmad-output/initiative-geokontrol/tickets/epic-agrupacion-y-asignacion/ux-epic-agrupacion-y-asignacion/EXPERIENCE.md",
+  "_bmad-output/initiative-geokontrol/tickets/epic-agrupacion-y-asignacion/ux-epic-agrupacion-y-asignacion/mockups/despacho-supervisor.html",
+  "_bmad-output/initiative-geokontrol/tickets/epic-agrupacion-y-asignacion/arch-epic-agrupacion-y-asignacion/arch-epic-agrupacion-y-asignacion.md",
+  "_bmad-output/initiative-geokontrol/tickets/epic-agrupacion-y-asignacion/arch-epic-agrupacion-y-asignacion/contract.yaml",
+]
+references = [
+  "design — _bmad-output/initiative-geokontrol/ux-system-geokontrol/DESIGN.md",
+  "design — _bmad-output/initiative-geokontrol/tickets/epic-agrupacion-y-asignacion/ux-epic-agrupacion-y-asignacion/EXPERIENCE.md#component-patterns",
+  "design — _bmad-output/initiative-geokontrol/tickets/epic-agrupacion-y-asignacion/ux-epic-agrupacion-y-asignacion/EXPERIENCE.md#key-flows",
+  "design — _bmad-output/initiative-geokontrol/tickets/epic-agrupacion-y-asignacion/ux-epic-agrupacion-y-asignacion/EXPERIENCE.md#state-patterns",
+  "design — _bmad-output/initiative-geokontrol/tickets/epic-agrupacion-y-asignacion/ux-epic-agrupacion-y-asignacion/EXPERIENCE.md#microcopy-and-accessibility",
+  "design — _bmad-output/initiative-geokontrol/tickets/epic-agrupacion-y-asignacion/ux-epic-agrupacion-y-asignacion/mockups/despacho-supervisor.html",
+  "architecture — _bmad-output/initiative-geokontrol/tickets/epic-agrupacion-y-asignacion/arch-epic-agrupacion-y-asignacion/arch-epic-agrupacion-y-asignacion.md#invariants-and-decisions (AD-23, AD-26, AD-28)",
+  "architecture — _bmad-output/initiative-geokontrol/tickets/epic-agrupacion-y-asignacion/arch-epic-agrupacion-y-asignacion/arch-epic-agrupacion-y-asignacion.md#el-reloj-del-viaje-se-ancla-en-la-salida-del-centro",
+  "contract — _bmad-output/initiative-geokontrol/tickets/epic-agrupacion-y-asignacion/arch-epic-agrupacion-y-asignacion/contract.yaml, groups viajes y tablero",
+]
+after = [4]
+hitl = false
+risk = "medium"
+refine = true

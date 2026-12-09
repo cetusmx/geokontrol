@@ -4,7 +4,7 @@ template: arch-spine
 label: "Architecture Spine"
 status: final
 created: "2026-12-05"
-updated: "2026-12-07"
+updated: "2026-12-09"
 sources:
   - "_bmad-output/initiative-geokontrol/prd-geokontrol/prd-geokontrol.md"
   - "_bmad-output/architecture-geokontrol/decisiones-tecnicas.md"
@@ -43,7 +43,7 @@ La operación que el sistema debe sostener: 20 unidades, unos 40 viajes diarios,
 | Unidades reportando (KR-3.1) | 80 % | 95 % | Estado de dispositivo propio, no inferido del último punto |
 | Noches en corralón (KR-3.2) | 90 % | 98 % | Geocerca de corralón evaluada sobre telemetría, con hora de origen |
 
-**Invariantes heredados.** Se citan por apodo e ID; su texto vive en el [PRD](../prd-geokontrol/prd-geokontrol.md#invariants) y no se reescribe aquí: fuente declarada (INV-1), hora por fuente (INV-2), aviso de arranque (INV-3), el arribo no mueve el estado (INV-4), cierre trazable (INV-5), puntos atrasados sin ruido (INV-6), consumo como reparto (INV-7), evidencia con canal (INV-8), métrica incompleta marcada (INV-9), ruta planeada intacta (INV-10), ruteo solo por el backend (INV-11), pin capturado una vez (INV-12), ETA y alertas en el backend (INV-13), cola offline (INV-14), aislamiento por empresa (INV-15), firma inmutable (INV-16), punto inmutable (INV-17), sin fechas retroactivas (INV-18), se corrige la persona (INV-19), retención de tres años (INV-20), la cadena manda la ruta (INV-21).
+**Invariantes heredados.** Se citan por apodo e ID; su texto vive en el [PRD](../prd-geokontrol/prd-geokontrol.md#invariants) y no se reescribe aquí: fuente declarada (INV-1), hora por fuente (INV-2), aviso de arranque (INV-3), el arribo no mueve el estado (INV-4), cierre trazable (INV-5), puntos atrasados sin ruido (INV-6), consumo como reparto (INV-7), evidencia con canal (INV-8), métrica incompleta marcada (INV-9), ruta planeada intacta (INV-10), ruteo solo por el backend (INV-11), pin capturado una vez (INV-12), ETA y alertas en el backend (INV-13), cola offline (INV-14), aislamiento por empresa (INV-15), firma inmutable (INV-16), punto inmutable (INV-17), sin fechas retroactivas (INV-18), se corrige la persona (INV-19), retención de tres años (INV-20). `INV-21` se retiró el 2026-12-08: cada viaje sale y vuelve al centro.
 
 **Decisiones técnicas heredadas.** Localizador FMC130 variante MCIB0 (D-1), Traccar con búfer corto (D-2), normalizador único en Node.js (D-3), Traccar autoalojado en contenedor propio (D-4), ingesta push más barrido idempotente (D-5), falla del puente con recuperación y nunca descarte (D-6), SIM de 100 MB con reporte 60/300 s (D-7), aviso solo por tablero (D-8), una instalación por empresa (D-9), extracto de OSRM propio con calendario mensual (D-10), sesión opaca en PostgreSQL y cuatro roles web separados (D-11). Todas son contratos de entrada: la arquitectura no las rediscute.
 
@@ -199,11 +199,11 @@ flowchart TD
 
 ### AD-13 — El extracto de OSRM se corta por instalación y se reconstruye por calendario
 
-- **Binds:** E01, E05
-- **Prevents:** que una instalación cargue un mapa que no le toca, y que la reconstrucción ocurra en horario de despacho o sin forma de volver atrás.
-- **Rule:** Cada instalación corta su propio extracto con un radio de 200 km alrededor de su centro de distribución —el doble del radio operativo— y lo reconstruye el primer domingo de cada mes a las 03:00 local, más a demanda cuando se abre un centro nuevo o cambia una vía de la que depende la operación. Reconstruir es administración fuera de línea: un script de `infra/`, no una tarea de la aplicación.
+- **Binds:** E01, E02, E05
+- **Prevents:** que una instalación cargue un mapa que no le toca, que la reconstrucción ocurra en horario de despacho o sin forma de volver atrás, y que un extracto recompilado **con otro algoritmo** borre el servicio de optimización del que depende el despacho.
+- **Rule:** Cada instalación corta su propio extracto con un radio de 200 km alrededor de su centro de distribución —el doble del radio operativo— y lo reconstruye el primer domingo de cada mes a las 03:00 local, más a demanda cuando se abre un centro nuevo o cambia una vía de la que depende la operación. Reconstruir es administración fuera de línea: un script de `infra/`, no una tarea de la aplicación. El extracto se compila siempre con MLD —`osrm-extract`, luego `osrm-partition` y `osrm-customize`— y se sirve con `osrm-routed --algorithm mld`; no se usa `osrm-contract` ni CH.
 - **Why:** El corte mensual cuesta minutos y ~1 GB de pico, y el doble de radio mantiene los destinos servidos lejos del borde, donde las vías quedan cortadas y una ruta puede salir corta y falsa (D-10).
-- Cambio: se construye en un directorio nuevo, se valida con ~20 rutas fijas del centro a los poblados que atiende la operación comparadas contra el extracto vigente, y solo entonces se reapunta el volumen y se reinicia el contenedor. El directorio anterior se conserva para volver en un comando.
+- Cambio: se construye en un directorio nuevo, se valida con ~20 rutas fijas del centro a los poblados que atiende la operación comparadas contra el extracto vigente, y solo entonces se reapunta el volumen y se reinicia el contenedor. El directorio anterior se conserva para volver en un comando. Antes de reapuntar se comprueba además que `/trip` responde con una secuencia de tres paradas: con un extracto CH devuelve error y el despacho perdería el orden propuesto.
 - La cobertura se define por respuesta y no por distancia: «fuera de cobertura» (AD-12) es que OSRM no devuelve ruta. Un reinicio dentro de la ventana de madrugada cae en «ruteo no disponible», que sí es un incidente.
 
 ### AD-14 — Sesión opaca en PostgreSQL y cuatro roles web separados
@@ -301,11 +301,13 @@ Un viaje puede no tener paradas —un traslado, una carga de combustible— y si
 | Ingesta de telemetría (push + barrido, llave idempotente) | decided | E05 | se detalla en el diseño de E05 |
 | Alta de dispositivos por lote | decided | E07 | [hoja de instalación](../E07-dispositivos/hoja-de-instalacion.md) y el diseño de E07 |
 | Captura y persistencia del pin (Google), con sus tres resultados: ruta disponible, fuera de cobertura y ruteo no disponible | decided | E01 | [Diseño de E01](../tickets/epic-pedido-con-pin-verificado/arch-epic-pedido-con-pin-verificado/arch-epic-pedido-con-pin-verificado.md#validación-osrm-y-parámetros-de-google-maps-e01-s2-e01-s3) y [contract.yaml](../tickets/epic-pedido-con-pin-verificado/arch-epic-pedido-con-pin-verificado/contract.yaml) (`AD-12`, `AD-19`) |
-| Ruteo interno (OSRM, solo backend) | decided | E01, E02 | [Diseño de E01](../tickets/epic-pedido-con-pin-verificado/arch-epic-pedido-con-pin-verificado/arch-epic-pedido-con-pin-verificado.md#validación-osrm-y-parámetros-de-google-maps-e01-s2-e01-s3) y [contract.yaml](../tickets/epic-pedido-con-pin-verificado/arch-epic-pedido-con-pin-verificado/contract.yaml) (`AD-13`, `AD-17`) |
+| Ruteo interno (OSRM, solo backend) | decided | E01, E02 | [Diseño de E01](../tickets/epic-pedido-con-pin-verificado/arch-epic-pedido-con-pin-verificado/arch-epic-pedido-con-pin-verificado.md#validación-osrm-y-parámetros-de-google-maps-e01-s2-e01-s3) y [contract.yaml](../tickets/epic-pedido-con-pin-verificado/arch-epic-pedido-con-pin-verificado/contract.yaml) (`AD-13`, `AD-17`); el cálculo multiparada y `/trip` en [Diseño de E02](../tickets/epic-agrupacion-y-asignacion/arch-epic-agrupacion-y-asignacion/arch-epic-agrupacion-y-asignacion.md#story-seam-contracts) y su [contract.yaml](../tickets/epic-agrupacion-y-asignacion/arch-epic-agrupacion-y-asignacion/contract.yaml) (`AD-22`) |
 | Autenticación, sesiones y gestión de cuentas | decided | E01 | [Diseño de E01](../tickets/epic-pedido-con-pin-verificado/arch-epic-pedido-con-pin-verificado/arch-epic-pedido-con-pin-verificado.md#autenticación-cuentas-y-empresa-e01-s1) y [contract.yaml](../tickets/epic-pedido-con-pin-verificado/arch-epic-pedido-con-pin-verificado/contract.yaml) (`AD-14`, `D-11`) |
-| Ruta planeada del viaje y corredor de geocercas | decided | E02, E08 | se detalla en el diseño de E02 (AD-10, AD-13) |
+| Ruta planeada del viaje y corredor de geocercas | decided | E02, E08 | [Diseño de E02](../tickets/epic-agrupacion-y-asignacion/arch-epic-agrupacion-y-asignacion/arch-epic-agrupacion-y-asignacion.md#data-schema-and-migrations) y [contract.yaml](../tickets/epic-agrupacion-y-asignacion/arch-epic-agrupacion-y-asignacion/contract.yaml) (`AD-22`, `AD-23`; `AD-10`) |
+| Ciclo de vida del viaje y arranque por telemetría | decided | E02, E05 | [Diseño de E02](../tickets/epic-agrupacion-y-asignacion/arch-epic-agrupacion-y-asignacion/arch-epic-agrupacion-y-asignacion.md#ciclo-de-vida-del-viaje) y [contract.yaml](../tickets/epic-agrupacion-y-asignacion/arch-epic-agrupacion-y-asignacion/contract.yaml) (`AD-21`, `AD-26`, `AD-28`). El arranque por telemetría es un contrato interno `apps/worker` → `apps/api` con `X-Internal-Token` (`INTERNAL_API_TOKEN`), idempotente. |
+| Catálogos operativos y parámetros de despacho | decided | E02, E09 | [Diseño de E02](../tickets/epic-agrupacion-y-asignacion/arch-epic-agrupacion-y-asignacion/arch-epic-agrupacion-y-asignacion.md#data-schema-and-migrations) y [contract.yaml](../tickets/epic-agrupacion-y-asignacion/arch-epic-agrupacion-y-asignacion/contract.yaml) (`AD-25`): el esquema lo fija `E02` y `E09` lo administra sin cambiar las columnas que el despacho lee. |
 | Veredicto de continuidad por viaje (completo, incompleto, excluido) | decided | E05, E06 | se detalla en el diseño de E05 (AD-6) |
-| Folio del ERP como clave externa (no única, corrección y cancelación) | decided | E01, E02 | [Diseño de E01](../tickets/epic-pedido-con-pin-verificado/arch-epic-pedido-con-pin-verificado/arch-epic-pedido-con-pin-verificado.md#pedidos-entrega-conjunta-y-avisos-de-tablero-e01-s2e01-s4) y [contract.yaml](../tickets/epic-pedido-con-pin-verificado/arch-epic-pedido-con-pin-verificado/contract.yaml) (`OQ-3`, `AD-16`; tablero en E02) |
+| Folio del ERP como clave externa (no única, corrección y cancelación) | decided | E01, E02 | [Diseño de E01](../tickets/epic-pedido-con-pin-verificado/arch-epic-pedido-con-pin-verificado/arch-epic-pedido-con-pin-verificado.md#pedidos-entrega-conjunta-y-avisos-de-tablero-e01-s2e01-s4) y [contract.yaml](../tickets/epic-pedido-con-pin-verificado/arch-epic-pedido-con-pin-verificado/contract.yaml) (`OQ-3`, `AD-16`; tablero en E02, `AD-26`) |
 | Sincronización de la app y cola offline | open | E03 | se detalla en el diseño de E03 |
 | Estado del dispositivo y línea diaria | decided | E07 | [hoja de instalación](../E07-dispositivos/hoja-de-instalacion.md) |
 
@@ -329,6 +331,7 @@ AD-1, AD-3, AD-7 y AD-11 atan todas las épicas; la columna solo repite las que 
 | Decisión | Quién la toma | Cuándo |
 |---|---|---|
 | Columnas, índices y payloads exactos de cada contrato | Diseño de épica | Al abrir cada épica |
+| Módulo y repositorio de los catálogos operativos | Diseño de E09, sobre el esquema que fija `AD-25` | Al abrir E09 |
 | Medición del tamaño del VPS: la estimación es 4–5,5 GB en operación y 8 GB bastan, pero falta medirlo con el extracto real y con 40 unidades reportando | Arquitecto | Antes de E05 (A-6) |
 | Umbrales de OQ-10 (plazo de reconciliación) y OQ-12 (horario del corralón) | Dueño | Antes de E05 |
 | Umbral del veredicto de continuidad (OQ-14) | Dueño y arquitecto | Antes de E05 |

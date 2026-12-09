@@ -54,6 +54,7 @@ El dueño y el supervisor responden por cualquier viaje en tiempo, desvío, comb
 | CAP-8 | Comparación histórica entre periodos y unidades contra referencia (E06) | epic-comparacion-historica | OKR-1, OKR-2 |
 | CAP-9 | Vista operativa de mapa en vivo y jornada de la unidad (E05) | epic-seguimiento-en-vivo | OKR-1, OKR-3 |
 | CAP-10 | Comparación planeado contra real de un viaje en tiempo, desvío y combustible (E08) | epic-planeado-contra-real | OKR-1 |
+| CAP-11 | Administración de catálogos operativos: unidades, operadores, ayudantes, gasolineras, almacenes y parámetros de despacho (E09) | epic-catalogos-operativos | — (habilita OKR-1) |
 
 ## Invariants
 
@@ -77,7 +78,7 @@ El dueño y el supervisor responden por cualquier viaje en tiempo, desvío, comb
 - **INV-18 — Sin fechas retroactivas:** El sistema shall no permitir registrar una carga ni un cierre con fecha anterior a su captura.
 - **INV-19 — Se corrige la persona, no la unidad:** IF se corrige la tripulación de un viaje, THEN el sistema shall aceptarlo solo si la unidad no cambia, con autor, hora y valores.
 - **INV-20 — Retención de telemetría:** El sistema shall conservar cada punto de telemetría al menos tres años desde su captura, sin eliminarlo antes.
-- **INV-21 — La cadena manda la ruta:** IF el supervisor encadena un viaje de combustible con uno de reparto, THEN el sistema shall calcular la ruta sobre la secuencia, sin regresos intercalados.
+<!-- INV-21 retirada el 2026-12-08 por decisión del dueño: cada viaje sale y vuelve al centro de distribución, así que no existe la cadena de viajes que la regla suponía. -->
 
 ## Done when
 
@@ -85,7 +86,7 @@ El dueño y el supervisor responden por cualquier viaje en tiempo, desvío, comb
 - Al cierre mensual, ≥ 90 % Good (≥ 70 % Passable) de los viajes alcanzan veredicto de continuidad completo sin depender de cierre manual excesivo (OKR-1 / KR-1.2, INV-5, INV-9).
 - El sistema genera sin trabajo manual el informe mensual de consumo por unidad contra su referencia con atribución por tramo (OKR-2 / KR-2.1, INV-7) y sostiene la comparación histórica de decisiones (OKR-2 / KR-2.2).
 - La flota reporta en ≥ 95 % Good (≥ 80 % Passable; 10 de 10 en Fase 1 de E07) y registra ≥ 98 % Good (≥ 90 % Passable) de noches en corralón con alerta por tablero al arrancar sin telemetría (OKR-3 / KR-3.1, KR-3.2, INV-3).
-- Todos los invariantes INV-1 a INV-21 y reglas arquitectónicas AD-1 a AD-13 pasan verificación integrada de extremo a extremo.
+- Todos los invariantes INV-1 a INV-20 y reglas arquitectónicas AD-1 a AD-19 pasan verificación integrada de extremo a extremo.
 
 ## Boundaries
 
@@ -123,8 +124,11 @@ El dueño y el supervisor responden por cualquier viaje en tiempo, desvío, comb
 - Decision: 2026-12-06 — OQ-3 cerrada por el dueño: un folio admite entregas parciales y corrección por error de captura, pero un error en la ubicación obliga a cancelar y recapturar; el vendedor cancela directo (`cancelado`, con aviso en tablero al supervisor sin intervención) solo antes de la asignación (`capturado`), y si ya fue asignado solicita la cancelación para que el supervisor la concluya y reorganice el viaje. Además, E01 guarda historial de puntos de entrega verificados por cliente y permite ver/vincular compras previas del mismo cliente en el día al mismo punto como entrega conjunta sugerida (decisión final de viaje del supervisor en E02 por capacidad de carga).
 - Open question: Confirmar con el dueño las bandas Passable/Good/Excellent propuestas por el PM en OKR-1..OKR-3 (salvo la puerta Fase 1 de E07 ya confirmada en `hoja-de-instalacion.md`).
 - Decision: 2026-12-06 — OQ-13 / A-4 resuelta por el dueño y el arquitecto (D-11 / AD-14): sesión web opaca en PostgreSQL con cookie `HttpOnly` (`SameSite=Lax`, `Secure`), expiración de 12 h por inactividad (*sliding*) y tope de 7 días, revocación inmediata ante baja/cambio de rol/reseteo, `username` único con hash `scrypt` (o `argon2id`) y cuatro roles web fijos: `vendedor` (exclusivo captura/edición/cancelación de pedidos en E01), `supervisor` (operación E02/E03-mostrador/E04/E05/E07), `dueño` (solo lectura operativa y auditoría E05/E06/E08) y `administrador` (gestión de cuentas, roles, reseteo temporal con `must_change_password` y datos de empresa AD-1, sin permisos operativos ni de auditoría y protegido contra desactivar al último administrador activo; primer administrador sembrado por CLI en `infra/`). Operador móvil mantiene autenticación por dispositivo (AD-5).
-- Open question: OQ-1 (distancia que agrupa dos pines en una parada — dueño, antes de E02).
+- Decision: 2026-12-08 — OQ-1 cerrada por el dueño: dos pines a 30 m o menos pertenecen a la misma parada, con confirmación del supervisor; la parada nunca se crea sola.
 - Open question: OQ-6 (ventana para corregir tripulación ya ocurrida — dueño, antes de E03).
 - Open question: OQ-11 (origen del rendimiento de referencia de combustible — dueño, antes de E04).
 - Open question: OQ-2, OQ-4, OQ-5 (confirmar frecuencia del teléfono frente a 60/300 s del localizador), OQ-8, OQ-10, OQ-12, OQ-14, OQ-15 y A-6 (tamaño medido del VPS — dueño/arquitecto, antes de E05).
 - Decision: 2026-12-07 — Adoptado `prd-epic-pedido-con-pin-verificado.md` (`v1.2.0`) en E01 sin cambios a invariantes, OKRs ni decisiones AD; al abrir `E02` (`epic-agrupacion-y-asignacion`) y `E05` (`epic-seguimiento-en-vivo`), sincronizar los ajustes de `Changes to the parent` del PRD de la iniciativa (`updated: 2026-12-07`).
+- Decision: 2026-12-09 — Sincronizados al abrir `E02` los ajustes de `Changes to the parent` de su PRD de épica (`v1.3.0`): `INV-21` retirada de este ticket y del PRD (cada viaje sale y vuelve al centro), sustantivo `Almacén` agregado, y ya vigentes del 2026-12-08 los sustantivos Envío/Gasolinera/Parada de comida, el estado `cancelado` del viaje, el corredor de la ruta planeada y la jornada de la unidad.
+- Decision: 2026-12-09 — Cerradas con el dueño las preguntas del cierre UX de E02: color por envío con paleta fija de hasta seis colores, nunca ligado al cliente (`E02-REQ-07`/`08` reescritos); plazo del armado de veinte minutos de inactividad configurable por empresa (OQ-UX-01; `E02-REQ-52`/`53`); aviso del viaje asignado sin arrancar detectado y mostrado por E02 veinte minutos tras la hora de salida, sin chequeo paralelo en E05 (OQ-UX-02; `E02-REQ-54`).
+- Decision: 2026-12-09 — Creada `epic-catalogos-operativos` (E09, CAP-11) por decisión del dueño: el alta de unidades, operadores, ayudantes, gasolineras y almacenes (pin, nombre, 30 min configurables por almacén) y los parámetros de empresa del despacho (tiempo de servicio por parada, plazo de la reserva) viven en E09; `E02` solo los consume y `epic-seguimiento-en-vivo` pasa a esperar el catálogo de unidades/operadores de E09.

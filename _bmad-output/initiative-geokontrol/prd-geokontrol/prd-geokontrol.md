@@ -2,7 +2,7 @@
 title: "Geokontrol — PRD de la iniciativa"
 template: prd
 label: "Initiative PRD"
-version: 1.5.0
+version: 1.6.0
 description: "Outcomes, guardrails and the epic map for work with several capabilities."
 not_for: "Multi-initiative programs (`prd-program`); one capability's detailed requirements (`prd-epic`); deciding whether to build (`opportunity`) or writing down why (`brief`); a hobby project, or an idea to try before committing (`prototype-plan`); a regulated or contracted baseline (`srs`); what a business signs for when the builder is a separate party (`brd`)."
 agents: [bmad-agent-pm]
@@ -13,7 +13,7 @@ forbid_id_prefixes: [FR, REQ]
 lint: uv run "{project-root}/_bmad/method/scripts/spec_lint.py" "{doc}"
 status: final
 created: "2026-12-05"
-updated: "2026-12-07"
+updated: "2026-12-09"
 view: offer
 mode: freeform
 sources:
@@ -89,7 +89,7 @@ Capturado del relato del usuario y confirmado en conversación.
 1. **Vendedor.** Cierra la venta en el ERP y abre Geokontrol con el folio del ticket. Registra cliente, domicilio y fecha aproximada de entrega. (E01)
 2. **Vendedor, con el cliente presente.** Coloca el pin en la ubicación que el cliente señala; el sistema calcula el tiempo estimado en ese momento. Es el paso de mayor peso del recorrido y se hace delante del cliente. (E01)
 3. **Supervisor.** Asigna el pedido a un operador y decide cuántos pedidos van en el viaje. La asignación fija quién responde por el viaje. (E02)
-4. **Supervisor, antes de salir.** Registra la salida a cargar combustible cuando la carga se requiere; no hay periodicidad, porque un tanque lleno alcanza para uno o varios viajes. Esa salida puede encadenarse con uno o más viajes de entrega. (E04)
+4. **Supervisor, antes de salir.** Registra la salida a cargar combustible cuando la carga se requiere; no hay periodicidad, porque un tanque lleno alcanza para uno o varios viajes. Esa salida es un viaje propio: sale del centro y vuelve a él. (E04)
 5. **Operador.** Recorre los puntos y entrega. En cada parada el cliente firma digitalmente la recepción de conformidad. (E03)
 6. **Operador.** Si el pedido va incompleto, agrega una nota de faltantes y el cliente firma igual: la nota ampara lo pendiente. (E03)
 7. **Supervisor.** Al regreso al almacén, recibe el comprobante del operador y captura la carga de combustible. (E04)
@@ -125,7 +125,7 @@ Capturado del relato del usuario; es el recorrido que sostiene OKR-1.
 - Firma digital del cliente en el dispositivo del operador. El cliente final sí interactúa con el sistema en v1.
 - Tres modalidades de rastreo, mezclables entre unidades: teléfono, localizador instalado, o ambos.
 - Mapa en vivo de toda la flota en una sola pantalla, para supervisor y dueño.
-- Jornada de la unidad: sus viajes encadenados, su combustible, su salida del corralón y su telemetría en una línea de tiempo.
+- Jornada de la unidad: sus viajes del día, uno abierto a la vez, su combustible, su salida del corralón y su telemetría en una línea de tiempo.
 - Aviso de tiempo excedido y de salida del corredor.
 - Registro de salidas a cargar combustible y captura de litros, costo y odómetro.
 - Comparación planeado contra real por viaje y por pedido, y comparación entre periodos.
@@ -243,7 +243,8 @@ Propuesta del PM, armada con las decisiones de la conversación y con las restri
 - **INV-18 — Sin fechas retroactivas:** El sistema shall no permitir registrar una carga ni un cierre con fecha anterior a su captura.
 - **INV-19 — Se corrige la persona, no la unidad:** IF se corrige la tripulación de un viaje, THEN el sistema shall aceptarlo solo si la unidad no cambia, con autor, hora y valores.
 - **INV-20 — Retención de telemetría:** El sistema shall conservar cada punto de telemetría al menos tres años desde su captura, sin eliminarlo antes.
-- **INV-21 — La cadena manda la ruta:** IF el supervisor encadena un viaje de combustible con uno de reparto, THEN el sistema shall calcular la ruta sobre la secuencia, sin regresos intercalados.
+
+<!-- INV-21 retirada el 2026-12-08 por decisión del dueño: cada viaje sale y vuelve al centro de distribución, así que no existe la cadena de viajes que la regla suponía. -->
 
 ## Shared nouns and seams
 <!-- A table of the five to fifteen nouns more than one epic touches: what each is, its major states, and which system holds its record. Draft it from what the user has said and ask which are wrong, missing or owned elsewhere; a noun only one epic uses is left to that epic. diagram: er, when three or more of the nouns relate; state, for a noun whose lifecycle several epics move. Then the seams: each system or contract outside this work that it touches, what crosses, and who owns the other side. diagram: flowchart of those systems and what moves between them. -->
@@ -259,9 +260,13 @@ Borrador del PM a partir de lo hablado. Un sustantivo que solo use una épica no
 | **Mecanismo de localización** | Vínculo entre la unidad y su dispositivo | teléfono, localizador, ambos | Base relacional |
 | **Usuario** | Vendedor, supervisor, dueño o administrador (web con sesión) y operador (móvil sin sesión, AD-5) | activo, inactivo | Base relacional |
 | **Pedido** | La venta que hay que entregar; uno o más por parada y más de uno por folio en entregas parciales | capturado, asignado a una parada, entregado, entregado con nota, devuelto, cancelación solicitada, cancelado | Base relacional |
+| **Envío** | Uno o varios pedidos con el mismo pin de destino; unidad del listado de despacho y parada antes de asignarse a un viaje | pendiente, asignado a un viaje | Base relacional |
 | **Punto de entrega** | El pin verificado del cliente | — | Base relacional |
-| **Viaje** | La salida de una unidad con cero o más paradas; puede encadenarse con otros en el orden que fija el supervisor | asignado, en curso, cerrado | Base relacional |
+| **Viaje** | La salida de una unidad con cero o más paradas; empieza y termina en el centro de distribución y no se encadena con otro | asignado, en curso, cerrado, cancelado | Base relacional |
 | **Parada** | Un punto de entrega dentro de un viaje, con uno o más pedidos | pendiente, arribada, atendida | Base relacional |
+| **Parada de comida** | Bloque de una hora dentro de la secuencia de un viaje; no tiene pin ni entra al ruteo | — | Base relacional |
+| **Gasolinera** | Punto de carga con pin y nombre, en catálogo propio que administra el administrador | activa, inactiva | Base relacional |
+| **Almacén** | Punto de carga secundario con pin, nombre y tiempo de carga propio (30 min por defecto, configurable), en catálogo que administra el administrador | activo, inactivo | Base relacional |
 | **Evento de entrega** | El acto de entregar: firma, nota de faltantes y evidencia | capturado en campo, capturado en mostrador | Base relacional, inmutable |
 | **Punto de telemetría** | Una lectura de posición de una unidad | almacenado, inmutable | Series temporales |
 | **Veredicto de continuidad** | El juicio sobre si la telemetría y los eventos de un viaje alcanzan para medirlo | completo, incompleto, excluido | Backend; se recalcula al reconciliar |
@@ -276,6 +281,7 @@ Borrador del PM a partir de lo hablado. Un sustantivo que solo use una épica no
 - **Punto:** pivote de la entrega. Agrupa los pedidos que se resuelven en una visita, y manda sobre el pedido: un cliente puede tener varios pedidos en la misma dirección, y el viaje debe resolverlos de una vez.
 - **Pedido:** registro comercial con folio. Sobrevive al viaje y a la unidad, y no cambia cuando cambia la tripulación. Un mismo folio del ERP puede respaldar varios pedidos activos en entregas parciales; el folio puede corregirse por error de captura, pero un error en la ubicación exige cancelar el pedido y capturar uno nuevo.
 - **Cliente:** atributo, nunca llave. Un cliente puede tener varias obras en direcciones distintas, y juntarlas en una parada manda la unidad a la dirección equivocada.
+- **Tripulación:** operador, vehículo y hasta cinco ayudantes del catálogo. El ayudante es una atribución del viaje, no un usuario con cuenta. Se corrige la persona sin cambiar la unidad ([INV-19](#invariants)).
 
 La unidad no puede ser la llave del pedido: el pedido existe antes de que se le asigne unidad, y sigue existiendo si el viaje se corrige. Si la llave fuera la unidad, corregir la tripulación cambiaría la identidad del pedido.
 
@@ -305,6 +311,7 @@ La unidad no puede ser la llave del pedido: el pedido existe antes de que se le 
 | CAP-8 | Comparación histórica entre periodos | E06 | KR-1.1, KR-2.1, KR-2.2 |
 | CAP-9 | Vista operativa: mapa en vivo y jornada de la unidad | E05 | KR-1.1, KR-3.1 |
 | CAP-10 | Comparación planeado contra real de un viaje | E08 | KR-1.1 |
+| CAP-11 | Administración de catálogos operativos (unidades, operadores, ayudantes, gasolineras, almacenes) y parámetros de despacho | E09 | — (habilita KR-1.1/KR-1.2) |
 
 E05 sostiene tres capacidades y mueve cuatro key results: es la más pesada y la que concentra el riesgo. CAP-10 es la promesa central —"responder sin llamar a nadie"— y por eso tiene épica propia.
 
@@ -323,7 +330,7 @@ E05 sostiene tres capacidades y mueve cuatro key results: es la más pesada y la
 **CAP-2.** Lo usa el supervisor. Entrega la agrupación de pedidos por punto, la creación de paradas y el viaje con ruta y tiempo.
 **Se comprueba:** tres pedidos del mismo punto entran en una parada y el sistema devuelve la ruta y el tiempo del viaje.
 **Mueve:** KR-1.1. **Depende de E01.**
-**Guardado para esta épica:** los pendientes se muestran agrupados por punto; el sistema sugiere la misma parada cuando dos pines caen cerca y el supervisor confirma; también muestra los vínculos de entrega conjunta sugeridos desde mostrador para el mismo punto y día (los envíos a domicilios distintos se gestionan por separado), pero el supervisor decide si van en el mismo viaje según capacidad de carga; una vez asignado el pedido, el vendedor ya no puede editar ningún campo desde mostrador; cuando un pedido ya asignado recibe solicitud de cancelación desde mostrador, el supervisor es notificado de inmediato y concluye la cancelación reorganizando el viaje; la parada no se crea sola; agrupa por punto, no por cliente.
+**Guardado para esta épica:** los pendientes se muestran agrupados por punto; el sistema sugiere la misma parada cuando dos pines caen a 30 m o menos y el supervisor confirma; también muestra los vínculos de entrega conjunta sugeridos desde mostrador para el mismo punto y día (los envíos a domicilios distintos se gestionan por separado), pero el supervisor decide si van en el mismo viaje según capacidad de carga; el viaje sale y vuelve al centro de distribución, la unidad tiene un viaje abierto a la vez y puede hacer varios el mismo día; el tiempo estimado suma la duración de OSRM y el tiempo de servicio por parada —quince minutos por defecto, configurables por empresa— y la parada de comida reserva una hora en la posición que el supervisor elija; una vez asignado el pedido, el vendedor ya no puede editar ningún campo desde mostrador; cuando un pedido ya asignado recibe solicitud de cancelación desde mostrador, el supervisor es notificado de inmediato y concluye la cancelación reorganizando el viaje; la parada no se crea sola; agrupa por punto, no por cliente. El viaje puede cargar en un almacén secundario del catálogo: la parada única entra al inicio y las varias se ordenan minimizando el tiempo de viaje, con su tiempo de carga (30 min por defecto, configurable por almacén) en el total; el armado reserva cada envío por veinte minutos de inactividad, plazo configurable por empresa, conservando lo armado al expirar para retomarlo; el color de cada envío en el mapa sale de una paleta fija, nunca del cliente; y un viaje asignado que pasa veinte minutos su hora de salida sin arrancar produce un aviso no bloqueante en el tablero.
 
 ### E03: Entrega firmada
 
@@ -337,14 +344,14 @@ E05 sostiene tres capacidades y mueve cuatro key results: es la más pesada y la
 **CAP-6.** Lo usan el supervisor y el dueño. Entrega el registro de la salida y de la carga, y la atribución del consumo por tramo y por viaje.
 **Se comprueba:** dos cargas consecutivas definen un tramo, y el consumo del tramo se reparte entre los viajes que contiene, marcado como reparto.
 **Mueve:** KR-2.1. **Depende de E02 y de E05**, porque los kilómetros salen de la telemetría.
-**Guardado para esta épica:** la salida se registra antes de cargar y la captura el supervisor, no el operador; la carga se captura al regreso con el comprobante; no hay fechas retroactivas; la salida puede encadenarse con viajes de reparto sin obligar el regreso al almacén; cada unidad tiene un rendimiento de referencia configurable en litros por 100 km, cuyo origen se decide en OQ-11.
+**Guardado para esta épica:** la salida se registra antes de cargar y la captura el supervisor, no el operador; la carga se captura al regreso con el comprobante; no hay fechas retroactivas; la salida es un viaje propio que sale y vuelve al centro, sin encadenarse con un viaje de reparto; cada unidad tiene un rendimiento de referencia configurable en litros por 100 km, cuyo origen se decide en OQ-11.
 
 ### E05: Seguimiento en vivo
 
 **CAP-4, CAP-5, CAP-9.** Lo usan el supervisor y el dueño. Entrega la telemetría normalizada de una o dos fuentes, el mapa de la flota, la jornada de la unidad y las alertas de tiempo, corredor y corralón.
 **Se comprueba:** el supervisor abre una unidad y ve, en el mapa y en su línea de tiempo, dónde está ahora y qué hizo hoy.
 **Mueve:** KR-1.1, KR-1.2, KR-3.1, KR-3.2. **Depende de E02.**
-**Guardado para esta épica:** cada punto declara su fuente; los puntos atrasados se ordenan por hora de origen; el aviso es al arrancar, no por ventana de silencio; el arribo por geocerca es evidencia y no mueve el estado; el cierre ocurre automáticamente al regresar la unidad al almacén o manualmente por el supervisor en caso de excepción, y conviene visibilizar qué envíos permanecen abiertos después de cierto tiempo (sin medir rapidez al supervisor al cerrar); el horario del corralón se fija en OQ-12 y el umbral del veredicto en OQ-14.
+**Guardado para esta épica:** cada punto declara su fuente; los puntos atrasados se ordenan por hora de origen; el aviso es al arrancar, no por ventana de silencio; el arribo por geocerca es evidencia y no mueve el estado; el cierre ocurre automáticamente al regresar la unidad al almacén o manualmente por el supervisor en caso de excepción, y conviene visibilizar qué envíos permanecen abiertos después de cierto tiempo (sin medir rapidez al supervisor al cerrar); el aviso del viaje asignado sin arrancar lo detecta y muestra `E02` veinte minutos tras la hora de salida y `E05` no crea un chequeo paralelo; el horario del corralón se fija en OQ-12 y el umbral del veredicto en OQ-14.
 
 ### E06: Comparación histórica
 
@@ -365,9 +372,18 @@ E05 sostiene tres capacidades y mueve cuatro key results: es la más pesada y la
 **Mueve:** KR-1.1. **Depende de E04 y de E05**, porque compara lo planeado con telemetría y consumo ya calculados.
 **Guardado para esta épica:** la comparación es por viaje y por pedido; el tráfico del día se muestra como diferencia esperada, no como desvío.
 
+### E09: Administración de catálogos operativos
+
+**CAP-11.** La usa el administrador. Entrega el alta, la baja y la edición de los catálogos que el despacho consume —unidades, operadores, ayudantes (solo nombre), gasolineras y almacenes (pin, nombre y tiempo de carga por almacén)— y los parámetros de empresa del despacho: tiempo de servicio por parada y plazo de la reserva del armado.
+**Se comprueba:** el administrador da de alta un almacén con pin, nombre y 30 minutos de carga, y el supervisor lo agrega como parada en el despacho.
+**Mueve:** — (habilita KR-1.1 y KR-1.2 vía E02). **Depende de E01** (módulo de administración, sesión opaca y roles).
+**Guardado para esta épica:** el ayudante se registra con solo el nombre; el alta del almacén pide pin, nombre y tiempo de carga con 30 minutos por defecto; la tripulación y los viajes solo se consumen desde el despacho, nunca se administran aquí.
+
 ### Orden de arranque
 
 **E01 primero.** No depende de nada y es el paso de mayor peso: el pin puesto delante del cliente. E02 le sigue porque sin viaje no hay nada que medir.
+
+**E09 abre en paralelo con E02**: sus catálogos y parámetros se necesitan al asignar tripulación y paradas de carga (`E02-S3`/`S4`), y `E05` espera de ella el catálogo de unidades y operadores.
 
 Después van **E05**, que sostiene tres capacidades y cuatro key results, y **E04**, cuyos kilómetros salen de la telemetría de E05. **E08** viene enseguida: es la respuesta que el dueño pidió y la razón de ser del sistema. **E06** cierra la cadena, comparando periodos con datos ya completos. **E03** y **E07** se abren donde el equipo tenga espacio: E03 es la app del operador y la de mayor exigencia de adopción; E07 no bloquea a nadie.
 
@@ -384,13 +400,12 @@ El brief pedía "combustible primero". La dependencia de la telemetría lo reord
 
 | ID | Decisión | Quién la resuelve | Cuándo se necesita |
 |---|---|---|---|
-| OQ-1 | Distancia que agrupa dos pines en una misma parada | Dueño (gerencia) | Antes de E02 |
 | OQ-2 | Si una cadena de viajes puede cruzar de un día a otro | Dueño (gerencia) | Antes de E05 |
 | OQ-4 | Quién, además del supervisor, puede cerrar un viaje a mano | Dueño (gerencia) | Antes de E05 |
 | OQ-5 | Frecuencia de reporte del localizador y del teléfono | Arquitecto | Antes de E05 |
 | OQ-6 | Ventana para corregir la tripulación de un viaje ya ocurrido | Dueño (gerencia) | Antes de E03 |
 | OQ-7 | Si el aviso al supervisor sale del tablero o también por otro canal | Dueño (gerencia) | Antes de E05 |
-| OQ-8 | Cómo se configuran el tiempo por parada y el ancho del corredor | Dueño (gerencia) | Antes de E05 |
+| OQ-8 | Ancho del corredor de la ruta planeada y sus alertas | Dueño (gerencia) | Antes de E05 |
 | OQ-9 | Validación de la cadena de hardware del registro de decisiones en `bmad-party-mode` | Dueño y arquitecto | Antes de E07 |
 | OQ-10 | Plazo tras el cual una métrica sin reconciliar queda como incompleta | Dueño (gerencia) | Antes de E05 |
 | OQ-11 | Origen del rendimiento de referencia de cada unidad: ficha, promedio de flota o valor del dueño | Dueño (gerencia) | Antes de E04 |
@@ -401,6 +416,8 @@ El brief pedía "combustible primero". La dependencia de la telemetría lo reord
 Dueño (gerencia) es la misma persona que el documento llama "el dueño"; no es un rol técnico.
 
 **Decisiones cerradas:**
+- **OQ-1 (2026-12-08, dueño):** dos pines a 30 m o menos pertenecen a la misma parada. El sistema los propone juntos y el supervisor confirma; la parada nunca se crea sola.
+- **OQ-8 parcial (2026-12-08, dueño):** el tiempo de servicio por parada es de quince minutos por defecto y configurable por empresa. El ancho del corredor sigue abierto (OQ-8).
 - **OQ-3 (2026-12-06, dueño):** Un folio anulado en el ERP se cancela en Geokontrol (`cancelado`, sin borrarse) y, si se genera un nuevo folio en el ERP, se captura un pedido nuevo. El folio admite varios pedidos activos para entregas parciales y puede corregirse por error de captura; un error en la ubicación obliga a cancelar y recapturar. El vendedor cancela directo solo mientras el pedido no está asignado (`capturado`), avisando en tablero al supervisor sin intervención; si ya está asignado, el vendedor solicita la cancelación y el supervisor la concluye de inmediato para reorganizar el viaje.
 - **OQ-13 (2026-12-06, dueño y arquitecto — D-11 / AD-14):** Sesión web opaca en PostgreSQL con cookie `HttpOnly` (`SameSite=Lax`, `Secure`), expiración de 12 h por inactividad (*sliding*) y tope de 7 días, revocación inmediata ante baja/cambio de rol/reseteo y credenciales con `username` único + hash `scrypt` (o `argon2id`). Cuatro roles web fijos: `vendedor` (exclusivo mostrador E01), `supervisor` (despacho, mostrador sin teléfono, combustible, mapa vivo y dispositivos), `dueño` (solo lectura operativa y auditoría) y `administrador` (alta/baja de cuentas, roles, reseteo temporal con cambio obligatorio al ingresar y datos de empresa, sin acceso operativo ni de auditoría y sin desactivar al último administrador; primer administrador sembrado por CLI en `infra/`). Operador móvil sigue sin cuenta propia (AD-5).
 

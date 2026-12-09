@@ -1,0 +1,878 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<title>E02 · Boceto lo-fi · Despacho y armado de viaje</title>
+<style>
+  :root{
+    --bg:#e9e9e9; --paper:#ffffff; --ink:#2a2a2a; --line:#9a9a9a; --soft:#f3f3f3; --mid:#d8d8d8; --muted:#6f6f6f; --mark:#111;
+    --r:3px; --gap:10px;
+    --sans: ui-sans-serif, system-ui, "Segoe UI", Inter, sans-serif;
+    --mono: ui-monospace, "Cascadia Mono", Consolas, monospace;
+  }
+  *{box-sizing:border-box}
+  html,body{margin:0;background:var(--bg);color:var(--ink);font-family:var(--sans);font-size:13px}
+  .wrap{max-width:1320px;margin:0 auto;padding:18px 18px 60px}
+  .rail{display:flex;align-items:flex-end;justify-content:space-between;gap:16px;margin-bottom:10px;flex-wrap:wrap}
+  .rail h1{margin:0;font-size:13px;letter-spacing:.14em;text-transform:uppercase;color:var(--muted)}
+  .rail .sub{font-size:12px;color:var(--muted);margin-top:4px}
+  .switcher{display:flex;gap:6px;flex-wrap:wrap}
+  .switcher button{
+    font:inherit;font-size:12px;padding:7px 12px;background:var(--paper);border:1px solid var(--line);
+    border-radius:var(--r);cursor:pointer;color:var(--ink)
+  }
+  .switcher button[aria-pressed="true"]{background:var(--ink);color:#fff;border-color:var(--ink)}
+
+  .frame{background:var(--paper);border:1px solid var(--line);border-radius:6px;overflow:hidden}
+  .topbar{display:flex;align-items:center;gap:10px;border-bottom:1px solid var(--line);padding:8px 12px;background:var(--soft)}
+  .icon{width:22px;height:22px;border:1px solid var(--line);border-radius:var(--r);display:grid;place-items:center;font-size:12px;color:var(--muted)}
+  .brand{font-weight:700;font-size:12px;letter-spacing:.02em}
+  .crumb{font-size:11px;color:var(--muted)}
+  .grow{flex:1}
+  .pill{border:1px dashed var(--line);border-radius:999px;padding:2px 9px;font-size:11px;color:var(--muted);white-space:nowrap}
+  .pill.solid{border-style:solid;background:var(--soft)}
+  .avatar{width:22px;height:22px;border-radius:50%;border:1px solid var(--line);background:var(--mid)}
+
+  .notices{border-bottom:1px solid var(--line);padding:7px 12px;background:var(--soft);display:flex;gap:10px;align-items:center;font-size:12px;color:var(--ink)}
+  .notices b{font-weight:700}
+  .notices .go{text-decoration:underline;color:var(--muted)}
+
+  .stage{display:grid;grid-template-columns:40% 60%;min-height:560px}
+  .panel{border-right:1px solid var(--line);display:flex;flex-direction:column;min-width:0}
+  .panel-head{padding:10px 12px;border-bottom:1px solid var(--line);display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+  .panel-head h2{margin:0;font-size:14px}
+  .count{font-family:var(--mono);font-size:12px;color:var(--muted)}
+  .panel-body{padding:10px 12px;display:flex;flex-direction:column;gap:8px;overflow:hidden}
+  .panel-foot{margin-top:auto;border-top:1px solid var(--line);padding:8px 12px;font-size:11px;color:var(--muted);font-family:var(--mono)}
+
+  .filters{display:flex;gap:6px;flex-wrap:wrap}
+  .chip{border:1px solid var(--line);border-radius:999px;padding:3px 10px;font-size:11px;color:var(--muted);background:#fff}
+  .chip.on{background:var(--ink);color:#fff;border-color:var(--ink)}
+
+  .suggest{border:1px dashed var(--ink);border-radius:var(--r);padding:8px 10px;background:var(--soft)}
+  .suggest .t{font-size:12px;font-weight:700;margin-bottom:3px}
+  .suggest .d{font-size:11px;color:var(--muted);margin-bottom:7px}
+  .suggest .a{display:flex;gap:6px}
+  .ghost{border:1px solid var(--line);background:#fff;border-radius:var(--r);padding:4px 9px;font-size:11px;color:var(--ink)}
+
+  .row{border:1px solid var(--line);border-radius:var(--r);padding:7px 9px;display:grid;grid-template-columns:14px 1fr auto;gap:8px;align-items:start;background:#fff}
+  .row.sel{outline:2px solid var(--ink);outline-offset:-2px;background:var(--soft)}
+  .row.dim{opacity:.5;border-style:dashed}
+  .dot{width:10px;height:10px;border-radius:50%;border:1px solid var(--ink);margin-top:3px;background:var(--paper)}
+  .dot.b{background:var(--mid)} .dot.c{background:var(--ink)} .dot.d{background:repeating-linear-gradient(45deg,#fff,#fff 2px,#888 2px,#888 3px)}
+  .row .who{font-weight:700;font-size:12px}
+  .row .meta{font-size:11px;color:var(--muted);margin-top:2px}
+  .row .tags{display:flex;gap:4px;flex-wrap:wrap;justify-content:flex-end;max-width:150px}
+  .tag{font-size:10px;border:1px solid var(--line);border-radius:999px;padding:1px 7px;color:var(--muted);background:#fff;white-space:nowrap}
+  .tag.inv{background:var(--ink);color:#fff;border-color:var(--ink)}
+  .folio{font-family:var(--mono);font-size:10px;color:var(--muted)}
+
+  .map{position:relative;background:
+      repeating-linear-gradient(0deg,transparent,transparent 39px,#eee 39px,#eee 40px),
+      repeating-linear-gradient(90deg,transparent,transparent 39px,#eee 39px,#eee 40px),
+      var(--soft);
+      min-height:560px;overflow:hidden}
+  .map .stamp{position:absolute;left:12px;top:12px;font-size:10px;letter-spacing:.16em;text-transform:uppercase;color:var(--muted);border:1px dashed var(--line);padding:3px 8px;border-radius:var(--r);background:rgba(255,255,255,.7)}
+  .map svg{position:absolute;inset:0;width:100%;height:100%}
+  .legend{position:absolute;right:12px;bottom:12px;border:1px solid var(--line);background:#fff;border-radius:var(--r);padding:7px 9px;font-size:10px;color:var(--muted);display:grid;gap:4px}
+  .legend i{display:inline-block;width:18px;height:0;border-top:2px solid var(--ink);margin-right:6px;vertical-align:middle}
+  .legend i.dash{border-top-style:dashed}
+  .mapnote{position:absolute;left:12px;bottom:12px;max-width:44%;border:1px dashed var(--line);background:rgba(255,255,255,.85);border-radius:var(--r);padding:7px 9px;font-size:11px;color:var(--muted)}
+
+  /* armado dentro del panel (A) */
+  .mode-head{display:flex;align-items:center;gap:8px;padding:9px 12px;border-bottom:1px solid var(--line);background:var(--ink);color:#fff}
+  .mode-head .ttl{font-size:12px;font-weight:700;letter-spacing:.02em}
+  .mode-head .state{font-size:10px;border:1px solid rgba(255,255,255,.5);border-radius:999px;padding:1px 8px}
+  .mode-head .sp{flex:1}
+  .btn{border-radius:var(--r);padding:5px 10px;font-size:11px;border:1px solid var(--line);background:#fff;color:var(--ink)}
+  .btn.dark{background:var(--ink);color:#fff;border-color:var(--ink)}
+  .btn.ghostw{background:transparent;color:#fff;border-color:rgba(255,255,255,.55)}
+
+  .pivot{border:1px solid var(--line);border-radius:var(--r);padding:7px 9px;background:var(--soft);display:flex;gap:8px;align-items:center}
+  .pivot .lbl{font-size:9px;letter-spacing:.14em;text-transform:uppercase;color:var(--muted)}
+  .seq{display:flex;flex-direction:column;gap:6px}
+  .stop{border:1px solid var(--line);border-radius:var(--r);background:#fff;padding:7px 8px;display:grid;grid-template-columns:16px 22px 1fr auto;gap:8px;align-items:center}
+  .stop .h{color:var(--muted);font-size:14px;line-height:1;text-align:center}
+  .stop .n{width:20px;height:20px;border-radius:50%;border:1px solid var(--ink);display:grid;place-items:center;font-size:10px;font-family:var(--mono)}
+  .stop .n.plain{border-style:dashed;color:var(--muted)}
+  .stop .nm{font-size:12px;font-weight:700}
+  .stop .sub{font-size:10px;color:var(--muted);margin-top:1px}
+  .stop .eta{font-family:var(--mono);font-size:11px;text-align:right}
+  .stop.special{border-style:dashed;background:var(--soft)}
+  .stop.gap{border:none;background:transparent;padding:0 0 0 46px}
+  .stop.gap .sub{color:var(--muted)}
+
+  .addrow{display:flex;gap:6px;align-items:center;border:1px dashed var(--line);border-radius:var(--r);padding:6px 9px;color:var(--muted);font-size:11px;background:#fff}
+  .crew{border:1px solid var(--line);border-radius:var(--r);padding:8px 9px;display:grid;gap:7px}
+  .crew .h{font-size:9px;letter-spacing:.14em;text-transform:uppercase;color:var(--muted)}
+  .field{border:1px solid var(--line);border-radius:var(--r);padding:5px 8px;font-size:11px;color:var(--muted);background:#fff;display:flex;justify-content:space-between;align-items:center}
+  .field.warn{border-style:dashed;color:var(--ink);background:var(--soft)}
+  .chips{display:flex;gap:5px;flex-wrap:wrap}
+  .who-chip{border:1px solid var(--line);border-radius:999px;padding:1px 8px;font-size:10px;color:var(--muted);background:#fff}
+  .totals{display:flex;gap:12px;align-items:center;font-family:var(--mono);font-size:11px;color:var(--ink);border-top:1px dashed var(--line);padding-top:7px}
+  .totals .big{font-size:13px;font-weight:700}
+
+  /* armado a todo el ancho (B) */
+  .fullband{border-bottom:1px solid var(--line);background:var(--ink);color:#fff;padding:8px 12px;display:flex;align-items:center;gap:10px}
+  .fullstage{display:grid;grid-template-rows:1fr auto;min-height:560px}
+  .timeline{border-top:1px solid var(--line);background:var(--soft);padding:10px 12px;display:flex;gap:8px;align-items:stretch;overflow:auto}
+  .tcard{min-width:150px;border:1px solid var(--line);border-radius:var(--r);background:#fff;padding:7px 9px;display:grid;gap:3px}
+  .tcard .n{font-family:var(--mono);font-size:10px;color:var(--muted)}
+  .tcard .nm{font-size:11px;font-weight:700}
+  .tcard .eta{font-family:var(--mono);font-size:11px}
+  .tcard.special{border-style:dashed;background:var(--soft)}
+  .tcard.cd{background:var(--mid);border-style:solid}
+  .arrow{display:grid;place-items:center;color:var(--muted);font-size:14px;min-width:12px}
+
+  .scroll{flex:1;min-height:0;overflow:auto;display:flex;flex-direction:column;gap:8px;padding-right:2px}
+  .scroll::-webkit-scrollbar{width:8px}
+  .scroll::-webkit-scrollbar-thumb{background:var(--mid);border-radius:8px}
+
+  .notes{margin-top:16px;display:grid;grid-template-columns:repeat(auto-fit,minmax(280px,1fr));gap:12px}
+  .note{border-left:3px solid var(--ink);background:var(--paper);border-top:1px solid var(--line);border-right:1px solid var(--line);border-bottom:1px solid var(--line);padding:9px 11px;font-size:12px}
+  .note .k{font-family:var(--mono);font-size:10px;color:var(--muted);display:block;margin-bottom:3px}
+  .hidden{display:none !important}
+  [data-view]{display:none}
+  [data-view].on{display:block}
+</style>
+</head>
+<body>
+<div class="wrap">
+
+  <div class="rail">
+    <div>
+      <h1>Boceto lo-fi · E02 agrupación y asignación</h1>
+      <div class="sub">Grises y cajas, sin estilo final. Sirve para decidir jerarquía y flujo, no para juzgar color.</div>
+    </div>
+    <div class="switcher" role="group" aria-label="Cambiar vista del boceto">
+      <button data-go="lista" aria-pressed="true">1 · Despacho</button>
+      <button data-go="armadoA" aria-pressed="false">2 · Armado A (panel)</button>
+      <button data-go="armadoB" aria-pressed="false">3 · Armado B (tira)</button>
+      <button data-go="armadoAAdd" aria-pressed="false">4 · Agregando envíos</button>
+      <button data-go="viajes" aria-pressed="false">5 · Viajes del día</button>
+      <button data-go="expirado" aria-pressed="false">6 · Reserva expirada</button>
+      <button data-go="almacen" aria-pressed="false">7 · Parada de almacén</button>
+    </div>
+  </div>
+
+  <!-- ============ VISTA 1: DESPACHO ============ -->
+  <section data-view="lista" class="on">
+    <div class="frame">
+      <div class="topbar">
+        <span class="icon">☰</span>
+        <span class="brand">Geokontrol</span>
+        <span class="crumb">Supervisor › Despacho</span>
+        <span class="grow"></span>
+        <span class="pill solid">3 avisos</span>
+        <span class="pill">Miércoles 9 · 09:12</span>
+        <span class="avatar" title="Sesión del supervisor"></span>
+      </div>
+
+      <div class="notices">
+        <b>Aviso</b>
+        <span>Pedido F-1031 · cancelación solicitada · viaje V-07</span>
+        <span class="go">Atender</span>
+        <span class="grow"></span>
+        <span class="pill">Modo Día / Noche</span>
+      </div>
+
+      <div class="stage">
+        <div class="panel">
+          <div class="panel-head">
+            <h2>Envíos</h2>
+            <span class="count">14 hoy · 2 atrasados</span>
+            <span class="grow"></span>
+            <button class="btn">＋ Nuevo viaje</button>
+          </div>
+
+          <div class="panel-body">
+            <div class="filters">
+              <span class="chip on">Todos</span>
+              <span class="chip">Sin asignar</span>
+              <span class="chip">Entrega conjunta</span>
+              <span class="chip">Con carga</span>
+            </div>
+
+            <label class="field">Buscar folio, cliente o colonia <span style="color:var(--muted)">⌕</span></label>
+
+            <div class="suggest">
+              <div class="t">2 pines a 12 m</div>
+              <div class="d">Av. Juárez 210 y Av. Juárez 214 · mismo acceso, distinto cliente.</div>
+              <div class="a">
+                <button class="ghost">Unir en una parada</button>
+                <button class="ghost">Mantener separados</button>
+              </div>
+            </div>
+
+            <div class="row sel">
+              <span class="dot"></span>
+              <div>
+                <div class="who">Materiales Pérez <span class="folio">F-1035</span></div>
+                <div class="meta">Blvd. Tula 1200, Tula de Allende · 24.6 km</div>
+              </div>
+              <div class="tags"><span class="tag">1 pedido</span><span class="tag inv">seleccionado</span></div>
+            </div>
+
+            <div class="row">
+              <span class="dot b"></span>
+              <div>
+                <div class="who">Ferretería El Roble <span class="folio">F-1042 · F-1043</span></div>
+                <div class="meta">Calle Hidalgo 40, Tlahuelilpan · 31.2 km</div>
+              </div>
+              <div class="tags"><span class="tag">2 pedidos</span><span class="tag">conjunta</span></div>
+            </div>
+
+            <div class="row">
+              <span class="dot c"></span>
+              <div>
+                <div class="who">Constructora Vega <span class="folio">F-1039</span></div>
+                <div class="meta">Av. Juárez 210, Tula de Allende · 24.4 km</div>
+              </div>
+              <div class="tags"><span class="tag">1 pedido</span><span class="tag">30 m</span></div>
+            </div>
+
+            <div class="row">
+              <span class="dot d"></span>
+              <div>
+                <div class="who">Juan Méndez <span class="folio">F-1040</span></div>
+                <div class="meta">Camino a Tepeji km 3, sin número · 38.9 km</div>
+              </div>
+              <div class="tags"><span class="tag">1 pedido</span><span class="tag">retirado</span></div>
+            </div>
+
+            <div class="row dim">
+              <span class="dot"></span>
+              <div>
+                <div class="who">Obra Cañada <span class="folio">F-1028</span></div>
+                <div class="meta">Reservado por Ana desde 09:12</div>
+              </div>
+              <div class="tags"><span class="tag">reservado</span></div>
+            </div>
+
+            <div class="addrow">▾ Atrasados (2) · del 8 de diciembre</div>
+          </div>
+
+          <div class="panel-foot">14 envíos · 2 atrasados · actualizado 09:12</div>
+        </div>
+
+        <div class="map">
+          <span class="stamp">Mapa · 60%</span>
+          <svg viewBox="0 0 600 560" preserveAspectRatio="none" aria-hidden="true">
+            <rect x="0" y="0" width="600" height="560" fill="none"/>
+            <path d="M60 470 L180 380 L320 330 L430 250 L520 170" fill="none" stroke="#2a2a2a" stroke-width="3"/>
+            <path d="M180 380 L250 300 L330 260" fill="none" stroke="#2a2a2a" stroke-width="3" stroke-dasharray="7 5"/>
+            <circle cx="60" cy="470" r="9" fill="#fff" stroke="#111" stroke-width="3"/>
+            <text x="74" y="475" font-size="11" fill="#2a2a2a" font-family="monospace">CD</text>
+            <circle cx="330" cy="330" r="7" fill="#111"/>
+            <text x="342" y="335" font-size="11" fill="#2a2a2a" font-family="monospace">F-1035</text>
+            <circle cx="430" cy="250" r="6" fill="#fff" stroke="#111" stroke-width="2"/>
+            <text x="442" y="255" font-size="11" fill="#6f6f6f" font-family="monospace">F-1042/43</text>
+            <circle cx="520" cy="170" r="6" fill="#fff" stroke="#111" stroke-width="2" stroke-dasharray="2 2"/>
+            <text x="532" y="175" font-size="11" fill="#6f6f6f" font-family="monospace">F-1039</text>
+            <text x="250" y="292" font-size="10" fill="#6f6f6f" font-family="monospace">12 m</text>
+            <text x="205" y="372" font-size="10" fill="#6f6f6f" font-family="monospace">24.6 km · 38 min</text>
+          </svg>
+          <div class="legend">
+            <span><i></i>Ruta del envío seleccionado</span>
+            <span><i class="dash"></i>Parada sugerida a 30 m</span>
+            <span>◯ pin · ● pin seleccionado</span>
+          </div>
+          <div class="mapnote">El mapa dibuja la ruta desde el centro de distribución al pin del envío seleccionado. Los colores por cliente llegan al armar el viaje.</div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- ============ VISTA 2: ARMADO A ============ -->
+  <section data-view="armadoA">
+    <div class="frame">
+      <div class="topbar">
+        <span class="icon">☰</span><span class="brand">Geokontrol</span>
+        <span class="crumb">Supervisor › Despacho › Armando viaje</span>
+        <span class="grow"></span><span class="pill solid">3 avisos</span>
+      </div>
+
+      <div class="stage">
+        <div class="panel">
+          <div class="mode-head">
+            <span class="ttl">Armando viaje</span>
+            <span class="state">sin guardar</span>
+            <span class="state" title="Tiempo restante de la reserva de envíos">reserva 14:32</span>
+            <span class="sp"></span>
+            <button class="btn ghostw">Salir</button>
+            <button class="btn">Guardar viaje</button>
+          </div>
+
+          <div class="panel-body">
+            <div class="pivot">
+              <div>
+                <div class="lbl">Pivote</div>
+                <div style="font-size:12px;font-weight:700">Materiales Pérez · F-1035</div>
+                <div style="font-size:10px;color:var(--muted)">Ordena la secuencia; no fija la primera parada.</div>
+              </div>
+            </div>
+
+            <div class="scroll"><div class="seq">
+              <div class="stop special">
+                <span class="h">▣</span><span class="n plain">·</span>
+                <div><div class="nm">Salida · Centro de distribución</div><div class="sub">Blvd. Tula 1200</div></div>
+                <div class="eta">09:20</div>
+              </div>
+
+              <div class="stop">
+                <span class="h">⋮⋮</span><span class="n">1</span>
+                <div><div class="nm">Materiales Pérez</div><div class="sub">1 pedido · F-1035 · 24.6 km</div></div>
+                <div class="eta">09:58</div>
+              </div>
+
+              <div class="stop special">
+                <span class="h">⋮⋮</span><span class="n">2</span>
+                <div><div class="nm">Gasolinera · Pemex Tula Norte</div><div class="sub">Carga de combustible · se agrega al inicio y se mueve</div></div>
+                <div class="eta">10:12</div>
+              </div>
+
+              <div class="stop special">
+                <span class="h">⋮⋮</span><span class="n">3</span>
+                <div><div class="nm">Comida</div><div class="sub">Reserva 1 h en esta posición</div></div>
+                <div class="eta">10:40</div>
+              </div>
+
+              <div class="stop">
+                <span class="h">⋮⋮</span><span class="n">4</span>
+                <div><div class="nm">Ferretería El Roble</div><div class="sub">2 pedidos · F-1042 · F-1043 · conjunta</div></div>
+                <div class="eta">11:46</div>
+              </div>
+
+              <div class="stop special">
+                <span class="h">▣</span><span class="n plain">·</span>
+                <div><div class="nm">Regreso · Centro de distribución</div><div class="sub">48.2 km en total</div></div>
+                <div class="eta">12:24</div>
+              </div>
+            </div></div>
+
+            <div class="addrow">＋ Agregar envío <span class="grow"></span><span style="font-family:var(--mono);font-size:10px">vuelve al listado atenuado</span></div>
+
+            <div class="crew">
+              <div class="h">Tripulación</div>
+              <div class="field">Luis Ramírez · Unidad 07 · 3 ayudantes <span>▾ editar</span></div>
+              <div class="field warn">⚠ Luis Ramírez ya va en el viaje V-08 · se confirma al guardar</div>
+            </div>
+
+            <div class="totals"><span class="big">4 paradas</span><span>2 h 40 min</span><span>48.2 km</span><span class="grow"></span><span>orden: manual</span></div>
+          </div>
+
+          <div class="panel-foot">Ruta calculada en el servidor · 09:12</div>
+        </div>
+
+        <div class="map">
+          <span class="stamp">Mapa · ruta del viaje</span>
+          <svg viewBox="0 0 600 560" preserveAspectRatio="none" aria-hidden="true">
+            <path d="M60 470 L180 380 L320 330 L250 260 L430 250 L520 170 L560 300 L60 470" fill="none" stroke="#2a2a2a" stroke-width="3"/>
+            <path d="M60 470 L180 380" fill="none" stroke="#8a8a8a" stroke-width="3" stroke-dasharray="6 5"/>
+            <circle cx="60" cy="470" r="9" fill="#fff" stroke="#111" stroke-width="3"/><text x="74" y="475" font-size="11" font-family="monospace" fill="#2a2a2a">CD</text>
+            <circle cx="180" cy="380" r="11" fill="#111"/><text x="168" y="366" font-size="11" font-family="monospace" fill="#fff">1</text>
+            <circle cx="320" cy="330" r="11" fill="#fff" stroke="#111" stroke-width="3"/><text x="314" y="335" font-size="11" font-family="monospace" fill="#111">2</text>
+            <circle cx="250" cy="260" r="11" fill="#fff" stroke="#111" stroke-width="3" stroke-dasharray="3 2"/><text x="244" y="265" font-size="11" font-family="monospace" fill="#111">3</text>
+            <circle cx="430" cy="250" r="11" fill="#111"/><text x="424" y="255" font-size="11" font-family="monospace" fill="#fff">4</text>
+            <circle cx="520" cy="170" r="8" fill="#fff" stroke="#111" stroke-width="3"/>
+          </svg>
+          <div class="legend">
+            <span><i></i>Ruta planeada</span>
+            <span><i class="dash"></i>Tramo sin cerrar</span>
+            <span>◯ 1..4 = orden de parada</span>
+          </div>
+          <div class="mapnote">Arrastrar una fila de la lista reordena las paradas y vuelve a pedir la ruta al servidor. Tocar un número en el mapa resalta su fila.</div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- ============ VISTA 3: ARMADO B ============ -->
+  <section data-view="armadoB">
+    <div class="frame">
+      <div class="topbar">
+        <span class="icon">☰</span><span class="brand">Geokontrol</span>
+        <span class="crumb">Supervisor › Despacho</span>
+        <span class="grow"></span><span class="pill solid">3 avisos</span>
+      </div>
+
+      <div class="fullband">
+        <span style="font-size:12px;font-weight:700">Armando viaje · Materiales Pérez como pivote</span>
+        <span class="pill" style="color:#fff;border-color:rgba(255,255,255,.5)">sin guardar</span>
+        <span class="grow"></span>
+        <button class="btn ghostw">＋ Agregar envío</button>
+        <button class="btn ghostw">Salir</button>
+        <button class="btn">Guardar viaje</button>
+      </div>
+
+      <div class="fullstage">
+        <div class="map" style="min-height:420px">
+          <span class="stamp">Mapa · ocupa todo el ancho</span>
+          <svg viewBox="0 0 1200 420" preserveAspectRatio="none" aria-hidden="true">
+            <path d="M120 360 L340 300 L640 250 L520 170 L820 130 L1010 240 L120 360" fill="none" stroke="#2a2a2a" stroke-width="3"/>
+            <circle cx="120" cy="360" r="10" fill="#fff" stroke="#111" stroke-width="3"/><text x="136" y="365" font-size="12" font-family="monospace" fill="#2a2a2a">CD</text>
+            <circle cx="340" cy="300" r="13" fill="#111"/><text x="333" y="306" font-size="11" font-family="monospace" fill="#fff">1</text>
+            <circle cx="640" cy="250" r="13" fill="#fff" stroke="#111" stroke-width="3"/><text x="633" y="256" font-size="11" font-family="monospace" fill="#111">2</text>
+            <circle cx="520" cy="170" r="13" fill="#fff" stroke="#111" stroke-width="3" stroke-dasharray="3 2"/><text x="513" y="176" font-size="11" font-family="monospace" fill="#111">3</text>
+            <circle cx="820" cy="130" r="13" fill="#111"/><text x="813" y="136" font-size="11" font-family="monospace" fill="#fff">4</text>
+            <circle cx="1010" cy="240" r="9" fill="#fff" stroke="#111" stroke-width="3"/>
+            <text x="290" y="330" font-size="11" font-family="monospace" fill="#6f6f6f">24.6 km · 38 min</text>
+          </svg>
+          <div class="legend">
+            <span><i></i>Ruta planeada</span>
+            <span>◯ 1..4 = orden de parada</span>
+            <span>◻ comida / gasolinera</span>
+          </div>
+          <div class="mapnote">El mapa ocupa casi toda la pantalla; la secuencia vive abajo como tira arrastrable. Pensado para ver la zona completa.</div>
+        </div>
+
+        <div class="timeline">
+          <div class="tcard cd"><div class="n">Salida</div><div class="nm">Centro</div><div class="eta">09:20</div></div>
+          <div class="arrow">→</div>
+          <div class="tcard"><div class="n">1</div><div class="nm">Materiales Pérez</div><div class="eta">09:58</div></div>
+          <div class="arrow">→</div>
+          <div class="tcard special"><div class="n">2</div><div class="nm">Gasolinera</div><div class="eta">10:12</div></div>
+          <div class="arrow">→</div>
+          <div class="tcard special"><div class="n">3</div><div class="nm">Comida · 1 h</div><div class="eta">10:40</div></div>
+          <div class="arrow">→</div>
+          <div class="tcard"><div class="n">4</div><div class="nm">Ferretería El Roble</div><div class="eta">11:46</div></div>
+          <div class="arrow">→</div>
+          <div class="tcard cd"><div class="n">Regreso</div><div class="nm">Centro</div><div class="eta">12:24</div></div>
+          <div style="align-self:center;margin-left:auto;display:grid;gap:4px;text-align:right">
+            <div style="font-family:var(--mono);font-size:12px;font-weight:700">4 paradas · 2 h 40 min · 48.2 km</div>
+            <div style="font-size:11px;color:var(--muted)">Luis Ramírez · Unidad 07 · Rubén + 2 ayudantes</div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- ============ VISTA 4: AGREGANDO ENVÍOS ============ -->
+  <section data-view="armadoAAdd">
+    <div class="frame">
+      <div class="topbar">
+        <span class="icon">☰</span><span class="brand">Geokontrol</span>
+        <span class="crumb">Supervisor › Despacho › Armando viaje › Agregar envíos</span>
+        <span class="grow"></span><span class="pill">2 envíos reservados por mí</span>
+      </div>
+
+      <div class="notices" style="background:var(--ink);border-color:var(--ink)">
+        <span style="color:#fff;font-weight:700">Armando viaje</span>
+        <span style="color:#fff">Materiales Pérez + Ferretería El Roble · 2 h 40 min · 48.2 km</span>
+        <span class="grow"></span>
+        <button class="btn">Volver al armado</button>
+        <button class="btn ghostw">Salir</button>
+      </div>
+
+      <div class="stage">
+        <div class="panel">
+          <div class="panel-head">
+            <h2>Envíos</h2>
+            <span class="count">marca los que van en este viaje</span>
+            <span class="grow"></span>
+            <span class="pill solid">2 en el viaje</span>
+          </div>
+
+          <div class="panel-body">
+            <label class="field">Buscar folio, cliente o colonia <span>⌕</span></label>
+
+            <div class="row sel">
+              <span class="dot"></span>
+              <div>
+                <div class="who">Materiales Pérez <span class="folio">F-1035</span></div>
+                <div class="meta">Blvd. Tula 1200 · 24.6 km</div>
+              </div>
+              <div class="tags"><span class="tag inv">en el viaje</span><span class="tag">quitar</span></div>
+            </div>
+
+            <div class="row sel">
+              <span class="dot b"></span>
+              <div>
+                <div class="who">Ferretería El Roble <span class="folio">F-1042 · F-1043</span></div>
+                <div class="meta">Calle Hidalgo 40 · 31.2 km · conjunta</div>
+              </div>
+              <div class="tags"><span class="tag inv">en el viaje</span><span class="tag">quitar</span></div>
+            </div>
+
+            <div class="suggest" style="border-style:solid">
+              <div class="t">2 pines a 12 m</div>
+              <div class="d">Av. Juárez 210 y 214 · al unir, cuenta como una parada del viaje.</div>
+              <div class="a"><button class="ghost">Unir en una parada</button><button class="ghost">Mantener separados</button></div>
+            </div>
+
+            <div class="row">
+              <span class="dot c"></span>
+              <div>
+                <div class="who">Constructora Vega <span class="folio">F-1039</span></div>
+                <div class="meta">Av. Juárez 210 · 24.4 km</div>
+              </div>
+              <div class="tags"><span class="tag">＋ agregar</span></div>
+            </div>
+
+            <div class="row">
+              <span class="dot d"></span>
+              <div>
+                <div class="who">Juan Méndez <span class="folio">F-1040</span></div>
+                <div class="meta">Camino a Tepeji km 3 · 38.9 km</div>
+              </div>
+              <div class="tags"><span class="tag">＋ agregar</span></div>
+            </div>
+
+            <div class="row dim">
+              <span class="dot"></span>
+              <div>
+                <div class="who">Obra Cañada <span class="folio">F-1028</span></div>
+                <div class="meta">Reservado por Ana desde 09:12 · no se puede agregar</div>
+              </div>
+              <div class="tags"><span class="tag">reservado</span></div>
+            </div>
+          </div>
+
+          <div class="panel-foot">Al agregar, el envío queda reservado a tu nombre hasta guardar o salir.</div>
+        </div>
+
+        <div class="map">
+          <span class="stamp">Mapa · viaje en curso de armado</span>
+          <svg viewBox="0 0 600 560" preserveAspectRatio="none" aria-hidden="true">
+            <path d="M60 470 L180 380 L320 330 L250 260 L430 250" fill="none" stroke="#c4c4c4" stroke-width="3" stroke-dasharray="6 5"/>
+            <circle cx="60" cy="470" r="9" fill="#fff" stroke="#111" stroke-width="3"/><text x="74" y="475" font-size="11" font-family="monospace" fill="#2a2a2a">CD</text>
+            <circle cx="180" cy="380" r="10" fill="#8a8a8a"/><text x="170" y="366" font-size="11" font-family="monospace" fill="#fff">1</text>
+            <circle cx="430" cy="250" r="10" fill="#8a8a8a"/><text x="424" y="255" font-size="11" font-family="monospace" fill="#fff">2</text>
+            <circle cx="320" cy="330" r="6" fill="#fff" stroke="#6f6f6f" stroke-width="2" stroke-dasharray="2 2"/>
+            <text x="332" y="335" font-size="11" font-family="monospace" fill="#6f6f6f">candidato</text>
+          </svg>
+          <div class="legend">
+            <span><i class="dash"></i>Ruta del viaje en armado</span>
+            <span>● parada del viaje · ○ candidato</span>
+          </div>
+          <div class="mapnote">El mapa sigue mostrando el viaje en armado mientras eliges envíos; al agregar, se redibuja con la parada nueva.</div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- ============ VISTA 5: VIAJES DEL DÍA ============ -->
+  <section data-view="viajes">
+    <div class="frame">
+      <div class="topbar">
+        <span class="icon">☰</span><span class="brand">Geokontrol</span>
+        <span class="crumb">Supervisor › Despacho</span>
+        <span class="grow"></span><span class="pill solid">3 avisos</span><span class="pill">09:12</span>
+      </div>
+
+      <div class="stage">
+        <div class="panel">
+          <div class="panel-head">
+            <div class="filters" style="margin:0">
+              <span class="chip">Envíos (14)</span>
+              <span class="chip on">Viajes (5)</span>
+            </div>
+            <span class="grow"></span>
+            <button class="btn">＋ Nuevo viaje</button>
+          </div>
+
+          <div class="panel-body">
+            <div class="row">
+              <span class="dot"></span>
+              <div>
+                <div class="who">V-07 · Unidad 07 · Luis Ramírez</div>
+                <div class="meta">3 paradas · salida 09:20 · regreso estimado 12:24</div>
+              </div>
+              <div class="tags"><span class="tag inv">en curso</span></div>
+            </div>
+
+            <div class="row sel">
+              <span class="dot b"></span>
+              <div>
+                <div class="who">V-08 · Unidad 03 · Ana Torres</div>
+                <div class="meta">2 paradas · salida 09:45 · regreso estimado 11:10 · con carga</div>
+              </div>
+              <div class="tags"><span class="tag">asignado</span><span class="tag">2 capas</span></div>
+            </div>
+
+            <div class="detailx" style="border:1px solid var(--line);border-left:3px solid var(--ink);border-radius:var(--r);padding:9px 10px;background:var(--soft);display:grid;gap:7px">
+              <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">
+                <b style="font-size:12px">V-08</b>
+                <span class="tag">asignado</span>
+                <span class="tag">sin arrancar</span>
+                <span class="grow"></span>
+                <button class="ghost">Editar paradas</button>
+                <button class="ghost">Corregir tripulación</button>
+                <button class="ghost">Anular viaje</button>
+              </div>
+              <div style="font-size:11px;color:var(--muted)">Ana Torres · Unidad 03 · ayudantes: Rubén, Mario<br>1 · Constructora Vega 09:58 · 2 · Obra Cañada 10:31</div>
+              <div style="font-size:11px;color:var(--muted)">Editable hasta que la unidad arranque; después solo se corrige la tripulación.</div>
+            </div>
+
+            <div class="row">
+              <span class="dot c"></span>
+              <div>
+                <div class="who">V-06 · Unidad 01 · Pedro Sánchez</div>
+                <div class="meta">4 paradas · regreso 08:40 · cerrado con 1 incompleto</div>
+              </div>
+              <div class="tags"><span class="tag">cerrado</span></div>
+            </div>
+
+            <div class="row dim">
+              <span class="dot"></span>
+              <div>
+                <div class="who">V-05 · Unidad 09</div>
+                <div class="meta">anulado 08:05 · pedidos devueltos a capturado</div>
+              </div>
+              <div class="tags"><span class="tag">cancelado</span></div>
+            </div>
+          </div>
+
+          <div class="panel-foot">5 viajes · 2 en curso · 1 asignado</div>
+        </div>
+
+        <div class="map">
+          <span class="stamp">Mapa · viaje seleccionado</span>
+          <svg viewBox="0 0 600 560" preserveAspectRatio="none" aria-hidden="true">
+            <path d="M60 470 L200 400 L420 320 L480 200" fill="none" stroke="#2a2a2a" stroke-width="3"/>
+            <circle cx="60" cy="470" r="9" fill="#fff" stroke="#111" stroke-width="3"/><text x="74" y="475" font-size="11" font-family="monospace" fill="#2a2a2a">CD</text>
+            <circle cx="200" cy="400" r="11" fill="#111"/><text x="194" y="405" font-size="11" font-family="monospace" fill="#fff">1</text>
+            <circle cx="420" cy="320" r="11" fill="#111"/><text x="414" y="325" font-size="11" font-family="monospace" fill="#fff">2</text>
+          </svg>
+          <div class="legend"><span><i></i>Ruta planeada del viaje</span><span>● parada de entrega</span></div>
+          <div class="mapnote">La posición viva de la unidad llega con E05; aquí solo se dibuja lo planeado.</div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- ============ VISTA 6: RESERVA EXPIRADA ============ -->
+  <section data-view="expirado">
+    <div class="frame">
+      <div class="topbar">
+        <span class="icon">☰</span><span class="brand">Geokontrol</span>
+        <span class="crumb">Supervisor › Despacho › Armando viaje</span>
+        <span class="grow"></span><span class="pill solid">3 avisos</span>
+      </div>
+
+      <div class="notices" style="border-style:dashed">
+        <b>Reserva liberada</b>
+        <span>El armado estuvo 20 min sin actividad. Los envíos volvieron al listado y no se guardó nada.</span>
+        <span class="grow"></span>
+        <span class="pill">09:38</span>
+      </div>
+
+      <div class="stage">
+        <div class="panel">
+          <div class="mode-head">
+            <span class="ttl">Armado expirado</span>
+            <span class="state">sin guardar</span>
+            <span class="sp"></span>
+            <button class="btn ghostw">Descartar</button>
+            <button class="btn">Retomar viaje</button>
+          </div>
+
+          <div class="panel-body">
+            <div class="suggest" style="border-style:dashed">
+              <div class="t">Lo que estaba armado sigue aquí, pero ya no está reservado</div>
+              <div class="d">Al retomar se vuelven a reservar solo los envíos que sigan libres. Los que ya tomó otro supervisor quedan fuera y se marcan abajo.</div>
+            </div>
+
+            <div class="scroll"><div class="seq">
+              <div class="stop special">
+                <span class="h">▣</span><span class="n plain">·</span>
+                <div><div class="nm">Salida · Centro de distribución</div><div class="sub">09:20</div></div>
+                <div class="eta">09:20</div>
+              </div>
+
+              <div class="stop">
+                <span class="h">⋮⋮</span><span class="n">1</span>
+                <div><div class="nm">Materiales Pérez</div><div class="sub">1 pedido · F-1035 · sigue libre</div></div>
+                <div class="eta">09:58</div>
+              </div>
+
+              <div class="stop special">
+                <span class="h">⋮⋮</span><span class="n">2</span>
+                <div><div class="nm">Gasolinera · Pemex Tula Norte</div><div class="sub">No se reserva: no es un envío</div></div>
+                <div class="eta">10:12</div>
+              </div>
+
+              <div class="stop" style="border-style:dashed;opacity:.65">
+                <span class="h">⋮⋮</span><span class="n">3</span>
+                <div><div class="nm">Ferretería El Roble · tomado por Ana 09:41</div><div class="sub">Sale del armado al retomar</div></div>
+                <div class="eta">—</div>
+              </div>
+
+              <div class="stop special">
+                <span class="h">▣</span><span class="n plain">·</span>
+                <div><div class="nm">Regreso · Centro de distribución</div><div class="sub">se recalcula al retomar</div></div>
+                <div class="eta">—</div>
+              </div>
+            </div></div>
+
+            <div class="crew">
+              <div class="h">Tripulación</div>
+              <div class="field">Sin asignar · se elige al retomar <span>▾ editar</span></div>
+            </div>
+
+            <div class="totals"><span class="big">1 parada útil</span><span>recalcular</span><span>—</span><span class="grow"></span><span>sin reserva</span></div>
+          </div>
+
+          <div class="panel-foot">Lo armado se conserva solo en esta pantalla hasta que retomes o salgas.</div>
+        </div>
+
+        <div class="map">
+          <span class="stamp">Mapa · armado sin reserva</span>
+          <svg viewBox="0 0 600 560" preserveAspectRatio="none" aria-hidden="true">
+            <path d="M60 470 L180 380 L430 250" fill="none" stroke="#c4c4c4" stroke-width="3" stroke-dasharray="8 6"/>
+            <circle cx="60" cy="470" r="9" fill="#fff" stroke="#111" stroke-width="3"/><text x="74" y="475" font-size="11" font-family="monospace" fill="#2a2a2a">CD</text>
+            <circle cx="180" cy="380" r="10" fill="#fff" stroke="#6f6f6f" stroke-width="2" stroke-dasharray="3 2"/><text x="173" y="385" font-size="11" font-family="monospace" fill="#6f6f6f">1</text>
+            <circle cx="430" cy="250" r="10" fill="#fff" stroke="#c4c4c4" stroke-width="2"/><text x="424" y="255" font-size="11" font-family="monospace" fill="#c4c4c4">3</text>
+          </svg>
+          <div class="legend"><span><i class="dash"></i>Secuencia sin reserva</span><span>◌ parada que ya tomó otro</span></div>
+          <div class="mapnote">El mapa queda en gris: sin reserva no hay ruta vigente que mostrar.</div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- ============ VISTA 7: PARADA DE ALMACÉN ============ -->
+  <section data-view="almacen">
+    <div class="frame">
+      <div class="topbar">
+        <span class="icon">☰</span><span class="brand">Geokontrol</span>
+        <span class="crumb">Supervisor › Despacho › Armando viaje</span>
+        <span class="grow"></span><span class="pill solid">3 avisos</span>
+      </div>
+
+      <div class="stage">
+        <div class="panel">
+          <div class="mode-head">
+            <span class="ttl">Armando viaje</span>
+            <span class="state">sin guardar</span>
+            <span class="state">reserva 18:05</span>
+            <span class="sp"></span>
+            <button class="btn ghostw">Salir</button>
+            <button class="btn">Guardar viaje</button>
+          </div>
+
+          <div class="panel-body">
+            <div class="pivot">
+              <div>
+                <div class="lbl">Pivote</div>
+                <div style="font-size:12px;font-weight:700">Materiales Pérez · F-1035</div>
+              </div>
+            </div>
+
+            <div class="scroll"><div class="seq">
+              <div class="stop special">
+                <span class="h">▣</span><span class="n plain">·</span>
+                <div><div class="nm">Salida · Centro de distribución</div><div class="sub">08:50</div></div>
+                <div class="eta">08:50</div>
+              </div>
+
+              <div class="stop special" style="border-style:solid;border-left:4px solid var(--ink)">
+                <span class="h">⋮⋮</span><span class="n">1</span>
+                <div><div class="nm">Almacén Norte · carga</div><div class="sub">Almacén secundario · 30 min de carga (configurable en admin) · entra al inicio por defecto</div></div>
+                <div class="eta">09:05</div>
+              </div>
+
+              <div class="stop">
+                <span class="h">⋮⋮</span><span class="n">2</span>
+                <div><div class="nm">Materiales Pérez</div><div class="sub">1 pedido · F-1035</div></div>
+                <div class="eta">10:18</div>
+              </div>
+
+              <div class="stop special">
+                <span class="h">⋮⋮</span><span class="n">3</span>
+                <div><div class="nm">Gasolinera · Pemex Tula Norte</div><div class="sub">Carga de combustible · reubicable</div></div>
+                <div class="eta">10:32</div>
+              </div>
+
+              <div class="stop">
+                <span class="h">⋮⋮</span><span class="n">4</span>
+                <div><div class="nm">Ferretería El Roble</div><div class="sub">2 pedidos · F-1042 · F-1043 · conjunta</div></div>
+                <div class="eta">11:50</div>
+              </div>
+
+              <div class="stop special">
+                <span class="h">▣</span><span class="n plain">·</span>
+                <div><div class="nm">Regreso · Centro de distribución</div><div class="sub">56.4 km en total</div></div>
+                <div class="eta">12:35</div>
+              </div>
+            </div></div>
+
+            <div class="addrow" style="gap:10px">
+              <span>＋ Almacén</span>
+              <span style="border-left:1px solid var(--line);padding-left:10px">＋ Gasolinera</span>
+              <span style="border-left:1px solid var(--line);padding-left:10px">＋ Comida</span>
+              <span class="grow"></span>
+              <span style="font-family:var(--mono);font-size:10px">1 almacén configurado</span>
+            </div>
+
+            <div class="crew">
+              <div class="h">Tripulación</div>
+              <div class="field">Luis Ramírez · Unidad 07 · 3 ayudantes <span>▾ editar</span></div>
+            </div>
+
+            <div class="totals"><span class="big">5 paradas</span><span>3 h 45 min</span><span>56.4 km</span><span class="grow"></span><span>orden: manual</span></div>
+          </div>
+
+          <div class="panel-foot">Con varios almacenes, `＋ Almacén` abre la lista; con uno solo, se agrega directo.</div>
+        </div>
+
+        <div class="map">
+          <span class="stamp">Mapa · ruta con almacén</span>
+          <svg viewBox="0 0 600 560" preserveAspectRatio="none" aria-hidden="true">
+            <path d="M60 470 L140 430 L180 380 L320 330 L250 260 L430 250 L560 300 L60 470" fill="none" stroke="#2a2a2a" stroke-width="3"/>
+            <circle cx="60" cy="470" r="9" fill="#fff" stroke="#111" stroke-width="3"/><text x="74" y="475" font-size="11" font-family="monospace" fill="#2a2a2a">CD</text>
+            <rect x="132" y="422" width="16" height="16" fill="#111"/><text x="152" y="434" font-size="11" font-family="monospace" fill="#111">1</text>
+            <circle cx="180" cy="380" r="11" fill="#111"/><text x="174" y="385" font-size="11" font-family="monospace" fill="#fff">2</text>
+            <circle cx="320" cy="330" r="11" fill="#fff" stroke="#111" stroke-width="3"/><text x="314" y="335" font-size="11" font-family="monospace" fill="#111">3</text>
+            <circle cx="250" cy="260" r="11" fill="#fff" stroke="#111" stroke-width="3" stroke-dasharray="3 2"/><text x="244" y="265" font-size="11" font-family="monospace" fill="#111">4</text>
+            <circle cx="430" cy="250" r="8" fill="#111"/>
+          </svg>
+          <div class="legend">
+            <span><i></i>Ruta planeada</span>
+            <span>■ almacén de carga · ◯ entrega · ◯ punteado gasolinera</span>
+          </div>
+          <div class="mapnote">El almacén ocupa el primer lugar de la secuencia al agregarse; si el supervisor lo mueve, la ruta se recalcula y el regreso al centro sigue siendo la última etapa.</div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- ============ NOTAS ============ -->
+  <div class="notes">
+    <div class="note"><span class="k">A · decidido (usuario)</span>
+      Armado dentro del panel del 40%: secuencia vertical con horas, mapa a la derecha. Es el mismo patrón del mostrador de E01.</div>
+    <div class="note"><span class="k">B · pivote</span>
+      El pivote se marca como «referencia de orden» y se ve en la cabecera del armado. No se dibuja como primera parada.</div>
+    <div class="note"><span class="k">C · un viaje a la vez</span>
+      Guardar o salir son las dos únicas salidas del modo. Si hay envíos reservados sin guardar, salir pide confirmación y los libera.</div>
+    <div class="note"><span class="k">D · segunda persona</span>
+      La fila reservada por Ana está visible con su nombre y hora, sin botón de agregar. El dueño ve la misma pantalla sin botones de acción.</div>
+    <div class="note"><span class="k">E · decidido (usuario)</span>
+      Tripulación como bloque fijo dentro del armado, en versión compacta: una línea con operador, unidad y ayudantes, el aviso de operador ocupado, y se expande para editar. La secuencia hace scroll; tripulación y totales quedan siempre a la vista.</div>
+    <div class="note"><span class="k">F · decidido (usuario)</span>
+      Agregar envío vuelve al listado atenuado, con una franja oscura que recuerda el viaje en armado y el botón de volver. Los envíos reservados por otro supervisor aparecen bloqueados con su nombre.</div>
+    <div class="note"><span class="k">G · decidido (usuario)</span>
+      Envíos y Viajes como pestañas del panel izquierdo, con conteo, para mantener la uniformidad con el mostrador de E01.</div>
+    <div class="note"><span class="k">H · decidido (usuario)</span>
+      El armado tiene tiempo límite para no trabar envíos. Contador visible en la cabecera; al expirar se liberan las reservas, lo armado se conserva y se retoma con un clic, dejando fuera lo que otro supervisor ya tomó.</div>
+    <div class="note"><span class="k">I · a decidir</span>
+      Duración del límite y si corre por inactividad (se reinicia al tocar) o por reloj fijo desde el inicio.</div>
+    <div class="note"><span class="k">J · decidido (usuario)</span>
+      Parada de almacén: punto fijo de carga configurado por el administrador, con uno o varios almacenes. Entra al inicio del viaje por defecto y se reubica como la gasolinera.</div>
+    <div class="note"><span class="k">K · decidido (usuario)</span>
+      30 min de carga por defecto, configurables por almacén en admin. Se admiten varias paradas de almacén por viaje y se ordenan con el criterio de siempre; con una sola, va al inicio. Con un solo almacén configurado, se agrega directo.</div>
+  </div>
+
+</div>
+
+<script>
+  const views = document.querySelectorAll('[data-view]');
+  const buttons = document.querySelectorAll('.switcher button');
+  function show(name){
+    views.forEach(v => v.classList.toggle('on', v.dataset.view === name));
+    buttons.forEach(b => b.setAttribute('aria-pressed', String(b.dataset.go === name)));
+  }
+  buttons.forEach(b => b.addEventListener('click', () => show(b.dataset.go)));
+</script>
+</body>
+</html>

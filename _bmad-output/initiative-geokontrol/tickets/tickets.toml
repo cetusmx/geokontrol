@@ -1,5 +1,6 @@
-# Épicas de Geokontrol en orden de arranque del PRD (`Orden de arranque`: E01 -> E02 -> E05 -> E04 -> E08 -> E06; E03 y E07 donde haya espacio).
-# El orden de las tablas es el orden de construcción; `id` coincide con E01..E08 del PRD.
+# Épicas de Geokontrol en orden de arranque del PRD (`Orden de arranque`: E01 -> E09 -> E02 -> E05 -> E04 -> E08 -> E06; E03 y E07 donde haya espacio).
+# E09 va antes de E02: sus catálogos alimentan a E02-S3/S4 y a E05 (resolución de unidades/operadores); la historia E02-S1 no la espera y puede avanzar en paralelo.
+# El orden de las tablas es el orden de construcción; `id` coincide con E01..E09 del PRD.
 
 [[epic]]
 id = 1
@@ -10,10 +11,18 @@ covers = ["CAP-1"]
 okrs = ["OKR-1"]
 
 [[epic]]
+id = 9
+slug = "epic-catalogos-operativos"
+title = "E09: Administración de catálogos operativos"
+description = "El administrador da de alta, edita y desactiva los catálogos que el despacho consume: unidades, operadores, ayudantes (solo nombre), gasolineras y almacenes (pin, nombre y tiempo de carga por almacén), más los parámetros de empresa del despacho (tiempo de servicio por parada y plazo de la reserva)."
+covers = ["CAP-11"]
+after = [{ epic = 1, needs = "módulo de administración con sesión opaca, roles y datos de empresa" }]
+
+[[epic]]
 id = 2
 slug = "epic-agrupacion-y-asignacion"
 title = "E02: Agrupación y asignación"
-description = "El supervisor administra el catálogo base de unidades y operadores, agrupa pedidos por punto confirmado, asigna viajes encadenables (con corrección de tripulación INV-19) y obtiene la ruta planeada y el tiempo."
+description = "El supervisor agrupa pedidos por punto confirmado, arma paradas multi-pedido —incluidas gasolinera, comida y almacén del catálogo— y asigna unidad, operador y secuencia (con corrección de tripulación INV-19), obteniendo del backend la ruta planeada, su corredor y el tiempo estimado."
 covers = ["CAP-2"]
 okrs = ["OKR-1"]
 after = [{ epic = 1, needs = "pedidos con punto de entrega verificado, base de API/DB/OSRM y autenticación" }]
@@ -25,7 +34,10 @@ title = "E05: Seguimiento en vivo"
 description = "El supervisor y el dueño monitorean la flota en vivo y la jornada de cada unidad levantando Traccar, el worker normalizador (con resolución mínima IMEI a unidad), alertas de arranque/demora/corredor/corralón y cierre con veredicto de continuidad."
 covers = ["CAP-4", "CAP-5", "CAP-9"]
 okrs = ["OKR-1", "OKR-3"]
-after = [{ epic = 2, needs = "catálogo de unidades/operadores y viajes asignados con ruta planeada y paradas" }]
+after = [
+  { epic = 2, needs = "viajes asignados con ruta planeada y paradas" },
+  { epic = 9, needs = "catálogo de unidades y operadores" },
+]
 
 [[epic]]
 id = 4
@@ -35,7 +47,7 @@ description = "El supervisor registra salidas y cargas de combustible y el siste
 covers = ["CAP-6"]
 okrs = ["OKR-2"]
 after = [
-  { epic = 2, needs = "viajes asignados y encadenables (INV-21)" },
+  { epic = 2, needs = "viajes con parada de carga en la secuencia y viaje especial solo de carga" },
   { epic = 5, needs = "telemetría normalizada y kilómetros recorridos por viaje" },
 ]
 

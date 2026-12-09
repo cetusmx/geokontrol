@@ -1,0 +1,495 @@
+contract: geokontrol-e02-despacho
+version: 1.0.0
+epic: epic-agrupacion-y-asignacion
+status: final
+design: arch-epic-agrupacion-y-asignacion.md
+decisions: [AD-20, AD-21, AD-22, AD-23, AD-24, AD-25, AD-26, AD-27, AD-28]
+owners:
+  producer: E02 (apps/api • módulo dispatch)
+  consumers:
+    - E02 (apps/web • /despacho)
+    - E03 (apps/mobile • viaje publicado, contrato propio)
+    - E04 (combustible • parada de tipo gasolinera)
+    - E05 (seguimiento • arranque por telemetría y cierre)
+    - E08 (análisis • ruta planeada versionada)
+  required_by:
+    - E09 (catálogos operativos • consume el esquema de AD-25)
+inherits:
+  contract: geokontrol-e01-comercial-auth
+  version: 1.1.0
+  notes: "Reutiliza el sobre de errores, la cookie gk_session, los roles y los enums order_status, board_notice_type y board_notice_status sin redefinirlos."
+conventions:
+  id_format: uuidv7
+  draft_id_format: uuidv7 (generado en el navegador)
+  timestamps: utc_iso8601
+  timezone_env: APP_TIMEZONE
+  coordinates: "NUMERIC(9,6) en base, number en JSON"
+  coordinate_order: "OSRM recibe lng,lat; el JSON usa { lat, lng }"
+  error_envelope:
+    code: string
+    message: string
+    fields: "Record<string, string[]> (optional)"
+  isolation: "Sin columna de empresa (AD-1). El límite es el despliegue."
+roles:
+  write: [supervisor]
+  read: [supervisor, dueno]
+enums:
+  trip_status:
+    - asignado
+    - en_curso
+    - cerrado
+    - cancelado
+  trip_start_source:
+    - manual
+    - telemetria
+  stop_type:
+    - entrega
+    - gasolinera
+    - comida
+    - almacen
+  order_mode:
+    - propuesto
+    - manual
+  osrm_service:
+    - trip
+    - route
+  dispatch_event_entity:
+    - trip
+    - shipment
+  dispatch_event_type:
+    - trip_created
+    - stops_updated
+    - reordered
+    - shipment_added
+    - shipment_removed
+    - special_stop_added
+    - crew_corrected
+    - trip_started
+    - trip_closed
+    - trip_cancelled
+    - cancellation_concluded
+    - shipment_merged
+  order_audit_event_type_additions:
+    - assigned
+    - assignment_cancelled
+constants:
+  delivery_alert_minutes: 20
+  meal_service_minutes: 60
+  fuel_service_minutes: 0
+  reservation_palette_size: 6
+  notes:
+    fuel_service_minutes: "Cero es un optimismo declarado: el PRD solo declara tiempo para comida y almacén. service_minutes es por parada, así que E04 puede fijar un valor sin migración."
+trip_clock:
+  planned_departure_at: "Hora planeada de salida del centro de distribución. La fija el supervisor en el armado, con la hora actual por defecto; editable mientras status=asignado y cambiarla recalcula y versiona la ruta."
+  started_at: "Salida real del centro, por POST /depart o por el contrato interno start-by-unit."
+  planned_duration: "planned_return_at = planned_departure_at + total_duration_seconds"
+  actual_duration: "closed_at - started_at"
+  excludes: "El intervalo entre el guardado y la salida es carga en el centro, no viaje. No entra en ninguna duración ni dispara el aviso de no arranque."
+  consumers: "E05 ajusta con el movimiento real a partir de started_at; E08 compara plan contra real entre started_at y closed_at, nunca contra created_at."
+settings:
+  table: company_settings
+  id: 1
+  defaults:
+    stop_service_minutes: 15
+    dispatch_reservation_minutes: 20
+  bounds:
+    stop_service_minutes: "1..240"
+    dispatch_reservation_minutes: "1..240"
+dtos:
+  ShipmentOrderRef:
+    id: uuid
+    erpFolio: string
+    customerId: uuid
+    customerNameSnapshot: string
+    deliveryAddressSnapshot: string
+    deliveryLat: number
+    deliveryLng: number
+    contactPhone: string
+    deliveryWindowText: string
+    jointDeliveryGroupId: uuid | null
+    status: "capturado | asignado | cancelacion_solicitada"
+  DispatchShipment:
+    id: uuid
+    deliveryPointId: uuid | null
+    lat: number
+    lng: number
+    orderCount: number
+    customerCount: number
+    orderIds: uuid[]
+    jointDelivery: boolean
+    reservation: ReservationSummary | null
+    activeTrip: "TripSummaryRef | null"
+  ReservationSummary:
+    supervisorId: uuid
+    supervisorName: string
+    draftId: uuid | null
+    reservedAt: utc_iso8601
+    expiresAt: utc_iso8601
+    mine: boolean
+  TripSummaryRef:
+    tripId: uuid
+    tripNumber: number
+    status: trip_status
+  CatalogUnit:
+    id: uuid
+    code: string
+    plate: string | null
+    isActive: boolean
+  CatalogOperator:
+    id: uuid
+    fullName: string
+    phone: string | null
+    isActive: boolean
+  CatalogAssistant:
+    id: uuid
+    fullName: string
+    isActive: boolean
+  CatalogFuelStation:
+    id: uuid
+    name: string
+    lat: number
+    lng: number
+    isActive: boolean
+  CatalogWarehouse:
+    id: uuid
+    name: string
+    lat: number
+    lng: number
+    loadingMinutes: number
+    isActive: boolean
+  DispatchCatalogs:
+    units: CatalogUnit[]
+    operators: CatalogOperator[]
+    assistants: CatalogAssistant[]
+    fuelStations: CatalogFuelStation[]
+    warehouses: CatalogWarehouse[]
+    settings:
+      stopServiceMinutes: number
+      dispatchReservationMinutes: number
+  PlanStopInput:
+    clientId: string
+    stopType: stop_type
+    deliveryPointId?: uuid
+    fuelStationId?: uuid
+    warehouseId?: uuid
+    shipmentIds?: uuid[]
+    label?: string
+  PlanStop:
+    clientId: string
+    stopType: stop_type
+    sequence: number
+    lat: number | null
+    lng: number | null
+    label: string | null
+    serviceMinutes: number
+    etaAt: utc_iso8601
+  PlannedRoute:
+    orderMode: order_mode
+    osrmService: osrm_service
+    geometry: "Array<{ lat: number, lng: number }>"
+    legs: "Array<{ fromStopClientId: string, toStopClientId: string, durationSeconds: number, distanceMeters: number }>"
+    totalDurationSeconds: number
+    totalDistanceMeters: number
+    serviceSeconds: number
+    computedAt: utc_iso8601
+  TripPlan:
+    departureAt: utc_iso8601
+    returnAt: utc_iso8601 | null
+    stops: PlanStop[]
+    route: PlannedRoute
+    totals:
+      stops: number
+      deliveries: number
+      customers: number
+      durationSeconds: number
+      distanceMeters: number
+  TripAssistant:
+    assistantId: uuid
+    fullName: string
+    position: number
+  TripCrew:
+    unit: CatalogUnit
+    operator: CatalogOperator
+    assistants: TripAssistant[]
+  TripStop:
+    id: uuid
+    sequence: number
+    stopType: stop_type
+    deliveryPointId: uuid | null
+    fuelStationId: uuid | null
+    warehouseId: uuid | null
+    label: string | null
+    lat: number | null
+    lng: number | null
+    serviceMinutes: number
+    etaAt: utc_iso8601 | null
+    orders: ShipmentOrderRef[]
+  TripSummary:
+    id: uuid
+    tripNumber: number
+    operationalDate: "YYYY-MM-DD"
+    status: trip_status
+    startSource: trip_start_source | null
+    unit: CatalogUnit
+    operator: CatalogOperator
+    assistantCount: number
+    stopCount: number
+    deliveryCount: number
+    plannedDepartureAt: utc_iso8601
+    plannedReturnAt: utc_iso8601 | null
+    startedAt: utc_iso8601 | null
+    closedAt: utc_iso8601 | null
+    cancelledAt: utc_iso8601 | null
+    totalDurationSeconds: number
+    totalDistanceMeters: number
+  TripDetail:
+    trip: TripSummary
+    crew: TripCrew
+    stops: TripStop[]
+    plannedRoute: PlannedRoute
+    departureCenter: DistributionCenter
+    auditEvents: DispatchEvent[]
+  DispatchEvent:
+    id: uuid
+    entityType: dispatch_event_entity
+    entityId: uuid
+    eventType: dispatch_event_type
+    payload: object
+    authorId: uuid
+    createdAt: utc_iso8601
+  BoardDerivedNotice:
+    kind: "trip_not_started"
+    tripId: uuid
+    tripNumber: number
+    unitCode: string
+    operatorFullName: string
+    plannedDepartureAt: utc_iso8601
+    minutesLate: number
+  DispatchBoard:
+    pendingCancellations: BoardNotice[]
+    notStarted: BoardDerivedNotice[]
+    serverTime: utc_iso8601
+endpoints:
+  catalogos:
+    - method: GET
+      path: /api/v1/dispatch/catalogs
+      roles: [supervisor, dueno]
+      response_200: DispatchCatalogs
+      notes: "Una sola llamada para las cinco listas activas y los dos parámetros del despacho. Evita cinco viajes al abrir el armado."
+  envios:
+    - method: GET
+      path: /api/v1/dispatch/shipments
+      roles: [supervisor, dueno]
+      query: "{ date?: 'YYYY-MM-DD' (default today in APP_TIMEZONE), includeOverdue?: boolean (default true) }"
+      response_200: "{ items: DispatchShipment[], overdue: DispatchShipment[], suggestedPairs: Array<{ aShipmentId: uuid, bShipmentId: uuid, distanceMeters: number }>, counts: { today: number, overdue: number } }"
+      notes: "Agrupa por coordenada persistida en dispatch_shipments, nunca por delivery_point_id ni por customer_id (AD-20, E02-REQ-05). Materializa los envíos con ensureShipmentsForOrders dentro de la misma transacción. suggestedPairs es la propuesta a 30 m (E02-REQ-04) y no une nada por sí sola."
+    - method: GET
+      path: /api/v1/dispatch/shipments/:id/route
+      roles: [supervisor, dueno]
+      response_200: "{ outcome: osrm_outcome, distanceMeters: number | null, durationSeconds: number | null, geometry: Array<{lat:number,lng:number}> | null }"
+      errors: [404 SHIPMENT_NOT_FOUND, 409 DISTRIBUTION_CENTER_NOT_CONFIGURED]
+      notes: "Geometría efímera, no se persiste: no es la ruta planeada del viaje (INV-10, E02-REQ-03). Mismos radiuses que AD-17."
+    - method: POST
+      path: /api/v1/dispatch/shipments/:id/merge
+      roles: [supervisor]
+      request: "{ targetShipmentId: uuid }"
+      response_200: "{ shipment: DispatchShipment, mergedShipmentIds: uuid[] }"
+      rules:
+        - "Distancia entre pines <= 30 m (E02-REQ-04)"
+        - "Ninguno de los dos envíos puede estar en un viaje abierto ni reservado por otro supervisor"
+      errors: [404 SHIPMENT_NOT_FOUND, 409 SHIPMENT_RESERVED, 409 SHIPMENT_MERGE_TOO_FAR, 409 SHIPMENT_MERGE_DIFFERENT_TRIP]
+      effects: "Reasigna los pedidos al envío conservado, elimina el sobrante y escribe dispatch_events:shipment_merged con autor y hora."
+  reservas:
+    - method: POST
+      path: /api/v1/dispatch/drafts/:draftId/reservations
+      roles: [supervisor]
+      request: "{ shipmentIds: uuid[] }"
+      response_200: "{ reservations: ReservationSummary[], conflicts: Array<{ shipmentId: uuid, supervisorName: string, reservedAt: utc_iso8601 }> }"
+      effects: "inserta dispatch_reservations o extiende expires_at de las propias (arriendo deslizante, AD-24)"
+      notes: "Un conflicto parcial no es error: se devuelve 200 con conflicts[] para que la UI nombre al dueño (E02-REQ-21). Solo responde 4xx si el draftId no es válido."
+    - method: DELETE
+      path: /api/v1/dispatch/drafts/:draftId/reservations
+      roles: [supervisor]
+      response_204: empty
+      effects: "marca released_at; nunca borra filas"
+  plan:
+    - method: POST
+      path: /api/v1/dispatch/drafts/:draftId/plan
+      roles: [supervisor]
+      request: "{ departureAt: utc_iso8601, orderMode: order_mode, pivotShipmentId?: uuid, stops: PlanStopInput[] }"
+      response_200: TripPlan
+      errors:
+        - 400 STOP_TYPE_INVALID_FOR_TRIP
+        - 409 DISTRIBUTION_CENTER_NOT_CONFIGURED
+        - 409 ROUTE_UNAVAILABLE
+        - 409 WAREHOUSE_NOT_CONFIGURED
+      notes: "No persiste nada. orderMode=propuesto usa OSRM /trip (roundtrip=true, source=first, destination=first); orderMode=manual usa /route con la secuencia exacta y no reordena (AD-22). pivotShipmentId se incluye en la secuencia y nunca se fija en la posición 1 (E02-REQ-09). Cualquier fallo de OSRM rechaza y no estima a mano (E02-REQ-22, INV-13). OSRM se consulta antes de abrir la transacción de escritura."
+  viajes:
+    - method: POST
+      path: /api/v1/dispatch/trips
+      roles: [supervisor]
+      request:
+        draftId: uuid
+        departureAt: utc_iso8601
+        orderMode: order_mode
+        pivotShipmentId: "uuid (opcional)"
+        unitId: uuid
+        operatorId: uuid
+        assistantIds: "uuid[] (0..5)"
+        confirmOperatorBusy: "boolean (obligatorio si el operador ya va en otro viaje abierto)"
+        stops: PlanStopInput[]
+      response_201: TripDetail
+      errors:
+        - 400 TRIP_CREW_INCOMPLETE
+        - 400 TRIP_TOO_MANY_ASSISTANTS
+        - 400 TRIP_EMPTY
+        - 409 ROUTE_UNAVAILABLE
+        - 409 TRIP_UNIT_BUSY
+        - 409 TRIP_OPERATOR_BUSY
+        - 409 SHIPMENT_RESERVED
+        - 409 DRAFT_EXPIRED
+        - 409 WAREHOUSE_NOT_CONFIGURED
+      transactional: true
+      effects: "revalida reservas, folio (advisory lock) y unidad libre; inserta trips + trip_stops + trip_stop_orders + trip_assistants + trip_planned_routes v1, pasa los pedidos a asignado (order_audit_events:assigned), libera las reservas del draftId y escribe dispatch_events:trip_created"
+      notes: "El plan se calcula antes de abrir la transacción. E02-REQ-38 se garantiza con el índice parcial único de AD-21, no con una validación previa. E02-REQ-40 avisa y exige confirmación, no impide."
+    - method: GET
+      path: /api/v1/dispatch/trips
+      roles: [supervisor, dueno]
+      query: "{ date?: 'YYYY-MM-DD' (default today), status?: trip_status, limit?: number (default 50, max 200), cursor?: uuid }"
+      response_200: "{ items: TripSummary[], counts: { total: number }, nextCursor: uuid | null }"
+    - method: GET
+      path: /api/v1/dispatch/trips/:id
+      roles: [supervisor, dueno]
+      response_200: TripDetail
+      errors: [404 TRIP_NOT_FOUND]
+      notes: "Payload completo de paradas, orden, ruta vigente, horas estimadas y datos de entrega (E02-REQ-42). La lectura desde apps/mobile con autenticación por dispositivo es de E03."
+    - method: PATCH
+      path: /api/v1/dispatch/trips/:id/stops
+      roles: [supervisor]
+      request: "{ departureAt?: utc_iso8601, orderMode: order_mode, stops: PlanStopInput[] }"
+      response_200: TripDetail
+      errors: [404 TRIP_NOT_FOUND, 409 TRIP_NOT_EDITABLE_IN_STATUS, 409 ROUTE_UNAVAILABLE, 409 STOP_SEQUENCE_CONFLICT]
+      transactional: true
+      effects: "recalcula, reemplaza paradas y pedidos, inserta trip_planned_routes version+1 y escribe dispatch_events:stops_updated|reordered"
+      notes: "Solo con status=asignado (E02-REQ-23). El índice parcial is_current deja el historial de rutas intacto (AD-23)."
+    - method: PATCH
+      path: /api/v1/dispatch/trips/:id/crew
+      roles: [supervisor]
+      request: "{ operatorId: uuid, assistantIds: uuid[], unitId?: uuid }"
+      response_200: TripDetail
+      errors: [404 TRIP_NOT_FOUND, 409 TRIP_UNIT_IMMUTABLE, 409 TRIP_NOT_EDITABLE_IN_STATUS]
+      effects: "inserta dispatch_events:crew_corrected con valores anteriores y nuevos, autor y hora"
+      notes: "unitId presente y distinto responde 409 TRIP_UNIT_IMMUTABLE (AD-28, INV-19). Permitido con status asignado|en_curso."
+    - method: POST
+      path: /api/v1/dispatch/trips/:id/depart
+      roles: [supervisor]
+      request: "{ occurredAt?: utc_iso8601 }"
+      response_200: TripDetail
+      errors: [404 TRIP_NOT_FOUND, 409 TRIP_NOT_STARTABLE]
+      effects: "status=en_curso, started_at, started_by, start_source=manual; dispatch_events:trip_started"
+      notes: "E02-REQ-24, INV-3. Bloquea paradas y orden (E02-REQ-25)."
+    - method: POST
+      path: /api/v1/dispatch/trips/:id/cancel
+      roles: [supervisor]
+      request: "{ reason?: string | null }"
+      response_200: TripDetail
+      errors: [404 TRIP_NOT_FOUND, 409 TRIP_NOT_CANCELLABLE]
+      transactional: true
+      effects: "status=cancelado, pedidos a capturado (order_audit_events:assignment_cancelled), unidad y operador liberados, dispatch_events:trip_cancelled"
+      notes: "Solo antes del arranque (E02-REQ-29, E02-REQ-30). Tras el arranque remite al cierre manual de E05."
+    - method: POST
+      path: /api/v1/dispatch/trips/:id/conclude-cancellation
+      roles: [supervisor]
+      request: "{ orderId: uuid, reason?: string | null }"
+      response_200: TripDetail
+      errors: [404 TRIP_NOT_FOUND, 404 ORDER_NOT_IN_TRIP, 409 TRIP_NOT_EDITABLE_IN_STATUS, 409 ROUTE_UNAVAILABLE]
+      transactional: true
+      effects: "retira el pedido, elimina la parada vacía, pedido a cancelado (order_audit_events:assignment_cancelled), aviso a resolved y dispatch_events:cancellation_concluded. Con status=asignado recalcula e inserta una versión nueva de trip_planned_routes; con status=en_curso NO recalcula y conserva el plan vigente."
+      recalcula_la_ruta:
+        asignado: true
+        en_curso: false
+      notes: "E02-REQ-44..46. Acepta status asignado y en_curso: es la única escritura de paradas permitida tras el arranque (excepción explícita a E02-REQ-25), solo quita y nunca agrega ni reordena. E02-REQ-46 se cumple completo solo antes del arranque: con el viaje en curso una ruta recalculada desde el centro sería falsa y reordenaría paradas ya visitadas, contra la regla del PRD «el plan no se reescribe: E05 ajusta con el movimiento real». La confirmación explícita del supervisor ocurre en la UI antes de invocar; el endpoint exige que el pedido siga en cancelacion_solicitada."
+  tablero:
+    - method: GET
+      path: /api/v1/dispatch/board
+      roles: [supervisor, dueno]
+      query: "{ since?: utc_iso8601 }"
+      response_200: DispatchBoard
+      notes: "Uno los avisos pending de order_board_notices con los viajes asignado que exceden 20 min su planned_departure_at, derivados en la consulta y sin fila propia (AD-26, E02-REQ-43, E02-REQ-54). La web sondea cada 30 s hasta que E05 entregue SSE."
+  interno:
+    - method: POST
+      path: /api/v1/internal/dispatch/trips/start-by-unit
+      auth: internal_token
+      header: "X-Internal-Token: ${INTERNAL_API_TOKEN}"
+      request: "{ unitId: uuid, occurredAt: utc_iso8601 }"
+      response_200: "{ trip: TripSummaryRef | null, started: boolean }"
+      errors: [401 UNAUTHORIZED]
+      idempotent: true
+      notes: "Costura E05 -> E02 para E02-REQ-24 e INV-3. Si el viaje de la unidad ya está en_curso responde started=false sin escribir. Fuera de la cookie de sesión: lo llama apps/worker."
+special_stop_rules:
+  - "Una parada gasolinera, o un almacen cuando es la única del viaje, entra justo después de la salida del centro y es reubicable (E02-REQ-32, E02-REQ-49)."
+  - "Dos o más almacenes se ordenan por el criterio de AD-22, con reorden manual (E02-REQ-50)."
+  - "Un viaje es válido con cero paradas entrega si tiene al menos una gasolinera; TRIP_EMPTY solo aplica a un viaje sin ninguna parada (E02-REQ-33)."
+  - "Una parada almacen exige warehouseId explícito; sin él responde 409 WAREHOUSE_NOT_CONFIGURED y nunca acepta coordenadas escritas a mano (E02-REQ-47, E02-REQ-48)."
+tables_created_by_this_epic:
+  migrations:
+    - file: infra/migrations/202612090001_dispatch_catalogs.sql
+      tables: [units, operators, assistants, fuel_stations, warehouses]
+      alters: ["company_settings + stop_service_minutes, dispatch_reservation_minutes, dispatch_settings_updated_by, dispatch_settings_updated_at"]
+    - file: infra/migrations/202612090002_dispatch_shipments.sql
+      tables: [dispatch_shipments, dispatch_reservations, dispatch_events]
+      alters: ["orders + shipment_id uuid REFERENCES dispatch_shipments(id)"]
+    - file: infra/migrations/202612090003_dispatch_trips.sql
+      tables: [trips, trip_assistants, trip_stops, trip_stop_orders, trip_planned_routes]
+  invariants_enforced_in_schema:
+    - "UNIQUE INDEX (lat, lng) ON dispatch_shipments -> AD-20 (identidad del envío, materialización idempotente)"
+    - "UNIQUE INDEX (unit_id) ON trips WHERE status IN ('asignado','en_curso')  -> E02-REQ-38"
+    - "UNIQUE INDEX (shipment_id) ON dispatch_reservations WHERE released_at IS NULL -> E02-REQ-20/21"
+    - "UNIQUE INDEX (trip_id) ON trip_planned_routes WHERE is_current -> AD-23"
+    - "UNIQUE (operational_date, trip_number) ON trips -> folio diario; se asigna bajo pg_advisory_xact_lock"
+    - "UNIQUE (trip_id, position) + CHECK position BETWEEN 1 AND 5 ON trip_assistants -> E02-REQ-37"
+    - "CHECK (stop_type = 'comida' OR (lat IS NOT NULL AND lng IS NOT NULL)) ON trip_stops -> E02-REQ-34"
+  migration_order_note: "002 no referencia trips: dispatch_reservations se identifica por draft_id, no por trip_id. La secuencia 001 (catálogos) -> 002 (envíos y reservas) -> 003 (viajes) aplica en orden y revierte en orden inverso sin dependencias cruzadas."
+  schema_ownership:
+    rule: "E09 administra estas tablas y no cambia el tipo, la nulabilidad ni el nombre de las columnas que E02 lee (AD-25). Puede agregar columnas nullable en su propia migración."
+    read_by_e02:
+      units: [id, code, plate, is_active]
+      operators: [id, full_name, phone, is_active]
+      assistants: [id, full_name, is_active]
+      fuel_stations: [id, name, lat, lng, is_active]
+      warehouses: [id, name, lat, lng, loading_minutes, is_active]
+      company_settings: [stop_service_minutes, dispatch_reservation_minutes, dist_center_lat, dist_center_lng]
+error_codes_added:
+  - SHIPMENT_NOT_FOUND
+  - SHIPMENT_RESERVED
+  - SHIPMENT_MERGE_TOO_FAR
+  - SHIPMENT_MERGE_DIFFERENT_TRIP
+  - TRIP_NOT_FOUND
+  - TRIP_UNIT_IMMUTABLE
+  - TRIP_UNIT_BUSY
+  - TRIP_OPERATOR_BUSY
+  - TRIP_NOT_EDITABLE_IN_STATUS
+  - TRIP_NOT_STARTABLE
+  - TRIP_NOT_CANCELLABLE
+  - TRIP_EMPTY
+  - TRIP_CREW_INCOMPLETE
+  - TRIP_TOO_MANY_ASSISTANTS
+  - STOP_TYPE_INVALID_FOR_TRIP
+  - STOP_SEQUENCE_CONFLICT
+  - WAREHOUSE_NOT_CONFIGURED
+  - ORDER_NOT_IN_TRIP
+  - ROUTE_UNAVAILABLE
+  - DRAFT_EXPIRED
+reused_error_codes:
+  - DISTRIBUTION_CENTER_NOT_CONFIGURED
+reserved_for_other_epics:
+  - epic: E03
+    item: "GET del viaje publicado con autenticación por dispositivo y cola sin conexión (INV-14, AD-5)."
+  - epic: E04
+    item: "Captura de litros, costo y odómetro sobre la parada de tipo gasolinera; eventual tiempo de servicio por gasolinera."
+  - epic: E05
+    item: "Cierre del viaje (status=cerrado), posición viva, alertas de corredor y la llamada al contrato interno start-by-unit."
+  - epic: E08
+    item: "Comparación de trip_planned_routes contra la trayectoria real."
+  - epic: E09
+    item: "Alta, edición y baja lógica de unidades, operadores, ayudantes, gasolineras y almacenes; edición de los parámetros del despacho en company_settings."
