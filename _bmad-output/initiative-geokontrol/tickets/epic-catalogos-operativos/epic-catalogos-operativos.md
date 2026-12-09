@@ -10,6 +10,8 @@ sources:
   - "_bmad-output/initiative-geokontrol/prd-geokontrol/prd-geokontrol.md"
 companions:
   - "_bmad-output/initiative-geokontrol/arch-spine-geokontrol/arch-spine-geokontrol.md"
+  - "_bmad-output/initiative-geokontrol/tickets/epic-agrupacion-y-asignacion/arch-epic-agrupacion-y-asignacion/arch-epic-agrupacion-y-asignacion.md"
+  - "_bmad-output/initiative-geokontrol/tickets/epic-agrupacion-y-asignacion/arch-epic-agrupacion-y-asignacion/contract.yaml"
 after: []
 refined: false
 risk: low
@@ -58,4 +60,5 @@ El administrador mantiene los catálogos operativos sin tocar el despacho, y el 
 ## Notes
 
 - Decision: 2026-12-09 — Épica creada por decisión del dueño al abrir `E02`: el alta de almacenes (pin, nombre, 30 min configurables por almacén) y de los demás catálogos del despacho vive aquí; `E02` y `E05` solo consumen.
+- Decision: 2026-12-09 — `AD-25` (diseño técnico de E02) fija el esquema de los catálogos: E09 administra las tablas de la migración `202612090001_dispatch_catalogs.sql` sin cambiar nombre, tipo ni nulabilidad de las columnas que el despacho lee, y su diseño de épica lee el diseño de E02 antes de escribir su propio esquema.
 - Open question: Al abrir la épica, decidir si pasa por `prd-epic` (John) y pasada de UX (Sally) o si sus historias se rebanan directo contra el módulo de administración entregado por E01.

@@ -6,7 +6,7 @@
 id = 1
 type = "story"
 title = "Consola de despacho"
-description = "Sobre los pedidos `capturado` de E01, el supervisor ve los envíos del día con sus pedidos y su pin, recibe la sugerencia de agrupar pines a 30 m, reconoce el vínculo de entrega conjunta y lee cada tramo en el color de su envío."
+description = "Sobre los pedidos `capturado` de E01, el supervisor ve los envíos del día con sus pedidos y su pin, recibe la sugerencia de agrupar pines a 30 m, reconoce el vínculo de entrega conjunta y cada envío lleva su color fijo."
 verify = "En `/despacho`, el supervisor ve los envíos del día con los atrasados plegados al final, la tarjeta une dos pines a 30 m solo con su confirmación, el mapa dibuja la ruta del envío seleccionado y cada envío lleva el color fijo que tendrá en el viaje."
 covers = ["E02-REQ-01", "E02-REQ-02", "E02-REQ-03", "E02-REQ-04", "E02-REQ-05", "E02-REQ-06", "E02-REQ-07", "E02-REQ-08"]
 invariants = ["INV-15"]
@@ -38,7 +38,7 @@ type = "story"
 title = "Armado de viaje con ruta y tiempos"
 description = "Desde un envío pivote, el supervisor arma un viaje agregando envíos con reserva por supervisor y plazo configurable por empresa, acepta o corrige el orden y guarda la ruta planeada con su corredor, su duración, el servicio por parada y la hora estimada de cada parada."
 verify = "El supervisor arma un viaje con tres envíos, reordena a mano y guarda; la ruta planeada queda con corredor, duración, servicio por parada y horas por parada, calculadas desde la hora de salida que el supervisor puede corregir antes del arranque; con OSRM caído el guardado se bloquea sin estimar a mano; tras veinte minutos sin acciones las reservas se liberan y lo armado se conserva para retomar."
-covers = ["E02-REQ-09", "E02-REQ-10", "E02-REQ-11", "E02-REQ-12", "E02-REQ-13", "E02-REQ-14", "E02-REQ-15", "E02-REQ-16", "E02-REQ-17", "E02-REQ-18", "E02-REQ-19", "E02-REQ-20", "E02-REQ-21", "E02-REQ-22", "E02-REQ-52", "E02-REQ-53"]
+covers = ["E02-REQ-06", "E02-REQ-09", "E02-REQ-10", "E02-REQ-11", "E02-REQ-12", "E02-REQ-13", "E02-REQ-14", "E02-REQ-15", "E02-REQ-16", "E02-REQ-17", "E02-REQ-18", "E02-REQ-19", "E02-REQ-20", "E02-REQ-21", "E02-REQ-22", "E02-REQ-52", "E02-REQ-53"]
 okrs = ["OKR-1"]
 invariants = ["INV-10", "INV-11", "INV-12", "INV-13", "INV-15"]
 context = [

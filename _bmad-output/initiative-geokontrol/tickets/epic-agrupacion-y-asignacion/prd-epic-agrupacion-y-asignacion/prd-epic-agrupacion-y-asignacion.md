@@ -2,7 +2,7 @@
 title: "E02: Agrupación y asignación — Epic PRD"
 template: prd-epic
 label: "Epic PRD"
-version: 1.3.0
+version: 1.4.0
 description: "One capability's requirements, with or without a parent PRD: journeys, EARS requirements, rules, measures."
 not_for: "Work with several capabilities, which needs its outcomes and epic map first (`prd`); a hobby project, or an idea to try before committing (`prototype-plan`); a single story, which is a story ticket from Sofia (`bmad-agent-po`); a regulated or contracted baseline (`srs`)."
 agents: [bmad-agent-pm]
@@ -256,6 +256,9 @@ flowchart TD
 | Diferencia real contra el plan | El viaje casi nunca termina en el tiempo calculado. El plan no se reescribe: `E05` ajusta con el movimiento real y `E08` compara, con el tráfico del día como diferencia esperada. |
 | Parada de comida | No es un punto de ruteo: solo reserva una hora en la posición que el supervisor elija. |
 | Parada de almacén | Punto de carga con pin del catálogo: única entra al inicio, varias se ordenan minimizando el tiempo; su carga (30 min por defecto, configurable por almacén) entra al total del viaje. |
+| Reloj del viaje | La hora de salida planeada la fija el supervisor en el armado (hora actual por defecto, editable antes del arranque); la duración planeada va de esa salida al regreso, la real de la salida real al cierre, y la carga en el centro no entra en ningún cálculo (dueño, 2026-12-09). |
+| Tiempo de gasolinera | La parada de gasolinera suma cero minutos de servicio: el PRD solo declara tiempo para comida y almacén. Optimismo declarado; `service_minutes` es por parada y `E04` puede fijarle valor sin migración (dueño, 2026-12-09). |
+| Cancelación solicitada en curso | `E02-REQ-46` se cumple completo con el viaje `asignado` (retira, elimina la parada vacía y recalcula); con el viaje `en_curso` se retira y se elimina la parada sin reescribir el plan (dueño, 2026-12-09). |
 | Jornada de la unidad | Un viaje abierto a la vez; cada viaje sale y vuelve al centro; un viaje largo puede ocupar el día entero. |
 | Estado `cancelado` del viaje | Solo antes del arranque; libera unidad y operador, devuelve los pedidos a `capturado` y queda en el historial. |
 | Arranque sin telemetría | Si la unidad sale sin localizador, el supervisor registra la salida y el sistema guarda autor y hora ([INV-3](../../../prd-geokontrol/prd-geokontrol.md#invariants)). |
@@ -314,8 +317,8 @@ stateDiagram-v2
 
 | Historia | Resultado verificable de punta a punta | Recorridos |
 |---|---|---|
-| **E02-S1 — Consola de despacho** | El supervisor ve los envíos del día con sus pedidos y su pin, recibe la sugerencia de agrupar pines a 30 m, selecciona un envío y el mapa dibuja su ruta, reconoce el vínculo de entrega conjunta y lee cada tramo en el color de su envío. | `E02-UJ-1` (1, 5, 6) |
-| **E02-S2 — Armado de viaje con ruta y tiempos** | El supervisor arma un viaje desde un pivote, agrega envíos con reserva por supervisor y plazo configurable por empresa, acepta o corrige el orden y guarda la ruta planeada con su corredor, su duración, el servicio por parada y la hora estimada de cada parada. | `E02-UJ-1` (2–4, cierre), `E02-UJ-3` (1) |
+| **E02-S1 — Consola de despacho** | El supervisor ve los envíos del día con sus pedidos y su pin, recibe la sugerencia de agrupar pines a 30 m, selecciona un envío y el mapa dibuja su ruta, reconoce el vínculo de entrega conjunta y cada envío lleva su color fijo. | `E02-UJ-1` (1, 5, 6) |
+| **E02-S2 — Armado de viaje con ruta y tiempos** | El supervisor arma un viaje desde un pivote, agrega envíos con reserva por supervisor y plazo configurable por empresa, acepta o corrige el orden, marca el vínculo de entrega conjunta en el armado y guarda la ruta planeada con su corredor, su duración, el servicio por parada y la hora estimada de cada parada. | `E02-UJ-1` (2–4, cierre), `E02-UJ-3` (1) |
 | **E02-S3 — Tripulación, disponibilidad y publicación** | El supervisor asigna operador, vehículo y hasta cinco ayudantes, el sistema rechaza la unidad con viaje abierto y avisa del operador ocupado; al guardar los pedidos pasan a `asignado` y el viaje queda disponible para el operador. | `E02-UJ-4` (1–3), `E02-UJ-5`, `E02-UJ-6` (1–2) |
 | **E02-S4 — Paradas especiales: carga, comida y almacén** | El supervisor agrega una gasolinera del catálogo al inicio de la secuencia, la reubica, reserva una hora de comida donde corresponde, agrega la parada de un almacén (única al inicio; varias, por el criterio de siempre) y guarda un viaje especial solo de carga. | `E02-UJ-2`, `E02-UJ-2a`, `E02-UJ-3` (2) |
 | **E02-S5 — Vida del viaje y cancelación** | El supervisor edita el viaje hasta el arranque, lo anula devolviendo pedidos a `capturado`, corrige la tripulación después, concluye una cancelación solicitada con la ruta recalculada y recibe el aviso del viaje que no arrancó. | `E02-UJ-4` (4), `E02-UJ-7` |
@@ -329,7 +332,7 @@ stateDiagram-v2
 | `E02-REQ-03` — Ruta del envío al seleccionarlo | `E02-S1` |
 | `E02-REQ-04` — Sugerencia de parada a 30 m | `E02-S1` |
 | `E02-REQ-05` — Agrupación por punto, no por cliente | `E02-S1` |
-| `E02-REQ-06` — Vínculo de entrega conjunta visible | `E02-S1` |
+| `E02-REQ-06` — Vínculo de entrega conjunta visible | `E02-S1` (listado) y `E02-S2` (armado) |
 | `E02-REQ-07` — Color por envío | `E02-S1` |
 | `E02-REQ-08` — Parada con dos clientes | `E02-S1` |
 | `E02-REQ-09` — Pivote como referencia de orden | `E02-S2` |
@@ -390,7 +393,7 @@ Cobertura: 54/54 requisitos y 7/7 invariantes vinculantes con historia dueña.
 
 ## Open questions
 
-No quedan preguntas abiertas que bloqueen esta épica. Las ocho del borrador se cerraron con el dueño el 2026-12-08 y la reconciliación con el cierre de UX cerró cuatro más el 2026-12-09.
+No quedan preguntas abiertas que bloquean esta épica. Las ocho del borrador se cerraron con el dueño el 2026-12-08, la reconciliación con el cierre de UX cerró cuatro más el 2026-12-09 y la revisión del diseño técnico cerró tres ese mismo día.
 
 | ID | Decisión cerrada |
 |---|---|
@@ -406,5 +409,8 @@ No quedan preguntas abiertas que bloqueen esta épica. Las ocho del borrador se 
 | E02-OQ-10 | Almacén: parada de carga del catálogo — única al inicio, varias por el criterio de siempre, 30 min por defecto configurables por almacén; el alta vive en `epic-catalogos-operativos` (E09) (dueño, 2026-12-09). |
 | E02-OQ-11 | Plazo del armado: veinte minutos de inactividad, configurables por empresa (OQ-UX-01; dueño, 2026-12-09). |
 | E02-OQ-12 | Aviso de viaje sin arrancar: `E02` lo detecta y lo muestra veinte minutos tras la hora de salida, sin chequeo paralelo en `E05` (OQ-UX-02; dueño, 2026-12-09). |
+| E02-OQ-13 | Reloj del viaje: la hora de salida planeada la fija el supervisor en el armado, con la hora actual por defecto y editable antes del arranque; la duración real se cuenta de la salida real al cierre, nunca desde el guardado (dueño, 2026-12-09). |
+| E02-OQ-14 | La parada de gasolinera suma cero minutos de servicio: optimismo declarado, ajustable por parada desde `E04` sin migración (dueño, 2026-12-09). |
+| E02-OQ-15 | La cancelación solicitada se concluye con el viaje `asignado` recalculando, y con el viaje `en_curso` sin reescribir el plan (dueño, 2026-12-09). |
 
 Diferido fuera de la épica: el alta y la edición de los catálogos operativos y de los parámetros de empresa del despacho (`epic-catalogos-operativos`, E09), el ancho del corredor y sus alertas (`E05`, `E08`, `OQ-8` del padre) y la cola sin conexión (`E03`, `INV-14`).
