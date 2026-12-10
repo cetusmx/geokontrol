@@ -107,6 +107,7 @@ dtos:
     contactPhone: string
     deliveryWindowText: string
     jointDeliveryGroupId: uuid | null
+    probableDeliveryDate: "YYYY-MM-DD"
     status: "capturado | asignado | cancelacion_solicitada"
   DispatchShipment:
     id: uuid
@@ -117,8 +118,12 @@ dtos:
     customerCount: number
     orderIds: uuid[]
     jointDelivery: boolean
+    earliestDeliveryDate: "YYYY-MM-DD (la fecha pendiente más antigua del envío)"
+    etaSeconds: number | null
+    distanceMeters: number | null
+    orders: ShipmentOrderRef[]
     reservation: ReservationSummary | null
-    activeTrip: "TripSummaryRef | null"
+    activeTrip: "TripSummaryRef | null (null hasta la migración 003)"
   ReservationSummary:
     supervisorId: uuid
     supervisorName: string
@@ -281,8 +286,8 @@ endpoints:
       path: /api/v1/dispatch/shipments
       roles: [supervisor, dueno]
       query: "{ date?: 'YYYY-MM-DD' (default today in APP_TIMEZONE), includeOverdue?: boolean (default true) }"
-      response_200: "{ items: DispatchShipment[], overdue: DispatchShipment[], suggestedPairs: Array<{ aShipmentId: uuid, bShipmentId: uuid, distanceMeters: number }>, counts: { today: number, overdue: number } }"
-      notes: "Agrupa por coordenada persistida en dispatch_shipments, nunca por delivery_point_id ni por customer_id (AD-20, E02-REQ-05). Materializa los envíos con ensureShipmentsForOrders dentro de la misma transacción. suggestedPairs es la propuesta a 30 m (E02-REQ-04) y no une nada por sí sola."
+      response_200: "{ items: DispatchShipment[], overdue: DispatchShipment[], suggestedPairs: Array<{ aShipmentId: uuid, bShipmentId: uuid, distanceMeters: number }>, counts: { today: number, upcoming: number, overdue: number } }"
+      notes: "Agrupa por coordenada persistida en dispatch_shipments, nunca por delivery_point_id ni por customer_id (AD-20, E02-REQ-05). Materializa los envíos con ensureShipmentsForOrders dentro de la misma transacción. suggestedPairs es la propuesta a 30 m (E02-REQ-04) y no une nada por sí sola. items = envíos cuya fecha pendiente más antigua es hoy o futura (incluye orders[] y earliestDeliveryDate para pintar la fila); overdue = anteriores. counts.upcoming cuenta los de fechas futuras."
     - method: GET
       path: /api/v1/dispatch/shipments/:id/route
       roles: [supervisor, dueno]

@@ -14,6 +14,7 @@ import { authRoutes } from './auth/routes.js';
 import { adminUsersRoutes } from './admin/users-routes.js';
 import { adminCompanyRoutes } from './admin/company-routes.js';
 import { ordersRoutes } from './commercial/orders-routes.js';
+import { dispatchRoutes } from './dispatch/shipment-routes.js';
 import { boardNoticesRoutes } from './notices/board-notices-routes.js';
 import { parsePositiveInt } from './config.js';
 import { createOsrmClient } from './routing/osrm-client.js';
@@ -140,6 +141,12 @@ export async function buildApp(options: BuildAppOptions): Promise<FastifyInstanc
 
   await app.register(boardNoticesRoutes, {
     pool: options.pool,
+  });
+
+  await app.register(dispatchRoutes, {
+    pool: options.pool,
+    osrmClient,
+    appTimezone: options.appTimezone || process.env.APP_TIMEZONE || 'America/Mexico_City',
   });
 
   return app;

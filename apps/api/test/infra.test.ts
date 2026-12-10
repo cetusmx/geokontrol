@@ -83,6 +83,52 @@ describe('Infrastructure, INV-15 DDL, and OSRM isolation', () => {
     expect(m5).toContain('(order_id)');
     expect(m5).toContain('DROP TABLE IF EXISTS order_board_notices');
   });
+  it('verifies E02-S1 migrations 202612090001..0002 are reversible and contain zero empresa_id (INV-15)', async () => {
+    const migrationsDir = path.join(REPO_ROOT, 'infra', 'migrations');
+    const catalogs = await fs.readFile(
+      path.join(migrationsDir, '202612090001_dispatch_catalogs.sql'),
+      'utf8',
+    );
+    const shipments = await fs.readFile(
+      path.join(migrationsDir, '202612090002_dispatch_shipments.sql'),
+      'utf8',
+    );
+
+    for (const sql of [catalogs, shipments]) {
+      expect(sql).toContain('-- migrate:up');
+      expect(sql).toContain('-- migrate:down');
+      expect(sql.toLowerCase()).not.toContain('empresa_id');
+    }
+
+    expect(catalogs).toContain('CREATE TABLE units');
+    expect(catalogs).toContain('CREATE TABLE operators');
+    expect(catalogs).toContain('CREATE TABLE assistants');
+    expect(catalogs).toContain('CREATE TABLE fuel_stations');
+    expect(catalogs).toContain('CREATE TABLE warehouses');
+    expect(catalogs).toContain('loading_minutes INTEGER NOT NULL DEFAULT 30');
+    expect(catalogs).toContain('stop_service_minutes INTEGER NOT NULL DEFAULT 15');
+    expect(catalogs).toContain('dispatch_reservation_minutes INTEGER NOT NULL DEFAULT 20');
+    expect(catalogs).toContain('dispatch_settings_updated_by UUID REFERENCES users(id)');
+    expect(catalogs).toContain('DROP TABLE IF EXISTS warehouses');
+    expect(catalogs).toContain('DROP COLUMN IF EXISTS stop_service_minutes');
+
+    expect(shipments).toContain('CREATE TABLE dispatch_shipments');
+    expect(shipments).toContain(
+      'CREATE UNIQUE INDEX dispatch_shipments_lat_lng_uidx ON dispatch_shipments (lat, lng)',
+    );
+    expect(shipments).toContain(
+      'ALTER TABLE orders ADD COLUMN shipment_id UUID REFERENCES dispatch_shipments(id)',
+    );
+    expect(shipments).toContain('CREATE TABLE dispatch_reservations');
+    expect(shipments).toContain('CREATE UNIQUE INDEX dispatch_reservations_active_shipment_uidx');
+    expect(shipments).toContain('WHERE released_at IS NULL');
+    expect(shipments).toContain('CREATE TABLE dispatch_events');
+    expect(shipments).toContain("CHECK (entity_type IN ('trip', 'shipment'))");
+    expect(shipments).toContain('DROP TABLE IF EXISTS dispatch_events');
+    expect(shipments).toContain('DROP COLUMN IF EXISTS shipment_id');
+    expect(shipments).toContain('DROP TABLE IF EXISTS dispatch_reservations');
+    expect(shipments).toContain('DROP TABLE IF EXISTS dispatch_shipments');
+  });
 });
 
 describe('Password scrypt hashing & migration guard', () => {
@@ -136,6 +182,8 @@ describe('Password scrypt hashing & migration guard', () => {
               { version: '202612080003' },
               { version: '202612080004' },
               { version: '202612080005' },
+              { version: '202612090001' },
+              { version: '202612090002' },
             ],
           }),
         } as never,

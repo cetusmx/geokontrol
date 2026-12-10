@@ -589,3 +589,124 @@ export const ErrorEnvelopeSchema = z.object({
   message: z.string(),
   fields: z.record(z.string(), z.array(z.string())).optional(),
 });
+
+/**
+ * Envíos del despacho (E02-S1). El envío agrupa pedidos por coordenada
+ * persistida, nunca por cliente ni punto de entrega (AD-20, E02-REQ-05).
+ */
+export const SHIPMENT_ORDER_STATUSES = [
+  'capturado',
+  'asignado',
+  'cancelacion_solicitada',
+] as const;
+export type ShipmentOrderStatus = (typeof SHIPMENT_ORDER_STATUSES)[number];
+
+export const ShipmentOrderRefSchema = z.object({
+  id: z.string().uuid(),
+  erpFolio: z.string(),
+  customerId: z.string().uuid(),
+  customerNameSnapshot: z.string(),
+  deliveryAddressSnapshot: z.string(),
+  deliveryLat: z.number(),
+  deliveryLng: z.number(),
+  contactPhone: z.string(),
+  deliveryWindowText: z.string(),
+  jointDeliveryGroupId: z.string().uuid().nullable(),
+  probableDeliveryDate: z.string(),
+  status: z.enum(SHIPMENT_ORDER_STATUSES),
+});
+export type ShipmentOrderRef = z.infer<typeof ShipmentOrderRefSchema>;
+
+export const DispatchReservationSummarySchema = z.object({
+  supervisorId: z.string().uuid(),
+  supervisorName: z.string(),
+  draftId: z.string().uuid().nullable(),
+  reservedAt: z.string(),
+  expiresAt: z.string(),
+  mine: z.boolean(),
+});
+export type DispatchReservationSummary = z.infer<typeof DispatchReservationSummarySchema>;
+
+export const DispatchTripSummaryRefSchema = z.object({
+  tripId: z.string().uuid(),
+  tripNumber: z.number().int(),
+  status: z.enum(['asignado', 'en_curso', 'cerrado', 'cancelado']),
+});
+export type DispatchTripSummaryRef = z.infer<typeof DispatchTripSummaryRefSchema>;
+
+export const DispatchShipmentSchema = z.object({
+  id: z.string().uuid(),
+  deliveryPointId: z.string().uuid().nullable(),
+  lat: z.number(),
+  lng: z.number(),
+  orderCount: z.number().int().nonnegative(),
+  customerCount: z.number().int().nonnegative(),
+  orderIds: z.array(z.string().uuid()),
+  jointDelivery: z.boolean(),
+  earliestDeliveryDate: z.string(),
+  etaSeconds: z.number().int().nullable(),
+  distanceMeters: z.number().int().nullable(),
+  orders: z.array(ShipmentOrderRefSchema),
+  reservation: DispatchReservationSummarySchema.nullable(),
+  activeTrip: DispatchTripSummaryRefSchema.nullable(),
+});
+export type DispatchShipment = z.infer<typeof DispatchShipmentSchema>;
+
+export const DispatchShipmentDateSchema = z
+  .string()
+  .trim()
+  .regex(/^\d{4}-\d{2}-\d{2}$/, 'La fecha debe tener formato YYYY-MM-DD.')
+  .refine(isValidCalendarDate, 'La fecha no es válida.')
+  .optional();
+
+export const ListDispatchShipmentsQuerySchema = z.object({
+  date: DispatchShipmentDateSchema,
+  includeOverdue: z
+    .enum(['true', 'false'])
+    .optional()
+    .transform((value) => value !== 'false'),
+});
+export type ListDispatchShipmentsQuery = z.input<typeof ListDispatchShipmentsQuerySchema>;
+
+export const SuggestedShipmentPairSchema = z.object({
+  aShipmentId: z.string().uuid(),
+  bShipmentId: z.string().uuid(),
+  distanceMeters: z.number().int().nonnegative(),
+});
+export type SuggestedShipmentPair = z.infer<typeof SuggestedShipmentPairSchema>;
+
+export const ListDispatchShipmentsResponseSchema = z.object({
+  items: z.array(DispatchShipmentSchema),
+  overdue: z.array(DispatchShipmentSchema),
+  suggestedPairs: z.array(SuggestedShipmentPairSchema),
+  counts: z.object({
+    today: z.number().int().nonnegative(),
+    upcoming: z.number().int().nonnegative(),
+    overdue: z.number().int().nonnegative(),
+  }),
+});
+export type ListDispatchShipmentsResponse = z.infer<typeof ListDispatchShipmentsResponseSchema>;
+
+export const DispatchShipmentIdParamsSchema = z.object({
+  id: z.string().uuid('ID de envío inválido.'),
+});
+
+export const DispatchShipmentRouteResponseSchema = z.object({
+  outcome: OsrmOutcomeSchema,
+  distanceMeters: z.number().int().nullable(),
+  durationSeconds: z.number().int().nullable(),
+  geometry: z.array(RoutePointSchema).nullable(),
+});
+export type DispatchShipmentRouteResponse = z.infer<typeof DispatchShipmentRouteResponseSchema>;
+
+export const MergeDispatchShipmentRequestSchema = z.object({
+  targetShipmentId: z.string().uuid('targetShipmentId inválido.'),
+});
+export type MergeDispatchShipmentRequest = z.infer<typeof MergeDispatchShipmentRequestSchema>;
+
+export const MergeDispatchShipmentResponseSchema = z.object({
+  shipment: DispatchShipmentSchema,
+  mergedShipmentIds: z.array(z.string().uuid()),
+});
+export type MergeDispatchShipmentResponse = z.infer<typeof MergeDispatchShipmentResponseSchema>;
+

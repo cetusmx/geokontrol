@@ -11,6 +11,7 @@ import { RoleShell } from './components/RoleShell.js';
 import { AdminCompanyPage } from './pages/AdminCompanyPage.js';
 import { AdminUsersPage } from './pages/AdminUsersPage.js';
 import { ChangePasswordPage } from './pages/ChangePasswordPage.js';
+import { DispatchPage } from './pages/DispatchPage.js';
 import { LoginPage } from './pages/LoginPage.js';
 import { MostradorPage } from './pages/MostradorPage.js';
 
@@ -109,12 +110,8 @@ export function AppRoutes() {
       <Route
         path="/despacho"
         element={
-          <RequireRole roles={['supervisor']}>
-            <RoleShell
-              expectedRole="supervisor"
-              title="Despacho y monitoreo"
-              subtitle="Superficie reservada para agrupación y asignación de flota (E02)."
-            />
+          <RequireRole roles={['supervisor', 'dueno']}>
+            <DispatchPage />
           </RequireRole>
         }
       />

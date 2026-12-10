@@ -47,6 +47,8 @@ const MIGRATION_FILES = [
   { version: '202612080003', file: '202612080003_orders_and_audit.sql' },
   { version: '202612080004', file: '202612080004_delivery_references.sql' },
   { version: '202612080005', file: '202612080005_order_board_notices.sql' },
+  { version: '202612090001', file: '202612090001_dispatch_catalogs.sql' },
+  { version: '202612090002', file: '202612090002_dispatch_shipments.sql' },
 ] as const;
 
 describe.skipIf(!TEST_DB_URL)('PostgreSQL 18 integration & concurrency suite', () => {
@@ -1301,4 +1303,368 @@ describe.skipIf(!TEST_DB_URL)('PostgreSQL 18 integration & concurrency suite', (
     expect(futureNotices.statusCode).toBe(200);
     expect(futureNotices.json().items).toEqual([]);
   });
+
+  it('supports E02-S1 shipment grouping by coordinate, unique pin index, merge, and reservation/trip fixtures on PostgreSQL 18', async () => {
+    await seedInitialAdmin({
+      pool,
+      username: 'r.salazar',
+      fullName: 'Roberto Salazar',
+      password: 'AdminPassword123!',
+    });
+
+    osrmMockHandler = async () =>
+      new Response(
+        JSON.stringify({
+          code: 'Ok',
+          routes: [
+            {
+              duration: 1800,
+              distance: 24600,
+              geometry: {
+                type: 'LineString',
+                coordinates: [
+                  [-101.62184, 21.10421],
+                  [-101.65, 21.11],
+                  [-101.6833, 21.1167],
+                ],
+              },
+            },
+          ],
+          waypoints: [{ distance: 8 }, { distance: 35 }],
+        }),
+        { status: 200 },
+      );
+
+    const adminLogin = await app.inject({
+      method: 'POST',
+      url: '/api/v1/auth/login',
+      payload: { username: 'r.salazar', password: 'AdminPassword123!' },
+    });
+    expect(adminLogin.statusCode).toBe(200);
+    const adminCookie = parseSetCookieValue(adminLogin.headers['set-cookie']);
+
+    const setCompany = await app.inject({
+      method: 'PUT',
+      url: '/api/v1/admin/company',
+      cookies: { [SESSION_COOKIE_NAME]: adminCookie },
+      payload: {
+        legalName: 'Materiales SA',
+        tradeName: 'Matriz',
+        addressText: 'Blvd 1',
+        distCenterLat: 21.10421,
+        distCenterLng: -101.62184,
+      },
+    });
+    expect(setCompany.statusCode).toBe(200);
+
+    const createRoleUser = async (username: string, role: 'supervisor' | 'dueno' | 'vendedor') => {
+      const created = await app.inject({
+        method: 'POST',
+        url: '/api/v1/admin/users',
+        cookies: { [SESSION_COOKIE_NAME]: adminCookie },
+        payload: {
+          username,
+          fullName: username,
+          role,
+          temporaryPassword: 'TempDispatch123!',
+        },
+      });
+      expect(created.statusCode).toBe(201);
+      const loginRes = await app.inject({
+        method: 'POST',
+        url: '/api/v1/auth/login',
+        payload: { username, password: 'TempDispatch123!' },
+      });
+      const cookie = parseSetCookieValue(loginRes.headers['set-cookie']);
+      await app.inject({
+        method: 'POST',
+        url: '/api/v1/auth/change-password',
+        cookies: { [SESSION_COOKIE_NAME]: cookie },
+        payload: { currentPassword: 'TempDispatch123!', newPassword: 'DispatchFinal123!' },
+      });
+      return cookie;
+    };
+
+    const supervisorCookie = await createRoleUser('s.dispatch', 'supervisor');
+    const duenoCookie = await createRoleUser('d.dispatch', 'dueno');
+    const vendorCookie = await createRoleUser('v.dispatch', 'vendedor');
+
+    const todayMx = getTodayInTimezone('America/Mexico_City');
+    const yesterdayMx = getTodayInTimezone(
+      'America/Mexico_City',
+      new Date(Date.now() - 86_400_000),
+    );
+
+    const createOrder = async (
+      folio: string,
+      coords: { lat: number; lng: number },
+      date = todayMx,
+    ) => {
+      const validation = await app.inject({
+        method: 'POST',
+        url: '/api/v1/orders/validate-pin',
+        cookies: { [SESSION_COOKIE_NAME]: vendorCookie },
+        payload: coords,
+      });
+      expect(validation.statusCode).toBe(200);
+      const res = await app.inject({
+        method: 'POST',
+        url: '/api/v1/orders',
+        cookies: { [SESSION_COOKIE_NAME]: vendorCookie },
+        payload: {
+          erpFolio: folio,
+          probableDeliveryDate: date,
+          customerName: `Cliente ${folio}`,
+          deliveryAddressText: `Calle ${folio} 100`,
+          contactPhone: '477 222 3344',
+          deliveryWindowText: '09:00 a 14:00',
+          lat: coords.lat,
+          lng: coords.lng,
+          validationId: validation.json().validationId,
+        },
+      });
+      expect(res.statusCode).toBe(201);
+      return res.json().order as { id: string; customerId: string; deliveryPointId: string };
+    };
+
+    const shared = { lat: 21.11, lng: -101.63 };
+    const o1 = await createOrder('DSP-1', shared);
+    const o2 = await createOrder('DSP-2', shared);
+    const nearby = await createOrder('DSP-3', { lat: 21.1101, lng: -101.63 });
+    const far = await createOrder('DSP-4', { lat: 21.25, lng: -101.75 });
+    const overdueOrder = await createOrder('DSP-5', { lat: 21.35, lng: -101.85 });
+    await pool.query('UPDATE orders SET probable_delivery_date = $2::date WHERE id = $1', [
+      overdueOrder.id,
+      yesterdayMx,
+    ]);
+    const cancelledOrder = await createOrder('DSP-6', { lat: 21.45, lng: -101.95 });
+    await pool.query(`UPDATE orders SET status = 'cancelado' WHERE id = $1`, [cancelledOrder.id]);
+
+    // Vendedor no puede leer el despacho.
+    const vendorList = await app.inject({
+      method: 'GET',
+      url: '/api/v1/dispatch/shipments',
+      cookies: { [SESSION_COOKIE_NAME]: vendorCookie },
+    });
+    expect(vendorList.statusCode).toBe(403);
+
+    const listRes = await app.inject({
+      method: 'GET',
+      url: '/api/v1/dispatch/shipments',
+      cookies: { [SESSION_COOKIE_NAME]: supervisorCookie },
+    });
+    expect(listRes.statusCode).toBe(200);
+    const list = listRes.json() as {
+      items: Array<{
+        id: string;
+        orderCount: number;
+        customerCount: number;
+        orderIds: string[];
+        jointDelivery: boolean;
+        earliestDeliveryDate: string;
+      }>;
+      overdue: Array<{ id: string; orderIds: string[]; earliestDeliveryDate: string }>;
+      suggestedPairs: Array<{ aShipmentId: string; bShipmentId: string; distanceMeters: number }>;
+      counts: { today: number; upcoming: number; overdue: number };
+    };
+
+    const ownerList = await app.inject({
+      method: 'GET',
+      url: '/api/v1/dispatch/shipments',
+      cookies: { [SESSION_COOKIE_NAME]: duenoCookie },
+    });
+    expect(ownerList.statusCode).toBe(200);
+
+    const sharedShipment = list.items.find((item) => item.orderIds.includes(o1.id))!;
+    expect(sharedShipment).toBeDefined();
+    expect(sharedShipment.orderCount).toBe(2);
+    expect(sharedShipment.customerCount).toBe(2);
+    expect(sharedShipment.orderIds.sort()).toEqual([o1.id, o2.id].sort());
+    expect(sharedShipment.earliestDeliveryDate).toBe(todayMx);
+
+    expect(list.overdue).toHaveLength(1);
+    expect(list.overdue[0]!.orderIds).toEqual([overdueOrder.id]);
+    expect(list.counts.overdue).toBe(1);
+
+    // Los pedidos cancelados nunca se materializan.
+    const cancelledRow = await pool.query<{ shipment_id: string | null }>(
+      'SELECT shipment_id FROM orders WHERE id = $1',
+      [cancelledOrder.id],
+    );
+    expect(cancelledRow.rows[0]!.shipment_id).toBeNull();
+
+    // El índice único (lat, lng) es la garantía de AD-20.
+    const sharedRow = await pool.query<{ lat: string; lng: string }>(
+      'SELECT lat, lng FROM dispatch_shipments WHERE id = $1',
+      [sharedShipment.id],
+    );
+    await expect(
+      pool.query('INSERT INTO dispatch_shipments (lat, lng) VALUES ($1, $2)', [
+        sharedRow.rows[0]!.lat,
+        sharedRow.rows[0]!.lng,
+      ]),
+    ).rejects.toMatchObject({ code: '23505' });
+
+    // El par a 30 m se propone, no se une.
+    const nearbyShipmentId = (
+      await pool.query<{ shipment_id: string }>('SELECT shipment_id FROM orders WHERE id = $1', [
+        nearby.id,
+      ])
+    ).rows[0]!.shipment_id;
+    expect(nearbyShipmentId).not.toBe(sharedShipment.id);
+    expect(
+      list.suggestedPairs.some(
+        (pair) =>
+          (pair.aShipmentId === sharedShipment.id && pair.bShipmentId === nearbyShipmentId) ||
+          (pair.bShipmentId === sharedShipment.id && pair.aShipmentId === nearbyShipmentId),
+      ),
+    ).toBe(true);
+
+    // Ruta efímera: no escribe validaciones ni incidentes.
+    const validationsBefore = await pool.query<{ count: string }>(
+      'SELECT count(*)::text AS count FROM osrm_validations',
+    );
+    const routeRes = await app.inject({
+      method: 'GET',
+      url: `/api/v1/dispatch/shipments/${sharedShipment.id}/route`,
+      cookies: { [SESSION_COOKIE_NAME]: supervisorCookie },
+    });
+    expect(routeRes.statusCode).toBe(200);
+    expect(routeRes.json().outcome).toBe('ruta_disponible');
+    expect(routeRes.json().durationSeconds).toBe(1800);
+    expect(routeRes.json().geometry).toHaveLength(3);
+    const validationsAfter = await pool.query<{ count: string }>(
+      'SELECT count(*)::text AS count FROM osrm_validations',
+    );
+    expect(validationsAfter.rows[0]!.count).toBe(validationsBefore.rows[0]!.count);
+
+    // Dos aperturas simultáneas: la materialización no duplica el envío ni deja
+    // pedidos huérfanos, porque la coordenada es la identidad (AD-20, E02-REQ-05).
+    const raceOrder = await createOrder('DSP-7', { lat: 21.52, lng: -101.42 });
+    const [openA, openB] = await Promise.all([
+      app.inject({
+        method: 'GET',
+        url: '/api/v1/dispatch/shipments',
+        cookies: { [SESSION_COOKIE_NAME]: supervisorCookie },
+      }),
+      app.inject({
+        method: 'GET',
+        url: '/api/v1/dispatch/shipments',
+        cookies: { [SESSION_COOKIE_NAME]: duenoCookie },
+      }),
+    ]);
+    expect(openA.statusCode).toBe(200);
+    expect(openB.statusCode).toBe(200);
+    const raceShipment = await pool.query<{ shipment_id: string | null }>(
+      'SELECT shipment_id FROM orders WHERE id = $1',
+      [raceOrder.id],
+    );
+    expect(raceShipment.rows[0]!.shipment_id).not.toBeNull();
+    const raceShipmentCount = await pool.query<{ count: number }>(
+      'SELECT count(*)::int AS count FROM dispatch_shipments WHERE lat = $1 AND lng = $2',
+      [21.52, -101.42],
+    );
+    expect(raceShipmentCount.rows[0]!.count).toBe(1);
+    const orphanOrders = await pool.query<{ count: number }>(
+      "SELECT count(*)::int AS count FROM orders WHERE status = 'capturado' AND shipment_id IS NULL",
+    );
+    expect(orphanOrders.rows[0]!.count).toBe(0);
+
+    // Fusión real: pedidos al conservado, sobrante eliminado y bitácora con autor.
+    const mergeRes = await app.inject({
+      method: 'POST',
+      url: `/api/v1/dispatch/shipments/${sharedShipment.id}/merge`,
+      cookies: { [SESSION_COOKIE_NAME]: supervisorCookie },
+      payload: { targetShipmentId: nearbyShipmentId },
+    });
+    expect(mergeRes.statusCode).toBe(200);
+    expect(mergeRes.json().mergedShipmentIds).toEqual([nearbyShipmentId]);
+    expect(mergeRes.json().shipment.orderCount).toBe(3);
+    expect(mergeRes.json().shipment.customerCount).toBe(3);
+
+    const absorbedOrders = await pool.query<{ count: string }>(
+      'SELECT count(*)::text AS count FROM orders WHERE shipment_id = $1',
+      [nearbyShipmentId],
+    );
+    expect(absorbedOrders.rows[0]!.count).toBe('0');
+    const absorbedShipment = await pool.query<{ count: string }>(
+      'SELECT count(*)::text AS count FROM dispatch_shipments WHERE id = $1',
+      [nearbyShipmentId],
+    );
+    expect(absorbedShipment.rows[0]!.count).toBe('0');
+    const mergedEvent = await pool.query<{
+      event_type: string;
+      entity_id: string;
+      author_id: string;
+      payload: { absorbedShipmentId: string };
+    }>(
+      `SELECT event_type, entity_id, author_id, payload
+       FROM dispatch_events
+       WHERE entity_type = 'shipment' AND entity_id = $1`,
+      [sharedShipment.id],
+    );
+    expect(mergedEvent.rows).toHaveLength(1);
+    expect(mergedEvent.rows[0]!.event_type).toBe('shipment_merged');
+    expect(mergedEvent.rows[0]!.payload.absorbedShipmentId).toBe(nearbyShipmentId);
+
+    // Fusionar pines lejanos se rechaza sin mover pedidos.
+    const farShipmentId = (
+      await pool.query<{ shipment_id: string }>('SELECT shipment_id FROM orders WHERE id = $1', [
+        far.id,
+      ])
+    ).rows[0]!.shipment_id;
+    const tooFar = await app.inject({
+      method: 'POST',
+      url: `/api/v1/dispatch/shipments/${sharedShipment.id}/merge`,
+      cookies: { [SESSION_COOKIE_NAME]: supervisorCookie },
+      payload: { targetShipmentId: farShipmentId },
+    });
+    expect(tooFar.statusCode).toBe(409);
+    expect(tooFar.json().code).toBe('SHIPMENT_MERGE_TOO_FAR');
+    const farOrders = await pool.query<{ count: string }>(
+      'SELECT count(*)::text AS count FROM orders WHERE shipment_id = $1',
+      [farShipmentId],
+    );
+    expect(farOrders.rows[0]!.count).toBe('1');
+
+    // Fixture de reserva ajena: bloquea la fusión.
+    const duenoRow = await pool.query<{ id: string }>(
+      `SELECT id FROM users WHERE lower(username) = 'd.dispatch'`,
+    );
+    await pool.query(
+      `INSERT INTO dispatch_reservations (shipment_id, draft_id, supervisor_id, expires_at, last_action_at)
+       VALUES ($1, uuidv7(), $2, now() + interval '10 minutes', now())`,
+      [farShipmentId, duenoRow.rows[0]!.id],
+    );
+    const reservedMerge = await app.inject({
+      method: 'POST',
+      url: `/api/v1/dispatch/shipments/${sharedShipment.id}/merge`,
+      cookies: { [SESSION_COOKIE_NAME]: supervisorCookie },
+      payload: { targetShipmentId: farShipmentId },
+    });
+    expect(reservedMerge.statusCode).toBe(409);
+    expect(reservedMerge.json().code).toBe('SHIPMENT_RESERVED');
+    await pool.query('DELETE FROM dispatch_reservations WHERE shipment_id = $1', [farShipmentId]);
+
+    // Fixture de pedido `asignado`: bloquea la fusión con otro envío a 30 m.
+    const tripOrder = await createOrder('DSP-7', { lat: 21.1101, lng: -101.63 });
+    await app.inject({
+      method: 'GET',
+      url: '/api/v1/dispatch/shipments',
+      cookies: { [SESSION_COOKIE_NAME]: supervisorCookie },
+    });
+    const tripShipmentRes = await pool.query<{ shipment_id: string }>(
+      'SELECT shipment_id FROM orders WHERE id = $1',
+      [tripOrder.id],
+    );
+    await pool.query(`UPDATE orders SET status = 'asignado' WHERE id = $1`, [tripOrder.id]);
+    const tripMerge = await app.inject({
+      method: 'POST',
+      url: `/api/v1/dispatch/shipments/${sharedShipment.id}/merge`,
+      cookies: { [SESSION_COOKIE_NAME]: supervisorCookie },
+      payload: { targetShipmentId: tripShipmentRes.rows[0]!.shipment_id },
+    });
+    expect(tripMerge.statusCode).toBe(409);
+    expect(tripMerge.json().code).toBe('SHIPMENT_MERGE_DIFFERENT_TRIP');
+  }, 60_000);
 });

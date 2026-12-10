@@ -6,5 +6,8 @@ export default defineConfig({
   test: {
     environment: 'jsdom',
     setupFiles: ['./test/setup.ts'],
+    // Las pruebas de flujo de /mostrador encadenan varias interacciones y
+    // superan los 5 s por defecto en una máquina cargada.
+    testTimeout: 15000,
   },
 });

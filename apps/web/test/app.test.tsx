@@ -2,6 +2,7 @@ import { describe, expect, it, vi, beforeEach } from 'vitest';
 import { render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { MemoryRouter } from 'react-router-dom';
+import { getTodayInTimezone } from '@geokontrol/core';
 import { AuthProvider } from '../src/auth/AuthContext.js';
 import { AppRoutes } from '../src/App.js';
 
@@ -132,12 +133,89 @@ describe('Geokontrol Web E01-S1 flows', () => {
           distributionCenter: { lat: 21.1, lng: -101.6 },
         });
       }
+      if (url.includes('/dispatch/shipments')) {
+        return jsonResponse({
+          items: [],
+          overdue: [],
+          suggestedPairs: [],
+          counts: { today: 0, upcoming: 0, overdue: 0 },
+        });
+      }
       return jsonResponse({}, 404);
     });
 
     renderWithRoute('/admin/cuentas');
-    await screen.findByText('Despacho y monitoreo');
+    await screen.findByText('Despacho');
+    expect(screen.getByRole('tab', { name: /Envíos/ })).toBeInTheDocument();
     expect(screen.queryByText('+ Nueva cuenta')).not.toBeInTheDocument();
+  });
+
+  it('renders the dispatch console for /despacho to the dueno without merge actions', async () => {
+    const today = getTodayInTimezone('America/Mexico_City');
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
+      const url = String(input);
+      if (url.endsWith('/auth/me')) {
+        return jsonResponse({
+          user: {
+            id: '01950000-0000-7000-8000-000000000004',
+            username: 'd.torres',
+            fullName: 'Dueño General',
+            role: 'dueno',
+            mustChangePassword: false,
+          },
+          companyConfigured: true,
+          distributionCenter: { lat: 21.1, lng: -101.6 },
+        });
+      }
+      if (url.includes('/dispatch/shipments')) {
+        return jsonResponse({
+          items: [
+            {
+              id: '01950000-0000-7000-a000-000000000001',
+              deliveryPointId: null,
+              lat: 21.11,
+              lng: -101.63,
+              orderCount: 1,
+              customerCount: 1,
+              orderIds: ['01950000-0000-7000-8000-000000000011'],
+              jointDelivery: false,
+              earliestDeliveryDate: today,
+              etaSeconds: 1800,
+              distanceMeters: 24600,
+              orders: [
+                {
+                  id: '01950000-0000-7000-8000-000000000011',
+                  erpFolio: 'F-1035',
+                  customerId: '01950000-0000-7000-9000-000000000011',
+                  customerNameSnapshot: 'Materiales Pérez',
+                  deliveryAddressSnapshot: 'Blvd. Tula 1200',
+                  deliveryLat: 21.11,
+                  deliveryLng: -101.63,
+                  contactPhone: '477 123 4567',
+                  deliveryWindowText: '09:00 a 14:00',
+                  jointDeliveryGroupId: null,
+                  probableDeliveryDate: today,
+                  status: 'capturado',
+                },
+              ],
+              reservation: null,
+              activeTrip: null,
+            },
+          ],
+          overdue: [],
+          suggestedPairs: [],
+          counts: { today: 1, upcoming: 0, overdue: 0 },
+        });
+      }
+      return jsonResponse({}, 404);
+    });
+
+    renderWithRoute('/despacho');
+    await screen.findByText('Materiales Pérez');
+
+    expect(screen.getByRole('tab', { name: /Envíos/ })).toBeInTheDocument();
+    expect(screen.getByTestId('dispatch-today-count')).toHaveTextContent('1');
+    expect(screen.queryByRole('button', { name: 'Unir en una parada' })).not.toBeInTheDocument();
   });
 
   it('allows admin to toggle sidebar, handle LAST_ACTIVE_ADMIN_PROTECTED alert, and configure company coordinates', async () => {

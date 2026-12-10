@@ -7,12 +7,15 @@ import {
   type CreateOrderResponse,
   type CreateUserRequest,
   type CustomerSearchResponse,
+  type DispatchShipmentRouteResponse,
   type ErrorEnvelope,
   type GetOrderDetailResponse,
+  type ListDispatchShipmentsResponse,
   type ListOrdersResponse,
   type ListUsersResponse,
   type LoginRequest,
   type LoginResponse,
+  type MergeDispatchShipmentResponse,
   type OrderStatus,
   type PatchOrderRequest,
   type PatchOrderResponse,
@@ -275,6 +278,44 @@ export const api = {
     return requestJson<CancelOrderResponse>(`/orders/${id}/request-cancellation`, {
       method: 'POST',
       body: JSON.stringify({ reason: body?.reason ?? null }),
+    });
+  },
+
+  listDispatchShipments(
+    params?: { date?: string; includeOverdue?: boolean },
+    options?: { signal?: AbortSignal },
+  ): Promise<ListDispatchShipmentsResponse> {
+    const search = new URLSearchParams();
+    if (params?.date) search.set('date', params.date);
+    if (params?.includeOverdue !== undefined) {
+      search.set('includeOverdue', params.includeOverdue ? 'true' : 'false');
+    }
+    const qs = search.toString();
+    return requestJson<ListDispatchShipmentsResponse>(
+      `/dispatch/shipments${qs ? `?${qs}` : ''}`,
+      { method: 'GET', signal: options?.signal },
+    );
+  },
+
+  getShipmentRoute(
+    id: string,
+    options?: { signal?: AbortSignal },
+  ): Promise<DispatchShipmentRouteResponse> {
+    return requestJson<DispatchShipmentRouteResponse>(`/dispatch/shipments/${id}/route`, {
+      method: 'GET',
+      signal: options?.signal,
+    });
+  },
+
+  mergeShipments(
+    id: string,
+    targetShipmentId: string,
+    options?: { signal?: AbortSignal },
+  ): Promise<MergeDispatchShipmentResponse> {
+    return requestJson<MergeDispatchShipmentResponse>(`/dispatch/shipments/${id}/merge`, {
+      method: 'POST',
+      body: JSON.stringify({ targetShipmentId }),
+      signal: options?.signal,
     });
   },
 };

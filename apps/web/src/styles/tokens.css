@@ -22,6 +22,13 @@
   --map-bg: #EBF1F6;
   --map-grid: #DCE5EE;
   --map-road: #FFFFFF;
+  /* Paleta fija por envío: el color no se persiste ni se liga al cliente. */
+  --c1: #B45309;
+  --c2: #6D28D9;
+  --c3: #0F766E;
+  --c4: #BE185D;
+  --c5: #4D7C0F;
+  --c6: #7C2D12;
 }
 
 .dark {
@@ -46,6 +53,12 @@
   --map-bg: #0F1A26;
   --map-grid: #182738;
   --map-road: #203347;
+  --c1: #FBBF24;
+  --c2: #C084FC;
+  --c3: #2DD4BF;
+  --c4: #F472B6;
+  --c5: #A3E635;
+  --c6: #FB923C;
 }
 
 body {

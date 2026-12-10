@@ -384,8 +384,10 @@ describe('MostradorPage E01-S2 flows', () => {
 
     // Second validate-pin fails (500) -> old ruta_disponible stays cleared, Guardar remains disabled
     resolveSecond(jsonResponse({ code: 'INTERNAL_ERROR', message: 'Fallo temporal' }, 500));
-    await screen.findByRole('alert');
-    expect(screen.getByTestId('pin-result-card')).toHaveAttribute('data-state', 'pending');
+    await waitFor(() => {
+      expect(screen.getByTestId('pin-result-card')).toHaveAttribute('data-state', 'pending');
+    });
+    expect(screen.getByRole('alert')).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Guardar pedido' })).toBeDisabled();
     expect(coordsBefore).toContain('21.');
     expect(screen.getByTestId('pin-result-card')).toHaveTextContent(
