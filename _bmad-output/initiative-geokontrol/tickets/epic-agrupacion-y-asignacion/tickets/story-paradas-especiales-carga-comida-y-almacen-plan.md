@@ -3,7 +3,7 @@ title: 'Paradas especiales: carga, comida y almacén (E02-S4)'
 type: feature
 ticket: '4'
 created: '2026-12-10'
-status: built
+status: done
 baseline_revision: 'e0468887ed5b4ff95dfd3a202901a5b7b5c1c1ca'
 route: full
 route_source: auto

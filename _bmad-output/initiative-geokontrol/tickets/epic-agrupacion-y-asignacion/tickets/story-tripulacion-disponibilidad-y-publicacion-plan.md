@@ -3,7 +3,7 @@ title: 'Tripulación, disponibilidad y publicación (E02-S3)'
 type: feature
 ticket: '3'
 created: '2026-12-10'
-status: built
+status: done
 baseline_revision: '56f9a7eb635df0d849a42ea6cb495c5ba88476bf'
 route: full
 route_source: auto
