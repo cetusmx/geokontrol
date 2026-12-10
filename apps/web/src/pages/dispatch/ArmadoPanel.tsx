@@ -64,7 +64,7 @@ function formatDistanceLabel(meters: number): string {
   return `${(meters / 1000).toFixed(1)} km`;
 }
 
-/** Pin del catálogo con la misma precisión que se guarda (NUMERIC(9,6)). */
+/** Pin del catálogo con cinco decimales: alcanza para ubicarlo en la lista. */
 function formatPin(lat: number, lng: number): string {
   return `${lat.toFixed(5)}, ${lng.toFixed(5)}`;
 }

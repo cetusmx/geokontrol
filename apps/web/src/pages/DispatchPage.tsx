@@ -1487,20 +1487,26 @@ export function DispatchPage() {
 
   const planLegs = useMemo(() => {
     if (!plan) return [];
-    // Solo las paradas con pin: la comida no abre tramo (E02-REQ-34).
+    // Los tramos salen del plan, no de la vista: `buildPlanMapLegs` espera un
+    // nodo por parada ruteable más los dos del centro, y una parada fuera del
+    // plan (tomada por otro supervisor) desplazaría la geometría recibida.
+    // Solo las paradas con pin abren tramo; la comida no (E02-REQ-34).
+    const routable = plan.stops.flatMap((planStop) =>
+      planStop.lat === null || planStop.lng === null
+        ? []
+        : [{ clientId: planStop.clientId, lat: planStop.lat, lng: planStop.lng }],
+    );
     return buildPlanMapLegs({
       center: mapCenter,
-      stops: planStops.map((planStop) => ({
-        clientId: planStop.clientId,
-        lat: planStop.lat,
-        lng: planStop.lng,
-        color: legColorByClientId.get(planStop.clientId) ?? centerColor,
+      stops: routable.map((stop) => ({
+        ...stop,
+        color: legColorByClientId.get(stop.clientId) ?? centerColor,
       })),
       legs: plan.route.legs,
       geometry: plan.route.geometry,
       centerColor,
     });
-  }, [plan, planStops, legColorByClientId, mapCenter, centerColor]);
+  }, [plan, legColorByClientId, mapCenter, centerColor]);
 
   const candidatePins = useMemo(() => {
     if (mode !== 'add') return [];
