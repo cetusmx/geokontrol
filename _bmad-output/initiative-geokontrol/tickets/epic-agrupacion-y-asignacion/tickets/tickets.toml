@@ -136,8 +136,8 @@ refine = true
 id = 5
 type = "story"
 title = "Vida del viaje y cancelación"
-description = "El supervisor edita el viaje hasta el arranque, lo anula devolviendo pedidos a `capturado`, corrige la tripulación después sin cambiar la unidad, concluye una cancelación solicitada —recalculando la ruta solo antes del arranque— y recibe el aviso del viaje que no arrancó."
-verify = "Un viaje `asignado` se edita y se anula antes del arranque (pedidos a `capturado`, unidad y operador libres); tras el arranque solo se corrige tripulación con autor y hora; una cancelación solicitada retira el pedido y elimina la parada vacía, y recalcula la ruta solo si el viaje sigue `asignado`, mientras que con el viaje `en_curso` conserva el plan vigente; y el viaje que pasa veinte minutos su hora de salida sin arrancar produce su aviso en el tablero."
+description = "Sobre el viaje guardado de las historias 2 a 4, el supervisor abre la pestaña `Viajes`, edita paradas y orden hasta el arranque, registra la salida, corrige la tripulación sin cambiar la unidad, anula un viaje no iniciado, concluye las cancelaciones que llegan del mostrador y ve en la franja de avisos el viaje que pasó su hora de salida sin arrancar; la historia abre también la costura interna por la que `E05` marca el arranque desde la telemetría."
+verify = "El supervisor abre `Viajes`, edita las paradas de un viaje asignado y registra la salida; el viaje pasa a solo lectura y solo admite corrección de tripulación, que deja bitácora sin cambiar la unidad ni el pedido. Anula otro viaje antes de arrancar y sus pedidos vuelven a `capturado` con unidad y operador libres. Con el despacho abierto llega una cancelación solicitada y, sin recargar, la franja la muestra: al atenderla, la parada vacía desaparece, la ruta se recalcula con versión nueva, el pedido queda `cancelado` y el aviso resuelto. Un tercer viaje que pasa veinte minutos su hora de salida aparece en la franja y desaparece al arrancar."
 covers = ["E02-REQ-23", "E02-REQ-24", "E02-REQ-25", "E02-REQ-26", "E02-REQ-27", "E02-REQ-29", "E02-REQ-30", "E02-REQ-43", "E02-REQ-44", "E02-REQ-45", "E02-REQ-46", "E02-REQ-54"]
 invariants = ["INV-3", "INV-15", "INV-19"]
 context = [
@@ -150,13 +150,15 @@ context = [
 references = [
   "design — _bmad-output/initiative-geokontrol/ux-system-geokontrol/DESIGN.md",
   "design — _bmad-output/initiative-geokontrol/tickets/epic-agrupacion-y-asignacion/ux-epic-agrupacion-y-asignacion/EXPERIENCE.md#component-patterns",
-  "design — _bmad-output/initiative-geokontrol/tickets/epic-agrupacion-y-asignacion/ux-epic-agrupacion-y-asignacion/EXPERIENCE.md#key-flows",
+  "design — _bmad-output/initiative-geokontrol/tickets/epic-agrupacion-y-asignacion/ux-epic-agrupacion-y-asignacion/EXPERIENCE.md#key-flows, sección E02-UJ-7",
   "design — _bmad-output/initiative-geokontrol/tickets/epic-agrupacion-y-asignacion/ux-epic-agrupacion-y-asignacion/EXPERIENCE.md#state-patterns",
   "design — _bmad-output/initiative-geokontrol/tickets/epic-agrupacion-y-asignacion/ux-epic-agrupacion-y-asignacion/EXPERIENCE.md#microcopy-and-accessibility",
   "design — _bmad-output/initiative-geokontrol/tickets/epic-agrupacion-y-asignacion/ux-epic-agrupacion-y-asignacion/mockups/despacho-supervisor.html",
   "architecture — _bmad-output/initiative-geokontrol/tickets/epic-agrupacion-y-asignacion/arch-epic-agrupacion-y-asignacion/arch-epic-agrupacion-y-asignacion.md#invariants-and-decisions (AD-23, AD-26, AD-28)",
+  "architecture — _bmad-output/initiative-geokontrol/tickets/epic-agrupacion-y-asignacion/arch-epic-agrupacion-y-asignacion/arch-epic-agrupacion-y-asignacion.md#ciclo-de-vida-del-viaje",
   "architecture — _bmad-output/initiative-geokontrol/tickets/epic-agrupacion-y-asignacion/arch-epic-agrupacion-y-asignacion/arch-epic-agrupacion-y-asignacion.md#el-reloj-del-viaje-se-ancla-en-la-salida-del-centro",
-  "contract — _bmad-output/initiative-geokontrol/tickets/epic-agrupacion-y-asignacion/arch-epic-agrupacion-y-asignacion/contract.yaml, groups viajes y tablero",
+  "architecture — _bmad-output/initiative-geokontrol/tickets/epic-agrupacion-y-asignacion/arch-epic-agrupacion-y-asignacion/arch-epic-agrupacion-y-asignacion.md#trazabilidad-de-los-actos-manuales",
+  "contract — _bmad-output/initiative-geokontrol/tickets/epic-agrupacion-y-asignacion/arch-epic-agrupacion-y-asignacion/contract.yaml, groups viajes, tablero e interno",
 ]
 after = [4]
 hitl = false
