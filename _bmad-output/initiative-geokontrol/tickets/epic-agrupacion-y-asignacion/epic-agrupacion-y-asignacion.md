@@ -113,8 +113,8 @@ El supervisor convierte pedidos pendientes en viajes asignados con paradas agrup
 | Story | Chunky Vertical Slice | Requirements Covered | Binding Invariants | OKRs Moved |
 |---|---|---|---|---|
 | **E02-S1 (1)** | Consola de despacho | E02-REQ-01..08 | INV-15 | — |
-| **E02-S2 (2)** | Armado de viaje con ruta y tiempos | E02-REQ-06, E02-REQ-09..22, E02-REQ-52, E02-REQ-53 | INV-10, INV-11, INV-12, INV-13, INV-15 | OKR-1 |
-| **E02-S3 (3)** | Tripulación, disponibilidad y publicación | E02-REQ-28, E02-REQ-36..40, E02-REQ-41, E02-REQ-42 | INV-15 | OKR-1 |
+| **E02-S2 (2)** | Armado de viaje con ruta y tiempos | E02-REQ-06, E02-REQ-09..22, E02-REQ-28, E02-REQ-36, E02-REQ-41, E02-REQ-52, E02-REQ-53 | INV-10, INV-11, INV-12, INV-13, INV-15 | OKR-1 |
+| **E02-S3 (3)** | Tripulación, disponibilidad y publicación | E02-REQ-37..40, E02-REQ-42 | INV-15 | OKR-1 |
 | **E02-S4 (4)** | Paradas especiales: carga, comida y almacén | E02-REQ-31..35, E02-REQ-47..51 | INV-15 | — |
 | **E02-S5 (5)** | Vida del viaje y cancelación | E02-REQ-23..27, E02-REQ-29, E02-REQ-30, E02-REQ-43..46, E02-REQ-54 | INV-3, INV-15, INV-19 | — |
 
@@ -162,3 +162,4 @@ El supervisor convierte pedidos pendientes en viajes asignados con paradas agrup
 - Decision: 2026-12-09 — La parada de gasolinera suma cero minutos de servicio (revisión del diseño, dueño): el PRD solo declara tiempo para comida y almacén. Es un optimismo declarado y aceptado; `service_minutes` es por parada y `E04` puede fijarle valor sin migración.
 - Decision: 2026-12-09 — `E02-REQ-06` se reparte por superficie: la historia 1 marca el vínculo en el listado y la historia 2 en el armado; la matriz de cobertura lo refleja en ambas.
 - Decision: 2026-12-09 — Secuencia de migraciones por historia: la 1 agrega `001` (catálogos y parámetros del despacho) y `002` (envíos, reservas y bitácora); la 2 agrega `003` (viajes). Así `003` nunca se aplica sin las referencias de `001` y las historias 3 y 4 consumen el esquema ya fijado (`AD-25`).
+- Decision: 2026-12-10 — El guardado del viaje se completa en la historia 2: unidad y operador obligatorios, pedidos a `asignado` y viaje consultable al guardar. `E02-REQ-28`, `E02-REQ-36` y `E02-REQ-41` pasan de la historia 3 a la 2, y la historia 3 conserva `E02-REQ-37`..`40` y `E02-REQ-42`. El armado exige tripulación para guardar, así que el corte anterior habría dejado la historia 2 sin resultado persistido. `GET /dispatch/catalogs` también se adelanta a la historia 2 por la misma razón.
