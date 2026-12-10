@@ -3,7 +3,7 @@ title: 'Armado de viaje con ruta y tiempos (E02-S2)'
 type: feature
 ticket: '2'
 created: '2026-12-10'
-status: built
+status: done
 baseline_revision: 'e233c64078209563b76ea1c9164f62fbc7695939'
 route: full
 route_source: auto
