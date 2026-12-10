@@ -429,6 +429,8 @@ export const ORDER_AUDIT_EVENT_TYPES = [
   'edited',
   'direct_cancelled',
   'cancellation_requested',
+  'assigned',
+  'assignment_cancelled',
 ] as const;
 export type OrderAuditEventType = (typeof ORDER_AUDIT_EVENT_TYPES)[number];
 export const OrderAuditEventTypeSchema = z.enum(ORDER_AUDIT_EVENT_TYPES);
@@ -709,4 +711,291 @@ export const MergeDispatchShipmentResponseSchema = z.object({
   mergedShipmentIds: z.array(z.string().uuid()),
 });
 export type MergeDispatchShipmentResponse = z.infer<typeof MergeDispatchShipmentResponseSchema>;
+
+/**
+ * Armado de viaje con ruta y tiempos (E02-S2). El orden, la ruta y las horas
+ * los calcula `apps/api`; la UI solo muestra el resultado (INV-11, INV-13).
+ */
+export const TRIP_STATUSES = ['asignado', 'en_curso', 'cerrado', 'cancelado'] as const;
+export type TripStatus = (typeof TRIP_STATUSES)[number];
+export const TripStatusSchema = z.enum(TRIP_STATUSES);
+
+export const TRIP_START_SOURCES = ['manual', 'telemetria'] as const;
+export type TripStartSource = (typeof TRIP_START_SOURCES)[number];
+export const TripStartSourceSchema = z.enum(TRIP_START_SOURCES);
+
+export const STOP_TYPES = ['entrega', 'gasolinera', 'comida', 'almacen'] as const;
+export type StopType = (typeof STOP_TYPES)[number];
+export const StopTypeSchema = z.enum(STOP_TYPES);
+
+export const ORDER_MODES = ['propuesto', 'manual'] as const;
+export type OrderMode = (typeof ORDER_MODES)[number];
+export const OrderModeSchema = z.enum(ORDER_MODES);
+
+export const OSRM_SERVICES = ['trip', 'route'] as const;
+export type OsrmService = (typeof OSRM_SERVICES)[number];
+export const OsrmServiceSchema = z.enum(OSRM_SERVICES);
+
+export const DISPATCH_EVENT_ENTITIES = ['trip', 'shipment'] as const;
+export type DispatchEventEntity = (typeof DISPATCH_EVENT_ENTITIES)[number];
+export const DispatchEventEntitySchema = z.enum(DISPATCH_EVENT_ENTITIES);
+
+export const DISPATCH_EVENT_TYPES = [
+  'trip_created',
+  'stops_updated',
+  'reordered',
+  'shipment_added',
+  'shipment_removed',
+  'special_stop_added',
+  'crew_corrected',
+  'trip_started',
+  'trip_closed',
+  'trip_cancelled',
+  'cancellation_concluded',
+  'shipment_merged',
+] as const;
+export type DispatchEventType = (typeof DISPATCH_EVENT_TYPES)[number];
+export const DispatchEventTypeSchema = z.enum(DISPATCH_EVENT_TYPES);
+
+/** Folio visible del viaje: `V-` y el consecutivo diario con dos dígitos. */
+export function formatTripFolio(tripNumber: number): string {
+  return `V-${String(tripNumber).padStart(2, '0')}`;
+}
+
+export const CatalogUnitSchema = z.object({
+  id: z.string().uuid(),
+  code: z.string(),
+  plate: z.string().nullable(),
+  isActive: z.boolean(),
+});
+export type CatalogUnit = z.infer<typeof CatalogUnitSchema>;
+
+export const CatalogOperatorSchema = z.object({
+  id: z.string().uuid(),
+  fullName: z.string(),
+  phone: z.string().nullable(),
+  isActive: z.boolean(),
+});
+export type CatalogOperator = z.infer<typeof CatalogOperatorSchema>;
+
+export const CatalogAssistantSchema = z.object({
+  id: z.string().uuid(),
+  fullName: z.string(),
+  isActive: z.boolean(),
+});
+export type CatalogAssistant = z.infer<typeof CatalogAssistantSchema>;
+
+export const CatalogFuelStationSchema = z.object({
+  id: z.string().uuid(),
+  name: z.string(),
+  lat: z.number(),
+  lng: z.number(),
+  isActive: z.boolean(),
+});
+export type CatalogFuelStation = z.infer<typeof CatalogFuelStationSchema>;
+
+export const CatalogWarehouseSchema = z.object({
+  id: z.string().uuid(),
+  name: z.string(),
+  lat: z.number(),
+  lng: z.number(),
+  loadingMinutes: z.number().int(),
+  isActive: z.boolean(),
+});
+export type CatalogWarehouse = z.infer<typeof CatalogWarehouseSchema>;
+
+export const DispatchCatalogsSchema = z.object({
+  units: z.array(CatalogUnitSchema),
+  operators: z.array(CatalogOperatorSchema),
+  assistants: z.array(CatalogAssistantSchema),
+  fuelStations: z.array(CatalogFuelStationSchema),
+  warehouses: z.array(CatalogWarehouseSchema),
+  settings: z.object({
+    stopServiceMinutes: z.number().int(),
+    dispatchReservationMinutes: z.number().int(),
+  }),
+});
+export type DispatchCatalogs = z.infer<typeof DispatchCatalogsSchema>;
+
+export const PlanStopInputSchema = z.object({
+  clientId: z.string().trim().min(1, 'clientId es obligatorio.').max(100),
+  stopType: StopTypeSchema,
+  deliveryPointId: z.string().uuid('deliveryPointId inválido.').optional(),
+  fuelStationId: z.string().uuid('fuelStationId inválido.').optional(),
+  warehouseId: z.string().uuid('warehouseId inválido.').optional(),
+  shipmentIds: z.array(z.string().uuid('shipmentId inválido.')).min(1).max(50).optional(),
+  label: z.string().trim().max(200).optional(),
+});
+export type PlanStopInput = z.infer<typeof PlanStopInputSchema>;
+
+export const PlanStopSchema = z.object({
+  clientId: z.string(),
+  stopType: StopTypeSchema,
+  sequence: z.number().int().min(1),
+  lat: z.number().nullable(),
+  lng: z.number().nullable(),
+  label: z.string().nullable(),
+  serviceMinutes: z.number().int().nonnegative(),
+  etaAt: z.string(),
+});
+export type PlanStop = z.infer<typeof PlanStopSchema>;
+
+export const PlannedRouteLegSchema = z.object({
+  fromStopClientId: z.string(),
+  toStopClientId: z.string(),
+  durationSeconds: z.number().int().nonnegative(),
+  distanceMeters: z.number().int().nonnegative(),
+});
+export type PlannedRouteLeg = z.infer<typeof PlannedRouteLegSchema>;
+
+export const PlannedRouteSchema = z.object({
+  orderMode: OrderModeSchema,
+  osrmService: OsrmServiceSchema,
+  geometry: z.array(RoutePointSchema),
+  legs: z.array(PlannedRouteLegSchema),
+  totalDurationSeconds: z.number().int().nonnegative(),
+  totalDistanceMeters: z.number().int().nonnegative(),
+  serviceSeconds: z.number().int().nonnegative(),
+  computedAt: z.string(),
+});
+export type PlannedRoute = z.infer<typeof PlannedRouteSchema>;
+
+export const TripPlanSchema = z.object({
+  departureAt: z.string(),
+  returnAt: z.string().nullable(),
+  stops: z.array(PlanStopSchema),
+  route: PlannedRouteSchema,
+  totals: z.object({
+    stops: z.number().int().nonnegative(),
+    deliveries: z.number().int().nonnegative(),
+    customers: z.number().int().nonnegative(),
+    durationSeconds: z.number().int().nonnegative(),
+    distanceMeters: z.number().int().nonnegative(),
+  }),
+});
+export type TripPlan = z.infer<typeof TripPlanSchema>;
+
+export const TripAssistantSchema = z.object({
+  assistantId: z.string().uuid(),
+  fullName: z.string(),
+  position: z.number().int().min(1).max(5),
+});
+export type TripAssistant = z.infer<typeof TripAssistantSchema>;
+
+export const TripCrewSchema = z.object({
+  unit: CatalogUnitSchema,
+  operator: CatalogOperatorSchema,
+  assistants: z.array(TripAssistantSchema),
+});
+export type TripCrew = z.infer<typeof TripCrewSchema>;
+
+export const TripStopSchema = z.object({
+  id: z.string().uuid(),
+  sequence: z.number().int().min(1),
+  stopType: StopTypeSchema,
+  deliveryPointId: z.string().uuid().nullable(),
+  fuelStationId: z.string().uuid().nullable(),
+  warehouseId: z.string().uuid().nullable(),
+  label: z.string().nullable(),
+  lat: z.number().nullable(),
+  lng: z.number().nullable(),
+  serviceMinutes: z.number().int(),
+  etaAt: z.string().nullable(),
+  orders: z.array(ShipmentOrderRefSchema),
+});
+export type TripStop = z.infer<typeof TripStopSchema>;
+
+export const TripSummarySchema = z.object({
+  id: z.string().uuid(),
+  tripNumber: z.number().int(),
+  operationalDate: z.string(),
+  status: TripStatusSchema,
+  startSource: TripStartSourceSchema.nullable(),
+  unit: CatalogUnitSchema,
+  operator: CatalogOperatorSchema,
+  assistantCount: z.number().int().nonnegative(),
+  stopCount: z.number().int().nonnegative(),
+  deliveryCount: z.number().int().nonnegative(),
+  plannedDepartureAt: z.string(),
+  plannedReturnAt: z.string().nullable(),
+  startedAt: z.string().nullable(),
+  closedAt: z.string().nullable(),
+  cancelledAt: z.string().nullable(),
+  totalDurationSeconds: z.number().int().nonnegative(),
+  totalDistanceMeters: z.number().int().nonnegative(),
+});
+export type TripSummary = z.infer<typeof TripSummarySchema>;
+
+export const DispatchEventSchema = z.object({
+  id: z.string().uuid(),
+  entityType: DispatchEventEntitySchema,
+  entityId: z.string().uuid(),
+  eventType: DispatchEventTypeSchema,
+  payload: z.record(z.string(), z.unknown()),
+  authorId: z.string().uuid(),
+  createdAt: z.string(),
+});
+export type DispatchEvent = z.infer<typeof DispatchEventSchema>;
+
+export const TripDetailSchema = z.object({
+  trip: TripSummarySchema,
+  crew: TripCrewSchema,
+  stops: z.array(TripStopSchema),
+  plannedRoute: PlannedRouteSchema,
+  departureCenter: DistributionCenterSchema,
+  auditEvents: z.array(DispatchEventSchema),
+});
+export type TripDetail = z.infer<typeof TripDetailSchema>;
+
+export const DraftIdParamsSchema = z.object({
+  draftId: z.string().uuid('ID de armado inválido.'),
+});
+
+export const TripIdParamsSchema = z.object({
+  id: z.string().uuid('ID de viaje inválido.'),
+});
+
+/** Timestamp ISO-8601 con zona, el mismo formato que usa el resto de la API. */
+const IsoDateTimeSchema = z.iso.datetime({
+  offset: true,
+  error: 'El instante debe ser ISO-8601 con zona horaria.',
+});
+
+export const PlanDraftRequestSchema = z.object({
+  departureAt: IsoDateTimeSchema,
+  orderMode: OrderModeSchema,
+  pivotShipmentId: z.string().uuid('pivotShipmentId inválido.').optional(),
+  stops: z.array(PlanStopInputSchema).min(1, 'Agrega al menos una parada.').max(50),
+});
+export type PlanDraftRequest = z.infer<typeof PlanDraftRequestSchema>;
+
+export const ReserveShipmentsRequestSchema = z.object({
+  shipmentIds: z.array(z.string().uuid()).min(1).max(100),
+});
+export type ReserveShipmentsRequest = z.infer<typeof ReserveShipmentsRequestSchema>;
+
+export const ReservationConflictSchema = z.object({
+  shipmentId: z.string().uuid(),
+  supervisorName: z.string(),
+  reservedAt: z.string(),
+});
+export type ReservationConflict = z.infer<typeof ReservationConflictSchema>;
+
+export const ReserveShipmentsResponseSchema = z.object({
+  reservations: z.array(DispatchReservationSummarySchema),
+  conflicts: z.array(ReservationConflictSchema),
+});
+export type ReserveShipmentsResponse = z.infer<typeof ReserveShipmentsResponseSchema>;
+
+export const SaveTripRequestSchema = z.object({
+  draftId: z.string().uuid('ID de armado inválido.'),
+  departureAt: IsoDateTimeSchema,
+  orderMode: OrderModeSchema,
+  pivotShipmentId: z.string().uuid('pivotShipmentId inválido.').optional(),
+  unitId: z.string().uuid('Selecciona la unidad.').optional().nullable(),
+  operatorId: z.string().uuid('Selecciona el operador.').optional().nullable(),
+  confirmOperatorBusy: z.boolean().optional(),
+  stops: z.array(PlanStopInputSchema).min(1, 'Agrega al menos una parada.').max(50),
+});
+export type SaveTripRequest = z.infer<typeof SaveTripRequestSchema>;
 

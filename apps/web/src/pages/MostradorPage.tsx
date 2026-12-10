@@ -121,6 +121,10 @@ function formatAuditEventLabel(eventType: OrderAuditEventType): string {
       return 'Cancelación directa en mostrador';
     case 'cancellation_requested':
       return 'Solicitud de cancelación enviada';
+    case 'assigned':
+      return 'Asignado a reparto';
+    case 'assignment_cancelled':
+      return 'Asignación anulada';
   }
 }
 

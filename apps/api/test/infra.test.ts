@@ -129,6 +129,45 @@ describe('Infrastructure, INV-15 DDL, and OSRM isolation', () => {
     expect(shipments).toContain('DROP TABLE IF EXISTS dispatch_reservations');
     expect(shipments).toContain('DROP TABLE IF EXISTS dispatch_shipments');
   });
+
+  it('verifies E02-S2 migration 202612090003 is reversible and contains zero empresa_id (INV-15)', async () => {
+    const migrationsDir = path.join(REPO_ROOT, 'infra', 'migrations');
+    const trips = await fs.readFile(
+      path.join(migrationsDir, '202612090003_dispatch_trips.sql'),
+      'utf8',
+    );
+
+    expect(trips).toContain('-- migrate:up');
+    expect(trips).toContain('-- migrate:down');
+    expect(trips.toLowerCase()).not.toContain('empresa_id');
+
+    expect(trips).toContain('CREATE TABLE trips');
+    expect(trips).toContain('CREATE UNIQUE INDEX trips_operational_date_trip_number_uidx');
+    expect(trips).toContain('CREATE UNIQUE INDEX trips_open_unit_uidx');
+    expect(trips).toContain("WHERE status IN ('asignado', 'en_curso')");
+    expect(trips).toContain('CHECK (start_source IS NULL OR started_at IS NOT NULL)');
+
+    expect(trips).toContain('CREATE TABLE trip_assistants');
+    expect(trips).toContain('CHECK (position BETWEEN 1 AND 5)');
+    expect(trips).toContain('CONSTRAINT trip_assistants_trip_position_key UNIQUE (trip_id, position)');
+
+    expect(trips).toContain('CREATE TABLE trip_stops');
+    expect(trips).toContain('CONSTRAINT trip_stops_trip_sequence_key UNIQUE (trip_id, sequence)');
+    expect(trips).toContain('DEFERRABLE INITIALLY DEFERRED');
+    expect(trips).toContain("CHECK (stop_type = 'comida' OR (lat IS NOT NULL AND lng IS NOT NULL))");
+    expect(trips).toContain('CONSTRAINT trip_stops_reference_check');
+
+    expect(trips).toContain('CREATE TABLE trip_stop_orders');
+    expect(trips).toContain('CREATE TABLE trip_planned_routes');
+    expect(trips).toContain('CONSTRAINT trip_planned_routes_trip_version_key UNIQUE (trip_id, version)');
+    expect(trips).toContain('CREATE UNIQUE INDEX trip_planned_routes_current_uidx');
+
+    expect(trips).toContain('DROP TABLE IF EXISTS trip_planned_routes');
+    expect(trips).toContain('DROP TABLE IF EXISTS trip_stop_orders');
+    expect(trips).toContain('DROP TABLE IF EXISTS trip_stops');
+    expect(trips).toContain('DROP TABLE IF EXISTS trip_assistants');
+    expect(trips).toContain('DROP TABLE IF EXISTS trips');
+  });
 });
 
 describe('Password scrypt hashing & migration guard', () => {
@@ -184,6 +223,7 @@ describe('Password scrypt hashing & migration guard', () => {
               { version: '202612080005' },
               { version: '202612090001' },
               { version: '202612090002' },
+              { version: '202612090003' },
             ],
           }),
         } as never,

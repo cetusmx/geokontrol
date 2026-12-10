@@ -1,5 +1,4 @@
 import React, {
-  Component,
   useCallback,
   useEffect,
   useMemo,
@@ -17,31 +16,44 @@ import {
 } from '@vis.gl/react-google-maps';
 import {
   ROLE_LABELS,
+  formatTripFolio,
   getTodayInTimezone,
+  type DispatchCatalogs,
   type DispatchShipment,
   type DispatchShipmentRouteResponse,
   type ListDispatchShipmentsResponse,
+  type OrderMode,
+  type PlanStopInput,
   type ShipmentOrderRef,
   type SuggestedShipmentPair,
+  type TripPlan,
 } from '@geokontrol/core';
-import { api, formatApiError } from '../lib/api.js';
+import { ApiError, api, formatApiError } from '../lib/api.js';
 import { useAuth } from '../auth/AuthContext.js';
 import { ThemeToggle } from '../components/ThemeToggle.js';
+import { PALETTE_SIZE, paletteColor, resolveCssColor, resolvePaletteColor } from '../lib/colors.js';
+import { formatClock, formatDuration, wallClockToIso } from '../lib/datetime.js';
+import { uuidv7 } from '../lib/draft-id.js';
+import { ArmadoPanel } from './dispatch/ArmadoPanel.js';
+import { MapErrorBoundary } from './dispatch/MapErrorBoundary.js';
+import { PlanMap, buildPlanMapLegs, type PlanMapStop } from './dispatch/PlanMap.js';
+import type { SequenceStopView } from './dispatch/SequenceList.js';
 
 interface LatLng {
   lat: number;
   lng: number;
 }
 
+interface LocalStop {
+  clientId: string;
+  shipmentId: string;
+  ownerNote?: string | null;
+}
+
+type DispatchMode = 'list' | 'armado' | 'add';
+
 const APP_TIMEZONE =
   (import.meta.env.VITE_APP_TIMEZONE as string | undefined) || 'America/Mexico_City';
-
-/** Paleta fija de seis colores; el color no se persiste ni se liga al cliente. */
-const PALETTE_SIZE = 6;
-
-function paletteColor(index: number): string {
-  return `var(--c${(index % PALETTE_SIZE) + 1})`;
-}
 
 function getDefaultCenter(): LatLng {
   const rawLat = Number(import.meta.env.VITE_DEFAULT_MAP_CENTER_LAT ?? 21.1219);
@@ -83,21 +95,6 @@ function pairKey(pair: SuggestedShipmentPair): string {
 
 function clamp(value: number, min: number, max: number): number {
   return Math.min(max, Math.max(min, value));
-}
-
-/**
- * Resuelve un token de `tokens.css` en el tema vigente (día o noche) y cae al
- * literal cuando no hay hoja de estilos disponible, como en las pruebas.
- */
-function resolveCssColor(variable: string, fallback: string): string {
-  if (typeof window === 'undefined' || !window.getComputedStyle) {
-    return fallback;
-  }
-  const value = window
-    .getComputedStyle(window.document.documentElement)
-    .getPropertyValue(variable)
-    .trim();
-  return value.length > 0 ? value : fallback;
 }
 
 /**
@@ -149,31 +146,6 @@ function DispatchMapFitter({
   return null;
 }
 
-class MapErrorBoundary extends Component<
-  { onError: () => void; children: React.ReactNode },
-  { hasError: boolean }
-> {
-  constructor(props: { onError: () => void; children: React.ReactNode }) {
-    super(props);
-    this.state = { hasError: false };
-  }
-
-  static getDerivedStateFromError(): { hasError: boolean } {
-    return { hasError: true };
-  }
-
-  override componentDidCatch(): void {
-    this.props.onError();
-  }
-
-  override render() {
-    if (this.state.hasError) {
-      return null;
-    }
-    return this.props.children;
-  }
-}
-
 interface FallbackMapProps {
   center: LatLng;
   shipments: DispatchShipment[];
@@ -193,9 +165,6 @@ function DispatchFallbackMap({
   route,
   colorFor,
 }: FallbackMapProps) {
-  // Encuadre calculado con lo que hay en pantalla: centro, pines del día y la
-  // polilínea ya calculada. Sin esto, los pines de un radio de ~100 km caen en
-  // el borde y el mapa de respaldo no muestra nada útil.
   const points: LatLng[] = [
     center,
     ...shipments.map((shipment) => ({ lat: shipment.lat, lng: shipment.lng })),
@@ -440,6 +409,21 @@ export function DispatchPage() {
   const googleMapsApiKey =
     (import.meta.env.VITE_GOOGLE_MAPS_API_KEY as string | undefined) || '';
   const [mapsFailed, setMapsFailed] = useState(false);
+  // Los colores de Google Maps se resuelven a hex: no acepta `var()`. El token
+  // cambia con el tema (día/noche), así que se re-resuelve al cambiar la clase.
+  const [themeVersion, setThemeVersion] = useState(0);
+
+  useEffect(() => {
+    if (typeof document === 'undefined' || typeof MutationObserver === 'undefined') {
+      return undefined;
+    }
+    const observer = new MutationObserver(() => setThemeVersion((value) => value + 1));
+    observer.observe(document.documentElement, {
+      attributes: true,
+      attributeFilter: ['class'],
+    });
+    return () => observer.disconnect();
+  }, []);
 
   const defaultCenter = useMemo(() => getDefaultCenter(), []);
   const mapCenter = distributionCenter ?? defaultCenter;
@@ -459,10 +443,32 @@ export function DispatchPage() {
   const [routeLoading, setRouteLoading] = useState(false);
   const [routeError, setRouteError] = useState<string | null>(null);
 
+  const [mode, setMode] = useState<DispatchMode>('list');
+  const [draftId, setDraftId] = useState<string | null>(null);
+  const [pivotShipmentId, setPivotShipmentId] = useState<string | null>(null);
+  const [orderMode, setOrderMode] = useState<OrderMode>('propuesto');
+  const [localStops, setLocalStops] = useState<LocalStop[]>([]);
+  const [plan, setPlan] = useState<TripPlan | null>(null);
+  const [planStatus, setPlanStatus] = useState<'idle' | 'loading' | 'ready' | 'error'>('idle');
+  const [planError, setPlanError] = useState<string | null>(null);
+  const [departureAt, setDepartureAt] = useState<string>(() => new Date().toISOString());
+  const [expiresAt, setExpiresAt] = useState<string | null>(null);
+  const [expired, setExpired] = useState(false);
+  const [conflictNotice, setConflictNotice] = useState<string | null>(null);
+  const [reorderNotice, setReorderNotice] = useState<string | null>(null);
+  const [saving, setSaving] = useState(false);
+  const [saveError, setSaveError] = useState<string | null>(null);
+  const [savedNotice, setSavedNotice] = useState<string | null>(null);
+  const [catalogs, setCatalogs] = useState<DispatchCatalogs | null>(null);
+  const [unitId, setUnitId] = useState('');
+  const [operatorId, setOperatorId] = useState('');
+  const [selectedStopClientId, setSelectedStopClientId] = useState<string | null>(null);
+
   const listSeqRef = useRef(0);
   const listAbortRef = useRef<AbortController | null>(null);
   const routeSeqRef = useRef(0);
   const routeAbortRef = useRef<AbortController | null>(null);
+  const planSeqRef = useRef(0);
   const colorIndexByIdRef = useRef<Map<string, number>>(new Map());
   const nextColorRef = useRef(0);
 
@@ -527,9 +533,10 @@ export function DispatchPage() {
   }, [loadShipments]);
 
   // Vista previa efímera con secuencia y aborto: solo dibuja lo que el backend
-  // ya calculó (INV-11) y nunca escribe nada (INV-10).
+  // ya calculó (INV-11) y nunca escribe nada (INV-10). En el armado no se pide
+  // la vista previa del envío: manda la ruta del plan.
   useEffect(() => {
-    if (!selectedId || !companyConfigured) {
+    if (mode !== 'list' || !selectedId || !companyConfigured) {
       routeSeqRef.current += 1;
       routeAbortRef.current?.abort();
       setRoute(null);
@@ -565,7 +572,7 @@ export function DispatchPage() {
           setRouteLoading(false);
         }
       });
-  }, [selectedId, companyConfigured]);
+  }, [mode, selectedId, companyConfigured]);
 
   const allShipments = useMemo(
     () => [...(data?.items ?? []), ...(data?.overdue ?? [])],
@@ -596,6 +603,378 @@ export function DispatchPage() {
     (shipment) => shipment.earliestDeliveryDate > referenceDate,
   );
 
+  const shipmentById = useMemo(
+    () => new Map(allShipments.map((shipment) => [shipment.id, shipment])),
+    [allShipments],
+  );
+
+  const toPayload = useCallback(
+    (stops: LocalStop[]): PlanStopInput[] =>
+      // Un envío tomado por otro supervisor queda fuera del plan y del guardado.
+      stops
+        .filter((stop) => !stop.ownerNote)
+        .map((stop) => ({
+          clientId: stop.clientId,
+          stopType: 'entrega',
+          shipmentIds: [stop.shipmentId],
+        })),
+    [],
+  );
+
+  /** Reserva (si hace falta) y pide el plan al backend; nunca calcula en cliente. */
+  const applyPlan = useCallback(
+    async (options: {
+      draftId: string;
+      stops: LocalStop[];
+      orderMode: OrderMode;
+      departureAtIso: string;
+      pivotShipmentId: string | null;
+      reserve: boolean;
+    }) => {
+      const seq = planSeqRef.current + 1;
+      planSeqRef.current = seq;
+      let stops = options.stops;
+      let pivot = options.pivotShipmentId;
+
+      if (options.reserve) {
+        const reservedShipmentIds = stops
+          .filter((stop) => !stop.ownerNote)
+          .map((stop) => stop.shipmentId);
+        let conflicts: Array<{ shipmentId: string; supervisorName: string }> = [];
+        try {
+          const res =
+            reservedShipmentIds.length === 0
+              ? { reservations: [], conflicts: [] }
+              : await api.reserveDraftShipments(options.draftId, reservedShipmentIds);
+          if (planSeqRef.current !== seq) return;
+          setExpiresAt(res.reservations[0]?.expiresAt ?? null);
+          setExpired(false);
+          conflicts = res.conflicts;
+          if (res.conflicts.length > 0) {
+            const names = [...new Set(res.conflicts.map((conflict) => conflict.supervisorName))];
+            setConflictNotice(
+              `Reservado por ${names.join(', ')}: queda fuera del armado y marcado en la secuencia.`,
+            );
+          } else {
+            setConflictNotice(null);
+          }
+        } catch (err) {
+          if (planSeqRef.current !== seq) return;
+          setPlan(null);
+          setPlanStatus('error');
+          setPlanError(formatApiError(err, 'No se pudo reservar el armado.'));
+          return;
+        }
+
+        // Lo tomado se conserva en pantalla con su nota; lo liberado se reincorpora.
+        const conflictByShipment = new Map(
+          conflicts.map((conflict) => [conflict.shipmentId, conflict]),
+        );
+        stops = stops.map((stop) => {
+          const conflict = conflictByShipment.get(stop.shipmentId);
+          if (conflict) {
+            return { ...stop, ownerNote: `Tomado por ${conflict.supervisorName}` };
+          }
+          return stop.ownerNote ? { ...stop, ownerNote: null } : stop;
+        });
+        setLocalStops(stops);
+
+        if (pivot) {
+          const pivotStop = stops.find((stop) => stop.shipmentId === pivot);
+          if (!pivotStop || pivotStop.ownerNote) {
+            // El pivote salió del armado: deja de viajar en el cálculo y al guardar.
+            pivot = null;
+            setPivotShipmentId(null);
+          }
+        }
+      }
+
+      const activeStops = stops.filter((stop) => !stop.ownerNote);
+      if (activeStops.length === 0) {
+        setPlan(null);
+        setPlanStatus('idle');
+        return;
+      }
+
+      setPlanStatus('loading');
+      setPlanError(null);
+      try {
+        const next = await api.planDraft(options.draftId, {
+          departureAt: options.departureAtIso,
+          orderMode: options.orderMode,
+          pivotShipmentId: pivot ?? undefined,
+          stops: toPayload(activeStops),
+        });
+        if (planSeqRef.current !== seq) return;
+        setPlan(next);
+        setPlanStatus('ready');
+        if (options.orderMode === 'propuesto') {
+          const sequenceByClientId = new Map(
+            next.stops.map((planStop) => [planStop.clientId, planStop.sequence]),
+          );
+          const orderedFree = activeStops
+            .filter((stop) => sequenceByClientId.has(stop.clientId))
+            .sort(
+              (left, right) =>
+                sequenceByClientId.get(left.clientId)! -
+                sequenceByClientId.get(right.clientId)!,
+            );
+          if (orderedFree.length === stops.length) {
+            setLocalStops(orderedFree);
+          } else {
+            // Los tomados conservan su lugar; los libres se ordenan como OSRM dijo.
+            let index = 0;
+            setLocalStops(
+              stops.map((stop) =>
+                sequenceByClientId.has(stop.clientId) ? orderedFree[index++]! : stop,
+              ),
+            );
+          }
+        }
+      } catch (err) {
+        if (planSeqRef.current !== seq) return;
+        // Sin plan vigente la secuencia se pinta desde lo armado, sin horas.
+        setPlan(null);
+        setPlanStatus('error');
+        setPlanError(
+          formatApiError(err, 'Ruteo no disponible: el servicio interno no respondió.'),
+        );
+      }
+    },
+    [toPayload],
+  );
+
+  const loadCatalogs = useCallback(async () => {
+    try {
+      const res = await api.getDispatchCatalogs();
+      setCatalogs(res);
+      return res;
+    } catch {
+      setCatalogs(null);
+      return null;
+    }
+  }, []);
+
+  const resetArmado = useCallback(() => {
+    planSeqRef.current += 1;
+    setMode('list');
+    setDraftId(null);
+    setPivotShipmentId(null);
+    setLocalStops([]);
+    setPlan(null);
+    setPlanStatus('idle');
+    setPlanError(null);
+    setSaveError(null);
+    setConflictNotice(null);
+    setExpiresAt(null);
+    setExpired(false);
+    setSelectedStopClientId(null);
+    setOrderMode('propuesto');
+    setUnitId('');
+    setOperatorId('');
+  }, []);
+
+  const handleStartArmado = () => {
+    if (!isSupervisor || !companyConfigured || !selected) return;
+    const draft = uuidv7();
+    const now = new Date().toISOString();
+    const stops: LocalStop[] = [{ clientId: uuidv7(), shipmentId: selected.id }];
+    setSavedNotice(null);
+    setMode('armado');
+    setDraftId(draft);
+    setPivotShipmentId(selected.id);
+    setLocalStops(stops);
+    setOrderMode('propuesto');
+    setDepartureAt(now);
+    setPlan(null);
+    setPlanError(null);
+    setSaveError(null);
+    setConflictNotice(null);
+    setExpired(false);
+    setExpiresAt(null);
+    setSelectedStopClientId(stops[0]!.clientId);
+    void loadCatalogs();
+    void applyPlan({
+      draftId: draft,
+      stops,
+      orderMode: 'propuesto',
+      departureAtIso: now,
+      pivotShipmentId: selected.id,
+      reserve: true,
+    });
+  };
+
+  const handleAddShipment = (shipment: DispatchShipment) => {
+    if (!draftId || localStops.some((stop) => stop.shipmentId === shipment.id)) return;
+    const next: LocalStop[] = [
+      ...localStops,
+      { clientId: uuidv7(), shipmentId: shipment.id },
+    ];
+    setLocalStops(next);
+    setSelectedStopClientId(next[next.length - 1]!.clientId);
+    setMode('armado');
+    void applyPlan({
+      draftId,
+      stops: next,
+      orderMode,
+      departureAtIso: departureAt,
+      pivotShipmentId,
+      reserve: true,
+    });
+  };
+
+  const handleRemoveStop = (clientId: string) => {
+    if (!draftId) return;
+    const next = localStops.filter((stop) => stop.clientId !== clientId);
+    setLocalStops(next);
+    if (selectedStopClientId === clientId) setSelectedStopClientId(null);
+    if (pivotShipmentId && !next.some((stop) => stop.shipmentId === pivotShipmentId)) {
+      // Sin el pivote en la secuencia, el cálculo lo rechazaría (E02-REQ-09).
+      setPivotShipmentId(null);
+    }
+    if (next.length === 0) {
+      planSeqRef.current += 1;
+      setPlan(null);
+      setPlanStatus('idle');
+      return;
+    }
+    // El envío quitado sigue reservado hasta guardar o descartar el armado.
+    void applyPlan({
+      draftId,
+      stops: next,
+      orderMode,
+      departureAtIso: departureAt,
+      pivotShipmentId:
+        pivotShipmentId && next.some((stop) => stop.shipmentId === pivotShipmentId)
+          ? pivotShipmentId
+          : null,
+      reserve: true,
+    });
+  };
+
+  const commitOrder = (next: LocalStop[]) => {
+    if (!draftId) return;
+    setLocalStops(next);
+    setOrderMode('manual');
+    void applyPlan({
+      draftId,
+      stops: next,
+      orderMode: 'manual',
+      departureAtIso: departureAt,
+      pivotShipmentId,
+      reserve: true,
+    });
+  };
+
+  const handleMoveStop = (clientId: string, direction: -1 | 1) => {
+    const index = localStops.findIndex((stop) => stop.clientId === clientId);
+    if (index < 0) return;
+    const target = index + direction;
+    if (target < 0 || target >= localStops.length) return;
+    const next = [...localStops];
+    const [moved] = next.splice(index, 1);
+    next.splice(target, 0, moved!);
+    setReorderNotice(`Parada ${target + 1} de ${next.length}`);
+    commitOrder(next);
+  };
+
+  const handleReorderStop = (fromClientId: string, toIndex: number) => {
+    const index = localStops.findIndex((stop) => stop.clientId === fromClientId);
+    if (index < 0 || toIndex < 0 || toIndex >= localStops.length || index === toIndex) return;
+    const next = [...localStops];
+    const [moved] = next.splice(index, 1);
+    next.splice(toIndex, 0, moved!);
+    setReorderNotice(`Parada ${toIndex + 1} de ${next.length}`);
+    commitOrder(next);
+  };
+
+  const handleDepartureChange = (value: string) => {
+    const iso = wallClockToIso(value, APP_TIMEZONE, new Date(departureAt));
+    if (!iso) return;
+    setDepartureAt(iso);
+    if (draftId && localStops.length > 0) {
+      void applyPlan({
+        draftId,
+        stops: localStops,
+        orderMode,
+        departureAtIso: iso,
+        pivotShipmentId,
+        reserve: true,
+      });
+    }
+  };
+
+  const handleExpire = useCallback(() => {
+    setExpired(true);
+  }, []);
+
+  const handleRetake = () => {
+    if (!draftId) return;
+    setConflictNotice(null);
+    void applyPlan({
+      draftId,
+      stops: localStops,
+      orderMode,
+      departureAtIso: departureAt,
+      pivotShipmentId,
+      reserve: true,
+    });
+  };
+
+  const handleDiscard = async () => {
+    const currentDraft = draftId;
+    resetArmado();
+    if (currentDraft) {
+      try {
+        await api.releaseDraftReservations(currentDraft);
+      } catch {
+        // Salir del armado nunca se bloquea por la liberación de la reserva.
+      }
+    }
+  };
+
+  const handleSave = async () => {
+    if (!draftId) return;
+    if (!unitId || !operatorId) {
+      setSaveError('Falta la unidad o el operador para guardar el viaje.');
+      return;
+    }
+    const activeStops = localStops.filter((stop) => !stop.ownerNote);
+    if (activeStops.length === 0) {
+      setSaveError('Ningún envío del armado sigue disponible para guardar.');
+      return;
+    }
+    setSaving(true);
+    setSaveError(null);
+    try {
+      const detail = await api.saveTrip({
+        draftId,
+        departureAt,
+        orderMode,
+        pivotShipmentId: pivotShipmentId ?? undefined,
+        unitId,
+        operatorId,
+        confirmOperatorBusy: false,
+        stops: toPayload(activeStops),
+      });
+      resetArmado();
+      setSavedNotice(
+        `Viaje ${formatTripFolio(detail.trip.tripNumber)} guardado · ${
+          detail.trip.stopCount
+        } ${detail.trip.stopCount === 1 ? 'parada' : 'paradas'} · salida ${formatClock(
+          detail.trip.plannedDepartureAt,
+          APP_TIMEZONE,
+        )}`,
+      );
+      await loadShipments({ silent: true });
+    } catch (err) {
+      setSaveError(formatApiError(err, 'No se pudo guardar el viaje.'));
+      if (err instanceof ApiError && err.code === 'DRAFT_EXPIRED') setExpired(true);
+    } finally {
+      setSaving(false);
+    }
+  };
+
   const handleSelect = (shipmentId: string) => {
     setSelectedId((previous) => (previous === shipmentId ? null : shipmentId));
   };
@@ -613,7 +992,6 @@ export function DispatchPage() {
     setMergeError(null);
     try {
       const res = await api.mergeShipments(pair.aShipmentId, pair.bShipmentId);
-      // El conservado mantiene su color; el absorbido lo libera.
       colorIndexByIdRef.current.delete(pair.bShipmentId);
       setSelectedId(res.shipment.id);
       await loadShipments({ silent: true });
@@ -629,8 +1007,131 @@ export function DispatchPage() {
     navigate('/login', { replace: true });
   };
 
+  // ------------------------- armado: vista derivada -------------------------
+  /**
+   * Orden de la secuencia: los envíos del plan en el orden que devolvió el
+   * backend y, en su lugar, los que quedaron fuera (tomados por otro supervisor
+   * o sin plan vigente). Así nada desaparece de la pantalla.
+   */
+  const orderedLocalStops = useMemo(() => {
+    if (!plan) return localStops;
+    const sequenceByClientId = new Map(
+      plan.stops.map((planStop) => [planStop.clientId, planStop.sequence]),
+    );
+    const free = localStops
+      .filter((stop) => sequenceByClientId.has(stop.clientId))
+      .sort(
+        (left, right) =>
+          sequenceByClientId.get(left.clientId)! - sequenceByClientId.get(right.clientId)!,
+      );
+    if (free.length === localStops.length) return free;
+    let index = 0;
+    return localStops.map((stop) =>
+      sequenceByClientId.has(stop.clientId) ? free[index++]! : stop,
+    );
+  }, [plan, localStops]);
+
+  const sequenceViews: SequenceStopView[] = useMemo(() => {
+    return orderedLocalStops.map((stop, index) => {
+      const shipment = shipmentById.get(stop.shipmentId) ?? null;
+      const planStop = plan?.stops.find((candidate) => candidate.clientId === stop.clientId) ?? null;
+      const orders = shipment?.orders ?? [];
+      const folios = orders.map((order) => order.erpFolio).join(' · ');
+      const primary = orders[0];
+      const customerLabel =
+        shipment && shipment.customerCount > 1 && primary
+          ? `${primary.customerNameSnapshot} +${shipment.customerCount - 1}`
+          : (primary?.customerNameSnapshot ?? 'Envío');
+      const orderLabel = `${shipment?.orderCount ?? 0} ${
+        (shipment?.orderCount ?? 0) === 1 ? 'pedido' : 'pedidos'
+      }`;
+      return {
+        clientId: stop.clientId,
+        sequence: planStop?.sequence ?? index + 1,
+        title: customerLabel,
+        subtitle: `${orderLabel} · ${folios} · ${formatDistanceKm(
+          shipment?.distanceMeters ?? null,
+        )}`,
+        etaAt: planStop?.etaAt ?? null,
+        color: colorFor(stop.shipmentId),
+        jointDelivery: shipment?.jointDelivery ?? false,
+        stale: expired,
+        ownerNote: stop.ownerNote ?? null,
+      };
+    });
+  }, [orderedLocalStops, shipmentById, plan, colorFor, expired]);
+
+  const planStops: PlanMapStop[] = useMemo(() => {
+    return sequenceViews.map((view) => {
+      const shipment = orderedLocalStops.find((stop) => stop.clientId === view.clientId);
+      const shipmentData = shipment ? shipmentById.get(shipment.shipmentId) : null;
+      const planStop = plan?.stops.find((candidate) => candidate.clientId === view.clientId);
+      return {
+        clientId: view.clientId,
+        sequence: view.sequence,
+        lat: planStop?.lat ?? shipmentData?.lat ?? mapCenter.lat,
+        lng: planStop?.lng ?? shipmentData?.lng ?? mapCenter.lng,
+        color: view.color,
+        title: view.title,
+        stale: view.stale,
+      };
+    });
+  }, [sequenceViews, orderedLocalStops, shipmentById, plan, mapCenter]);
+
+  const centerColor = resolveCssColor('--primary', '#0B4F8A');
+
+  /** Hex resuelto por envío: Google Maps no acepta `var()` en el trazo. */
+  const legColorByClientId = useMemo(() => {
+    const map = new Map<string, string>();
+    for (const stop of orderedLocalStops) {
+      map.set(
+        stop.clientId,
+        resolvePaletteColor(colorIndexByIdRef.current.get(stop.shipmentId) ?? 0),
+      );
+    }
+    return map;
+  }, [orderedLocalStops, themeVersion]);
+
+  const planLegs = useMemo(() => {
+    if (!plan) return [];
+    return buildPlanMapLegs({
+      center: mapCenter,
+      stops: plan.stops.map((planStop) => ({
+        clientId: planStop.clientId,
+        lat: planStop.lat ?? mapCenter.lat,
+        lng: planStop.lng ?? mapCenter.lng,
+        color: legColorByClientId.get(planStop.clientId) ?? resolvePaletteColor(0),
+      })),
+      legs: plan.route.legs,
+      geometry: plan.route.geometry,
+      centerColor,
+    });
+  }, [plan, legColorByClientId, mapCenter, centerColor]);
+
+  const candidatePins = useMemo(() => {
+    if (mode !== 'add') return [];
+    const inTrip = new Set(localStops.map((stop) => stop.shipmentId));
+    return allShipments
+      .filter((shipment) => !inTrip.has(shipment.id))
+      .map((shipment) => ({
+        id: shipment.id,
+        lat: shipment.lat,
+        lng: shipment.lng,
+        color: colorFor(shipment.id),
+        label: shipment.orders[0]?.customerNameSnapshot ?? 'Envío',
+      }));
+  }, [mode, localStops, allShipments, colorFor]);
+
+  const planTotals = plan
+    ? {
+        stops: plan.totals.stops,
+        durationSeconds: plan.totals.durationSeconds,
+        distanceMeters: plan.totals.distanceMeters,
+      }
+    : null;
+
+  const pivotShipment = pivotShipmentId ? shipmentById.get(pivotShipmentId) ?? null : null;
   const useGoogleMaps = Boolean(googleMapsApiKey && !mapsFailed);
-  // El trazo resuelve el token del tema vigente (día o noche), con literal de respaldo.
   const routeStrokeColor = resolveCssColor('--primary', '#0B4F8A');
   const pairDistanceLabel = activePair ? `${activePair.distanceMeters} m` : '30 m';
   const pairShipments = activePair
@@ -640,6 +1141,7 @@ export function DispatchPage() {
       )
     : [];
   const hasItems = (data?.items.length ?? 0) > 0;
+  const inArmado = mode !== 'list';
 
   return (
     <div className="flex min-h-screen flex-col bg-[var(--surface)] text-[var(--ink)] lg:h-[100dvh] lg:min-h-0 lg:overflow-hidden">
@@ -680,228 +1182,383 @@ export function DispatchPage() {
         </div>
       )}
 
+      {savedNotice && (
+        <div
+          role="status"
+          data-testid="dispatch-saved-notice"
+          className="flex items-center gap-2 border-b border-[var(--border)] bg-[var(--ok-bg)] px-4 py-2 text-[12.5px] text-[var(--ok-fg)]"
+        >
+          <span>{savedNotice}</span>
+          <span className="flex-1" />
+          <button
+            type="button"
+            onClick={() => setSavedNotice(null)}
+            className="gk-focus cursor-pointer rounded-[8px] border border-[var(--ok-fg)] bg-[var(--card)] px-2 py-0.5 text-[11.5px] font-semibold text-[var(--ok-fg)]"
+          >
+            Cerrar aviso
+          </button>
+        </div>
+      )}
+
       <main className="grid flex-1 grid-cols-1 lg:min-h-0 lg:grid-cols-[40fr_60fr] lg:overflow-hidden">
         <section className="flex min-w-0 flex-col border-b border-[var(--border)] bg-[var(--surface)] lg:min-h-0 lg:overflow-hidden lg:border-b-0 lg:border-r">
-          <div className="flex shrink-0 items-end justify-between gap-2 border-b border-[var(--border)] bg-[var(--card)] px-3 pt-2">
-            <div role="tablist" aria-label="Vistas del despacho" className="flex gap-1.5">
-              <button
-                type="button"
-                role="tab"
-                aria-selected="true"
-                className="gk-focus inline-flex cursor-pointer items-center gap-1.5 border-b-2 border-[var(--primary)] px-2.5 pb-2 text-[13px] font-semibold text-[var(--primary)]"
-              >
-                <span>Envíos</span>
-                <span
-                  data-testid="dispatch-today-count"
-                  className="tnum rounded-full bg-[var(--muted)] px-2 py-0.5 text-[11px] font-bold text-[var(--ink)]"
-                >
-                  {data?.counts.today ?? 0}
-                </span>
-              </button>
-            </div>
-            <div className="pb-2 text-[11px] text-[var(--ink-muted)]">
-              <h1 className="m-0 text-[13px] font-bold tracking-[-0.01em] text-[var(--ink)]">
-                Despacho
-              </h1>
-              <span>Agrupación y asignación de envíos</span>
-            </div>
-          </div>
-
-          <div className="flex min-h-0 flex-1 flex-col gap-2.5 overflow-auto p-3">
-            {loading && (
-              <div data-testid="dispatch-loading" className="flex flex-col gap-2">
-                {[0, 1, 2].map((key) => (
-                  <div
-                    key={key}
-                    className="h-[52px] animate-pulse rounded-[8px] border border-[var(--border)] bg-[var(--muted)]"
-                  />
-                ))}
-              </div>
-            )}
-
-            {!loading && error && (
-              <div
-                role="alert"
-                className="rounded-[8px] border border-[var(--border)] bg-[var(--danger-bg)] p-3 text-[12.5px] text-[var(--danger-fg)]"
-              >
-                <p className="m-0">{error}</p>
-                <button
-                  type="button"
-                  onClick={() => void loadShipments()}
-                  className="gk-focus mt-2 cursor-pointer rounded-[8px] border border-[var(--danger-fg)] bg-[var(--card)] px-2.5 py-1 text-[12px] font-semibold text-[var(--danger-fg)]"
-                >
-                  Reintentar
-                </button>
-              </div>
-            )}
-
-            {!loading && !error && activePair && (
-              <div
-                role="group"
-                aria-label="Sugerencia de unión"
-                data-testid="merge-suggestion"
-                className="rounded-[8px] border border-[var(--warn-bg)] bg-[var(--warn-bg)] p-2.5 text-[var(--warn-fg)]"
-              >
-                <b className="block text-[12.5px]">
-                  {pairShipments.length === 2 ? '2 pines a' : 'Pines a'} {pairDistanceLabel}
-                </b>
-                <p className="m-0 mt-0.5 text-[11.5px]">
-                  {pairShipments.map((shipment) => shipment.orders[0]?.deliveryAddressSnapshot).filter(Boolean).join(' y ')}{' '}
-                  · mismo acceso, distinto cliente. No se agrupan sin tu confirmación.
-                </p>
-                <div className="mt-2 flex flex-wrap gap-1.5">
-                  {isSupervisor && (
-                    <button
-                      type="button"
-                      onClick={() => void handleMergePair(activePair)}
-                      disabled={mergingPairKey !== null}
-                      className="gk-focus cursor-pointer rounded-[8px] border border-[var(--warn-fg)] bg-[var(--card)] px-2.5 py-1 text-[12px] font-semibold text-[var(--warn-fg)] disabled:cursor-not-allowed disabled:opacity-60"
-                    >
-                      {mergingPairKey !== null ? 'Uniendo…' : 'Unir en una parada'}
-                    </button>
-                  )}
+          {mode === 'armado' ? (
+            <ArmadoPanel
+              pivotTitle={pivotShipment?.orders[0]?.customerNameSnapshot ?? null}
+              pivotFolio={pivotShipment?.orders.map((order) => order.erpFolio).join(' · ') ?? null}
+              departureAt={departureAt}
+              departureValue={formatClock(departureAt, APP_TIMEZONE)}
+              returnLabel={plan ? formatClock(plan.returnAt, APP_TIMEZONE) : null}
+              timeZone={APP_TIMEZONE}
+              orderMode={orderMode}
+              stops={sequenceViews}
+              totals={planTotals}
+              planLoading={planStatus === 'loading'}
+              planError={planError}
+              saving={saving}
+              saveError={saveError}
+              expired={expired}
+              expiresAt={expiresAt}
+              conflictNotice={conflictNotice}
+              reorderNotice={reorderNotice}
+              catalogs={catalogs}
+              unitId={unitId}
+              operatorId={operatorId}
+              selectedClientId={selectedStopClientId}
+              onDepartureChange={handleDepartureChange}
+              onExpire={handleExpire}
+              onRetake={handleRetake}
+              onDiscard={() => void handleDiscard()}
+              onSave={() => void handleSave()}
+              onAddShipments={() => setMode('add')}
+              onMove={handleMoveStop}
+              onReorder={handleReorderStop}
+              onRemove={handleRemoveStop}
+              onSelectStop={setSelectedStopClientId}
+              onUnitChange={setUnitId}
+              onOperatorChange={setOperatorId}
+            />
+          ) : (
+            <>
+              <div className="flex shrink-0 items-end justify-between gap-2 border-b border-[var(--border)] bg-[var(--card)] px-3 pt-2">
+                <div role="tablist" aria-label="Vistas del despacho" className="flex gap-1.5">
                   <button
                     type="button"
-                    onClick={() => handleDismissPair(activePair)}
-                    className="gk-focus cursor-pointer rounded-[8px] border border-[var(--warn-fg)] bg-[var(--card)] px-2.5 py-1 text-[12px] font-semibold text-[var(--warn-fg)]"
+                    role="tab"
+                    aria-selected="true"
+                    className="gk-focus inline-flex cursor-pointer items-center gap-1.5 border-b-2 border-[var(--primary)] px-2.5 pb-2 text-[13px] font-semibold text-[var(--primary)]"
                   >
-                    Mantener separados
+                    <span>Envíos</span>
+                    <span
+                      data-testid="dispatch-today-count"
+                      className="tnum rounded-full bg-[var(--muted)] px-2 py-0.5 text-[11px] font-bold text-[var(--ink)]"
+                    >
+                      {data?.counts.today ?? 0}
+                    </span>
                   </button>
                 </div>
-                {mergeError && (
-                  <p role="alert" className="m-0 mt-1.5 text-[11.5px] font-semibold">
-                    {mergeError}
-                  </p>
-                )}
-              </div>
-            )}
-
-            {!loading && !error && !hasItems && (
-              <div
-                data-testid="dispatch-empty"
-                className="rounded-[8px] border border-[var(--border)] bg-[var(--card)] p-3 text-[12.5px] text-[var(--ink-muted)]"
-              >
-                <p className="m-0">
-                  No hay pedidos capturados pendientes de despacho para hoy.
-                </p>
-                {(data?.counts.overdue ?? 0) > 0 && (
-                  <button
-                    type="button"
-                    onClick={() => setOverdueOpen(true)}
-                    className="gk-focus mt-2 cursor-pointer rounded-[8px] border border-[var(--border)] bg-[var(--card)] px-2.5 py-1 text-[12px] font-semibold text-[var(--primary)]"
-                  >
-                    Ver atrasados
-                  </button>
-                )}
-              </div>
-            )}
-
-            {!loading && !error && todayShipments.length > 0 && (
-              <section aria-label="Envíos de hoy" className="flex flex-col gap-1.5">
-                <h2 className="m-0 text-[10.5px] font-bold uppercase tracking-[0.04em] text-[var(--ink-muted)]">
-                  Hoy
-                </h2>
-                {todayShipments.map((shipment) => (
-                  <React.Fragment key={shipment.id}>
-                    <ShipmentRow
-                      shipment={shipment}
-                      selected={shipment.id === selectedId}
-                      color={colorFor(shipment.id)}
-                      isNearby={nearbyShipmentIds.has(shipment.id)}
-                      onSelect={() => handleSelect(shipment.id)}
-                    />
-                    {shipment.id === selectedId && shipment.customerCount > 1 && (
-                      <ShipmentCustomerDetail shipment={shipment} />
-                    )}
-                  </React.Fragment>
-                ))}
-              </section>
-            )}
-
-            {!loading && !error && upcomingShipments.length > 0 && (
-              <section aria-label="Envíos próximos" className="flex flex-col gap-1.5">
-                <h2 className="m-0 text-[10.5px] font-bold uppercase tracking-[0.04em] text-[var(--ink-muted)]">
-                  Próximos
-                </h2>
-                {upcomingShipments.map((shipment) => (
-                  <React.Fragment key={shipment.id}>
-                    <ShipmentRow
-                      shipment={shipment}
-                      selected={shipment.id === selectedId}
-                      color={colorFor(shipment.id)}
-                      isNearby={nearbyShipmentIds.has(shipment.id)}
-                      showDeliveryDate
-                      onSelect={() => handleSelect(shipment.id)}
-                    />
-                    {shipment.id === selectedId && shipment.customerCount > 1 && (
-                      <ShipmentCustomerDetail shipment={shipment} />
-                    )}
-                  </React.Fragment>
-                ))}
-                <p className="m-0 text-[11px] text-[var(--ink-muted)]">
-                  Puedes adelantar los envíos de fechas futuras.
-                </p>
-              </section>
-            )}
-
-            {!loading && !error && (data?.counts.overdue ?? 0) > 0 && (
-              <section aria-label="Envíos atrasados" className="mt-1">
-                <button
-                  type="button"
-                  aria-expanded={overdueOpen}
-                  onClick={() => setOverdueOpen((previous) => !previous)}
-                  className="gk-focus flex w-full cursor-pointer items-center justify-between rounded-[8px] border border-[var(--border)] bg-[var(--card)] px-2.5 py-1.5 text-[12px] font-semibold text-[var(--ink)]"
-                >
-                  <span>Atrasados</span>
-                  <span className="tnum rounded-full bg-[var(--warn-bg)] px-2 py-0.5 text-[11px] font-bold text-[var(--warn-fg)]">
-                    {data?.counts.overdue ?? 0}
+                <div className="pb-2 text-[11px] text-[var(--ink-muted)]">
+                  <h1 className="m-0 text-[13px] font-bold tracking-[-0.01em] text-[var(--ink)]">
+                    {mode === 'add' ? 'Agregando envíos' : 'Despacho'}
+                  </h1>
+                  <span>
+                    {mode === 'add'
+                      ? `${localStops.length} en el viaje`
+                      : 'Agrupación y asignación de envíos'}
                   </span>
-                </button>
-                {overdueOpen && (
-                  <div data-testid="overdue-list" className="mt-1.5 flex flex-col gap-1.5">
-                    {(data?.overdue ?? []).map((shipment) => (
-                      <React.Fragment key={shipment.id}>
-                        <ShipmentRow
-                          shipment={shipment}
-                          selected={shipment.id === selectedId}
-                          color={colorFor(shipment.id)}
-                          isNearby={nearbyShipmentIds.has(shipment.id)}
-                          showDeliveryDate
-                          onSelect={() => handleSelect(shipment.id)}
-                        />
-                        {shipment.id === selectedId && shipment.customerCount > 1 && (
-                          <ShipmentCustomerDetail shipment={shipment} />
-                        )}
-                      </React.Fragment>
-                    ))}
+                </div>
+              </div>
+
+              <div className="flex min-h-0 flex-1 flex-col gap-2.5 overflow-auto p-3">
+                {mode === 'add' && (
+                  <div className="flex items-center gap-2 rounded-[8px] border border-[var(--border)] bg-[var(--card)] p-2 text-[11.5px] text-[var(--ink-muted)]">
+                    <span className="flex-1">
+                      Cada alta reserva el envío a tu nombre hasta guardar, salir o vencer el
+                      plazo.
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => setMode('armado')}
+                      className="gk-focus cursor-pointer rounded-[8px] border border-[var(--border)] bg-[var(--surface)] px-2 py-0.5 font-semibold text-[var(--ink)]"
+                    >
+                      Volver al armado
+                    </button>
                   </div>
                 )}
-              </section>
-            )}
-          </div>
 
-          <div className="flex shrink-0 items-center gap-2 border-t border-[var(--border)] bg-[var(--card)] px-3 py-2 text-[11.5px] text-[var(--ink-muted)]">
-            <span className="tnum">
-              {data?.counts.today ?? 0} de hoy · {data?.counts.upcoming ?? 0} próximos ·{' '}
-              {data?.counts.overdue ?? 0} atrasados
-            </span>
-            <span className="flex-1" />
-            <button
-              type="button"
-              onClick={() => void loadShipments({ silent: true })}
-              className="gk-focus cursor-pointer rounded-[8px] border border-[var(--border)] bg-[var(--surface)] px-2 py-0.5 text-[11.5px] font-semibold text-[var(--ink)]"
-            >
-              Actualizar
-            </button>
-          </div>
+                {mode === 'add' ? (
+                  <section data-testid="add-shipments" aria-label="Envíos disponibles" className="flex flex-col gap-1.5">
+                    {allShipments.map((shipment) => {
+                      const inTrip = localStops.some((stop) => stop.shipmentId === shipment.id);
+                      const reservedByOther =
+                        shipment.reservation && !shipment.reservation.mine
+                          ? shipment.reservation
+                          : null;
+                      const label =
+                        shipment.orders[0]?.customerNameSnapshot ?? 'Envío';
+                      return (
+                        <button
+                          key={shipment.id}
+                          type="button"
+                          data-testid={`add-shipment-${shipment.id}`}
+                          disabled={inTrip || Boolean(reservedByOther)}
+                          onClick={() => handleAddShipment(shipment)}
+                          className={`grid w-full grid-cols-[14px_1fr_auto] items-center gap-2.5 rounded-[8px] border p-2 text-left ${
+                            reservedByOther
+                              ? 'border-[var(--border)] bg-[var(--muted)] opacity-60'
+                              : 'border-[var(--border)] bg-[var(--card)] hover:border-[var(--primary)]'
+                          } gk-focus cursor-pointer disabled:cursor-not-allowed`}
+                        >
+                          <span
+                            className="h-[11px] w-[11px] rounded-full"
+                            style={{ backgroundColor: colorFor(shipment.id) }}
+                          />
+                          <span className="min-w-0">
+                            <span className="block truncate text-[12.5px] font-semibold">
+                              {label}{' '}
+                              <span className="font-mono text-[11.5px] text-[var(--ink-muted)]">
+                                {shipment.orders.map((order) => order.erpFolio).join(' · ')}
+                              </span>
+                            </span>
+                            <span className="block truncate text-[11px] text-[var(--ink-muted)]">
+                              {reservedByOther
+                                ? `Reservado por ${reservedByOther.supervisorName} desde ${formatClock(
+                                    reservedByOther.reservedAt,
+                                    APP_TIMEZONE,
+                                  )}`
+                                : `${formatDistanceKm(shipment.distanceMeters)} · ${
+                                    shipment.orderCount
+                                  } ${shipment.orderCount === 1 ? 'pedido' : 'pedidos'}`}
+                            </span>
+                          </span>
+                          <span className="rounded-full border border-[var(--border)] px-2 py-[1px] text-[10.5px] font-semibold text-[var(--ink-muted)]">
+                            {inTrip ? 'en el viaje' : reservedByOther ? 'reservado' : '＋ agregar'}
+                          </span>
+                        </button>
+                      );
+                    })}
+                  </section>
+                ) : (
+                  <>
+                    {loading && (
+                      <div data-testid="dispatch-loading" className="flex flex-col gap-2">
+                        {[0, 1, 2].map((key) => (
+                          <div
+                            key={key}
+                            className="h-[52px] animate-pulse rounded-[8px] border border-[var(--border)] bg-[var(--muted)]"
+                          />
+                        ))}
+                      </div>
+                    )}
+
+                    {!loading && error && (
+                      <div
+                        role="alert"
+                        className="rounded-[8px] border border-[var(--border)] bg-[var(--danger-bg)] p-3 text-[12.5px] text-[var(--danger-fg)]"
+                      >
+                        <p className="m-0">{error}</p>
+                        <button
+                          type="button"
+                          onClick={() => void loadShipments()}
+                          className="gk-focus mt-2 cursor-pointer rounded-[8px] border border-[var(--danger-fg)] bg-[var(--card)] px-2.5 py-1 text-[12px] font-semibold text-[var(--danger-fg)]"
+                        >
+                          Reintentar
+                        </button>
+                      </div>
+                    )}
+
+                    {!loading && !error && activePair && (
+                      <div
+                        role="group"
+                        aria-label="Sugerencia de unión"
+                        data-testid="merge-suggestion"
+                        className="rounded-[8px] border border-[var(--warn-bg)] bg-[var(--warn-bg)] p-2.5 text-[var(--warn-fg)]"
+                      >
+                        <b className="block text-[12.5px]">
+                          {pairShipments.length === 2 ? '2 pines a' : 'Pines a'} {pairDistanceLabel}
+                        </b>
+                        <p className="m-0 mt-0.5 text-[11.5px]">
+                          {pairShipments.map((shipment) => shipment.orders[0]?.deliveryAddressSnapshot).filter(Boolean).join(' y ')}{' '}
+                          · mismo acceso, distinto cliente. No se agrupan sin tu confirmación.
+                        </p>
+                        <div className="mt-2 flex flex-wrap gap-1.5">
+                          {isSupervisor && (
+                            <button
+                              type="button"
+                              onClick={() => void handleMergePair(activePair)}
+                              disabled={mergingPairKey !== null}
+                              className="gk-focus cursor-pointer rounded-[8px] border border-[var(--warn-fg)] bg-[var(--card)] px-2.5 py-1 text-[12px] font-semibold text-[var(--warn-fg)] disabled:cursor-not-allowed disabled:opacity-60"
+                            >
+                              {mergingPairKey !== null ? 'Uniendo…' : 'Unir en una parada'}
+                            </button>
+                          )}
+                          <button
+                            type="button"
+                            onClick={() => handleDismissPair(activePair)}
+                            className="gk-focus cursor-pointer rounded-[8px] border border-[var(--warn-fg)] bg-[var(--card)] px-2.5 py-1 text-[12px] font-semibold text-[var(--warn-fg)]"
+                          >
+                            Mantener separados
+                          </button>
+                        </div>
+                        {mergeError && (
+                          <p role="alert" className="m-0 mt-1.5 text-[11.5px] font-semibold">
+                            {mergeError}
+                          </p>
+                        )}
+                      </div>
+                    )}
+
+                    {!loading && !error && !hasItems && (
+                      <div
+                        data-testid="dispatch-empty"
+                        className="rounded-[8px] border border-[var(--border)] bg-[var(--card)] p-3 text-[12.5px] text-[var(--ink-muted)]"
+                      >
+                        <p className="m-0">
+                          No hay pedidos capturados pendientes de despacho para hoy.
+                        </p>
+                        {(data?.counts.overdue ?? 0) > 0 && (
+                          <button
+                            type="button"
+                            onClick={() => setOverdueOpen(true)}
+                            className="gk-focus mt-2 cursor-pointer rounded-[8px] border border-[var(--border)] bg-[var(--card)] px-2.5 py-1 text-[12px] font-semibold text-[var(--primary)]"
+                          >
+                            Ver atrasados
+                          </button>
+                        )}
+                      </div>
+                    )}
+
+                    {!loading && !error && todayShipments.length > 0 && (
+                      <section aria-label="Envíos de hoy" className="flex flex-col gap-1.5">
+                        <h2 className="m-0 text-[10.5px] font-bold uppercase tracking-[0.04em] text-[var(--ink-muted)]">
+                          Hoy
+                        </h2>
+                        {todayShipments.map((shipment) => (
+                          <React.Fragment key={shipment.id}>
+                            <ShipmentRow
+                              shipment={shipment}
+                              selected={shipment.id === selectedId}
+                              color={colorFor(shipment.id)}
+                              isNearby={nearbyShipmentIds.has(shipment.id)}
+                              onSelect={() => handleSelect(shipment.id)}
+                            />
+                            {shipment.id === selectedId && shipment.customerCount > 1 && (
+                              <ShipmentCustomerDetail shipment={shipment} />
+                            )}
+                          </React.Fragment>
+                        ))}
+                      </section>
+                    )}
+
+                    {!loading && !error && upcomingShipments.length > 0 && (
+                      <section aria-label="Envíos próximos" className="flex flex-col gap-1.5">
+                        <h2 className="m-0 text-[10.5px] font-bold uppercase tracking-[0.04em] text-[var(--ink-muted)]">
+                          Próximos
+                        </h2>
+                        {upcomingShipments.map((shipment) => (
+                          <React.Fragment key={shipment.id}>
+                            <ShipmentRow
+                              shipment={shipment}
+                              selected={shipment.id === selectedId}
+                              color={colorFor(shipment.id)}
+                              isNearby={nearbyShipmentIds.has(shipment.id)}
+                              showDeliveryDate
+                              onSelect={() => handleSelect(shipment.id)}
+                            />
+                            {shipment.id === selectedId && shipment.customerCount > 1 && (
+                              <ShipmentCustomerDetail shipment={shipment} />
+                            )}
+                          </React.Fragment>
+                        ))}
+                        <p className="m-0 text-[11px] text-[var(--ink-muted)]">
+                          Puedes adelantar los envíos de fechas futuras.
+                        </p>
+                      </section>
+                    )}
+
+                    {!loading && !error && (data?.counts.overdue ?? 0) > 0 && (
+                      <section aria-label="Envíos atrasados" className="mt-1">
+                        <button
+                          type="button"
+                          aria-expanded={overdueOpen}
+                          onClick={() => setOverdueOpen((previous) => !previous)}
+                          className="gk-focus flex w-full cursor-pointer items-center justify-between rounded-[8px] border border-[var(--border)] bg-[var(--card)] px-2.5 py-1.5 text-[12px] font-semibold text-[var(--ink)]"
+                        >
+                          <span>Atrasados</span>
+                          <span className="tnum rounded-full bg-[var(--warn-bg)] px-2 py-0.5 text-[11px] font-bold text-[var(--warn-fg)]">
+                            {data?.counts.overdue ?? 0}
+                          </span>
+                        </button>
+                        {overdueOpen && (
+                          <div data-testid="overdue-list" className="mt-1.5 flex flex-col gap-1.5">
+                            {(data?.overdue ?? []).map((shipment) => (
+                              <React.Fragment key={shipment.id}>
+                                <ShipmentRow
+                                  shipment={shipment}
+                                  selected={shipment.id === selectedId}
+                                  color={colorFor(shipment.id)}
+                                  isNearby={nearbyShipmentIds.has(shipment.id)}
+                                  showDeliveryDate
+                                  onSelect={() => handleSelect(shipment.id)}
+                                />
+                                {shipment.id === selectedId && shipment.customerCount > 1 && (
+                                  <ShipmentCustomerDetail shipment={shipment} />
+                                )}
+                              </React.Fragment>
+                            ))}
+                          </div>
+                        )}
+                      </section>
+                    )}
+                  </>
+                )}
+              </div>
+
+              <div className="flex shrink-0 items-center gap-2 border-t border-[var(--border)] bg-[var(--card)] px-3 py-2 text-[11.5px] text-[var(--ink-muted)]">
+                <span className="tnum">
+                  {data?.counts.today ?? 0} de hoy · {data?.counts.upcoming ?? 0} próximos ·{' '}
+                  {data?.counts.overdue ?? 0} atrasados
+                </span>
+                <span className="flex-1" />
+                {mode === 'list' && isSupervisor && companyConfigured && selected && (
+                  <button
+                    type="button"
+                    onClick={handleStartArmado}
+                    className="gk-focus cursor-pointer rounded-[8px] border border-[var(--primary)] bg-[var(--primary)] px-2.5 py-1 text-[11.5px] font-semibold text-[var(--primary-fg)]"
+                  >
+                    Armar viaje
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={() => void loadShipments({ silent: true })}
+                  className="gk-focus cursor-pointer rounded-[8px] border border-[var(--border)] bg-[var(--surface)] px-2 py-0.5 text-[11.5px] font-semibold text-[var(--ink)]"
+                >
+                  Actualizar
+                </button>
+              </div>
+            </>
+          )}
         </section>
 
         <section className="relative flex min-h-[420px] min-w-0 flex-col bg-[var(--map-bg)] lg:min-h-0">
           <span className="pointer-events-none absolute left-3 top-3 z-10 rounded-[8px] border border-[var(--border)] bg-[var(--card)] px-2 py-1 text-[10.5px] font-bold uppercase tracking-[0.06em] text-[var(--ink-muted)]">
-            Mapa · ruta del envío seleccionado
+            {inArmado ? 'Mapa · ruta planeada del viaje' : 'Mapa · ruta del envío seleccionado'}
           </span>
 
-          {useGoogleMaps ? (
+          {inArmado ? (
+            <PlanMap
+              center={mapCenter}
+              stops={planStops}
+              legs={planLegs}
+              candidates={candidatePins}
+              selectedClientId={selectedStopClientId}
+              onSelectStop={setSelectedStopClientId}
+              useGoogleMaps={useGoogleMaps}
+              googleMapsApiKey={googleMapsApiKey}
+              onMapsError={() => setMapsFailed(true)}
+            />
+          ) : useGoogleMaps ? (
             <MapErrorBoundary onError={() => setMapsFailed(true)}>
               <APIProvider
                 apiKey={googleMapsApiKey}
@@ -972,7 +1629,23 @@ export function DispatchPage() {
           )}
 
           <div className="pointer-events-none absolute bottom-3 left-3 z-10 max-w-[62%] rounded-[8px] border border-[var(--border)] bg-[var(--card)] px-2.5 py-2 text-[11.5px] text-[var(--ink-muted)]">
-            {!companyConfigured ? (
+            {inArmado ? (
+              planError ? (
+                <span role="alert">{planError}</span>
+              ) : planStatus === 'loading' ? (
+                <span>Calculando ruta…</span>
+              ) : plan ? (
+                <span>
+                  <b className="text-[var(--ink)]">
+                    <span className="tnum">{formatDuration(plan.totals.durationSeconds)}</span> ·{' '}
+                    <span className="tnum">{formatDistanceKm(plan.totals.distanceMeters)}</span>
+                  </b>{' '}
+                  · el mapa solo dibuja la ruta planeada
+                </span>
+              ) : (
+                <span>Agrega envíos para ver la ruta planeada.</span>
+              )
+            ) : !companyConfigured ? (
               <span>Fija el centro de distribución para ver la ruta del envío.</span>
             ) : routeLoading ? (
               <span>Calculando ruta…</span>
@@ -997,7 +1670,7 @@ export function DispatchPage() {
             )}
           </div>
 
-          {selected && (
+          {selected && !inArmado && (
             <div
               data-testid="selected-shipment-summary"
               className="pointer-events-none absolute right-3 top-3 z-10 max-w-[240px] rounded-[8px] border border-[var(--border)] bg-[var(--card)] px-2.5 py-2 text-[11.5px]"

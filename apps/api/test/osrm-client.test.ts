@@ -191,4 +191,112 @@ describe('OSRM HTTP client', () => {
       expect(res.incidentDetail).not.toBeNull();
     }
   });
+
+  it('plans a multi-stop /trip and rejects an Ok answer without geometry as ruteo_no_disponible', async () => {
+    const okWithoutGeometry = {
+      code: 'Ok',
+      trips: [
+        {
+          duration: 1800,
+          distance: 27000,
+          legs: [
+            { duration: 600, distance: 9000 },
+            { duration: 600, distance: 9000 },
+            { duration: 600, distance: 9000 },
+          ],
+        },
+      ],
+      waypoints: [
+        { waypoint_index: 0 },
+        { waypoint_index: 0 },
+        { waypoint_index: 0 },
+      ],
+    };
+
+    const emptyGeometryClient = createOsrmClient({
+      baseUrl: 'http://osrm:5000',
+      originSnapRadiusM: 500,
+      destSnapRadiusM: 2000,
+      timeoutMs: 3000,
+      fetch: async () =>
+        new Response(JSON.stringify(okWithoutGeometry), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' },
+        }),
+    });
+
+    const empty = await emptyGeometryClient.plan({
+      service: 'trip',
+      center: { lat: 21.10421, lng: -101.62184 },
+      stops: [
+        { lat: 21.11, lng: -101.63 },
+        { lat: 21.12, lng: -101.64 },
+      ],
+    });
+    expect(empty.outcome).toBe('ruteo_no_disponible');
+    expect(empty.incidentDetail?.reason).toBe('empty_geometry');
+    expect(empty.geometry).toEqual([]);
+
+    const fetchMock = vi.fn<typeof fetch>(async () =>
+      new Response(
+        JSON.stringify({
+          code: 'Ok',
+          trips: [
+            {
+              duration: 1800,
+              distance: 27000,
+              geometry: {
+                type: 'LineString',
+                coordinates: [
+                  [-101.62184, 21.10421],
+                  [-101.63, 21.11],
+                  [-101.64, 21.12],
+                ],
+              },
+              legs: [
+                { duration: 600, distance: 9000 },
+                { duration: 600, distance: 9000 },
+                { duration: 600, distance: 9000 },
+              ],
+            },
+          ],
+          waypoints: [
+            { waypoint_index: 0 },
+            { waypoint_index: 2 },
+            { waypoint_index: 1 },
+          ],
+        }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } },
+      ),
+    );
+
+    const client = createOsrmClient({
+      baseUrl: 'http://osrm:5000',
+      originSnapRadiusM: 500,
+      destSnapRadiusM: 2000,
+      timeoutMs: 3000,
+      fetch: fetchMock,
+    });
+
+    const result = await client.plan({
+      service: 'trip',
+      center: { lat: 21.10421, lng: -101.62184 },
+      stops: [
+        { lat: 21.11, lng: -101.63 },
+        { lat: 21.12, lng: -101.64 },
+      ],
+    });
+
+    expect(result.outcome).toBe('ruta_disponible');
+    expect(result.orderedStopIndexes).toEqual([1, 0]);
+    expect(result.legs).toHaveLength(3);
+    expect(result.geometry).toHaveLength(3);
+    expect(result.totalDurationSeconds).toBe(1800);
+
+    const [calledUrl] = fetchMock.mock.calls[0]!;
+    expect(calledUrl).toContain('/trip/v1/driving/');
+    expect(calledUrl).toContain('roundtrip=true&source=first');
+    expect(calledUrl).toContain('radiuses=500;2000;2000');
+    expect(calledUrl).not.toContain('destination=');
+  });
 });

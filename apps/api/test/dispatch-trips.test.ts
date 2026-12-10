@@ -1,0 +1,1676 @@
+import crypto from 'node:crypto';
+import { describe, expect, it } from 'vitest';
+import type { Pool } from 'pg';
+import {
+  getTodayInTimezone,
+  type Role,
+} from '@geokontrol/core';
+import { buildApp } from '../src/app.js';
+import { SESSION_COOKIE_NAME } from '../src/auth/session.js';
+import { hashPassword } from '../src/auth/password.js';
+
+const TZ = 'America/Mexico_City';
+const TODAY = getTodayInTimezone(TZ);
+
+interface UserRecord {
+  id: string;
+  username: string;
+  full_name: string;
+  password_hash: string;
+  role: Role;
+  status: 'active' | 'inactive';
+  must_change_password: boolean;
+}
+
+interface SessionRecord {
+  id: string;
+  user_id: string;
+  token_hash: Buffer;
+  created_at: Date;
+  last_activity_at: Date;
+  expires_at: Date;
+  max_expires_at: Date;
+  revoked_at: Date | null;
+}
+
+interface OrderRecord {
+  id: string;
+  erp_folio: string;
+  probable_delivery_date: string;
+  customer_id: string;
+  customer_name_snapshot: string;
+  delivery_point_id: string;
+  delivery_address_snapshot: string;
+  delivery_lat: string;
+  delivery_lng: string;
+  contact_phone: string;
+  delivery_window_text: string;
+  joint_delivery_group_id: string | null;
+  status: string;
+  shipment_id: string | null;
+  created_at: Date;
+}
+
+interface ShipmentRecord {
+  id: string;
+  delivery_point_id: string | null;
+  lat: string;
+  lng: string;
+  created_by: string;
+  created_at: Date;
+}
+
+interface ReservationRecord {
+  id: string;
+  shipment_id: string;
+  draft_id: string;
+  supervisor_id: string;
+  expires_at: Date;
+  last_action_at: Date;
+  released_at: Date | null;
+  created_at: Date;
+}
+
+interface UnitRecord {
+  id: string;
+  code: string;
+  plate: string | null;
+  is_active: boolean;
+}
+
+interface OperatorRecord {
+  id: string;
+  full_name: string;
+  phone: string | null;
+  is_active: boolean;
+}
+
+interface TripRecord {
+  id: string;
+  operational_date: string;
+  trip_number: number;
+  unit_id: string;
+  operator_id: string;
+  status: string;
+  planned_departure_at: Date;
+  planned_return_at: Date | null;
+  created_by: string;
+}
+
+interface TripStopRecord {
+  id: string;
+  trip_id: string;
+  sequence: number;
+  stop_type: string;
+  delivery_point_id: string | null;
+  label: string | null;
+  lat: string;
+  lng: string;
+  service_minutes: number;
+  eta_at: Date;
+}
+
+interface PlannedRouteRecord {
+  trip_id: string;
+  version: number;
+  is_current: boolean;
+  order_mode: string;
+  osrm_service: string;
+  geometry: Array<{ lat: number; lng: number }>;
+  legs: Array<{
+    fromSequence: number | null;
+    toSequence: number | null;
+    durationSeconds: number;
+    distanceMeters: number;
+  }>;
+  total_duration_seconds: number;
+  total_distance_meters: number;
+  service_seconds: number;
+  computed_at: Date;
+}
+
+interface AuditEventRecord {
+  order_id: string;
+  event_type: string;
+  payload: Record<string, unknown>;
+  author_id: string;
+}
+
+interface DispatchEventRecord {
+  id: string;
+  entity_type: string;
+  entity_id: string;
+  event_type: string;
+  payload: Record<string, unknown>;
+  author_id: string;
+  created_at: Date;
+}
+
+const emptyResult = (rows: unknown[] = []) => ({ rows, rowCount: rows.length });
+
+/**
+ * Doble de `Pool` en memoria por coincidencia de SQL, como las suites de E01 y
+ * E02-S1. Emula los índices parciales que garantizan las reglas: una unidad
+ * abierta y una reserva viva por envío.
+ */
+function createTripPool() {
+  const users = new Map<string, UserRecord>();
+  const sessions = new Map<string, SessionRecord>();
+  const orders = new Map<string, OrderRecord>();
+  const shipments = new Map<string, ShipmentRecord>();
+  const reservations = new Map<string, ReservationRecord>();
+  const units = new Map<string, UnitRecord>();
+  const operators = new Map<string, OperatorRecord>();
+  const trips = new Map<string, TripRecord>();
+  const tripStops = new Map<string, TripStopRecord>();
+  const tripStopOrders: Array<{ trip_stop_id: string; order_id: string }> = [];
+  const plannedRoutes: PlannedRouteRecord[] = [];
+  const auditEvents: AuditEventRecord[] = [];
+  const dispatchEvents: DispatchEventRecord[] = [];
+  const incidents: Array<{
+    incident_type: string;
+    severity: string;
+    detail: Record<string, unknown>;
+  }> = [];
+
+  let company = {
+    dist_center_lat: '21.104210' as string | null,
+    dist_center_lng: '-101.621840' as string | null,
+    stop_service_minutes: 15,
+    dispatch_reservation_minutes: 20,
+  };
+  let txLock: Promise<void> = Promise.resolve();
+
+  const liveReservations = (shipmentIds?: string[]) => {
+    const now = Date.now();
+    return [...reservations.values()].filter(
+      (reservation) =>
+        reservation.released_at === null &&
+        reservation.expires_at.getTime() > now &&
+        (shipmentIds === undefined || shipmentIds.includes(reservation.shipment_id)),
+    );
+  };
+
+  const unitBusyError = () => {
+    const error = new Error('duplicate key value violates unique constraint "trips_open_unit_uidx"') as Error & {
+      code: string;
+      constraint: string;
+      detail: string;
+    };
+    error.code = '23505';
+    error.constraint = 'trips_open_unit_uidx';
+    error.detail =
+      'Key (unit_id)=(' + 'x' + ') already exists in relation trips_open_unit_uidx';
+    return error;
+  };
+
+  const runQuery = async (sql: string, params: unknown[] = []) => {
+    const normalized = sql.replace(/\s+/g, ' ').trim();
+
+    /* ---------------------------- auth ---------------------------------- */
+    if (normalized === 'SELECT 1') {
+      return emptyResult([{ '?column?': 1 }]);
+    }
+    if (
+      normalized.startsWith(
+        'SELECT id, username, full_name, password_hash, role, status, must_change_password FROM users WHERE lower(username) = lower($1)',
+      )
+    ) {
+      const target = String(params[0]).toLowerCase();
+      const match = [...users.values()].find((user) => user.username === target);
+      return emptyResult(match ? [match] : []);
+    }
+    if (normalized.startsWith('INSERT INTO sessions (')) {
+      const userId = String(params[0]);
+      const user = users.get(userId);
+      if (!user || user.status !== 'active') return emptyResult();
+      const now = new Date();
+      const expiresAt = new Date(now.getTime() + 12 * 3600_000);
+      const maxExpiresAt = new Date(now.getTime() + 7 * 86400_000);
+      const session: SessionRecord = {
+        id: crypto.randomUUID(),
+        user_id: userId,
+        token_hash: params[1] as Buffer,
+        created_at: now,
+        last_activity_at: now,
+        expires_at: expiresAt,
+        max_expires_at: maxExpiresAt,
+        revoked_at: null,
+      };
+      sessions.set(session.id, session);
+      return emptyResult([{ expires_at: expiresAt, max_expires_at: maxExpiresAt }]);
+    }
+    if (normalized.startsWith('WITH valid_session AS')) {
+      const tokenHash = params[0] as Buffer;
+      const now = new Date();
+      const session = [...sessions.values()].find(
+        (candidate) =>
+          candidate.token_hash.equals(tokenHash) &&
+          candidate.revoked_at === null &&
+          candidate.expires_at > now &&
+          candidate.max_expires_at > now,
+      );
+      if (!session) return emptyResult();
+      const user = users.get(session.user_id);
+      if (!user || user.status !== 'active') return emptyResult();
+      session.last_activity_at = now;
+      return emptyResult([
+        {
+          session_id: session.id,
+          expires_at: session.expires_at,
+          user_id: user.id,
+          username: user.username,
+          full_name: user.full_name,
+          role: user.role,
+          must_change_password: user.must_change_password,
+        },
+      ]);
+    }
+
+    /* ------------------------ company settings -------------------------- */
+    if (normalized.startsWith('SELECT dist_center_lat, dist_center_lng')) {
+      return emptyResult([{ ...company }]);
+    }
+
+    /* ---------------------------- catálogos ----------------------------- */
+    if (normalized.startsWith('SELECT id, code, plate, is_active FROM units')) {
+      return emptyResult(
+        [...units.values()]
+          .filter((unit) => unit.is_active)
+          .sort((a, b) => a.code.localeCompare(b.code)),
+      );
+    }
+    if (normalized.startsWith('SELECT id, full_name, phone, is_active FROM operators')) {
+      return emptyResult(
+        [...operators.values()]
+          .filter((operator) => operator.is_active)
+          .sort((a, b) => a.full_name.localeCompare(b.full_name)),
+      );
+    }
+    if (normalized.startsWith('SELECT id, full_name, is_active FROM assistants')) {
+      return emptyResult([]);
+    }
+    if (normalized.startsWith('SELECT id, name, lat, lng, is_active FROM fuel_stations')) {
+      return emptyResult([]);
+    }
+    if (normalized.startsWith('SELECT id, name, lat, lng, loading_minutes, is_active FROM warehouses')) {
+      return emptyResult([]);
+    }
+
+    /* ------------------------- envíos y pines --------------------------- */
+    if (
+      normalized.startsWith(
+        'SELECT s.id, s.delivery_point_id, s.lat, s.lng, (SELECT count(DISTINCT o.customer_id)',
+      )
+    ) {
+      const ids = new Set(params[0] as string[]);
+      return emptyResult(
+        [...shipments.values()]
+          .filter((shipment) => ids.has(shipment.id))
+          .map((shipment) => ({
+            id: shipment.id,
+            delivery_point_id: shipment.delivery_point_id,
+            lat: shipment.lat,
+            lng: shipment.lng,
+            customer_count: new Set(
+              [...orders.values()]
+                .filter((order) => order.shipment_id === shipment.id)
+                .map((order) => order.customer_id),
+            ).size,
+          })),
+      );
+    }
+    if (normalized.startsWith('SELECT id FROM dispatch_shipments WHERE id = ANY($1::uuid[])')) {
+      const ids = new Set(params[0] as string[]);
+      return emptyResult(
+        [...shipments.values()]
+          .filter((shipment) => ids.has(shipment.id))
+          .map((shipment) => ({ id: shipment.id })),
+      );
+    }
+
+    /* --------------------------- reservas ------------------------------- */
+    if (
+      normalized.startsWith(
+        'UPDATE dispatch_reservations SET released_at = now() WHERE released_at IS NULL AND expires_at <= now()',
+      )
+    ) {
+      const now = Date.now();
+      const ids =
+        normalized.includes('shipment_id = ANY($1::uuid[])') && Array.isArray(params[0])
+          ? new Set(params[0] as string[])
+          : null;
+      let count = 0;
+      for (const reservation of reservations.values()) {
+        if (
+          reservation.released_at === null &&
+          reservation.expires_at.getTime() <= now &&
+          (ids === null || ids.has(reservation.shipment_id))
+        ) {
+          reservation.released_at = new Date();
+          count += 1;
+        }
+      }
+      return { rows: [], rowCount: count };
+    }
+    if (normalized.startsWith('INSERT INTO dispatch_reservations')) {
+      const shipmentId = String(params[0]);
+      const draftId = String(params[1]);
+      const supervisorId = String(params[2]);
+      const minutes = Number(params[3]);
+      const now = new Date();
+      const existing = [...reservations.values()].find(
+        (reservation) =>
+          reservation.shipment_id === shipmentId && reservation.released_at === null,
+      );
+      if (existing) {
+        // ON CONFLICT ... DO NOTHING
+        return emptyResult();
+      }
+      const reservation: ReservationRecord = {
+        id: crypto.randomUUID(),
+        shipment_id: shipmentId,
+        draft_id: draftId,
+        supervisor_id: supervisorId,
+        expires_at: new Date(now.getTime() + minutes * 60_000),
+        last_action_at: now,
+        released_at: null,
+        created_at: now,
+      };
+      reservations.set(reservation.id, reservation);
+      return emptyResult([{ id: reservation.id }]);
+    }
+    if (
+      normalized.startsWith(
+        'UPDATE dispatch_reservations SET draft_id = $1, last_action_at = now()',
+      )
+    ) {
+      const draftId = String(params[0]);
+      const ids = new Set(params[1] as string[]);
+      const minutes = Number(params[2]);
+      const supervisorId = String(params[3]);
+      const now = new Date();
+      let count = 0;
+      for (const reservation of liveReservations([...ids])) {
+        if (reservation.supervisor_id !== supervisorId) continue;
+        reservation.draft_id = draftId;
+        reservation.last_action_at = now;
+        reservation.expires_at = new Date(now.getTime() + minutes * 60_000);
+        count += 1;
+      }
+      return { rows: [], rowCount: count };
+    }
+    if (normalized.startsWith('SELECT r.shipment_id, r.supervisor_id, u.full_name AS supervisor_name')) {
+      const ids = new Set(params[0] as string[]);
+      return emptyResult(
+        liveReservations([...ids]).map((reservation) => ({
+          shipment_id: reservation.shipment_id,
+          supervisor_id: reservation.supervisor_id,
+          supervisor_name: users.get(reservation.supervisor_id)?.full_name ?? '',
+          draft_id: reservation.draft_id,
+          created_at: reservation.created_at,
+          expires_at: reservation.expires_at,
+        })),
+      );
+    }
+    if (
+      normalized.startsWith(
+        'UPDATE dispatch_reservations SET released_at = now() WHERE draft_id = $1 AND supervisor_id = $2',
+      )
+    ) {
+      const draftId = String(params[0]);
+      const supervisorId = String(params[1]);
+      let count = 0;
+      for (const reservation of reservations.values()) {
+        if (
+          reservation.draft_id === draftId &&
+          reservation.supervisor_id === supervisorId &&
+          reservation.released_at === null
+        ) {
+          reservation.released_at = new Date();
+          count += 1;
+        }
+      }
+      return { rows: [], rowCount: count };
+    }
+    if (
+      normalized.startsWith('SELECT r.shipment_id, r.supervisor_id, r.draft_id, u.full_name AS supervisor_name')
+    ) {
+      const ids = new Set(params[0] as string[]);
+      return emptyResult(
+        liveReservations([...ids])
+          .sort((a, b) => a.shipment_id.localeCompare(b.shipment_id))
+          .map((reservation) => ({
+            shipment_id: reservation.shipment_id,
+            supervisor_id: reservation.supervisor_id,
+            draft_id: reservation.draft_id,
+            supervisor_name: users.get(reservation.supervisor_id)?.full_name ?? '',
+          })),
+      );
+    }
+
+    /* ---------------------------- guardado ------------------------------ */
+    if (normalized.startsWith('SELECT pg_advisory_xact_lock')) {
+      return emptyResult();
+    }
+    if (normalized.startsWith('SELECT coalesce(max(trip_number), 0) + 1 AS next_number')) {
+      const operationalDate = String(params[0]);
+      const numbers = [...trips.values()]
+        .filter((trip) => trip.operational_date === operationalDate)
+        .map((trip) => trip.trip_number);
+      return emptyResult([{ next_number: numbers.length === 0 ? 1 : Math.max(...numbers) + 1 }]);
+    }
+    if (normalized.startsWith('SELECT t.trip_number, u.code FROM trips t')) {
+      const unitId = String(params[0]);
+      const open = [...trips.values()].find(
+        (trip) =>
+          trip.unit_id === unitId && (trip.status === 'asignado' || trip.status === 'en_curso'),
+      );
+      if (!open) return emptyResult();
+      return emptyResult([
+        { trip_number: open.trip_number, code: units.get(unitId)?.code ?? '' },
+      ]);
+    }
+    if (normalized.startsWith('SELECT id, code FROM units WHERE id = $1 AND is_active = true')) {
+      const unit = units.get(String(params[0]));
+      return emptyResult(unit && unit.is_active ? [{ id: unit.id, code: unit.code }] : []);
+    }
+    if (
+      normalized.startsWith(
+        'SELECT id, full_name FROM operators WHERE id = $1 AND is_active = true',
+      )
+    ) {
+      const operator = operators.get(String(params[0]));
+      return emptyResult(
+        operator && operator.is_active
+          ? [{ id: operator.id, full_name: operator.full_name }]
+          : [],
+      );
+    }
+    if (normalized.startsWith('SELECT id, status, shipment_id FROM orders WHERE shipment_id = ANY($1::uuid[])')) {
+      const ids = new Set(params[0] as string[]);
+      return emptyResult(
+        [...orders.values()]
+          .filter(
+            (order) =>
+              order.shipment_id !== null &&
+              ids.has(order.shipment_id) &&
+              order.status !== 'cancelado',
+          )
+          .sort((a, b) => a.id.localeCompare(b.id))
+          .map((order) => ({
+            id: order.id,
+            status: order.status,
+            shipment_id: order.shipment_id!,
+          })),
+      );
+    }
+    if (normalized.startsWith('INSERT INTO trips (')) {
+      const [operationalDate, tripNumber, unitId, operatorId, departureAt, returnAt, createdBy] =
+        params as [string, number, string, string, string, string | null, string];
+      const conflict = [...trips.values()].find(
+        (trip) =>
+          trip.unit_id === unitId && (trip.status === 'asignado' || trip.status === 'en_curso'),
+      );
+      if (conflict) throw unitBusyError();
+      const trip: TripRecord = {
+        id: crypto.randomUUID(),
+        operational_date: String(operationalDate),
+        trip_number: Number(tripNumber),
+        unit_id: String(unitId),
+        operator_id: String(operatorId),
+        status: 'asignado',
+        planned_departure_at: new Date(String(departureAt)),
+        planned_return_at: returnAt === null ? null : new Date(String(returnAt)),
+        created_by: String(createdBy),
+      };
+      trips.set(trip.id, trip);
+      return emptyResult([{ id: trip.id }]);
+    }
+    if (normalized.startsWith('INSERT INTO trip_stops (')) {
+      const [tripId, sequence, stopType, deliveryPointId, label, lat, lng, serviceMinutes, etaAt] =
+        params as [string, number, string, string | null, string | null, number, number, number, string];
+      const stop: TripStopRecord = {
+        id: crypto.randomUUID(),
+        trip_id: String(tripId),
+        sequence: Number(sequence),
+        stop_type: String(stopType),
+        delivery_point_id: deliveryPointId,
+        label,
+        lat: Number(lat).toFixed(6),
+        lng: Number(lng).toFixed(6),
+        service_minutes: Number(serviceMinutes),
+        eta_at: new Date(String(etaAt)),
+      };
+      tripStops.set(stop.id, stop);
+      return emptyResult([{ id: stop.id }]);
+    }
+    if (normalized.startsWith('INSERT INTO trip_stop_orders (trip_stop_id, order_id)')) {
+      tripStopOrders.push({
+        trip_stop_id: String(params[0]),
+        order_id: String(params[1]),
+      });
+      return emptyResult();
+    }
+    if (normalized.startsWith("UPDATE orders SET status = 'asignado'")) {
+      const ids = new Set(params[0] as string[]);
+      let count = 0;
+      for (const order of orders.values()) {
+        if (ids.has(order.id)) {
+          order.status = 'asignado';
+          count += 1;
+        }
+      }
+      return { rows: [], rowCount: count };
+    }
+    if (normalized.startsWith('INSERT INTO order_audit_events (order_id, event_type, payload, author_id)')) {
+      auditEvents.push({
+        order_id: String(params[0]),
+        event_type: String(params[1]),
+        payload: JSON.parse(String(params[2])) as Record<string, unknown>,
+        author_id: String(params[3]),
+      });
+      return emptyResult();
+    }
+    if (normalized.startsWith('INSERT INTO trip_planned_routes (')) {
+      const [
+        tripId,
+        orderMode,
+        osrmService,
+        geometry,
+        legs,
+        totalDuration,
+        totalDistance,
+        serviceSeconds,
+        ,
+        computedAt,
+      ] = params as [string, string, string, string, string, number, number, number, string, string];
+      plannedRoutes.push({
+        trip_id: String(tripId),
+        version: 1,
+        is_current: true,
+        order_mode: String(orderMode),
+        osrm_service: String(osrmService),
+        geometry: JSON.parse(geometry) as Array<{ lat: number; lng: number }>,
+        legs: JSON.parse(legs) as PlannedRouteRecord['legs'],
+        total_duration_seconds: Number(totalDuration),
+        total_distance_meters: Number(totalDistance),
+        service_seconds: Number(serviceSeconds),
+        computed_at: new Date(String(computedAt)),
+      });
+      return emptyResult();
+    }
+    if (
+      normalized.startsWith(
+        'INSERT INTO dispatch_events (entity_type, entity_id, event_type, payload, author_id)',
+      )
+    ) {
+      dispatchEvents.push({
+        id: crypto.randomUUID(),
+        entity_type: 'trip',
+        entity_id: String(params[0]),
+        event_type: 'trip_created',
+        payload: JSON.parse(String(params[1])) as Record<string, unknown>,
+        author_id: String(params[2]),
+        created_at: new Date(),
+      });
+      return emptyResult();
+    }
+
+    /* ---------------------------- detalle ------------------------------- */
+    if (normalized.startsWith('SELECT t.id, t.trip_number, t.operational_date::text AS operational_date')) {
+      const trip = trips.get(String(params[0]));
+      if (!trip) return emptyResult();
+      const unit = units.get(trip.unit_id)!;
+      const operator = operators.get(trip.operator_id)!;
+      return emptyResult([
+        {
+          id: trip.id,
+          trip_number: trip.trip_number,
+          operational_date: trip.operational_date,
+          status: trip.status,
+          start_source: null,
+          planned_departure_at: trip.planned_departure_at,
+          planned_return_at: trip.planned_return_at,
+          started_at: null,
+          closed_at: null,
+          cancelled_at: null,
+          unit_id: unit.id,
+          unit_code: unit.code,
+          unit_plate: unit.plate,
+          unit_is_active: unit.is_active,
+          operator_id: operator.id,
+          operator_full_name: operator.full_name,
+          operator_phone: operator.phone,
+          operator_is_active: operator.is_active,
+        },
+      ]);
+    }
+    if (normalized.startsWith('SELECT ta.assistant_id, a.full_name, ta.position')) {
+      return emptyResult();
+    }
+    if (normalized.startsWith('INSERT INTO operational_incidents')) {
+      incidents.push({
+        incident_type: 'osrm_unavailable',
+        severity: 'high',
+        detail: JSON.parse(String(params[0])) as Record<string, unknown>,
+      });
+      return emptyResult([{ id: crypto.randomUUID() }]);
+    }
+
+    if (normalized.startsWith('SELECT id, sequence, stop_type, delivery_point_id, fuel_station_id, warehouse_id')) {
+      const tripId = String(params[0]);
+      return emptyResult(
+        [...tripStops.values()]
+          .filter((stop) => stop.trip_id === tripId)
+          .sort((a, b) => a.sequence - b.sequence)
+          .map((stop) => ({
+            ...stop,
+            fuel_station_id: null,
+            warehouse_id: null,
+          })),
+      );
+    }
+    if (normalized.startsWith('SELECT tso.trip_stop_id, o.id, o.erp_folio')) {
+      const stopIds = new Set(params[0] as string[]);
+      const rows = [];
+      for (const link of tripStopOrders) {
+        if (!stopIds.has(link.trip_stop_id)) continue;
+        const order = orders.get(link.order_id);
+        if (!order) continue;
+        rows.push({
+          trip_stop_id: link.trip_stop_id,
+          id: order.id,
+          erp_folio: order.erp_folio,
+          customer_id: order.customer_id,
+          customer_name_snapshot: order.customer_name_snapshot,
+          delivery_address_snapshot: order.delivery_address_snapshot,
+          delivery_lat: order.delivery_lat,
+          delivery_lng: order.delivery_lng,
+          contact_phone: order.contact_phone,
+          delivery_window_text: order.delivery_window_text,
+          joint_delivery_group_id: order.joint_delivery_group_id,
+          probable_delivery_date: order.probable_delivery_date,
+          status: order.status,
+        });
+      }
+      return emptyResult(rows);
+    }
+    if (normalized.startsWith('SELECT order_mode, osrm_service, geometry, legs')) {
+      const tripId = String(params[0]);
+      const route = plannedRoutes.find(
+        (candidate) => candidate.trip_id === tripId && candidate.is_current,
+      );
+      if (!route) return emptyResult();
+      return emptyResult([
+        {
+          order_mode: route.order_mode,
+          osrm_service: route.osrm_service,
+          geometry: route.geometry,
+          legs: route.legs,
+          total_duration_seconds: route.total_duration_seconds,
+          total_distance_meters: route.total_distance_meters,
+          service_seconds: route.service_seconds,
+          computed_at: route.computed_at,
+        },
+      ]);
+    }
+    if (
+      normalized.startsWith(
+        "SELECT id, entity_type, entity_id, event_type, payload, author_id, created_at FROM dispatch_events WHERE entity_type = 'trip'",
+      )
+    ) {
+      const tripId = String(params[0]);
+      return emptyResult(
+        dispatchEvents
+          .filter((event) => event.entity_id === tripId)
+          .sort((a, b) => a.created_at.getTime() - b.created_at.getTime()),
+      );
+    }
+
+    throw new Error(`Unhandled query in trips fake pool: ${normalized}`);
+  };
+
+  const pool = {
+    users,
+    sessions,
+    orders,
+    shipments,
+    reservations,
+    units,
+    operators,
+    trips,
+    tripStops,
+    tripStopOrders,
+    plannedRoutes,
+    auditEvents,
+    dispatchEvents,
+    incidents,
+    setCompany(patch: Partial<typeof company>) {
+      company = { ...company, ...patch };
+    },
+    query: (sql: string, params?: unknown[]) => runQuery(sql, params),
+    connect: async () => {
+      let releasePrev!: () => void;
+      const prev = txLock;
+      txLock = new Promise<void>((resolve) => {
+        releasePrev = resolve;
+      });
+      await prev;
+      return {
+        query: async (sql: string, params?: unknown[]) => {
+          if (sql === 'BEGIN' || sql === 'COMMIT' || sql === 'ROLLBACK') {
+            return emptyResult();
+          }
+          return runQuery(sql, params);
+        },
+        release: () => {
+          releasePrev();
+        },
+      };
+    },
+    end: async () => undefined,
+  };
+
+  return pool as unknown as Pool & typeof pool;
+}
+
+type TripPool = ReturnType<typeof createTripPool>;
+
+const fixed = (value: number) => value.toFixed(6);
+
+let sequence = 0;
+
+async function seedUser(
+  pool: TripPool,
+  options: { username: string; role: Role; fullName: string },
+): Promise<UserRecord> {
+  const record: UserRecord = {
+    id: crypto.randomUUID(),
+    username: options.username,
+    full_name: options.fullName,
+    password_hash: await hashPassword('DispatchPass123!'),
+    role: options.role,
+    status: 'active',
+    must_change_password: false,
+  };
+  pool.users.set(record.id, record);
+  return record;
+}
+
+function seedShipmentWithOrders(
+  pool: TripPool,
+  options: {
+    lat: number;
+    lng: number;
+    orders: Array<{
+      erpFolio: string;
+      customerName?: string;
+      customerId?: string;
+      jointDeliveryGroupId?: string | null;
+      status?: string;
+    }>;
+  },
+): { shipment: ShipmentRecord; orderIds: string[] } {
+  sequence += 1;
+  const shipment: ShipmentRecord = {
+    id: crypto.randomUUID(),
+    delivery_point_id: null,
+    lat: fixed(options.lat),
+    lng: fixed(options.lng),
+    created_by: [...pool.users.values()][0]!.id,
+    created_at: new Date(),
+  };
+  pool.shipments.set(shipment.id, shipment);
+
+  const orderIds: string[] = [];
+  for (const entry of options.orders) {
+    const order: OrderRecord = {
+      id: crypto.randomUUID(),
+      erp_folio: entry.erpFolio,
+      probable_delivery_date: TODAY,
+      customer_id: entry.customerId ?? crypto.randomUUID(),
+      customer_name_snapshot: entry.customerName ?? `Cliente ${entry.erpFolio}`,
+      delivery_point_id: crypto.randomUUID(),
+      delivery_address_snapshot: `Calle ${entry.erpFolio} 100`,
+      delivery_lat: fixed(options.lat),
+      delivery_lng: fixed(options.lng),
+      contact_phone: '477 123 4567',
+      delivery_window_text: '09:00 a 14:00',
+      joint_delivery_group_id: entry.jointDeliveryGroupId ?? null,
+      status: entry.status ?? 'capturado',
+      shipment_id: shipment.id,
+      created_at: new Date(Date.now() + sequence * 1000 + orderIds.length),
+    };
+    pool.orders.set(order.id, order);
+    orderIds.push(order.id);
+  }
+  return { shipment, orderIds };
+}
+
+function seedUnit(pool: TripPool, code: string): UnitRecord {
+  const unit: UnitRecord = { id: crypto.randomUUID(), code, plate: null, is_active: true };
+  pool.units.set(unit.id, unit);
+  return unit;
+}
+
+function seedOperator(pool: TripPool, fullName: string): OperatorRecord {
+  const operator: OperatorRecord = {
+    id: crypto.randomUUID(),
+    full_name: fullName,
+    phone: null,
+    is_active: true,
+  };
+  pool.operators.set(operator.id, operator);
+  return operator;
+}
+
+async function login(app: Awaited<ReturnType<typeof buildApp>>, username: string): Promise<string> {
+  const res = await app.inject({
+    method: 'POST',
+    url: '/api/v1/auth/login',
+    payload: { username, password: 'DispatchPass123!' },
+  });
+  expect(res.statusCode).toBe(200);
+  const header = res.headers['set-cookie'];
+  const list = Array.isArray(header) ? header : header ? [header] : [];
+  const raw = list.find((item) => item.startsWith(`${SESSION_COOKIE_NAME}=`));
+  if (!raw) throw new Error('gk_session cookie not found');
+  return raw.split(';')[0]!.slice(`${SESSION_COOKIE_NAME}=`.length);
+}
+
+interface OsrmPlanPayload {
+  stops: number;
+  order?: number[];
+  legsSeconds?: number;
+  legsMeters?: number;
+}
+
+async function setupApp() {
+  const pool = createTripPool();
+  const supervisor = await seedUser(pool, {
+    username: 's.viajes',
+    role: 'supervisor',
+    fullName: 'Ana Torres',
+  });
+  await seedUser(pool, { username: 'd.viajes', role: 'dueno', fullName: 'Dueño General' });
+  await seedUser(pool, { username: 'v.viajes', role: 'vendedor', fullName: 'Vendedor Uno' });
+
+  const osrmCalls: string[] = [];
+  let osrmMode: 'ok' | 'down' | 'coverage' = 'ok';
+  let osrmPlan: OsrmPlanPayload = { stops: 0 };
+
+  const app = await buildApp({
+    pool,
+    cookieSecure: false,
+    appTimezone: TZ,
+    osrm: {
+      baseUrl: 'http://osrm:5000',
+      originSnapRadiusM: 500,
+      destSnapRadiusM: 2000,
+      timeoutMs: 3000,
+      fetch: async (input) => {
+        const url = String(input);
+        osrmCalls.push(url);
+        if (osrmMode === 'down') {
+          return new Response('down', { status: 500 });
+        }
+        if (osrmMode === 'coverage') {
+          return new Response(JSON.stringify({ code: 'NoRoute' }), { status: 400 });
+        }
+
+        const stopCount = osrmPlan.stops;
+        const legs = stopCount + 1;
+        const seconds = osrmPlan.legsSeconds ?? 600;
+        const meters = osrmPlan.legsMeters ?? 10_000;
+        const geometry = {
+          type: 'LineString',
+          coordinates: [
+            [-101.62184, 21.10421],
+            [-101.65, 21.11],
+            [-101.7, 21.12],
+          ],
+        };
+        if (url.includes('/trip/v1/driving/')) {
+          const order =
+            osrmPlan.order ?? Array.from({ length: stopCount }, (_, index) => index + 1);
+          // Índice 0 es el centro; las paradas toman 1..N según su posición.
+          const waypoints = [{ waypoint_index: 0 }];
+          for (let index = 0; index < stopCount; index += 1) {
+            waypoints.push({ waypoint_index: order[index]! });
+          }
+          return new Response(
+            JSON.stringify({
+              code: 'Ok',
+              trips: [
+                {
+                  duration: seconds * legs,
+                  distance: meters * legs,
+                  geometry,
+                  legs: Array.from({ length: legs }, () => ({
+                    duration: seconds,
+                    distance: meters,
+                  })),
+                },
+              ],
+              waypoints,
+            }),
+            { status: 200 },
+          );
+        }
+        return new Response(
+          JSON.stringify({
+            code: 'Ok',
+            routes: [
+              {
+                duration: seconds * legs,
+                distance: meters * legs,
+                geometry,
+                legs: Array.from({ length: legs }, () => ({
+                  duration: seconds,
+                  distance: meters,
+                })),
+              },
+            ],
+            waypoints: Array.from({ length: legs + 1 }, () => ({ distance: 5 })),
+          }),
+          { status: 200 },
+        );
+      },
+    },
+  });
+
+  return {
+    app,
+    pool,
+    supervisor,
+    osrmCalls,
+    supervisorCookie: await login(app, 's.viajes'),
+    duenoCookie: await login(app, 'd.viajes'),
+    vendorCookie: await login(app, 'v.viajes'),
+    setOsrmMode(mode: 'ok' | 'down' | 'coverage') {
+      osrmMode = mode;
+    },
+    setOsrmPlan(plan: OsrmPlanPayload) {
+      osrmPlan = plan;
+    },
+  };
+}
+
+type Ctx = Awaited<ReturnType<typeof setupApp>>;
+
+const draftId = () => crypto.randomUUID();
+
+function entregaStop(clientId: string, shipmentId: string) {
+  return { clientId, stopType: 'entrega', shipmentIds: [shipmentId] };
+}
+
+async function post(
+  ctx: Ctx,
+  url: string,
+  cookie: string,
+  payload: unknown,
+): Promise<{ statusCode: number; body: Record<string, unknown> }> {
+  const res = await ctx.app.inject({
+    method: 'POST',
+    url,
+    cookies: { [SESSION_COOKIE_NAME]: cookie },
+    payload: payload as Record<string, unknown>,
+  });
+  return { statusCode: res.statusCode, body: res.json() };
+}
+
+describe('E02-S2 armado de viaje con ruta y tiempos', () => {
+  it('planea desde un pivote con orden propuesto y compone tramos, servicio y horas', async () => {
+    const ctx = await setupApp();
+    try {
+      const a = seedShipmentWithOrders(ctx.pool, {
+        lat: 21.1,
+        lng: -101.6,
+        orders: [{ erpFolio: 'F-1001', customerName: 'Materiales Pérez' }],
+      });
+      const b = seedShipmentWithOrders(ctx.pool, {
+        lat: 21.2,
+        lng: -101.7,
+        orders: [{ erpFolio: 'F-1002', customerName: 'Ferretería El Roble' }],
+      });
+      const c = seedShipmentWithOrders(ctx.pool, {
+        lat: 21.3,
+        lng: -101.8,
+        orders: [{ erpFolio: 'F-1003', customerName: 'Juan Méndez' }],
+      });
+
+      ctx.setOsrmPlan({ stops: 3, order: [2, 3, 1], legsSeconds: 600, legsMeters: 10_000 });
+      const stops = [
+        entregaStop('s-a', a.shipment.id),
+        entregaStop('s-b', b.shipment.id),
+        entregaStop('s-c', c.shipment.id),
+      ];
+      const departureAt = new Date('2026-12-10T14:00:00.000Z').toISOString();
+
+      const res = await post(
+        ctx,
+        `/api/v1/dispatch/drafts/${draftId()}/plan`,
+        ctx.supervisorCookie,
+        { departureAt, orderMode: 'propuesto', pivotShipmentId: b.shipment.id, stops },
+      );
+
+      expect(res.statusCode).toBe(200);
+      const plan = res.body as unknown as import('@geokontrol/core').TripPlan;
+      // El pivote entra en la secuencia y no se fija en la primera posición.
+      expect(plan.stops.map((stop) => stop.clientId)).toEqual(['s-c', 's-a', 's-b']);
+      expect(plan.stops.map((stop) => stop.sequence)).toEqual([1, 2, 3]);
+
+      // Los tramos usan los mismos identificadores que expone el detalle guardado.
+      expect(plan.route.legs.map((leg) => leg.fromStopClientId)).toEqual([
+        'center',
+        'stop-1',
+        'stop-2',
+        'stop-3',
+      ]);
+
+      // Cuatro tramos (salida, dos enlaces y regreso) más 15 min de servicio por
+      // parada: 4 * 600 s + 3 * 900 s.
+      expect(plan.route.legs).toHaveLength(4);
+      expect(plan.route.legs[0]!.fromStopClientId).toBe('center');
+      expect(plan.route.legs[3]!.toStopClientId).toBe('center');
+      expect(plan.route.serviceSeconds).toBe(2700);
+      expect(plan.route.totalDurationSeconds).toBe(4 * 600 + 2700);
+      expect(plan.totals).toMatchObject({ stops: 3, deliveries: 3, customers: 3 });
+      expect(plan.totals.durationSeconds).toBe(plan.route.totalDurationSeconds);
+      expect(plan.route.orderMode).toBe('propuesto');
+      expect(plan.route.osrmService).toBe('trip');
+      expect(plan.route.geometry).toHaveLength(3);
+
+      // ETA acumulada desde la salida y regreso al centro al final.
+      const departure = new Date(departureAt).getTime();
+      expect(new Date(plan.stops[0]!.etaAt).getTime()).toBe(departure + 600_000);
+      expect(new Date(plan.stops[1]!.etaAt).getTime()).toBe(
+        departure + 600_000 + 900_000 + 600_000,
+      );
+      expect(new Date(plan.returnAt!).getTime()).toBe(departure + 5100_000);
+
+      // OSRM recibió /trip con regreso automático y un radio por coordenada.
+      const call = ctx.osrmCalls.at(-1)!;
+      expect(call).toContain('/trip/v1/driving/');
+      expect(call).toContain('roundtrip=true&source=first');
+      expect(call.match(/radiuses=[^&]*/)![0].split(';')).toHaveLength(4);
+    } finally {
+      await ctx.app.close();
+    }
+  });
+
+  it('conserva la secuencia manual y no la re-optimiza al agregar otra parada', async () => {
+    const ctx = await setupApp();
+    try {
+      const a = seedShipmentWithOrders(ctx.pool, {
+        lat: 21.1,
+        lng: -101.6,
+        orders: [{ erpFolio: 'F-2001' }],
+      });
+      const b = seedShipmentWithOrders(ctx.pool, {
+        lat: 21.2,
+        lng: -101.7,
+        orders: [{ erpFolio: 'F-2002' }],
+      });
+      const c = seedShipmentWithOrders(ctx.pool, {
+        lat: 21.3,
+        lng: -101.8,
+        orders: [{ erpFolio: 'F-2003' }],
+      });
+      ctx.setOsrmPlan({ stops: 2 });
+
+      const first = await post(
+        ctx,
+        `/api/v1/dispatch/drafts/${draftId()}/plan`,
+        ctx.supervisorCookie,
+        {
+          departureAt: new Date().toISOString(),
+          orderMode: 'manual',
+          stops: [entregaStop('s-b', b.shipment.id), entregaStop('s-a', a.shipment.id)],
+        },
+      );
+      expect(first.statusCode).toBe(200);
+      const firstPlan = first.body as unknown as import('@geokontrol/core').TripPlan;
+      expect(firstPlan.stops.map((stop) => stop.clientId)).toEqual(['s-b', 's-a']);
+      expect(firstPlan.route.osrmService).toBe('route');
+      expect(ctx.osrmCalls.at(-1)).toContain('/route/v1/driving/');
+
+      ctx.setOsrmPlan({ stops: 3 });
+      const second = await post(
+        ctx,
+        `/api/v1/dispatch/drafts/${draftId()}/plan`,
+        ctx.supervisorCookie,
+        {
+          departureAt: new Date().toISOString(),
+          orderMode: 'manual',
+          stops: [
+            entregaStop('s-b', b.shipment.id),
+            entregaStop('s-a', a.shipment.id),
+            entregaStop('s-c', c.shipment.id),
+          ],
+        },
+      );
+      expect(second.statusCode).toBe(200);
+      const secondPlan = second.body as unknown as import('@geokontrol/core').TripPlan;
+      // El alta nueva entra al final: el orden manual se conserva.
+      expect(secondPlan.stops.map((stop) => stop.clientId)).toEqual(['s-b', 's-a', 's-c']);
+    } finally {
+      await ctx.app.close();
+    }
+  });
+
+  it('reserva con conflicto parcial, rechaza reservas ajenas y libera al salir', async () => {
+    const ctx = await setupApp();
+    try {
+      const mine = seedShipmentWithOrders(ctx.pool, {
+        lat: 21.1,
+        lng: -101.6,
+        orders: [{ erpFolio: 'F-3001' }],
+      });
+      const taken = seedShipmentWithOrders(ctx.pool, {
+        lat: 21.2,
+        lng: -101.7,
+        orders: [{ erpFolio: 'F-3002' }],
+      });
+      const dueno = [...ctx.pool.users.values()].find((user) => user.username === 'd.viajes')!;
+      ctx.pool.reservations.set(crypto.randomUUID(), {
+        id: crypto.randomUUID(),
+        shipment_id: taken.shipment.id,
+        draft_id: draftId(),
+        supervisor_id: dueno.id,
+        expires_at: new Date(Date.now() + 600_000),
+        last_action_at: new Date(),
+        released_at: null,
+        created_at: new Date(),
+      });
+
+      const draft = draftId();
+      const res = await post(
+        ctx,
+        `/api/v1/dispatch/drafts/${draft}/reservations`,
+        ctx.supervisorCookie,
+        { shipmentIds: [mine.shipment.id, taken.shipment.id] },
+      );
+      expect(res.statusCode).toBe(200);
+      const body = res.body as unknown as {
+        reservations: Array<{ supervisorName: string; mine: boolean; expiresAt: string }>;
+        conflicts: Array<{ shipmentId: string; supervisorName: string; reservedAt: string }>;
+      };
+      expect(body.reservations).toHaveLength(1);
+      expect(body.reservations[0]!.mine).toBe(true);
+      expect(body.conflicts).toHaveLength(1);
+      expect(body.conflicts[0]!.shipmentId).toBe(taken.shipment.id);
+      expect(body.conflicts[0]!.supervisorName).toBe('Dueño General');
+
+      // Guardar incluyendo el envío ajeno se rechaza con el dueño de la reserva.
+      const unit = seedUnit(ctx.pool, '07');
+      const operator = seedOperator(ctx.pool, 'Luis Ramírez');
+      ctx.setOsrmPlan({ stops: 2 });
+      const save = await post(ctx, '/api/v1/dispatch/trips', ctx.supervisorCookie, {
+        draftId: draft,
+        departureAt: new Date().toISOString(),
+        orderMode: 'manual',
+        unitId: unit.id,
+        operatorId: operator.id,
+        stops: [
+          entregaStop('s-1', mine.shipment.id),
+          entregaStop('s-2', taken.shipment.id),
+        ],
+      });
+      expect(save.statusCode).toBe(409);
+      expect(save.body.code).toBe('SHIPMENT_RESERVED');
+      expect(JSON.stringify(save.body.fields)).toContain('Dueño General');
+      expect(ctx.pool.trips.size).toBe(0);
+
+      // El armado completo se libera y deja de estar reservado.
+      const release = await ctx.app.inject({
+        method: 'DELETE',
+        url: `/api/v1/dispatch/drafts/${draft}/reservations`,
+        cookies: { [SESSION_COOKIE_NAME]: ctx.supervisorCookie },
+      });
+      expect(release.statusCode).toBe(204);
+      expect(
+        [...ctx.pool.reservations.values()].filter(
+          (reservation) =>
+            reservation.shipment_id === mine.shipment.id && reservation.released_at === null,
+        ),
+      ).toHaveLength(0);
+    } finally {
+      await ctx.app.close();
+    }
+  });
+
+  it('guarda el viaje con unidad y operador, audita la asignación y lo deja consultable', async () => {
+    const ctx = await setupApp();
+    try {
+      const first = seedShipmentWithOrders(ctx.pool, {
+        lat: 21.1,
+        lng: -101.6,
+        orders: [
+          { erpFolio: 'F-4001', customerName: 'Materiales Pérez' },
+          {
+            erpFolio: 'F-4002',
+            customerName: 'Constructora Vega',
+            jointDeliveryGroupId: crypto.randomUUID(),
+          },
+        ],
+      });
+      const second = seedShipmentWithOrders(ctx.pool, {
+        lat: 21.2,
+        lng: -101.7,
+        orders: [{ erpFolio: 'F-4003' }],
+      });
+      const unit = seedUnit(ctx.pool, '07');
+      const operator = seedOperator(ctx.pool, 'Luis Ramírez');
+      ctx.setOsrmPlan({ stops: 3 });
+      const draft = draftId();
+
+      const third = seedShipmentWithOrders(ctx.pool, {
+        lat: 21.3,
+        lng: -101.8,
+        orders: [{ erpFolio: 'F-4004' }],
+      });
+      const departureAt = new Date('2026-12-10T13:00:00.000Z').toISOString();
+      // La fecha operativa sale de la salida planeada, no del reloj de la corrida.
+      const expectedOperationalDate = getTodayInTimezone(TZ, new Date(departureAt));
+      const stops = [
+        entregaStop('s-1', first.shipment.id),
+        entregaStop('s-2', second.shipment.id),
+        entregaStop('s-3', third.shipment.id),
+      ];
+
+      const reserve = await post(
+        ctx,
+        `/api/v1/dispatch/drafts/${draft}/reservations`,
+        ctx.supervisorCookie,
+        { shipmentIds: [first.shipment.id, second.shipment.id, third.shipment.id] },
+      );
+      expect(reserve.statusCode).toBe(200);
+
+      // Sin operador no hay guardado.
+      const incomplete = await post(ctx, '/api/v1/dispatch/trips', ctx.supervisorCookie, {
+        draftId: draft,
+        departureAt,
+        orderMode: 'manual',
+        unitId: unit.id,
+        stops,
+      });
+      expect(incomplete.statusCode).toBe(400);
+      expect(incomplete.body.code).toBe('TRIP_CREW_INCOMPLETE');
+      expect(ctx.pool.trips.size).toBe(0);
+
+      const saved = await post(ctx, '/api/v1/dispatch/trips', ctx.supervisorCookie, {
+        draftId: draft,
+        departureAt,
+        orderMode: 'manual',
+        unitId: unit.id,
+        operatorId: operator.id,
+        stops,
+      });
+      expect(saved.statusCode).toBe(201);
+      const detail = saved.body as unknown as import('@geokontrol/core').TripDetail;
+      expect(detail.trip.tripNumber).toBe(1);
+      expect(detail.trip.operationalDate).toBe(expectedOperationalDate);
+      expect(detail.trip.status).toBe('asignado');
+      expect(detail.trip.unit.code).toBe('07');
+      expect(detail.trip.operator.fullName).toBe('Luis Ramírez');
+      expect(detail.stops.map((stop) => stop.sequence)).toEqual([1, 2, 3]);
+      expect(detail.stops[0]!.orders.map((order) => order.erpFolio).sort()).toEqual([
+        'F-4001',
+        'F-4002',
+      ]);
+      expect(detail.stops[0]!.serviceMinutes).toBe(15);
+      expect(detail.stops[0]!.etaAt).not.toBeNull();
+      expect(detail.plannedRoute.totalDurationSeconds).toBeGreaterThan(0);
+      expect(detail.plannedRoute.legs).toHaveLength(4);
+      expect(detail.plannedRoute.legs.map((leg) => leg.fromStopClientId)).toEqual([
+        'center',
+        'stop-1',
+        'stop-2',
+        'stop-3',
+      ]);
+      expect(detail.departureCenter.lat).toBeCloseTo(21.10421, 5);
+      expect(detail.auditEvents.map((event) => event.eventType)).toEqual(['trip_created']);
+
+      // Los pedidos pasaron a asignado con su evento auditado.
+      const assignedOrderIds = [
+        ...ctx.pool.orders.values(),
+      ]
+        .filter((order) => order.status === 'asignado')
+        .map((order) => order.id)
+        .sort();
+      expect(assignedOrderIds).toEqual(
+        [first.orderIds, second.orderIds, third.orderIds].flat().sort(),
+      );
+      expect(ctx.pool.auditEvents).toHaveLength(4);
+      expect(ctx.pool.auditEvents.every((event) => event.event_type === 'assigned')).toBe(true);
+      expect(ctx.pool.auditEvents[0]!.payload).toMatchObject({ tripNumber: 1, unitCode: '07' });
+
+      // Las reservas del armado quedaron liberadas.
+      expect(
+        [...ctx.pool.reservations.values()].filter(
+          (reservation) => reservation.released_at === null,
+        ),
+      ).toHaveLength(0);
+
+      // El viaje es consultable por supervisor y por dueño.
+      const read = await ctx.app.inject({
+        method: 'GET',
+        url: `/api/v1/dispatch/trips/${detail.trip.id}`,
+        cookies: { [SESSION_COOKIE_NAME]: ctx.duenoCookie },
+      });
+      expect(read.statusCode).toBe(200);
+      expect(read.json().stops).toHaveLength(3);
+
+      const missing = await ctx.app.inject({
+        method: 'GET',
+        url: `/api/v1/dispatch/trips/${crypto.randomUUID()}`,
+        cookies: { [SESSION_COOKIE_NAME]: ctx.supervisorCookie },
+      });
+      expect(missing.statusCode).toBe(404);
+      expect(missing.json().code).toBe('TRIP_NOT_FOUND');
+
+      const writeDenied = await post(ctx, '/api/v1/dispatch/trips', ctx.duenoCookie, {
+        draftId: draftId(),
+        departureAt,
+        orderMode: 'manual',
+        unitId: unit.id,
+        operatorId: operator.id,
+        stops: [entregaStop('s-1', first.shipment.id)],
+      });
+      expect(writeDenied.statusCode).toBe(403);
+    } finally {
+      await ctx.app.close();
+    }
+  });
+
+  it('rechaza el doble guardado del mismo armado y conserva una sola ruta v1', async () => {
+    const ctx = await setupApp();
+    try {
+      const shipment = seedShipmentWithOrders(ctx.pool, {
+        lat: 21.1,
+        lng: -101.6,
+        orders: [{ erpFolio: 'F-5001' }],
+      });
+      const unit = seedUnit(ctx.pool, '08');
+      const operator = seedOperator(ctx.pool, 'Marta Ruiz');
+      ctx.setOsrmPlan({ stops: 1 });
+      const draft = draftId();
+      await post(ctx, `/api/v1/dispatch/drafts/${draft}/reservations`, ctx.supervisorCookie, {
+        shipmentIds: [shipment.shipment.id],
+      });
+
+      const payload = {
+        draftId: draft,
+        departureAt: new Date().toISOString(),
+        orderMode: 'manual',
+        unitId: unit.id,
+        operatorId: operator.id,
+        stops: [entregaStop('s-1', shipment.shipment.id)],
+      };
+
+      const first = await post(ctx, '/api/v1/dispatch/trips', ctx.supervisorCookie, payload);
+      expect(first.statusCode).toBe(201);
+      const second = await post(ctx, '/api/v1/dispatch/trips', ctx.supervisorCookie, payload);
+      expect(second.statusCode).toBe(409);
+      expect(second.body.code).toBe('DRAFT_EXPIRED');
+
+      expect(ctx.pool.trips.size).toBe(1);
+      expect(ctx.pool.plannedRoutes).toHaveLength(1);
+      expect(ctx.pool.plannedRoutes[0]!.version).toBe(1);
+      expect(ctx.pool.plannedRoutes[0]!.is_current).toBe(true);
+      expect(
+        [...ctx.pool.reservations.values()].filter(
+          (reservation) => reservation.released_at === null,
+        ),
+      ).toHaveLength(0);
+    } finally {
+      await ctx.app.close();
+    }
+  });
+
+  it('rechaza con SHIPMENT_CHANGED el pedido cancelado durante el armado', async () => {
+    const ctx = await setupApp();
+    try {
+      const shipment = seedShipmentWithOrders(ctx.pool, {
+        lat: 21.1,
+        lng: -101.6,
+        orders: [{ erpFolio: 'F-6001' }],
+      });
+      const unit = seedUnit(ctx.pool, '09');
+      const operator = seedOperator(ctx.pool, 'Operador Nueve');
+      ctx.setOsrmPlan({ stops: 1 });
+      const draft = draftId();
+      await post(ctx, `/api/v1/dispatch/drafts/${draft}/reservations`, ctx.supervisorCookie, {
+        shipmentIds: [shipment.shipment.id],
+      });
+
+      // El mostrador cancela el pedido mientras el armado sigue abierto.
+      for (const order of ctx.pool.orders.values()) {
+        if (shipment.orderIds.includes(order.id)) order.status = 'cancelado';
+      }
+
+      const save = await post(ctx, '/api/v1/dispatch/trips', ctx.supervisorCookie, {
+        draftId: draft,
+        departureAt: new Date().toISOString(),
+        orderMode: 'manual',
+        unitId: unit.id,
+        operatorId: operator.id,
+        stops: [entregaStop('s-1', shipment.shipment.id)],
+      });
+      expect(save.statusCode).toBe(409);
+      expect(save.body.code).toBe('SHIPMENT_CHANGED');
+      expect(ctx.pool.trips.size).toBe(0);
+      expect(ctx.pool.tripStops.size).toBe(0);
+      expect(ctx.pool.tripStopOrders).toHaveLength(0);
+    } finally {
+      await ctx.app.close();
+    }
+  });
+
+  it('rechaza el guardado con OSRM caído o fuera de cobertura sin estimar a mano', async () => {
+    const ctx = await setupApp();
+    try {
+      const shipment = seedShipmentWithOrders(ctx.pool, {
+        lat: 21.1,
+        lng: -101.6,
+        orders: [{ erpFolio: 'F-7001' }],
+      });
+      const unit = seedUnit(ctx.pool, '10');
+      const operator = seedOperator(ctx.pool, 'Operador Diez');
+      const draft = draftId();
+      await post(ctx, `/api/v1/dispatch/drafts/${draft}/reservations`, ctx.supervisorCookie, {
+        shipmentIds: [shipment.shipment.id],
+      });
+      ctx.setOsrmPlan({ stops: 1 });
+
+      const payload = {
+        draftId: draft,
+        departureAt: new Date().toISOString(),
+        orderMode: 'manual',
+        unitId: unit.id,
+        operatorId: operator.id,
+        stops: [entregaStop('s-1', shipment.shipment.id)],
+      };
+
+      ctx.setOsrmMode('down');
+      const downPlan = await post(
+        ctx,
+        `/api/v1/dispatch/drafts/${draft}/plan`,
+        ctx.supervisorCookie,
+        { departureAt: payload.departureAt, orderMode: 'manual', stops: payload.stops },
+      );
+      expect(downPlan.statusCode).toBe(409);
+      expect(downPlan.body.code).toBe('ROUTE_UNAVAILABLE');
+      const downSave = await post(ctx, '/api/v1/dispatch/trips', ctx.supervisorCookie, payload);
+      expect(downSave.statusCode).toBe(409);
+      expect(downSave.body.code).toBe('ROUTE_UNAVAILABLE');
+      expect(ctx.pool.trips.size).toBe(0);
+
+      // La falla deja rastro operativo: plan y guardado escriben su incidente.
+      expect(ctx.pool.incidents).toHaveLength(2);
+      expect(ctx.pool.incidents.every((incident) => incident.incident_type === 'osrm_unavailable')).toBe(
+        true,
+      );
+      expect(ctx.pool.incidents[0]!.detail).toMatchObject({
+        httpStatus: 500,
+        entity: 'trip_plan',
+      });
+
+      ctx.setOsrmMode('coverage');
+      const coverage = await post(ctx, '/api/v1/dispatch/trips', ctx.supervisorCookie, payload);
+      expect(coverage.statusCode).toBe(409);
+      expect(coverage.body.code).toBe('ROUTE_UNAVAILABLE');
+      expect(ctx.pool.trips.size).toBe(0);
+      // Fuera de cobertura es la frontera del servicio: no es un incidente.
+      expect(ctx.pool.incidents).toHaveLength(2);
+
+      // Las reservas siguen vivas: el armado no se perdió.
+      expect(
+        [...ctx.pool.reservations.values()].filter(
+          (reservation) => reservation.released_at === null,
+        ),
+      ).toHaveLength(1);
+    } finally {
+      await ctx.app.close();
+    }
+  });
+
+  it('rechaza tipos de parada que llegan en una historia posterior y el pivote ausente', async () => {
+    const ctx = await setupApp();
+    try {
+      const shipment = seedShipmentWithOrders(ctx.pool, {
+        lat: 21.1,
+        lng: -101.6,
+        orders: [{ erpFolio: 'F-8001' }],
+      });
+      ctx.setOsrmPlan({ stops: 1 });
+
+      const special = await post(
+        ctx,
+        `/api/v1/dispatch/drafts/${draftId()}/plan`,
+        ctx.supervisorCookie,
+        {
+          departureAt: new Date().toISOString(),
+          orderMode: 'manual',
+          stops: [{ clientId: 's-gas', stopType: 'gasolinera', fuelStationId: crypto.randomUUID() }],
+        },
+      );
+      expect(special.statusCode).toBe(400);
+      expect(special.body.code).toBe('STOP_TYPE_INVALID_FOR_TRIP');
+
+      const missingPivot = await post(
+        ctx,
+        `/api/v1/dispatch/drafts/${draftId()}/plan`,
+        ctx.supervisorCookie,
+        {
+          departureAt: new Date().toISOString(),
+          orderMode: 'propuesto',
+          pivotShipmentId: crypto.randomUUID(),
+          stops: [entregaStop('s-1', shipment.shipment.id)],
+        },
+      );
+      expect(missingPivot.statusCode).toBe(400);
+      expect(missingPivot.body.code).toBe('VALIDATION_ERROR');
+    } finally {
+      await ctx.app.close();
+    }
+  });
+
+  it('rechaza una unidad con viaje abierto con su folio en los campos', async () => {
+    const ctx = await setupApp();
+    try {
+      const first = seedShipmentWithOrders(ctx.pool, {
+        lat: 21.1,
+        lng: -101.6,
+        orders: [{ erpFolio: 'F-9001' }],
+      });
+      const second = seedShipmentWithOrders(ctx.pool, {
+        lat: 21.2,
+        lng: -101.7,
+        orders: [{ erpFolio: 'F-9002' }],
+      });
+      const unit = seedUnit(ctx.pool, '11');
+      const operator = seedOperator(ctx.pool, 'Operador Once');
+      ctx.setOsrmPlan({ stops: 1 });
+
+      const draftA = draftId();
+      await post(ctx, `/api/v1/dispatch/drafts/${draftA}/reservations`, ctx.supervisorCookie, {
+        shipmentIds: [first.shipment.id],
+      });
+      const saved = await post(ctx, '/api/v1/dispatch/trips', ctx.supervisorCookie, {
+        draftId: draftA,
+        departureAt: new Date().toISOString(),
+        orderMode: 'manual',
+        unitId: unit.id,
+        operatorId: operator.id,
+        stops: [entregaStop('s-1', first.shipment.id)],
+      });
+      expect(saved.statusCode).toBe(201);
+
+      const draftB = draftId();
+      await post(ctx, `/api/v1/dispatch/drafts/${draftB}/reservations`, ctx.supervisorCookie, {
+        shipmentIds: [second.shipment.id],
+      });
+      const busy = await post(ctx, '/api/v1/dispatch/trips', ctx.supervisorCookie, {
+        draftId: draftB,
+        departureAt: new Date().toISOString(),
+        orderMode: 'manual',
+        unitId: unit.id,
+        operatorId: operator.id,
+        stops: [entregaStop('s-1', second.shipment.id)],
+      });
+      expect(busy.statusCode).toBe(409);
+      expect(busy.body.code).toBe('TRIP_UNIT_BUSY');
+      expect(busy.body.fields).toMatchObject({
+        unitCode: ['11'],
+        conflictTripNumber: ['V-01'],
+      });
+      expect(ctx.pool.trips.size).toBe(1);
+    } finally {
+      await ctx.app.close();
+    }
+  });
+
+  it('devuelve catálogos activos y parámetros del despacho al supervisor y al dueño', async () => {
+    const ctx = await setupApp();
+    try {
+      seedUnit(ctx.pool, '05');
+      seedOperator(ctx.pool, 'Ana López');
+
+      const res = await ctx.app.inject({
+        method: 'GET',
+        url: '/api/v1/dispatch/catalogs',
+        cookies: { [SESSION_COOKIE_NAME]: ctx.supervisorCookie },
+      });
+      expect(res.statusCode).toBe(200);
+      const body = res.json();
+      expect(body.units).toHaveLength(1);
+      expect(body.operators).toHaveLength(1);
+      expect(body.assistants).toEqual([]);
+      expect(body.fuelStations).toEqual([]);
+      expect(body.warehouses).toEqual([]);
+      expect(body.settings).toEqual({
+        stopServiceMinutes: 15,
+        dispatchReservationMinutes: 20,
+      });
+
+      const ownerRead = await ctx.app.inject({
+        method: 'GET',
+        url: '/api/v1/dispatch/catalogs',
+        cookies: { [SESSION_COOKIE_NAME]: ctx.duenoCookie },
+      });
+      expect(ownerRead.statusCode).toBe(200);
+
+      const vendorRead = await ctx.app.inject({
+        method: 'GET',
+        url: '/api/v1/dispatch/catalogs',
+        cookies: { [SESSION_COOKIE_NAME]: ctx.vendorCookie },
+      });
+      expect(vendorRead.statusCode).toBe(403);
+    } finally {
+      await ctx.app.close();
+    }
+  });
+});

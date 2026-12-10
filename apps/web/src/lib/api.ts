@@ -8,6 +8,7 @@ import {
   type CreateUserRequest,
   type CustomerSearchResponse,
   type DispatchShipmentRouteResponse,
+  type DispatchCatalogs,
   type ErrorEnvelope,
   type GetOrderDetailResponse,
   type ListDispatchShipmentsResponse,
@@ -16,10 +17,16 @@ import {
   type LoginRequest,
   type LoginResponse,
   type MergeDispatchShipmentResponse,
+  type OrderMode,
   type OrderStatus,
   type PatchOrderRequest,
   type PatchOrderResponse,
+  type PlanStopInput,
+  type ReserveShipmentsResponse,
   type ResetPasswordRequest,
+  type SaveTripRequest,
+  type TripDetail,
+  type TripPlan,
   type UpdateCompanyRequest,
   type UpdateUserRequest,
   type UserSummary,
@@ -315,6 +322,61 @@ export const api = {
     return requestJson<MergeDispatchShipmentResponse>(`/dispatch/shipments/${id}/merge`, {
       method: 'POST',
       body: JSON.stringify({ targetShipmentId }),
+      signal: options?.signal,
+    });
+  },
+
+  getDispatchCatalogs(options?: { signal?: AbortSignal }): Promise<DispatchCatalogs> {
+    return requestJson<DispatchCatalogs>('/dispatch/catalogs', {
+      method: 'GET',
+      signal: options?.signal,
+    });
+  },
+
+  reserveDraftShipments(
+    draftId: string,
+    shipmentIds: string[],
+  ): Promise<ReserveShipmentsResponse> {
+    return requestJson<ReserveShipmentsResponse>(
+      `/dispatch/drafts/${draftId}/reservations`,
+      {
+        method: 'POST',
+        body: JSON.stringify({ shipmentIds }),
+      },
+    );
+  },
+
+  releaseDraftReservations(draftId: string): Promise<void> {
+    return requestJson<void>(`/dispatch/drafts/${draftId}/reservations`, {
+      method: 'DELETE',
+    });
+  },
+
+  planDraft(
+    draftId: string,
+    body: {
+      departureAt: string;
+      orderMode: OrderMode;
+      pivotShipmentId?: string;
+      stops: PlanStopInput[];
+    },
+  ): Promise<TripPlan> {
+    return requestJson<TripPlan>(`/dispatch/drafts/${draftId}/plan`, {
+      method: 'POST',
+      body: JSON.stringify(body),
+    });
+  },
+
+  saveTrip(body: SaveTripRequest & { draftId: string }): Promise<TripDetail> {
+    return requestJson<TripDetail>('/dispatch/trips', {
+      method: 'POST',
+      body: JSON.stringify(body),
+    });
+  },
+
+  getTrip(id: string, options?: { signal?: AbortSignal }): Promise<TripDetail> {
+    return requestJson<TripDetail>(`/dispatch/trips/${id}`, {
+      method: 'GET',
       signal: options?.signal,
     });
   },

@@ -5,10 +5,16 @@ import userEvent from '@testing-library/user-event';
 import { MemoryRouter } from 'react-router-dom';
 import { getTodayInTimezone, type Role } from '@geokontrol/core';
 import type {
+  CatalogOperator,
+  CatalogUnit,
+  DispatchCatalogs,
   DispatchShipment,
   DispatchShipmentRouteResponse,
   ListDispatchShipmentsResponse,
+  OrderMode,
   ShipmentOrderRef,
+  TripDetail,
+  TripPlan,
 } from '@geokontrol/core';
 import { AuthProvider } from '../src/auth/AuthContext.js';
 import { DispatchPage } from '../src/pages/DispatchPage.js';
@@ -123,6 +129,155 @@ function routeResponse(
   };
 }
 
+const UNIT: CatalogUnit = {
+  id: '01950000-0000-7000-c000-000000000001',
+  code: '07',
+  plate: null,
+  isActive: true,
+};
+
+const OPERATOR: CatalogOperator = {
+  id: '01950000-0000-7000-c000-000000000002',
+  fullName: 'Luis Ramírez',
+  phone: null,
+  isActive: true,
+};
+
+const CATALOGS: DispatchCatalogs = {
+  units: [UNIT],
+  operators: [OPERATOR],
+  assistants: [],
+  fuelStations: [],
+  warehouses: [],
+  settings: { stopServiceMinutes: 15, dispatchReservationMinutes: 20 },
+};
+
+interface PlanRequestBody {
+  departureAt: string;
+  orderMode: OrderMode;
+  pivotShipmentId?: string;
+  stops: Array<{ clientId: string; stopType: 'entrega'; shipmentIds?: string[] }>;
+}
+
+interface SaveRequestBody extends PlanRequestBody {
+  draftId: string;
+  unitId?: string;
+  operatorId?: string;
+}
+
+const PLAN_GEOMETRY = [
+  { lat: 21.10421, lng: -101.62184 },
+  { lat: 21.11, lng: -101.63 },
+  { lat: 21.12, lng: -101.64 },
+];
+
+/** Plan del backend para las pruebas: nunca calcula nada en el cliente. */
+function buildPlan(
+  body: PlanRequestBody,
+  options: { reverse?: boolean; legSeconds?: number } = {},
+): TripPlan {
+  const sequence = options.reverse ? [...body.stops].reverse() : body.stops;
+  const legSeconds = options.legSeconds ?? 600;
+  const legCount = sequence.length + 1;
+  const legs = Array.from({ length: legCount }, (_, index) => ({
+    fromStopClientId: index === 0 ? 'center' : sequence[index - 1]!.clientId,
+    toStopClientId: index === sequence.length ? 'center' : sequence[index]!.clientId,
+    durationSeconds: legSeconds,
+    distanceMeters: 10_000,
+  }));
+  const serviceSeconds = sequence.length * 15 * 60;
+  const totalDurationSeconds = legCount * legSeconds + serviceSeconds;
+  const departureMs = new Date(body.departureAt).getTime();
+  let cursor = departureMs;
+  const stops = sequence.map((stop, index) => {
+    cursor += legSeconds * 1000;
+    const etaAt = new Date(cursor).toISOString();
+    cursor += 15 * 60_000;
+    return {
+      clientId: stop.clientId,
+      stopType: 'entrega' as const,
+      sequence: index + 1,
+      lat: 21.11 + index * 0.01,
+      lng: -101.63 - index * 0.01,
+      label: null,
+      serviceMinutes: 15,
+      etaAt,
+    };
+  });
+  cursor += legSeconds * 1000;
+
+  return {
+    departureAt: new Date(departureMs).toISOString(),
+    returnAt: new Date(cursor).toISOString(),
+    stops,
+    route: {
+      orderMode: body.orderMode,
+      osrmService: body.orderMode === 'propuesto' ? 'trip' : 'route',
+      geometry: PLAN_GEOMETRY,
+      legs,
+      totalDurationSeconds,
+      totalDistanceMeters: legCount * 10_000,
+      serviceSeconds,
+      computedAt: new Date().toISOString(),
+    },
+    totals: {
+      stops: sequence.length,
+      deliveries: sequence.length,
+      customers: sequence.length,
+      durationSeconds: totalDurationSeconds,
+      distanceMeters: legCount * 10_000,
+    },
+  };
+}
+
+function buildTripDetail(body: SaveRequestBody): TripDetail {
+  const plan = buildPlan(body);
+  const unit = CATALOGS.units.find((candidate) => candidate.id === body.unitId) ?? UNIT;
+  const operator =
+    CATALOGS.operators.find((candidate) => candidate.id === body.operatorId) ?? OPERATOR;
+  const stops = body.stops.map((stop, index) => ({
+    id: `01950000-0000-7000-d000-${String(index + 1).padStart(12, '0')}`,
+    sequence: index + 1,
+    stopType: 'entrega' as const,
+    deliveryPointId: null,
+    fuelStationId: null,
+    warehouseId: null,
+    label: null,
+    lat: 21.11 + index * 0.01,
+    lng: -101.63 - index * 0.01,
+    serviceMinutes: 15,
+    etaAt: plan.stops[index]?.etaAt ?? null,
+    orders: [],
+  }));
+
+  return {
+    trip: {
+      id: '01950000-0000-7000-e000-000000000001',
+      tripNumber: 1,
+      operationalDate: TODAY,
+      status: 'asignado',
+      startSource: null,
+      unit,
+      operator,
+      assistantCount: 0,
+      stopCount: stops.length,
+      deliveryCount: stops.length,
+      plannedDepartureAt: plan.departureAt,
+      plannedReturnAt: plan.returnAt,
+      startedAt: null,
+      closedAt: null,
+      cancelledAt: null,
+      totalDurationSeconds: plan.route.totalDurationSeconds,
+      totalDistanceMeters: plan.route.totalDistanceMeters,
+    },
+    crew: { unit, operator, assistants: [] },
+    stops,
+    plannedRoute: plan.route,
+    departureCenter: { lat: 21.10421, lng: -101.62184 },
+    auditEvents: [],
+  };
+}
+
 interface FetchOptions {
   role?: Role;
   companyConfigured?: boolean;
@@ -134,20 +289,45 @@ interface FetchOptions {
     shipmentId: string,
     targetShipmentId: string,
   ) => { status: number; body: unknown } | null;
+  catalogs?: () => { status: number; body: unknown } | DispatchCatalogs;
+  reserve?: (
+    draftId: string,
+    shipmentIds: string[],
+  ) => { status: number; body: unknown };
+  plan?: (draftId: string, body: PlanRequestBody) => { status: number; body: unknown };
+  save?: (body: SaveRequestBody) => { status: number; body: unknown };
+}
+
+interface RecordedCall {
+  url: string;
+  method: string;
+  body: unknown;
 }
 
 function setupFetch(options: FetchOptions) {
-  const calls: Array<{ url: string; method: string; body: unknown }> = [];
+  const calls: RecordedCall[] = [];
   const role = options.role ?? 'supervisor';
+
+  const defaultReserve = (draftId: string, shipmentIds: string[]) => ({
+    status: 200,
+    body: {
+      reservations: shipmentIds.map((shipmentId) => ({
+        supervisorId: '01950000-0000-7000-8000-000000000001',
+        supervisorName: 'Ana Torres',
+        draftId,
+        reservedAt: new Date().toISOString(),
+        expiresAt: new Date(Date.now() + 20 * 60_000).toISOString(),
+        mine: true,
+      })),
+      conflicts: [],
+    },
+  });
 
   vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
     const url = String(input);
     const method = init?.method ?? 'GET';
-    calls.push({
-      url,
-      method,
-      body: init?.body ? JSON.parse(String(init.body)) : null,
-    });
+    const parsedBody = init?.body ? JSON.parse(String(init.body)) : null;
+    calls.push({ url, method, body: parsedBody });
 
     if (url.endsWith('/auth/me')) {
       return jsonResponse({
@@ -163,6 +343,48 @@ function setupFetch(options: FetchOptions) {
       });
     }
 
+    if (url.includes('/dispatch/catalogs')) {
+      const result = options.catalogs ? options.catalogs() : CATALOGS;
+      if (result && typeof result === 'object' && 'status' in result && 'body' in result) {
+        return jsonResponse(result.body, result.status);
+      }
+      return jsonResponse(result);
+    }
+
+    if (url.includes('/dispatch/drafts/') && url.endsWith('/reservations')) {
+      const draftId = url.split('/dispatch/drafts/')[1]!.split('/')[0]!;
+      if (method === 'DELETE') {
+        return new Response(null, { status: 204 });
+      }
+      const shipmentIds = (parsedBody as { shipmentIds: string[] } | null)?.shipmentIds ?? [];
+      const result = options.reserve
+        ? options.reserve(draftId, shipmentIds)
+        : defaultReserve(draftId, shipmentIds);
+      return jsonResponse(result.body, result.status);
+    }
+
+    if (url.includes('/dispatch/drafts/') && url.endsWith('/plan')) {
+      const draftId = url.split('/dispatch/drafts/')[1]!.split('/')[0]!;
+      const draftBody = parsedBody as PlanRequestBody;
+      const result = options.plan
+        ? options.plan(draftId, draftBody)
+        : {
+            status: 200,
+            body: buildPlan(draftBody, {
+              reverse: draftBody.orderMode === 'propuesto' && draftBody.stops.length > 1,
+            }),
+          };
+      return jsonResponse(result.body, result.status);
+    }
+
+    if (url.endsWith('/dispatch/trips') && method === 'POST') {
+      const draftBody = parsedBody as SaveRequestBody;
+      const result = options.save
+        ? options.save(draftBody)
+        : { status: 201, body: buildTripDetail(draftBody) };
+      return jsonResponse(result.body, result.status);
+    }
+
     if (url.includes('/dispatch/shipments/') && url.endsWith('/route')) {
       const shipmentId = url.split('/dispatch/shipments/')[1]!.split('/')[0]!;
       return jsonResponse((options.route ?? routeResponse)(shipmentId));
@@ -170,7 +392,7 @@ function setupFetch(options: FetchOptions) {
 
     if (url.includes('/dispatch/shipments/') && url.endsWith('/merge')) {
       const shipmentId = url.split('/dispatch/shipments/')[1]!.split('/')[0]!;
-      const body = init?.body ? (JSON.parse(String(init.body)) as { targetShipmentId: string }) : null;
+      const body = parsedBody as { targetShipmentId: string } | null;
       const result = options.merge?.(shipmentId, body?.targetShipmentId ?? '');
       if (result) return jsonResponse(result.body, result.status);
       return jsonResponse({}, 404);
@@ -190,7 +412,7 @@ function setupFetch(options: FetchOptions) {
     return jsonResponse({}, 404);
   });
 
-  return calls;
+  return calls as RecordedCall[];
 }
 
 function renderDispatch() {
@@ -611,5 +833,419 @@ describe('E02-S1 consola de despacho', () => {
         calls.some((call) => call.url.endsWith('/route')),
       ).toBe(false),
     );
+  });
+});
+
+function sequenceRows(): HTMLElement[] {
+  const list = screen.getByTestId('plan-sequence');
+  return Array.from(
+    list.querySelectorAll('[data-testid^="plan-stop-row-"]'),
+  ) as HTMLElement[];
+}
+
+async function startArmado(): Promise<void> {
+  await screen.findByTestId('shipment-row-ship-a');
+  await userEvent.setup().click(screen.getByTestId('shipment-row-ship-a'));
+  await userEvent.setup().click(screen.getByRole('button', { name: 'Armar viaje' }));
+  await screen.findByTestId('armado-panel');
+}
+
+describe('E02-S2 armado de viaje con ruta y tiempos', () => {
+  beforeEach(() => {
+    vi.restoreAllMocks();
+    vi.unstubAllEnvs();
+  });
+
+  it('arma desde el pivote, pinta la secuencia del plan y agrega envíos con reserva', async () => {
+    const first = makeShipment({
+      id: 'ship-a',
+      orders: [
+        makeOrder({ erpFolio: 'F-1035', customerNameSnapshot: 'Materiales Pérez' }),
+        makeOrder({
+          erpFolio: 'F-1036',
+          customerNameSnapshot: 'Constructora Vega',
+          jointDeliveryGroupId: '01950000-0000-7000-b000-000000000001',
+        }),
+      ],
+    });
+    const second = makeShipment({
+      id: 'ship-b',
+      lat: 21.2,
+      lng: -101.7,
+      orders: [makeOrder({ erpFolio: 'F-1040', customerNameSnapshot: 'Juan Méndez' })],
+    });
+
+    const calls = setupFetch({
+      list: () => makeList({ items: [first, second], today: 2 }),
+    });
+
+    renderDispatch();
+    await startArmado();
+
+    // El pivote entra en la secuencia y la fila trae la etiqueta de conjunta.
+    await waitFor(() => expect(sequenceRows()).toHaveLength(1));
+    const pivotRow = sequenceRows()[0]!;
+    expect(pivotRow).toHaveTextContent('Materiales Pérez +1');
+    expect(within(pivotRow).getByText('conjunta')).toBeInTheDocument();
+    expect(screen.getByTestId('plan-sequence')).toHaveTextContent(
+      'Salida · Centro de distribución',
+    );
+    expect(screen.getByTestId('plan-return')).toHaveTextContent(
+      'Regreso · Centro de distribución',
+    );
+    expect(screen.getByTestId('armado-order-mode')).toHaveTextContent('orden: propuesto');
+    expect(screen.getByTestId('armado-totals')).toHaveTextContent('1 parada');
+    expect(screen.getByTestId('armado-totals')).toHaveTextContent('35 min');
+    expect(screen.getByTestId('reservation-countdown')).toHaveTextContent(/reserva \d{2}:\d{2}/);
+
+    // La ruta viene del plan: un trazo por tramo y paradas numeradas.
+    expect(await screen.findByTestId('plan-fallback-map')).toBeInTheDocument();
+    expect(screen.getAllByTestId('trip-plan-polyline')).toHaveLength(2);
+    expect(screen.getByTestId('plan-stop-1')).toBeInTheDocument();
+
+    // Al entrar al armado ya no se pide la vista previa del envío.
+    const routeCallsBefore = calls.filter((call) => call.url.endsWith('/route')).length;
+    expect(routeCallsBefore).toBeGreaterThan(0);
+
+    // Agregar envíos: cada alta reserva y vuelve al armado.
+    await userEvent.setup().click(screen.getByRole('button', { name: '＋ Agregar envío' }));
+    expect(await screen.findByTestId('add-shipments')).toBeInTheDocument();
+    await userEvent.setup().click(screen.getByTestId('add-shipment-ship-b'));
+
+    await waitFor(() => expect(sequenceRows()).toHaveLength(2));
+    const reserveCalls = calls.filter((call) => call.url.endsWith('/reservations'));
+    expect(reserveCalls.length).toBeGreaterThanOrEqual(2);
+    expect(
+      (reserveCalls.at(-1)!.body as { shipmentIds: string[] }).shipmentIds.sort(),
+    ).toEqual(['ship-a', 'ship-b']);
+
+    const planCalls = calls.filter((call) => call.url.endsWith('/plan'));
+    expect((planCalls.at(-1)!.body as PlanRequestBody).stops).toHaveLength(2);
+    expect(calls.filter((call) => call.url.endsWith('/route')).length).toBe(routeCallsBefore);
+  });
+
+  it('informa la reserva de otro supervisor y deja ese envío fuera del armado', async () => {
+    const first = makeShipment({
+      id: 'ship-a',
+      orders: [makeOrder({ erpFolio: 'F-1035', customerNameSnapshot: 'Materiales Pérez' })],
+    });
+    const second = makeShipment({
+      id: 'ship-b',
+      lat: 21.2,
+      lng: -101.7,
+      orders: [makeOrder({ erpFolio: 'F-1039', customerNameSnapshot: 'Obra Cañada' })],
+    });
+
+    const calls = setupFetch({
+      list: () => makeList({ items: [first, second], today: 2 }),
+      reserve: (draftId, shipmentIds) => ({
+        status: 200,
+        body: {
+          reservations: shipmentIds
+            .filter((shipmentId) => shipmentId !== 'ship-b')
+            .map((shipmentId) => ({
+              supervisorId: '01950000-0000-7000-8000-000000000001',
+              supervisorName: 'Ana Torres',
+              draftId,
+              reservedAt: new Date().toISOString(),
+              expiresAt: new Date(Date.now() + 20 * 60_000).toISOString(),
+              mine: true,
+            })),
+          conflicts: shipmentIds.includes('ship-b')
+            ? [
+                {
+                  shipmentId: 'ship-b',
+                  supervisorName: 'Ana Torres',
+                  reservedAt: new Date().toISOString(),
+                },
+              ]
+            : [],
+        },
+      }),
+    });
+
+    renderDispatch();
+    await startArmado();
+    await waitFor(() => expect(sequenceRows()).toHaveLength(1));
+
+    await userEvent.setup().click(screen.getByRole('button', { name: '＋ Agregar envío' }));
+    await userEvent.setup().click(screen.getByTestId('add-shipment-ship-b'));
+
+    const conflict = await screen.findByTestId('armado-conflict');
+    expect(conflict).toHaveTextContent(/Reservado por Ana Torres/);
+    // El envío ajeno sigue en la secuencia, marcado, y no entra al plan.
+    await waitFor(() => expect(sequenceRows()).toHaveLength(2));
+    expect(screen.getByTestId('plan-sequence')).toHaveTextContent('Obra Cañada');
+    expect(screen.getByTestId('plan-sequence')).toHaveTextContent('Tomado por Ana Torres');
+
+    const planCalls = calls.filter((call) => call.url.endsWith('/plan'));
+    const lastBody = planCalls.at(-1)!.body as PlanRequestBody;
+    expect(lastBody.stops).toHaveLength(1);
+    expect(lastBody.stops[0]!.clientId).not.toBe('');
+  });
+
+  it('reordena con las flechas y conserva la secuencia manual en el cálculo', async () => {
+    const first = makeShipment({
+      id: 'ship-a',
+      orders: [makeOrder({ erpFolio: 'F-1035', customerNameSnapshot: 'Materiales Pérez' })],
+    });
+    const second = makeShipment({
+      id: 'ship-b',
+      lat: 21.2,
+      lng: -101.7,
+      orders: [makeOrder({ erpFolio: 'F-1040', customerNameSnapshot: 'Juan Méndez' })],
+    });
+
+    const calls = setupFetch({
+      list: () => makeList({ items: [first, second], today: 2 }),
+    });
+
+    renderDispatch();
+    await startArmado();
+    await waitFor(() => expect(sequenceRows()).toHaveLength(1));
+
+    await userEvent.setup().click(screen.getByRole('button', { name: '＋ Agregar envío' }));
+    await userEvent.setup().click(screen.getByTestId('add-shipment-ship-b'));
+    await waitFor(() => expect(sequenceRows()).toHaveLength(2));
+
+    // El orden propuesto (invertido por el backend) deja a Juan Méndez primero.
+    expect(sequenceRows()[0]).toHaveTextContent('Juan Méndez');
+    await userEvent.setup().click(screen.getByRole('button', { name: 'Subir parada 2' }));
+
+    expect(screen.getByTestId('armado-order-mode')).toHaveTextContent('orden: manual');
+    expect(screen.getByTestId('armado-reorder-notice')).toHaveTextContent('Parada 1 de 2');
+    await waitFor(() => expect(sequenceRows()[0]).toHaveTextContent('Materiales Pérez'));
+
+    const planCalls = calls.filter((call) => call.url.endsWith('/plan'));
+    const lastBody = planCalls.at(-1)!.body as PlanRequestBody;
+    expect(lastBody.orderMode).toBe('manual');
+    // El alta siguiente no revierte el orden manual: el cálculo lo respeta.
+    expect(lastBody.stops).toHaveLength(2);
+  });
+
+  it('guarda el viaje con unidad y operador y confirma el folio', async () => {
+    const first = makeShipment({
+      id: 'ship-a',
+      orders: [makeOrder({ erpFolio: 'F-1035', customerNameSnapshot: 'Materiales Pérez' })],
+    });
+
+    const calls = setupFetch({
+      list: () => makeList({ items: [first], today: 1 }),
+    });
+
+    renderDispatch();
+    await startArmado();
+    await waitFor(() => expect(sequenceRows()).toHaveLength(1));
+
+    await userEvent.setup().selectOptions(
+      screen.getByRole('combobox', { name: 'Unidad' }),
+      UNIT.id,
+    );
+    await userEvent.setup().selectOptions(
+      screen.getByRole('combobox', { name: 'Operador' }),
+      OPERATOR.id,
+    );
+    expect(screen.getByTestId('crew-summary')).toHaveTextContent('Luis Ramírez');
+    expect(screen.getByTestId('crew-summary')).toHaveTextContent('Unidad 07');
+
+    await userEvent.setup().click(screen.getByRole('button', { name: 'Guardar viaje' }));
+
+    const notice = await screen.findByTestId('dispatch-saved-notice');
+    expect(notice).toHaveTextContent(/Viaje V-01 guardado · 1 parada/);
+    expect(screen.queryByTestId('armado-panel')).not.toBeInTheDocument();
+
+    const saveCall = calls.find(
+      (call) => call.method === 'POST' && call.url.endsWith('/dispatch/trips'),
+    )!;
+    const body = saveCall.body as SaveRequestBody & {
+      unitId: string;
+      operatorId: string;
+      confirmOperatorBusy: boolean;
+    };
+    expect(body.unitId).toBe(UNIT.id);
+    expect(body.operatorId).toBe(OPERATOR.id);
+    expect(body.confirmOperatorBusy).toBe(false);
+    expect(body.stops).toHaveLength(1);
+    expect(body.draftId).toMatch(/^[0-9a-f-]{36}$/);
+  });
+
+  it('conserva la secuencia completa sin estimar a mano cuando el ruteo no está disponible', async () => {
+    const first = makeShipment({
+      id: 'ship-a',
+      orders: [makeOrder({ erpFolio: 'F-1035', customerNameSnapshot: 'Materiales Pérez' })],
+    });
+    const second = makeShipment({
+      id: 'ship-b',
+      lat: 21.2,
+      lng: -101.7,
+      orders: [makeOrder({ erpFolio: 'F-1040', customerNameSnapshot: 'Juan Méndez' })],
+    });
+
+    const calls = setupFetch({
+      list: () => makeList({ items: [first, second], today: 2 }),
+      plan: () => ({
+        status: 409,
+        body: {
+          code: 'ROUTE_UNAVAILABLE',
+          message: 'Ruteo no disponible: el servicio interno no respondió.',
+        },
+      }),
+    });
+
+    renderDispatch();
+    await startArmado();
+
+    const planError = await screen.findByTestId('armado-plan-error');
+    expect(planError).toHaveTextContent('Ruteo no disponible: el servicio interno no respondió.');
+
+    // La secuencia armada se conserva y ninguna hora se estima en el cliente.
+    await waitFor(() => expect(sequenceRows()).toHaveLength(1));
+    const row = sequenceRows()[0]!;
+    expect(row).toHaveTextContent('Materiales Pérez');
+    expect(row.textContent).not.toMatch(/\d{2}:\d{2}/);
+
+    // Un alta posterior no se pierde: sin plan vigente la fila no queda oculta.
+    await userEvent.setup().click(screen.getByRole('button', { name: '＋ Agregar envío' }));
+    await userEvent.setup().click(screen.getByTestId('add-shipment-ship-b'));
+    await waitFor(() => expect(sequenceRows()).toHaveLength(2));
+    expect(screen.getByTestId('plan-sequence')).toHaveTextContent('Juan Méndez');
+    for (const sequenceRow of sequenceRows()) {
+      expect(sequenceRow.textContent).not.toMatch(/\d{2}:\d{2}/);
+    }
+
+    // Sin ruta calculada el guardado queda bloqueado (E02-REQ-22).
+    expect(screen.getByRole('button', { name: 'Guardar viaje' })).toBeDisabled();
+    expect(calls.some((call) => call.url.endsWith('/dispatch/trips'))).toBe(false);
+    expect(screen.getByTestId('armado-panel')).toBeInTheDocument();
+  });
+
+  it('conserva lo armado al vencer la reserva y retoma solo lo que sigue libre', async () => {
+    const first = makeShipment({
+      id: 'ship-a',
+      orders: [makeOrder({ erpFolio: 'F-1035', customerNameSnapshot: 'Materiales Pérez' })],
+    });
+
+    let reserveCalls = 0;
+    const calls = setupFetch({
+      list: () => makeList({ items: [first], today: 1 }),
+      reserve: (draftId, shipmentIds) => {
+        reserveCalls += 1;
+        if (reserveCalls === 1) {
+          return {
+            status: 200,
+            body: {
+              reservations: shipmentIds.map((shipmentId) => ({
+                supervisorId: '01950000-0000-7000-8000-000000000001',
+                supervisorName: 'Ana Torres',
+                draftId,
+                reservedAt: new Date().toISOString(),
+                expiresAt: new Date(Date.now() - 60_000).toISOString(),
+                mine: true,
+              })),
+              conflicts: [],
+            },
+          };
+        }
+        // Al retomar, otro supervisor ya tomó el envío.
+        return {
+          status: 200,
+          body: {
+            reservations: [],
+            conflicts: [
+              {
+                shipmentId: 'ship-a',
+                supervisorName: 'Ana Torres',
+                reservedAt: new Date().toISOString(),
+              },
+            ],
+          },
+        };
+      },
+    });
+
+    renderDispatch();
+    await startArmado();
+
+    const expired = await screen.findByTestId('armado-expired');
+    expect(expired).toHaveTextContent('Reserva liberada');
+    expect(screen.getByTestId('reservation-countdown')).toHaveTextContent('reserva 00:00');
+    // Lo armado sigue en pantalla para retomar.
+    expect(sequenceRows()).toHaveLength(1);
+    expect(sequenceRows()[0]).toHaveTextContent('Materiales Pérez');
+
+    await userEvent.setup().click(screen.getByRole('button', { name: 'Retomar viaje' }));
+
+    await waitFor(() =>
+      expect(screen.queryByTestId('armado-expired')).not.toBeInTheDocument(),
+    );
+    expect(calls.filter((call) => call.url.endsWith('/reservations')).length).toBeGreaterThan(1);
+
+    // Lo tomado por otro queda fuera del viaje pero marcado en la secuencia.
+    expect(await screen.findByTestId('armado-conflict')).toHaveTextContent(
+      /Reservado por Ana Torres/,
+    );
+    expect(sequenceRows()).toHaveLength(1);
+    const takenRow = sequenceRows()[0]!;
+    expect(takenRow).toHaveTextContent('Materiales Pérez');
+    expect(takenRow).toHaveTextContent('Tomado por Ana Torres');
+    // Sin plan vigente no hay horas ni se puede guardar.
+    expect(takenRow.textContent).not.toMatch(/\d{2}:\d{2}/);
+    expect(screen.getByRole('button', { name: 'Guardar viaje' })).toBeDisabled();
+    expect(screen.getByTestId('plan-sequence')).toBeInTheDocument();
+  });
+
+  it('suelta el pivote cuando deja el armado', async () => {
+    const first = makeShipment({
+      id: 'ship-a',
+      orders: [makeOrder({ erpFolio: 'F-1035', customerNameSnapshot: 'Materiales Pérez' })],
+    });
+    const second = makeShipment({
+      id: 'ship-b',
+      lat: 21.2,
+      lng: -101.7,
+      orders: [makeOrder({ erpFolio: 'F-1040', customerNameSnapshot: 'Juan Méndez' })],
+    });
+
+    const calls = setupFetch({
+      list: () => makeList({ items: [first, second], today: 2 }),
+    });
+
+    renderDispatch();
+    await startArmado();
+    await waitFor(() => expect(sequenceRows()).toHaveLength(1));
+    expect(screen.getByTestId('armado-pivot')).toHaveTextContent('Materiales Pérez');
+
+    await userEvent.setup().click(screen.getByRole('button', { name: '＋ Agregar envío' }));
+    await userEvent.setup().click(screen.getByTestId('add-shipment-ship-b'));
+    await waitFor(() => expect(sequenceRows()).toHaveLength(2));
+
+    // El orden propuesto invierte: la parada 2 es el pivote.
+    expect(sequenceRows()[1]).toHaveTextContent('Materiales Pérez');
+    await userEvent.setup().click(screen.getByRole('button', { name: 'Quitar parada 2' }));
+
+    await waitFor(() => expect(sequenceRows()).toHaveLength(1));
+    // La tarjeta del pivote desaparece y el cálculo deja de exigirlo.
+    expect(screen.queryByTestId('armado-pivot')).not.toBeInTheDocument();
+    const planCalls = calls.filter((call) => call.url.endsWith('/plan'));
+    const lastBody = planCalls.at(-1)!.body as PlanRequestBody;
+    expect(lastBody.pivotShipmentId).toBeUndefined();
+    expect(lastBody.stops).toHaveLength(1);
+  });
+
+  it('muestra el despacho al dueño sin acciones de armado', async () => {
+    const first = makeShipment({
+      id: 'ship-a',
+      orders: [makeOrder({ erpFolio: 'F-1035', customerNameSnapshot: 'Materiales Pérez' })],
+    });
+
+    setupFetch({ role: 'dueno', list: () => makeList({ items: [first], today: 1 }) });
+
+    renderDispatch();
+    await screen.findByTestId('shipment-row-ship-a');
+    await userEvent.setup().click(screen.getByTestId('shipment-row-ship-a'));
+
+    expect(screen.queryByRole('button', { name: 'Armar viaje' })).not.toBeInTheDocument();
+    expect(screen.queryByTestId('armado-panel')).not.toBeInTheDocument();
+    expect(screen.getByTestId('selected-shipment-summary')).toBeInTheDocument();
   });
 });

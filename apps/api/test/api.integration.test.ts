@@ -1,3 +1,4 @@
+import crypto from 'node:crypto';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
@@ -49,6 +50,7 @@ const MIGRATION_FILES = [
   { version: '202612080005', file: '202612080005_order_board_notices.sql' },
   { version: '202612090001', file: '202612090001_dispatch_catalogs.sql' },
   { version: '202612090002', file: '202612090002_dispatch_shipments.sql' },
+  { version: '202612090003', file: '202612090003_dispatch_trips.sql' },
 ] as const;
 
 describe.skipIf(!TEST_DB_URL)('PostgreSQL 18 integration & concurrency suite', () => {
@@ -1666,5 +1668,408 @@ describe.skipIf(!TEST_DB_URL)('PostgreSQL 18 integration & concurrency suite', (
     });
     expect(tripMerge.statusCode).toBe(409);
     expect(tripMerge.json().code).toBe('SHIPMENT_MERGE_DIFFERENT_TRIP');
+  }, 60_000);
+
+  it('supports E02-S2 trip assembly: folio, unit index, double save, cancelled order and audit on PostgreSQL 18', async () => {
+    const adminLogin = await app.inject({
+      method: 'POST',
+      url: '/api/v1/auth/login',
+      payload: { username: 'r.salazar', password: 'AdminPassword123!' },
+    });
+    expect(adminLogin.statusCode).toBe(200);
+    const adminCookie = parseSetCookieValue(adminLogin.headers['set-cookie']);
+
+    const createRoleUser = async (username: string, role: 'supervisor' | 'dueno' | 'vendedor') => {
+      const created = await app.inject({
+        method: 'POST',
+        url: '/api/v1/admin/users',
+        cookies: { [SESSION_COOKIE_NAME]: adminCookie },
+        payload: {
+          username,
+          fullName: `Usuario ${username}`,
+          role,
+          temporaryPassword: 'TempTrips123!',
+        },
+      });
+      expect(created.statusCode).toBe(201);
+      const loginRes = await app.inject({
+        method: 'POST',
+        url: '/api/v1/auth/login',
+        payload: { username, password: 'TempTrips123!' },
+      });
+      const cookie = parseSetCookieValue(loginRes.headers['set-cookie']);
+      const changed = await app.inject({
+        method: 'POST',
+        url: '/api/v1/auth/change-password',
+        cookies: { [SESSION_COOKIE_NAME]: cookie },
+        payload: { currentPassword: 'TempTrips123!', newPassword: 'TripsFinal123!' },
+      });
+      expect(changed.statusCode).toBe(200);
+      return cookie;
+    };
+
+    const supervisorCookie = await createRoleUser('s.trips', 'supervisor');
+    const duenoCookie = await createRoleUser('d.trips', 'dueno');
+    const vendorCookie = await createRoleUser('v.trips', 'vendedor');
+
+    const supervisorRow = await pool.query<{ id: string }>(
+      `SELECT id FROM users WHERE lower(username) = 's.trips'`,
+    );
+    const supervisorId = supervisorRow.rows[0]!.id;
+
+    const createOrder = async (folio: string, coords: { lat: number; lng: number }) => {
+      const validation = await app.inject({
+        method: 'POST',
+        url: '/api/v1/orders/validate-pin',
+        cookies: { [SESSION_COOKIE_NAME]: vendorCookie },
+        payload: coords,
+      });
+      expect(validation.statusCode).toBe(200);
+      const res = await app.inject({
+        method: 'POST',
+        url: '/api/v1/orders',
+        cookies: { [SESSION_COOKIE_NAME]: vendorCookie },
+        payload: {
+          erpFolio: folio,
+          probableDeliveryDate: getTodayInTimezone('America/Mexico_City'),
+          customerName: `Cliente ${folio}`,
+          deliveryAddressText: `Calle ${folio} 100`,
+          contactPhone: '477 555 1122',
+          deliveryWindowText: '09:00 a 14:00',
+          lat: coords.lat,
+          lng: coords.lng,
+          validationId: validation.json().validationId,
+        },
+      });
+      expect(res.statusCode).toBe(201);
+      return res.json().order as { id: string; deliveryPointId: string };
+    };
+
+    const tripA1 = await createOrder('TRP-1', { lat: 21.61, lng: -101.41 });
+    const tripA2 = await createOrder('TRP-2', { lat: 21.62, lng: -101.42 });
+    const tripB = await createOrder('TRP-3', { lat: 21.63, lng: -101.43 });
+    const tripC = await createOrder('TRP-4', { lat: 21.64, lng: -101.44 });
+
+    const materialize = await app.inject({
+      method: 'GET',
+      url: '/api/v1/dispatch/shipments',
+      cookies: { [SESSION_COOKIE_NAME]: supervisorCookie },
+    });
+    expect(materialize.statusCode).toBe(200);
+
+    const shipmentFor = async (orderId: string): Promise<string> => {
+      const res = await pool.query<{ shipment_id: string }>(
+        'SELECT shipment_id FROM orders WHERE id = $1',
+        [orderId],
+      );
+      return res.rows[0]!.shipment_id;
+    };
+    const shipmentA1 = await shipmentFor(tripA1.id);
+    const shipmentA2 = await shipmentFor(tripA2.id);
+    const shipmentB = await shipmentFor(tripB.id);
+    const shipmentC = await shipmentFor(tripC.id);
+    expect(new Set([shipmentA1, shipmentA2, shipmentB, shipmentC]).size).toBe(4);
+
+    const unitOne = (
+      await pool.query<{ id: string }>(`INSERT INTO units (code) VALUES ('TRIP-01') RETURNING id`)
+    ).rows[0]!.id;
+    const unitTwo = (
+      await pool.query<{ id: string }>(`INSERT INTO units (code) VALUES ('TRIP-02') RETURNING id`)
+    ).rows[0]!.id;
+    const unitThree = (
+      await pool.query<{ id: string }>(`INSERT INTO units (code) VALUES ('TRIP-03') RETURNING id`)
+    ).rows[0]!.id;
+    const operatorOne = (
+      await pool.query<{ id: string }>(
+        `INSERT INTO operators (full_name) VALUES ('Operador Uno') RETURNING id`,
+      )
+    ).rows[0]!.id;
+
+    // /trip devuelve las paradas en orden inverso: el pivote nunca se fija primero.
+    osrmMockHandler = async (url) => {
+      const isTrip = url.includes('/trip/v1/driving/');
+      const path = url.split('/driving/')[1]!.split('?')[0]!;
+      const coordinateCount = path.split(';').length;
+      const legCount = isTrip ? coordinateCount : coordinateCount - 1;
+      const legs = Array.from({ length: legCount }, () => ({ duration: 600, distance: 9000 }));
+      const geometry = {
+        type: 'LineString',
+        coordinates: [
+          [-101.62184, 21.10421],
+          [-101.5, 21.5],
+          [-101.41, 21.61],
+        ],
+      };
+      if (isTrip) {
+        const stopCount = coordinateCount - 1;
+        const waypoints = [{ waypoint_index: 0 }];
+        for (let index = 0; index < stopCount; index += 1) {
+          waypoints.push({ waypoint_index: stopCount - index });
+        }
+        return new Response(
+          JSON.stringify({
+            code: 'Ok',
+            trips: [{ duration: legCount * 600, distance: legCount * 9000, geometry, legs }],
+            waypoints,
+          }),
+          { status: 200 },
+        );
+      }
+      return new Response(
+        JSON.stringify({
+          code: 'Ok',
+          routes: [{ duration: legCount * 600, distance: legCount * 9000, geometry, legs }],
+          waypoints: Array.from({ length: coordinateCount }, () => ({ distance: 6 })),
+        }),
+        { status: 200 },
+      );
+    };
+
+    const reserve = async (draftId: string, shipmentIds: string[]) => {
+      const res = await app.inject({
+        method: 'POST',
+        url: `/api/v1/dispatch/drafts/${draftId}/reservations`,
+        cookies: { [SESSION_COOKIE_NAME]: supervisorCookie },
+        payload: { shipmentIds },
+      });
+      expect(res.statusCode).toBe(200);
+      return res.json() as {
+        reservations: Array<{ mine: boolean; expiresAt: string }>;
+        conflicts: unknown[];
+      };
+    };
+
+    const draftA = crypto.randomUUID();
+    const reservedA = await reserve(draftA, [shipmentA1, shipmentA2]);
+    expect(reservedA.reservations).toHaveLength(2);
+    expect(reservedA.reservations.every((reservation) => reservation.mine)).toBe(true);
+
+    const departureAt = new Date().toISOString();
+    const planRes = await app.inject({
+      method: 'POST',
+      url: `/api/v1/dispatch/drafts/${draftA}/plan`,
+      cookies: { [SESSION_COOKIE_NAME]: supervisorCookie },
+      payload: {
+        departureAt,
+        orderMode: 'propuesto',
+        pivotShipmentId: shipmentA1,
+        stops: [
+          { clientId: 's-1', stopType: 'entrega', shipmentIds: [shipmentA1] },
+          { clientId: 's-2', stopType: 'entrega', shipmentIds: [shipmentA2] },
+        ],
+      },
+    });
+    expect(planRes.statusCode).toBe(200);
+    const plan = planRes.json() as {
+      stops: Array<{ clientId: string; sequence: number; etaAt: string }>;
+      route: { totalDurationSeconds: number; serviceSeconds: number; legs: unknown[] };
+      returnAt: string;
+    };
+    expect(plan.stops.map((stop) => stop.clientId)).toEqual(['s-2', 's-1']);
+    expect(plan.route.legs).toHaveLength(3);
+    expect(plan.route.serviceSeconds).toBe(1800);
+    expect(plan.route.totalDurationSeconds).toBe(3 * 600 + 1800);
+
+    const saveTrip = (body: Record<string, unknown>) =>
+      app.inject({
+        method: 'POST',
+        url: '/api/v1/dispatch/trips',
+        cookies: { [SESSION_COOKIE_NAME]: supervisorCookie },
+        payload: body,
+      });
+
+    const savedA = await saveTrip({
+      draftId: draftA,
+      departureAt,
+      orderMode: 'propuesto',
+      pivotShipmentId: shipmentA1,
+      unitId: unitOne,
+      operatorId: operatorOne,
+      stops: [
+        { clientId: 's-1', stopType: 'entrega', shipmentIds: [shipmentA1] },
+        { clientId: 's-2', stopType: 'entrega', shipmentIds: [shipmentA2] },
+      ],
+    });
+    expect(savedA.statusCode).toBe(201);
+    const detailA = savedA.json() as {
+      trip: { id: string; tripNumber: number; status: string; totalDurationSeconds: number };
+      stops: Array<{ sequence: number; etaAt: string | null; serviceMinutes: number }>;
+      plannedRoute: { legs: unknown[]; geometry: unknown[]; orderMode: string };
+      auditEvents: Array<{ eventType: string }>;
+    };
+    expect(detailA.trip.tripNumber).toBe(1);
+    expect(detailA.trip.status).toBe('asignado');
+    expect(detailA.stops.map((stop) => stop.sequence)).toEqual([1, 2]);
+    expect(detailA.stops.every((stop) => stop.etaAt !== null)).toBe(true);
+    expect(detailA.stops[0]!.serviceMinutes).toBe(15);
+    expect(detailA.plannedRoute.geometry.length).toBe(3);
+    expect(detailA.plannedRoute.legs).toHaveLength(3);
+    expect(detailA.plannedRoute.orderMode).toBe('propuesto');
+    expect(detailA.auditEvents.map((event) => event.eventType)).toEqual(['trip_created']);
+
+    // Ruta v1 persistida en su propia tabla, con geometría de corredor.
+    const routeRow = await pool.query<{
+      version: number;
+      is_current: boolean;
+      osrm_service: string;
+      services: number;
+      geometry: unknown;
+      legs: unknown;
+    }>(
+      `SELECT version, is_current, osrm_service, service_seconds AS services, geometry, legs
+       FROM trip_planned_routes WHERE trip_id = $1`,
+      [detailA.trip.id],
+    );
+    expect(routeRow.rows).toHaveLength(1);
+    expect(routeRow.rows[0]!.version).toBe(1);
+    expect(routeRow.rows[0]!.osrm_service).toBe('trip');
+    expect(routeRow.rows[0]!.geometry).toHaveLength(3);
+    expect(routeRow.rows[0]!.legs).toHaveLength(3);
+
+    // Pedidos asignados con evento auditado por autor y hora.
+    const assignedRes = await pool.query<{ status: string; shipment_id: string }>(
+      'SELECT status, shipment_id FROM orders WHERE id = ANY($1::uuid[])',
+      [[tripA1.id, tripA2.id]],
+    );
+    expect(assignedRes.rows.every((row) => row.status === 'asignado')).toBe(true);
+    const auditRes = await pool.query<{
+      event_type: string;
+      author_id: string;
+      payload: { tripNumber: number };
+    }>(
+      `SELECT event_type, author_id, payload
+       FROM order_audit_events
+       WHERE order_id = ANY($1::uuid[])
+         AND event_type = 'assigned'`,
+      [[tripA1.id, tripA2.id]],
+    );
+    expect(auditRes.rows).toHaveLength(2);
+    expect(auditRes.rows.every((row) => row.event_type === 'assigned')).toBe(true);
+    expect(auditRes.rows.every((row) => row.author_id === supervisorId)).toBe(true);
+    expect(auditRes.rows.every((row) => row.payload.tripNumber === 1)).toBe(true);
+
+    // Detalle consultable por el dueño, con paradas, orden, ruta y horas.
+    const readDetail = await app.inject({
+      method: 'GET',
+      url: `/api/v1/dispatch/trips/${detailA.trip.id}`,
+      cookies: { [SESSION_COOKIE_NAME]: duenoCookie },
+    });
+    expect(readDetail.statusCode).toBe(200);
+    expect(readDetail.json().stops).toHaveLength(2);
+    expect(readDetail.json().plannedRoute.legs).toHaveLength(3);
+
+    // Escribir el viaje sigue siendo exclusivo del supervisor.
+    const vendorSave = await app.inject({
+      method: 'POST',
+      url: '/api/v1/dispatch/trips',
+      cookies: { [SESSION_COOKIE_NAME]: vendorCookie },
+      payload: {
+        draftId: draftA,
+        departureAt,
+        orderMode: 'manual',
+        unitId: unitOne,
+        operatorId: operatorOne,
+        stops: [{ clientId: 's-1', stopType: 'entrega', shipmentIds: [shipmentA1] }],
+      },
+    });
+    expect(vendorSave.statusCode).toBe(403);
+
+    // Unidad con viaje abierto: el índice parcial único responde con su folio.
+    const draftB = crypto.randomUUID();
+    await reserve(draftB, [shipmentB]);
+    const busy = await saveTrip({
+      draftId: draftB,
+      departureAt,
+      orderMode: 'manual',
+      unitId: unitOne,
+      operatorId: operatorOne,
+      stops: [{ clientId: 's-1', stopType: 'entrega', shipmentIds: [shipmentB] }],
+    });
+    expect(busy.statusCode).toBe(409);
+    expect(busy.json().code).toBe('TRIP_UNIT_BUSY');
+    expect(busy.json().fields).toMatchObject({
+      unitCode: ['TRIP-01'],
+      conflictTripNumber: ['V-01'],
+    });
+
+    // Folio consecutivo por fecha: el segundo viaje es V-02.
+    const savedB = await saveTrip({
+      draftId: draftB,
+      departureAt,
+      orderMode: 'manual',
+      unitId: unitTwo,
+      operatorId: operatorOne,
+      stops: [{ clientId: 's-1', stopType: 'entrega', shipmentIds: [shipmentB] }],
+    });
+    expect(savedB.statusCode).toBe(201);
+    expect(savedB.json().trip.tripNumber).toBe(2);
+
+    // Doble guardado del mismo armado: sin segundo viaje ni reservas activas.
+    const doubleSave = await saveTrip({
+      draftId: draftA,
+      departureAt,
+      orderMode: 'propuesto',
+      unitId: unitOne,
+      operatorId: operatorOne,
+      stops: [
+        { clientId: 's-1', stopType: 'entrega', shipmentIds: [shipmentA1] },
+        { clientId: 's-2', stopType: 'entrega', shipmentIds: [shipmentA2] },
+      ],
+    });
+    expect(doubleSave.statusCode).toBe(409);
+    expect(doubleSave.json().code).toBe('DRAFT_EXPIRED');
+
+    const tripsCount = await pool.query<{ count: number }>(
+      'SELECT count(*)::int AS count FROM trips',
+    );
+    expect(tripsCount.rows[0]!.count).toBe(2);
+    const routeCount = await pool.query<{ count: number }>(
+      'SELECT count(*)::int AS count FROM trip_planned_routes WHERE trip_id = $1',
+      [detailA.trip.id],
+    );
+    expect(routeCount.rows[0]!.count).toBe(1);
+    const activeReservations = await pool.query<{ count: number }>(
+      'SELECT count(*)::int AS count FROM dispatch_reservations WHERE released_at IS NULL AND expires_at > now()',
+    );
+    expect(activeReservations.rows[0]!.count).toBe(0);
+
+    // Pedido cancelado durante el armado: nada se guarda.
+    const draftC = crypto.randomUUID();
+    await reserve(draftC, [shipmentC]);
+    await pool.query(`UPDATE orders SET status = 'cancelado' WHERE shipment_id = $1`, [shipmentC]);
+    const changed = await saveTrip({
+      draftId: draftC,
+      departureAt,
+      orderMode: 'manual',
+      unitId: unitThree,
+      operatorId: operatorOne,
+      stops: [{ clientId: 's-1', stopType: 'entrega', shipmentIds: [shipmentC] }],
+    });
+    expect(changed.statusCode).toBe(409);
+    expect(changed.json().code).toBe('SHIPMENT_CHANGED');
+    const tripsAfterChanged = await pool.query<{ count: number }>(
+      'SELECT count(*)::int AS count FROM trips',
+    );
+    expect(tripsAfterChanged.rows[0]!.count).toBe(2);
+    const emptyStops = await pool.query<{ count: number }>(
+      'SELECT count(*)::int AS count FROM trip_stops WHERE trip_id NOT IN (SELECT id FROM trips)',
+    );
+    expect(emptyStops.rows[0]!.count).toBe(0);
+
+    // La migración 003 dejó las cinco tablas del viaje.
+    const tables = await pool.query<{ table_name: string }>(
+      `SELECT table_name
+       FROM information_schema.tables
+       WHERE table_schema = 'public'
+         AND table_name = ANY($1::text[])`,
+      [['trips', 'trip_assistants', 'trip_stops', 'trip_stop_orders', 'trip_planned_routes']],
+    );
+    expect(tables.rows.map((row) => row.table_name).sort()).toEqual([
+      'trip_assistants',
+      'trip_planned_routes',
+      'trip_stop_orders',
+      'trip_stops',
+      'trips',
+    ]);
   }, 60_000);
 });
