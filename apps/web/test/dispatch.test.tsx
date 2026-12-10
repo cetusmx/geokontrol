@@ -6,13 +6,16 @@ import { MemoryRouter } from 'react-router-dom';
 import { getTodayInTimezone, type Role } from '@geokontrol/core';
 import type {
   CatalogAssistant,
+  CatalogFuelStation,
   CatalogOperator,
   CatalogUnit,
+  CatalogWarehouse,
   DispatchCatalogs,
   DispatchShipment,
   DispatchShipmentRouteResponse,
   ListDispatchShipmentsResponse,
   OrderMode,
+  PlanStopInput,
   ShipmentOrderRef,
   TripDetail,
   TripPlan,
@@ -144,12 +147,70 @@ const OPERATOR: CatalogOperator = {
   isActive: true,
 };
 
+const FUEL_STATION: CatalogFuelStation = {
+  id: '01950000-0000-7000-c100-000000000001',
+  name: 'Pemex Tula Norte',
+  lat: 21.05,
+  lng: -101.55,
+  isActive: true,
+};
+
+const FUEL_STATION_SECOND: CatalogFuelStation = {
+  id: '01950000-0000-7000-c100-000000000002',
+  name: 'Pemex Tula Sur',
+  lat: 21.15,
+  lng: -101.45,
+  isActive: true,
+};
+
+const WAREHOUSE: CatalogWarehouse = {
+  id: '01950000-0000-7000-c200-000000000001',
+  name: 'Almacén Norte',
+  lat: 21.02,
+  lng: -101.5,
+  loadingMinutes: 30,
+  isActive: true,
+};
+
+const WAREHOUSE_FORTY_FIVE: CatalogWarehouse = {
+  id: '01950000-0000-7000-c200-000000000002',
+  name: 'Almacén Sur',
+  lat: 21.18,
+  lng: -101.42,
+  loadingMinutes: 45,
+  isActive: true,
+};
+
+/** Minutos de servicio por almacén, como los devolvería el catálogo. */
+const WAREHOUSE_MINUTES = new Map<string, number>([
+  [WAREHOUSE.id, WAREHOUSE.loadingMinutes],
+  [WAREHOUSE_FORTY_FIVE.id, WAREHOUSE_FORTY_FIVE.loadingMinutes],
+]);
+
+/** Rótulo compuesto por el backend desde el catálogo (AD-27, decisión del plan). */
+function labelFor(stop: PlanStopInput): string | null {
+  if (stop.stopType === 'comida') return 'Comida';
+  if (stop.stopType === 'gasolinera') {
+    const station = [FUEL_STATION, FUEL_STATION_SECOND].find(
+      (candidate) => candidate.id === stop.fuelStationId,
+    );
+    return `Gasolinera · ${station?.name ?? 'Gasolinera'}`;
+  }
+  if (stop.stopType === 'almacen') {
+    const warehouse = [WAREHOUSE, WAREHOUSE_FORTY_FIVE].find(
+      (candidate) => candidate.id === stop.warehouseId,
+    );
+    return `Almacén · ${warehouse?.name ?? 'Almacén'}`;
+  }
+  return null;
+}
+
 const CATALOGS: DispatchCatalogs = {
   units: [UNIT],
   operators: [OPERATOR],
   assistants: [],
-  fuelStations: [],
-  warehouses: [],
+  fuelStations: [FUEL_STATION],
+  warehouses: [WAREHOUSE],
   settings: { stopServiceMinutes: 15, dispatchReservationMinutes: 20 },
 };
 
@@ -157,7 +218,7 @@ interface PlanRequestBody {
   departureAt: string;
   orderMode: OrderMode;
   pivotShipmentId?: string;
-  stops: Array<{ clientId: string; stopType: 'entrega'; shipmentIds?: string[] }>;
+  stops: PlanStopInput[];
 }
 
 interface SaveRequestBody extends PlanRequestBody {
@@ -172,6 +233,20 @@ const PLAN_GEOMETRY = [
   { lat: 21.12, lng: -101.64 },
 ];
 
+function isRoutableStop(stop: PlanStopInput): boolean {
+  return stop.stopType !== 'comida';
+}
+
+/** Minutos congelados por parada, igual que AD-27. */
+function serviceMinutesFor(stop: PlanStopInput): number {
+  if (stop.stopType === 'comida') return 60;
+  if (stop.stopType === 'gasolinera') return 0;
+  if (stop.stopType === 'almacen') {
+    return WAREHOUSE_MINUTES.get(stop.warehouseId ?? '') ?? 30;
+  }
+  return 15;
+}
+
 /** Plan del backend para las pruebas: nunca calcula nada en el cliente. */
 function buildPlan(
   body: PlanRequestBody,
@@ -179,33 +254,44 @@ function buildPlan(
 ): TripPlan {
   const sequence = options.reverse ? [...body.stops].reverse() : body.stops;
   const legSeconds = options.legSeconds ?? 600;
-  const legCount = sequence.length + 1;
+  const routable = sequence.filter(isRoutableStop);
+  const legCount = routable.length === 0 ? 0 : routable.length + 1;
+  const nodes = ['center', ...routable.map((stop) => stop.clientId), 'center'];
   const legs = Array.from({ length: legCount }, (_, index) => ({
-    fromStopClientId: index === 0 ? 'center' : sequence[index - 1]!.clientId,
-    toStopClientId: index === sequence.length ? 'center' : sequence[index]!.clientId,
+    fromStopClientId: nodes[index]!,
+    toStopClientId: nodes[index + 1]!,
     durationSeconds: legSeconds,
     distanceMeters: 10_000,
   }));
-  const serviceSeconds = sequence.length * 15 * 60;
+  const serviceSeconds = sequence.reduce(
+    (sum, stop) => sum + serviceMinutesFor(stop) * 60,
+    0,
+  );
   const totalDurationSeconds = legCount * legSeconds + serviceSeconds;
   const departureMs = new Date(body.departureAt).getTime();
   let cursor = departureMs;
   const stops = sequence.map((stop, index) => {
-    cursor += legSeconds * 1000;
+    if (isRoutableStop(stop)) {
+      cursor += legSeconds * 1000;
+    }
     const etaAt = new Date(cursor).toISOString();
-    cursor += 15 * 60_000;
+    const serviceMinutes = serviceMinutesFor(stop);
+    cursor += serviceMinutes * 60_000;
     return {
       clientId: stop.clientId,
-      stopType: 'entrega' as const,
+      stopType: stop.stopType,
       sequence: index + 1,
-      lat: 21.11 + index * 0.01,
-      lng: -101.63 - index * 0.01,
-      label: null,
-      serviceMinutes: 15,
+      lat: isRoutableStop(stop) ? 21.11 + index * 0.01 : null,
+      lng: isRoutableStop(stop) ? -101.63 - index * 0.01 : null,
+      label: labelFor(stop),
+      serviceMinutes,
       etaAt,
     };
   });
-  cursor += legSeconds * 1000;
+  // El último tramo es el regreso al centro.
+  if (legCount > 0) {
+    cursor += legSeconds * 1000;
+  }
 
   return {
     departureAt: new Date(departureMs).toISOString(),
@@ -223,8 +309,8 @@ function buildPlan(
     },
     totals: {
       stops: sequence.length,
-      deliveries: sequence.length,
-      customers: sequence.length,
+      deliveries: sequence.filter((stop) => stop.stopType === 'entrega').length,
+      customers: sequence.filter((stop) => stop.stopType === 'entrega').length,
       durationSeconds: totalDurationSeconds,
       distanceMeters: legCount * 10_000,
     },
@@ -236,20 +322,23 @@ function buildTripDetail(body: SaveRequestBody): TripDetail {
   const unit = CATALOGS.units.find((candidate) => candidate.id === body.unitId) ?? UNIT;
   const operator =
     CATALOGS.operators.find((candidate) => candidate.id === body.operatorId) ?? OPERATOR;
-  const stops = body.stops.map((stop, index) => ({
-    id: `01950000-0000-7000-d000-${String(index + 1).padStart(12, '0')}`,
-    sequence: index + 1,
-    stopType: 'entrega' as const,
-    deliveryPointId: null,
-    fuelStationId: null,
-    warehouseId: null,
-    label: null,
-    lat: 21.11 + index * 0.01,
-    lng: -101.63 - index * 0.01,
-    serviceMinutes: 15,
-    etaAt: plan.stops[index]?.etaAt ?? null,
-    orders: [],
-  }));
+  const stops = body.stops.map((stop, index) => {
+    const planStop = plan.stops[index];
+    return {
+      id: `01950000-0000-7000-d000-${String(index + 1).padStart(12, '0')}`,
+      sequence: index + 1,
+      stopType: stop.stopType,
+      deliveryPointId: null,
+      fuelStationId: stop.fuelStationId ?? null,
+      warehouseId: stop.warehouseId ?? null,
+      label: planStop?.label ?? null,
+      lat: planStop?.lat ?? null,
+      lng: planStop?.lng ?? null,
+      serviceMinutes: planStop?.serviceMinutes ?? 0,
+      etaAt: planStop?.etaAt ?? null,
+      orders: [],
+    };
+  });
 
   return {
     trip: {
@@ -262,7 +351,7 @@ function buildTripDetail(body: SaveRequestBody): TripDetail {
       operator,
       assistantCount: 0,
       stopCount: stops.length,
-      deliveryCount: stops.length,
+      deliveryCount: stops.filter((stop) => stop.stopType === 'entrega').length,
       plannedDepartureAt: plan.departureAt,
       plannedReturnAt: plan.returnAt,
       startedAt: null,
@@ -1475,5 +1564,317 @@ describe('E02-S2 armado de viaje con ruta y tiempos', () => {
     expect((saveCall.body as SaveRequestBody & { confirmOperatorBusy: boolean }).confirmOperatorBusy).toBe(
       false,
     );
+  });
+});
+
+describe('E02-S4 paradas especiales: carga, comida y almacén', () => {
+  beforeEach(() => {
+    vi.restoreAllMocks();
+    vi.unstubAllEnvs();
+  });
+
+  /** Plan explícito: conserva el orden para poder mirar la secuencia armada. */
+  const orderedPlan = (_draftId: string, body: PlanRequestBody) => ({
+    status: 200,
+    body: buildPlan(body),
+  });
+
+  it('inserta el almacén único tras Salida · CD y manda su identificador', async () => {
+    const first = makeShipment({
+      id: 'ship-a',
+      orders: [makeOrder({ erpFolio: 'F-1035', customerNameSnapshot: 'Materiales Pérez' })],
+    });
+    const calls = setupFetch({
+      list: () => makeList({ items: [first], today: 1 }),
+      plan: orderedPlan,
+    });
+
+    renderDispatch();
+    await startArmado();
+    await waitFor(() => expect(sequenceRows()).toHaveLength(1));
+    await waitFor(() => expect(screen.getByTestId('armado-add-warehouse')).not.toBeDisabled());
+
+    await userEvent.setup().click(screen.getByTestId('armado-add-warehouse'));
+    await waitFor(() => expect(sequenceRows()).toHaveLength(2));
+
+    const rows = sequenceRows();
+    expect(rows[0]).toHaveAttribute('data-stop-type', 'almacen');
+    expect(rows[0]).toHaveClass('border-dashed');
+    expect(rows[0]).toHaveTextContent('Almacén · Almacén Norte');
+    expect(rows[0]).toHaveTextContent('30 min de carga');
+    expect(rows[0]).toHaveTextContent('1');
+    expect(rows[1]).toHaveAttribute('data-stop-type', 'entrega');
+
+    // La parada viaja con su identificador de catálogo y sin envíos.
+    const planBody = calls.filter((call) => call.url.endsWith('/plan')).at(-1)!
+      .body as PlanRequestBody;
+    expect(planBody.stops[0]).toMatchObject({
+      stopType: 'almacen',
+      warehouseId: WAREHOUSE.id,
+    });
+    expect(planBody.stops[0]!.shipmentIds).toBeUndefined();
+
+    // El alta reinicia la reserva sin tocar envíos ni pedidos (AD-24).
+    const reserveCall = calls.filter((call) => call.url.endsWith('/reservations')).at(-1)!;
+    expect((reserveCall.body as { shipmentIds: string[] }).shipmentIds).toEqual(['ship-a']);
+
+    // El mapa dibuja el pin del almacén y conserva el de la entrega.
+    expect(screen.getByTestId('plan-stop-1')).toBeInTheDocument();
+    expect(screen.getByTestId('plan-stop-2')).toBeInTheDocument();
+  });
+
+  it('abre la lista de dos almacenes con nombre y pin y agrega el elegido', async () => {
+    const first = makeShipment({
+      id: 'ship-a',
+      orders: [makeOrder({ erpFolio: 'F-1035', customerNameSnapshot: 'Materiales Pérez' })],
+    });
+    const calls = setupFetch({
+      list: () => makeList({ items: [first], today: 1 }),
+      catalogs: () => ({ ...CATALOGS, warehouses: [WAREHOUSE, WAREHOUSE_FORTY_FIVE] }),
+      plan: orderedPlan,
+    });
+
+    renderDispatch();
+    await startArmado();
+    await waitFor(() => expect(sequenceRows()).toHaveLength(1));
+    await waitFor(() => expect(screen.getByTestId('armado-add-warehouse')).not.toBeDisabled());
+
+    await userEvent.setup().click(screen.getByTestId('armado-add-warehouse'));
+    const picker = await screen.findByTestId('armado-special-picker');
+    expect(within(picker).getByText('Almacén Norte')).toBeInTheDocument();
+    expect(within(picker).getByText('Almacén Sur')).toBeInTheDocument();
+    expect(
+      within(picker).getByText(`21.18000, -101.42000 · 45 min de carga`),
+    ).toBeInTheDocument();
+
+    await userEvent.setup().click(screen.getByTestId(`special-option-${WAREHOUSE_FORTY_FIVE.id}`));
+    await waitFor(() => expect(sequenceRows()).toHaveLength(2));
+    expect(sequenceRows()[0]).toHaveTextContent('Almacén Sur');
+    expect(sequenceRows()[0]).toHaveTextContent('45 min de carga');
+
+    const planBody = calls.filter((call) => call.url.endsWith('/plan')).at(-1)!
+      .body as PlanRequestBody;
+    expect(planBody.stops[0]).toMatchObject({
+      stopType: 'almacen',
+      warehouseId: WAREHOUSE_FORTY_FIVE.id,
+    });
+  });
+
+  it('deshabilita ＋ Almacén y ＋ Gasolinera sin catálogo con su nota', async () => {
+    const first = makeShipment({
+      id: 'ship-a',
+      orders: [makeOrder({ erpFolio: 'F-1035', customerNameSnapshot: 'Materiales Pérez' })],
+    });
+    setupFetch({
+      list: () => makeList({ items: [first], today: 1 }),
+      catalogs: () => ({ ...CATALOGS, fuelStations: [], warehouses: [] }),
+      plan: orderedPlan,
+    });
+
+    renderDispatch();
+    await startArmado();
+    await waitFor(() => expect(sequenceRows()).toHaveLength(1));
+    await screen.findByTestId('armado-warehouse-note');
+
+    expect(screen.getByTestId('armado-add-warehouse')).toBeDisabled();
+    expect(screen.getByTestId('armado-add-fuel')).toBeDisabled();
+    expect(screen.getByTestId('armado-warehouse-note')).toHaveTextContent(
+      'Sin almacenes configurados',
+    );
+    expect(screen.getByTestId('armado-fuel-note')).toHaveTextContent('Sin gasolineras configuradas');
+    // La comida no depende de catálogo (E02-REQ-34).
+    expect(screen.getByTestId('armado-add-meal')).not.toBeDisabled();
+  });
+
+  it('elige la gasolinera de la lista, la inserta al inicio y suma cero minutos', async () => {
+    const first = makeShipment({
+      id: 'ship-a',
+      orders: [makeOrder({ erpFolio: 'F-1035', customerNameSnapshot: 'Materiales Pérez' })],
+    });
+    const calls = setupFetch({
+      list: () => makeList({ items: [first], today: 1 }),
+      catalogs: () => ({ ...CATALOGS, fuelStations: [FUEL_STATION, FUEL_STATION_SECOND] }),
+      plan: orderedPlan,
+    });
+
+    renderDispatch();
+    await startArmado();
+    await waitFor(() => expect(sequenceRows()).toHaveLength(1));
+    await waitFor(() => expect(screen.getByTestId('armado-add-fuel')).not.toBeDisabled());
+
+    await userEvent.setup().click(screen.getByTestId('armado-add-fuel'));
+    const picker = await screen.findByTestId('armado-special-picker');
+    expect(within(picker).getByText('Pemex Tula Norte')).toBeInTheDocument();
+    expect(within(picker).getByText('Pemex Tula Sur')).toBeInTheDocument();
+
+    await userEvent.setup().click(screen.getByTestId(`special-option-${FUEL_STATION_SECOND.id}`));
+    await waitFor(() => expect(sequenceRows()).toHaveLength(2));
+
+    const rows = sequenceRows();
+    expect(rows[0]).toHaveAttribute('data-stop-type', 'gasolinera');
+    expect(rows[0]).toHaveClass('border-dashed');
+    expect(rows[0]).toHaveTextContent('Gasolinera · Pemex Tula Sur');
+    // La gasolinera no anuncia tiempo de carga: suma 0 minutos (AD-27).
+    expect(rows[0]).toHaveTextContent('Carga de combustible');
+    expect(rows[0]).not.toHaveTextContent('min de carga');
+    // La gasolinera no suma servicio: el total es el de los tres tramos más los
+    // 15 minutos de la entrega (AD-27, optimismo declarado de la gasolinera).
+    expect(screen.getByTestId('armado-totals')).toHaveTextContent('45 min');
+
+    const planBody = calls.filter((call) => call.url.endsWith('/plan')).at(-1)!
+      .body as PlanRequestBody;
+    expect(planBody.stops[0]).toMatchObject({
+      stopType: 'gasolinera',
+      fuelStationId: FUEL_STATION_SECOND.id,
+    });
+  });
+
+  it('numera la comida, corre las horas y la mueve conservando el orden manual', async () => {
+    const first = makeShipment({
+      id: 'ship-a',
+      orders: [makeOrder({ erpFolio: 'F-1035', customerNameSnapshot: 'Materiales Pérez' })],
+    });
+    const second = makeShipment({
+      id: 'ship-b',
+      lat: 21.2,
+      lng: -101.7,
+      orders: [makeOrder({ erpFolio: 'F-1040', customerNameSnapshot: 'Juan Méndez' })],
+    });
+    const calls = setupFetch({
+      list: () => makeList({ items: [first, second], today: 2 }),
+      plan: orderedPlan,
+    });
+
+    renderDispatch();
+    await startArmado();
+    await waitFor(() => expect(sequenceRows()).toHaveLength(1));
+    await userEvent.setup().click(screen.getByRole('button', { name: '＋ Agregar envío' }));
+    await userEvent.setup().click(screen.getByTestId('add-shipment-ship-b'));
+    await waitFor(() => expect(sequenceRows()).toHaveLength(2));
+
+    // Sin selección explícita, la comida entra al final antes del regreso.
+    await userEvent.setup().click(screen.getByTestId('armado-add-meal'));
+    await waitFor(() => expect(sequenceRows()).toHaveLength(3));
+    const mealRow = sequenceRows()[2]!;
+    expect(mealRow).toHaveAttribute('data-stop-type', 'comida');
+    expect(mealRow).toHaveClass('border-dashed');
+    expect(mealRow).toHaveTextContent('Comida');
+    expect(mealRow).toHaveTextContent('60 min de comida');
+    expect(mealRow).toHaveTextContent('3');
+    // Dos tramos más el regreso y los servicios de 15, 15 y 60 minutos.
+    expect(screen.getByTestId('armado-totals')).toHaveTextContent('3 paradas');
+    expect(screen.getByTestId('armado-totals')).toHaveTextContent('2 h');
+    // La comida no es punto de ruteo: no tiene marcador en el mapa.
+    expect(screen.getByTestId('plan-stop-1')).toBeInTheDocument();
+    expect(screen.getByTestId('plan-stop-2')).toBeInTheDocument();
+    expect(screen.queryByTestId('plan-stop-3')).not.toBeInTheDocument();
+
+    // Moverla la numera como una parada más y marca el orden manual.
+    await userEvent.setup().click(screen.getByRole('button', { name: 'Subir parada 3' }));
+    await waitFor(() => expect(sequenceRows()[1]).toHaveAttribute('data-stop-type', 'comida'));
+    expect(screen.getByTestId('armado-order-mode')).toHaveTextContent('orden: manual');
+    expect(sequenceRows()[1]).toHaveTextContent('Comida');
+
+    const planBody = calls.filter((call) => call.url.endsWith('/plan')).at(-1)!
+      .body as PlanRequestBody;
+    expect(planBody.orderMode).toBe('manual');
+    expect(planBody.stops.map((stop) => stop.stopType)).toEqual([
+      'entrega',
+      'comida',
+      'entrega',
+    ]);
+    await waitFor(() =>
+      expect(screen.queryByTestId('plan-stop-2')).not.toBeInTheDocument(),
+    );
+    expect(screen.getByTestId('plan-stop-3')).toBeInTheDocument();
+    expect(screen.getByTestId('armado-totals')).toHaveTextContent('2 h');
+  });
+
+  it('guarda un viaje solo de carga sin envíos ni reservas', async () => {
+    const first = makeShipment({
+      id: 'ship-a',
+      orders: [makeOrder({ erpFolio: 'F-1035', customerNameSnapshot: 'Materiales Pérez' })],
+    });
+    const calls = setupFetch({
+      list: () => makeList({ items: [first], today: 1 }),
+      plan: orderedPlan,
+    });
+
+    renderDispatch();
+    await screen.findByTestId('shipment-row-ship-a');
+    await userEvent.setup().click(screen.getByTestId('start-fuel-only'));
+    await screen.findByTestId('armado-panel');
+    expect(sequenceRows()).toHaveLength(0);
+    // La entrada no nace de un envío: no hay pivote (E02-REQ-33).
+    expect(screen.queryByTestId('armado-pivot')).not.toBeInTheDocument();
+
+    await waitFor(() => expect(screen.getByTestId('armado-add-fuel')).not.toBeDisabled());
+    await userEvent.setup().click(screen.getByTestId('armado-add-fuel'));
+    // E02-REQ-31: incluso con una sola gasolinera se ofrece la lista.
+    const picker = await screen.findByTestId('armado-special-picker');
+    expect(within(picker).getByText('Pemex Tula Norte')).toBeInTheDocument();
+    expect(within(picker).getByText('21.05000, -101.55000')).toBeInTheDocument();
+    await userEvent.setup().click(screen.getByTestId(`special-option-${FUEL_STATION.id}`));
+    await waitFor(() => expect(sequenceRows()).toHaveLength(1));
+    expect(sequenceRows()[0]).toHaveAttribute('data-stop-type', 'gasolinera');
+    expect(sequenceRows()[0]).toHaveTextContent('Gasolinera · Pemex Tula Norte');
+    expect(sequenceRows()[0]).toHaveTextContent('Carga de combustible');
+    expect(screen.getByTestId('armado-totals')).toHaveTextContent('1 parada');
+
+    // No hay envíos que reservar: el armado nunca llama al endpoint.
+    expect(calls.filter((call) => call.url.endsWith('/reservations'))).toHaveLength(0);
+
+    await userEvent.setup().selectOptions(
+      screen.getByRole('combobox', { name: 'Unidad' }),
+      UNIT.id,
+    );
+    await userEvent.setup().selectOptions(
+      screen.getByRole('combobox', { name: 'Operador' }),
+      OPERATOR.id,
+    );
+    await userEvent.setup().click(screen.getByRole('button', { name: 'Guardar viaje' }));
+
+    const notice = await screen.findByTestId('dispatch-saved-notice');
+    expect(notice).toHaveTextContent(/Viaje V-01 guardado · 1 parada/);
+
+    const saveCall = calls.find(
+      (call) => call.method === 'POST' && call.url.endsWith('/dispatch/trips'),
+    )!;
+    const body = saveCall.body as SaveRequestBody;
+    expect(body.stops).toHaveLength(1);
+    expect(body.stops[0]).toMatchObject({
+      stopType: 'gasolinera',
+      fuelStationId: FUEL_STATION.id,
+    });
+    expect(body.pivotShipmentId).toBeUndefined();
+  });
+
+  it('no guarda un armado vacío: sin paradas el botón queda deshabilitado', async () => {
+    const first = makeShipment({
+      id: 'ship-a',
+      orders: [makeOrder({ erpFolio: 'F-1035', customerNameSnapshot: 'Materiales Pérez' })],
+    });
+    const calls = setupFetch({
+      list: () => makeList({ items: [first], today: 1 }),
+      plan: orderedPlan,
+    });
+
+    renderDispatch();
+    await screen.findByTestId('shipment-row-ship-a');
+    await userEvent.setup().click(screen.getByTestId('start-fuel-only'));
+    await screen.findByTestId('armado-panel');
+    expect(sequenceRows()).toHaveLength(0);
+
+    await userEvent.setup().selectOptions(
+      screen.getByRole('combobox', { name: 'Unidad' }),
+      UNIT.id,
+    );
+    await userEvent.setup().selectOptions(
+      screen.getByRole('combobox', { name: 'Operador' }),
+      OPERATOR.id,
+    );
+    // Sin parada no hay plan ni guardado: la UI no estima ni inventa (E02-REQ-22).
+    expect(screen.getByRole('button', { name: 'Guardar viaje' })).toBeDisabled();
+    expect(calls.some((call) => call.url.endsWith('/dispatch/trips'))).toBe(false);
   });
 });

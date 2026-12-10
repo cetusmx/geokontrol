@@ -26,6 +26,7 @@ import {
   type OrderMode,
   type PlanStopInput,
   type ShipmentOrderRef,
+  type StopType,
   type SuggestedShipmentPair,
   type TripPlan,
 } from '@geokontrol/core';
@@ -48,11 +49,26 @@ interface LatLng {
 
 interface LocalStop {
   clientId: string;
-  shipmentId: string;
+  stopType: StopType;
+  /** Solo la entrega lleva envío; la comida no trae referencia (E02-REQ-34). */
+  shipmentId: string | null;
+  fuelStationId?: string | null;
+  warehouseId?: string | null;
+  /** Rótulo de respaldo mientras el plan no trae el del backend. */
+  label?: string | null;
   ownerNote?: string | null;
 }
 
 type DispatchMode = 'list' | 'armado' | 'add';
+
+/** Lista abierta para elegir una gasolinera o un almacén del catálogo. */
+type SpecialPicker = 'gasolinera' | 'almacen' | null;
+
+const SPECIAL_STOP_TITLES: Record<Exclude<StopType, 'entrega'>, string> = {
+  gasolinera: 'Gasolinera',
+  comida: 'Comida',
+  almacen: 'Almacén',
+};
 
 const APP_TIMEZONE =
   (import.meta.env.VITE_APP_TIMEZONE as string | undefined) || 'America/Mexico_City';
@@ -487,6 +503,7 @@ export function DispatchPage() {
   } | null>(null);
   const [confirmingOperatorBusy, setConfirmingOperatorBusy] = useState(false);
   const [selectedStopClientId, setSelectedStopClientId] = useState<string | null>(null);
+  const [specialPicker, setSpecialPicker] = useState<SpecialPicker>(null);
 
   const listSeqRef = useRef(0);
   const listAbortRef = useRef<AbortController | null>(null);
@@ -639,11 +656,39 @@ export function DispatchPage() {
       // Un envío tomado por otro supervisor queda fuera del plan y del guardado.
       stops
         .filter((stop) => !stop.ownerNote)
-        .map((stop) => ({
-          clientId: stop.clientId,
-          stopType: 'entrega',
-          shipmentIds: [stop.shipmentId],
-        })),
+        .map((stop): PlanStopInput => {
+          if (stop.stopType === 'gasolinera') {
+            return {
+              clientId: stop.clientId,
+              stopType: 'gasolinera',
+              fuelStationId: stop.fuelStationId ?? undefined,
+            };
+          }
+          if (stop.stopType === 'almacen') {
+            return {
+              clientId: stop.clientId,
+              stopType: 'almacen',
+              warehouseId: stop.warehouseId ?? undefined,
+            };
+          }
+          if (stop.stopType === 'comida') {
+            return { clientId: stop.clientId, stopType: 'comida' };
+          }
+          return {
+            clientId: stop.clientId,
+            stopType: 'entrega',
+            shipmentIds: stop.shipmentId ? [stop.shipmentId] : [],
+          };
+        }),
+    [],
+  );
+
+  /** Solo las entregas se reservan: la comida y los catálogos no son envíos. */
+  const reservedShipmentIdsOf = useCallback(
+    (stops: LocalStop[]): string[] =>
+      stops
+        .filter((stop) => !stop.ownerNote && stop.stopType === 'entrega' && stop.shipmentId)
+        .map((stop) => stop.shipmentId!),
     [],
   );
 
@@ -663,9 +708,7 @@ export function DispatchPage() {
       let pivot = options.pivotShipmentId;
 
       if (options.reserve) {
-        const reservedShipmentIds = stops
-          .filter((stop) => !stop.ownerNote)
-          .map((stop) => stop.shipmentId);
+        const reservedShipmentIds = reservedShipmentIdsOf(stops);
         let conflicts: Array<{ shipmentId: string; supervisorName: string }> = [];
         try {
           const res =
@@ -697,7 +740,9 @@ export function DispatchPage() {
           conflicts.map((conflict) => [conflict.shipmentId, conflict]),
         );
         stops = stops.map((stop) => {
-          const conflict = conflictByShipment.get(stop.shipmentId);
+          const conflict = stop.shipmentId
+            ? conflictByShipment.get(stop.shipmentId)
+            : undefined;
           if (conflict) {
             return { ...stop, ownerNote: `Tomado por ${conflict.supervisorName}` };
           }
@@ -831,6 +876,7 @@ export function DispatchPage() {
     setExpiresAt(null);
     setExpired(false);
     setSelectedStopClientId(null);
+    setSpecialPicker(null);
     setOrderMode('propuesto');
     setUnitId('');
     setOperatorId('');
@@ -845,7 +891,9 @@ export function DispatchPage() {
     if (!isSupervisor || !companyConfigured || !selected) return;
     const draft = uuidv7();
     const now = new Date().toISOString();
-    const stops: LocalStop[] = [{ clientId: uuidv7(), shipmentId: selected.id }];
+    const stops: LocalStop[] = [
+      { clientId: uuidv7(), stopType: 'entrega', shipmentId: selected.id },
+    ];
     setSavedNotice(null);
     setMode('armado');
     setDraftId(draft);
@@ -860,6 +908,7 @@ export function DispatchPage() {
     setExpired(false);
     setExpiresAt(null);
     setSelectedStopClientId(stops[0]!.clientId);
+    setSpecialPicker(null);
     setAssistantIds([]);
     setAvailability(null);
     setSaveUnitBusy(null);
@@ -879,11 +928,44 @@ export function DispatchPage() {
     });
   };
 
+  /**
+   * `＋ Viaje solo de carga`: arma sin envío pivote ni reservas; el supervisor
+   * agrega la gasolinera como única parada (E02-REQ-33).
+   */
+  const handleStartSpecialArmado = () => {
+    if (!isSupervisor || !companyConfigured) return;
+    const draft = uuidv7();
+    const now = new Date().toISOString();
+    setSavedNotice(null);
+    setMode('armado');
+    setDraftId(draft);
+    setPivotShipmentId(null);
+    setLocalStops([]);
+    setOrderMode('propuesto');
+    setDepartureAt(now);
+    setPlan(null);
+    setPlanStatus('idle');
+    setPlanError(null);
+    setSaveError(null);
+    setConflictNotice(null);
+    setExpired(false);
+    setExpiresAt(null);
+    setSelectedStopClientId(null);
+    setSpecialPicker(null);
+    setAssistantIds([]);
+    setAvailability(null);
+    setSaveUnitBusy(null);
+    setSaveOperatorBusy(null);
+    setConfirmingOperatorBusy(false);
+    void loadCatalogs();
+    void refreshCrewAvailability(unitId, operatorId);
+  };
+
   const handleAddShipment = (shipment: DispatchShipment) => {
     if (!draftId || localStops.some((stop) => stop.shipmentId === shipment.id)) return;
     const next: LocalStop[] = [
       ...localStops,
-      { clientId: uuidv7(), shipmentId: shipment.id },
+      { clientId: uuidv7(), stopType: 'entrega', shipmentId: shipment.id },
     ];
     setLocalStops(next);
     setSelectedStopClientId(next[next.length - 1]!.clientId);
@@ -896,6 +978,97 @@ export function DispatchPage() {
       pivotShipmentId,
       reserve: true,
     });
+  };
+
+  /**
+   * Alta de una parada especial. La gasolinera y el almacén entran justo
+   * después de `Salida · CD` (E02-REQ-32, E02-REQ-49); la comida entra tras la
+   * parada seleccionada y, sin selección, al final antes de `Regreso · CD`.
+   * Cada alta vuelve a reservar: el plazo del armado se reinicia (AD-24).
+   */
+  const addSpecialStop = (stop: LocalStop) => {
+    if (!draftId) return;
+    const next = [...localStops];
+    if (stop.stopType === 'comida') {
+      const selectedIndex = next.findIndex(
+        (candidate) => candidate.clientId === selectedStopClientId,
+      );
+      const at = selectedIndex >= 0 ? selectedIndex + 1 : next.length;
+      next.splice(at, 0, stop);
+    } else {
+      next.splice(0, 0, stop);
+    }
+    setLocalStops(next);
+    setSelectedStopClientId(stop.clientId);
+    setSpecialPicker(null);
+    void applyPlan({
+      draftId,
+      stops: next,
+      orderMode,
+      departureAtIso: departureAt,
+      pivotShipmentId,
+      reserve: true,
+    });
+  };
+
+  const handleAddMeal = () => {
+    addSpecialStop({
+      clientId: uuidv7(),
+      stopType: 'comida',
+      shipmentId: null,
+      label: SPECIAL_STOP_TITLES.comida,
+    });
+  };
+
+  const handleAddFuelStation = () => {
+    const stations = catalogs?.fuelStations ?? [];
+    if (stations.length === 0) return;
+    // E02-REQ-31: el botón siempre ofrece las gasolineras activas con su
+    // nombre y pin, aunque solo haya una. La alta directa es solo del almacén.
+    setSpecialPicker('gasolinera');
+  };
+
+  const handleAddWarehouse = () => {
+    const warehouses = catalogs?.warehouses ?? [];
+    if (warehouses.length === 0) return;
+    if (warehouses.length === 1) {
+      const warehouse = warehouses[0]!;
+      addSpecialStop({
+        clientId: uuidv7(),
+        stopType: 'almacen',
+        shipmentId: null,
+        warehouseId: warehouse.id,
+        label: `Almacén · ${warehouse.name}`,
+      });
+      return;
+    }
+    setSpecialPicker('almacen');
+  };
+
+  const handlePickSpecial = (id: string) => {
+    if (specialPicker === 'gasolinera') {
+      const station = catalogs?.fuelStations.find((candidate) => candidate.id === id);
+      if (!station) return;
+      addSpecialStop({
+        clientId: uuidv7(),
+        stopType: 'gasolinera',
+        shipmentId: null,
+        fuelStationId: station.id,
+        label: `Gasolinera · ${station.name}`,
+      });
+      return;
+    }
+    if (specialPicker === 'almacen') {
+      const warehouse = catalogs?.warehouses.find((candidate) => candidate.id === id);
+      if (!warehouse) return;
+      addSpecialStop({
+        clientId: uuidv7(),
+        stopType: 'almacen',
+        shipmentId: null,
+        warehouseId: warehouse.id,
+        label: `Almacén · ${warehouse.name}`,
+      });
+    }
   };
 
   const handleRemoveStop = (clientId: string) => {
@@ -1043,7 +1216,7 @@ export function DispatchPage() {
     }
     const activeStops = localStops.filter((stop) => !stop.ownerNote);
     if (activeStops.length === 0) {
-      setSaveError('Ningún envío del armado sigue disponible para guardar.');
+      setSaveError('Agrega al menos una parada antes de guardar el viaje.');
       return;
     }
 
@@ -1156,6 +1329,8 @@ export function DispatchPage() {
   };
 
   // ------------------------- armado: vista derivada -------------------------
+  /** Hex del trazo primario resuelto para el tema vigente. */
+  const centerColor = resolveCssColor('--primary', '#0B4F8A');
   /**
    * Orden de la secuencia: los envíos del plan en el orden que devolvió el
    * backend y, en su lugar, los que quedaron fuera (tomados por otro supervisor
@@ -1181,8 +1356,37 @@ export function DispatchPage() {
 
   const sequenceViews: SequenceStopView[] = useMemo(() => {
     return orderedLocalStops.map((stop, index) => {
-      const shipment = shipmentById.get(stop.shipmentId) ?? null;
       const planStop = plan?.stops.find((candidate) => candidate.clientId === stop.clientId) ?? null;
+      const sequence = planStop?.sequence ?? index + 1;
+      if (stop.stopType !== 'entrega') {
+        // Rótulo y minutos vienen del backend; aquí solo se pintan
+        // (E02-REQ-31, E02-REQ-34, E02-REQ-47, E02-REQ-51).
+        const title =
+          planStop?.label ?? stop.label ?? SPECIAL_STOP_TITLES[stop.stopType] ?? 'Parada';
+        const serviceMinutes = planStop?.serviceMinutes ?? null;
+        // La gasolinera suma 0 minutos (AD-27): no se anuncia un tiempo de carga.
+        const subtitle =
+          stop.stopType === 'gasolinera'
+            ? 'Carga de combustible'
+            : serviceMinutes === null
+              ? 'Parada especial'
+              : `${serviceMinutes} min de ${stop.stopType === 'comida' ? 'comida' : 'carga'}`;
+        return {
+          clientId: stop.clientId,
+          sequence,
+          stopType: stop.stopType,
+          title,
+          subtitle,
+          etaAt: planStop?.etaAt ?? null,
+          color: '',
+          jointDelivery: false,
+          stale: expired,
+          ownerNote: null,
+        };
+      }
+      const shipment = stop.shipmentId
+        ? (shipmentById.get(stop.shipmentId) ?? null)
+        : null;
       const orders = shipment?.orders ?? [];
       const folios = orders.map((order) => order.erpFolio).join(' · ');
       const primary = orders[0];
@@ -1195,13 +1399,14 @@ export function DispatchPage() {
       }`;
       return {
         clientId: stop.clientId,
-        sequence: planStop?.sequence ?? index + 1,
+        sequence,
+        stopType: stop.stopType,
         title: customerLabel,
         subtitle: `${orderLabel} · ${folios} · ${formatDistanceKm(
           shipment?.distanceMeters ?? null,
         )}`,
         etaAt: planStop?.etaAt ?? null,
-        color: colorFor(stop.shipmentId),
+        color: stop.shipmentId ? colorFor(stop.shipmentId) : '',
         jointDelivery: shipment?.jointDelivery ?? false,
         stale: expired,
         ownerNote: stop.ownerNote ?? null,
@@ -1209,22 +1414,35 @@ export function DispatchPage() {
     });
   }, [orderedLocalStops, shipmentById, plan, colorFor, expired]);
 
+  /**
+   * El mapa solo dibuja paradas con pin: la comida no lleva coordenadas ni
+   * marcador y no desplaza tramos ni colores (E02-REQ-34).
+   */
   const planStops: PlanMapStop[] = useMemo(() => {
-    return sequenceViews.map((view) => {
-      const shipment = orderedLocalStops.find((stop) => stop.clientId === view.clientId);
-      const shipmentData = shipment ? shipmentById.get(shipment.shipmentId) : null;
+    const mapped: PlanMapStop[] = [];
+    for (const view of sequenceViews) {
+      const local = orderedLocalStops.find((stop) => stop.clientId === view.clientId);
       const planStop = plan?.stops.find((candidate) => candidate.clientId === view.clientId);
-      return {
+      const shipmentData =
+        local?.stopType === 'entrega' && local.shipmentId
+          ? (shipmentById.get(local.shipmentId) ?? null)
+          : null;
+      const lat = planStop?.lat ?? shipmentData?.lat ?? null;
+      const lng = planStop?.lng ?? shipmentData?.lng ?? null;
+      if (lat === null || lng === null) continue;
+      mapped.push({
         clientId: view.clientId,
         sequence: view.sequence,
-        lat: planStop?.lat ?? shipmentData?.lat ?? mapCenter.lat,
-        lng: planStop?.lng ?? shipmentData?.lng ?? mapCenter.lng,
-        color: view.color,
+        lat,
+        lng,
+        // La parada especial conserva su pin pero no tiene color de envío.
+        color: view.color || centerColor,
         title: view.title,
         stale: view.stale,
-      };
-    });
-  }, [sequenceViews, orderedLocalStops, shipmentById, plan, mapCenter]);
+      });
+    }
+    return mapped;
+  }, [sequenceViews, orderedLocalStops, shipmentById, plan, centerColor]);
 
   // Avisos de ocupación compuestos desde `fields` y desde la lectura de
   // disponibilidad, nunca desde el mensaje del error: así no se repiten el
@@ -1253,34 +1471,36 @@ export function DispatchPage() {
         )}.`
       : null;
 
-  const centerColor = resolveCssColor('--primary', '#0B4F8A');
   /** Hex resuelto por envío: Google Maps no acepta `var()` en el trazo. */
   const legColorByClientId = useMemo(() => {
     const map = new Map<string, string>();
     for (const stop of orderedLocalStops) {
       map.set(
         stop.clientId,
-        resolvePaletteColor(colorIndexByIdRef.current.get(stop.shipmentId) ?? 0),
+        stop.shipmentId
+          ? resolvePaletteColor(colorIndexByIdRef.current.get(stop.shipmentId) ?? 0)
+          : centerColor,
       );
     }
     return map;
-  }, [orderedLocalStops, themeVersion]);
+  }, [orderedLocalStops, themeVersion, centerColor]);
 
   const planLegs = useMemo(() => {
     if (!plan) return [];
+    // Solo las paradas con pin: la comida no abre tramo (E02-REQ-34).
     return buildPlanMapLegs({
       center: mapCenter,
-      stops: plan.stops.map((planStop) => ({
+      stops: planStops.map((planStop) => ({
         clientId: planStop.clientId,
-        lat: planStop.lat ?? mapCenter.lat,
-        lng: planStop.lng ?? mapCenter.lng,
-        color: legColorByClientId.get(planStop.clientId) ?? resolvePaletteColor(0),
+        lat: planStop.lat,
+        lng: planStop.lng,
+        color: legColorByClientId.get(planStop.clientId) ?? centerColor,
       })),
       legs: plan.route.legs,
       geometry: plan.route.geometry,
       centerColor,
     });
-  }, [plan, legColorByClientId, mapCenter, centerColor]);
+  }, [plan, planStops, legColorByClientId, mapCenter, centerColor]);
 
   const candidatePins = useMemo(() => {
     if (mode !== 'add') return [];
@@ -1396,6 +1616,7 @@ export function DispatchPage() {
               conflictNotice={conflictNotice}
               reorderNotice={reorderNotice}
               catalogs={catalogs}
+              specialPicker={specialPicker}
               unitId={unitId}
               operatorId={operatorId}
               assistantIds={assistantIds}
@@ -1410,6 +1631,11 @@ export function DispatchPage() {
               onDiscard={() => void handleDiscard()}
               onSave={() => void handleSave()}
               onAddShipments={() => setMode('add')}
+              onAddFuelStation={handleAddFuelStation}
+              onAddWarehouse={handleAddWarehouse}
+              onAddMeal={handleAddMeal}
+              onPickSpecial={handlePickSpecial}
+              onCloseSpecialPicker={() => setSpecialPicker(null)}
               onMove={handleMoveStop}
               onReorder={handleReorderStop}
               onRemove={handleRemoveStop}
@@ -1711,6 +1937,16 @@ export function DispatchPage() {
                     Armar viaje
                   </button>
                 )}
+                {mode === 'list' && isSupervisor && companyConfigured && (
+                  <button
+                    type="button"
+                    data-testid="start-fuel-only"
+                    onClick={handleStartSpecialArmado}
+                    className="gk-focus cursor-pointer rounded-[8px] border border-[var(--border)] bg-[var(--card)] px-2.5 py-1 text-[11.5px] font-semibold text-[var(--ink)]"
+                  >
+                    ＋ Viaje solo de carga
+                  </button>
+                )}
                 <button
                   type="button"
                   onClick={() => void loadShipments({ silent: true })}
@@ -1825,7 +2061,7 @@ export function DispatchPage() {
                   · el mapa solo dibuja la ruta planeada
                 </span>
               ) : (
-                <span>Agrega envíos para ver la ruta planeada.</span>
+                <span>Agrega paradas para ver la ruta planeada.</span>
               )
             ) : !companyConfigured ? (
               <span>Fija el centro de distribución para ver la ruta del envío.</span>

@@ -1001,7 +1001,12 @@ export const SaveTripRequestSchema = z.object({
    */
   assistantIds: z.array(z.string().uuid('assistantId inválido.')).optional(),
   confirmOperatorBusy: z.boolean().optional(),
-  stops: z.array(PlanStopInputSchema).min(1, 'Agrega al menos una parada.').max(50),
+  /**
+   * Sin mínimo: el cálculo exige una parada, pero el guardado responde
+   * `TRIP_EMPTY` con su propio código en vez de un `VALIDATION_ERROR` genérico
+   * (E02-REQ-33).
+   */
+  stops: z.array(PlanStopInputSchema).max(50),
 });
 export type SaveTripRequest = z.infer<typeof SaveTripRequestSchema>;
 

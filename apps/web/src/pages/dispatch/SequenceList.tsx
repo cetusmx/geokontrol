@@ -1,9 +1,12 @@
 import React, { useRef } from 'react';
+import type { StopType } from '@geokontrol/core';
 import { formatClock } from '../../lib/datetime.js';
 
 export interface SequenceStopView {
   clientId: string;
   sequence: number;
+  /** Tipo de parada: las especiales se pintan punteadas y sin color de envío. */
+  stopType: StopType;
   title: string;
   subtitle: string;
   etaAt: string | null;
@@ -65,11 +68,15 @@ export function SequenceList(props: SequenceListProps) {
 
       {props.stops.map((stop, index) => {
         const selected = stop.clientId === props.selectedClientId;
+        // Las paradas especiales llevan borde punteado y número neutro: no son
+        // envíos y no tienen color de envío (EXPERIENCE.md, E02-REQ-32).
+        const special = stop.stopType !== 'entrega';
         return (
           <li
             key={stop.clientId}
             data-testid={`plan-stop-row-${stop.clientId}`}
             data-sequence={stop.sequence}
+            data-stop-type={stop.stopType}
             draggable={!props.disabled}
             onDragStart={(event) => {
               draggingRef.current = stop.clientId;
@@ -90,8 +97,12 @@ export function SequenceList(props: SequenceListProps) {
             className={`grid grid-cols-[20px_22px_1fr_auto_auto] items-center gap-2 rounded-[8px] border px-2 py-1.5 ${
               selected
                 ? 'border-[var(--primary)] bg-[var(--muted)]'
-                : 'border-[var(--border)] bg-[var(--card)]'
-            } ${stop.stale || stop.ownerNote ? 'opacity-60' : ''}`}
+                : special
+                  ? 'border-[var(--border)] bg-[var(--surface)]'
+                  : 'border-[var(--border)] bg-[var(--card)]'
+            } ${special ? 'border-dashed' : ''} ${
+              stop.stale || stop.ownerNote ? 'opacity-60' : ''
+            }`}
           >
             <span
               aria-hidden="true"
@@ -102,8 +113,10 @@ export function SequenceList(props: SequenceListProps) {
             </span>
             <span
               data-testid={`plan-stop-number-${stop.clientId}`}
-              className="grid h-[22px] w-[22px] place-items-center rounded-full font-mono text-[11px] font-bold"
-              style={{ backgroundColor: stop.color, color: 'var(--card)' }}
+              className={`grid h-[22px] w-[22px] place-items-center rounded-full font-mono text-[11px] font-bold ${
+                special ? 'border border-dashed border-[var(--border)] bg-[var(--muted)] text-[var(--ink)]' : ''
+              }`}
+              style={special ? undefined : { backgroundColor: stop.color, color: 'var(--card)' }}
             >
               {stop.sequence}
             </span>

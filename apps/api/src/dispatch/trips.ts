@@ -31,6 +31,7 @@ import { withTransaction, type DbClient } from '../db.js';
 import type { OsrmClient } from '../routing/osrm-client.js';
 import {
   composePlan,
+  isRoutableStop,
   serviceMinutesForStop,
   type CompositionStop,
 } from './plan.js';
@@ -212,10 +213,16 @@ export async function loadCatalogs(client: DbClient): Promise<DispatchCatalogs> 
   };
 }
 
-/** Parada resuelta para planear y guardar: pin de `dispatch_shipments` (INV-12). */
+/**
+ * Parada resuelta para planear y guardar: pin de `dispatch_shipments` para las
+ * entregas y pin del catálogo para gasolinera y almacén (INV-12, E02-REQ-31,
+ * E02-REQ-47). La comida no trae coordenadas ni referencia de catálogo.
+ */
 export interface ResolvedStop extends CompositionStop {
   shipmentIds: string[];
   deliveryPointId: string | null;
+  fuelStationId: string | null;
+  warehouseId: string | null;
 }
 
 interface ShipmentPinRow {
@@ -226,48 +233,87 @@ interface ShipmentPinRow {
   customer_count: number | string;
 }
 
-function stopTypeRejection(stopType: StopType): AppError {
-  return new AppError(
-    400,
-    ERROR_CODES.STOP_TYPE_INVALID_FOR_TRIP,
-    'Solo las paradas de entrega están disponibles en este viaje.',
-    { stopType: [`El tipo '${stopType}' entra con una historia posterior.`] },
-  );
+interface FuelStationPinRow {
+  id: string;
+  name: string;
+  lat: string;
+  lng: string;
+}
+
+interface WarehousePinRow {
+  id: string;
+  name: string;
+  lat: string;
+  lng: string;
+  loading_minutes: number | string;
 }
 
 /**
- * Resuelve cada parada del armado con los pines ya guardados del envío: no se
- * geocodifica ni se lee `delivery_points` para rutear (E02-REQ-14, INV-12).
+ * Resuelve cada parada del armado con los pines ya guardados: el envío desde
+ * `dispatch_shipments`, la gasolinera y el almacén desde su catálogo. Nunca se
+ * geocodifica ni se aceptan coordenadas escritas a mano (E02-REQ-14,
+ * E02-REQ-48, INV-12).
  */
 export async function resolvePlanStops(
   client: DbClient,
   options: { stops: PlanStopInput[]; stopServiceMinutes: number },
 ): Promise<ResolvedStop[]> {
   const seenShipments = new Set<string>();
+  const fuelStationIds = new Set<string>();
+  const warehouseIds = new Set<string>();
+
   for (const stop of options.stops) {
-    if (stop.stopType !== 'entrega') {
-      throw stopTypeRejection(stop.stopType);
-    }
-    if (!stop.shipmentIds || stop.shipmentIds.length === 0) {
-      throw new AppError(
-        400,
-        ERROR_CODES.VALIDATION_ERROR,
-        'La parada de entrega necesita al menos un envío.',
-        { shipmentIds: ['Agrega el envío que se entrega en esta parada.'] },
-      );
-    }
-    for (const shipmentId of stop.shipmentIds) {
-      const normalized = shipmentId.toLowerCase();
-      if (seenShipments.has(normalized)) {
+    if (stop.stopType === 'entrega') {
+      if (!stop.shipmentIds || stop.shipmentIds.length === 0) {
         throw new AppError(
           400,
           ERROR_CODES.VALIDATION_ERROR,
-          'Un envío no puede aparecer en dos paradas del mismo viaje.',
-          { shipmentIds: ['Quita el envío repetido de la secuencia.'] },
+          'La parada de entrega necesita al menos un envío.',
+          { shipmentIds: ['Agrega el envío que se entrega en esta parada.'] },
         );
       }
-      seenShipments.add(normalized);
+      for (const shipmentId of stop.shipmentIds) {
+        const normalized = shipmentId.toLowerCase();
+        if (seenShipments.has(normalized)) {
+          throw new AppError(
+            400,
+            ERROR_CODES.VALIDATION_ERROR,
+            'Un envío no puede aparecer en dos paradas del mismo viaje.',
+            { shipmentIds: ['Quita el envío repetido de la secuencia.'] },
+          );
+        }
+        seenShipments.add(normalized);
+      }
+      continue;
     }
+
+    if (stop.stopType === 'gasolinera') {
+      if (!stop.fuelStationId) {
+        throw new AppError(
+          400,
+          ERROR_CODES.VALIDATION_ERROR,
+          'La parada de gasolinera necesita una gasolinera del catálogo.',
+          { fuelStationId: ['Elige la gasolinera; la parada no admite coordenadas escritas a mano.'] },
+        );
+      }
+      fuelStationIds.add(stop.fuelStationId.toLowerCase());
+      continue;
+    }
+
+    if (stop.stopType === 'almacen') {
+      if (!stop.warehouseId) {
+        throw new AppError(
+          409,
+          ERROR_CODES.WAREHOUSE_NOT_CONFIGURED,
+          'La parada de almacén necesita un almacén del catálogo.',
+          { warehouseId: ['Elige el almacén; la parada no admite coordenadas escritas a mano.'] },
+        );
+      }
+      warehouseIds.add(stop.warehouseId.toLowerCase());
+      continue;
+    }
+
+    // La comida no es punto de ruteo y no lleva coordenadas (E02-REQ-34).
   }
 
   const shipmentIds = [...seenShipments];
@@ -285,7 +331,109 @@ export async function resolvePlanStops(
   );
   const shipmentsById = new Map(shipmentsRes.rows.map((row) => [row.id, row]));
 
+  const fuelStationsById = new Map<string, FuelStationPinRow>();
+  if (fuelStationIds.size > 0) {
+    const res = await client.query<FuelStationPinRow>(
+      `SELECT id, name, lat, lng
+       FROM fuel_stations
+       WHERE id = ANY($1::uuid[])
+         AND is_active = true`,
+      [[...fuelStationIds]],
+    );
+    for (const row of res.rows) {
+      fuelStationsById.set(row.id.toLowerCase(), row);
+    }
+  }
+
+  const warehousesById = new Map<string, WarehousePinRow>();
+  if (warehouseIds.size > 0) {
+    const res = await client.query<WarehousePinRow>(
+      `SELECT id, name, lat, lng, loading_minutes
+       FROM warehouses
+       WHERE id = ANY($1::uuid[])
+         AND is_active = true`,
+      [[...warehouseIds]],
+    );
+    for (const row of res.rows) {
+      warehousesById.set(row.id.toLowerCase(), row);
+    }
+  }
+
   return options.stops.map((stop) => {
+    if (stop.stopType === 'gasolinera') {
+      const station = fuelStationsById.get(stop.fuelStationId!.toLowerCase());
+      if (!station) {
+        throw new AppError(
+          400,
+          ERROR_CODES.VALIDATION_ERROR,
+          'Selecciona una gasolinera activa del catálogo.',
+          { fuelStationId: ['La gasolinera no existe o está inactiva.'] },
+        );
+      }
+      return {
+        clientId: stop.clientId,
+        stopType: stop.stopType,
+        lat: Number(station.lat),
+        lng: Number(station.lng),
+        // El rótulo lo compone el backend desde el catálogo.
+        label: `Gasolinera · ${station.name}`,
+        serviceMinutes: serviceMinutesForStop('gasolinera', {
+          stopServiceMinutes: options.stopServiceMinutes,
+        }),
+        customerCount: 0,
+        shipmentIds: [],
+        deliveryPointId: null,
+        fuelStationId: station.id,
+        warehouseId: null,
+      };
+    }
+
+    if (stop.stopType === 'almacen') {
+      const warehouse = warehousesById.get(stop.warehouseId!.toLowerCase());
+      if (!warehouse) {
+        throw new AppError(
+          400,
+          ERROR_CODES.VALIDATION_ERROR,
+          'Selecciona un almacén activo del catálogo.',
+          { warehouseId: ['El almacén no existe o está inactivo.'] },
+        );
+      }
+      return {
+        clientId: stop.clientId,
+        stopType: stop.stopType,
+        lat: Number(warehouse.lat),
+        lng: Number(warehouse.lng),
+        label: `Almacén · ${warehouse.name}`,
+        serviceMinutes: serviceMinutesForStop('almacen', {
+          stopServiceMinutes: options.stopServiceMinutes,
+          warehouseLoadingMinutes: Number(warehouse.loading_minutes),
+        }),
+        customerCount: 0,
+        shipmentIds: [],
+        deliveryPointId: null,
+        fuelStationId: null,
+        warehouseId: warehouse.id,
+      };
+    }
+
+    if (stop.stopType === 'comida') {
+      return {
+        clientId: stop.clientId,
+        stopType: stop.stopType,
+        lat: null,
+        lng: null,
+        label: 'Comida',
+        serviceMinutes: serviceMinutesForStop('comida', {
+          stopServiceMinutes: options.stopServiceMinutes,
+        }),
+        customerCount: 0,
+        shipmentIds: [],
+        deliveryPointId: null,
+        fuelStationId: null,
+        warehouseId: null,
+      };
+    }
+
     const ids = (stop.shipmentIds ?? []).map((id) => id.toLowerCase());
     const rows: ShipmentPinRow[] = [];
     for (const id of ids) {
@@ -308,6 +456,8 @@ export async function resolvePlanStops(
       customerCount: rows.reduce((sum, row) => sum + Number(row.customer_count), 0),
       shipmentIds: ids,
       deliveryPointId: first.delivery_point_id,
+      fuelStationId: null,
+      warehouseId: null,
     };
   });
 }
@@ -363,6 +513,11 @@ async function recordRouteIncident(
   }
 }
 
+/**
+ * Remapea el orden de OSRM a la secuencia completa. OSRM solo recibió las
+ * paradas con pin; la comida conserva el índice que le dio el supervisor y el
+ * orden manual nunca se re-optimiza (AD-22, decisión del dueño 2026-12-10).
+ */
 function orderStops(
   stops: ResolvedStop[],
   orderedIndexes: number[],
@@ -371,12 +526,22 @@ function orderStops(
   if (osrmService === 'route') {
     return stops;
   }
+  const routableIndexes = stops
+    .map((stop, index) => (isRoutableStop(stop) ? index : -1))
+    .filter((index) => index >= 0);
   const sorted = [...orderedIndexes].sort((a, b) => a - b);
   const isPermutation =
-    sorted.length === stops.length && sorted.every((value, index) => value === index);
+    sorted.length === routableIndexes.length &&
+    sorted.every((value, index) => value === index);
   if (!isPermutation) {
     throw routeUnavailable('ruteo_no_disponible');
-  }  return orderedIndexes.map((index) => stops[index]!);
+  }
+  const orderedRoutable = orderedIndexes.map((index) => stops[routableIndexes[index]!]!);
+  const routableSet = new Set(routableIndexes);
+  let cursor = 0;
+  return stops.map((stop, index) =>
+    routableSet.has(index) ? orderedRoutable[cursor++]! : stop,
+  );
 }
 
 export interface PreparedPlan {
@@ -394,6 +559,39 @@ export interface PlanOptions {
   now?: Date;
 }
 
+/** `TRIP_EMPTY` es una parada ausente, no un envío ausente (E02-REQ-33). */
+export function tripEmptyRejection(): AppError {
+  return new AppError(
+    400,
+    ERROR_CODES.TRIP_EMPTY,
+    'El viaje no tiene paradas.',
+    { stops: ['Agrega al menos una parada antes de guardar.'] },
+  );
+}
+
+/**
+ * Forma del viaje al guardar: sin entregas solo se admite la gasolinera como
+ * única parada; con entregas, cualquier parada especial acompaña (E02-REQ-33).
+ * Se evalúa al guardar para que el armado siga calculando planes mientras se
+ * agregan paradas.
+ */
+export function assertTripShape(stops: PlanStopInput[]): void {
+  const deliveries = stops.filter((stop) => stop.stopType === 'entrega').length;
+  if (deliveries > 0) return;
+  const fuelOnly = stops.length === 1 && stops[0]!.stopType === 'gasolinera';
+  if (fuelOnly) return;
+  throw new AppError(
+    400,
+    ERROR_CODES.STOP_TYPE_INVALID_FOR_TRIP,
+    'Un viaje sin entregas solo admite la parada de gasolinera como única parada.',
+    {
+      stops: [
+        'Agrega una entrega, o deja solo la gasolinera en el viaje de carga de combustible.',
+      ],
+    },
+  );
+}
+
 /**
  * Primera mitad del cálculo: lee configuración y pines. Se ejecuta en su propia
  * transacción y **nunca** convive con la llamada a OSRM (INV-11).
@@ -402,6 +600,10 @@ export async function preparePlan(
   client: DbClient,
   options: Pick<PlanOptions, 'stops' | 'pivotShipmentId'>,
 ): Promise<PreparedPlan> {
+  if (options.stops.length === 0) {
+    throw tripEmptyRejection();
+  }
+
   const settings = await loadDispatchSettings(client);
   if (!settings.center) {
     throw new AppError(
@@ -446,10 +648,27 @@ export async function planFromInputs(
   options: { orderMode: OrderMode; departureAt: Date; now?: Date },
 ): Promise<ComputedPlan> {
   const osrmService: OsrmService = options.orderMode === 'propuesto' ? 'trip' : 'route';
+  const routableStops = prepared.stops.filter(isRoutableStop);
+
+  // Sin paradas ruteables (una comida como única parada) no se llama a OSRM:
+  // el regreso es la salida más los servicios consumidos (E02-REQ-34).
+  if (routableStops.length === 0) {
+    const plan = composePlan({
+      departureAt: options.departureAt,
+      computedAt: options.now ?? new Date(),
+      orderMode: options.orderMode,
+      osrmService,
+      stops: prepared.stops,
+      legs: [],
+      geometry: [],
+    });
+    return { plan, stops: prepared.stops, osrmService };
+  }
+
   const result = await osrmClient.plan({
     service: osrmService,
     center: prepared.center,
-    stops: prepared.stops.map((stop) => ({ lat: stop.lat, lng: stop.lng })),
+    stops: routableStops.map((stop) => ({ lat: stop.lat, lng: stop.lng })),
   });
 
   if (result.outcome !== 'ruta_disponible') {
@@ -1005,13 +1224,15 @@ export async function saveTrip(pool: Pool, options: SaveTripOptions): Promise<Tr
   const unitId = options.unitId;
   const operatorId = options.operatorId;
 
+  // La tripulación manda (E02-REQ-33): sin unidad u operador nada más se evalúa.
   const computed = await computeTripPlan(pool, options.osrmClient, options);
+  // La forma se evalúa al guardar y después de resolver las referencias de
+  // catálogo, así el almacén sin `warehouseId` gana con su propio código
+  // (E02-REQ-48) y el armado sigue calculando planes mientras se agregan paradas.
+  assertTripShape(options.stops);
   const requiredShipmentIds = [
     ...new Set(computed.stops.flatMap((stop) => stop.shipmentIds)),
   ];
-  if (requiredShipmentIds.length === 0) {
-    throw new AppError(400, ERROR_CODES.TRIP_EMPTY, 'El viaje no tiene paradas.');
-  }
 
   let tripId: string;
   try {
@@ -1177,9 +1398,11 @@ export async function saveTrip(pool: Pool, options: SaveTripOptions): Promise<Tr
         sequence: number;
         stopType: StopType;
         deliveryPointId: string | null;
+        fuelStationId: string | null;
+        warehouseId: string | null;
         label: string | null;
-        lat: number;
-        lng: number;
+        lat: number | null;
+        lng: number | null;
         serviceMinutes: number;
         etaAt: string;
       }> = [];
@@ -1195,16 +1418,18 @@ export async function saveTrip(pool: Pool, options: SaveTripOptions): Promise<Tr
         }
         const stopRes = await client.query<{ id: string }>(
           `INSERT INTO trip_stops (
-             trip_id, sequence, stop_type, delivery_point_id, label,
-             lat, lng, service_minutes, eta_at
+             trip_id, sequence, stop_type, delivery_point_id, fuel_station_id,
+             warehouse_id, label, lat, lng, service_minutes, eta_at
            )
-           VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
+           VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)
            RETURNING id`,
           [
             tripIdValue,
             index + 1,
             stop.stopType,
             stop.deliveryPointId,
+            stop.fuelStationId,
+            stop.warehouseId,
             stop.label,
             stop.lat,
             stop.lng,
@@ -1230,6 +1455,8 @@ export async function saveTrip(pool: Pool, options: SaveTripOptions): Promise<Tr
           sequence: index + 1,
           stopType: stop.stopType,
           deliveryPointId: stop.deliveryPointId,
+          fuelStationId: stop.fuelStationId,
+          warehouseId: stop.warehouseId,
           label: stop.label,
           lat: stop.lat,
           lng: stop.lng,

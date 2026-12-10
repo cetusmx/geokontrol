@@ -10,6 +10,13 @@ import {
 import { buildApp } from '../src/app.js';
 import { SESSION_COOKIE_NAME } from '../src/auth/session.js';
 import { hashPassword } from '../src/auth/password.js';
+import {
+  DEFAULT_STOP_SERVICE_MINUTES,
+  DEFAULT_WAREHOUSE_LOADING_MINUTES,
+  FUEL_SERVICE_MINUTES,
+  MEAL_SERVICE_MINUTES,
+  serviceMinutesForStop,
+} from '../src/dispatch/plan.js';
 
 const TZ = 'America/Mexico_City';
 const TODAY = getTodayInTimezone(TZ);
@@ -93,6 +100,23 @@ interface AssistantRecord {
   is_active: boolean;
 }
 
+interface FuelStationRecord {
+  id: string;
+  name: string;
+  lat: string;
+  lng: string;
+  is_active: boolean;
+}
+
+interface WarehouseRecord {
+  id: string;
+  name: string;
+  lat: string;
+  lng: string;
+  loading_minutes: number;
+  is_active: boolean;
+}
+
 interface TripAssistantRecord {
   trip_id: string;
   assistant_id: string;
@@ -117,9 +141,11 @@ interface TripStopRecord {
   sequence: number;
   stop_type: string;
   delivery_point_id: string | null;
+  fuel_station_id: string | null;
+  warehouse_id: string | null;
   label: string | null;
-  lat: string;
-  lng: string;
+  lat: string | null;
+  lng: string | null;
   service_minutes: number;
   eta_at: Date;
 }
@@ -176,6 +202,8 @@ function createTripPool() {
   const units = new Map<string, UnitRecord>();
   const operators = new Map<string, OperatorRecord>();
   const assistants = new Map<string, AssistantRecord>();
+  const fuelStations = new Map<string, FuelStationRecord>();
+  const warehouses = new Map<string, WarehouseRecord>();
   const trips = new Map<string, TripRecord>();
   const tripAssistants: TripAssistantRecord[] = [];
   const tripStops = new Map<string, TripStopRecord>();
@@ -354,10 +382,64 @@ function createTripPool() {
       return emptyResult([]);
     }
     if (normalized.startsWith('SELECT id, name, lat, lng, is_active FROM fuel_stations')) {
-      return emptyResult([]);
+      return emptyResult(
+        [...fuelStations.values()]
+          .filter((station) => station.is_active)
+          .sort((a, b) => a.name.localeCompare(b.name))
+          .map((station) => ({
+            id: station.id,
+            name: station.name,
+            lat: station.lat,
+            lng: station.lng,
+            is_active: station.is_active,
+          })),
+      );
     }
-    if (normalized.startsWith('SELECT id, name, lat, lng, loading_minutes, is_active FROM warehouses')) {
-      return emptyResult([]);
+    if (
+      normalized.startsWith('SELECT id, name, lat, lng, loading_minutes, is_active FROM warehouses')
+    ) {
+      return emptyResult(
+        [...warehouses.values()]
+          .filter((warehouse) => warehouse.is_active)
+          .sort((a, b) => a.name.localeCompare(b.name))
+          .map((warehouse) => ({
+            id: warehouse.id,
+            name: warehouse.name,
+            lat: warehouse.lat,
+            lng: warehouse.lng,
+            loading_minutes: warehouse.loading_minutes,
+            is_active: warehouse.is_active,
+          })),
+      );
+    }
+    // Pines del catálogo por id: solo los activos, como el servicio real
+    // (E02-REQ-31, E02-REQ-47).
+    if (normalized.startsWith('SELECT id, name, lat, lng FROM fuel_stations')) {
+      const ids = new Set((params[0] as string[]).map((id) => id.toLowerCase()));
+      return emptyResult(
+        [...fuelStations.values()]
+          .filter((station) => station.is_active && ids.has(station.id.toLowerCase()))
+          .map((station) => ({
+            id: station.id,
+            name: station.name,
+            lat: station.lat,
+            lng: station.lng,
+          })),
+      );
+    }
+    if (normalized.startsWith('SELECT id, name, lat, lng, loading_minutes FROM warehouses')) {
+      const ids = new Set((params[0] as string[]).map((id) => id.toLowerCase()));
+      return emptyResult(
+        [...warehouses.values()]
+          .filter((warehouse) => warehouse.is_active && ids.has(warehouse.id.toLowerCase()))
+          .map((warehouse) => ({
+            id: warehouse.id,
+            name: warehouse.name,
+            lat: warehouse.lat,
+            lng: warehouse.lng,
+            loading_minutes: warehouse.loading_minutes,
+          })),
+      );
     }
 
     /* ------------------------- envíos y pines --------------------------- */
@@ -633,17 +715,42 @@ function createTripPool() {
       return emptyResult([{ id: trip.id }]);
     }
     if (normalized.startsWith('INSERT INTO trip_stops (')) {
-      const [tripId, sequence, stopType, deliveryPointId, label, lat, lng, serviceMinutes, etaAt] =
-        params as [string, number, string, string | null, string | null, number, number, number, string];
+      const [
+        tripId,
+        sequence,
+        stopType,
+        deliveryPointId,
+        fuelStationId,
+        warehouseId,
+        label,
+        lat,
+        lng,
+        serviceMinutes,
+        etaAt,
+      ] = params as [
+        string,
+        number,
+        string,
+        string | null,
+        string | null,
+        string | null,
+        string | null,
+        number | null,
+        number | null,
+        number,
+        string,
+      ];
       const stop: TripStopRecord = {
         id: crypto.randomUUID(),
         trip_id: String(tripId),
         sequence: Number(sequence),
         stop_type: String(stopType),
         delivery_point_id: deliveryPointId,
+        fuel_station_id: fuelStationId,
+        warehouse_id: warehouseId,
         label,
-        lat: Number(lat).toFixed(6),
-        lng: Number(lng).toFixed(6),
+        lat: lat === null ? null : Number(lat).toFixed(6),
+        lng: lng === null ? null : Number(lng).toFixed(6),
         service_minutes: Number(serviceMinutes),
         eta_at: new Date(String(etaAt)),
       };
@@ -779,11 +886,7 @@ function createTripPool() {
         [...tripStops.values()]
           .filter((stop) => stop.trip_id === tripId)
           .sort((a, b) => a.sequence - b.sequence)
-          .map((stop) => ({
-            ...stop,
-            fuel_station_id: null,
-            warehouse_id: null,
-          })),
+          .map((stop) => ({ ...stop })),
       );
     }
     if (normalized.startsWith('SELECT tso.trip_stop_id, o.id, o.erp_folio')) {
@@ -855,6 +958,8 @@ function createTripPool() {
     units,
     operators,
     assistants,
+    fuelStations,
+    warehouses,
     trips,
     tripAssistants,
     tripStops,
@@ -1005,6 +1110,37 @@ function seedAssistant(pool: TripPool, fullName: string, isActive = true): Assis
   return assistant;
 }
 
+function seedFuelStation(
+  pool: TripPool,
+  options: { name: string; lat: number; lng: number; isActive?: boolean },
+): FuelStationRecord {
+  const station: FuelStationRecord = {
+    id: crypto.randomUUID(),
+    name: options.name,
+    lat: fixed(options.lat),
+    lng: fixed(options.lng),
+    is_active: options.isActive ?? true,
+  };
+  pool.fuelStations.set(station.id, station);
+  return station;
+}
+
+function seedWarehouse(
+  pool: TripPool,
+  options: { name: string; lat: number; lng: number; loadingMinutes?: number; isActive?: boolean },
+): WarehouseRecord {
+  const warehouse: WarehouseRecord = {
+    id: crypto.randomUUID(),
+    name: options.name,
+    lat: fixed(options.lat),
+    lng: fixed(options.lng),
+    loading_minutes: options.loadingMinutes ?? 30,
+    is_active: options.isActive ?? true,
+  };
+  pool.warehouses.set(warehouse.id, warehouse);
+  return warehouse;
+}
+
 async function login(app: Awaited<ReturnType<typeof buildApp>>, username: string): Promise<string> {
   const res = await app.inject({
     method: 'POST',
@@ -1144,6 +1280,20 @@ const draftId = () => crypto.randomUUID();
 function entregaStop(clientId: string, shipmentId: string) {
   return { clientId, stopType: 'entrega', shipmentIds: [shipmentId] };
 }
+
+const mealStop = (clientId: string) => ({ clientId, stopType: 'comida' });
+
+const fuelStop = (clientId: string, fuelStationId: string) => ({
+  clientId,
+  stopType: 'gasolinera',
+  fuelStationId,
+});
+
+const warehouseStop = (clientId: string, warehouseId?: string) => ({
+  clientId,
+  stopType: 'almacen',
+  ...(warehouseId ? { warehouseId } : {}),
+});
 
 async function post(
   ctx: Ctx,
@@ -1402,6 +1552,65 @@ describe('E02-S2 armado de viaje con ruta y tiempos', () => {
             reservation.shipment_id === mine.shipment.id && reservation.released_at === null,
         ),
       ).toHaveLength(0);
+    } finally {
+      await ctx.app.close();
+    }
+  });
+
+  it('renueva el plazo de la reserva sin tocar envíos, pedidos ni reservas', async () => {
+    const ctx = await setupApp();
+    try {
+      const shipment = seedShipmentWithOrders(ctx.pool, {
+        lat: 21.1,
+        lng: -101.6,
+        orders: [{ erpFolio: 'F-3101' }],
+      });
+      const draft = draftId();
+      const first = await post(
+        ctx,
+        `/api/v1/dispatch/drafts/${draft}/reservations`,
+        ctx.supervisorCookie,
+        { shipmentIds: [shipment.shipment.id] },
+      );
+      expect(first.statusCode).toBe(200);
+
+      // El arriendo se acorta a un minuto: una acción real del armado debe
+      // renovarlo sin crear una segunda reserva (AD-24, E02-REQ-32).
+      const live = [...ctx.pool.reservations.values()].filter(
+        (reservation) => reservation.released_at === null,
+      );
+      expect(live).toHaveLength(1);
+      live[0]!.expires_at = new Date(Date.now() + 60_000);
+      live[0]!.last_action_at = new Date(Date.now() - 19 * 60_000);
+
+      const renewed = await post(
+        ctx,
+        `/api/v1/dispatch/drafts/${draft}/reservations`,
+        ctx.supervisorCookie,
+        { shipmentIds: [shipment.shipment.id] },
+      );
+      expect(renewed.statusCode).toBe(200);
+      const body = renewed.body as unknown as {
+        reservations: Array<{ mine: boolean; expiresAt: string }>;
+        conflicts: unknown[];
+      };
+      expect(body.conflicts).toHaveLength(0);
+      expect(body.reservations).toHaveLength(1);
+      expect(body.reservations[0]!.mine).toBe(true);
+      expect(new Date(body.reservations[0]!.expiresAt).getTime()).toBeGreaterThan(
+        Date.now() + 5 * 60_000,
+      );
+
+      // Nada más cambió: un solo arriendo vivo y los pedidos siguen capturados.
+      expect(
+        [...ctx.pool.reservations.values()].filter(
+          (reservation) => reservation.released_at === null,
+        ),
+      ).toHaveLength(1);
+      expect(
+        [...ctx.pool.orders.values()].every((order) => order.status === 'capturado'),
+      ).toBe(true);
+      expect(ctx.pool.trips.size).toBe(0);
     } finally {
       await ctx.app.close();
     }
@@ -1703,7 +1912,7 @@ describe('E02-S2 armado de viaje con ruta y tiempos', () => {
     }
   });
 
-  it('rechaza tipos de parada que llegan en una historia posterior y el pivote ausente', async () => {
+  it('rechaza el pivote ausente y exige la gasolinera del catálogo con su identificador', async () => {
     const ctx = await setupApp();
     try {
       const shipment = seedShipmentWithOrders(ctx.pool, {
@@ -1713,18 +1922,82 @@ describe('E02-S2 armado de viaje con ruta y tiempos', () => {
       });
       ctx.setOsrmPlan({ stops: 1 });
 
-      const special = await post(
+      // E02-REQ-31: sin `fuelStationId` no se planea nada.
+      const noId = await post(
         ctx,
         `/api/v1/dispatch/drafts/${draftId()}/plan`,
         ctx.supervisorCookie,
         {
           departureAt: new Date().toISOString(),
           orderMode: 'manual',
-          stops: [{ clientId: 's-gas', stopType: 'gasolinera', fuelStationId: crypto.randomUUID() }],
+          stops: [{ clientId: 's-gas', stopType: 'gasolinera' }],
         },
       );
-      expect(special.statusCode).toBe(400);
-      expect(special.body.code).toBe('STOP_TYPE_INVALID_FOR_TRIP');
+      expect(noId.statusCode).toBe(400);
+      expect(noId.body.code).toBe('VALIDATION_ERROR');
+      expect(noId.body.fields).toHaveProperty('fuelStationId');
+
+      // Inexistente o inactiva: mismo código, nunca se adivina el pin.
+      const station = seedFuelStation(ctx.pool, { name: 'Pemex Tula', lat: 21.05, lng: -101.6 });
+      const inactive = seedFuelStation(ctx.pool, {
+        name: 'Pemex Cerrada',
+        lat: 21.06,
+        lng: -101.61,
+        isActive: false,
+      });
+      for (const fuelStationId of [crypto.randomUUID(), inactive.id]) {
+        const invalid = await post(
+          ctx,
+          `/api/v1/dispatch/drafts/${draftId()}/plan`,
+          ctx.supervisorCookie,
+          {
+            departureAt: new Date().toISOString(),
+            orderMode: 'manual',
+            stops: [fuelStop('s-gas', fuelStationId)],
+          },
+        );
+        expect(invalid.statusCode).toBe(400);
+        expect(invalid.body.code).toBe('VALIDATION_ERROR');
+        expect(invalid.body.fields).toHaveProperty('fuelStationId');
+      }
+
+      // E02-REQ-48: el almacén sin identificador responde 409 y no se planea.
+      const noWarehouse = await post(
+        ctx,
+        `/api/v1/dispatch/drafts/${draftId()}/plan`,
+        ctx.supervisorCookie,
+        {
+          departureAt: new Date().toISOString(),
+          orderMode: 'manual',
+          stops: [warehouseStop('s-wh')],
+        },
+      );
+      expect(noWarehouse.statusCode).toBe(409);
+      expect(noWarehouse.body.code).toBe('WAREHOUSE_NOT_CONFIGURED');
+      expect(ctx.osrmCalls).toHaveLength(0);
+
+      const warehouse = seedWarehouse(ctx.pool, { name: 'Almacén Norte', lat: 21.07, lng: -101.62 });
+      const inactiveWarehouse = seedWarehouse(ctx.pool, {
+        name: 'Almacén Baja',
+        lat: 21.08,
+        lng: -101.63,
+        isActive: false,
+      });
+      for (const warehouseId of [crypto.randomUUID(), inactiveWarehouse.id]) {
+        const invalid = await post(
+          ctx,
+          `/api/v1/dispatch/drafts/${draftId()}/plan`,
+          ctx.supervisorCookie,
+          {
+            departureAt: new Date().toISOString(),
+            orderMode: 'manual',
+            stops: [warehouseStop('s-wh', warehouseId)],
+          },
+        );
+        expect(invalid.statusCode).toBe(400);
+        expect(invalid.body.code).toBe('VALIDATION_ERROR');
+        expect(invalid.body.fields).toHaveProperty('warehouseId');
+      }
 
       const missingPivot = await post(
         ctx,
@@ -1739,6 +2012,363 @@ describe('E02-S2 armado de viaje con ruta y tiempos', () => {
       );
       expect(missingPivot.statusCode).toBe(400);
       expect(missingPivot.body.code).toBe('VALIDATION_ERROR');
+
+      ctx.setOsrmPlan({ stops: 2 });
+      const valid = await post(
+        ctx,
+        `/api/v1/dispatch/drafts/${draftId()}/plan`,
+        ctx.supervisorCookie,
+        {
+          departureAt: new Date().toISOString(),
+          orderMode: 'manual',
+          stops: [fuelStop('s-gas', station.id), warehouseStop('s-wh', warehouse.id)],
+        },
+      );
+      expect(valid.statusCode).toBe(200);
+    } finally {
+      await ctx.app.close();
+    }
+  });
+
+  it('compone la comida sin pin: sesenta minutos, horas corridas y ningún tramo', async () => {
+    const ctx = await setupApp();
+    try {
+      const a = seedShipmentWithOrders(ctx.pool, { lat: 21.1, lng: -101.6, orders: [{ erpFolio: 'F-8101' }] });
+      const b = seedShipmentWithOrders(ctx.pool, { lat: 21.2, lng: -101.7, orders: [{ erpFolio: 'F-8102' }] });
+      const c = seedShipmentWithOrders(ctx.pool, { lat: 21.3, lng: -101.8, orders: [{ erpFolio: 'F-8103' }] });
+      const departureAt = new Date('2026-12-10T14:00:00.000Z').toISOString();
+      const departureMs = new Date(departureAt).getTime();
+      // OSRM solo recibe las tres paradas con pin: la comida no abre tramo.
+      ctx.setOsrmPlan({ stops: 3, legsSeconds: 600, legsMeters: 10_000 });
+
+      const plan = async (stops: unknown[]) => {
+        const res = await post(
+          ctx,
+          `/api/v1/dispatch/drafts/${draftId()}/plan`,
+          ctx.supervisorCookie,
+          { departureAt, orderMode: 'manual', stops },
+        );
+        expect(res.statusCode).toBe(200);
+        return res.body as unknown as import('@geokontrol/core').TripPlan;
+      };
+
+      const withoutMeal = await plan([
+        entregaStop('s-a', a.shipment.id),
+        entregaStop('s-b', b.shipment.id),
+        entregaStop('s-c', c.shipment.id),
+      ]);
+      expect(withoutMeal.route.legs).toHaveLength(4);
+      expect(withoutMeal.route.totalDurationSeconds).toBe(4 * 600 + 3 * 900);
+
+      const withMeal = await plan([
+        entregaStop('s-a', a.shipment.id),
+        entregaStop('s-b', b.shipment.id),
+        mealStop('s-meal'),
+        entregaStop('s-c', c.shipment.id),
+      ]);
+
+      // La comida se numera como una parada más y no trae pin ni referencia.
+      expect(withMeal.stops.map((stop) => stop.sequence)).toEqual([1, 2, 3, 4]);
+      expect(withMeal.stops.map((stop) => stop.clientId)).toEqual([
+        's-a',
+        's-b',
+        's-meal',
+        's-c',
+      ]);
+      const meal = withMeal.stops[2]!;
+      expect(meal.stopType).toBe('comida');
+      expect(meal.lat).toBeNull();
+      expect(meal.lng).toBeNull();
+      expect(meal.label).toBe('Comida');
+      expect(meal.serviceMinutes).toBe(60);
+
+      // Un tramo por arista ruteable, con los identificadores de la secuencia.
+      expect(withMeal.route.legs).toHaveLength(4);
+      expect(withMeal.route.legs.map((leg) => leg.fromStopClientId)).toEqual([
+        'center',
+        'stop-1',
+        'stop-2',
+        'stop-4',
+      ]);
+      expect(withMeal.route.legs.map((leg) => leg.toStopClientId)).toEqual([
+        'stop-1',
+        'stop-2',
+        'stop-4',
+        'center',
+      ]);
+
+      // Total +60 min y las horas posteriores corridas una hora.
+      expect(withMeal.route.serviceSeconds).toBe(3 * 900 + 3600);
+      expect(withMeal.route.totalDurationSeconds).toBe(4 * 600 + 3 * 900 + 3600);
+      expect(new Date(withMeal.stops[3]!.etaAt).getTime()).toBe(
+        new Date(withoutMeal.stops[2]!.etaAt).getTime() + 3600_000,
+      );
+      expect(new Date(withMeal.returnAt!).getTime()).toBe(
+        new Date(withoutMeal.returnAt!).getTime() + 3600_000,
+      );
+      expect(new Date(meal.etaAt).getTime()).toBe(departureMs + 3000_000);
+      expect(withMeal.totals).toMatchObject({ stops: 4, deliveries: 3 });
+
+      // La comida se conserva en su índice aunque el orden sea propuesto.
+      ctx.setOsrmPlan({ stops: 3, order: [3, 2, 1], legsSeconds: 600, legsMeters: 10_000 });
+      const proposed = await post(
+        ctx,
+        `/api/v1/dispatch/drafts/${draftId()}/plan`,
+        ctx.supervisorCookie,
+        {
+          departureAt,
+          orderMode: 'propuesto',
+          stops: [
+            mealStop('s-meal'),
+            entregaStop('s-a', a.shipment.id),
+            entregaStop('s-b', b.shipment.id),
+            entregaStop('s-c', c.shipment.id),
+          ],
+        },
+      );
+      expect(proposed.statusCode).toBe(200);
+      const proposedPlan = proposed.body as unknown as import('@geokontrol/core').TripPlan;
+      // OSRM devolvió el orden inverso de las entregas; la comida no se mueve.
+      expect(proposedPlan.stops.map((stop) => stop.clientId)).toEqual([
+        's-meal',
+        's-c',
+        's-b',
+        's-a',
+      ]);
+
+      // Al mover la comida, su secuencia y las horas posteriores se recalculan.
+      const moved = await plan([
+        mealStop('s-meal'),
+        entregaStop('s-a', a.shipment.id),
+        entregaStop('s-b', b.shipment.id),
+        entregaStop('s-c', c.shipment.id),
+      ]);
+      expect(moved.stops[0]!.clientId).toBe('s-meal');
+      expect(moved.stops[0]!.sequence).toBe(1);
+      expect(new Date(moved.stops[0]!.etaAt).getTime()).toBe(departureMs);
+      expect(new Date(moved.stops[1]!.etaAt).getTime()).toBe(departureMs + 3600_000 + 600_000);
+      expect(new Date(moved.returnAt!).getTime()).toBe(departureMs + 8700_000);
+
+      // OSRM recibió solo las paradas con pin: centro + tres entregas + centro.
+      const call = ctx.osrmCalls.at(-1)!;
+      const path = call.split('/driving/')[1]!.split('?')[0]!;
+      expect(path.split(';')).toHaveLength(5);
+    } finally {
+      await ctx.app.close();
+    }
+  });
+
+  it('guarda gasolinera, comida y almacén con sus referencias y sus minutos congelados', async () => {
+    const ctx = await setupApp();
+    try {
+      const delivery = seedShipmentWithOrders(ctx.pool, {
+        lat: 21.1,
+        lng: -101.6,
+        orders: [{ erpFolio: 'F-8201' }],
+      });
+      const station = seedFuelStation(ctx.pool, { name: 'Pemex Tula Norte', lat: 21.05, lng: -101.55 });
+      const warehouse = seedWarehouse(ctx.pool, {
+        name: 'Almacén Norte',
+        lat: 21.02,
+        lng: -101.5,
+        loadingMinutes: 45,
+      });
+      const unit = seedUnit(ctx.pool, '50');
+      const operator = seedOperator(ctx.pool, 'Operador Cincuenta');
+      ctx.setOsrmPlan({ stops: 3 });
+      const draft = draftId();
+      await reserveDraft(ctx, draft, [delivery.shipment.id]);
+
+      const saved = await post(ctx, '/api/v1/dispatch/trips', ctx.supervisorCookie, {
+        draftId: draft,
+        departureAt: new Date().toISOString(),
+        orderMode: 'manual',
+        unitId: unit.id,
+        operatorId: operator.id,
+        stops: [
+          warehouseStop('s-wh', warehouse.id),
+          fuelStop('s-gas', station.id),
+          entregaStop('s-1', delivery.shipment.id),
+          mealStop('s-meal'),
+        ],
+      });
+      expect(saved.statusCode).toBe(201);
+      const detail = saved.body as unknown as TripDetail;
+      expect(detail.stops.map((stop) => stop.stopType)).toEqual([
+        'almacen',
+        'gasolinera',
+        'entrega',
+        'comida',
+      ]);
+      // El rótulo lo compone el backend desde el catálogo.
+      expect(detail.stops[0]!.label).toBe('Almacén · Almacén Norte');
+      expect(detail.stops[1]!.label).toBe('Gasolinera · Pemex Tula Norte');
+      expect(detail.stops[3]!.label).toBe('Comida');
+      // Los minutos se congelan por parada (E02-REQ-51).
+      expect(detail.stops.map((stop) => stop.serviceMinutes)).toEqual([45, 0, 15, 60]);
+      // Pines del catálogo y comida sin coordenadas (E02-REQ-31, E02-REQ-34).
+      expect(detail.stops[0]!.lat).toBeCloseTo(21.02, 6);
+      expect(detail.stops[0]!.lng).toBeCloseTo(-101.5, 6);
+      expect(detail.stops[1]!.lat).toBeCloseTo(21.05, 6);
+      expect(detail.stops[3]!.lat).toBeNull();
+      expect(detail.stops[3]!.lng).toBeNull();
+      // Las referencias de catálogo se leen de verdad en el detalle.
+      expect(detail.stops[0]!.warehouseId).toBe(warehouse.id);
+      expect(detail.stops[1]!.fuelStationId).toBe(station.id);
+      expect(detail.stops[2]!.warehouseId).toBeNull();
+      expect(detail.stops[2]!.fuelStationId).toBeNull();
+
+      // El INSERT guardó las dos referencias y lat/lng nulos solo en la comida.
+      const stored = [...ctx.pool.tripStops.values()].sort(
+        (left, right) => left.sequence - right.sequence,
+      );
+      expect(stored.map((stop) => stop.warehouse_id)).toEqual([
+        warehouse.id,
+        null,
+        null,
+        null,
+      ]);
+      expect(stored.map((stop) => stop.fuel_station_id)).toEqual([
+        null,
+        station.id,
+        null,
+        null,
+      ]);
+      expect(stored[3]!.lat).toBeNull();
+      expect(stored[3]!.lng).toBeNull();
+      expect(stored.map((stop) => stop.service_minutes)).toEqual([45, 0, 15, 60]);
+
+      // El total incluye los servicios: 4 tramos + 45 + 0 + 15 + 60 minutos.
+      expect(detail.plannedRoute.serviceSeconds).toBe((45 + 15 + 60) * 60);
+      expect(detail.plannedRoute.totalDurationSeconds).toBe(4 * 600 + 120 * 60);
+      expect(detail.plannedRoute.legs).toHaveLength(4);
+    } finally {
+      await ctx.app.close();
+    }
+  });
+
+  it('ordena dos almacenes con OSRM en propuesto y conserva la secuencia manual', async () => {
+    const ctx = await setupApp();
+    try {
+      const first = seedWarehouse(ctx.pool, { name: 'Almacén Uno', lat: 21.01, lng: -101.51 });
+      const second = seedWarehouse(ctx.pool, { name: 'Almacén Dos', lat: 21.09, lng: -101.59 });
+      ctx.setOsrmPlan({ stops: 2, order: [2, 1], legsSeconds: 300, legsMeters: 5000 });
+
+      const proposed = await post(
+        ctx,
+        `/api/v1/dispatch/drafts/${draftId()}/plan`,
+        ctx.supervisorCookie,
+        {
+          departureAt: new Date().toISOString(),
+          orderMode: 'propuesto',
+          stops: [warehouseStop('s-w1', first.id), warehouseStop('s-w2', second.id)],
+        },
+      );
+      expect(proposed.statusCode).toBe(200);
+      const proposedPlan = proposed.body as unknown as import('@geokontrol/core').TripPlan;
+      // La UI muestra el orden que devolvió el backend (E02-REQ-50).
+      expect(proposedPlan.stops.map((stop) => stop.clientId)).toEqual(['s-w2', 's-w1']);
+      expect(proposedPlan.route.orderMode).toBe('propuesto');
+      expect(ctx.osrmCalls.at(-1)).toContain('/trip/v1/driving/');
+
+      const manual = await post(
+        ctx,
+        `/api/v1/dispatch/drafts/${draftId()}/plan`,
+        ctx.supervisorCookie,
+        {
+          departureAt: new Date().toISOString(),
+          orderMode: 'manual',
+          stops: [warehouseStop('s-w1', first.id), warehouseStop('s-w2', second.id)],
+        },
+      );
+      expect(manual.statusCode).toBe(200);
+      const manualPlan = manual.body as unknown as import('@geokontrol/core').TripPlan;
+      // Con orden manual la secuencia enviada no se re-optimiza (AD-22).
+      expect(manualPlan.stops.map((stop) => stop.clientId)).toEqual(['s-w1', 's-w2']);
+      expect(manualPlan.route.orderMode).toBe('manual');
+      expect(ctx.osrmCalls.at(-1)).toContain('/route/v1/driving/');
+      expect(manualPlan.route.legs).toHaveLength(3);
+      expect(manualPlan.route.totalDurationSeconds).toBe(3 * 300 + 2 * 30 * 60);
+    } finally {
+      await ctx.app.close();
+    }
+  });
+
+  it('guarda un viaje solo de carga y rechaza vacío, sin tripulación y sin entrega ni gasolinera', async () => {
+    const ctx = await setupApp();
+    try {
+      const station = seedFuelStation(ctx.pool, { name: 'Pemex Solo Carga', lat: 21.05, lng: -101.55 });
+      const warehouse = seedWarehouse(ctx.pool, { name: 'Almacén Solo', lat: 21.02, lng: -101.5 });
+      const unit = seedUnit(ctx.pool, '60');
+      const operator = seedOperator(ctx.pool, 'Operador Sesenta');
+      ctx.setOsrmPlan({ stops: 1 });
+      const departureAt = new Date().toISOString();
+
+      const base = {
+        departureAt,
+        orderMode: 'manual' as const,
+        unitId: unit.id,
+        operatorId: operator.id,
+      };
+
+      // Sin tripulación la falta gana sobre cualquier regla de paradas.
+      const noCrew = await post(ctx, '/api/v1/dispatch/trips', ctx.supervisorCookie, {
+        draftId: draftId(),
+        departureAt,
+        orderMode: 'manual',
+        unitId: unit.id,
+        stops: [fuelStop('s-gas', station.id)],
+      });
+      expect(noCrew.statusCode).toBe(400);
+      expect(noCrew.body.code).toBe('TRIP_CREW_INCOMPLETE');
+
+      // Sin ninguna parada, TRIP_EMPTY.
+      const empty = await post(ctx, '/api/v1/dispatch/trips', ctx.supervisorCookie, {
+        ...base,
+        draftId: draftId(),
+        stops: [],
+      });
+      expect(empty.statusCode).toBe(400);
+      expect(empty.body.code).toBe('TRIP_EMPTY');
+      expect(empty.body.message).toBe('El viaje no tiene paradas.');
+
+      // Solo un almacén, o gasolinera más comida: forma inválida, sin guardar.
+      for (const stops of [
+        [warehouseStop('s-wh', warehouse.id)],
+        [fuelStop('s-gas', station.id), mealStop('s-meal')],
+      ]) {
+        const invalid = await post(ctx, '/api/v1/dispatch/trips', ctx.supervisorCookie, {
+          ...base,
+          draftId: draftId(),
+          stops,
+        });
+        expect(invalid.statusCode).toBe(400);
+        expect(invalid.body.code).toBe('STOP_TYPE_INVALID_FOR_TRIP');
+        expect(invalid.body.message).toBe(
+          'Un viaje sin entregas solo admite la parada de gasolinera como única parada.',
+        );
+      }
+      expect(ctx.pool.trips.size).toBe(0);
+
+      // La gasolinera como única parada se guarda sin entregas ni reservas.
+      const saved = await post(ctx, '/api/v1/dispatch/trips', ctx.supervisorCookie, {
+        ...base,
+        draftId: draftId(),
+        stops: [fuelStop('s-gas', station.id)],
+      });
+      expect(saved.statusCode).toBe(201);
+      const detail = saved.body as unknown as TripDetail;
+      expect(detail.trip.status).toBe('asignado');
+      expect(detail.trip.deliveryCount).toBe(0);
+      expect(detail.stops).toHaveLength(1);
+      expect(detail.stops[0]!.stopType).toBe('gasolinera');
+      expect(detail.stops[0]!.fuelStationId).toBe(station.id);
+      expect(detail.stops[0]!.serviceMinutes).toBe(0);
+      expect(detail.stops[0]!.orders).toEqual([]);
+      expect(detail.plannedRoute.legs).toHaveLength(2);
+      expect(detail.plannedRoute.serviceSeconds).toBe(0);
+      expect(ctx.pool.tripStopOrders).toHaveLength(0);
+      expect(ctx.pool.auditEvents).toHaveLength(0);
     } finally {
       await ctx.app.close();
     }
@@ -2190,5 +2820,38 @@ describe('E02-S2 armado de viaje con ruta y tiempos', () => {
     } finally {
       await ctx.app.close();
     }
+  });
+});
+
+describe('E02-S4 tiempo de servicio por parada (AD-27)', () => {
+  it('congela los minutos por tipo y respalda 30 minutos para el almacén sin dato', () => {
+    // La comida suma una hora donde se coloque (E02-REQ-34).
+    expect(MEAL_SERVICE_MINUTES).toBe(60);
+    expect(serviceMinutesForStop('comida', { stopServiceMinutes: 15 })).toBe(60);
+
+    // La gasolinera suma cero: optimismo declarado, se anuncia sin tiempo.
+    expect(FUEL_SERVICE_MINUTES).toBe(0);
+    expect(serviceMinutesForStop('gasolinera', { stopServiceMinutes: 15 })).toBe(0);
+
+    // La entrega sale de la configuración de la empresa (E02-REQ-18).
+    expect(DEFAULT_STOP_SERVICE_MINUTES).toBe(15);
+    expect(serviceMinutesForStop('entrega', { stopServiceMinutes: 20 })).toBe(20);
+
+    // El almacén toma los minutos de su catálogo (E02-REQ-51).
+    expect(serviceMinutesForStop('almacen', {
+      stopServiceMinutes: 15,
+      warehouseLoadingMinutes: 45,
+    })).toBe(45);
+
+    // Respaldo de 30 minutos cuando la parada llega sin el dato de carga, aunque
+    // la columna sea `NOT NULL DEFAULT 30`.
+    expect(DEFAULT_WAREHOUSE_LOADING_MINUTES).toBe(30);
+    expect(serviceMinutesForStop('almacen', { stopServiceMinutes: 15 })).toBe(30);
+    expect(
+      serviceMinutesForStop('almacen', {
+        stopServiceMinutes: 15,
+        warehouseLoadingMinutes: null,
+      }),
+    ).toBe(30);
   });
 });

@@ -16,6 +16,8 @@ export const MEAL_SERVICE_MINUTES = 60;
 export const FUEL_SERVICE_MINUTES = 0;
 /** Quince minutos por entrega cuando la empresa no fijó otro valor (E02-REQ-18). */
 export const DEFAULT_STOP_SERVICE_MINUTES = 15;
+/** Treinta minutos de carga cuando el almacén no trae otro valor (E02-REQ-51). */
+export const DEFAULT_WAREHOUSE_LOADING_MINUTES = 30;
 
 export interface StopServiceContext {
   /** `company_settings.stop_service_minutes` (E02-REQ-18). */
@@ -38,7 +40,7 @@ export function serviceMinutesForStop(
     case 'comida':
       return MEAL_SERVICE_MINUTES;
     case 'almacen':
-      return context.warehouseLoadingMinutes ?? 0;
+      return context.warehouseLoadingMinutes ?? DEFAULT_WAREHOUSE_LOADING_MINUTES;
     case 'gasolinera':
       return FUEL_SERVICE_MINUTES;
     default:
@@ -46,12 +48,16 @@ export function serviceMinutesForStop(
   }
 }
 
-/** Parada ya resuelta por el despacho, lista para componer el plan. */
+/**
+ * Parada ya resuelta por el despacho, lista para componer el plan. `lat`/`lng`
+ * son nulos en la comida: no es punto de ruteo y no lleva coordenadas
+ * (E02-REQ-34).
+ */
 export interface CompositionStop {
   clientId: string;
   stopType: StopType;
-  lat: number;
-  lng: number;
+  lat: number | null;
+  lng: number | null;
   label: string | null;
   serviceMinutes: number;
   /** Clientes distintos en la parada; solo alimenta los totales. */
@@ -70,7 +76,10 @@ export interface ComposePlanParams {
   osrmService: OsrmService;
   /** Paradas en el orden definitivo (el que devolvió OSRM o el manual). */
   stops: CompositionStop[];
-  /** Un tramo por arista: salida, entre paradas y regreso al centro. */
+  /**
+   * Un tramo por arista ruteable: salida, enlaces entre paradas con pin y
+   * regreso al centro. Sin paradas ruteables llega vacío (`osrm-client.ts:354`).
+   */
   legs: CompositionLeg[];
   geometry: RoutePoint[];
 }
@@ -82,6 +91,13 @@ export function stopNodeId(sequence: number): string {
   return `stop-${sequence}`;
 }
 
+/** Una parada sin pin no entra a OSRM ni consume un tramo (E02-REQ-34). */
+export function isRoutableStop<T extends { lat: number | null; lng: number | null }>(
+  stop: T,
+): stop is T & { lat: number; lng: number } {
+  return stop.lat !== null && stop.lng !== null;
+}
+
 function toIso(date: Date): string {
   return date.toISOString();
 }
@@ -91,28 +107,45 @@ function toIso(date: Date): string {
  * `total_duration_seconds = Σ tramos OSRM + Σ service_minutes`, la hora de cada
  * parada acumula desde la salida y el regreso cierra la secuencia
  * (E02-REQ-12, E02-REQ-17, E02-REQ-19).
+ *
+ * La secuencia completa es la que manda: la comida se numera como una parada
+ * más y consume su servicio en el punto donde el supervisor la coloque, pero no
+ * abre tramo ni mueve el reloj de llegada (E02-REQ-34, E02-REQ-35).
  */
 export function composePlan(params: ComposePlanParams): TripPlan {
   const { stops, legs } = params;
-  if (legs.length !== stops.length + 1) {
+  const routableIndexes = stops
+    .map((stop, index) => (isRoutableStop(stop) ? index : -1))
+    .filter((index) => index >= 0);
+  const routableSet = new Set(routableIndexes);
+  const expectedLegs = routableIndexes.length === 0 ? 0 : routableIndexes.length + 1;
+  if (legs.length !== expectedLegs) {
     throw new AppError(
       500,
       ERROR_CODES.INTERNAL_ERROR,
-      'El plan recibido no tiene un tramo por arista de la secuencia.',
+      'El plan recibido no tiene un tramo por arista ruteable de la secuencia.',
     );
   }
 
-  const nodes = [CENTER_NODE, ...stops.map((_, index) => stopNodeId(index + 1)), CENTER_NODE];
+  const nodes = [
+    CENTER_NODE,
+    ...routableIndexes.map((index) => stopNodeId(index + 1)),
+    CENTER_NODE,
+  ];
   const serviceSeconds = stops.reduce(
     (sum, stop) => sum + Math.max(0, stop.serviceMinutes) * 60,
     0,
   );
 
   let cursorMs = params.departureAt.getTime();
+  let legCursor = 0;
   const planStops: PlanStop[] = stops.map((stop, index) => {
-    // Se llega a la parada después del tramo anterior; su propio servicio corre
-    // después de la hora estimada de llegada.
-    cursorMs += (legs[index]?.durationSeconds ?? 0) * 1000;
+    // Solo se recorre un tramo al llegar a una parada con pin; la comida se
+    // alcanza en su posición y su servicio corre ahí mismo.
+    if (routableSet.has(index)) {
+      cursorMs += (legs[legCursor]?.durationSeconds ?? 0) * 1000;
+      legCursor += 1;
+    }
     const etaAt = new Date(cursorMs);
     cursorMs += Math.max(0, stop.serviceMinutes) * 60 * 1000;
     return {
@@ -127,8 +160,9 @@ export function composePlan(params: ComposePlanParams): TripPlan {
     };
   });
 
-  // El último tramo es el regreso al centro de distribución.
-  cursorMs += (legs[stops.length]?.durationSeconds ?? 0) * 1000;
+  // El tramo que queda es el regreso al centro de distribución; sin paradas
+  // ruteables el regreso es la salida más los servicios consumidos.
+  cursorMs += (legs[legCursor]?.durationSeconds ?? 0) * 1000;
   const returnAt = new Date(cursorMs);
 
   const legsDurationSeconds = legs.reduce(

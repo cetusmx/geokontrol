@@ -2294,4 +2294,456 @@ describe.skipIf(!TEST_DB_URL)('PostgreSQL 18 integration & concurrency suite', (
       'trips',
     ]);
   }, 60_000);
+
+  it('supports E02-S4 special stops: fuel, meal and warehouse on PostgreSQL 18', async () => {
+    // La historia reutiliza la sesión y los datos de los casos anteriores.
+    const login = async (username: string, password: string) => {
+      const res = await app.inject({
+        method: 'POST',
+        url: '/api/v1/auth/login',
+        payload: { username, password },
+      });
+      expect(res.statusCode).toBe(200);
+      return parseSetCookieValue(res.headers['set-cookie']);
+    };
+    const supervisorCookie = await login('s.trips', 'TripsFinal123!');
+    const vendorCookie = await login('v.trips', 'TripsFinal123!');
+
+    const createOrder = async (folio: string, coords: { lat: number; lng: number }) => {
+      const validation = await app.inject({
+        method: 'POST',
+        url: '/api/v1/orders/validate-pin',
+        cookies: { [SESSION_COOKIE_NAME]: vendorCookie },
+        payload: coords,
+      });
+      expect(validation.statusCode).toBe(200);
+      const res = await app.inject({
+        method: 'POST',
+        url: '/api/v1/orders',
+        cookies: { [SESSION_COOKIE_NAME]: vendorCookie },
+        payload: {
+          erpFolio: folio,
+          probableDeliveryDate: getTodayInTimezone('America/Mexico_City'),
+          customerName: `Cliente ${folio}`,
+          deliveryAddressText: `Calle ${folio} 100`,
+          contactPhone: '477 555 1122',
+          deliveryWindowText: '09:00 a 14:00',
+          lat: coords.lat,
+          lng: coords.lng,
+          validationId: validation.json().validationId,
+        },
+      });
+      expect(res.statusCode).toBe(201);
+      return res.json().order as { id: string };
+    };
+
+    const shipmentFor = async (orderId: string): Promise<string> => {
+      const res = await pool.query<{ shipment_id: string }>(
+        'SELECT shipment_id FROM orders WHERE id = $1',
+        [orderId],
+      );
+      return res.rows[0]!.shipment_id;
+    };
+
+    const deliveries = [
+      await createOrder('SPC-1', { lat: 21.91, lng: -101.71 }),
+      await createOrder('SPC-2', { lat: 21.92, lng: -101.72 }),
+      await createOrder('SPC-3', { lat: 21.93, lng: -101.73 }),
+    ];
+    // El envío se materializa al leer el despacho (AD-20).
+    const materialized = await app.inject({
+      method: 'GET',
+      url: '/api/v1/dispatch/shipments',
+      cookies: { [SESSION_COOKIE_NAME]: supervisorCookie },
+    });
+    expect(materialized.statusCode).toBe(200);
+    const shipments = [
+      await shipmentFor(deliveries[0]!.id),
+      await shipmentFor(deliveries[1]!.id),
+      await shipmentFor(deliveries[2]!.id),
+    ];
+    expect(new Set(shipments).size).toBe(3);
+
+    // Catálogo de paradas especiales: el tiempo de carga vive en el almacén
+    // (E02-REQ-51).
+    const fuelStation = (
+      await pool.query<{ id: string }>(
+        `INSERT INTO fuel_stations (name, lat, lng)
+         VALUES ('Pemex Tula Norte', 21.05, -101.55) RETURNING id`,
+      )
+    ).rows[0]!.id;
+    const warehouseThirty = (
+      await pool.query<{ id: string }>(
+        `INSERT INTO warehouses (name, lat, lng, loading_minutes)
+         VALUES ('Almacén Norte', 21.02, -101.5, 30) RETURNING id`,
+      )
+    ).rows[0]!.id;
+    const warehouseFortyFive = (
+      await pool.query<{ id: string }>(
+        `INSERT INTO warehouses (name, lat, lng, loading_minutes)
+         VALUES ('Almacén Sur', 21.18, -101.42, 45) RETURNING id`,
+      )
+    ).rows[0]!.id;
+    // El valor por defecto de la columna es 30 minutos.
+    const warehouseDefault = (
+      await pool.query<{ id: string; loading_minutes: number }>(
+        `INSERT INTO warehouses (name, lat, lng)
+         VALUES ('Almacén Centro', 21.06, -101.56) RETURNING id, loading_minutes`,
+      )
+    ).rows[0]!;
+    expect(warehouseDefault.loading_minutes).toBe(30);
+
+    const unitOne = (
+      await pool.query<{ id: string }>(`INSERT INTO units (code) VALUES ('SPC-01') RETURNING id`)
+    ).rows[0]!.id;
+    const unitTwo = (
+      await pool.query<{ id: string }>(`INSERT INTO units (code) VALUES ('SPC-02') RETURNING id`)
+    ).rows[0]!.id;
+    const operatorOne = (
+      await pool.query<{ id: string }>(
+        `INSERT INTO operators (full_name) VALUES ('Operador Especial Uno') RETURNING id`,
+      )
+    ).rows[0]!.id;
+    const operatorTwo = (
+      await pool.query<{ id: string }>(
+        `INSERT INTO operators (full_name) VALUES ('Operador Especial Dos') RETURNING id`,
+      )
+    ).rows[0]!.id;
+
+    let osrmCalls = 0;
+    osrmMockHandler = async (url) => {
+      osrmCalls += 1;
+      const isTrip = url.includes('/trip/v1/driving/');
+      const path = url.split('/driving/')[1]!.split('?')[0]!;
+      const coordinateCount = path.split(';').length;
+      const legCount = isTrip ? coordinateCount : coordinateCount - 1;
+      const legs = Array.from({ length: legCount }, () => ({ duration: 600, distance: 9000 }));
+      const geometry = {
+        type: 'LineString',
+        coordinates: [
+          [-101.62184, 21.10421],
+          [-101.5, 21.45],
+          [-101.4, 21.58],
+        ],
+      };
+      if (isTrip) {
+        const stopCount = coordinateCount - 1;
+        const waypoints = [{ waypoint_index: 0 }];
+        for (let index = 0; index < stopCount; index += 1) {
+          waypoints.push({ waypoint_index: stopCount - index });
+        }
+        return new Response(
+          JSON.stringify({
+            code: 'Ok',
+            trips: [{ duration: legCount * 600, distance: legCount * 9000, geometry, legs }],
+            waypoints,
+          }),
+          { status: 200 },
+        );
+      }
+      return new Response(
+        JSON.stringify({
+          code: 'Ok',
+          routes: [{ duration: legCount * 600, distance: legCount * 9000, geometry, legs }],
+          waypoints: Array.from({ length: coordinateCount }, () => ({ distance: 6 })),
+        }),
+        { status: 200 },
+      );
+    };
+
+    const plan = (body: Record<string, unknown>) =>
+      app.inject({
+        method: 'POST',
+        url: `/api/v1/dispatch/drafts/${crypto.randomUUID()}/plan`,
+        cookies: { [SESSION_COOKIE_NAME]: supervisorCookie },
+        payload: body,
+      });
+    const saveTrip = (body: Record<string, unknown>) =>
+      app.inject({
+        method: 'POST',
+        url: '/api/v1/dispatch/trips',
+        cookies: { [SESSION_COOKIE_NAME]: supervisorCookie },
+        payload: body,
+      });
+    const reserve = async (draftId: string, shipmentIds: string[]) => {
+      const res = await app.inject({
+        method: 'POST',
+        url: `/api/v1/dispatch/drafts/${draftId}/reservations`,
+        cookies: { [SESSION_COOKIE_NAME]: supervisorCookie },
+        payload: { shipmentIds },
+      });
+      expect(res.statusCode).toBe(200);
+    };
+
+    const entrega = (clientId: string, shipmentId: string) => ({
+      clientId,
+      stopType: 'entrega',
+      shipmentIds: [shipmentId],
+    });
+    const meal = { clientId: 's-meal', stopType: 'comida' };
+    const departureAt = new Date().toISOString();
+
+    // Una comida como única parada: sin ids de catálogo, sin pin y sin OSRM.
+    const callsBeforeMealOnly = osrmCalls;
+    const mealOnly = await plan({
+      departureAt,
+      orderMode: 'manual',
+      stops: [meal],
+    });
+    expect(mealOnly.statusCode).toBe(200);
+    expect(osrmCalls).toBe(callsBeforeMealOnly);
+    const mealOnlyPlan = mealOnly.json() as {
+      stops: Array<{ lat: number | null; lng: number | null; serviceMinutes: number }>;
+      route: { legs: unknown[]; geometry: unknown[]; totalDurationSeconds: number };
+      returnAt: string;
+    };
+    expect(mealOnlyPlan.stops[0]!.lat).toBeNull();
+    expect(mealOnlyPlan.stops[0]!.lng).toBeNull();
+    expect(mealOnlyPlan.stops[0]!.serviceMinutes).toBe(60);
+    expect(mealOnlyPlan.route.legs).toEqual([]);
+    expect(mealOnlyPlan.route.geometry).toEqual([]);
+    expect(mealOnlyPlan.route.totalDurationSeconds).toBe(3600);
+    expect(new Date(mealOnlyPlan.returnAt).getTime()).toBe(
+      new Date(departureAt).getTime() + 3600_000,
+    );
+
+    // Tres entregas con una comida entre la segunda y la tercera: +60 minutos.
+    const plainPlan = await plan({
+      departureAt,
+      orderMode: 'manual',
+      stops: [
+        entrega('s-1', shipments[0]!),
+        entrega('s-2', shipments[1]!),
+        entrega('s-3', shipments[2]!),
+      ],
+    });
+    expect(plainPlan.statusCode).toBe(200);
+    const plainBody = plainPlan.json() as {
+      route: { legs: unknown[]; totalDurationSeconds: number };
+      returnAt: string;
+    };
+
+    const mealPlan = await plan({
+      departureAt,
+      orderMode: 'manual',
+      stops: [
+        entrega('s-1', shipments[0]!),
+        entrega('s-2', shipments[1]!),
+        meal,
+        entrega('s-3', shipments[2]!),
+      ],
+    });
+    expect(mealPlan.statusCode).toBe(200);
+    const mealBody = mealPlan.json() as {
+      stops: Array<{ sequence: number; clientId: string; etaAt: string }>;
+      route: { legs: unknown[]; totalDurationSeconds: number };
+      returnAt: string;
+    };
+    expect(mealBody.stops.map((stop) => stop.sequence)).toEqual([1, 2, 3, 4]);
+    expect(mealBody.stops.map((stop) => stop.clientId)).toEqual(['s-1', 's-2', 's-meal', 's-3']);
+    // Un tramo por arista ruteable: la comida no abre tramo.
+    expect(mealBody.route.legs).toHaveLength(4);
+    expect(plainBody.route.legs).toHaveLength(4);
+    expect(mealBody.route.totalDurationSeconds).toBe(
+      plainBody.route.totalDurationSeconds + 3600,
+    );
+    expect(new Date(mealBody.stops[3]!.etaAt).getTime()).toBe(
+      new Date(plainPlan.json().stops[2].etaAt).getTime() + 3600_000,
+    );
+    expect(new Date(mealBody.returnAt).getTime()).toBe(
+      new Date(plainBody.returnAt).getTime() + 3600_000,
+    );
+
+    // El viaje se guarda con las tres paradas especiales y sus minutos.
+    const draftFull = crypto.randomUUID();
+    await reserve(draftFull, [shipments[0]!]);
+    const fullStops = [
+      { clientId: 's-wh', stopType: 'almacen', warehouseId: warehouseFortyFive },
+      { clientId: 's-gas', stopType: 'gasolinera', fuelStationId: fuelStation },
+      entrega('s-1', shipments[0]!),
+      meal,
+    ];
+    const fullSaved = await saveTrip({
+      draftId: draftFull,
+      departureAt,
+      orderMode: 'manual',
+      unitId: unitOne,
+      operatorId: operatorOne,
+      stops: fullStops,
+    });
+    expect(fullSaved.statusCode, JSON.stringify(fullSaved.json())).toBe(201);
+    const fullDetail = fullSaved.json() as {
+      trip: { id: string; deliveryCount: number };
+      stops: Array<{
+        stopType: string;
+        sequence: number;
+        warehouseId: string | null;
+        fuelStationId: string | null;
+        lat: number | null;
+        lng: number | null;
+        serviceMinutes: number;
+        etaAt: string | null;
+        label: string | null;
+      }>;
+      plannedRoute: { serviceSeconds: number; legs: unknown[]; totalDurationSeconds: number };
+    };
+    expect(fullDetail.trip.deliveryCount).toBe(1);
+    expect(fullDetail.stops.map((stop) => stop.stopType)).toEqual([
+      'almacen',
+      'gasolinera',
+      'entrega',
+      'comida',
+    ]);
+    expect(fullDetail.stops[0]!.warehouseId).toBe(warehouseFortyFive);
+    expect(fullDetail.stops[0]!.label).toBe('Almacén · Almacén Sur');
+    expect(fullDetail.stops[1]!.fuelStationId).toBe(fuelStation);
+    expect(fullDetail.stops[1]!.label).toBe('Gasolinera · Pemex Tula Norte');
+    expect(fullDetail.stops[3]!.label).toBe('Comida');
+    expect(fullDetail.stops[3]!.lat).toBeNull();
+    expect(fullDetail.stops[3]!.lng).toBeNull();
+    expect(fullDetail.stops.map((stop) => stop.serviceMinutes)).toEqual([45, 0, 15, 60]);
+    expect(fullDetail.plannedRoute.serviceSeconds).toBe(120 * 60);
+    expect(fullDetail.plannedRoute.totalDurationSeconds).toBe(4 * 600 + 120 * 60);
+    expect(fullDetail.stops.every((stop) => stop.etaAt !== null)).toBe(true);
+
+    const storedStops = await pool.query<{
+      sequence: number;
+      stop_type: string;
+      warehouse_id: string | null;
+      fuel_station_id: string | null;
+      lat: string | null;
+      lng: string | null;
+      service_minutes: number;
+    }>(
+      `SELECT sequence, stop_type, warehouse_id, fuel_station_id, lat, lng, service_minutes
+       FROM trip_stops
+       WHERE trip_id = $1
+       ORDER BY sequence`,
+      [fullDetail.trip.id],
+    );
+    expect(storedStops.rows.map((row) => row.stop_type)).toEqual([
+      'almacen',
+      'gasolinera',
+      'entrega',
+      'comida',
+    ]);
+    expect(storedStops.rows[0]!.warehouse_id).toBe(warehouseFortyFive);
+    expect(storedStops.rows[1]!.fuel_station_id).toBe(fuelStation);
+    expect(storedStops.rows[2]!.warehouse_id).toBeNull();
+    expect(storedStops.rows[3]!.lat).toBeNull();
+    expect(storedStops.rows[3]!.lng).toBeNull();
+    expect(storedStops.rows.map((row) => row.service_minutes)).toEqual([45, 0, 15, 60]);
+
+    const tripsBefore = (
+      await pool.query<{ count: number }>('SELECT count(*)::int AS count FROM trips')
+    ).rows[0]!.count;
+
+    // Sin `warehouseId` el plan y el guardado se rechazan con 409.
+    for (const response of [
+      await plan({
+        departureAt,
+        orderMode: 'manual',
+        stops: [{ clientId: 's-wh', stopType: 'almacen' }],
+      }),
+      await saveTrip({
+        draftId: crypto.randomUUID(),
+        departureAt,
+        orderMode: 'manual',
+        unitId: unitTwo,
+        operatorId: operatorTwo,
+        stops: [{ clientId: 's-wh', stopType: 'almacen' }],
+      }),
+    ]) {
+      expect(response.statusCode).toBe(409);
+      expect(response.json().code).toBe('WAREHOUSE_NOT_CONFIGURED');
+    }
+
+    // Sin ninguna parada: TRIP_EMPTY. Solo un almacén: forma inválida.
+    const empty = await saveTrip({
+      draftId: crypto.randomUUID(),
+      departureAt,
+      orderMode: 'manual',
+      unitId: unitTwo,
+      operatorId: operatorTwo,
+      stops: [],
+    });
+    expect(empty.statusCode).toBe(400);
+    expect(empty.json().code).toBe('TRIP_EMPTY');
+
+    const warehouseOnly = await saveTrip({
+      draftId: crypto.randomUUID(),
+      departureAt,
+      orderMode: 'manual',
+      unitId: unitTwo,
+      operatorId: operatorTwo,
+      stops: [{ clientId: 's-wh', stopType: 'almacen', warehouseId: warehouseThirty }],
+    });
+    expect(warehouseOnly.statusCode).toBe(400);
+    expect(warehouseOnly.json().code).toBe('STOP_TYPE_INVALID_FOR_TRIP');
+
+    // Solo carga de combustible: se guarda `asignado` sin entregas.
+    const fuelOnly = await saveTrip({
+      draftId: crypto.randomUUID(),
+      departureAt,
+      orderMode: 'manual',
+      unitId: unitTwo,
+      operatorId: operatorTwo,
+      stops: [{ clientId: 's-gas', stopType: 'gasolinera', fuelStationId: fuelStation }],
+    });
+    expect(fuelOnly.statusCode).toBe(201);
+    const fuelOnlyDetail = fuelOnly.json() as {
+      trip: { id: string; status: string; deliveryCount: number; stopCount: number };
+      stops: Array<{ stopType: string; orders: unknown[] }>;
+      plannedRoute: { legs: unknown[]; serviceSeconds: number };
+    };
+    expect(fuelOnlyDetail.trip.status).toBe('asignado');
+    expect(fuelOnlyDetail.trip.deliveryCount).toBe(0);
+    expect(fuelOnlyDetail.trip.stopCount).toBe(1);
+    expect(fuelOnlyDetail.stops[0]!.stopType).toBe('gasolinera');
+    expect(fuelOnlyDetail.stops[0]!.orders).toEqual([]);
+    expect(fuelOnlyDetail.plannedRoute.legs).toHaveLength(2);
+    expect(fuelOnlyDetail.plannedRoute.serviceSeconds).toBe(0);
+    const fuelOnlyOrders = await pool.query<{ count: number }>(
+      `SELECT count(*)::int AS count
+       FROM trip_stop_orders tso
+       JOIN trip_stops ts ON ts.id = tso.trip_stop_id
+       WHERE ts.trip_id = $1`,
+      [fuelOnlyDetail.trip.id],
+    );
+    expect(fuelOnlyOrders.rows[0]!.count).toBe(0);
+
+    // Los rechazos no dejaron viajes: solo el completo y el de carga.
+    const tripsAfterNegatives = (
+      await pool.query<{ count: number }>('SELECT count(*)::int AS count FROM trips')
+    ).rows[0]!.count;
+    expect(tripsAfterNegatives).toBe(tripsBefore + 1);
+
+    // Dos almacenes: OSRM ordena en propuesto y el manual conserva lo enviado.
+    const twoWarehouses = [
+      { clientId: 's-w1', stopType: 'almacen', warehouseId: warehouseThirty },
+      { clientId: 's-w2', stopType: 'almacen', warehouseId: warehouseFortyFive },
+    ];
+    const proposed = await plan({
+      departureAt,
+      orderMode: 'propuesto',
+      stops: twoWarehouses,
+    });
+    expect(proposed.statusCode).toBe(200);
+    expect(
+      (proposed.json() as { stops: Array<{ clientId: string }> }).stops.map(
+        (stop) => stop.clientId,
+      ),
+    ).toEqual(['s-w2', 's-w1']);
+
+    const manual = await plan({ departureAt, orderMode: 'manual', stops: twoWarehouses });
+    expect(manual.statusCode).toBe(200);
+    const manualBodyPlan = manual.json() as {
+      stops: Array<{ clientId: string }>;
+      route: { orderMode: string; totalDurationSeconds: number };
+    };
+    expect(manualBodyPlan.stops.map((stop) => stop.clientId)).toEqual(['s-w1', 's-w2']);
+    expect(manualBodyPlan.route.orderMode).toBe('manual');
+    // 30 + 45 minutos de carga en el total (E02-REQ-51).
+    expect(manualBodyPlan.route.totalDurationSeconds).toBe(3 * 600 + (30 + 45) * 60);
+  }, 60_000);
 });

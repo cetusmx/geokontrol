@@ -28,6 +28,7 @@ export interface ArmadoPanelProps {
   conflictNotice: string | null;
   reorderNotice: string | null;
   catalogs: DispatchCatalogs | null;
+  specialPicker: 'gasolinera' | 'almacen' | null;
   unitId: string;
   operatorId: string;
   assistantIds: string[];
@@ -43,6 +44,11 @@ export interface ArmadoPanelProps {
   onDiscard: () => void;
   onSave: () => void;
   onAddShipments: () => void;
+  onAddFuelStation: () => void;
+  onAddWarehouse: () => void;
+  onAddMeal: () => void;
+  onPickSpecial: (id: string) => void;
+  onCloseSpecialPicker: () => void;
   onMove: (clientId: string, direction: -1 | 1) => void;
   onReorder: (fromClientId: string, toIndex: number) => void;
   onRemove: (clientId: string) => void;
@@ -58,6 +64,11 @@ function formatDistanceLabel(meters: number): string {
   return `${(meters / 1000).toFixed(1)} km`;
 }
 
+/** Pin del catálogo con la misma precisión que se guarda (NUMERIC(9,6)). */
+function formatPin(lat: number, lng: number): string {
+  return `${lat.toFixed(5)}, ${lng.toFixed(5)}`;
+}
+
 /**
  * Modo de armado sobre el panel del 40%: secuencia, totales, tripulación y
  * guardado. Todo lo que se muestra viene del plan del backend (INV-11, INV-13).
@@ -68,6 +79,33 @@ export function ArmadoPanel(props: ArmadoPanelProps) {
   const hasActiveStops = props.stops.some((stop) => !stop.ownerNote);
   const saveDisabled =
     disabled || props.expired || Boolean(props.planError) || !hasActiveStops;
+
+  // Catálogos de paradas especiales (E02-REQ-31, E02-REQ-47, E02-REQ-48).
+  const catalogsLoaded = props.catalogs !== null;
+  const fuelStations = props.catalogs?.fuelStations ?? [];
+  const warehouses = props.catalogs?.warehouses ?? [];
+  const noFuelStations = catalogsLoaded && fuelStations.length === 0;
+  const noWarehouses = catalogsLoaded && warehouses.length === 0;
+  const fuelDisabled = disabled || !catalogsLoaded || noFuelStations;
+  const warehouseDisabled = disabled || !catalogsLoaded || noWarehouses;
+  const pickerOptions =
+    props.specialPicker === 'gasolinera'
+      ? fuelStations.map((station) => ({
+          id: station.id,
+          name: station.name,
+          lat: station.lat,
+          lng: station.lng,
+          extra: undefined as string | undefined,
+        }))
+      : props.specialPicker === 'almacen'
+        ? warehouses.map((warehouse) => ({
+            id: warehouse.id,
+            name: warehouse.name,
+            lat: warehouse.lat,
+            lng: warehouse.lng,
+            extra: `${warehouse.loadingMinutes} min de carga`,
+          }))
+        : [];
 
   return (
     <section
@@ -235,7 +273,95 @@ export function ArmadoPanel(props: ArmadoPanelProps) {
           onRemove={props.onRemove}
         />
 
+        {props.specialPicker && (
+          <div
+            data-testid="armado-special-picker"
+            role="group"
+            aria-label={
+              props.specialPicker === 'gasolinera'
+                ? 'Gasolineras del catálogo'
+                : 'Almacenes del catálogo'
+            }
+            className="rounded-[8px] border border-[var(--border)] bg-[var(--card)] p-2 text-[12px]"
+          >
+            <div className="flex items-center gap-2">
+              <span className="font-semibold">
+                {props.specialPicker === 'gasolinera' ? 'Elige la gasolinera' : 'Elige el almacén'}
+              </span>
+              <span className="flex-1" />
+              <button
+                type="button"
+                onClick={props.onCloseSpecialPicker}
+                className="gk-focus cursor-pointer rounded-[4px] border border-[var(--border)] bg-[var(--card)] px-1.5 py-0.5 text-[10.5px] font-semibold text-[var(--ink-muted)]"
+              >
+                Cerrar
+              </button>
+            </div>
+            <ul className="m-0 mt-1.5 flex list-none flex-col gap-1 p-0">
+              {pickerOptions.map((option) => (
+                <li key={option.id}>
+                  <button
+                    type="button"
+                    data-testid={`special-option-${option.id}`}
+                    onClick={() => props.onPickSpecial(option.id)}
+                    className="gk-focus grid w-full cursor-pointer grid-cols-[1fr_auto] items-center gap-2 rounded-[4px] border border-dashed border-[var(--border)] bg-[var(--surface)] px-2 py-1 text-left"
+                  >
+                    <span className="min-w-0">
+                      <span className="block truncate font-semibold">{option.name}</span>
+                      <span className="block font-mono text-[10.5px] text-[var(--ink-muted)]">
+                        {formatPin(option.lat, option.lng)}
+                        {option.extra ? ` · ${option.extra}` : ''}
+                      </span>
+                    </span>
+                    <span className="text-[10.5px] font-semibold text-[var(--ink-muted)]">
+                      ＋ agregar
+                    </span>
+                  </button>
+                </li>
+              ))}
+            </ul>
+          </div>
+        )}
+
         <div className="flex flex-wrap items-center gap-2 text-[12px]">
+          <button
+            type="button"
+            data-testid="armado-add-warehouse"
+            onClick={props.onAddWarehouse}
+            disabled={warehouseDisabled}
+            title={noWarehouses ? 'Sin almacenes configurados' : undefined}
+            className="gk-focus cursor-pointer rounded-[8px] border border-[var(--border)] bg-[var(--card)] px-2 py-1 font-semibold disabled:cursor-not-allowed disabled:opacity-50"
+          >
+            ＋ Almacén
+          </button>
+          <span aria-hidden="true" className="text-[var(--ink-muted)]">
+            |
+          </span>
+          <button
+            type="button"
+            data-testid="armado-add-fuel"
+            onClick={props.onAddFuelStation}
+            disabled={fuelDisabled}
+            title={noFuelStations ? 'Sin gasolineras configuradas' : undefined}
+            className="gk-focus cursor-pointer rounded-[8px] border border-[var(--border)] bg-[var(--card)] px-2 py-1 font-semibold disabled:cursor-not-allowed disabled:opacity-50"
+          >
+            ＋ Gasolinera
+          </button>
+          <span aria-hidden="true" className="text-[var(--ink-muted)]">
+            |
+          </span>
+          <button
+            type="button"
+            data-testid="armado-add-meal"
+            onClick={props.onAddMeal}
+            disabled={disabled}
+            className="gk-focus cursor-pointer rounded-[8px] border border-[var(--border)] bg-[var(--card)] px-2 py-1 font-semibold disabled:cursor-not-allowed disabled:opacity-50"
+          >
+            ＋ Comida
+          </button>
+          <span aria-hidden="true" className="text-[var(--ink-muted)]">
+            |
+          </span>
           <button
             type="button"
             onClick={props.onAddShipments}
@@ -245,6 +371,22 @@ export function ArmadoPanel(props: ArmadoPanelProps) {
             ＋ Agregar envío
           </button>
           <span className="flex-1" />
+          {noFuelStations && (
+            <span
+              data-testid="armado-fuel-note"
+              className="text-[10.5px] font-semibold text-[var(--warn-fg)]"
+            >
+              Sin gasolineras configuradas
+            </span>
+          )}
+          {noWarehouses && (
+            <span
+              data-testid="armado-warehouse-note"
+              className="text-[10.5px] font-semibold text-[var(--warn-fg)]"
+            >
+              Sin almacenes configurados
+            </span>
+          )}
           <span
             data-testid="armado-order-mode"
             className="rounded-full border border-[var(--border)] bg-[var(--card)] px-2 py-0.5 text-[10.5px] font-semibold text-[var(--ink-muted)]"

@@ -148,14 +148,19 @@ function PlanMapFitter({
  * el backend (INV-11, INV-13): sin trayectoria real y sin estimar a mano.
  */
 export function PlanMap(props: PlanMapProps) {
+  // La comida no es punto de ruteo: aunque llegue en la lista, no se dibuja
+  // como marcador ni entra al encuadre (E02-REQ-34).
+  const stops = props.stops.filter(
+    (stop) => Number.isFinite(stop.lat) && Number.isFinite(stop.lng),
+  );
   const allPoints: LatLng[] = [
     props.center,
-    ...props.stops.map((stop) => ({ lat: stop.lat, lng: stop.lng })),
+    ...stops.map((stop) => ({ lat: stop.lat, lng: stop.lng })),
     ...props.legs.flatMap((leg) => leg.path),
     ...props.candidates.map((candidate) => ({ lat: candidate.lat, lng: candidate.lng })),
   ];
   const fitKey = [
-    props.stops.map((stop) => `${stop.clientId}:${stop.sequence}`).join('|'),
+    stops.map((stop) => `${stop.clientId}:${stop.sequence}`).join('|'),
     props.legs.length,
     props.candidates.length,
     props.center.lat,
@@ -207,7 +212,7 @@ export function PlanMap(props: PlanMapProps) {
                 strokeWeight={4}
               />
             ))}
-            {props.stops.map((stop) => (
+            {stops.map((stop) => (
               <AdvancedMarker
                 key={stop.clientId}
                 position={{ lat: stop.lat, lng: stop.lng }}
@@ -351,7 +356,7 @@ export function PlanMap(props: PlanMapProps) {
         );
       })}
 
-      {props.stops.map((stop) => {
+      {stops.map((stop) => {
         const xy = project({ lat: stop.lat, lng: stop.lng });
         const selected = stop.clientId === props.selectedClientId;
         return (
