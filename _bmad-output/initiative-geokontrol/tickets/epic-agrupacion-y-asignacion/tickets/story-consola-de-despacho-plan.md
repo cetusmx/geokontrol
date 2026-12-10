@@ -3,7 +3,7 @@ title: 'Consola de despacho (E02-S1)'
 type: feature
 ticket: '1'
 created: '2026-12-09'
-status: built
+status: done
 baseline_revision: 'a132081d8367803c9ae2082cd39bf96f7d13621d'
 route: full
 route_source: auto
