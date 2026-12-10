@@ -2,6 +2,8 @@ import type { FastifyInstance } from 'fastify';
 import type { ZodTypeProvider } from 'fastify-type-provider-zod';
 import type { Pool } from 'pg';
 import {
+  CrewAvailabilityQuerySchema,
+  CrewAvailabilitySchema,
   DraftIdParamsSchema,
   PlanDraftRequestSchema,
   ReserveShipmentsRequestSchema,
@@ -16,6 +18,7 @@ import type { OsrmClient } from '../routing/osrm-client.js';
 import { releaseDraftReservations } from './reservations.js';
 import {
   computeTripPlan,
+  loadCrewAvailability,
   loadTripDetail,
   reserveDraftShipments,
   saveTrip,
@@ -117,11 +120,35 @@ export async function tripRoutes(
         pivotShipmentId: request.body.pivotShipmentId,
         unitId: request.body.unitId ?? null,
         operatorId: request.body.operatorId ?? null,
+        assistantIds: request.body.assistantIds ?? [],
+        confirmOperatorBusy: request.body.confirmOperatorBusy ?? false,
         stops: request.body.stops,
         appTimezone: options.appTimezone,
         osrmClient: options.osrmClient,
       });
       return reply.status(201).send(detail);
+    },
+  );
+
+  // Lectura propia del despacho para avisar la ocupación antes de guardar.
+  // Está fuera del contrato adoptado de la épica: desvío consciente registrado
+  // en la historia para que el dueño de la arquitectura lo incorpore.
+  app.get(
+    '/api/v1/dispatch/crew-availability',
+    {
+      config: { roles: ['supervisor'] },
+      schema: {
+        querystring: CrewAvailabilityQuerySchema,
+        response: { 200: CrewAvailabilitySchema },
+      },
+    },
+    async (request) => {
+      return withTransaction(options.pool, (client) =>
+        loadCrewAvailability(client, {
+          unitId: request.query.unitId,
+          operatorId: request.query.operatorId,
+        }),
+      );
     },
   );
 

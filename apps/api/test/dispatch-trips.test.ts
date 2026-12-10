@@ -3,7 +3,9 @@ import { describe, expect, it } from 'vitest';
 import type { Pool } from 'pg';
 import {
   getTodayInTimezone,
+  type CrewAvailability,
   type Role,
+  type TripDetail,
 } from '@geokontrol/core';
 import { buildApp } from '../src/app.js';
 import { SESSION_COOKIE_NAME } from '../src/auth/session.js';
@@ -85,6 +87,18 @@ interface OperatorRecord {
   is_active: boolean;
 }
 
+interface AssistantRecord {
+  id: string;
+  full_name: string;
+  is_active: boolean;
+}
+
+interface TripAssistantRecord {
+  trip_id: string;
+  assistant_id: string;
+  position: number;
+}
+
 interface TripRecord {
   id: string;
   operational_date: string;
@@ -161,7 +175,9 @@ function createTripPool() {
   const reservations = new Map<string, ReservationRecord>();
   const units = new Map<string, UnitRecord>();
   const operators = new Map<string, OperatorRecord>();
+  const assistants = new Map<string, AssistantRecord>();
   const trips = new Map<string, TripRecord>();
+  const tripAssistants: TripAssistantRecord[] = [];
   const tripStops = new Map<string, TripStopRecord>();
   const tripStopOrders: Array<{ trip_stop_id: string; order_id: string }> = [];
   const plannedRoutes: PlannedRouteRecord[] = [];
@@ -180,6 +196,39 @@ function createTripPool() {
     dispatch_reservation_minutes: 20,
   };
   let txLock: Promise<void> = Promise.resolve();
+
+  // Estado en memoria que `ROLLBACK` debe deshacer (el doble no tiene MVCC).
+  const snapshotState = () => ({
+    trips: new Map([...trips].map(([id, trip]) => [id, { ...trip }])),
+    tripAssistants: tripAssistants.map((row) => ({ ...row })),
+    tripStops: new Map([...tripStops].map(([id, stop]) => [id, { ...stop }])),
+    tripStopOrders: tripStopOrders.map((row) => ({ ...row })),
+    plannedRoutes: plannedRoutes.map((route) => ({ ...route })),
+    auditEvents: auditEvents.map((event) => ({ ...event })),
+    dispatchEvents: dispatchEvents.map((event) => ({ ...event })),
+    orders: new Map([...orders].map(([id, order]) => [id, { ...order }])),
+    reservations: new Map([...reservations].map(([id, reservation]) => [id, { ...reservation }])),
+  });
+
+  const restoreState = (snapshot: ReturnType<typeof snapshotState>) => {
+    const replace = <T>(target: Map<string, T>, source: Map<string, T>) => {
+      target.clear();
+      for (const [key, value] of source) target.set(key, value);
+    };
+    const replaceList = <T>(target: T[], source: T[]) => {
+      target.length = 0;
+      target.push(...source);
+    };
+    replace(trips, snapshot.trips);
+    replace(tripStops, snapshot.tripStops);
+    replace(orders, snapshot.orders);
+    replace(reservations, snapshot.reservations);
+    replaceList(tripAssistants, snapshot.tripAssistants);
+    replaceList(tripStopOrders, snapshot.tripStopOrders);
+    replaceList(plannedRoutes, snapshot.plannedRoutes);
+    replaceList(auditEvents, snapshot.auditEvents);
+    replaceList(dispatchEvents, snapshot.dispatchEvents);
+  };
 
   const liveReservations = (shipmentIds?: string[]) => {
     const now = Date.now();
@@ -203,6 +252,20 @@ function createTripPool() {
       'Key (unit_id)=(' + 'x' + ') already exists in relation trips_open_unit_uidx';
     return error;
   };
+
+  /** Emula el índice parcial `WHERE status IN ('asignado','en_curso')`. */
+  const openTrips = (
+    predicate: (trip: TripRecord) => boolean,
+    excludeTripId?: string,
+  ): TripRecord[] =>
+    [...trips.values()]
+      .filter(
+        (trip) =>
+          predicate(trip) &&
+          (trip.status === 'asignado' || trip.status === 'en_curso') &&
+          (excludeTripId === undefined || trip.id !== excludeTripId),
+      )
+      .sort((left, right) => left.trip_number - right.trip_number);
 
   const runQuery = async (sql: string, params: unknown[] = []) => {
     const normalized = sql.replace(/\s+/g, ' ').trim();
@@ -475,6 +538,48 @@ function createTripPool() {
       const unit = units.get(String(params[0]));
       return emptyResult(unit && unit.is_active ? [{ id: unit.id, code: unit.code }] : []);
     }
+    if (normalized.startsWith('SELECT id, full_name FROM assistants WHERE id = ANY($1::uuid[])')) {
+      const ids = new Set((params[0] as string[]).map((id) => id.toLowerCase()));
+      return emptyResult(
+        [...assistants.values()]
+          .filter((assistant) => ids.has(assistant.id.toLowerCase()) && assistant.is_active)
+          .map((assistant) => ({ id: assistant.id, full_name: assistant.full_name })),
+      );
+    }
+    if (normalized.startsWith('SELECT id, trip_number, status FROM trips WHERE unit_id = $1')) {
+      const unitId = String(params[0]);
+      const excludeTripId = params.length > 1 ? String(params[1]) : undefined;
+      return emptyResult(
+        openTrips((trip) => trip.unit_id === unitId, excludeTripId)
+          .slice(0, 1)
+          .map((trip) => ({
+            id: trip.id,
+            trip_number: trip.trip_number,
+            status: trip.status,
+          })),
+      );
+    }
+    if (normalized.startsWith('SELECT id, trip_number, status FROM trips WHERE operator_id = $1')) {
+      const operatorId = String(params[0]);
+      const excludeTripId = params.length > 1 ? String(params[1]) : undefined;
+      return emptyResult(
+        openTrips((trip) => trip.operator_id === operatorId, excludeTripId)
+          .slice(0, 1)
+          .map((trip) => ({
+            id: trip.id,
+            trip_number: trip.trip_number,
+            status: trip.status,
+          })),
+      );
+    }
+    if (normalized.startsWith('INSERT INTO trip_assistants (trip_id, assistant_id, position)')) {
+      tripAssistants.push({
+        trip_id: String(params[0]),
+        assistant_id: String(params[1]),
+        position: Number(params[2]),
+      });
+      return emptyResult();
+    }
     if (
       normalized.startsWith(
         'SELECT id, full_name FROM operators WHERE id = $1 AND is_active = true',
@@ -647,7 +752,17 @@ function createTripPool() {
       ]);
     }
     if (normalized.startsWith('SELECT ta.assistant_id, a.full_name, ta.position')) {
-      return emptyResult();
+      const tripId = String(params[0]);
+      return emptyResult(
+        tripAssistants
+          .filter((row) => row.trip_id === tripId)
+          .sort((left, right) => left.position - right.position)
+          .map((row) => ({
+            assistant_id: row.assistant_id,
+            full_name: assistants.get(row.assistant_id)?.full_name ?? '',
+            position: row.position,
+          })),
+      );
     }
     if (normalized.startsWith('INSERT INTO operational_incidents')) {
       incidents.push({
@@ -739,7 +854,9 @@ function createTripPool() {
     reservations,
     units,
     operators,
+    assistants,
     trips,
+    tripAssistants,
     tripStops,
     tripStopOrders,
     plannedRoutes,
@@ -757,9 +874,22 @@ function createTripPool() {
         releasePrev = resolve;
       });
       await prev;
+      // El doble guarda en memoria: para que `ROLLBACK` no deje viajes a medias
+      // se captura el estado antes de la transacción y se restaura al revertir.
+      let snapshot: ReturnType<typeof snapshotState> | null = null;
       return {
         query: async (sql: string, params?: unknown[]) => {
-          if (sql === 'BEGIN' || sql === 'COMMIT' || sql === 'ROLLBACK') {
+          if (sql === 'BEGIN') {
+            snapshot = snapshotState();
+            return emptyResult();
+          }
+          if (sql === 'COMMIT') {
+            snapshot = null;
+            return emptyResult();
+          }
+          if (sql === 'ROLLBACK') {
+            if (snapshot) restoreState(snapshot);
+            snapshot = null;
             return emptyResult();
           }
           return runQuery(sql, params);
@@ -863,6 +993,16 @@ function seedOperator(pool: TripPool, fullName: string): OperatorRecord {
   };
   pool.operators.set(operator.id, operator);
   return operator;
+}
+
+function seedAssistant(pool: TripPool, fullName: string, isActive = true): AssistantRecord {
+  const assistant: AssistantRecord = {
+    id: crypto.randomUUID(),
+    full_name: fullName,
+    is_active: isActive,
+  };
+  pool.assistants.set(assistant.id, assistant);
+  return assistant;
 }
 
 async function login(app: Awaited<ReturnType<typeof buildApp>>, username: string): Promise<string> {
@@ -1018,6 +1158,32 @@ async function post(
     payload: payload as Record<string, unknown>,
   });
   return { statusCode: res.statusCode, body: res.json() };
+}
+
+async function reserveDraft(ctx: Ctx, draft: string, shipmentIds: string[]): Promise<void> {
+  const res = await post(
+    ctx,
+    `/api/v1/dispatch/drafts/${draft}/reservations`,
+    ctx.supervisorCookie,
+    { shipmentIds },
+  );
+  expect(res.statusCode).toBe(200);
+}
+
+async function getCrewAvailability(
+  ctx: Ctx,
+  query: { unitId?: string; operatorId?: string },
+  cookie?: string,
+) {
+  const search = new URLSearchParams();
+  if (query.unitId) search.set('unitId', query.unitId);
+  if (query.operatorId) search.set('operatorId', query.operatorId);
+  const qs = search.toString();
+  return ctx.app.inject({
+    method: 'GET',
+    url: `/api/v1/dispatch/crew-availability${qs ? `?${qs}` : ''}`,
+    cookies: { [SESSION_COOKIE_NAME]: cookie ?? ctx.supervisorCookie },
+  });
 }
 
 describe('E02-S2 armado de viaje con ruta y tiempos', () => {
@@ -1669,6 +1835,358 @@ describe('E02-S2 armado de viaje con ruta y tiempos', () => {
         cookies: { [SESSION_COOKIE_NAME]: ctx.vendorCookie },
       });
       expect(vendorRead.statusCode).toBe(403);
+    } finally {
+      await ctx.app.close();
+    }
+  });
+
+  it('guarda de cero a cinco ayudantes con su posición y los devuelve en el detalle', async () => {
+    const ctx = await setupApp();
+    try {
+      const first = seedShipmentWithOrders(ctx.pool, {
+        lat: 21.1,
+        lng: -101.6,
+        orders: [{ erpFolio: 'F-1101', customerName: 'Materiales Pérez' }],
+      });
+      const second = seedShipmentWithOrders(ctx.pool, {
+        lat: 21.2,
+        lng: -101.7,
+        orders: [{ erpFolio: 'F-1102', customerName: 'Ferretería El Roble' }],
+      });
+      const unitWithCrew = seedUnit(ctx.pool, '20');
+      const operatorWithCrew = seedOperator(ctx.pool, 'Rosa Ibarra');
+      const unitAlone = seedUnit(ctx.pool, '21');
+      const operatorAlone = seedOperator(ctx.pool, 'Tomás Vega');
+      const jorge = seedAssistant(ctx.pool, 'Jorge Salas');
+      const miriam = seedAssistant(ctx.pool, 'Miriam Cruz');
+      ctx.setOsrmPlan({ stops: 1 });
+      const departureAt = new Date().toISOString();
+
+      // Dos ayudantes activos: dos filas con posición 1 y 2 (E02-REQ-37).
+      const draftWith = draftId();
+      await reserveDraft(ctx, draftWith, [first.shipment.id]);
+      const withCrew = await post(ctx, '/api/v1/dispatch/trips', ctx.supervisorCookie, {
+        draftId: draftWith,
+        departureAt,
+        orderMode: 'manual',
+        unitId: unitWithCrew.id,
+        operatorId: operatorWithCrew.id,
+        assistantIds: [jorge.id, miriam.id],
+        stops: [entregaStop('s-1', first.shipment.id)],
+      });
+      expect(withCrew.statusCode).toBe(201);
+      const detail = withCrew.body as unknown as TripDetail;
+      expect(detail.crew.assistants).toEqual([
+        { assistantId: jorge.id, fullName: 'Jorge Salas', position: 1 },
+        { assistantId: miriam.id, fullName: 'Miriam Cruz', position: 2 },
+      ]);
+      expect(detail.trip.assistantCount).toBe(2);
+      expect(
+        ctx.pool.tripAssistants
+          .filter((row) => row.trip_id === detail.trip.id)
+          .map((row) => ({ assistantId: row.assistant_id, position: row.position })),
+      ).toEqual([
+        { assistantId: jorge.id, position: 1 },
+        { assistantId: miriam.id, position: 2 },
+      ]);
+
+      // Guarda de regresión de E02-REQ-42: datos de entrega por pedido.
+      const stop = detail.stops[0]!;
+      expect(stop.sequence).toBe(1);
+      expect(stop.etaAt).not.toBeNull();
+      expect(stop.orders[0]).toMatchObject({
+        erpFolio: 'F-1101',
+        customerNameSnapshot: 'Materiales Pérez',
+        deliveryAddressSnapshot: 'Calle F-1101 100',
+        contactPhone: '477 123 4567',
+        deliveryWindowText: '09:00 a 14:00',
+      });
+
+      // Sin ayudantes el armado sigue guardando.
+      const draftAlone = draftId();
+      await reserveDraft(ctx, draftAlone, [second.shipment.id]);
+      const alone = await post(ctx, '/api/v1/dispatch/trips', ctx.supervisorCookie, {
+        draftId: draftAlone,
+        departureAt,
+        orderMode: 'manual',
+        unitId: unitAlone.id,
+        operatorId: operatorAlone.id,
+        stops: [entregaStop('s-1', second.shipment.id)],
+      });
+      expect(alone.statusCode).toBe(201);
+      const aloneDetail = alone.body as unknown as TripDetail;
+      expect(aloneDetail.crew.assistants).toEqual([]);
+      expect(aloneDetail.trip.assistantCount).toBe(0);
+    } finally {
+      await ctx.app.close();
+    }
+  });
+
+  it('rechaza más de cinco ayudantes, repetidos, inactivos e inexistentes sin guardar nada', async () => {
+    const ctx = await setupApp();
+    try {
+      const shipment = seedShipmentWithOrders(ctx.pool, {
+        lat: 21.1,
+        lng: -101.6,
+        orders: [{ erpFolio: 'F-1201' }],
+      });
+      const unit = seedUnit(ctx.pool, '22');
+      const operator = seedOperator(ctx.pool, 'Operador Veintidós');
+      const active = Array.from({ length: 6 }, (_, index) =>
+        seedAssistant(ctx.pool, `Ayudante ${index + 1}`),
+      );
+      const inactive = seedAssistant(ctx.pool, 'Ayudante Inactivo', false);
+      ctx.setOsrmPlan({ stops: 1 });
+      const draft = draftId();
+      await reserveDraft(ctx, draft, [shipment.shipment.id]);
+
+      const payload = (assistantIds: string[]) => ({
+        draftId: draft,
+        departureAt: new Date().toISOString(),
+        orderMode: 'manual',
+        unitId: unit.id,
+        operatorId: operator.id,
+        assistantIds,
+        stops: [entregaStop('s-1', shipment.shipment.id)],
+      });
+
+      const tooMany = await post(
+        ctx,
+        '/api/v1/dispatch/trips',
+        ctx.supervisorCookie,
+        payload(active.map((assistant) => assistant.id)),
+      );
+      expect(tooMany.statusCode).toBe(400);
+      expect(tooMany.body.code).toBe('TRIP_TOO_MANY_ASSISTANTS');
+      expect(tooMany.body.fields).toBeUndefined();
+
+      const repeated = await post(
+        ctx,
+        '/api/v1/dispatch/trips',
+        ctx.supervisorCookie,
+        payload([active[0]!.id, active[0]!.id]),
+      );
+      expect(repeated.statusCode).toBe(400);
+      expect(repeated.body.code).toBe('VALIDATION_ERROR');
+      expect(repeated.body.fields).toHaveProperty('assistantIds');
+
+      const inactiveAssistant = await post(
+        ctx,
+        '/api/v1/dispatch/trips',
+        ctx.supervisorCookie,
+        payload([inactive.id]),
+      );
+      expect(inactiveAssistant.statusCode).toBe(400);
+      expect(inactiveAssistant.body.code).toBe('VALIDATION_ERROR');
+      expect(inactiveAssistant.body.fields).toHaveProperty('assistantIds');
+
+      const unknown = await post(
+        ctx,
+        '/api/v1/dispatch/trips',
+        ctx.supervisorCookie,
+        payload([crypto.randomUUID()]),
+      );
+      expect(unknown.statusCode).toBe(400);
+      expect(unknown.body.code).toBe('VALIDATION_ERROR');
+      expect(unknown.body.fields).toHaveProperty('assistantIds');
+
+      // Nada se guardó y las reservas siguen vivas: el armado no se perdió.
+      expect(ctx.pool.trips.size).toBe(0);
+      expect(ctx.pool.tripAssistants).toHaveLength(0);
+      expect(
+        [...ctx.pool.reservations.values()].filter(
+          (reservation) => reservation.released_at === null,
+        ),
+      ).toHaveLength(1);
+
+      // Los cinco justos sí entran, en el orden enviado.
+      const five = await post(
+        ctx,
+        '/api/v1/dispatch/trips',
+        ctx.supervisorCookie,
+        payload(active.slice(0, 5).map((assistant) => assistant.id)),
+      );
+      expect(five.statusCode).toBe(201);
+      const detail = five.body as unknown as TripDetail;
+      expect(detail.crew.assistants.map((assistant) => assistant.position)).toEqual([
+        1, 2, 3, 4, 5,
+      ]);
+    } finally {
+      await ctx.app.close();
+    }
+  });
+
+  it('avisa la ocupación, exige confirmación del operador y la registra con autor y hora', async () => {
+    const ctx = await setupApp();
+    try {
+      const first = seedShipmentWithOrders(ctx.pool, {
+        lat: 21.1,
+        lng: -101.6,
+        orders: [{ erpFolio: 'F-1301' }],
+      });
+      const second = seedShipmentWithOrders(ctx.pool, {
+        lat: 21.2,
+        lng: -101.7,
+        orders: [{ erpFolio: 'F-1302' }],
+      });
+      const unitOpen = seedUnit(ctx.pool, '30');
+      const unitNext = seedUnit(ctx.pool, '31');
+      const busyOperator = seedOperator(ctx.pool, 'Luis Ramírez');
+      ctx.setOsrmPlan({ stops: 1 });
+      const departureAt = new Date().toISOString();
+
+      const draftA = draftId();
+      await reserveDraft(ctx, draftA, [first.shipment.id]);
+      const savedA = await post(ctx, '/api/v1/dispatch/trips', ctx.supervisorCookie, {
+        draftId: draftA,
+        departureAt,
+        orderMode: 'manual',
+        unitId: unitOpen.id,
+        operatorId: busyOperator.id,
+        stops: [entregaStop('s-1', first.shipment.id)],
+      });
+      expect(savedA.statusCode).toBe(201);
+
+      // La lectura de disponibilidad nombra el viaje abierto del operador.
+      const availability = await getCrewAvailability(ctx, {
+        unitId: unitNext.id,
+        operatorId: busyOperator.id,
+      });
+      expect(availability.statusCode).toBe(200);
+      const occupancy = availability.json() as CrewAvailability;
+      expect(occupancy.unit).toBeNull();
+      expect(occupancy.operator).toMatchObject({
+        tripNumber: 1,
+        status: 'asignado',
+      });
+      expect(occupancy.operator!.tripId).toBe(
+        (savedA.body as unknown as TripDetail).trip.id,
+      );
+
+      // Sin confirmar, el guardado se rechaza con nombre y folio.
+      const draftB = draftId();
+      await reserveDraft(ctx, draftB, [second.shipment.id]);
+      const payload = {
+        draftId: draftB,
+        departureAt,
+        orderMode: 'manual',
+        unitId: unitNext.id,
+        operatorId: busyOperator.id,
+        stops: [entregaStop('s-1', second.shipment.id)],
+      };
+      const busy = await post(ctx, '/api/v1/dispatch/trips', ctx.supervisorCookie, payload);
+      expect(busy.statusCode).toBe(409);
+      expect(busy.body.code).toBe('TRIP_OPERATOR_BUSY');
+      expect(busy.body.fields).toMatchObject({
+        operatorName: ['Luis Ramírez'],
+        conflictTripNumber: ['V-01'],
+      });
+      // El rechazo revierte la transacción: no dejó viaje a medias.
+      expect(ctx.pool.trips.size).toBe(1);
+      expect(ctx.pool.tripStops.size).toBe(1);
+
+      // Confirmar guarda el viaje y deja la confirmación en la bitácora.
+      const confirmed = await post(ctx, '/api/v1/dispatch/trips', ctx.supervisorCookie, {
+        ...payload,
+        confirmOperatorBusy: true,
+      });
+      expect(confirmed.statusCode).toBe(201);
+      const confirmedDetail = confirmed.body as unknown as TripDetail;
+      const created = confirmedDetail.auditEvents.find(
+        (event) => event.eventType === 'trip_created',
+      )!;
+      expect(created.payload).toMatchObject({
+        operatorBusyConfirmed: true,
+        conflictTripNumber: 'V-01',
+        operatorName: 'Luis Ramírez',
+        tripNumber: 2,
+      });
+      expect(created.authorId).toBe(ctx.supervisor.id);
+      expect(Number.isNaN(new Date(created.createdAt).getTime())).toBe(false);
+      expect(ctx.pool.trips.size).toBe(2);
+
+      // El primer viaje no confirmó nada porque no había conflicto.
+      const firstCreated = (savedA.body as unknown as TripDetail).auditEvents[0]!;
+      expect(firstCreated.payload).toMatchObject({
+        operatorBusyConfirmed: false,
+        conflictTripNumber: null,
+      });
+
+      // La lectura de ocupación es solo del supervisor.
+      const ownerRead = await getCrewAvailability(
+        ctx,
+        { operatorId: busyOperator.id },
+        ctx.duenoCookie,
+      );
+      expect(ownerRead.statusCode).toBe(403);
+      const vendorRead = await getCrewAvailability(
+        ctx,
+        { operatorId: busyOperator.id },
+        ctx.vendorCookie,
+      );
+      expect(vendorRead.statusCode).toBe(403);
+    } finally {
+      await ctx.app.close();
+    }
+  });
+
+  it('libera la unidad cuando su viaje queda cancelado o cerrado', async () => {
+    const ctx = await setupApp();
+    try {
+      const shipments = [1, 2, 3].map((index) =>
+        seedShipmentWithOrders(ctx.pool, {
+          lat: 21.1 + index * 0.1,
+          lng: -101.6 - index * 0.1,
+          orders: [{ erpFolio: `F-140${index}` }],
+        }),
+      );
+      const unit = seedUnit(ctx.pool, '40');
+      const operators = [1, 2, 3].map((index) =>
+        seedOperator(ctx.pool, `Operador Cuarenta ${index}`),
+      );
+      ctx.setOsrmPlan({ stops: 1 });
+      const departureAt = new Date().toISOString();
+
+      const save = async (index: number) => {
+        const draft = draftId();
+        await reserveDraft(ctx, draft, [shipments[index]!.shipment.id]);
+        return post(ctx, '/api/v1/dispatch/trips', ctx.supervisorCookie, {
+          draftId: draft,
+          departureAt,
+          orderMode: 'manual',
+          unitId: unit.id,
+          operatorId: operators[index]!.id,
+          stops: [entregaStop('s-1', shipments[index]!.shipment.id)],
+        });
+      };
+
+      const first = await save(0);
+      expect(first.statusCode).toBe(201);
+      const firstTripId = (first.body as unknown as TripDetail).trip.id;
+
+      // Con el viaje abierto la unidad está ocupada y la lectura lo dice.
+      const busyAvailability = await getCrewAvailability(ctx, { unitId: unit.id });
+      expect(busyAvailability.statusCode).toBe(200);
+      expect(busyAvailability.json().unit).toMatchObject({ tripNumber: 1 });
+
+      // Un viaje cancelado libera la unidad para otro viaje el mismo día.
+      ctx.pool.trips.get(firstTripId)!.status = 'cancelado';
+      const cancelledAvailability = await getCrewAvailability(ctx, { unitId: unit.id });
+      expect(cancelledAvailability.json().unit).toBeNull();
+      const second = await save(1);
+      expect(second.statusCode).toBe(201);
+      const secondTripId = (second.body as unknown as TripDetail).trip.id;
+      expect((second.body as unknown as TripDetail).trip.tripNumber).toBe(2);
+
+      // Un viaje cerrado también la libera.
+      ctx.pool.trips.get(secondTripId)!.status = 'cerrado';
+      const closedAvailability = await getCrewAvailability(ctx, { unitId: unit.id });
+      expect(closedAvailability.json().unit).toBeNull();
+      const third = await save(2);
+      expect(third.statusCode).toBe(201);
+      expect((third.body as unknown as TripDetail).trip.tripNumber).toBe(3);
+
+      expect(ctx.pool.trips.size).toBe(3);
     } finally {
       await ctx.app.close();
     }

@@ -5,6 +5,7 @@ import userEvent from '@testing-library/user-event';
 import { MemoryRouter } from 'react-router-dom';
 import { getTodayInTimezone, type Role } from '@geokontrol/core';
 import type {
+  CatalogAssistant,
   CatalogOperator,
   CatalogUnit,
   DispatchCatalogs,
@@ -290,6 +291,10 @@ interface FetchOptions {
     targetShipmentId: string,
   ) => { status: number; body: unknown } | null;
   catalogs?: () => { status: number; body: unknown } | DispatchCatalogs;
+  crewAvailability?: (params: {
+    unitId?: string;
+    operatorId?: string;
+  }) => { status: number; body: unknown };
   reserve?: (
     draftId: string,
     shipmentIds: string[],
@@ -349,6 +354,18 @@ function setupFetch(options: FetchOptions) {
         return jsonResponse(result.body, result.status);
       }
       return jsonResponse(result);
+    }
+
+    if (url.includes('/dispatch/crew-availability')) {
+      const query = new URL(url, 'http://localhost').searchParams;
+      const params = {
+        unitId: query.get('unitId') ?? undefined,
+        operatorId: query.get('operatorId') ?? undefined,
+      };
+      const result = options.crewAvailability
+        ? options.crewAvailability(params)
+        : { status: 200, body: { unit: null, operator: null } };
+      return jsonResponse(result.body, result.status);
     }
 
     if (url.includes('/dispatch/drafts/') && url.endsWith('/reservations')) {
@@ -1247,5 +1264,216 @@ describe('E02-S2 armado de viaje con ruta y tiempos', () => {
     expect(screen.queryByRole('button', { name: 'Armar viaje' })).not.toBeInTheDocument();
     expect(screen.queryByTestId('armado-panel')).not.toBeInTheDocument();
     expect(screen.getByTestId('selected-shipment-summary')).toBeInTheDocument();
+  });
+
+  it('asigna ayudantes con nombre, respeta el tope de cinco y los envía en el payload', async () => {
+    const first = makeShipment({
+      id: 'ship-a',
+      orders: [makeOrder({ erpFolio: 'F-1035', customerNameSnapshot: 'Materiales Pérez' })],
+    });
+    const assistants: CatalogAssistant[] = Array.from({ length: 6 }, (_, index) => ({
+      id: `01950000-0000-7000-c100-${String(index + 1).padStart(12, '0')}`,
+      fullName: `Ayudante ${index + 1}`,
+      isActive: true,
+    }));
+    const calls = setupFetch({
+      list: () => makeList({ items: [first], today: 1 }),
+      catalogs: () => ({ ...CATALOGS, assistants }),
+    });
+
+    renderDispatch();
+    await startArmado();
+    await waitFor(() => expect(sequenceRows()).toHaveLength(1));
+
+    await userEvent.setup().selectOptions(
+      screen.getByRole('combobox', { name: 'Unidad' }),
+      UNIT.id,
+    );
+    await userEvent.setup().selectOptions(
+      screen.getByRole('combobox', { name: 'Operador' }),
+      OPERATOR.id,
+    );
+
+    const user = userEvent.setup();
+    await user.click(screen.getByRole('checkbox', { name: 'Ayudante Ayudante 1' }));
+    await user.click(screen.getByRole('checkbox', { name: 'Ayudante Ayudante 3' }));
+    await user.click(screen.getByRole('checkbox', { name: 'Ayudante Ayudante 5' }));
+    await user.click(screen.getByRole('checkbox', { name: 'Ayudante Ayudante 6' }));
+    await user.click(screen.getByRole('checkbox', { name: 'Ayudante Ayudante 2' }));
+
+    expect(screen.getByTestId('crew-assistant-count')).toHaveTextContent('5 ayudantes');
+    // Con cinco elegidos, el sexto queda fuera de alcance.
+    expect(screen.getByRole('checkbox', { name: 'Ayudante Ayudante 4' })).toBeDisabled();
+
+    await user.click(screen.getByRole('button', { name: 'Guardar viaje' }));
+
+    const notice = await screen.findByTestId('dispatch-saved-notice');
+    expect(notice).toHaveTextContent(/Viaje V-01 guardado/);
+
+    const saveCall = calls.find(
+      (call) => call.method === 'POST' && call.url.endsWith('/dispatch/trips'),
+    )!;
+    const body = saveCall.body as SaveRequestBody & {
+      assistantIds: string[];
+      confirmOperatorBusy: boolean;
+    };
+    // La posición es el orden en que se eligieron.
+    expect(body.assistantIds).toEqual([
+      assistants[0]!.id,
+      assistants[2]!.id,
+      assistants[4]!.id,
+      assistants[5]!.id,
+      assistants[1]!.id,
+    ]);
+    expect(body.confirmOperatorBusy).toBe(false);
+  });
+
+  it('avisa el operador ocupado y exige confirmación explícita antes de guardar', async () => {
+    const first = makeShipment({
+      id: 'ship-a',
+      orders: [makeOrder({ erpFolio: 'F-1035', customerNameSnapshot: 'Materiales Pérez' })],
+    });
+    const calls = setupFetch({
+      list: () => makeList({ items: [first], today: 1 }),
+      crewAvailability: () => ({
+        status: 200,
+        body: {
+          unit: null,
+          operator: {
+            tripId: '01950000-0000-7000-e100-000000000008',
+            tripNumber: 8,
+            status: 'asignado',
+          },
+        },
+      }),
+    });
+
+    renderDispatch();
+    await startArmado();
+    await waitFor(() => expect(sequenceRows()).toHaveLength(1));
+
+    await userEvent.setup().selectOptions(
+      screen.getByRole('combobox', { name: 'Unidad' }),
+      UNIT.id,
+    );
+    await userEvent.setup().selectOptions(
+      screen.getByRole('combobox', { name: 'Operador' }),
+      OPERATOR.id,
+    );
+
+    // El aviso vive en la región viva del bloque de tripulación (E02-REQ-40).
+    const operatorNotice = await screen.findByTestId('crew-operator-busy');
+    expect(operatorNotice).toHaveTextContent('Luis Ramírez ya va en el viaje V-08');
+    // Comparte línea con operador, unidad y número de ayudantes (EXPERIENCE.md).
+    expect(screen.getByTestId('crew-summary')).toContainElement(operatorNotice);
+
+    await userEvent.setup().click(screen.getByRole('button', { name: 'Guardar viaje' }));
+
+    // Primero pide confirmación: nada se guardó todavía.
+    const confirm = await screen.findByTestId('crew-busy-confirm');
+    expect(confirm).toHaveTextContent('¿Guardar el viaje con este operador de todos modos?');
+    expect(
+      calls.filter((call) => call.method === 'POST' && call.url.endsWith('/dispatch/trips')),
+    ).toHaveLength(0);
+
+    // Cancelar deja el armado intacto y sin guardado.
+    await userEvent.setup().click(screen.getByRole('button', { name: 'Cancelar' }));
+    expect(screen.queryByTestId('crew-busy-confirm')).not.toBeInTheDocument();
+    expect(screen.getByTestId('armado-panel')).toBeInTheDocument();
+    // El foco vuelve al botón que abrió la confirmación, no al `body`.
+    expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Guardar viaje' }));
+
+    await userEvent.setup().click(screen.getByRole('button', { name: 'Guardar viaje' }));
+    await screen.findByTestId('crew-busy-confirm');
+    await userEvent.setup().click(screen.getByRole('button', { name: 'Guardar igual' }));
+
+    const notice = await screen.findByTestId('dispatch-saved-notice');
+    expect(notice).toHaveTextContent(/Viaje V-01 guardado/);
+    const saveCall = calls.find(
+      (call) => call.method === 'POST' && call.url.endsWith('/dispatch/trips'),
+    )!;
+    expect((saveCall.body as SaveRequestBody & { confirmOperatorBusy: boolean }).confirmOperatorBusy).toBe(
+      true,
+    );
+  });
+
+  it('rechaza la unidad ocupada y nombra la unidad con el folio del viaje abierto', async () => {
+    const first = makeShipment({
+      id: 'ship-a',
+      orders: [makeOrder({ erpFolio: 'F-1035', customerNameSnapshot: 'Materiales Pérez' })],
+    });
+    setupFetch({
+      list: () => makeList({ items: [first], today: 1 }),
+      save: () => ({
+        status: 409,
+        body: {
+          code: 'TRIP_UNIT_BUSY',
+          message: 'La unidad 07 ya tiene un viaje sin cerrar.',
+          fields: { unitCode: ['07'], conflictTripNumber: ['V-01'] },
+        },
+      }),
+    });
+
+    renderDispatch();
+    await startArmado();
+    await waitFor(() => expect(sequenceRows()).toHaveLength(1));
+
+    await userEvent.setup().selectOptions(
+      screen.getByRole('combobox', { name: 'Unidad' }),
+      UNIT.id,
+    );
+    await userEvent.setup().selectOptions(
+      screen.getByRole('combobox', { name: 'Operador' }),
+      OPERATOR.id,
+    );
+    await userEvent.setup().click(screen.getByRole('button', { name: 'Guardar viaje' }));
+
+    const unitNotice = await screen.findByTestId('crew-unit-busy');
+    expect(unitNotice).toHaveTextContent('La unidad 07 ya tiene un viaje sin cerrar (V-01)');
+    // El aviso se compone desde `fields`: no repite el folio pegado al mensaje.
+    expect(unitNotice.textContent?.match(/V-01/g)).toHaveLength(1);
+    // El armado sigue abierto para elegir otra unidad.
+    expect(screen.getByTestId('armado-panel')).toBeInTheDocument();
+  });
+
+  it('conserva el armado y guarda cuando la lectura de disponibilidad falla', async () => {
+    const first = makeShipment({
+      id: 'ship-a',
+      orders: [makeOrder({ erpFolio: 'F-1035', customerNameSnapshot: 'Materiales Pérez' })],
+    });
+    const calls = setupFetch({
+      list: () => makeList({ items: [first], today: 1 }),
+      crewAvailability: () => ({
+        status: 500,
+        body: { code: 'INTERNAL_ERROR', message: 'Error interno del servidor.' },
+      }),
+    });
+
+    renderDispatch();
+    await startArmado();
+    await waitFor(() => expect(sequenceRows()).toHaveLength(1));
+
+    await userEvent.setup().selectOptions(
+      screen.getByRole('combobox', { name: 'Unidad' }),
+      UNIT.id,
+    );
+    await userEvent.setup().selectOptions(
+      screen.getByRole('combobox', { name: 'Operador' }),
+      OPERATOR.id,
+    );
+
+    // Sin lectura de ocupación no se inventan avisos ni se bloquea el guardado.
+    expect(screen.queryByTestId('crew-unit-busy')).not.toBeInTheDocument();
+    expect(screen.queryByTestId('crew-operator-busy')).not.toBeInTheDocument();
+    await userEvent.setup().click(screen.getByRole('button', { name: 'Guardar viaje' }));
+
+    const notice = await screen.findByTestId('dispatch-saved-notice');
+    expect(notice).toHaveTextContent(/Viaje V-01 guardado/);
+    const saveCall = calls.find(
+      (call) => call.method === 'POST' && call.url.endsWith('/dispatch/trips'),
+    )!;
+    expect((saveCall.body as SaveRequestBody & { confirmOperatorBusy: boolean }).confirmOperatorBusy).toBe(
+      false,
+    );
   });
 });

@@ -1992,13 +1992,15 @@ describe.skipIf(!TEST_DB_URL)('PostgreSQL 18 integration & concurrency suite', (
       conflictTripNumber: ['V-01'],
     });
 
-    // Folio consecutivo por fecha: el segundo viaje es V-02.
+    // Folio consecutivo por fecha: el segundo viaje es V-02. El operador ya va
+    // en V-01, así que se confirma explícitamente (E02-REQ-40).
     const savedB = await saveTrip({
       draftId: draftB,
       departureAt,
       orderMode: 'manual',
       unitId: unitTwo,
       operatorId: operatorOne,
+      confirmOperatorBusy: true,
       stops: [{ clientId: 's-1', stopType: 'entrega', shipmentIds: [shipmentB] }],
     });
     expect(savedB.statusCode).toBe(201);
@@ -2055,6 +2057,226 @@ describe.skipIf(!TEST_DB_URL)('PostgreSQL 18 integration & concurrency suite', (
       'SELECT count(*)::int AS count FROM trip_stops WHERE trip_id NOT IN (SELECT id FROM trips)',
     );
     expect(emptyStops.rows[0]!.count).toBe(0);
+
+    // ---------------------------------------------------------------
+    // E02-S3: ayudantes, operador ocupado confirmado y unidad liberada
+    // ---------------------------------------------------------------
+    const assistantOne = (
+      await pool.query<{ id: string }>(
+        `INSERT INTO assistants (full_name) VALUES ('Jorge Salas') RETURNING id`,
+      )
+    ).rows[0]!.id;
+    const assistantTwo = (
+      await pool.query<{ id: string }>(
+        `INSERT INTO assistants (full_name) VALUES ('Miriam Cruz') RETURNING id`,
+      )
+    ).rows[0]!.id;
+    const unitFour = (
+      await pool.query<{ id: string }>(`INSERT INTO units (code) VALUES ('TRIP-04') RETURNING id`)
+    ).rows[0]!.id;
+    const operatorTwo = (
+      await pool.query<{ id: string }>(
+        `INSERT INTO operators (full_name) VALUES ('Operador Dos') RETURNING id`,
+      )
+    ).rows[0]!.id;
+    const operatorThree = (
+      await pool.query<{ id: string }>(
+        `INSERT INTO operators (full_name) VALUES ('Operador Tres') RETURNING id`,
+      )
+    ).rows[0]!.id;
+    const operatorFour = (
+      await pool.query<{ id: string }>(
+        `INSERT INTO operators (full_name) VALUES ('Operador Cuatro') RETURNING id`,
+      )
+    ).rows[0]!.id;
+
+    const crewOrder = await createOrder('TRP-5', { lat: 21.65, lng: -101.45 });
+    const confirmOrder = await createOrder('TRP-6', { lat: 21.66, lng: -101.46 });
+    const cancelReleaseOrder = await createOrder('TRP-7', { lat: 21.67, lng: -101.47 });
+    const closeReleaseOrder = await createOrder('TRP-8', { lat: 21.68, lng: -101.48 });
+    await app.inject({
+      method: 'GET',
+      url: '/api/v1/dispatch/shipments',
+      cookies: { [SESSION_COOKIE_NAME]: supervisorCookie },
+    });
+    const crewShipment = await shipmentFor(crewOrder.id);
+    const confirmShipment = await shipmentFor(confirmOrder.id);
+    const cancelShipment = await shipmentFor(cancelReleaseOrder.id);
+    const closeShipment = await shipmentFor(closeReleaseOrder.id);
+
+    // Los ayudantes se guardan en el orden enviado, con posición 1..5.
+    const draftCrew = crypto.randomUUID();
+    await reserve(draftCrew, [crewShipment]);
+    const savedCrew = await saveTrip({
+      draftId: draftCrew,
+      departureAt,
+      orderMode: 'manual',
+      unitId: unitThree,
+      operatorId: operatorTwo,
+      assistantIds: [assistantTwo, assistantOne],
+      stops: [{ clientId: 's-1', stopType: 'entrega', shipmentIds: [crewShipment] }],
+    });
+    expect(savedCrew.statusCode).toBe(201);
+    const crewDetail = savedCrew.json() as {
+      trip: { id: string; tripNumber: number; assistantCount: number };
+      crew: { assistants: Array<{ assistantId: string; fullName: string; position: number }> };
+      stops: Array<{
+        sequence: number;
+        etaAt: string | null;
+        orders: Array<{
+          erpFolio: string;
+          customerNameSnapshot: string;
+          deliveryAddressSnapshot: string;
+          contactPhone: string;
+          deliveryWindowText: string;
+        }>;
+      }>;
+    };
+    expect(crewDetail.trip.tripNumber).toBe(3);
+    expect(crewDetail.crew.assistants).toEqual([
+      { assistantId: assistantTwo, fullName: 'Miriam Cruz', position: 1 },
+      { assistantId: assistantOne, fullName: 'Jorge Salas', position: 2 },
+    ]);
+    expect(crewDetail.trip.assistantCount).toBe(2);
+    const assistantRows = await pool.query<{ assistant_id: string; position: number }>(
+      'SELECT assistant_id, position FROM trip_assistants WHERE trip_id = $1 ORDER BY position',
+      [crewDetail.trip.id],
+    );
+    expect(assistantRows.rows.map((row) => row.assistant_id)).toEqual([
+      assistantTwo,
+      assistantOne,
+    ]);
+    expect(assistantRows.rows.map((row) => row.position)).toEqual([1, 2]);
+    // E02-REQ-42: el detalle trae paradas, horas y datos de entrega por pedido.
+    expect(crewDetail.stops[0]!.sequence).toBe(1);
+    expect(crewDetail.stops[0]!.etaAt).not.toBeNull();
+    expect(crewDetail.stops[0]!.orders[0]).toMatchObject({
+      erpFolio: 'TRP-5',
+      customerNameSnapshot: 'Cliente TRP-5',
+      deliveryAddressSnapshot: 'Calle TRP-5 100',
+      contactPhone: '477 555 1122',
+      deliveryWindowText: '09:00 a 14:00',
+    });
+
+    // Operador ya en otro viaje abierto: sin confirmar se rechaza (E02-REQ-40).
+    const draftConfirm = crypto.randomUUID();
+    await reserve(draftConfirm, [confirmShipment]);
+    const operatorBusy = await saveTrip({
+      draftId: draftConfirm,
+      departureAt,
+      orderMode: 'manual',
+      unitId: unitFour,
+      operatorId: operatorOne,
+      stops: [{ clientId: 's-1', stopType: 'entrega', shipmentIds: [confirmShipment] }],
+    });
+    expect(operatorBusy.statusCode).toBe(409);
+    expect(operatorBusy.json().code).toBe('TRIP_OPERATOR_BUSY');
+    expect(operatorBusy.json().fields).toMatchObject({
+      operatorName: ['Operador Uno'],
+      conflictTripNumber: ['V-01'],
+    });
+    const tripsAfterOperatorRejection = await pool.query<{ count: number }>(
+      'SELECT count(*)::int AS count FROM trips',
+    );
+    expect(tripsAfterOperatorRejection.rows[0]!.count).toBe(3);
+
+    const confirmed = await saveTrip({
+      draftId: draftConfirm,
+      departureAt,
+      orderMode: 'manual',
+      unitId: unitFour,
+      operatorId: operatorOne,
+      confirmOperatorBusy: true,
+      stops: [{ clientId: 's-1', stopType: 'entrega', shipmentIds: [confirmShipment] }],
+    });
+    expect(confirmed.statusCode).toBe(201);
+    const confirmedTrip = confirmed.json() as {
+      trip: { id: string; tripNumber: number };
+    };
+    expect(confirmedTrip.trip.tripNumber).toBe(4);
+    const tripCreated = await pool.query<{
+      payload: { operatorBusyConfirmed: boolean; conflictTripNumber: string | null };
+      author_id: string;
+      created_at: Date;
+    }>(
+      `SELECT payload, author_id, created_at
+       FROM dispatch_events
+       WHERE entity_type = 'trip'
+         AND entity_id = $1
+         AND event_type = 'trip_created'`,
+      [confirmedTrip.trip.id],
+    );
+    expect(tripCreated.rows).toHaveLength(1);
+    expect(tripCreated.rows[0]!.payload.operatorBusyConfirmed).toBe(true);
+    expect(tripCreated.rows[0]!.payload.conflictTripNumber).toBe('V-01');
+    expect(tripCreated.rows[0]!.author_id).toBe(supervisorId);
+    expect(tripCreated.rows[0]!.created_at).toBeInstanceOf(Date);
+
+    // La ocupación se lee antes de guardar y es solo del supervisor.
+    const availabilityBusy = await app.inject({
+      method: 'GET',
+      url: `/api/v1/dispatch/crew-availability?unitId=${unitFour}`,
+      cookies: { [SESSION_COOKIE_NAME]: supervisorCookie },
+    });
+    expect(availabilityBusy.statusCode).toBe(200);
+    expect(availabilityBusy.json().unit).toMatchObject({ tripNumber: 4, status: 'asignado' });
+    const availabilityDenied = await app.inject({
+      method: 'GET',
+      url: `/api/v1/dispatch/crew-availability?unitId=${unitFour}`,
+      cookies: { [SESSION_COOKIE_NAME]: duenoCookie },
+    });
+    expect(availabilityDenied.statusCode).toBe(403);
+
+    // Un viaje cancelado libera la unidad para otro viaje el mismo día.
+    await pool.query(
+      `UPDATE trips SET status = 'cancelado', cancelled_at = now(), cancelled_by = $2 WHERE id = $1`,
+      [confirmedTrip.trip.id, supervisorId],
+    );
+    const availabilityCancelled = await app.inject({
+      method: 'GET',
+      url: `/api/v1/dispatch/crew-availability?unitId=${unitFour}`,
+      cookies: { [SESSION_COOKIE_NAME]: supervisorCookie },
+    });
+    expect(availabilityCancelled.json().unit).toBeNull();
+
+    const draftCancelRelease = crypto.randomUUID();
+    await reserve(draftCancelRelease, [cancelShipment]);
+    const afterCancel = await saveTrip({
+      draftId: draftCancelRelease,
+      departureAt,
+      orderMode: 'manual',
+      unitId: unitFour,
+      operatorId: operatorThree,
+      stops: [{ clientId: 's-1', stopType: 'entrega', shipmentIds: [cancelShipment] }],
+    });
+    expect(afterCancel.statusCode).toBe(201);
+    const afterCancelTrip = afterCancel.json() as { trip: { id: string; tripNumber: number } };
+    expect(afterCancelTrip.trip.tripNumber).toBe(5);
+
+    // Un viaje cerrado también libera la unidad.
+    await pool.query(
+      `UPDATE trips SET status = 'cerrado', closed_at = now() WHERE id = $1`,
+      [afterCancelTrip.trip.id],
+    );
+    const availabilityClosed = await app.inject({
+      method: 'GET',
+      url: `/api/v1/dispatch/crew-availability?unitId=${unitFour}`,
+      cookies: { [SESSION_COOKIE_NAME]: supervisorCookie },
+    });
+    expect(availabilityClosed.json().unit).toBeNull();
+
+    const draftCloseRelease = crypto.randomUUID();
+    await reserve(draftCloseRelease, [closeShipment]);
+    const afterClose = await saveTrip({
+      draftId: draftCloseRelease,
+      departureAt,
+      orderMode: 'manual',
+      unitId: unitFour,
+      operatorId: operatorFour,
+      stops: [{ clientId: 's-1', stopType: 'entrega', shipmentIds: [closeShipment] }],
+    });
+    expect(afterClose.statusCode).toBe(201);
+    expect((afterClose.json() as { trip: { tripNumber: number } }).trip.tripNumber).toBe(6);
 
     // La migración 003 dejó las cinco tablas del viaje.
     const tables = await pool.query<{ table_name: string }>(

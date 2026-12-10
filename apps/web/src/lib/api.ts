@@ -6,6 +6,7 @@ import {
   type CreateOrderRequest,
   type CreateOrderResponse,
   type CreateUserRequest,
+  type CrewAvailability,
   type CustomerSearchResponse,
   type DispatchShipmentRouteResponse,
   type DispatchCatalogs,
@@ -331,6 +332,25 @@ export const api = {
       method: 'GET',
       signal: options?.signal,
     });
+  },
+
+  /**
+   * Ocupación de la unidad y del operador antes de guardar (E02-REQ-38,
+   * E02-REQ-40). Es una lectura propia del despacho, fuera del contrato de la
+   * épica; el guardado vuelve a decidir si la lectura falla.
+   */
+  getCrewAvailability(
+    params: { unitId?: string; operatorId?: string },
+    options?: { signal?: AbortSignal },
+  ): Promise<CrewAvailability> {
+    const search = new URLSearchParams();
+    if (params.unitId) search.set('unitId', params.unitId);
+    if (params.operatorId) search.set('operatorId', params.operatorId);
+    const qs = search.toString();
+    return requestJson<CrewAvailability>(
+      `/dispatch/crew-availability${qs ? `?${qs}` : ''}`,
+      { method: 'GET', signal: options?.signal },
+    );
   },
 
   reserveDraftShipments(

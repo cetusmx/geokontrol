@@ -2,12 +2,14 @@ import type { Pool } from 'pg';
 import {
   AppError,
   ERROR_CODES,
+  formatTripFolio,
   getTodayInTimezone,
   type CatalogAssistant,
   type CatalogFuelStation,
   type CatalogOperator,
   type CatalogUnit,
   type CatalogWarehouse,
+  type CrewAvailability,
   type DispatchCatalogs,
   type DispatchEvent,
   type OrderMode,
@@ -502,10 +504,139 @@ export async function computeTripPlan(
  * Guardado del viaje (E02-REQ-15, E02-REQ-28, E02-REQ-36, E02-REQ-41)
  * ------------------------------------------------------------------ */
 
+/* ------------------------------------------------------------------ *
+ * Tripulación y ocupación (E02-REQ-37, E02-REQ-38, E02-REQ-40)
+ * ------------------------------------------------------------------ */
+
+export const MAX_TRIP_ASSISTANTS = 5;
+
+export interface SaveTripAssistant {
+  id: string;
+  fullName: string;
+}
+
+interface OpenTripRow {
+  id: string;
+  trip_number: number | string;
+  status: string;
+}
+
+/**
+ * Viaje abierto que ocupa una unidad o un operador. Sin filtro de fecha: un
+ * viaje sin cerrar de ayer sigue tomando la unidad (E02-REQ-38, E02-REQ-39).
+ */
+async function findOpenTrip(
+  client: DbClient,
+  column: 'unit_id' | 'operator_id',
+  id: string,
+  excludeTripId?: string,
+): Promise<OpenTripRow | null> {
+  const res = excludeTripId
+    ? await client.query<OpenTripRow>(
+        `SELECT id, trip_number, status
+         FROM trips
+         WHERE ${column} = $1
+           AND id <> $2
+           AND status IN ('asignado', 'en_curso')
+         ORDER BY trip_number ASC
+         LIMIT 1`,
+        [id, excludeTripId],
+      )
+    : await client.query<OpenTripRow>(
+        `SELECT id, trip_number, status
+         FROM trips
+         WHERE ${column} = $1
+           AND status IN ('asignado', 'en_curso')
+         ORDER BY trip_number ASC
+         LIMIT 1`,
+        [id],
+      );
+  return res.rows[0] ?? null;
+}
+
+function toCrewAvailabilityTrip(row: OpenTripRow | null): CrewAvailability['unit'] {
+  if (!row) return null;
+  return {
+    tripId: row.id,
+    tripNumber: Number(row.trip_number),
+    status: row.status as NonNullable<CrewAvailability['unit']>['status'],
+  };
+}
+
+/**
+ * Ocupación pedida por la UI antes de guardar: el viaje abierto de la unidad y
+ * del operador. Es una lectura propia del despacho (no está en el contrato de
+ * la épica) y el guardado vuelve a decidir.
+ */
+export async function loadCrewAvailability(
+  client: DbClient,
+  options: { unitId?: string | null; operatorId?: string | null },
+): Promise<CrewAvailability> {
+  const unit = options.unitId
+    ? await findOpenTrip(client, 'unit_id', options.unitId.toLowerCase())
+    : null;
+  const operator = options.operatorId
+    ? await findOpenTrip(client, 'operator_id', options.operatorId.toLowerCase())
+    : null;
+  return {
+    unit: toCrewAvailabilityTrip(unit),
+    operator: toCrewAvailabilityTrip(operator),
+  };
+}
+
+/**
+ * Ayudantes activos en el orden pedido. El tope, el repetido y el inactivo se
+ * rechazan aquí: un `CHECK`/`UNIQUE` de `trip_assistants` sería un 500.
+ */
+async function loadAssistantsForSave(
+  client: DbClient,
+  requestedIds: string[],
+): Promise<SaveTripAssistant[]> {
+  const ids = requestedIds.map((id) => id.toLowerCase());
+  if (ids.length > MAX_TRIP_ASSISTANTS) {
+    throw new AppError(
+      400,
+      ERROR_CODES.TRIP_TOO_MANY_ASSISTANTS,
+      `Un viaje lleva como máximo ${MAX_TRIP_ASSISTANTS} ayudantes.`,
+    );
+  }
+  if (new Set(ids).size !== ids.length) {
+    throw new AppError(
+      400,
+      ERROR_CODES.VALIDATION_ERROR,
+      'Un ayudante no puede ir dos veces en el mismo viaje.',
+      { assistantIds: ['Quita los ayudantes repetidos.'] },
+    );
+  }
+  if (ids.length === 0) return [];
+
+  const res = await client.query<{ id: string; full_name: string }>(
+    `SELECT id, full_name
+     FROM assistants
+     WHERE id = ANY($1::uuid[])
+       AND is_active = true`,
+    [ids],
+  );
+  const byId = new Map(res.rows.map((row) => [row.id.toLowerCase(), row.full_name]));
+  const unknown = ids.filter((id) => !byId.has(id));
+  if (unknown.length > 0) {
+    throw new AppError(
+      400,
+      ERROR_CODES.VALIDATION_ERROR,
+      'Selecciona ayudantes activos del catálogo.',
+      { assistantIds: ['Uno o más ayudantes no existen o están inactivos.'] },
+    );
+  }
+  // La posición es el índice de la lista enviada (E02-REQ-37).
+  return ids.map((id) => ({ id, fullName: byId.get(id)! }));
+}
+
 export interface SaveTripOptions extends PlanOptions {
   draftId: string;
   unitId: string | null;
   operatorId: string | null;
+  assistantIds: string[];
+  confirmOperatorBusy: boolean;
   appTimezone: string;
   osrmClient: OsrmClient;
 }
@@ -871,6 +1002,8 @@ export async function saveTrip(pool: Pool, options: SaveTripOptions): Promise<Tr
       { crew: ['Elige la unidad y el operador antes de guardar.'] },
     );
   }
+  const unitId = options.unitId;
+  const operatorId = options.operatorId;
 
   const computed = await computeTripPlan(pool, options.osrmClient, options);
   const requiredShipmentIds = [
@@ -914,7 +1047,7 @@ export async function saveTrip(pool: Pool, options: SaveTripOptions): Promise<Tr
 
       const unitRes = await client.query<{ id: string; code: string }>(
         `SELECT id, code FROM units WHERE id = $1 AND is_active = true`,
-        [options.unitId],
+        [unitId],
       );
       const unit = unitRes.rows[0];
       if (!unit) {
@@ -924,7 +1057,7 @@ export async function saveTrip(pool: Pool, options: SaveTripOptions): Promise<Tr
       }
       const operatorRes = await client.query<{ id: string; full_name: string }>(
         `SELECT id, full_name FROM operators WHERE id = $1 AND is_active = true`,
-        [options.operatorId],
+        [operatorId],
       );
       const operator = operatorRes.rows[0];
       if (!operator) {
@@ -932,6 +1065,11 @@ export async function saveTrip(pool: Pool, options: SaveTripOptions): Promise<Tr
           operatorId: ['El operador no existe o está inactivo.'],
         });
       }
+
+      // La tripulación se valida antes del folio y de los pedidos: así el
+      // rechazo por ayudante no deja rastro y no cambia el orden de las reglas
+      // que ya ganan con su propio código (E02-REQ-37).
+      const assistants = await loadAssistantsForSave(client, options.assistantIds);
 
       const numberRes = await client.query<{ next_number: number | string }>(
         `SELECT coalesce(max(trip_number), 0) + 1 AS next_number
@@ -992,14 +1130,47 @@ export async function saveTrip(pool: Pool, options: SaveTripOptions): Promise<Tr
         [
           operationalDate,
           tripNumber,
-          options.unitId,
-          options.operatorId,
+          unitId,
+          operatorId,
           computed.plan.departureAt,
           computed.plan.returnAt,
           options.actorId,
         ],
       );
       const tripIdValue = tripRes.rows[0]!.id;
+
+      // El operador ocupado se avisa y se confirma; nunca se impide con un
+      // índice (E02-REQ-40). Se excluye el viaje recién creado para no
+      // encontrarse a sí mismo.
+      const operatorOpenTrip = await findOpenTrip(
+        client,
+        'operator_id',
+        operatorId,
+        tripIdValue,
+      );
+      if (operatorOpenTrip && !options.confirmOperatorBusy) {
+        throw new AppError(
+          409,
+          ERROR_CODES.TRIP_OPERATOR_BUSY,
+          `${operator.full_name} ya va en un viaje abierto.`,
+          {
+            operatorName: [operator.full_name],
+            conflictTripNumber: [formatTripFolio(Number(operatorOpenTrip.trip_number))],
+          },
+        );
+      }
+      const operatorBusyConfirmed = operatorOpenTrip !== null;
+      const conflictTripNumber = operatorOpenTrip
+        ? formatTripFolio(Number(operatorOpenTrip.trip_number))
+        : null;
+
+      for (const [index, assistant] of assistants.entries()) {
+        await client.query(
+          `INSERT INTO trip_assistants (trip_id, assistant_id, position)
+           VALUES ($1, $2, $3)`,
+          [tripIdValue, assistant.id, index + 1],
+        );
+      }
 
       const assignedOrderIds: string[] = [];
       const stopRows: Array<{
@@ -1145,6 +1316,9 @@ export async function saveTrip(pool: Pool, options: SaveTripOptions): Promise<Tr
             orderMode: computed.plan.route.orderMode,
             unitCode: unit.code,
             operatorName: operator.full_name,
+            assistantIds: assistants.map((assistant) => assistant.id),
+            operatorBusyConfirmed,
+            conflictTripNumber,
             plannedDepartureAt: computed.plan.departureAt,
             totalDurationSeconds: computed.plan.route.totalDurationSeconds,
           }),
@@ -1168,12 +1342,12 @@ export async function saveTrip(pool: Pool, options: SaveTripOptions): Promise<Tr
          WHERE t.unit_id = $1
            AND t.status IN ('asignado', 'en_curso')
          LIMIT 1`,
-        [options.unitId],
+        [unitId],
       );
       const open = openRes.rows[0];
       const unitCode = open?.code ?? '';
       const conflictTripNumber =
-        open === undefined ? '' : `V-${String(Number(open.trip_number)).padStart(2, '0')}`;
+        open === undefined ? '' : formatTripFolio(Number(open.trip_number));
       throw new AppError(
         409,
         ERROR_CODES.TRIP_UNIT_BUSY,

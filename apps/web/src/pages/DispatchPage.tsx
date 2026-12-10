@@ -18,6 +18,7 @@ import {
   ROLE_LABELS,
   formatTripFolio,
   getTodayInTimezone,
+  type CrewAvailability,
   type DispatchCatalogs,
   type DispatchShipment,
   type DispatchShipmentRouteResponse,
@@ -35,6 +36,7 @@ import { PALETTE_SIZE, paletteColor, resolveCssColor, resolvePaletteColor } from
 import { formatClock, formatDuration, wallClockToIso } from '../lib/datetime.js';
 import { uuidv7 } from '../lib/draft-id.js';
 import { ArmadoPanel } from './dispatch/ArmadoPanel.js';
+import { MAX_TRIP_ASSISTANTS as MAX_ASSISTANTS } from './dispatch/CrewBlock.js';
 import { MapErrorBoundary } from './dispatch/MapErrorBoundary.js';
 import { PlanMap, buildPlanMapLegs, type PlanMapStop } from './dispatch/PlanMap.js';
 import type { SequenceStopView } from './dispatch/SequenceList.js';
@@ -95,6 +97,17 @@ function pairKey(pair: SuggestedShipmentPair): string {
 
 function clamp(value: number, min: number, max: number): number {
   return Math.min(max, Math.max(min, value));
+}
+
+/**
+ * Primer valor de un campo del sobre de error: los avisos de ocupación se
+ * componen desde `fields` y no desde el mensaje (E02-REQ-38, E02-REQ-40).
+ */
+function firstField(err: ApiError, key: string): string | null {
+  const value = err.fields?.[key]?.[0];
+  if (typeof value !== 'string') return null;
+  const trimmed = value.trim();
+  return trimmed.length > 0 ? trimmed : null;
 }
 
 /**
@@ -462,6 +475,17 @@ export function DispatchPage() {
   const [catalogs, setCatalogs] = useState<DispatchCatalogs | null>(null);
   const [unitId, setUnitId] = useState('');
   const [operatorId, setOperatorId] = useState('');
+  const [assistantIds, setAssistantIds] = useState<string[]>([]);
+  const [availability, setAvailability] = useState<CrewAvailability | null>(null);
+  const [saveUnitBusy, setSaveUnitBusy] = useState<{
+    unitCode: string;
+    folio: string;
+  } | null>(null);
+  const [saveOperatorBusy, setSaveOperatorBusy] = useState<{
+    operatorName: string;
+    folio: string;
+  } | null>(null);
+  const [confirmingOperatorBusy, setConfirmingOperatorBusy] = useState(false);
   const [selectedStopClientId, setSelectedStopClientId] = useState<string | null>(null);
 
   const listSeqRef = useRef(0);
@@ -469,6 +493,8 @@ export function DispatchPage() {
   const routeSeqRef = useRef(0);
   const routeAbortRef = useRef<AbortController | null>(null);
   const planSeqRef = useRef(0);
+  const availabilitySeqRef = useRef(0);
+  const saveButtonRef = useRef<HTMLButtonElement | null>(null);
   const colorIndexByIdRef = useRef<Map<string, number>>(new Map());
   const nextColorRef = useRef(0);
 
@@ -755,8 +781,44 @@ export function DispatchPage() {
     }
   }, []);
 
+  /**
+   * Ocupación de la unidad y del operador. Se pide al abrir el armado y cada
+   * vez que cambia la tripulación; si la lectura falla el armado sigue y el
+   * guardado decide (E02-REQ-38, E02-REQ-40).
+   */
+  const refreshCrewAvailability = useCallback(
+    async (nextUnitId: string, nextOperatorId: string) => {
+      const seq = availabilitySeqRef.current + 1;
+      availabilitySeqRef.current = seq;
+      if (!nextUnitId && !nextOperatorId) {
+        setAvailability(null);
+        setSaveUnitBusy(null);
+        setSaveOperatorBusy(null);
+        return;
+      }
+      try {
+        const res = await api.getCrewAvailability({
+          unitId: nextUnitId || undefined,
+          operatorId: nextOperatorId || undefined,
+        });
+        if (availabilitySeqRef.current !== seq) return;
+        setAvailability(res);
+        // La lectura fresca manda: reemplaza los avisos de un rechazo anterior
+        // que ya no aplica (el viaje se cerró o anuló).
+        setSaveUnitBusy(null);
+        setSaveOperatorBusy(null);
+      } catch {
+        if (availabilitySeqRef.current !== seq) return;
+        // La lectura es una ayuda: sin ella el guardado sigue siendo la verdad.
+        setAvailability(null);
+      }
+    },
+    [],
+  );
+
   const resetArmado = useCallback(() => {
     planSeqRef.current += 1;
+    availabilitySeqRef.current += 1;
     setMode('list');
     setDraftId(null);
     setPivotShipmentId(null);
@@ -772,6 +834,11 @@ export function DispatchPage() {
     setOrderMode('propuesto');
     setUnitId('');
     setOperatorId('');
+    setAssistantIds([]);
+    setAvailability(null);
+    setSaveUnitBusy(null);
+    setSaveOperatorBusy(null);
+    setConfirmingOperatorBusy(false);
   }, []);
 
   const handleStartArmado = () => {
@@ -793,7 +860,15 @@ export function DispatchPage() {
     setExpired(false);
     setExpiresAt(null);
     setSelectedStopClientId(stops[0]!.clientId);
+    setAssistantIds([]);
+    setAvailability(null);
+    setSaveUnitBusy(null);
+    setSaveOperatorBusy(null);
+    setConfirmingOperatorBusy(false);
     void loadCatalogs();
+    // Al abrir el armado la tripulación viene vacía; se consulta igual por si
+    // el armado se retoma con unidad u operador ya elegidos.
+    void refreshCrewAvailability(unitId, operatorId);
     void applyPlan({
       draftId: draft,
       stops,
@@ -933,7 +1008,34 @@ export function DispatchPage() {
     }
   };
 
-  const handleSave = async () => {
+  const handleUnitChange = (nextUnitId: string) => {
+    setUnitId(nextUnitId);
+    setSaveUnitBusy(null);
+    setConfirmingOperatorBusy(false);
+    void refreshCrewAvailability(nextUnitId, operatorId);
+  };
+
+  const handleOperatorChange = (nextOperatorId: string) => {
+    setOperatorId(nextOperatorId);
+    setSaveOperatorBusy(null);
+    setConfirmingOperatorBusy(false);
+    void refreshCrewAvailability(unitId, nextOperatorId);
+  };
+
+  const handleAssistantToggle = (assistantId: string) => {
+    setAssistantIds((previous) => {
+      if (previous.includes(assistantId)) {
+        return previous.filter((id) => id !== assistantId);
+      }
+      // El tope de cinco lo decide el backend; aquí solo se evita enviarlo.
+      if (previous.length >= MAX_ASSISTANTS) return previous;
+      return [...previous, assistantId];
+    });
+  };
+
+  const handleSave = async (
+    options: { confirmOperatorBusy?: boolean } = {},
+  ): Promise<void> => {
     if (!draftId) return;
     if (!unitId || !operatorId) {
       setSaveError('Falta la unidad o el operador para guardar el viaje.');
@@ -944,6 +1046,17 @@ export function DispatchPage() {
       setSaveError('Ningún envío del armado sigue disponible para guardar.');
       return;
     }
+
+    // Con el operador en otro viaje abierto se pide confirmación explícita
+    // antes de guardar, sin modal y sin perder el armado (E02-REQ-40, D-8).
+    const operatorOccupied = Boolean(availability?.operator || saveOperatorBusy);
+    const confirmOperatorBusy = options.confirmOperatorBusy === true;
+    if (operatorOccupied && !confirmOperatorBusy) {
+      setConfirmingOperatorBusy(true);
+      setSaveError(null);
+      return;
+    }
+
     setSaving(true);
     setSaveError(null);
     try {
@@ -954,7 +1067,8 @@ export function DispatchPage() {
         pivotShipmentId: pivotShipmentId ?? undefined,
         unitId,
         operatorId,
-        confirmOperatorBusy: false,
+        assistantIds,
+        confirmOperatorBusy,
         stops: toPayload(activeStops),
       });
       resetArmado();
@@ -968,11 +1082,45 @@ export function DispatchPage() {
       );
       await loadShipments({ silent: true });
     } catch (err) {
+      if (err instanceof ApiError && err.code === 'TRIP_UNIT_BUSY') {
+        // La unidad y el folio salen de `fields`, no del mensaje: así el aviso
+        // no repite el nombre de la unidad (E02-REQ-38).
+        setSaveUnitBusy({
+          unitCode: firstField(err, 'unitCode') ?? 'elegida',
+          folio: firstField(err, 'conflictTripNumber') ?? '',
+        });
+        // Un rechazo por unidad cierra la confirmación del operador: reenviarla
+        // volvería a chocar con el mismo índice.
+        setSaveOperatorBusy(null);
+        setConfirmingOperatorBusy(false);
+        return;
+      }
+      if (err instanceof ApiError && err.code === 'TRIP_OPERATOR_BUSY') {
+        // La lectura de disponibilidad no lo vio (o falló): el guardado decide
+        // y aquí se pide la misma confirmación explícita (E02-REQ-40).
+        setSaveOperatorBusy({
+          operatorName: firstField(err, 'operatorName') ?? 'El operador',
+          folio: firstField(err, 'conflictTripNumber') ?? '',
+        });
+        setConfirmingOperatorBusy(true);
+        return;
+      }
       setSaveError(formatApiError(err, 'No se pudo guardar el viaje.'));
       if (err instanceof ApiError && err.code === 'DRAFT_EXPIRED') setExpired(true);
     } finally {
       setSaving(false);
     }
+  };
+
+  const handleConfirmOperatorBusy = () => {
+    void handleSave({ confirmOperatorBusy: true });
+  };
+
+  const handleCancelOperatorBusy = () => {
+    setConfirmingOperatorBusy(false);
+    // Al desmontarse la banda, el foco no debe caer al `body`: vuelve al botón
+    // que abrió la confirmación.
+    saveButtonRef.current?.focus();
   };
 
   const handleSelect = (shipmentId: string) => {
@@ -1078,8 +1226,34 @@ export function DispatchPage() {
     });
   }, [sequenceViews, orderedLocalStops, shipmentById, plan, mapCenter]);
 
-  const centerColor = resolveCssColor('--primary', '#0B4F8A');
+  // Avisos de ocupación compuestos desde `fields` y desde la lectura de
+  // disponibilidad, nunca desde el mensaje del error: así no se repiten el
+  // nombre del operador ni el folio del viaje (E02-REQ-38, E02-REQ-40).
+  const selectedUnit = catalogs?.units.find((unit) => unit.id === unitId) ?? null;
+  const selectedOperator =
+    catalogs?.operators.find((operator) => operator.id === operatorId) ?? null;
 
+  const unitBusyNotice = saveUnitBusy
+    ? `La unidad ${saveUnitBusy.unitCode} ya tiene un viaje sin cerrar${
+        saveUnitBusy.folio ? ` (${saveUnitBusy.folio})` : ''
+      }. Elige otra.`
+    : availability?.unit
+      ? `La unidad ${selectedUnit?.code ?? 'elegida'} ya tiene un viaje sin cerrar (${formatTripFolio(
+          availability.unit.tripNumber,
+        )}). Elige otra.`
+      : null;
+
+  const operatorBusyNotice = saveOperatorBusy
+    ? saveOperatorBusy.folio
+      ? `${saveOperatorBusy.operatorName} ya va en el viaje ${saveOperatorBusy.folio}.`
+      : `${saveOperatorBusy.operatorName} ya va en otro viaje abierto.`
+    : availability?.operator
+      ? `${selectedOperator?.fullName ?? 'El operador'} ya va en el viaje ${formatTripFolio(
+          availability.operator.tripNumber,
+        )}.`
+      : null;
+
+  const centerColor = resolveCssColor('--primary', '#0B4F8A');
   /** Hex resuelto por envío: Google Maps no acepta `var()` en el trazo. */
   const legColorByClientId = useMemo(() => {
     const map = new Map<string, string>();
@@ -1224,6 +1398,11 @@ export function DispatchPage() {
               catalogs={catalogs}
               unitId={unitId}
               operatorId={operatorId}
+              assistantIds={assistantIds}
+              unitBusyNotice={unitBusyNotice}
+              operatorBusyNotice={operatorBusyNotice}
+              confirmingOperatorBusy={confirmingOperatorBusy}
+              saveButtonRef={saveButtonRef}
               selectedClientId={selectedStopClientId}
               onDepartureChange={handleDepartureChange}
               onExpire={handleExpire}
@@ -1235,8 +1414,11 @@ export function DispatchPage() {
               onReorder={handleReorderStop}
               onRemove={handleRemoveStop}
               onSelectStop={setSelectedStopClientId}
-              onUnitChange={setUnitId}
-              onOperatorChange={setOperatorId}
+              onUnitChange={handleUnitChange}
+              onOperatorChange={handleOperatorChange}
+              onAssistantToggle={handleAssistantToggle}
+              onConfirmOperatorBusy={handleConfirmOperatorBusy}
+              onCancelOperatorBusy={handleCancelOperatorBusy}
             />
           ) : (
             <>

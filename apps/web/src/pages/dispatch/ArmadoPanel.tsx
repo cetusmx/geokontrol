@@ -30,6 +30,12 @@ export interface ArmadoPanelProps {
   catalogs: DispatchCatalogs | null;
   unitId: string;
   operatorId: string;
+  assistantIds: string[];
+  unitBusyNotice: string | null;
+  operatorBusyNotice: string | null;
+  confirmingOperatorBusy: boolean;
+  /** Ref del botón `Guardar viaje`, para devolverle el foco al cancelar. */
+  saveButtonRef: React.RefObject<HTMLButtonElement | null>;
   selectedClientId: string | null;
   onDepartureChange: (value: string) => void;
   onExpire: () => void;
@@ -43,6 +49,9 @@ export interface ArmadoPanelProps {
   onSelectStop: (clientId: string) => void;
   onUnitChange: (unitId: string) => void;
   onOperatorChange: (operatorId: string) => void;
+  onAssistantToggle: (assistantId: string) => void;
+  onConfirmOperatorBusy: () => void;
+  onCancelOperatorBusy: () => void;
 }
 
 function formatDistanceLabel(meters: number): string {
@@ -87,6 +96,7 @@ export function ArmadoPanel(props: ArmadoPanelProps) {
         </button>
         <button
           type="button"
+          ref={props.saveButtonRef}
           onClick={props.onSave}
           disabled={saveDisabled}
           className="gk-focus h-8 cursor-pointer rounded-[8px] border border-[var(--primary)] bg-[var(--primary)] px-2.5 text-[12px] font-semibold text-[var(--primary-fg)] disabled:cursor-not-allowed disabled:opacity-50"
@@ -247,9 +257,16 @@ export function ArmadoPanel(props: ArmadoPanelProps) {
           catalogs={props.catalogs}
           unitId={props.unitId}
           operatorId={props.operatorId}
+          assistantIds={props.assistantIds}
+          unitBusyNotice={props.unitBusyNotice}
+          operatorBusyNotice={props.operatorBusyNotice}
+          confirmingOperatorBusy={props.confirmingOperatorBusy}
           disabled={disabled}
           onUnitChange={props.onUnitChange}
           onOperatorChange={props.onOperatorChange}
+          onAssistantToggle={props.onAssistantToggle}
+          onConfirmOperatorBusy={props.onConfirmOperatorBusy}
+          onCancelOperatorBusy={props.onCancelOperatorBusy}
         />
 
         <div

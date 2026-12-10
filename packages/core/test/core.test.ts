@@ -3,6 +3,8 @@ import {
   CancelOrderRequestSchema,
   CreateOrderRequestSchema,
   CreateUserRequestSchema,
+  CrewAvailabilityQuerySchema,
+  CrewAvailabilitySchema,
   CustomerSearchQuerySchema,
   CustomerSearchResponseSchema,
   ERROR_CODES,
@@ -15,6 +17,7 @@ import {
   PatchOrderRequestSchema,
   REDIRECT_MAP,
   ROLES,
+  SaveTripRequestSchema,
   UpdateCompanyRequestSchema,
   UpdateUserRequestSchema,
   ValidatePinRequestSchema,
@@ -433,5 +436,77 @@ describe('E01-S4 order edit, cancellation, and board-notice schemas', () => {
       ListBoardNoticesQuerySchema.safeParse({ since: '2026-12-08T10:00:00' }).success,
     ).toBe(false);
     expect(ListBoardNoticesQuerySchema.safeParse({ since: '2026-12-08' }).success).toBe(false);
+  });
+});
+
+describe('E02-S3 crew and occupancy schemas', () => {
+  const unitId = '01950000-0000-7000-8000-000000000001';
+  const operatorId = '01950000-0000-7000-8000-000000000002';
+  const assistantId = '01950000-0000-7000-8000-000000000003';
+  const tripId = '01950000-0000-7000-8000-000000000009';
+  const baseTrip = {
+    draftId: '01950000-0000-7000-8000-000000000010',
+    departureAt: '2026-12-10T14:00:00.000Z',
+    orderMode: 'manual' as const,
+    unitId,
+    operatorId,
+    stops: [
+      {
+        clientId: 's-1',
+        stopType: 'entrega' as const,
+        shipmentIds: ['01950000-0000-7000-8000-000000000011'],
+      },
+    ],
+  };
+
+  it('keeps assistantIds optional and leaves the cap of five to the backend', () => {
+    // Los guardados existentes no dejan de validar.
+    expect(SaveTripRequestSchema.safeParse(baseTrip).success).toBe(true);
+
+    // Sin tope en el esquema: seis ayudantes parsean y el backend responde
+    // TRIP_TOO_MANY_ASSISTANTS con su propio código (E02-REQ-37).
+    const six = SaveTripRequestSchema.parse({
+      ...baseTrip,
+      assistantIds: [
+        assistantId,
+        '01950000-0000-7000-8000-000000000004',
+        '01950000-0000-7000-8000-000000000005',
+        '01950000-0000-7000-8000-000000000006',
+        '01950000-0000-7000-8000-000000000007',
+        '01950000-0000-7000-8000-000000000008',
+      ],
+    });
+    expect(six.assistantIds).toHaveLength(6);
+
+    expect(
+      SaveTripRequestSchema.safeParse({ ...baseTrip, assistantIds: ['no-es-uuid'] }).success,
+    ).toBe(false);
+  });
+
+  it('describes the occupancy read with a null or an open trip reference', () => {
+    expect(CrewAvailabilitySchema.safeParse({ unit: null, operator: null }).success).toBe(true);
+    expect(
+      CrewAvailabilitySchema.safeParse({
+        unit: null,
+        operator: { tripId, tripNumber: 8, status: 'asignado' },
+      }).success,
+    ).toBe(true);
+    expect(
+      CrewAvailabilitySchema.safeParse({
+        unit: { tripId, tripNumber: 8, status: 'en_curso' },
+        operator: { tripId, tripNumber: 8, status: 'en_curso' },
+      }).success,
+    ).toBe(true);
+    expect(
+      CrewAvailabilitySchema.safeParse({
+        unit: { tripId, tripNumber: 8, status: 'en_camino' },
+        operator: null,
+      }).success,
+    ).toBe(false);
+
+    // Los dos parámetros son opcionales y, si llegan, deben ser uuid.
+    expect(CrewAvailabilityQuerySchema.safeParse({}).success).toBe(true);
+    expect(CrewAvailabilityQuerySchema.safeParse({ unitId, operatorId }).success).toBe(true);
+    expect(CrewAvailabilityQuerySchema.safeParse({ unitId: '07' }).success).toBe(false);
   });
 });

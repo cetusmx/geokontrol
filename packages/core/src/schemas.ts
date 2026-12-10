@@ -994,8 +994,38 @@ export const SaveTripRequestSchema = z.object({
   pivotShipmentId: z.string().uuid('pivotShipmentId inválido.').optional(),
   unitId: z.string().uuid('Selecciona la unidad.').optional().nullable(),
   operatorId: z.string().uuid('Selecciona el operador.').optional().nullable(),
+  /**
+   * Ayudantes en el orden elegido. El tope de cinco lo decide el backend para
+   * responder `TRIP_TOO_MANY_ASSISTANTS` en vez de un `VALIDATION_ERROR`
+   * genérico (E02-REQ-37).
+   */
+  assistantIds: z.array(z.string().uuid('assistantId inválido.')).optional(),
   confirmOperatorBusy: z.boolean().optional(),
   stops: z.array(PlanStopInputSchema).min(1, 'Agrega al menos una parada.').max(50),
 });
 export type SaveTripRequest = z.infer<typeof SaveTripRequestSchema>;
+
+/** Viaje abierto que ocupa una unidad o un operador (E02-REQ-38, E02-REQ-40). */
+export const CrewAvailabilityTripSchema = z.object({
+  tripId: z.string().uuid(),
+  tripNumber: z.number().int(),
+  status: TripStatusSchema,
+});
+export type CrewAvailabilityTrip = z.infer<typeof CrewAvailabilityTripSchema>;
+
+/**
+ * Ocupación leída antes de guardar: el viaje abierto de la unidad y del
+ * operador, sin filtrar por fecha. `null` cuando está libre.
+ */
+export const CrewAvailabilitySchema = z.object({
+  unit: CrewAvailabilityTripSchema.nullable(),
+  operator: CrewAvailabilityTripSchema.nullable(),
+});
+export type CrewAvailability = z.infer<typeof CrewAvailabilitySchema>;
+
+export const CrewAvailabilityQuerySchema = z.object({
+  unitId: z.string().uuid('unitId inválido.').optional(),
+  operatorId: z.string().uuid('operatorId inválido.').optional(),
+});
+export type CrewAvailabilityQuery = z.infer<typeof CrewAvailabilityQuerySchema>;
 
