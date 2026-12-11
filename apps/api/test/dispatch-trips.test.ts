@@ -655,9 +655,14 @@ function createTripPool() {
     }
     if (normalized.startsWith('SELECT id, trip_number, status FROM trips WHERE unit_id = $1')) {
       const unitId = String(params[0]);
-      const excludeTripId = params.length > 1 ? String(params[1]) : undefined;
+      const byDate = normalized.includes('operational_date = $2');
+      const excludeTripId = !byDate && params.length > 1 ? String(params[1]) : undefined;
       return emptyResult(
-        openTrips((trip) => trip.unit_id === unitId, excludeTripId)
+        openTrips(
+          (trip) =>
+            trip.unit_id === unitId && (!byDate || trip.operational_date === String(params[1])),
+          excludeTripId,
+        )
           .slice(0, 1)
           .map((trip) => ({
             id: trip.id,
@@ -895,6 +900,15 @@ function createTripPool() {
     }
 
     /* ---------------------- vida del viaje (E02-S5) --------------------- */
+    if (normalized.startsWith('SELECT o.id FROM orders o')) {
+      const tripId = String(params[0]);
+      const ids = new Set(
+        tripStopOrders
+          .filter((link) => tripStops.get(link.trip_stop_id)?.trip_id === tripId)
+          .map((link) => link.order_id),
+      );
+      return emptyResult([...ids].sort().map((id) => ({ id })));
+    }
     if (normalized.startsWith('SELECT status FROM orders WHERE id = $1')) {
       const order = orders.get(String(params[0]));
       return emptyResult(order ? [{ status: order.status }] : []);
@@ -1498,7 +1512,7 @@ interface OsrmPlanPayload {
   legsMeters?: number;
 }
 
-async function setupApp() {
+async function setupApp(options: { internalApiToken?: string } = {}) {
   const pool = createTripPool();
   const supervisor = await seedUser(pool, {
     username: 's.viajes',
@@ -1516,7 +1530,7 @@ async function setupApp() {
     pool,
     cookieSecure: false,
     appTimezone: TZ,
-    internalApiToken: INTERNAL_TOKEN,
+    internalApiToken: options.internalApiToken ?? INTERNAL_TOKEN,
     osrm: {
       baseUrl: 'http://osrm:5000',
       originSnapRadiusM: 500,
@@ -3961,6 +3975,159 @@ describe('E02-S5 huecos de la matriz', () => {
       expect(detail.stops).toHaveLength(0);
       expect(detail.trip.status).toBe('en_curso');
       expect(ctx.pool.orders.get(orderId)!.status).toBe('cancelado');
+    } finally {
+      await ctx.app.close();
+    }
+  });
+});
+
+describe('E02-S5 auditoría: costura, autoría y forma del viaje', () => {
+  async function tripWith(
+    ctx: Ctx,
+    stops: Array<{ lat: number; lng: number; folio: string }>,
+    departureAt?: string,
+  ) {
+    const seeded = stops.map((stop) =>
+      seedShipmentWithOrders(ctx.pool, {
+        lat: stop.lat,
+        lng: stop.lng,
+        orders: [{ erpFolio: stop.folio, customerName: `Cliente ${stop.folio}` }],
+      }),
+    );
+    const unit = seedUnit(ctx.pool, 'U-97');
+    const operator = seedOperator(ctx.pool, 'Ana Torres');
+    const draft = draftId();
+    await reserveDraft(
+      ctx,
+      draft,
+      seeded.map((item) => item.shipment.id),
+    );
+    ctx.setOsrmPlan({ stops: seeded.length, order: seeded.map((_, index) => index + 1) });
+    const saved = await post(ctx, '/api/v1/dispatch/trips', ctx.supervisorCookie, {
+      draftId: draft,
+      departureAt: departureAt ?? new Date().toISOString(),
+      orderMode: 'manual',
+      unitId: unit.id,
+      operatorId: operator.id,
+      stops: seeded.map((item, index) => entregaStop(`s-${index + 1}`, item.shipment.id)),
+    });
+    expect(saved.statusCode).toBe(201);
+    return {
+      detail: saved.body as unknown as TripDetail,
+      seeded,
+      unit,
+      operator,
+      stops: seeded.map((item, index) => entregaStop(`s-${index + 1}`, item.shipment.id)),
+    };
+  }
+
+  it('la costura queda cerrada cuando INTERNAL_API_TOKEN no está configurado', async () => {
+    const ctx = await setupApp({ internalApiToken: '' });
+    try {
+      const trip = await tripWith(ctx, [{ lat: 21.15, lng: -101.65, folio: 'F-9201' }]);
+      const url = '/api/v1/internal/dispatch/trips/start-by-unit';
+      const occurredAt = new Date().toISOString();
+
+      const noHeader = await postInternal(ctx, url, { unitId: trip.unit.id, occurredAt });
+      expect(noHeader.statusCode).toBe(401);
+      const anyToken = await postInternal(ctx, url, { unitId: trip.unit.id, occurredAt }, 'lo-que-sea');
+      expect(anyToken.statusCode).toBe(401);
+      expect(ctx.pool.trips.get(trip.detail.trip.id)!.status).toBe('asignado');
+    } finally {
+      await ctx.app.close();
+    }
+  });
+
+  it('la salida manual deja autor y hora, y la de telemetría no inventa autor', async () => {
+    const ctx = await setupApp();
+    try {
+      const manual = await tripWith(ctx, [{ lat: 21.15, lng: -101.65, folio: 'F-9202' }]);
+      const occurredAt = new Date(Date.now() - 60_000).toISOString();
+      const res = await post(
+        ctx,
+        `/api/v1/dispatch/trips/${manual.detail.trip.id}/depart`,
+        ctx.supervisorCookie,
+        { occurredAt },
+      );
+      expect(res.statusCode).toBe(200);
+      const record = ctx.pool.trips.get(manual.detail.trip.id)!;
+      expect(record.started_at?.toISOString().slice(0, 19)).toBe(occurredAt.slice(0, 19));
+      expect(record.started_by).toBe(ctx.supervisor.id);
+
+      const telemetry = await tripWith(ctx, [{ lat: 21.25, lng: -101.75, folio: 'F-9203' }]);
+      const telemetryAt = new Date(Date.now() - 30_000).toISOString();
+      const seam = await postInternal<{ started: boolean }>(
+        ctx,
+        '/api/v1/internal/dispatch/trips/start-by-unit',
+        { unitId: telemetry.unit.id, occurredAt: telemetryAt },
+        INTERNAL_TOKEN,
+      );
+      expect(seam.statusCode).toBe(200);
+      expect(seam.body.started).toBe(true);
+      const telemetryRecord = ctx.pool.trips.get(telemetry.detail.trip.id)!;
+      expect(telemetryRecord.started_at?.toISOString().slice(0, 19)).toBe(telemetryAt.slice(0, 19));
+      expect(telemetryRecord.started_by).toBeNull();
+    } finally {
+      await ctx.app.close();
+    }
+  });
+
+  it('la costura no arranca un viaje abierto de otro día', async () => {
+    const ctx = await setupApp();
+    try {
+      const yesterday = new Date(Date.now() - 26 * 3600_000).toISOString();
+      const trip = await tripWith(
+        ctx,
+        [{ lat: 21.15, lng: -101.65, folio: 'F-9204' }],
+        yesterday,
+      );
+      const seam = await postInternal<{ started: boolean; trip: unknown }>(
+        ctx,
+        '/api/v1/internal/dispatch/trips/start-by-unit',
+        { unitId: trip.unit.id, occurredAt: new Date().toISOString() },
+        INTERNAL_TOKEN,
+      );
+      expect(seam.statusCode).toBe(200);
+      expect(seam.body.started).toBe(false);
+      expect(seam.body.trip).toBeNull();
+      expect(ctx.pool.trips.get(trip.detail.trip.id)!.status).toBe('asignado');
+    } finally {
+      await ctx.app.close();
+    }
+  });
+
+  it('rechaza corregir la tripulación con un operador que ya va en otro viaje', async () => {
+    const ctx = await setupApp();
+    try {
+      const first = await tripWith(ctx, [{ lat: 21.15, lng: -101.65, folio: 'F-9205' }]);
+      const second = await tripWith(ctx, [{ lat: 21.25, lng: -101.75, folio: 'F-9206' }]);
+      const res = await patch(
+        ctx,
+        `/api/v1/dispatch/trips/${second.detail.trip.id}/crew`,
+        ctx.supervisorCookie,
+        { operatorId: first.operator.id },
+      );
+      expect(res.statusCode).toBe(409);
+      expect(res.body.code).toBe('TRIP_OPERATOR_BUSY');
+      expect(res.body.fields).toMatchObject({ conflictTripNumber: ['V-01'] });
+    } finally {
+      await ctx.app.close();
+    }
+  });
+
+  it('la edición no admite dejar el viaje sin entregas ni pedir una comida sola', async () => {
+    const ctx = await setupApp();
+    try {
+      const trip = await tripWith(ctx, [{ lat: 21.15, lng: -101.65, folio: 'F-9207' }]);
+      ctx.setOsrmPlan({ stops: 0 });
+      const res = await patch(
+        ctx,
+        `/api/v1/dispatch/trips/${trip.detail.trip.id}/stops`,
+        ctx.supervisorCookie,
+        { orderMode: 'manual', stops: [mealStop('s-comida')] },
+      );
+      expect(res.statusCode).toBe(400);
+      expect(res.body.code).toBe('STOP_TYPE_INVALID_FOR_TRIP');
     } finally {
       await ctx.app.close();
     }

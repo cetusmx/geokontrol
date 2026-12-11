@@ -2336,4 +2336,37 @@ describe('E02-S5 vida del viaje y cancelación', () => {
     expect(within(drawer).queryByRole('button', { name: 'Editar paradas' })).toBeNull();
     expect(within(drawer).queryByRole('button', { name: 'Corregir tripulación' })).toBeNull();
   });
-});
+
+  it('muestra el viaje en curso en solo lectura, con la corrección de tripulación', async () => {
+    const user = userEvent.setup();
+    const shipment = makeShipment({ id: 'ship-trip-7', orders: [makeOrder({ erpFolio: 'F-2007' })] });
+    const summary = buildSummary({
+      status: 'en_curso',
+      startedAt: new Date().toISOString(),
+      startSource: 'manual',
+    });
+    const detail = buildDetail(summary, [buildEntregaStop(0, shipment.id, 'F-2007')]);
+
+    setupFetch({
+      list: () => makeList([shipment]),
+      trips: () => ({
+        status: 200,
+        body: { items: [summary], counts: { total: 1 }, nextCursor: null } satisfies TripListResponse,
+      }),
+      tripDetail: () => ({ status: 200, body: detail }),
+    });
+
+    renderDispatch();
+    await screen.findByTestId('dispatch-today-count');
+    await user.click(screen.getByRole('tab', { name: /Viajes/ }));
+    await user.click(await screen.findByTestId('trip-row-1'));
+    const drawer = await screen.findByTestId('trip-detail-drawer');
+
+    expect(within(drawer).getByRole('button', { name: 'Corregir tripulación' })).toBeInTheDocument();
+    expect(within(drawer).queryByRole('button', { name: 'Anular viaje' })).toBeNull();
+    expect(within(drawer).queryByRole('button', { name: 'Editar paradas' })).toBeNull();
+    expect(within(drawer).queryByRole('button', { name: 'Registrar salida' })).toBeNull();
+    expect(
+      within(drawer).getByText('El viaje ya arrancó: se cierra al regreso.'),
+    ).toBeInTheDocument();
+  });});

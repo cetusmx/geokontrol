@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   formatTripFolio,
   type CatalogOperator,
@@ -68,6 +68,7 @@ export function TripsPanel(props: TripsPanelProps) {
   const [cancelReason, setCancelReason] = useState('');
   const [concludeOrderId, setConcludeOrderId] = useState<string | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
+  const detailSeqRef = useRef(0);
   const [busy, setBusy] = useState(false);
   const [crewEditing, setCrewEditing] = useState(false);
   const [crewOperatorId, setCrewOperatorId] = useState('');
@@ -77,17 +78,22 @@ export function TripsPanel(props: TripsPanelProps) {
 
   const loadDetail = useCallback(
     async (tripId: string) => {
+      const seq = detailSeqRef.current + 1;
+      detailSeqRef.current = seq;
       setDetailLoading(true);
       setDetailError(null);
       try {
         const res = await api.getTrip(tripId);
+        // Una respuesta vieja no pisa al viaje seleccionado ahora.
+        if (detailSeqRef.current !== seq) return;
         setDetail(res);
         props.onDetail?.(res);
       } catch (err) {
+        if (detailSeqRef.current !== seq) return;
         setDetail(null);
         setDetailError(formatApiError(err, 'No se pudo leer el viaje.'));
       } finally {
-        setDetailLoading(false);
+        if (detailSeqRef.current === seq) setDetailLoading(false);
       }
     },
     [],
@@ -97,6 +103,8 @@ export function TripsPanel(props: TripsPanelProps) {
     setConfirming(null);
     setCrewEditing(false);
     setActionError(null);
+    setDetail(null);
+    props.onDetail?.(null);
     if (!props.selectedTripId) {
       setDetail(null);
       props.onDetail?.(null);
@@ -246,7 +254,7 @@ export function TripsPanel(props: TripsPanelProps) {
                 {detailError && (
                   <p className="m-0 text-[12px] text-[var(--danger-fg)]">{detailError}</p>
                 )}
-                {detail && !detailLoading && (
+                {detail && detail.trip.id === trip.id && !detailLoading && (
                   <div className="flex flex-col gap-2">
                     <div className="flex flex-wrap items-center gap-2">
                       <strong className="font-mono text-[12.5px]">{formatTripFolio(trip.tripNumber)}</strong>

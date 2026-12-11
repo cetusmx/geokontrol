@@ -1779,7 +1779,9 @@ export async function listTrips(
   const date =
     options.date ?? getTodayInTimezone(options.appTimezone, options.now ?? new Date());
   const params: unknown[] = [date];
-  const filters = ['t.operational_date = $1'];
+  // El día operativo manda, pero un viaje abierto de un día anterior sigue
+  // ocupando su unidad y debe poder verse y atenderse (E02-REQ-39, tablero).
+  const filters = [`(t.operational_date = $1 OR t.status IN ('asignado', 'en_curso'))`];
   if (options.status) {
     params.push(options.status);
     filters.push(`t.status = $${params.length}`);
@@ -2095,6 +2097,9 @@ export async function updateTripStops(
       'Solo un viaje sin arrancar admite cambios de paradas u orden.',
     );
   }
+  // La forma del viaje se mantiene al editar: sin entregas solo vale la
+  // gasolinera como parada única (E02-REQ-33).
+  assertTripShape(options.stops);
   const departureAt = options.departureAt ?? new Date(current.planned_departure_at);
   const computed = await computeTripPlan(pool, options.osrmClient, {
     actorId: options.actorId,
@@ -2113,6 +2118,17 @@ export async function updateTripStops(
       );
     }
     const tripNumber = Number(trip.trip_number);
+    // Mismo orden de bloqueo que el guardado: pedidos por id ascendente.
+    await client.query(
+      `SELECT o.id
+       FROM orders o
+       JOIN trip_stop_orders tso ON tso.order_id = o.id
+       JOIN trip_stops ts ON ts.id = tso.trip_stop_id
+       WHERE ts.trip_id = $1
+       ORDER BY o.id ASC
+       FOR UPDATE OF o`,
+      [options.tripId],
+    );
     const existing = await loadTripOrderRows(client, options.tripId, true);
     const requiredShipments = [
       ...new Set(computed.stops.flatMap((stop) => stop.shipmentIds)),
@@ -2338,6 +2354,27 @@ export async function updateTripCrew(
       });
     }
 
+    // El operador de otro viaje abierto se rechaza: la corrección no tiene
+    // confirmación en línea y duplicarlo dejaría a un chofer en dos viajes
+    // (E02-REQ-26, E02-REQ-40).
+    const operatorBusy = await findOpenTrip(
+      client,
+      'operator_id',
+      options.operatorId,
+      options.tripId,
+    );
+    if (operatorBusy) {
+      throw new AppError(
+        409,
+        ERROR_CODES.TRIP_OPERATOR_BUSY,
+        `${operator.full_name} ya va en otro viaje abierto.`,
+        {
+          operatorName: [operator.full_name],
+          conflictTripNumber: [formatTripFolio(Number(operatorBusy.trip_number))],
+        },
+      );
+    }
+
     const assistants = await loadAssistantsForSave(client, options.assistantIds);
     const previousRes = await client.query<{ assistant_id: string; full_name: string }>(
       `SELECT ta.assistant_id, a.full_name, ta.position
@@ -2449,18 +2486,20 @@ export async function departTrip(pool: Pool, options: DepartTripOptions): Promis
  */
 export async function startTripByUnit(
   pool: Pool,
-  options: { unitId: string; occurredAt: Date },
+  options: { unitId: string; occurredAt: Date; appTimezone: string },
 ): Promise<StartByUnitResponse> {
+  const today = getTodayInTimezone(options.appTimezone, options.occurredAt);
   return withTransaction(pool, async (client) => {
     const res = await client.query<{ id: string; trip_number: number | string; status: string }>(
       `SELECT id, trip_number, status
        FROM trips
        WHERE unit_id = $1
          AND status IN ('asignado', 'en_curso')
+         AND operational_date = $2
        ORDER BY trip_number ASC
        LIMIT 1
        FOR UPDATE`,
-      [options.unitId],
+      [options.unitId, today],
     );
     const trip = res.rows[0];
     if (!trip) return { trip: null, started: false };
@@ -2512,7 +2551,31 @@ export async function cancelTrip(pool: Pool, options: CancelTripOptions): Promis
         'El viaje ya arrancó: se cierra al regreso.',
       );
     }
+    // Los pedidos se bloquean por id ascendente, el mismo orden que usa el
+    // guardado, para no cruzarse con otra escritura (AD-21).
+    await client.query(
+      `SELECT o.id
+       FROM orders o
+       JOIN trip_stop_orders tso ON tso.order_id = o.id
+       JOIN trip_stops ts ON ts.id = tso.trip_stop_id
+       WHERE ts.trip_id = $1
+       ORDER BY o.id ASC
+       FOR UPDATE OF o`,
+      [options.tripId],
+    );
     const rows = await loadTripOrderRows(client, options.tripId, true);
+    // Un pedido en otro estado no se toca: devolverlo a `capturado` resucitaría
+    // uno ya cancelado y la auditoría mentiría (E02-REQ-29).
+    const unexpected = rows.filter(
+      (row) => row.status !== 'asignado' && row.status !== 'cancelacion_solicitada',
+    );
+    if (unexpected.length > 0) {
+      throw new AppError(
+        409,
+        ERROR_CODES.SHIPMENT_CHANGED,
+        'Un pedido del viaje cambió de estado: vuelve a leerlo.',
+      );
+    }
     const returned = rows.filter((row) => row.status !== 'cancelacion_solicitada');
     const cancelled = rows.filter((row) => row.status === 'cancelacion_solicitada');
 
@@ -2657,14 +2720,26 @@ export async function concludeCancellation(
     : pre.stops;
   const assignments = shipmentsByStop(pre.rows);
   const remainingOrdersByShipment = ordersGroupedByShipment(pre.rows, options.orderId);
+  const remainingInputs = remainingStops.map((stop) =>
+    planInputFromStop(stop, assignments.get(stop.id) ?? []),
+  );
+  // Un viaje que se queda solo con paradas especiales no es válido: se anula
+  // en lugar de persistir una forma que `saveTrip` nunca aceptaría (E02-REQ-33).
+  let shapeValid = true;
+  if (remainingInputs.length > 0) {
+    try {
+      assertTripShape(remainingInputs);
+    } catch {
+      shapeValid = false;
+    }
+  }
+  const willCancelTrip = remainingStops.length === 0 || !shapeValid;
 
   let computed: ComputedPlan | null = null;
-  if (pre.trip.status === 'asignado' && remainingStops.length > 0) {
+  if (pre.trip.status === 'asignado' && !willCancelTrip) {
     computed = await computeTripPlan(pool, options.osrmClient, {
       actorId: options.actorId,
-      stops: remainingStops.map((stop) =>
-        planInputFromStop(stop, assignments.get(stop.id) ?? []),
-      ),
+      stops: remainingInputs,
       orderMode: pre.route.orderMode,
       departureAt: new Date(pre.trip.planned_departure_at),
     });
@@ -2719,7 +2794,7 @@ export async function concludeCancellation(
         await client.query('DELETE FROM trip_stops WHERE id = $1', [targetStop!.id]);
         stopRemoved = true;
       }
-    } else if (remainingStops.length === 0) {
+    } else if (willCancelTrip) {
       await client.query('DELETE FROM trip_stops WHERE trip_id = $1', [options.tripId]);
       await client.query(
         `UPDATE trips
@@ -2733,7 +2808,10 @@ export async function concludeCancellation(
         [
           options.tripId,
           options.actorId,
-          options.reason ?? 'Cancelación de la última parada del viaje.',
+          options.reason ??
+            (remainingStops.length === 0
+              ? 'Cancelación de la última parada del viaje.'
+              : 'El viaje se quedó sin paradas de entrega.'),
         ],
       );
       tripCancelled = true;
@@ -2743,8 +2821,12 @@ export async function concludeCancellation(
         eventType: 'trip_cancelled',
         payload: {
           tripNumber,
-          reason: options.reason ?? 'Cancelación de la última parada del viaje.',
-          cause: 'last_stop_cancelled',
+          reason:
+            options.reason ??
+            (remainingStops.length === 0
+              ? 'Cancelación de la última parada del viaje.'
+              : 'El viaje se quedó sin paradas de entrega.'),
+          cause: remainingStops.length === 0 ? 'last_stop_cancelled' : 'no_delivery_stops',
         },
         authorId: options.actorId,
       });

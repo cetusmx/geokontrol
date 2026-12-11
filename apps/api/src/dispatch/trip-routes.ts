@@ -334,7 +334,6 @@ export async function tripRoutes(
       return withTransaction(options.pool, (client) =>
         loadDispatchBoard(client, {
           since: request.query.since ? new Date(request.query.since) : undefined,
-          appTimezone: options.appTimezone,
         }),
       );
     },
@@ -355,6 +354,7 @@ export async function tripRoutes(
       return startTripByUnit(options.pool, {
         unitId: request.body.unitId.toLowerCase(),
         occurredAt: new Date(request.body.occurredAt),
+        appTimezone: options.appTimezone,
       });
     },
   );

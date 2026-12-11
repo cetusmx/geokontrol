@@ -522,6 +522,8 @@ export function DispatchPage() {
   const [board, setBoard] = useState<DispatchBoard | null>(null);
   const [boardRefreshKey, setBoardRefreshKey] = useState(0);
   const [editingTripId, setEditingTripId] = useState<string | null>(null);
+  // La edición nunca reserva: el armado reserva y el PATCH no (AD-24).
+  const editingTripIdRef = useRef<string | null>(null);
 
   const listSeqRef = useRef(0);
   const listAbortRef = useRef<AbortController | null>(null);
@@ -905,6 +907,7 @@ export function DispatchPage() {
     setSaveOperatorBusy(null);
     setConfirmingOperatorBusy(false);
     setEditingTripId(null);
+    editingTripIdRef.current = null;
   }, []);
 
   const handleStartArmado = () => {
@@ -944,7 +947,7 @@ export function DispatchPage() {
       orderMode: 'propuesto',
       departureAtIso: now,
       pivotShipmentId: selected.id,
-      reserve: true,
+      reserve: editingTripIdRef.current === null,
     });
   };
 
@@ -996,7 +999,7 @@ export function DispatchPage() {
       orderMode,
       departureAtIso: departureAt,
       pivotShipmentId,
-      reserve: true,
+      reserve: editingTripIdRef.current === null,
     });
   };
 
@@ -1027,7 +1030,7 @@ export function DispatchPage() {
       orderMode,
       departureAtIso: departureAt,
       pivotShipmentId,
-      reserve: true,
+      reserve: editingTripIdRef.current === null,
     });
   };
 
@@ -1116,7 +1119,7 @@ export function DispatchPage() {
         pivotShipmentId && next.some((stop) => stop.shipmentId === pivotShipmentId)
           ? pivotShipmentId
           : null,
-      reserve: true,
+      reserve: editingTripIdRef.current === null,
     });
   };
 
@@ -1130,7 +1133,7 @@ export function DispatchPage() {
       orderMode: 'manual',
       departureAtIso: departureAt,
       pivotShipmentId,
-      reserve: true,
+      reserve: editingTripIdRef.current === null,
     });
   };
 
@@ -1167,7 +1170,7 @@ export function DispatchPage() {
         orderMode,
         departureAtIso: iso,
         pivotShipmentId,
-        reserve: true,
+        reserve: editingTripIdRef.current === null,
       });
     }
   };
@@ -1185,7 +1188,7 @@ export function DispatchPage() {
       orderMode,
       departureAtIso: departureAt,
       pivotShipmentId,
-      reserve: true,
+      reserve: editingTripIdRef.current === null,
     });
   };
 
@@ -1293,6 +1296,7 @@ export function DispatchPage() {
         label: stop.label,
       }));
       setEditingTripId(detail.trip.id);
+      editingTripIdRef.current = detail.trip.id;
       // El cálculo del plan no persiste: el id del viaje sirve como armado.
       setDraftId(detail.trip.id);
       setPivotShipmentId(null);
@@ -2188,7 +2192,7 @@ export function DispatchPage() {
                 : 'Mapa · ruta del envío seleccionado'}
           </span>
 
-          {activeTab === 'viajes' ? (
+          {activeTab === 'viajes' && !inArmado ? (
             visibleTrip ? (
               <PlanMap
                 center={visibleTrip.departureCenter}

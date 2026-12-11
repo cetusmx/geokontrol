@@ -183,10 +183,32 @@ context:
 - Enmiendas de UX registradas: `Registrar salida` como cuarta acción del drawer y sin botón `＋ Nuevo viaje` en `Viajes`. Ambas van al `.memlog.md` de la épica.
 - Integración contra PostgreSQL **no ejecutada** en esta corrida: no hay `TEST_DATABASE_URL` ni base disponible. Las filas de la matriz se cubren con el doble de `Pool` en `dispatch-trips.test.ts` (16 pruebas nuevas entre S5 y sus huecos) y la integración queda pendiente para quien tenga la base.
 - Correcciones de la revisión (`quick`, 15 hallazgos): token interno documentado en `.env.example` y compose; catálogos leídos al montar la página; tripulación en solo lectura dentro de «Editando viaje»; estados separados para motivo de anulación y pedido a concluir; edición que reenvía todos los envíos de la parada; tablero acotado al día operativo; huella de paradas/pedidos revalidada en la conclusión; payload de `cancellation_concluded` completo; región viva montada siempre; el drawer relee tras un rechazo y el motivo es obligatorio en la UI.
+- Correcciones de la auditoría de tres lentes (bloqueantes): secuencia e identidad de viaje en el drawer; la edición ya no reserva en ninguna interacción (`editingTripIdRef`); forma del viaje validada al editar y al concluir; ocupación del operador comprobada al corregir tripulación; tablero y listado ven los viajes abiertos de días anteriores; la costura no arranca viajes de otro día; la anulación rechaza estados inesperados y bloquea pedidos por id; el mapa del armado manda en modo edición. Seis pruebas nuevas de API y una web cubren token sin configurar, autoría de la salida, costura de otro día, operador ocupado, forma inválida y drawer `en_curso`.
 
 ## Plan Change Log
 
 ## Review Triage Log
+
+Auditoría de tres lentes (adversarial, casos límite, huecos de verificación), 2026-12-10, sobre el diff completo. 45 hallazgos con solapes: los bloqueantes y los de integridad se corrigieron en esta pasada; el resto queda diferido con entrada propia.
+
+| Finding | Verdict | Route | Evidence and action |
+|---|---|---|---|
+| El drawer pintaba un viaje y actuaba sobre otro (sin secuencia al leer el detalle) | high | patch | `TripsPanel.tsx:78-106,257`. Secuencia en `loadDetail`, `detail` se limpia al cambiar de viaje y el cuerpo exige `detail.trip.id === trip.id`. |
+| Editar paradas creaba reservas fantasma con `draft_id` = viaje | high | patch | `DispatchPage.tsx:526,950-1191`. `editingTripIdRef` apaga `reserve` en todas las llamadas de la edición; el `PATCH` no reserva ni libera nada. |
+| Editar o concluir podía dejar el viaje sin entregas (solo comida o almacén) | high | patch | `trips.ts:2100,2655-2700`. `assertTripShape` en la edición y, en la conclusión, un viaje que se queda sin entregas y no es gasolinera única se anula. |
+| Corregir tripulación no miraba la ocupación del operador | high | patch | `trips.ts:2333`. `findOpenTrip` con exclusión del propio viaje → `409 TRIP_OPERATOR_BUSY` con folio en `fields`. |
+| El tablero y el listado acotados a hoy ocultaban un viaje abierto de ayer con cancelación pendiente | high | patch | `board.ts:44-62`, `trips.ts:1790`. El tablero ya no filtra por día y `listTrips` incluye los viajes abiertos de días anteriores. |
+| `start-by-unit` arrancaba un viaje abierto de otro día | high | patch | `trips.ts:2457`. Filtra por el día operativo de `occurredAt`. |
+| `cancelTrip` forzaba `capturado` a cualquier pedido que no estuviera en `cancelacion_solicitada` | high | patch | `trips.ts:2530`. Estados inesperados → `409 SHIPMENT_CHANGED`; los pedidos se bloquean por id ascendente como en el guardado. |
+| El sondeo de 30 s no refrescaba lista ni drawer | medium | defer | `DispatchPage.tsx:1270-1274`. Entrada en `deferred-work.md`. |
+| Un fallo de lectura del tablero se veía como «sin avisos» | medium | defer | `DispatchPage.tsx:1250-1258`. Entrada en `deferred-work.md`. |
+| Más de 50 viajes deja `Atender` sin drawer | medium | defer | `TripsPanel.tsx:213`, `trips.ts:1780`. Entrada en `deferred-work.md` (paginación). |
+| La salida editada puede cambiar de día operativo | medium | defer | `trips.ts:2254-2267`. Entrada en `deferred-work.md`. |
+| La copia de la anulación promete devolver todos los pedidos aunque uno quede `cancelado` | medium | defer | `TripsPanel.tsx:428-430`. Entrada en `deferred-work.md`. |
+| El motivo sigue siendo opcional en el contrato | medium | accept | La UI lo exige; el contrato de la épica lo declara opcional. Se deja así para no romper clientes futuros y la decisión queda en el memlog. |
+| Inconsistencias de DTO: código del conflicto de huella, respaldo de ruta en el listado y validación del cursor | low | defer | `trips.ts:1800-1805,1830,2686`. Entrada en `deferred-work.md`. |
+| El mapa en modo edición seguía mostrando la ruta guardada | medium | patch | `DispatchPage.tsx:2196`. El mapa del armado se evalúa antes que el del viaje. |
+| Sin prueba del token sin configurar, de la autoría de la salida, del operador ocupado, de la forma inválida ni del drawer `en_curso` | medium | patch | `dispatch-trips.test.ts` (6 pruebas nuevas) y `dispatch.test.tsx` (1 prueba nueva). |
 
 Quick lens (`quick`), pass 1, build review (1 reviewer, inspection only). 15 findings: 6 high, 7 medium, 1 low, 0 false. Todos verificados y corregidos; sin loopback (ningún intent_gap ni bad_plan).
 
