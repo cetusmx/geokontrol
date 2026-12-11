@@ -911,30 +911,35 @@ export type CreateCatalogAssistantRequest = z.infer<typeof CreateCatalogAssistan
  * Edición parcial. Un cuerpo vacío no lo rechaza Zod: la ruta responde
  * `400 EMPTY_PATCH_PAYLOAD` como los pedidos, y `isActive` es la baja lógica.
  */
-export const UpdateCatalogUnitRequestSchema = z.object({
-  code: CatalogCodeSchema.optional(),
-  plate: patchNullableTrimmed(30),
-  isActive: z.boolean().optional(),
-});
+export const UpdateCatalogUnitRequestSchema = z
+  .object({
+    code: CatalogCodeSchema.optional(),
+    plate: patchNullableTrimmed(30),
+    isActive: z.boolean().optional(),
+  })
+  .strict();
 export type UpdateCatalogUnitRequest = z.infer<typeof UpdateCatalogUnitRequestSchema>;
 
-export const UpdateCatalogOperatorRequestSchema = z.object({
-  fullName: CatalogFullNameSchema.optional(),
-  phone: patchNullableTrimmed(30),
-  isActive: z.boolean().optional(),
-});
+export const UpdateCatalogOperatorRequestSchema = z
+  .object({
+    fullName: CatalogFullNameSchema.optional(),
+    phone: patchNullableTrimmed(30),
+    isActive: z.boolean().optional(),
+  })
+  .strict();
 export type UpdateCatalogOperatorRequest = z.infer<typeof UpdateCatalogOperatorRequestSchema>;
 
-export const UpdateCatalogAssistantRequestSchema = z.object({
-  fullName: CatalogFullNameSchema.optional(),
-  isActive: z.boolean().optional(),
-});
+export const UpdateCatalogAssistantRequestSchema = z
+  .object({
+    fullName: CatalogFullNameSchema.optional(),
+    isActive: z.boolean().optional(),
+  })
+  .strict();
 export type UpdateCatalogAssistantRequest = z.infer<typeof UpdateCatalogAssistantRequestSchema>;
 
 export const CatalogEntryIdParamsSchema = z.object({
   id: z.string().uuid('ID del catálogo inválido.'),
 });
-
 
 export const PlanStopInputSchema = z.object({
   clientId: z.string().trim().min(1, 'clientId es obligatorio.').max(100),

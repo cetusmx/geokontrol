@@ -560,6 +560,13 @@ describe('E09-S1 admin catalog schemas', () => {
     expect(UpdateCatalogAssistantRequestSchema.parse({ fullName: 'Nuevo Nombre' })).toEqual({
       fullName: 'Nuevo Nombre',
     });
+    // `.strict()`: un campo mal escrito se rechaza como dato inválido y no se
+    // confunde con un cuerpo vacío (EMPTY_PATCH_PAYLOAD).
+    expect(UpdateCatalogUnitRequestSchema.safeParse({ codee: 'U-07' }).success).toBe(false);
+    expect(UpdateCatalogOperatorRequestSchema.safeParse({ name: 'Luis' }).success).toBe(false);
+    expect(UpdateCatalogAssistantRequestSchema.safeParse({ phone: '477 000 0000' }).success).toBe(
+      false,
+    );
     expect(CatalogEntryIdParamsSchema.safeParse({ id: unitId }).success).toBe(true);
     expect(CatalogEntryIdParamsSchema.safeParse({ id: 'U-01' }).success).toBe(false);
   });

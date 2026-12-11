@@ -580,9 +580,11 @@ async function setup() {
 type Ctx = Awaited<ReturnType<typeof setup>>;
 
 describe('E09-S1 administración de catálogos operativos (doble de Pool)', () => {
-  it('responde 403 FORBIDDEN a un rol que no es administrador', async () => {
+  it('responde 403 FORBIDDEN a un rol que no es administrador en las siete rutas', async () => {
     const ctx: Ctx = await setup();
     const unit = seedUnit(ctx.pool, { code: 'U-01' });
+    const operator = seedOperator(ctx.pool, { fullName: 'Luis Ramírez' });
+    const assistant = seedAssistant(ctx.pool, { fullName: 'Jorge Salas' });
 
     const read = await ctx.app.inject({
       method: 'GET',
@@ -592,25 +594,39 @@ describe('E09-S1 administración de catálogos operativos (doble de Pool)', () =
     expect(read.statusCode).toBe(403);
     expect(read.json().code).toBe('FORBIDDEN');
 
-    const create = await ctx.app.inject({
-      method: 'POST',
-      url: '/api/v1/admin/catalogos/unidades',
-      cookies: ctx.supervisorCookie,
-      payload: { code: 'U-02' },
-    });
-    expect(create.statusCode).toBe(403);
-    expect(create.json().code).toBe('FORBIDDEN');
-    expect(ctx.pool.units.size).toBe(1);
+    const lists = [
+      { list: 'unidades', create: { code: 'U-02' }, id: unit.id },
+      { list: 'operadores', create: { fullName: 'Prohibido' }, id: operator.id },
+      { list: 'ayudantes', create: { fullName: 'Prohibido' }, id: assistant.id },
+    ] as const;
 
-    const patch = await ctx.app.inject({
-      method: 'PATCH',
-      url: `/api/v1/admin/catalogos/unidades/${unit.id}`,
-      cookies: ctx.supervisorCookie,
-      payload: { isActive: false },
-    });
-    expect(patch.statusCode).toBe(403);
-    expect(patch.json().code).toBe('FORBIDDEN');
+    for (const entry of lists) {
+      const create = await ctx.app.inject({
+        method: 'POST',
+        url: `/api/v1/admin/catalogos/${entry.list}`,
+        cookies: ctx.supervisorCookie,
+        payload: entry.create,
+      });
+      expect(create.statusCode).toBe(403);
+      expect(create.json().code).toBe('FORBIDDEN');
+
+      const patch = await ctx.app.inject({
+        method: 'PATCH',
+        url: `/api/v1/admin/catalogos/${entry.list}/${entry.id}`,
+        cookies: ctx.supervisorCookie,
+        payload: { isActive: false },
+      });
+      expect(patch.statusCode).toBe(403);
+      expect(patch.json().code).toBe('FORBIDDEN');
+    }
+
+    // Ninguna escritura ocurrió.
+    expect(ctx.pool.units.size).toBe(1);
+    expect(ctx.pool.operators.size).toBe(1);
+    expect(ctx.pool.assistants.size).toBe(1);
     expect(ctx.pool.units.get(unit.id)!.is_active).toBe(true);
+    expect(ctx.pool.operators.get(operator.id)!.is_active).toBe(true);
+    expect(ctx.pool.assistants.get(assistant.id)!.is_active).toBe(true);
 
     await ctx.app.close();
   });
@@ -810,23 +826,35 @@ describe('E09-S1 administración de catálogos operativos (doble de Pool)', () =
     expect(assistantWithoutName.json().fields.fullName).toBeDefined();
 
     const unknown = crypto.randomUUID();
-    const emptyPatch = await ctx.app.inject({
-      method: 'PATCH',
-      url: `/api/v1/admin/catalogos/ayudantes/${unknown}`,
-      cookies: ctx.adminCookie,
-      payload: {},
-    });
-    expect(emptyPatch.statusCode).toBe(400);
-    expect(emptyPatch.json().code).toBe('EMPTY_PATCH_PAYLOAD');
+    for (const list of ['unidades', 'operadores', 'ayudantes'] as const) {
+      const emptyPatch = await ctx.app.inject({
+        method: 'PATCH',
+        url: `/api/v1/admin/catalogos/${list}/${unknown}`,
+        cookies: ctx.adminCookie,
+        payload: {},
+      });
+      expect(emptyPatch.statusCode).toBe(400);
+      expect(emptyPatch.json().code).toBe('EMPTY_PATCH_PAYLOAD');
 
-    const notFoundPatch = await ctx.app.inject({
+      const notFoundPatch = await ctx.app.inject({
+        method: 'PATCH',
+        url: `/api/v1/admin/catalogos/${list}/${unknown}`,
+        cookies: ctx.adminCookie,
+        payload: list === 'ayudantes' ? { fullName: 'Nadie' } : { isActive: false },
+      });
+      expect(notFoundPatch.statusCode).toBe(404);
+      expect(notFoundPatch.json().code).toBe('CATALOG_ENTRY_NOT_FOUND');
+    }
+
+    // Un campo mal escrito no se confunde con un cuerpo vacío.
+    const typo = await ctx.app.inject({
       method: 'PATCH',
-      url: `/api/v1/admin/catalogos/ayudantes/${unknown}`,
+      url: `/api/v1/admin/catalogos/unidades/${unknown}`,
       cookies: ctx.adminCookie,
-      payload: { fullName: 'Nadie' },
+      payload: { codee: 'U-07' },
     });
-    expect(notFoundPatch.statusCode).toBe(404);
-    expect(notFoundPatch.json().code).toBe('CATALOG_ENTRY_NOT_FOUND');
+    expect(typo.statusCode).toBe(400);
+    expect(typo.json().code).toBe('VALIDATION_ERROR');
 
     await ctx.app.close();
   });

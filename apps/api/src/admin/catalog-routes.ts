@@ -25,14 +25,12 @@ import {
   type AdminWarehouse,
 } from '@geokontrol/core';
 import { withTransaction, type DbClient } from '../db.js';
+import { DEFAULT_STOP_SERVICE_MINUTES } from '../dispatch/plan.js';
+import { DEFAULT_RESERVATION_MINUTES } from '../dispatch/reservations.js';
 
 export interface AdminCatalogRoutesOptions {
   pool: Pool;
 }
-
-/** Respaldo de los parámetros cuando la fila única aún no existe (E02-REQ-18). */
-const FALLBACK_STOP_SERVICE_MINUTES = 15;
-const FALLBACK_RESERVATION_MINUTES = 20;
 
 interface UnitRow {
   id: string;
@@ -152,8 +150,8 @@ function mapWarehouse(row: WarehouseRow): AdminWarehouse {
 function mapSettings(row: DispatchSettingsRow | undefined): AdminDispatchSettings {
   if (!row) {
     return {
-      stopServiceMinutes: FALLBACK_STOP_SERVICE_MINUTES,
-      dispatchReservationMinutes: FALLBACK_RESERVATION_MINUTES,
+      stopServiceMinutes: DEFAULT_STOP_SERVICE_MINUTES,
+      dispatchReservationMinutes: DEFAULT_RESERVATION_MINUTES,
       updatedAt: null,
       updatedByName: null,
     };
@@ -161,11 +159,11 @@ function mapSettings(row: DispatchSettingsRow | undefined): AdminDispatchSetting
   return {
     stopServiceMinutes:
       row.stop_service_minutes === null || row.stop_service_minutes === undefined
-        ? FALLBACK_STOP_SERVICE_MINUTES
+        ? DEFAULT_STOP_SERVICE_MINUTES
         : Number(row.stop_service_minutes),
     dispatchReservationMinutes:
       row.dispatch_reservation_minutes === null || row.dispatch_reservation_minutes === undefined
-        ? FALLBACK_RESERVATION_MINUTES
+        ? DEFAULT_RESERVATION_MINUTES
         : Number(row.dispatch_reservation_minutes),
     updatedAt: row.dispatch_settings_updated_at
       ? new Date(row.dispatch_settings_updated_at).toISOString()
@@ -302,7 +300,7 @@ export async function adminCatalogRoutes(
         response: { 200: AdminCatalogsSchema },
       },
     },
-    async () => loadAdminCatalogs(options.pool),
+    async () => withTransaction(options.pool, (client) => loadAdminCatalogs(client)),
   );
 
   /* ------------------------------ unidades ----------------------------- */

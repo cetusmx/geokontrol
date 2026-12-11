@@ -3515,7 +3515,7 @@ describe.skipIf(!TEST_DB_URL)('PostgreSQL 18 integration & concurrency suite', (
     const ensureUser = async (
       username: string,
       fullName: string,
-      role: 'supervisor' | 'vendedor',
+      role: 'supervisor' | 'vendedor' | 'administrador',
     ): Promise<void> => {
       const existing = await pool.query<{ id: string }>(
         `SELECT id FROM users WHERE lower(username) = lower($1)`,
@@ -3532,6 +3532,7 @@ describe.skipIf(!TEST_DB_URL)('PostgreSQL 18 integration & concurrency suite', (
     };
     await ensureUser('s.catalogos', 'Sofía Catálogos', 'supervisor');
     await ensureUser('v.catalogos', 'Vendedor Catálogos', 'vendedor');
+    await ensureUser('a.catalogos', 'Ana Administradora', 'administrador');
 
     const login = async (username: string, password: string) => {
       const res = await app.inject({
@@ -3546,14 +3547,20 @@ describe.skipIf(!TEST_DB_URL)('PostgreSQL 18 integration & concurrency suite', (
     const adminCookie = await login('r.salazar', 'AdminPassword123!');
     const supervisorCookie = await login('s.catalogos', 'CatalogFinal123!');
     const vendorCookie = await login('v.catalogos', 'CatalogFinal123!');
+    const secondAdminCookie = await login('a.catalogos', 'CatalogFinal123!');
     const adminAuth = { [SESSION_COOKIE_NAME]: adminCookie };
     const supervisorAuth = { [SESSION_COOKIE_NAME]: supervisorCookie };
     const vendorAuth = { [SESSION_COOKIE_NAME]: vendorCookie };
+    const secondAdminAuth = { [SESSION_COOKIE_NAME]: secondAdminCookie };
 
     const adminRow = await pool.query<{ id: string }>(
       `SELECT id FROM users WHERE lower(username) = 'r.salazar'`,
     );
     const adminId = adminRow.rows[0]!.id;
+    const secondAdminRow = await pool.query<{ id: string }>(
+      `SELECT id FROM users WHERE lower(username) = 'a.catalogos'`,
+    );
+    const secondAdminId = secondAdminRow.rows[0]!.id;
 
     const osrmMockPlan = async (url: string) => {
       const isTrip = url.includes('/trip/v1/driving/');
@@ -3646,6 +3653,85 @@ describe.skipIf(!TEST_DB_URL)('PostgreSQL 18 integration & concurrency suite', (
       expect(audit.rows[0]!.created_at).toBeInstanceOf(Date);
       expect(audit.rows[0]!.updated_at).toBeInstanceOf(Date);
     }
+
+    // ---- Orden fijo por SQL y autor resuelto en las tres listas (E09-REQ-01, 26) ----
+    const extraUnitRes = await app.inject({
+      method: 'POST',
+      url: '/api/v1/admin/catalogos/unidades',
+      cookies: adminAuth,
+      payload: { code: 'CAT-00' },
+    });
+    expect(extraUnitRes.statusCode, JSON.stringify(extraUnitRes.json())).toBe(201);
+    const extraUnit = extraUnitRes.json() as { id: string };
+
+    const extraOperatorRes = await app.inject({
+      method: 'POST',
+      url: '/api/v1/admin/catalogos/operadores',
+      cookies: adminAuth,
+      payload: { fullName: 'Abel Catálogo' },
+    });
+    expect(extraOperatorRes.statusCode, JSON.stringify(extraOperatorRes.json())).toBe(201);
+
+    const extraAssistantRes = await app.inject({
+      method: 'POST',
+      url: '/api/v1/admin/catalogos/ayudantes',
+      cookies: adminAuth,
+      payload: { fullName: 'Abel Ayudante' },
+    });
+    expect(extraAssistantRes.statusCode, JSON.stringify(extraAssistantRes.json())).toBe(201);
+
+    const ordered = await app.inject({
+      method: 'GET',
+      url: '/api/v1/admin/catalogos',
+      cookies: adminAuth,
+    });
+    expect(ordered.statusCode).toBe(200);
+    const orderedBody = ordered.json() as {
+      units: Array<{ id: string; code: string; updatedByName: string | null }>;
+      operators: Array<{ fullName: string; updatedByName: string | null }>;
+      assistants: Array<{ id: string; fullName: string; updatedByName: string | null }>;
+    };
+    const unitCodes = orderedBody.units.map((row) => row.code);
+    expect(unitCodes.indexOf('CAT-00')).toBeLessThan(unitCodes.indexOf('CAT-01'));
+    const operatorNames = orderedBody.operators.map((row) => row.fullName);
+    expect(operatorNames.indexOf('Abel Catálogo')).toBeLessThan(
+      operatorNames.indexOf('Catalina Operadora'),
+    );
+    const assistantNames = orderedBody.assistants.map((row) => row.fullName);
+    expect(assistantNames.indexOf('Abel Ayudante')).toBeLessThan(
+      assistantNames.indexOf('Ayudante Catálogo'),
+    );
+    expect(orderedBody.units.find((row) => row.id === unit.id)!.updatedByName).toBe(
+      'Roberto Salazar',
+    );
+    expect(
+      orderedBody.operators.find((row) => row.fullName === 'Catalina Operadora')!.updatedByName,
+    ).toBe('Roberto Salazar');
+    expect(orderedBody.assistants.find((row) => row.id === assistant.id)!.updatedByName).toBe(
+      'Roberto Salazar',
+    );
+
+    // ---- Una edición de otro administrador mueve autor y hora (E09-REQ-03, 26) ----
+    const editedBySecond = await app.inject({
+      method: 'PATCH',
+      url: `/api/v1/admin/catalogos/unidades/${extraUnit.id}`,
+      cookies: secondAdminAuth,
+      payload: { plate: 'GTO-0000-Z' },
+    });
+    expect(editedBySecond.statusCode, JSON.stringify(editedBySecond.json())).toBe(200);
+    expect(editedBySecond.json().updatedByName).toBe('Ana Administradora');
+
+    const auditAfterEdit = await pool.query<{
+      updated_by: string;
+      created_by: string;
+      moved: boolean;
+    }>(
+      `SELECT updated_by, created_by, updated_at > created_at AS moved FROM units WHERE id = $1`,
+      [extraUnit.id],
+    );
+    expect(auditAfterEdit.rows[0]!.updated_by).toBe(secondAdminId);
+    expect(auditAfterEdit.rows[0]!.created_by).toBe(adminId);
+    expect(auditAfterEdit.rows[0]!.moved).toBe(true);
 
     // ---- Edición con autor y hora, y viaje abierto que usa la fila ----
     const today = getTodayInTimezone('America/Mexico_City');

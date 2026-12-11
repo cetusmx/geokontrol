@@ -138,6 +138,7 @@ context:
 - **Pruebas.** `apps/api/test/admin-catalogs.test.ts` (doble de `Pool` propio, 6 casos) y `apps/web/test/admin-catalogos.test.tsx` (17 casos) son nuevos; `apps/api/test/api.integration.test.ts` suma un caso autosuficiente que siembra su admin/usuarios/empresa y cubre auditoría, autor resuelto, desactivación y viaje abierto intacto. `packages/core/test/core.test.ts` cubre los esquemas nuevos.
 - **Verificación.** `pnpm test` verde (core 21, api 80 + 13 de integración omitidos, web 79), `pnpm typecheck` y `pnpm build` sin errores. El caso de integración se ejecutó contra un PostgreSQL 18 desechable con `TEST_DATABASE_URL`: 12 de 13 casos verdes; el caso `E02-S5` falla por una condición de hora del día ya existente (el tablero compara la salida planeada de mediodía contra `now()` y la corrida fue de madrugada), ajena a esta historia y reproducible sin estos cambios.
 - **Auditoría de la matriz (implementación).** El `colSpan` de los formularios contaba una columna de más (ahora `4 + columna secundaria`). Se sumaron tres casos web que faltaban para cerrar la matriz: franja de error de carga con `Reintentar`, alta cerrada al editar otra fila y desactivación desde la tabla; la suite web pasa de 76 a 79 casos.
+- **Revisión de código, grupo 1 (API y core).** Los respaldos 15/20 ahora se importan de `dispatch/plan.ts` y `dispatch/reservations.ts`; el `GET` corre dentro de `withTransaction` para leer las seis listas del mismo snapshot; los tres esquemas de actualización usan `.strict()`; y las pruebas ganaron el orden y el autor de las tres listas y una edición hecha por un segundo administrador contra PostgreSQL. El caso E09 de la integración se ejecutó en un contenedor `postgres:18-alpine` desechable y pasa; el único fallo de esa corrida es el caso `E02-S5` (compara una salida planeada de mediodía contra el reloj y no encuentra el aviso por la mañana), ajeno a esta historia.
 
 ## Plan Change Log
 
@@ -177,3 +178,18 @@ Quick lens (`quick`), pass 1, build review. No loopback: no `intent_gap` or `bad
 - `pnpm --filter @geokontrol/web test` -- expected: `admin-catalogos.test.tsx` verde.
 - `pnpm typecheck` y `pnpm build` -- expected: sin errores.
 - `$env:TEST_DATABASE_URL='postgres://…'; pnpm --filter @geokontrol/api test` -- expected: el caso de `E09-REQ-03/25/26` e `INV-15` verde contra PostgreSQL.
+
+## Code Review
+
+### 2026-12-11 — Grupo 1 de 3 (API y core): 0 decision-needed, 8 patch, 0 defer, 20 rechazados.
+
+- [x] [Review][Patch] El orden y el autor resuelto sólo se prueban contra un doble que los implementa [apps/api/test/admin-catalogs.test.ts:108-111,173-219,636-650] — añadir a la integración PostgreSQL el orden exacto de `code`/`fullName` y `updatedByName` de las tres listas.
+- [x] [Review][Patch] La edición nunca se prueba con otro autor ni con la hora avanzando [apps/api/src/admin/catalog-routes.ts:375-376] — crear como un administrador y editar como otro, afirmando `updatedByName` y las columnas de auditoría.
+- [x] [Review][Patch] `403`, cuerpo vacío e id inexistente se afirman en un subconjunto de rutas [apps/api/test/admin-catalogs.test.ts:583-616,813-829] — recorrer las tres listas en ambas pruebas.
+- [x] [Review][Patch] Los respaldos 15/20 se repiten una cuarta vez [apps/api/src/admin/catalog-routes.ts:11-13] — importar las constantes de `dispatch`.
+- [x] [Review][Patch] La lectura del catálogo no corre en una transacción [apps/api/src/admin/catalog-routes.ts:303-312] — servir el GET con `withTransaction`.
+- [x] [Review][Patch] Un campo mal escrito en PATCH se reporta como cuerpo vacío [packages/core/src/schemas.ts] — `.strict()` en los tres esquemas de actualización.
+- [x] [Review][Patch] Seis consultas independientes en serie [apps/api/src/admin/catalog-routes.ts:216-289] — aplicado sólo el snapshot: `Promise.all` sobre un cliente de `pg` emite la deprecación de consultas concurrentes y se retiró, así que la lectura queda secuencial dentro de la transacción.
+- [x] [Review][Patch] Línea en blanco de más en los esquemas [packages/core/src/schemas.ts:920-921] — dejar una sola.
+
+**Rechazados (20):** R1 listas escribibles limitadas a tres (alcance de la historia); R2 desactivar en viaje abierto (lo exige `E09-REQ-25`); R4 duplicación de la lectura (diferencia intencional, unificar añade abstracción); R5 `23505` sin nombre de restricción (sólo existe `units_code_uidx`); R6 sobre de respuesta (decisión del plan; envolver cambia superficie pública); R7 rutas mezcladas (las fija la nota del ticket); R8 nombres repetidos (sin requisito de unicidad); R10 `iso()` (columna `NOT NULL`); R11 `loading_minutes` (columna `NOT NULL DEFAULT 30`); R12 concurrencia e historial (decisiones registradas); R14 parámetros en el catálogo (diseño de la lectura única); R15 pruebas de core (las conductuales viven en el mismo commit); R24 viñetas de UI (grupo 2); R26 clases de verificación (archivos del mismo commit); R27 pruebas sobre doble (patrón de la casa, integración existente); R28 lectura amplia (pestañas y parámetros de la UX adoptada); R29 dos `403` (el estado es `403`; guarda compartida); R30 códigos no nombrados (decisiones del plan); R31 `INV-15` como ausencia (codificación del proyecto); R32 `REQ-24/25` por ausencia (límites «Must not change»).
