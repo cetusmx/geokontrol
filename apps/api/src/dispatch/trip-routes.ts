@@ -232,6 +232,7 @@ export async function tripRoutes(
         stops: request.body.stops,
         departureAt: request.body.departureAt ? new Date(request.body.departureAt) : undefined,
         osrmClient: options.osrmClient,
+        appTimezone: options.appTimezone,
       });
     },
   );

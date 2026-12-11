@@ -2078,6 +2078,7 @@ export interface UpdateTripStopsOptions {
   stops: PlanStopInput[];
   departureAt?: Date;
   osrmClient: OsrmClient;
+  appTimezone: string;
 }
 
 /**
@@ -2101,6 +2102,15 @@ export async function updateTripStops(
   // gasolinera como parada única (E02-REQ-33).
   assertTripShape(options.stops);
   const departureAt = options.departureAt ?? new Date(current.planned_departure_at);
+  // La salida no puede mudar el viaje a otro día operativo: el folio, la lista y
+  // el tablero quedarían desalineados (E02-REQ-23).
+  if (getTodayInTimezone(options.appTimezone, departureAt) !== current.operational_date) {
+    throw new AppError(
+      409,
+      ERROR_CODES.VALIDATION_ERROR,
+      'La hora de salida debe seguir en el día operativo del viaje.',
+    );
+  }
   const computed = await computeTripPlan(pool, options.osrmClient, {
     actorId: options.actorId,
     stops: options.stops,

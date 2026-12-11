@@ -15,6 +15,8 @@ export interface TripsPanelProps {
   loading: boolean;
   error: string | null;
   selectedTripId: string | null;
+  /** Cambia con cada sondeo: relee el detalle abierto sin esperar a otra acción. */
+  refreshKey?: number;
   onSelect: (tripId: string | null) => void;
   onReload: () => void;
   onEditStops: (detail: TripDetail) => void;
@@ -119,6 +121,17 @@ export function TripsPanel(props: TripsPanelProps) {
     setCrewAssistantIds(detail.crew.assistants.map((assistant) => assistant.assistantId));
   }, [detail]);
 
+  // El sondeo relee el detalle abierto para que un arranque por telemetría no
+  // deje la fila y las acciones mintiendo. No interrumpe una corrección en curso.
+  const crewEditingRef = useRef(false);
+  useEffect(() => {
+    crewEditingRef.current = crewEditing;
+  }, [crewEditing]);
+  useEffect(() => {
+    if (!props.refreshKey || !props.selectedTripId || crewEditingRef.current) return;
+    void loadDetail(props.selectedTripId);
+  }, [props.refreshKey, props.selectedTripId, loadDetail]);
+
   const pendingForTrip = useMemo(
     () => props.pendingCancellations.filter((notice) => notice.tripId === props.selectedTripId),
     [props.pendingCancellations, props.selectedTripId],
@@ -169,6 +182,15 @@ export function TripsPanel(props: TripsPanelProps) {
 
   const operators: CatalogOperator[] = props.catalogs?.operators ?? [];
   const assistants = props.catalogs?.assistants ?? [];
+  // Un aviso del tablero puede apuntar a un viaje fuera de la página cargada:
+  // el detalle se lee por id y la fila se sintetiza para que `Atender` funcione.
+  const baseItems = props.trips?.items ?? [];
+  const selectedInList =
+    props.selectedTripId !== null && baseItems.some((trip) => trip.id === props.selectedTripId);
+  const items =
+    !selectedInList && props.selectedTripId && detail && detail.trip.id === props.selectedTripId
+      ? [...baseItems, detail.trip]
+      : baseItems;
 
   return (
     <div className="flex min-h-0 flex-1 flex-col gap-2 overflow-auto p-3">
@@ -196,14 +218,14 @@ export function TripsPanel(props: TripsPanelProps) {
         </div>
       )}
 
-      {!props.loading && (props.trips?.items.length ?? 0) === 0 && !props.error && (
+      {!props.loading && items.length === 0 && !props.error && (
         <p data-testid="trips-empty" className="m-0 p-2 text-[12.5px] text-[var(--ink-muted)]">
           <strong className="text-[var(--ink)]">Sin viajes del día.</strong> Arma un viaje desde la
           pestaña <em>Envíos</em>: elige un envío pivote o usa <em>＋ Viaje solo de carga</em>.
         </p>
       )}
 
-      {props.trips?.items.map((trip) => {
+      {items.map((trip) => {
         const selected = trip.id === props.selectedTripId;
         const isCancelled = trip.status === 'cancelado';
         const status = statusLabel(trip);
@@ -433,8 +455,11 @@ export function TripsPanel(props: TripsPanelProps) {
                         className="flex flex-col gap-2 rounded-[8px] border border-[var(--danger-fg)] bg-[var(--danger-bg)] p-2 text-[11.5px] text-[var(--danger-fg)]"
                       >
                         <span>
-                          Se anula el viaje, los pedidos vuelven a capturado y la unidad y el
-                          operador quedan libres.
+                          Se anula el viaje
+                          {pendingForTrip.length > 0
+                            ? '; el pedido con cancelación pendiente quedará cancelado y el resto vuelve a capturado'
+                            : ' y los pedidos vuelven a capturado'}
+                          ; la unidad y el operador quedan libres.
                         </span>
                         <label className="flex flex-col gap-1 font-semibold">
                           Motivo

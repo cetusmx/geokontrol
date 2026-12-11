@@ -189,6 +189,16 @@ context:
 
 ## Review Triage Log
 
+Cierre de los cuatro puntos de visibilidad y paginación, 2026-12-10, tras la auditoría de tres lentes.
+
+| Finding | Verdict | Route | Evidence and action |
+|---|---|---|---|
+| El sondeo de 30 s no refrescaba lista ni drawer | medium | patch | `DispatchPage.tsx:1270-1287` relee tablero y lista; `TripsPanel` recibe `refreshKey` y relee el detalle abierto (sin interrumpir una corrección en curso). |
+| Un fallo de lectura del tablero se veía como «sin avisos» | medium | patch | `BoardStrip.tsx` acepta `error` y `onRetry`; `DispatchPage` guarda `boardError` y lo limpia al leer bien. |
+| `Atender` sin drawer cuando el viaje no está en la página cargada | medium | patch | `TripsPanel` sintetiza la fila desde el detalle leído por id y `listTrips` pide 200; la selección ya no se limpia al recargar la lista. |
+| La salida editada podía cambiar de día operativo | medium | patch | `trips.ts:2104` valida contra `operational_date` con `409 VALIDATION_ERROR`; la ruta pasa `appTimezone`. |
+| La copia de la anulación prometía devolver todos los pedidos | medium | patch | `TripsPanel.tsx:432` distingue el pedido con solicitud pendiente del resto. |
+
 Auditoría de tres lentes (adversarial, casos límite, huecos de verificación), 2026-12-10, sobre el diff completo. 45 hallazgos con solapes: los bloqueantes y los de integridad se corrigieron en esta pasada; el resto queda diferido con entrada propia.
 
 | Finding | Verdict | Route | Evidence and action |

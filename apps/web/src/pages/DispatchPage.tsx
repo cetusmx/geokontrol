@@ -521,6 +521,8 @@ export function DispatchPage() {
   const [visibleTrip, setVisibleTrip] = useState<TripDetail | null>(null);
   const [board, setBoard] = useState<DispatchBoard | null>(null);
   const [boardRefreshKey, setBoardRefreshKey] = useState(0);
+  const [boardError, setBoardError] = useState<string | null>(null);
+  const [pollTick, setPollTick] = useState(0);
   const [editingTripId, setEditingTripId] = useState<string | null>(null);
   // La edición nunca reserva: el armado reserva y el PATCH no (AD-24).
   const editingTripIdRef = useRef<string | null>(null);
@@ -1236,12 +1238,11 @@ export function DispatchPage() {
     if (!options.silent) setTripsLoading(true);
     setTripsError(null);
     try {
-      const res = await api.listTrips({});
+      const res = await api.listTrips({ limit: 200 });
       if (tripsSeqRef.current !== seq) return;
       setTrips(res);
-      setSelectedTripId((previous) =>
-        previous && res.items.some((trip) => trip.id === previous) ? previous : null,
-      );
+      // La selección no se limpia al recargar: un viaje puede venir de la franja
+      // de avisos fuera de la página y su fila se sintetiza con el detalle.
     } catch (err) {
       if (tripsSeqRef.current !== seq) return;
       setTripsError(formatApiError(err, 'No se pudieron leer los viajes.'));
@@ -1254,8 +1255,11 @@ export function DispatchPage() {
     try {
       const res = await api.getDispatchBoard();
       setBoard(res);
+      setBoardError(null);
     } catch {
-      // La franja no bloquea el despacho: un fallo de lectura se queda callado.
+      // La franja no bloquea el despacho, pero un fallo no puede parecer
+      // «no hay avisos»: se muestra con reintento (E02-REQ-43).
+      setBoardError('No se pudieron leer los avisos del despacho.');
     }
   }, []);
 
@@ -1269,12 +1273,17 @@ export function DispatchPage() {
     void loadCatalogs();
   }, [loadCatalogs]);
 
-  // Sondeo de treinta segundos del tablero hasta que `E05` entregue SSE (AD-26).
+  // Sondeo de treinta segundos (AD-26): tablero, lista y detalle abierto, para
+  // que un arranque por telemetría no deje la fila mintiendo.
   useEffect(() => {
     void loadBoard();
-    const timer = setInterval(() => void loadBoard(), 30_000);
+    const timer = setInterval(() => {
+      void loadBoard();
+      void loadTrips({ silent: true });
+      setPollTick((value) => value + 1);
+    }, 30_000);
     return () => clearInterval(timer);
-  }, [loadBoard, boardRefreshKey]);
+  }, [loadBoard, loadTrips, boardRefreshKey]);
 
   useEffect(() => {
     if (activeTab === 'viajes') void loadTrips({ silent: true });
@@ -1750,6 +1759,8 @@ export function DispatchPage() {
         board={board}
         readOnly={!isSupervisor}
         timeZone={APP_TIMEZONE}
+        error={boardError}
+        onRetry={() => void loadBoard()}
         onOpenTrip={(tripId) => {
           setActiveTab('viajes');
           setSelectedTripId(tripId);
@@ -1886,6 +1897,7 @@ export function DispatchPage() {
                   pendingCancellations={board?.pendingCancellations ?? []}
                   catalogs={catalogs}
                   timeZone={APP_TIMEZONE}
+                  refreshKey={pollTick}
                   onDetail={setVisibleTrip}
                 />
               ) : (

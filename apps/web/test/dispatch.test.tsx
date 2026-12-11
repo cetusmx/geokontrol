@@ -2369,4 +2369,65 @@ describe('E02-S5 vida del viaje y cancelación', () => {
     expect(
       within(drawer).getByText('El viaje ya arrancó: se cierra al regreso.'),
     ).toBeInTheDocument();
+  });
+  it('abre con Atender un viaje que no está en la página cargada', async () => {
+    const user = userEvent.setup();
+    const shipment = makeShipment({ id: 'ship-trip-8', orders: [makeOrder({ erpFolio: 'F-2008' })] });
+    const summary = buildSummary({
+      id: '01950000-0000-7000-e000-000000000099',
+      tripNumber: 99,
+    });
+    const detail = buildDetail(summary, [buildEntregaStop(0, shipment.id, 'F-2008')]);
+
+    setupFetch({
+      list: () => makeList([shipment]),
+      trips: () => ({
+        status: 200,
+        body: { items: [], counts: { total: 0 }, nextCursor: null } satisfies TripListResponse,
+      }),
+      tripDetail: () => ({ status: 200, body: detail }),
+      board: () => ({
+        status: 200,
+        body: {
+          pendingCancellations: [
+            {
+              id: '01950000-0000-7000-a000-000000000099',
+              orderId: '01950000-0000-7000-c000-000000000001',
+              noticeType: 'cancellation_requested',
+              status: 'pending',
+              erpFolioSnapshot: 'F-2008',
+              customerNameSnapshot: 'Cliente F-2008',
+              reason: 'El cliente canceló',
+              createdBy: '01950000-0000-7000-8000-000000000001',
+              createdAt: new Date().toISOString(),
+              resolvedBy: null,
+              resolvedAt: null,
+              tripId: summary.id,
+              tripNumber: summary.tripNumber,
+            },
+          ],
+          notStarted: [],
+          serverTime: new Date().toISOString(),
+        } satisfies DispatchBoard,
+      }),
+    });
+
+    renderDispatch();
+    const strip = await screen.findByTestId('dispatch-board-strip');
+    await user.click(within(strip).getByRole('button', { name: 'Atender' }));
+    await screen.findByTestId('trip-row-99');
+    const drawer = await screen.findByTestId('trip-detail-drawer');
+    expect(within(drawer).getByTestId('trip-cancellation-band')).toBeInTheDocument();
+  });
+
+  it('distingue un fallo del tablero de «no hay avisos»', async () => {
+    setupFetch({
+      list: () => makeList([makeShipment({ id: 'ship-trip-9', orders: [makeOrder({ erpFolio: 'F-2009' })] })]),
+      board: () => ({ status: 500, body: { code: 'INTERNAL_ERROR', message: 'boom' } }),
+    });
+
+    renderDispatch();
+    const strip = await screen.findByTestId('dispatch-board-strip');
+    expect(within(strip).getByText('No se pudieron leer los avisos del despacho.')).toBeInTheDocument();
+    expect(within(strip).getByRole('button', { name: 'Reintentar' })).toBeInTheDocument();
   });});

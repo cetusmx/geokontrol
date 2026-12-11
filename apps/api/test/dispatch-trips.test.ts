@@ -4132,4 +4132,27 @@ describe('E02-S5 auditoría: costura, autoría y forma del viaje', () => {
       await ctx.app.close();
     }
   });
+
+  it('rechaza una salida editada que cae en otro día operativo', async () => {
+    const ctx = await setupApp();
+    try {
+      const trip = await tripWith(ctx, [{ lat: 21.15, lng: -101.65, folio: 'F-9208' }]);
+      const nextDay = new Date(new Date(trip.detail.trip.plannedDepartureAt).getTime() + 86_400_000);
+      const res = await patch(
+        ctx,
+        `/api/v1/dispatch/trips/${trip.detail.trip.id}/stops`,
+        ctx.supervisorCookie,
+        {
+          departureAt: nextDay.toISOString(),
+          orderMode: 'manual',
+          stops: trip.stops,
+        },
+      );
+      expect(res.statusCode).toBe(409);
+      expect(res.body.code).toBe('VALIDATION_ERROR');
+      expect(res.body.message).toContain('día operativo');
+    } finally {
+      await ctx.app.close();
+    }
+  });
 });
