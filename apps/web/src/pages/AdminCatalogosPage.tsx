@@ -3,8 +3,10 @@ import { Navigate, useNavigate, useParams } from 'react-router-dom';
 import type {
   AdminAssistant,
   AdminCatalogs,
+  AdminFuelStation,
   AdminOperator,
   AdminUnit,
+  AdminWarehouse,
 } from '@geokontrol/core';
 import { AdminLayout } from '../components/AdminLayout.js';
 import { api, type AdminCatalogEntry } from '../lib/api.js';
@@ -14,7 +16,7 @@ import {
   type CatalogRowView,
   type CatalogStrip,
 } from './admin/CatalogListPanel.js';
-import { DeferredCatalogPanel, type DeferredCatalogTab } from './admin/DeferredCatalogPanel.js';
+import { DeferredCatalogPanel } from './admin/DeferredCatalogPanel.js';
 
 const TAB_IDS = [
   'unidades',
@@ -47,6 +49,18 @@ function isOperator(entry: AdminCatalogEntry): entry is AdminOperator {
   return 'phone' in entry;
 }
 
+function isAssistant(entry: AdminCatalogEntry): entry is AdminAssistant {
+  return 'fullName' in entry && !('phone' in entry);
+}
+
+function isFuelStation(entry: AdminCatalogEntry): entry is AdminFuelStation {
+  return 'lat' in entry && !('loadingMinutes' in entry);
+}
+
+function isWarehouse(entry: AdminCatalogEntry): entry is AdminWarehouse {
+  return 'lat' in entry && 'loadingMinutes' in entry;
+}
+
 function compareText(left: string, right: string): number {
   // La lista se ordena como el `ORDER BY` de la API, también con acentos.
   return left.localeCompare(right, 'es');
@@ -62,14 +76,40 @@ function replaceOrAppend<T extends { id: string }>(rows: T[], entry: T): T[] {
     : [...rows, entry];
 }
 
+/** Pin legible de la tabla: seis decimales, como lo captura el bloque. */
+function pinLabel(lat: number, lng: number): string {
+  return `${lat.toFixed(6)}, ${lng.toFixed(6)}`;
+}
+
+/** Campo numérico vacío viaja como `null`, nunca como `0`. */
+function numberOrNull(value: string | undefined): number | null {
+  const trimmed = (value ?? '').trim();
+  if (trimmed === '') return null;
+  const parsed = Number(trimmed);
+  return Number.isFinite(parsed) ? parsed : null;
+}
+
+/**
+ * Minutos que la API guardó de verdad. La franja los lee de la fila devuelta y
+ * no de lo tecleado: un campo vacío conserva los minutos anteriores y `045`
+ * vuelve como `45`.
+ */
+function savedLoadingMinutes(entry: AdminCatalogEntry): number {
+  return 'loadingMinutes' in entry ? entry.loadingMinutes : 30;
+}
+
 function unitRow(unit: AdminUnit): CatalogRowView {
   return {
     id: unit.id,
     primary: unit.code,
     secondary: unit.plate,
+    extra: {},
     isActive: unit.isActive,
     updatedAt: unit.updatedAt,
     updatedByName: unit.updatedByName,
+    lat: null,
+    lng: null,
+    loadingMinutes: null,
   };
 }
 
@@ -78,9 +118,13 @@ function operatorRow(operator: AdminOperator): CatalogRowView {
     id: operator.id,
     primary: operator.fullName,
     secondary: operator.phone,
+    extra: {},
     isActive: operator.isActive,
     updatedAt: operator.updatedAt,
     updatedByName: operator.updatedByName,
+    lat: null,
+    lng: null,
+    loadingMinutes: null,
   };
 }
 
@@ -89,9 +133,43 @@ function assistantRow(assistant: AdminAssistant): CatalogRowView {
     id: assistant.id,
     primary: assistant.fullName,
     secondary: null,
+    extra: {},
     isActive: assistant.isActive,
     updatedAt: assistant.updatedAt,
     updatedByName: assistant.updatedByName,
+    lat: null,
+    lng: null,
+    loadingMinutes: null,
+  };
+}
+
+function fuelStationRow(station: AdminFuelStation): CatalogRowView {
+  return {
+    id: station.id,
+    primary: station.name,
+    secondary: pinLabel(station.lat, station.lng),
+    extra: {},
+    isActive: station.isActive,
+    updatedAt: station.updatedAt,
+    updatedByName: station.updatedByName,
+    lat: station.lat,
+    lng: station.lng,
+    loadingMinutes: null,
+  };
+}
+
+function warehouseRow(warehouse: AdminWarehouse): CatalogRowView {
+  return {
+    id: warehouse.id,
+    primary: warehouse.name,
+    secondary: pinLabel(warehouse.lat, warehouse.lng),
+    extra: { loadingMinutes: String(warehouse.loadingMinutes) },
+    isActive: warehouse.isActive,
+    updatedAt: warehouse.updatedAt,
+    updatedByName: warehouse.updatedByName,
+    lat: warehouse.lat,
+    lng: warehouse.lng,
+    loadingMinutes: warehouse.loadingMinutes,
   };
 }
 
@@ -158,10 +236,22 @@ export function AdminCatalogosPage() {
           operators: sortedBy(replaceOrAppend(prev.operators, entry), (o) => o.fullName),
         };
       }
-      if (activeTab === 'ayudantes' && !isUnit(entry) && !isOperator(entry)) {
+      if (activeTab === 'ayudantes' && isAssistant(entry)) {
         return {
           ...prev,
           assistants: sortedBy(replaceOrAppend(prev.assistants, entry), (a) => a.fullName),
+        };
+      }
+      if (activeTab === 'gasolineras' && isFuelStation(entry)) {
+        return {
+          ...prev,
+          fuelStations: sortedBy(replaceOrAppend(prev.fuelStations, entry), (s) => s.name),
+        };
+      }
+      if (activeTab === 'almacenes' && isWarehouse(entry)) {
+        return {
+          ...prev,
+          warehouses: sortedBy(replaceOrAppend(prev.warehouses, entry), (w) => w.name),
         };
       }
       return prev;
@@ -377,6 +467,154 @@ export function AdminCatalogosPage() {
     duplicateMessage: (value) => `El nombre ${value} ya existe en otro ayudante.`,
   };
 
+  const fuelStationSpec: CatalogListSpec = {
+    list: 'gasolineras',
+    title: 'Gasolineras',
+    singular: 'gasolinera',
+    activeWord: 'activa',
+    countNoun: 'gasolineras',
+    primaryColumn: 'Nombre',
+    secondaryColumn: 'Pin',
+    primaryMono: false,
+    secondaryMono: true,
+    newLabel: '+ Nueva gasolinera',
+    createTitle: 'Nueva gasolinera',
+    editTitle: 'Editar gasolinera',
+    saveLabel: 'Guardar gasolinera',
+    formHint: 'El pin se guarda una sola vez y el despacho lo reutiliza.',
+    validationMessage: 'No se guardó la gasolinera: revisa los campos marcados.',
+    genericErrorMessage: 'No se guardó la gasolinera.',
+    pinLabel: 'Pin de la gasolinera',
+    pinLetter: 'G',
+    empty: {
+      title: 'Sin gasolineras en el catálogo.',
+      consequence:
+        'El supervisor no puede sumar una parada de combustible a un viaje hasta que exista al menos una gasolinera.',
+      action: '+ Dar de alta la primera gasolinera',
+    },
+    fields: [
+      {
+        name: 'name',
+        label: 'Nombre',
+        required: true,
+        maxLength: 150,
+        placeholder: 'Pemex Blvd. Aeropuerto',
+      },
+      { name: 'lat', label: 'Latitud', required: true, maxLength: 14, kind: 'pin' },
+    ],
+    rows: (catalogs ? sortedBy(catalogs.fuelStations, (station) => station.name) : []).map(
+      fuelStationRow,
+    ),
+    toValues: (row) => ({
+      name: row.primary,
+      lat: row.lat === null ? '' : row.lat.toFixed(6),
+      lng: row.lng === null ? '' : row.lng.toFixed(6),
+    }),
+    createBody: (values) => ({
+      name: (values.name ?? '').trim(),
+      lat: numberOrNull(values.lat),
+      lng: numberOrNull(values.lng),
+    }),
+    updateBody: (values) => ({
+      name: (values.name ?? '').trim(),
+      lat: numberOrNull(values.lat),
+      lng: numberOrNull(values.lng),
+    }),
+    createdMessage: (name) => `Gasolinera ${name} creada.`,
+    updatedMessage: (name) => `Gasolinera ${name} actualizada.`,
+    deactivatedMessage: (name) =>
+      `Gasolinera ${name} desactivada: el armado deja de ofrecerla como parada de combustible. Un viaje abierto que la usa sigue cerrable.`,
+    reactivatedMessage: (name) => `Gasolinera ${name} reactivada: vuelve al armado.`,
+    duplicateMessage: (value) => `El nombre ${value} ya existe en otra gasolinera.`,
+  };
+
+  const warehouseSpec: CatalogListSpec = {
+    list: 'almacenes',
+    title: 'Almacenes',
+    singular: 'almacén',
+    activeWord: 'activo',
+    countNoun: 'almacenes',
+    primaryColumn: 'Nombre',
+    secondaryColumn: 'Pin',
+    extraColumns: [{ key: 'loadingMinutes', header: 'Minutos de carga', mono: true }],
+    primaryMono: false,
+    secondaryMono: true,
+    newLabel: '+ Nuevo almacén',
+    createTitle: 'Nuevo almacén',
+    editTitle: 'Editar almacén',
+    saveLabel: 'Guardar almacén',
+    formHint:
+      'Cambiar los minutos o el pin no toca las paradas de los viajes ya guardados.',
+    validationMessage: 'No se guardó el almacén: revisa los campos marcados.',
+    genericErrorMessage: 'No se guardó el almacén.',
+    pinLabel: 'Pin del almacén',
+    pinLetter: 'A',
+    empty: {
+      title: 'Sin almacenes en el catálogo.',
+      consequence:
+        'El supervisor no puede sumar una parada de almacén a un viaje hasta que exista al menos uno.',
+      action: '+ Dar de alta el primer almacén',
+    },
+    fields: [
+      {
+        name: 'name',
+        label: 'Nombre',
+        required: true,
+        maxLength: 150,
+        placeholder: 'Bodega Norte',
+      },
+      {
+        name: 'loadingMinutes',
+        label: 'Minutos de carga',
+        required: false,
+        optional: true,
+        hint: 'De 1 a 480. Sin captura se guardan 30 minutos.',
+        maxLength: 3,
+        kind: 'number',
+        min: 1,
+        max: 480,
+        placeholder: '30',
+      },
+      { name: 'lat', label: 'Latitud', required: true, maxLength: 14, kind: 'pin' },
+    ],
+    rows: (catalogs ? sortedBy(catalogs.warehouses, (warehouse) => warehouse.name) : []).map(
+      warehouseRow,
+    ),
+    toValues: (row) => ({
+      name: row.primary,
+      loadingMinutes: row.loadingMinutes === null ? '' : String(row.loadingMinutes),
+      lat: row.lat === null ? '' : row.lat.toFixed(6),
+      lng: row.lng === null ? '' : row.lng.toFixed(6),
+    }),
+    createBody: (values) => {
+      const minutes = numberOrNull(values.loadingMinutes);
+      return {
+        name: (values.name ?? '').trim(),
+        lat: numberOrNull(values.lat),
+        lng: numberOrNull(values.lng),
+        // Sin minutos se omite la columna y la base aplica 30 (E09-REQ-16).
+        ...(minutes === null ? {} : { loadingMinutes: minutes }),
+      };
+    },
+    updateBody: (values) => {
+      const minutes = numberOrNull(values.loadingMinutes);
+      return {
+        name: (values.name ?? '').trim(),
+        lat: numberOrNull(values.lat),
+        lng: numberOrNull(values.lng),
+        ...(minutes === null ? {} : { loadingMinutes: minutes }),
+      };
+    },
+    createdMessage: (name, entry) =>
+      `Almacén ${name} creado: ${savedLoadingMinutes(entry)} minutos de carga.`,
+    updatedMessage: (name, entry) =>
+      `Almacén ${name} actualizado: ${savedLoadingMinutes(entry)} minutos de carga.`,
+    deactivatedMessage: (name) =>
+      `Almacén ${name} desactivado: el armado deja de ofrecerlo como parada. Un viaje abierto que lo usa sigue cerrable.`,
+    reactivatedMessage: (name) => `Almacén ${name} reactivado: vuelve al armado.`,
+    duplicateMessage: (value) => `El nombre ${value} ya existe en otro almacén.`,
+  };
+
   if (tab !== undefined && !isCatalogTab(tab)) {
     // Ruta desconocida → `unidades` (E09-REQ-01).
     return <Navigate to="/admin/catalogos/unidades" replace />;
@@ -508,16 +746,40 @@ export function AdminCatalogosPage() {
                 onEntryUpdated={applyEntry}
               />
             )}
-            {activeTab !== 'unidades' &&
-              activeTab !== 'operadores' &&
-              activeTab !== 'ayudantes' && (
-                <DeferredCatalogPanel
-                  tab={activeTab as DeferredCatalogTab}
-                  catalogs={catalogs}
-                  loading={loading}
-                  failed={loadFailed}
-                />
-              )}
+            {activeTab === 'gasolineras' && (
+              <CatalogListPanel
+                key="gasolineras"
+                spec={fuelStationSpec}
+                loading={loading}
+                failed={loadFailed}
+                unsavedWarning={pendingTab !== null}
+                onDirtyChange={handleDirtyChange}
+                onStrip={setStrip}
+                onEntryCreated={applyEntry}
+                onEntryUpdated={applyEntry}
+              />
+            )}
+            {activeTab === 'almacenes' && (
+              <CatalogListPanel
+                key="almacenes"
+                spec={warehouseSpec}
+                loading={loading}
+                failed={loadFailed}
+                unsavedWarning={pendingTab !== null}
+                onDirtyChange={handleDirtyChange}
+                onStrip={setStrip}
+                onEntryCreated={applyEntry}
+                onEntryUpdated={applyEntry}
+              />
+            )}
+            {activeTab === 'parametros' && (
+              <DeferredCatalogPanel
+                tab={activeTab}
+                catalogs={catalogs}
+                loading={loading}
+                failed={loadFailed}
+              />
+            )}
           </div>
         </div>
       </div>

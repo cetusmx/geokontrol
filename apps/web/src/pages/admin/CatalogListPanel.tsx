@@ -10,6 +10,7 @@ import {
   type UpdateCatalogEntryRequest,
 } from '../../lib/api.js';
 import { APP_TIMEZONE, formatLastChange } from '../../lib/datetime.js';
+import { PinCaptureBlock } from './PinCaptureBlock.js';
 
 export interface CatalogRowView {
   id: string;
@@ -17,13 +18,20 @@ export interface CatalogRowView {
   primary: string;
   /** Placa o teléfono; `null` cuando la lista no tiene columna secundaria. */
   secondary: string | null;
+  /** Valores de las columnas extra de la lista, por clave. */
+  extra: Record<string, string>;
   isActive: boolean;
   updatedAt: string;
   updatedByName: string | null;
+  /** Pin guardado; `null` en las listas sin pin. */
+  lat: number | null;
+  lng: number | null;
+  /** Minutos de carga del almacén; `null` en las demás listas. */
+  loadingMinutes: number | null;
 }
 
 export interface CatalogFormField {
-  name: 'code' | 'plate' | 'fullName' | 'phone';
+  name: 'code' | 'plate' | 'fullName' | 'phone' | 'name' | 'loadingMinutes' | 'lat' | 'lng';
   label: string;
   required: boolean;
   optional?: boolean;
@@ -31,6 +39,16 @@ export interface CatalogFormField {
   maxLength: number;
   mono?: boolean;
   placeholder?: string;
+  /** `number` captura cifras; `pin` delega en el bloque de pin del catálogo. */
+  kind?: 'text' | 'number' | 'pin';
+  min?: number;
+  max?: number;
+}
+
+export interface CatalogExtraColumn {
+  key: string;
+  header: string;
+  mono?: boolean;
 }
 
 export interface CatalogListSpec {
@@ -43,6 +61,8 @@ export interface CatalogListSpec {
   countNoun: string;
   primaryColumn: string;
   secondaryColumn: string | null;
+  /** Columnas adicionales de la lista, después de la secundaria. */
+  extraColumns?: CatalogExtraColumn[];
   primaryMono: boolean;
   secondaryMono: boolean;
   newLabel: string;
@@ -52,6 +72,10 @@ export interface CatalogListSpec {
   formHint: string;
   validationMessage: string;
   genericErrorMessage: string;
+  /** Franja del bloque de pin: `Pin de la gasolinera` o `Pin del almacén`. */
+  pinLabel?: string;
+  /** Letra del pin en el mapa de respaldo. */
+  pinLetter?: string;
   empty: {
     title: string;
     consequence: string;
@@ -62,8 +86,8 @@ export interface CatalogListSpec {
   toValues: (row: CatalogRowView) => Record<string, string>;
   createBody: (values: Record<string, string>) => CreateCatalogEntryRequest;
   updateBody: (values: Record<string, string>) => UpdateCatalogEntryRequest;
-  createdMessage: (name: string) => string;
-  updatedMessage: (name: string) => string;
+  createdMessage: (name: string, entry: AdminCatalogEntry) => string;
+  updatedMessage: (name: string, entry: AdminCatalogEntry) => string;
   deactivatedMessage: (name: string) => string;
   reactivatedMessage: (name: string) => string;
   duplicateMessage: (value: string) => string;
@@ -90,7 +114,9 @@ export interface CatalogListPanelProps {
 type FormMode = 'create' | 'edit';
 
 function entryName(entry: AdminCatalogEntry): string {
-  return 'code' in entry ? entry.code : entry.fullName;
+  if ('code' in entry) return entry.code;
+  if ('fullName' in entry) return entry.fullName;
+  return entry.name;
 }
 
 function countLabel(count: number, word: string): string {
@@ -157,6 +183,10 @@ export function CatalogListPanel(props: CatalogListPanelProps) {
       string,
       string
     >;
+    // El bloque de pin captura las dos coordenadas: `lng` no es un campo propio
+    // de la rejilla, pero entra a los valores para que la guardia de cambios lo
+    // vea igual que la latitud.
+    if (spec.fields.some((field) => field.kind === 'pin')) blank.lng = '';
     setValues(blank);
     setInitialValues(blank);
     setFieldErrors({});
@@ -207,7 +237,13 @@ export function CatalogListPanel(props: CatalogListPanelProps) {
         if (first) next[key] = first;
       }
       if (markFields) setFieldErrors(next);
-      onStrip({ kind: 'danger', text: spec.validationMessage });
+      // El pin habla por su propio campo: la franja repite lo que dijo la API
+      // (`Falta el pin: marca el punto en el mapa.`) y el formulario sigue
+      // abierto con el nombre capturado (E09-REQ-14).
+      onStrip({
+        kind: 'danger',
+        text: next.pin ?? spec.validationMessage,
+      });
       return;
     }
 
@@ -228,7 +264,7 @@ export function CatalogListPanel(props: CatalogListPanelProps) {
       if (formMode === 'create') {
         const entry = await api.createCatalogEntry(spec.list, spec.createBody(values));
         props.onEntryCreated(entry);
-        onStrip({ kind: 'ok', text: spec.createdMessage(entryName(entry)) });
+        onStrip({ kind: 'ok', text: spec.createdMessage(entryName(entry), entry) });
       } else if (editingId) {
         const entry = await api.updateCatalogEntry(
           spec.list,
@@ -236,7 +272,7 @@ export function CatalogListPanel(props: CatalogListPanelProps) {
           spec.updateBody(values),
         );
         props.onEntryUpdated(entry);
-        onStrip({ kind: 'ok', text: spec.updatedMessage(entryName(entry)) });
+        onStrip({ kind: 'ok', text: spec.updatedMessage(entryName(entry), entry) });
       }
       // Si el formulario cambió mientras la petición volaba (Escape, otra fila),
       // no se cierra el que el usuario tiene abierto ahora.
@@ -282,11 +318,27 @@ export function CatalogListPanel(props: CatalogListPanelProps) {
     }
   };
 
-  const columnCount = 4 + (spec.secondaryColumn ? 1 : 0);
+  /**
+   * Capturar el pin (clic en el mapa o teclado) limpia el error `fields.pin`:
+   * el bloque ya no puede seguir marcado como inválido cuando el punto llegó.
+   */
+  const changePinCoordinate = (key: 'lat' | 'lng', value: string) => {
+    setValues((prev) => ({ ...prev, [key]: value }));
+    setFieldErrors((prev) => {
+      if (!prev.pin) return prev;
+      const next = { ...prev };
+      delete next.pin;
+      return next;
+    });
+  };
+
+  const columnCount =
+    4 + (spec.secondaryColumn ? 1 : 0) + (spec.extraColumns?.length ?? 0);  const inputFields = spec.fields.filter((field) => field.kind !== 'pin');
+  const pinField = spec.fields.find((field) => field.kind === 'pin') ?? null;
   const formColumns =
-    spec.fields.length <= 1
+    inputFields.length <= 1
       ? 'sm:grid-cols-1'
-      : spec.fields.length === 2
+      : inputFields.length === 2
         ? 'sm:grid-cols-2'
         : 'sm:grid-cols-3';
 
@@ -320,7 +372,7 @@ export function CatalogListPanel(props: CatalogListPanelProps) {
 
         <form onSubmit={handleSubmit} noValidate>
           <div className={`grid gap-3 ${formColumns}`}>
-            {spec.fields.map((field, index) => {
+            {inputFields.map((field, index) => {
               const inputId = `${inputPrefix}-${field.name}`;
               const error = fieldErrors[field.name];
               const hintId = `${inputId}-hint`;
@@ -337,6 +389,10 @@ export function CatalogListPanel(props: CatalogListPanelProps) {
                   <input
                     id={inputId}
                     ref={index === 0 ? firstFieldRef : undefined}
+                    type={field.kind === 'number' ? 'number' : 'text'}
+                    step={field.kind === 'number' ? 1 : undefined}
+                    min={field.min}
+                    max={field.max}
                     value={values[field.name] ?? ''}
                     onChange={(event) =>
                       setValues((prev) => ({ ...prev, [field.name]: event.target.value }))
@@ -345,11 +401,11 @@ export function CatalogListPanel(props: CatalogListPanelProps) {
                     aria-required={field.required || undefined}
                     aria-invalid={error ? true : undefined}
                     aria-describedby={error ? errorId : field.hint ? hintId : undefined}
-                    maxLength={field.maxLength}
+                    maxLength={field.kind === 'number' ? undefined : field.maxLength}
                     placeholder={field.placeholder}
                     className={`min-h-[36px] rounded-[8px] border px-2.5 text-[13.5px] text-[var(--ink)] ${
                       field.mono ? 'font-mono' : ''
-                    } ${
+                    } ${field.kind === 'number' ? 'tnum' : ''} ${
                       error
                         ? 'border-2 border-[var(--danger-fg)] bg-[var(--danger-bg)]'
                         : 'border-[var(--border)] bg-[var(--card)]'
@@ -372,6 +428,24 @@ export function CatalogListPanel(props: CatalogListPanelProps) {
               );
             })}
           </div>
+
+          {pinField && (
+            <div className="mt-3">
+              <PinCaptureBlock
+                key={`${inputPrefix}-${editingId ?? 'new'}`}
+                idPrefix={`${inputPrefix}-pin`}
+                pinLabel={spec.pinLabel ?? 'Pin'}
+                name={(values.name ?? values.fullName ?? '').trim()}
+                letter={spec.pinLetter}
+                latValue={values.lat ?? ''}
+                lngValue={values.lng ?? ''}
+                onLatChange={(value) => changePinCoordinate('lat', value)}
+                onLngChange={(value) => changePinCoordinate('lng', value)}
+                error={fieldErrors.pin}
+                readOnly={saving}
+              />
+            </div>
+          )}
 
           {unsavedWarning && (
             <div
@@ -439,6 +513,11 @@ export function CatalogListPanel(props: CatalogListPanelProps) {
             <tr className="border-b border-[var(--border)] bg-[var(--surface)] text-[11px] font-bold uppercase tracking-[0.04em] text-[var(--ink-muted)]">
               <th className="px-4 py-2.5">{spec.primaryColumn}</th>
               {spec.secondaryColumn && <th className="px-4 py-2.5">{spec.secondaryColumn}</th>}
+              {(spec.extraColumns ?? []).map((column) => (
+                <th key={column.key} className="px-4 py-2.5">
+                  {column.header}
+                </th>
+              ))}
               <th className="px-4 py-2.5">Estado</th>
               <th className="px-4 py-2.5">Último cambio</th>
               <th className="px-4 py-2.5">Acciones</th>
@@ -492,6 +571,19 @@ export function CatalogListPanel(props: CatalogListPanelProps) {
                           {row.secondary ?? '—'}
                         </td>
                       )}
+                      {(spec.extraColumns ?? []).map((column) => {
+                        const value = row.extra[column.key];
+                        return (
+                          <td
+                            key={column.key}
+                            className={`px-4 py-2.5 ${column.mono ? 'tnum font-mono' : ''} ${
+                              value ? '' : 'text-[var(--ink-muted)]'
+                            }`}
+                          >
+                            {value ?? '—'}
+                          </td>
+                        );
+                      })}
                       <td className="px-4 py-2.5">
                         <span
                           className={`inline-block rounded-full px-2.5 py-0.5 text-[11.5px] font-bold ${

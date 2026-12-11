@@ -7,15 +7,20 @@ import {
   AdminFuelStationSchema,
   AdminOperatorSchema,
   AdminUnitSchema,
+  AdminWarehouseSchema,
   AppError,
   CatalogEntryIdParamsSchema,
   CreateCatalogAssistantRequestSchema,
+  CreateCatalogFuelStationRequestSchema,
   CreateCatalogOperatorRequestSchema,
   CreateCatalogUnitRequestSchema,
+  CreateCatalogWarehouseRequestSchema,
   ERROR_CODES,
   UpdateCatalogAssistantRequestSchema,
+  UpdateCatalogFuelStationRequestSchema,
   UpdateCatalogOperatorRequestSchema,
   UpdateCatalogUnitRequestSchema,
+  UpdateCatalogWarehouseRequestSchema,
   type AdminAssistant,
   type AdminCatalogs,
   type AdminDispatchSettings,
@@ -122,7 +127,7 @@ function mapAssistant(row: AssistantRow, authorName: string | null): AdminAssist
   };
 }
 
-function mapFuelStation(row: FuelStationRow): AdminFuelStation {
+function mapFuelStation(row: FuelStationRow, authorName: string | null): AdminFuelStation {
   return {
     id: row.id,
     name: row.name,
@@ -130,11 +135,11 @@ function mapFuelStation(row: FuelStationRow): AdminFuelStation {
     lng: Number(row.lng),
     isActive: row.is_active,
     updatedAt: iso(row.updated_at),
-    updatedByName: row.updated_by_name ?? null,
+    updatedByName: row.updated_by_name ?? authorName,
   };
 }
 
-function mapWarehouse(row: WarehouseRow): AdminWarehouse {
+function mapWarehouse(row: WarehouseRow, authorName: string | null): AdminWarehouse {
   return {
     id: row.id,
     name: row.name,
@@ -143,7 +148,7 @@ function mapWarehouse(row: WarehouseRow): AdminWarehouse {
     loadingMinutes: Number(row.loading_minutes),
     isActive: row.is_active,
     updatedAt: iso(row.updated_at),
-    updatedByName: row.updated_by_name ?? null,
+    updatedByName: row.updated_by_name ?? authorName,
   };
 }
 
@@ -178,6 +183,32 @@ function notFound(): never {
     ERROR_CODES.CATALOG_ENTRY_NOT_FOUND,
     'El registro del catálogo no existe.',
   );
+}
+
+const CATALOG_PIN_REQUIRED_MESSAGE = 'Falta el pin: marca el punto en el mapa.';
+
+/**
+ * El pin de gasolinera y almacén es obligatorio y se guarda una sola vez: no
+ * pasa por OSRM (`E09-REQ-13`, `E09-REQ-14`). Se valida sobre los valores ya
+ * fusionados con la fila, así el alta, el pin fuera de rango y el limpiado con
+ * `null` responden todos en `fields.pin`.
+ */
+function requirePin(lat: number | null, lng: number | null): { lat: number; lng: number } {
+  if (
+    lat === null ||
+    lng === null ||
+    !Number.isFinite(lat) ||
+    !Number.isFinite(lng)
+  ) {
+    throw new AppError(400, ERROR_CODES.VALIDATION_ERROR, CATALOG_PIN_REQUIRED_MESSAGE, {
+      pin: [CATALOG_PIN_REQUIRED_MESSAGE],
+    });
+  }
+  if (lat < -90 || lat > 90 || lng < -180 || lng > 180) {
+    const message = 'El pin debe estar entre latitud -90 y 90 y longitud -180 y 180.';
+    throw new AppError(400, ERROR_CODES.VALIDATION_ERROR, message, { pin: [message] });
+  }
+  return { lat, lng };
 }
 
 function requirePayload(hasField: boolean): void {
@@ -280,8 +311,8 @@ async function loadAdminCatalogs(client: DbClient): Promise<AdminCatalogs> {
     units: unitsRes.rows.map((row) => mapUnit(row, null)),
     operators: operatorsRes.rows.map((row) => mapOperator(row, null)),
     assistants: assistantsRes.rows.map((row) => mapAssistant(row, null)),
-    fuelStations: fuelStationsRes.rows.map(mapFuelStation),
-    warehouses: warehousesRes.rows.map(mapWarehouse),
+    fuelStations: fuelStationsRes.rows.map((row) => mapFuelStation(row, null)),
+    warehouses: warehousesRes.rows.map((row) => mapWarehouse(row, null)),
     settings: mapSettings(settingsRes.rows[0]),
   };
 }
@@ -524,6 +555,182 @@ export async function adminCatalogRoutes(
           [id, nextName, nextActive, actor.id],
         );
         return mapAssistant(result.rows[0]!, actor.fullName);
+      });
+    },
+  );
+
+  /* ---------------------------- gasolineras ---------------------------- */
+
+  app.post(
+    '/api/v1/admin/catalogos/gasolineras',
+    {
+      config: { roles: ['administrador'] },
+      schema: {
+        body: CreateCatalogFuelStationRequestSchema,
+        response: { 201: AdminFuelStationSchema },
+      },
+    },
+    async (request, reply) => {
+      const actor = request.authUser!;
+      const { name, lat, lng } = request.body;
+      const pin = requirePin(lat ?? null, lng ?? null);
+
+      const result = await options.pool.query<FuelStationRow>(
+        `INSERT INTO fuel_stations (name, lat, lng, created_by, updated_by)
+         VALUES ($1, $2, $3, $4, $4)
+         RETURNING id, name, lat, lng, is_active, updated_at`,
+        [name, pin.lat, pin.lng, actor.id],
+      );
+      return reply.status(201).send(mapFuelStation(result.rows[0]!, actor.fullName));
+    },
+  );
+
+  app.patch(
+    '/api/v1/admin/catalogos/gasolineras/:id',
+    {
+      config: { roles: ['administrador'] },
+      schema: {
+        params: CatalogEntryIdParamsSchema,
+        body: UpdateCatalogFuelStationRequestSchema,
+        response: { 200: AdminFuelStationSchema },
+      },
+    },
+    async (request) => {
+      const actor = request.authUser!;
+      const { id } = request.params;
+      const { name, lat, lng, isActive } = request.body;
+
+      requirePayload(
+        name !== undefined || lat !== undefined || lng !== undefined || isActive !== undefined,
+      );
+
+      return withTransaction(options.pool, async (client) => {
+        const currentRes = await client.query<FuelStationRow>(
+          `SELECT id, name, lat, lng, is_active, updated_at
+           FROM fuel_stations
+           WHERE id = $1
+           FOR UPDATE`,
+          [id],
+        );
+        const current = currentRes.rows[0];
+        if (!current) notFound();
+
+        const nextName = name ?? current.name;
+        const nextLat = lat === undefined ? Number(current.lat) : lat;
+        const nextLng = lng === undefined ? Number(current.lng) : lng;
+        // Un `PATCH` de minutos o de estado no pide pin; limpiar una coordenada
+        // con `null` sí lo pide y no escribe (`E09-REQ-14`).
+        const pin = requirePin(nextLat, nextLng);
+        const nextActive = isActive ?? current.is_active;
+
+        const result = await client.query<FuelStationRow>(
+          `UPDATE fuel_stations
+           SET name = $2,
+               lat = $3,
+               lng = $4,
+               is_active = $5,
+               updated_by = $6,
+               updated_at = now()
+           WHERE id = $1
+           RETURNING id, name, lat, lng, is_active, updated_at`,
+          [id, nextName, pin.lat, pin.lng, nextActive, actor.id],
+        );
+        return mapFuelStation(result.rows[0]!, actor.fullName);
+      });
+    },
+  );
+
+  /* ------------------------------ almacenes ---------------------------- */
+
+  app.post(
+    '/api/v1/admin/catalogos/almacenes',
+    {
+      config: { roles: ['administrador'] },
+      schema: {
+        body: CreateCatalogWarehouseRequestSchema,
+        response: { 201: AdminWarehouseSchema },
+      },
+    },
+    async (request, reply) => {
+      const actor = request.authUser!;
+      const { name, lat, lng, loadingMinutes } = request.body;
+      const pin = requirePin(lat ?? null, lng ?? null);
+
+      // Sin minutos se omite la columna y la base aplica 30 (`E09-REQ-16`).
+      const result =
+        loadingMinutes === undefined
+          ? await options.pool.query<WarehouseRow>(
+              `INSERT INTO warehouses (name, lat, lng, created_by, updated_by)
+               VALUES ($1, $2, $3, $4, $4)
+               RETURNING id, name, lat, lng, loading_minutes, is_active, updated_at`,
+              [name, pin.lat, pin.lng, actor.id],
+            )
+          : await options.pool.query<WarehouseRow>(
+              `INSERT INTO warehouses (name, lat, lng, loading_minutes, created_by, updated_by)
+               VALUES ($1, $2, $3, $4, $5, $5)
+               RETURNING id, name, lat, lng, loading_minutes, is_active, updated_at`,
+              [name, pin.lat, pin.lng, loadingMinutes, actor.id],
+            );
+      return reply.status(201).send(mapWarehouse(result.rows[0]!, actor.fullName));
+    },
+  );
+
+  app.patch(
+    '/api/v1/admin/catalogos/almacenes/:id',
+    {
+      config: { roles: ['administrador'] },
+      schema: {
+        params: CatalogEntryIdParamsSchema,
+        body: UpdateCatalogWarehouseRequestSchema,
+        response: { 200: AdminWarehouseSchema },
+      },
+    },
+    async (request) => {
+      const actor = request.authUser!;
+      const { id } = request.params;
+      const { name, lat, lng, loadingMinutes, isActive } = request.body;
+
+      requirePayload(
+        name !== undefined ||
+          lat !== undefined ||
+          lng !== undefined ||
+          loadingMinutes !== undefined ||
+          isActive !== undefined,
+      );
+
+      return withTransaction(options.pool, async (client) => {
+        const currentRes = await client.query<WarehouseRow>(
+          `SELECT id, name, lat, lng, loading_minutes, is_active, updated_at
+           FROM warehouses
+           WHERE id = $1
+           FOR UPDATE`,
+          [id],
+        );
+        const current = currentRes.rows[0];
+        if (!current) notFound();
+
+        const nextName = name ?? current.name;
+        const nextLat = lat === undefined ? Number(current.lat) : lat;
+        const nextLng = lng === undefined ? Number(current.lng) : lng;
+        const pin = requirePin(nextLat, nextLng);
+        const nextLoading =
+          loadingMinutes === undefined ? Number(current.loading_minutes) : loadingMinutes;
+        const nextActive = isActive ?? current.is_active;
+
+        const result = await client.query<WarehouseRow>(
+          `UPDATE warehouses
+           SET name = $2,
+               lat = $3,
+               lng = $4,
+               loading_minutes = $5,
+               is_active = $6,
+               updated_by = $7,
+               updated_at = now()
+           WHERE id = $1
+           RETURNING id, name, lat, lng, loading_minutes, is_active, updated_at`,
+          [id, nextName, pin.lat, pin.lng, nextLoading, nextActive, actor.id],
+        );
+        return mapWarehouse(result.rows[0]!, actor.fullName);
       });
     },
   );

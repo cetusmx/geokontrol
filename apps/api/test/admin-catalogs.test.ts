@@ -418,6 +418,118 @@ function createCatalogPool() {
       return emptyResult([assistant]);
     }
 
+    /* ----------------------------- gasolineras --------------------------- */
+    if (
+      normalized.startsWith(
+        'INSERT INTO fuel_stations (name, lat, lng, created_by, updated_by)',
+      )
+    ) {
+      const now = new Date();
+      const station: FuelStationRecord = {
+        id: crypto.randomUUID(),
+        name: String(params[0]),
+        lat: String(params[1]),
+        lng: String(params[2]),
+        is_active: true,
+        // El INSERT envía el autor en $3 para created_by y updated_by.
+        created_by: String(params[3]),
+        created_at: now,
+        updated_by: String(params[3]),
+        updated_at: now,
+      };
+      fuelStations.set(station.id, station);
+      return emptyResult([station]);
+    }
+
+    if (
+      normalized.startsWith(
+        'SELECT id, name, lat, lng, is_active, updated_at FROM fuel_stations WHERE id = $1 FOR UPDATE',
+      )
+    ) {
+      const station = fuelStations.get(String(params[0]));
+      return emptyResult(station ? [station] : []);
+    }
+
+    if (normalized.startsWith('UPDATE fuel_stations SET name = $2,')) {
+      const station = fuelStations.get(String(params[0]));
+      if (!station) return emptyResult();
+      station.name = String(params[1]);
+      station.lat = String(params[2]);
+      station.lng = String(params[3]);
+      station.is_active = Boolean(params[4]);
+      station.updated_by = String(params[5]);
+      station.updated_at = new Date();
+      return emptyResult([station]);
+    }
+
+    /* ------------------------------ almacenes ---------------------------- */
+    if (
+      normalized.startsWith(
+        'INSERT INTO warehouses (name, lat, lng, created_by, updated_by)',
+      )
+    ) {
+      const now = new Date();
+      const warehouse: WarehouseRecord = {
+        id: crypto.randomUUID(),
+        name: String(params[0]),
+        lat: String(params[1]),
+        lng: String(params[2]),
+        // La columna omite los minutos y la base aplica 30 (E09-REQ-16).
+        loading_minutes: 30,
+        is_active: true,
+        created_by: String(params[3]),
+        created_at: now,
+        updated_by: String(params[3]),
+        updated_at: now,
+      };
+      warehouses.set(warehouse.id, warehouse);
+      return emptyResult([warehouse]);
+    }
+
+    if (
+      normalized.startsWith(
+        'INSERT INTO warehouses (name, lat, lng, loading_minutes, created_by, updated_by)',
+      )
+    ) {
+      const now = new Date();
+      const warehouse: WarehouseRecord = {
+        id: crypto.randomUUID(),
+        name: String(params[0]),
+        lat: String(params[1]),
+        lng: String(params[2]),
+        loading_minutes: Number(params[3]),
+        is_active: true,
+        created_by: String(params[4]),
+        created_at: now,
+        updated_by: String(params[4]),
+        updated_at: now,
+      };
+      warehouses.set(warehouse.id, warehouse);
+      return emptyResult([warehouse]);
+    }
+
+    if (
+      normalized.startsWith(
+        'SELECT id, name, lat, lng, loading_minutes, is_active, updated_at FROM warehouses WHERE id = $1 FOR UPDATE',
+      )
+    ) {
+      const warehouse = warehouses.get(String(params[0]));
+      return emptyResult(warehouse ? [warehouse] : []);
+    }
+
+    if (normalized.startsWith('UPDATE warehouses SET name = $2,')) {
+      const warehouse = warehouses.get(String(params[0]));
+      if (!warehouse) return emptyResult();
+      warehouse.name = String(params[1]);
+      warehouse.lat = String(params[2]);
+      warehouse.lng = String(params[3]);
+      warehouse.loading_minutes = Number(params[4]);
+      warehouse.is_active = Boolean(params[5]);
+      warehouse.updated_by = String(params[6]);
+      warehouse.updated_at = new Date();
+      return emptyResult([warehouse]);
+    }
+
     throw new Error(`Unhandled query in fake pool: ${normalized}`);
   };
 
@@ -550,6 +662,26 @@ function seedWarehouse(pool: CatalogPool, name: string, loadingMinutes = 30): Wa
   return warehouse;
 }
 
+function seedFuelStation(
+  pool: CatalogPool,
+  options: { name: string; lat?: string; lng?: string; isActive?: boolean },
+): FuelStationRecord {
+  const now = new Date();
+  const station: FuelStationRecord = {
+    id: crypto.randomUUID(),
+    name: options.name,
+    lat: options.lat ?? '21.123456',
+    lng: options.lng ?? '-101.680112',
+    is_active: options.isActive ?? true,
+    created_by: null,
+    created_at: now,
+    updated_by: null,
+    updated_at: now,
+  };
+  pool.fuelStations.set(station.id, station);
+  return station;
+}
+
 async function setup() {
   const pool = createCatalogPool();
   const admin = await seedUser(pool, {
@@ -594,10 +726,23 @@ describe('E09-S1 administración de catálogos operativos (doble de Pool)', () =
     expect(read.statusCode).toBe(403);
     expect(read.json().code).toBe('FORBIDDEN');
 
+    const station = seedFuelStation(ctx.pool, { name: 'Pemex Centro' });
+    const warehouse = seedWarehouse(ctx.pool, 'Bodega Centro');
+
     const lists = [
       { list: 'unidades', create: { code: 'U-02' }, id: unit.id },
       { list: 'operadores', create: { fullName: 'Prohibido' }, id: operator.id },
       { list: 'ayudantes', create: { fullName: 'Prohibido' }, id: assistant.id },
+      {
+        list: 'gasolineras',
+        create: { name: 'Prohibida', lat: 21.1, lng: -101.6 },
+        id: station.id,
+      },
+      {
+        list: 'almacenes',
+        create: { name: 'Prohibido', lat: 21.1, lng: -101.6 },
+        id: warehouse.id,
+      },
     ] as const;
 
     for (const entry of lists) {
@@ -624,9 +769,13 @@ describe('E09-S1 administración de catálogos operativos (doble de Pool)', () =
     expect(ctx.pool.units.size).toBe(1);
     expect(ctx.pool.operators.size).toBe(1);
     expect(ctx.pool.assistants.size).toBe(1);
+    expect(ctx.pool.fuelStations.size).toBe(1);
+    expect(ctx.pool.warehouses.size).toBe(1);
     expect(ctx.pool.units.get(unit.id)!.is_active).toBe(true);
     expect(ctx.pool.operators.get(operator.id)!.is_active).toBe(true);
     expect(ctx.pool.assistants.get(assistant.id)!.is_active).toBe(true);
+    expect(ctx.pool.fuelStations.get(station.id)!.is_active).toBe(true);
+    expect(ctx.pool.warehouses.get(warehouse.id)!.is_active).toBe(true);
 
     await ctx.app.close();
   });
@@ -987,6 +1136,301 @@ describe('E09-S1 administración de catálogos operativos (doble de Pool)', () =
       updatedAt: '2026-12-11T18:04:00.000Z',
       updatedByName: 'Roberto Salazar',
     });
+
+    await ctx.app.close();
+  });
+});
+
+describe('E09-S2 gasolineras y almacenes del catálogo (doble de Pool)', () => {
+  it('da de alta y edita una gasolinera con su pin y su autor', async () => {
+    const ctx: Ctx = await setup();
+
+    const created = await ctx.app.inject({
+      method: 'POST',
+      url: '/api/v1/admin/catalogos/gasolineras',
+      cookies: ctx.adminCookie,
+      payload: { name: ' Pemex Blvd. Aeropuerto ', lat: 21.1219, lng: -101.6824 },
+    });
+    expect(created.statusCode, JSON.stringify(created.json())).toBe(201);
+    const station = created.json();
+    expect(station).toMatchObject({
+      name: 'Pemex Blvd. Aeropuerto',
+      lat: 21.1219,
+      lng: -101.6824,
+      isActive: true,
+      updatedByName: 'Roberto Salazar',
+    });
+    expect(station.updatedAt).toMatch(/^\d{4}-\d{2}-\d{2}T/);
+
+    const listed = await ctx.app.inject({
+      method: 'GET',
+      url: '/api/v1/admin/catalogos',
+      cookies: ctx.adminCookie,
+    });
+    expect(
+      listed.json().fuelStations.find((row: { id: string }) => row.id === station.id),
+    ).toMatchObject({ name: 'Pemex Blvd. Aeropuerto', updatedByName: 'Roberto Salazar' });
+
+    const updated = await ctx.app.inject({
+      method: 'PATCH',
+      url: `/api/v1/admin/catalogos/gasolineras/${station.id}`,
+      cookies: ctx.adminCookie,
+      payload: { name: 'Pemex Salida a Silao', lat: 21.098812, lng: -101.6743 },
+    });
+    expect(updated.statusCode, JSON.stringify(updated.json())).toBe(200);
+    expect(updated.json()).toMatchObject({
+      id: station.id,
+      name: 'Pemex Salida a Silao',
+      lat: 21.098812,
+      lng: -101.6743,
+      updatedByName: 'Roberto Salazar',
+    });
+    expect(ctx.pool.fuelStations.get(station.id)!.lat).toBe('21.098812');
+
+    await ctx.app.close();
+  });
+
+  it('rechaza el alta sin pin, el pin fuera de rango y el pin limpiado en la edición', async () => {
+    const ctx: Ctx = await setup();
+
+    const withoutPin = await ctx.app.inject({
+      method: 'POST',
+      url: '/api/v1/admin/catalogos/gasolineras',
+      cookies: ctx.adminCookie,
+      payload: { name: 'Sin Pin' },
+    });
+    expect(withoutPin.statusCode).toBe(400);
+    expect(withoutPin.json().code).toBe('VALIDATION_ERROR');
+    expect(withoutPin.json().fields.pin[0]).toContain('Falta el pin');
+    expect(ctx.pool.fuelStations.size).toBe(0);
+
+    const halfPin = await ctx.app.inject({
+      method: 'POST',
+      url: '/api/v1/admin/catalogos/gasolineras',
+      cookies: ctx.adminCookie,
+      payload: { name: 'Media Coordenada', lat: 21.12 },
+    });
+    expect(halfPin.statusCode).toBe(400);
+    expect(halfPin.json().fields.pin).toBeDefined();
+    expect(ctx.pool.fuelStations.size).toBe(0);
+
+    for (const payload of [
+      { name: 'Latitud Loca', lat: 95, lng: -101.68 },
+      { name: 'Longitud Loca', lat: 21.12, lng: 200 },
+    ]) {
+      const outOfRange = await ctx.app.inject({
+        method: 'POST',
+        url: '/api/v1/admin/catalogos/gasolineras',
+        cookies: ctx.adminCookie,
+        payload,
+      });
+      expect(outOfRange.statusCode).toBe(400);
+      expect(outOfRange.json().code).toBe('VALIDATION_ERROR');
+      expect(outOfRange.json().fields.pin).toBeDefined();
+      expect(ctx.pool.fuelStations.size).toBe(0);
+    }
+
+    const station = seedFuelStation(ctx.pool, { name: 'Pemex Centro' });
+    const cleared = await ctx.app.inject({
+      method: 'PATCH',
+      url: `/api/v1/admin/catalogos/gasolineras/${station.id}`,
+      cookies: ctx.adminCookie,
+      payload: { lat: null },
+    });
+    expect(cleared.statusCode).toBe(400);
+    expect(cleared.json().code).toBe('VALIDATION_ERROR');
+    expect(cleared.json().fields.pin).toBeDefined();
+    // Nada se escribió: la fila conserva nombre y pin.
+    expect(ctx.pool.fuelStations.get(station.id)!.lat).toBe('21.123456');
+    expect(ctx.pool.fuelStations.get(station.id)!.name).toBe('Pemex Centro');
+
+    // Un cambio de estado no pide pin (E09-REQ-14).
+    const toggled = await ctx.app.inject({
+      method: 'PATCH',
+      url: `/api/v1/admin/catalogos/gasolineras/${station.id}`,
+      cookies: ctx.adminCookie,
+      payload: { isActive: false },
+    });
+    expect(toggled.statusCode, JSON.stringify(toggled.json())).toBe(200);
+    expect(toggled.json()).toMatchObject({ isActive: false, lat: 21.123456 });
+
+    await ctx.app.close();
+  });
+
+  it('da de alta un almacén con 45 minutos, sin minutos guarda 30 y rechaza fuera de rango', async () => {
+    const ctx: Ctx = await setup();
+
+    const created = await ctx.app.inject({
+      method: 'POST',
+      url: '/api/v1/admin/catalogos/almacenes',
+      cookies: ctx.adminCookie,
+      payload: { name: 'Bodega Norte', lat: 21.1308, lng: -101.6905, loadingMinutes: 45 },
+    });
+    expect(created.statusCode, JSON.stringify(created.json())).toBe(201);
+    const warehouse = created.json();
+    expect(warehouse).toMatchObject({
+      name: 'Bodega Norte',
+      loadingMinutes: 45,
+      lat: 21.1308,
+      lng: -101.6905,
+      isActive: true,
+      updatedByName: 'Roberto Salazar',
+    });
+
+    const withDefault = await ctx.app.inject({
+      method: 'POST',
+      url: '/api/v1/admin/catalogos/almacenes',
+      cookies: ctx.adminCookie,
+      payload: { name: 'Bodega Sur', lat: 21.0811, lng: -101.6602 },
+    });
+    expect(withDefault.statusCode, JSON.stringify(withDefault.json())).toBe(201);
+    expect(withDefault.json().loadingMinutes).toBe(30);
+
+    for (const loadingMinutes of [0, 481]) {
+      const outOfRange = await ctx.app.inject({
+        method: 'POST',
+        url: '/api/v1/admin/catalogos/almacenes',
+        cookies: ctx.adminCookie,
+        payload: { name: 'Bodega Loca', lat: 21.1, lng: -101.6, loadingMinutes },
+      });
+      expect(outOfRange.statusCode).toBe(400);
+      expect(outOfRange.json().code).toBe('VALIDATION_ERROR');
+      expect(outOfRange.json().fields.loadingMinutes).toBeDefined();
+    }
+    expect(ctx.pool.warehouses.size).toBe(2);
+
+    const noPin = await ctx.app.inject({
+      method: 'POST',
+      url: '/api/v1/admin/catalogos/almacenes',
+      cookies: ctx.adminCookie,
+      payload: { name: 'Bodega Sin Pin', loadingMinutes: 20 },
+    });
+    expect(noPin.statusCode).toBe(400);
+    expect(noPin.json().fields.pin).toBeDefined();
+    expect(ctx.pool.warehouses.size).toBe(2);
+
+    const updated = await ctx.app.inject({
+      method: 'PATCH',
+      url: `/api/v1/admin/catalogos/almacenes/${warehouse.id}`,
+      cookies: ctx.adminCookie,
+      payload: { name: 'Bodega Norte', lat: 21.1401, lng: -101.7002, loadingMinutes: 60 },
+    });
+    expect(updated.statusCode, JSON.stringify(updated.json())).toBe(200);
+    expect(updated.json()).toMatchObject({
+      id: warehouse.id,
+      loadingMinutes: 60,
+      lat: 21.1401,
+      lng: -101.7002,
+      updatedByName: 'Roberto Salazar',
+    });
+
+    const minutesOnly = await ctx.app.inject({
+      method: 'PATCH',
+      url: `/api/v1/admin/catalogos/almacenes/${warehouse.id}`,
+      cookies: ctx.adminCookie,
+      payload: { loadingMinutes: 15 },
+    });
+    expect(minutesOnly.statusCode, JSON.stringify(minutesOnly.json())).toBe(200);
+    expect(minutesOnly.json()).toMatchObject({
+      loadingMinutes: 15,
+      lat: 21.1401,
+      lng: -101.7002,
+      isActive: true,
+    });
+
+    await ctx.app.close();
+  });
+
+  it('responde 404 en el id inexistente y 400 en el PATCH vacío de las dos listas', async () => {
+    const ctx: Ctx = await setup();
+    const unknown = crypto.randomUUID();
+
+    for (const list of ['gasolineras', 'almacenes'] as const) {
+      const emptyPatch = await ctx.app.inject({
+        method: 'PATCH',
+        url: `/api/v1/admin/catalogos/${list}/${unknown}`,
+        cookies: ctx.adminCookie,
+        payload: {},
+      });
+      expect(emptyPatch.statusCode).toBe(400);
+      expect(emptyPatch.json().code).toBe('EMPTY_PATCH_PAYLOAD');
+
+      const notFound = await ctx.app.inject({
+        method: 'PATCH',
+        url: `/api/v1/admin/catalogos/${list}/${unknown}`,
+        cookies: ctx.adminCookie,
+        payload: { name: 'Nadie' },
+      });
+      expect(notFound.statusCode).toBe(404);
+      expect(notFound.json().code).toBe('CATALOG_ENTRY_NOT_FOUND');
+    }
+
+    await ctx.app.close();
+  });
+
+  it('desactiva y reactiva gasolineras y almacenes y el despacho solo ofrece activas', async () => {
+    const ctx: Ctx = await setup();
+    const station = seedFuelStation(ctx.pool, { name: 'Pemex Centro' });
+    const warehouse = seedWarehouse(ctx.pool, 'Bodega Norte', 45);
+
+    for (const [list, id] of [
+      ['gasolineras', station.id],
+      ['almacenes', warehouse.id],
+    ] as const) {
+      const deactivated = await ctx.app.inject({
+        method: 'PATCH',
+        url: `/api/v1/admin/catalogos/${list}/${id}`,
+        cookies: ctx.adminCookie,
+        payload: { isActive: false },
+      });
+      expect(deactivated.statusCode, JSON.stringify(deactivated.json())).toBe(200);
+      expect(deactivated.json().isActive).toBe(false);
+    }
+
+    const dispatchOff = await ctx.app.inject({
+      method: 'GET',
+      url: '/api/v1/dispatch/catalogs',
+      cookies: ctx.supervisorCookie,
+    });
+    expect(dispatchOff.statusCode).toBe(200);
+    expect(dispatchOff.json().fuelStations).toEqual([]);
+    expect(dispatchOff.json().warehouses).toEqual([]);
+
+    // La lista de administración conserva las dos filas con su estado.
+    const adminList = await ctx.app.inject({
+      method: 'GET',
+      url: '/api/v1/admin/catalogos',
+      cookies: ctx.adminCookie,
+    });
+    expect(adminList.json().fuelStations).toHaveLength(1);
+    expect(adminList.json().warehouses).toHaveLength(1);
+    expect(adminList.json().warehouses[0]).toMatchObject({ isActive: false, loadingMinutes: 45 });
+
+    for (const [list, id] of [
+      ['gasolineras', station.id],
+      ['almacenes', warehouse.id],
+    ] as const) {
+      const reactivated = await ctx.app.inject({
+        method: 'PATCH',
+        url: `/api/v1/admin/catalogos/${list}/${id}`,
+        cookies: ctx.adminCookie,
+        payload: { isActive: true },
+      });
+      expect(reactivated.statusCode, JSON.stringify(reactivated.json())).toBe(200);
+      expect(reactivated.json().isActive).toBe(true);
+    }
+
+    const dispatchBack = await ctx.app.inject({
+      method: 'GET',
+      url: '/api/v1/dispatch/catalogs',
+      cookies: ctx.supervisorCookie,
+    });
+    expect(dispatchBack.json().fuelStations.map((row: { name: string }) => row.name)).toEqual([
+      'Pemex Centro',
+    ]);
+    expect(
+      dispatchBack.json().warehouses.map((row: { loadingMinutes: number }) => row.loadingMinutes),
+    ).toEqual([45]);
 
     await ctx.app.close();
   });

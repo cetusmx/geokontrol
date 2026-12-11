@@ -937,6 +937,78 @@ export const UpdateCatalogAssistantRequestSchema = z
   .strict();
 export type UpdateCatalogAssistantRequest = z.infer<typeof UpdateCatalogAssistantRequestSchema>;
 
+/**
+ * Gasolineras y almacenes (`E09-S2`). El nombre sigue el patrón de las otras
+ * listas y el pin viaja **sin acotar**: la ruta lo fusiona con la fila y responde
+ * `fields.pin`, así la falta, el rango y el limpiado hablan del mismo campo
+ * (`E09-REQ-13`, `E09-REQ-14`).
+ */
+const CatalogNameSchema = z
+  .string()
+  .trim()
+  .min(2, 'Ingresa el nombre.')
+  .max(150, 'El nombre no puede exceder 150 caracteres.');
+
+const CatalogPinCoordinateSchema = z
+  .number({ error: 'Coordenada inválida.' })
+  .finite('Coordenada inválida.');
+
+/** `1..480` con `30` por defecto lo aplica la base (`AD-25`, `E09-REQ-15`). */
+const CatalogLoadingMinutesSchema = z
+  .number({ error: 'Los minutos de carga son obligatorios.' })
+  .int('Los minutos de carga deben ser un número entero.')
+  .min(1, 'Los minutos de carga deben estar entre 1 y 480.')
+  .max(480, 'Los minutos de carga deben estar entre 1 y 480.');
+
+export const CreateCatalogFuelStationRequestSchema = z.object({
+  name: CatalogNameSchema,
+  lat: CatalogPinCoordinateSchema.nullable().optional(),
+  lng: CatalogPinCoordinateSchema.nullable().optional(),
+});
+export type CreateCatalogFuelStationRequest = z.infer<
+  typeof CreateCatalogFuelStationRequestSchema
+>;
+
+export const CreateCatalogWarehouseRequestSchema = z.object({
+  name: CatalogNameSchema,
+  lat: CatalogPinCoordinateSchema.nullable().optional(),
+  lng: CatalogPinCoordinateSchema.nullable().optional(),
+  loadingMinutes: CatalogLoadingMinutesSchema.optional(),
+});
+export type CreateCatalogWarehouseRequest = z.infer<
+  typeof CreateCatalogWarehouseRequestSchema
+>;
+
+/**
+ * Edición parcial. `lat`/`lng` llegan `null` sólo cuando el administrador limpia
+ * el pin: la ruta lo rechaza con `fields.pin` y no escribe. Un cambio de minutos
+ * o de estado no pide pin.
+ */
+export const UpdateCatalogFuelStationRequestSchema = z
+  .object({
+    name: CatalogNameSchema.optional(),
+    lat: CatalogPinCoordinateSchema.nullable().optional(),
+    lng: CatalogPinCoordinateSchema.nullable().optional(),
+    isActive: z.boolean().optional(),
+  })
+  .strict();
+export type UpdateCatalogFuelStationRequest = z.infer<
+  typeof UpdateCatalogFuelStationRequestSchema
+>;
+
+export const UpdateCatalogWarehouseRequestSchema = z
+  .object({
+    name: CatalogNameSchema.optional(),
+    lat: CatalogPinCoordinateSchema.nullable().optional(),
+    lng: CatalogPinCoordinateSchema.nullable().optional(),
+    loadingMinutes: CatalogLoadingMinutesSchema.optional(),
+    isActive: z.boolean().optional(),
+  })
+  .strict();
+export type UpdateCatalogWarehouseRequest = z.infer<
+  typeof UpdateCatalogWarehouseRequestSchema
+>;
+
 export const CatalogEntryIdParamsSchema = z.object({
   id: z.string().uuid('ID del catálogo inválido.'),
 });

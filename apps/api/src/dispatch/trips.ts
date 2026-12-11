@@ -227,6 +227,18 @@ export interface ResolvedStop extends CompositionStop {
   warehouseId: string | null;
 }
 
+/**
+ * Valores congelados de una parada especial ya guardada (`AD-27`,
+ * `E09-REQ-18`): el recálculo de un viaje existente reutiliza el pin y los
+ * minutos de su parada y nunca vuelve a leer el catálogo.
+ */
+export interface FrozenPlanStop {
+  lat: number | null;
+  lng: number | null;
+  serviceMinutes: number;
+  label: string | null;
+}
+
 interface ShipmentPinRow {
   id: string;
   delivery_point_id: string | null;
@@ -252,17 +264,24 @@ interface WarehousePinRow {
 
 /**
  * Resuelve cada parada del armado con los pines ya guardados: el envío desde
- * `dispatch_shipments`, la gasolinera y el almacén desde su catálogo. Nunca se
- * geocodifica ni se aceptan coordenadas escritas a mano (E02-REQ-14,
- * E02-REQ-48, INV-12).
+ * `dispatch_shipments`, la gasolinera y el almacén desde su catálogo o, cuando
+ * el viaje ya existe, desde los valores congelados de su parada (`AD-27`).
+ * Nunca se geocodifica ni se aceptan coordenadas escritas a mano (E02-REQ-14,
+ * E02-REQ-48, INV-12, E09-REQ-18).
  */
 export async function resolvePlanStops(
   client: DbClient,
-  options: { stops: PlanStopInput[]; stopServiceMinutes: number },
+  options: {
+    stops: PlanStopInput[];
+    stopServiceMinutes: number;
+    /** Pin y minutos guardados por `clientId`; sólo para paradas especiales. */
+    frozenStops?: Map<string, FrozenPlanStop>;
+  },
 ): Promise<ResolvedStop[]> {
   const seenShipments = new Set<string>();
   const fuelStationIds = new Set<string>();
   const warehouseIds = new Set<string>();
+  const frozenStops = options.frozenStops ?? new Map<string, FrozenPlanStop>();
 
   for (const stop of options.stops) {
     if (stop.stopType === 'entrega') {
@@ -298,7 +317,9 @@ export async function resolvePlanStops(
           { fuelStationId: ['Elige la gasolinera; la parada no admite coordenadas escritas a mano.'] },
         );
       }
-      fuelStationIds.add(stop.fuelStationId.toLowerCase());
+      if (!frozenStops.has(stop.clientId)) {
+        fuelStationIds.add(stop.fuelStationId.toLowerCase());
+      }
       continue;
     }
 
@@ -311,7 +332,9 @@ export async function resolvePlanStops(
           { warehouseId: ['Elige el almacén; la parada no admite coordenadas escritas a mano.'] },
         );
       }
-      warehouseIds.add(stop.warehouseId.toLowerCase());
+      if (!frozenStops.has(stop.clientId)) {
+        warehouseIds.add(stop.warehouseId.toLowerCase());
+      }
       continue;
     }
 
@@ -362,7 +385,26 @@ export async function resolvePlanStops(
   }
 
   return options.stops.map((stop) => {
+    const frozen = frozenStops.get(stop.clientId);
+
     if (stop.stopType === 'gasolinera') {
+      if (frozen) {
+        // El viaje guardado conserva su pin y sus minutos: editar o desactivar
+        // la gasolinera del catálogo no mueve la parada (`E09-REQ-18`).
+        return {
+          clientId: stop.clientId,
+          stopType: stop.stopType,
+          lat: frozen.lat,
+          lng: frozen.lng,
+          label: stop.label ?? frozen.label ?? 'Gasolinera',
+          serviceMinutes: frozen.serviceMinutes,
+          customerCount: 0,
+          shipmentIds: [],
+          deliveryPointId: null,
+          fuelStationId: stop.fuelStationId!,
+          warehouseId: null,
+        };
+      }
       const station = fuelStationsById.get(stop.fuelStationId!.toLowerCase());
       if (!station) {
         throw new AppError(
@@ -391,6 +433,21 @@ export async function resolvePlanStops(
     }
 
     if (stop.stopType === 'almacen') {
+      if (frozen) {
+        return {
+          clientId: stop.clientId,
+          stopType: stop.stopType,
+          lat: frozen.lat,
+          lng: frozen.lng,
+          label: stop.label ?? frozen.label ?? 'Almacén',
+          serviceMinutes: frozen.serviceMinutes,
+          customerCount: 0,
+          shipmentIds: [],
+          deliveryPointId: null,
+          fuelStationId: null,
+          warehouseId: stop.warehouseId!,
+        };
+      }
       const warehouse = warehousesById.get(stop.warehouseId!.toLowerCase());
       if (!warehouse) {
         throw new AppError(
@@ -559,6 +616,12 @@ export interface PlanOptions {
   pivotShipmentId?: string;
   departureAt: Date;
   now?: Date;
+  /**
+   * Paradas especiales de un viaje guardado con su pin y sus minutos
+   * congelados; el recálculo las reutiliza en vez de releer el catálogo
+   * (`E09-REQ-18`).
+   */
+  frozenStops?: Map<string, FrozenPlanStop>;
 }
 
 /** `TRIP_EMPTY` es una parada ausente, no un envío ausente (E02-REQ-33). */
@@ -600,7 +663,7 @@ export function assertTripShape(stops: PlanStopInput[]): void {
  */
 export async function preparePlan(
   client: DbClient,
-  options: Pick<PlanOptions, 'stops' | 'pivotShipmentId'>,
+  options: Pick<PlanOptions, 'stops' | 'pivotShipmentId' | 'frozenStops'>,
 ): Promise<PreparedPlan> {
   if (options.stops.length === 0) {
     throw tripEmptyRejection();
@@ -618,6 +681,7 @@ export async function preparePlan(
   const stops = await resolvePlanStops(client, {
     stops: options.stops,
     stopServiceMinutes: settings.stopServiceMinutes,
+    frozenStops: options.frozenStops,
   });
 
   if (options.pivotShipmentId) {
@@ -2770,6 +2834,20 @@ export async function concludeCancellation(
   const remainingInputs = remainingStops.map((stop) =>
     planInputFromStop(stop, assignments.get(stop.id) ?? []),
   );
+  // El recálculo reutiliza el pin y los minutos guardados de cada parada
+  // especial: editar o desactivar el catálogo no puede mover un viaje ya
+  // guardado (AD-27, E09-REQ-18).
+  const frozenStops = new Map<string, FrozenPlanStop>();
+  for (const [index, stop] of remainingStops.entries()) {
+    if (stop.stop_type !== 'gasolinera' && stop.stop_type !== 'almacen') continue;
+    const input = remainingInputs[index]!;
+    frozenStops.set(input.clientId, {
+      lat: stop.lat === null ? null : Number(stop.lat),
+      lng: stop.lng === null ? null : Number(stop.lng),
+      serviceMinutes: Number(stop.service_minutes),
+      label: stop.label,
+    });
+  }
   // Un viaje que se queda solo con paradas especiales no es válido: se anula
   // en lugar de persistir una forma que `saveTrip` nunca aceptaría (E02-REQ-33).
   let shapeValid = true;
@@ -2789,6 +2867,7 @@ export async function concludeCancellation(
       stops: remainingInputs,
       orderMode: pre.route.orderMode,
       departureAt: new Date(pre.trip.planned_departure_at),
+      frozenStops,
     });
   }
 

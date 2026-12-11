@@ -2,14 +2,18 @@ import {
   ERROR_CODES,
   type AdminAssistant,
   type AdminCatalogs,
+  type AdminFuelStation,
   type AdminOperator,
   type AdminUnit,
+  type AdminWarehouse,
   type AuthMeResponse,
   type CancelOrderResponse,
   type CompanySettings,
   type CreateCatalogAssistantRequest,
+  type CreateCatalogFuelStationRequest,
   type CreateCatalogOperatorRequest,
   type CreateCatalogUnitRequest,
+  type CreateCatalogWarehouseRequest,
   type CreateOrderRequest,
   type CreateOrderResponse,
   type CreateUserRequest,
@@ -39,8 +43,10 @@ import {
   type TripPlan,
   type TripSummary,
   type UpdateCatalogAssistantRequest,
+  type UpdateCatalogFuelStationRequest,
   type UpdateCatalogOperatorRequest,
   type UpdateCatalogUnitRequest,
+  type UpdateCatalogWarehouseRequest,
   type UpdateCompanyRequest,
   type UpdateUserRequest,
   type UserSummary,
@@ -48,20 +54,34 @@ import {
   type ValidatePinResponse,
 } from '@geokontrol/core';
 
-/** Las tres listas con escritura en `9.1`; gasolineras y almacenes llegan en `9.2`. */
-export type AdminCatalogList = 'unidades' | 'operadores' | 'ayudantes';
+/** Las cinco listas con escritura de `E09` (`9.1` y `9.2`). */
+export type AdminCatalogList =
+  | 'unidades'
+  | 'operadores'
+  | 'ayudantes'
+  | 'gasolineras'
+  | 'almacenes';
 
-export type AdminCatalogEntry = AdminUnit | AdminOperator | AdminAssistant;
+export type AdminCatalogEntry =
+  | AdminUnit
+  | AdminOperator
+  | AdminAssistant
+  | AdminFuelStation
+  | AdminWarehouse;
 
 export type CreateCatalogEntryRequest =
   | CreateCatalogUnitRequest
   | CreateCatalogOperatorRequest
-  | CreateCatalogAssistantRequest;
+  | CreateCatalogAssistantRequest
+  | CreateCatalogFuelStationRequest
+  | CreateCatalogWarehouseRequest;
 
 export type UpdateCatalogEntryRequest =
   | UpdateCatalogUnitRequest
   | UpdateCatalogOperatorRequest
-  | UpdateCatalogAssistantRequest;
+  | UpdateCatalogAssistantRequest
+  | UpdateCatalogFuelStationRequest
+  | UpdateCatalogWarehouseRequest;
 
 export class ApiError extends Error {
   readonly status: number;
