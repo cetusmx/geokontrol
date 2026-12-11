@@ -12,6 +12,7 @@ export interface ApiConfig {
   osrmOriginSnapRadiusM: number;
   osrmDestSnapRadiusM: number;
   osrmTimeoutMs: number;
+  internalApiToken: string;
 }
 
 export function parsePositiveInt(raw: string | undefined, fallback: number): number {
@@ -39,5 +40,6 @@ export function loadApiConfig(env: NodeJS.ProcessEnv = process.env): ApiConfig {
     osrmOriginSnapRadiusM: parsePositiveInt(env.OSRM_ORIGIN_SNAP_RADIUS_M, 500),
     osrmDestSnapRadiusM: parsePositiveInt(env.OSRM_DEST_SNAP_RADIUS_M, 2000),
     osrmTimeoutMs: parsePositiveInt(env.OSRM_TIMEOUT_MS, 3000),
+    internalApiToken: env.INTERNAL_API_TOKEN ?? '',
   };
 }

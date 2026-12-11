@@ -21,6 +21,7 @@ async function main(): Promise<void> {
     corsOrigin: config.corsOrigin,
     logger: true,
     appTimezone: config.appTimezone,
+    internalApiToken: config.internalApiToken,
     osrm: {
       baseUrl: config.osrmBaseUrl,
       originSnapRadiusM: config.osrmOriginSnapRadiusM,

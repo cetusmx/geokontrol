@@ -10,6 +10,7 @@ import type {
   CatalogOperator,
   CatalogUnit,
   CatalogWarehouse,
+  DispatchBoard,
   DispatchCatalogs,
   DispatchShipment,
   DispatchShipmentRouteResponse,
@@ -18,7 +19,9 @@ import type {
   PlanStopInput,
   ShipmentOrderRef,
   TripDetail,
+  TripListResponse,
   TripPlan,
+  TripSummary,
 } from '@geokontrol/core';
 import { AuthProvider } from '../src/auth/AuthContext.js';
 import { DispatchPage } from '../src/pages/DispatchPage.js';
@@ -390,6 +393,14 @@ interface FetchOptions {
   ) => { status: number; body: unknown };
   plan?: (draftId: string, body: PlanRequestBody) => { status: number; body: unknown };
   save?: (body: SaveRequestBody) => { status: number; body: unknown };
+  trips?: () => { status: number; body: unknown } | TripListResponse;
+  tripDetail?: (tripId: string) => { status: number; body: unknown } | TripDetail;
+  board?: () => { status: number; body: unknown } | DispatchBoard;
+  updateStops?: (tripId: string, body: unknown) => { status: number; body: unknown };
+  crew?: (tripId: string, body: unknown) => { status: number; body: unknown };
+  depart?: (tripId: string) => { status: number; body: unknown };
+  cancel?: (tripId: string, body: unknown) => { status: number; body: unknown };
+  conclude?: (tripId: string, body: unknown) => { status: number; body: unknown };
 }
 
 interface RecordedCall {
@@ -489,6 +500,73 @@ function setupFetch(options: FetchOptions) {
         ? options.save(draftBody)
         : { status: 201, body: buildTripDetail(draftBody) };
       return jsonResponse(result.body, result.status);
+    }
+
+    if (url.includes('/dispatch/board')) {
+      const result = options.board?.() ?? {
+        status: 200,
+        body: { pendingCancellations: [], notStarted: [], serverTime: new Date().toISOString() },
+      };
+      if (result && typeof result === 'object' && 'status' in result && 'body' in result) {
+        return jsonResponse(result.body, result.status);
+      }
+      return jsonResponse(result);
+    }
+
+    if (url.includes('/dispatch/trips')) {
+      const withoutQuery = url.split('?')[0]!;
+      const tail = withoutQuery.split('/dispatch/trips')[1] ?? '';
+      const segments = tail.split('/').filter(Boolean);
+      const tripId = segments[0];
+
+      if (!tripId) {
+        const result = options.trips?.() ?? {
+          status: 200,
+          body: { items: [], counts: { total: 0 }, nextCursor: null },
+        };
+        if (result && typeof result === 'object' && 'status' in result && 'body' in result) {
+          return jsonResponse(result.body, result.status);
+        }
+        return jsonResponse(result);
+      }
+
+      const action = segments[1];
+      if (action === 'stops' && method === 'PATCH') {
+        const result = options.updateStops?.(tripId, parsedBody);
+        if (result) return jsonResponse(result.body, result.status);
+        return jsonResponse({}, 404);
+      }
+      if (action === 'crew' && method === 'PATCH') {
+        const result = options.crew?.(tripId, parsedBody);
+        if (result) return jsonResponse(result.body, result.status);
+        return jsonResponse({}, 404);
+      }
+      if (action === 'depart' && method === 'POST') {
+        const result = options.depart?.(tripId);
+        if (result) return jsonResponse(result.body, result.status);
+        return jsonResponse({}, 404);
+      }
+      if (action === 'cancel' && method === 'POST') {
+        const result = options.cancel?.(tripId, parsedBody);
+        if (result) return jsonResponse(result.body, result.status);
+        return jsonResponse({}, 404);
+      }
+      if (action === 'conclude-cancellation' && method === 'POST') {
+        const result = options.conclude?.(tripId, parsedBody);
+        if (result) return jsonResponse(result.body, result.status);
+        return jsonResponse({}, 404);
+      }
+      if (!action && method === 'GET') {
+        const result = options.tripDetail?.(tripId);
+        if (result) {
+          if ('status' in result && 'body' in result) {
+            return jsonResponse((result as { body: unknown }).body, (result as { status: number }).status);
+          }
+          return jsonResponse(result);
+        }
+        return jsonResponse({}, 404);
+      }
+      return jsonResponse({}, 404);
     }
 
     if (url.includes('/dispatch/shipments/') && url.endsWith('/route')) {
@@ -1221,7 +1299,7 @@ describe('E02-S2 armado de viaje con ruta y tiempos', () => {
 
     // Sin ruta calculada el guardado queda bloqueado (E02-REQ-22).
     expect(screen.getByRole('button', { name: 'Guardar viaje' })).toBeDisabled();
-    expect(calls.some((call) => call.url.endsWith('/dispatch/trips'))).toBe(false);
+    expect(calls.some((call) => call.method === 'POST' && call.url.endsWith('/dispatch/trips'))).toBe(false);
     expect(screen.getByTestId('armado-panel')).toBeInTheDocument();
   });
 
@@ -1875,6 +1953,255 @@ describe('E02-S4 paradas especiales: carga, comida y almacén', () => {
     );
     // Sin parada no hay plan ni guardado: la UI no estima ni inventa (E02-REQ-22).
     expect(screen.getByRole('button', { name: 'Guardar viaje' })).toBeDisabled();
-    expect(calls.some((call) => call.url.endsWith('/dispatch/trips'))).toBe(false);
+    expect(calls.some((call) => call.method === 'POST' && call.url.endsWith('/dispatch/trips'))).toBe(false);
+  });
+});
+
+describe('E02-S5 vida del viaje y cancelación', () => {
+  function buildSummary(overrides: Partial<TripSummary> = {}): TripSummary {
+    return {
+      id: '01950000-0000-7000-e000-000000000001',
+      tripNumber: 1,
+      operationalDate: TODAY,
+      status: 'asignado',
+      startSource: null,
+      unit: UNIT,
+      operator: OPERATOR,
+      assistantCount: 0,
+      stopCount: 1,
+      deliveryCount: 1,
+      plannedDepartureAt: new Date(Date.now() + 10 * 60_000).toISOString(),
+      plannedReturnAt: new Date(Date.now() + 70 * 60_000).toISOString(),
+      startedAt: null,
+      closedAt: null,
+      cancelledAt: null,
+      totalDurationSeconds: 3600,
+      totalDistanceMeters: 20_000,
+      ...overrides,
+    };
+  }
+
+  function buildDetail(
+    summary: TripSummary,
+    stops: TripDetail['stops'],
+    overrides: Partial<TripDetail> = {},
+  ): TripDetail {
+    return {
+      trip: summary,
+      crew: { unit: UNIT, operator: OPERATOR, assistants: [] },
+      stops,
+      plannedRoute: {
+        orderMode: 'manual',
+        osrmService: 'route',
+        geometry: PLAN_GEOMETRY,
+        legs: [
+          { fromStopClientId: 'center', toStopClientId: 'stop-1', durationSeconds: 600, distanceMeters: 10_000 },
+          { fromStopClientId: 'stop-1', toStopClientId: 'center', durationSeconds: 600, distanceMeters: 10_000 },
+        ],
+        totalDurationSeconds: 3600,
+        totalDistanceMeters: 20_000,
+        serviceSeconds: 900,
+        computedAt: new Date().toISOString(),
+      },
+      departureCenter: { lat: 21.10421, lng: -101.62184 },
+      auditEvents: [],
+      ...overrides,
+    };
+  }
+
+  function buildEntregaStop(index: number, shipmentId: string, erpFolio: string): TripDetail['stops'][number] {
+    return {
+      id: `01950000-0000-7000-d000-${String(index + 1).padStart(12, '0')}`,
+      sequence: index + 1,
+      stopType: 'entrega',
+      deliveryPointId: null,
+      fuelStationId: null,
+      warehouseId: null,
+      label: `Cliente ${erpFolio}`,
+      lat: 21.15 + index * 0.01,
+      lng: -101.65 - index * 0.01,
+      serviceMinutes: 15,
+      etaAt: new Date(Date.now() + (index + 1) * 900_000).toISOString(),
+      shipmentIds: [shipmentId],
+      orders: [
+        {
+          id: `01950000-0000-7000-c000-${String(index + 1).padStart(12, '0')}`,
+          erpFolio,
+          customerId: `01950000-0000-7000-b000-${String(index + 1).padStart(12, '0')}`,
+          customerNameSnapshot: `Cliente ${erpFolio}`,
+          deliveryAddressSnapshot: `Calle ${erpFolio} 100`,
+          deliveryLat: 21.15,
+          deliveryLng: -101.65,
+          contactPhone: '477 123 4567',
+          deliveryWindowText: '09:00 a 14:00',
+          jointDeliveryGroupId: null,
+          probableDeliveryDate: TODAY,
+          status: 'asignado',
+        },
+      ],
+    };
+  }
+
+  it('lista los viajes del día, atenúa el anulado y anula con motivo', async () => {
+    const user = userEvent.setup();
+    const shipment = makeShipment({ id: 'ship-trip-1', orders: [makeOrder({ erpFolio: 'F-2001' })] });
+    const summary = buildSummary();
+    const cancelled = buildSummary({
+      id: '01950000-0000-7000-e000-000000000002',
+      tripNumber: 2,
+      status: 'cancelado',
+      cancelledAt: new Date().toISOString(),
+      plannedDepartureAt: new Date(Date.now() - 3600_000).toISOString(),
+    });
+    const detail = buildDetail(summary, [buildEntregaStop(0, shipment.id, 'F-2001')]);
+    const cancelledDetail = buildDetail(cancelled, []);
+
+    const calls = setupFetch({
+      list: () => makeList([shipment]),
+      trips: () => ({
+        status: 200,
+        body: {
+          items: [summary, cancelled],
+          counts: { total: 2 },
+          nextCursor: null,
+        } satisfies TripListResponse,
+      }),
+      tripDetail: (tripId) =>
+        tripId === summary.id
+          ? { status: 200, body: detail }
+          : { status: 200, body: cancelledDetail },
+      cancel: () => ({
+        status: 200,
+        body: { ...detail, trip: { ...summary, status: 'cancelado', cancelledAt: new Date().toISOString() } },
+      }),
+    });
+
+    renderDispatch();
+    await screen.findByTestId('dispatch-today-count');
+    await user.click(screen.getByRole('tab', { name: /Viajes/ }));
+
+    // Las filas llegan con folio, tripulación y estado; el anulado queda atenuado.
+    expect(await screen.findByTestId('trip-row-1')).toBeInTheDocument();
+    expect(screen.getByText(/anulado .* pedidos devueltos a capturado/)).toBeInTheDocument();
+    expect(screen.getByTestId('dispatch-trips-count')).toHaveTextContent('2');
+
+    await user.click(screen.getByTestId('trip-row-1'));
+    const drawer = await screen.findByTestId('trip-detail-drawer');
+    expect(within(drawer).getByRole('button', { name: 'Editar paradas' })).toBeInTheDocument();
+
+    // Anular pide confirmación y motivo antes de enviar (E02-REQ-29).
+    await user.click(within(drawer).getByRole('button', { name: 'Anular viaje' }));
+    const confirm = await screen.findByTestId('trip-cancel-confirm');
+    await user.type(within(confirm).getByLabelText('Motivo (opcional)'), 'La obra cerró');
+    await user.click(within(confirm).getByRole('button', { name: 'Anular viaje' }));
+
+    await waitFor(() =>
+      expect(
+        calls.some(
+          (call) =>
+            call.method === 'POST' &&
+            call.url.endsWith('/cancel') &&
+            (call.body as { reason?: string }).reason === 'La obra cerró',
+        ),
+      ).toBe(true),
+    );
+  });
+
+  it('muestra la franja con la cancelación solicitada y el viaje sin arrancar', async () => {
+    const user = userEvent.setup();
+    const shipment = makeShipment({ id: 'ship-trip-2', orders: [makeOrder({ erpFolio: 'F-2002' })] });
+    const summary = buildSummary({
+      plannedDepartureAt: new Date(Date.now() - 25 * 60_000).toISOString(),
+      status: 'asignado',
+    });
+    const detail = buildDetail(summary, [buildEntregaStop(0, shipment.id, 'F-2002')]);
+
+    setupFetch({
+      list: () => makeList([shipment]),
+      trips: () => ({
+        status: 200,
+        body: { items: [summary], counts: { total: 1 }, nextCursor: null } satisfies TripListResponse,
+      }),
+      tripDetail: () => ({ status: 200, body: detail }),
+      board: () => ({
+        status: 200,
+        body: {
+          pendingCancellations: [
+            {
+              id: '01950000-0000-7000-a000-000000000001',
+              orderId: '01950000-0000-7000-c000-000000000001',
+              noticeType: 'cancellation_requested',
+              status: 'pending',
+              erpFolioSnapshot: 'F-2002',
+              customerNameSnapshot: 'Cliente F-2002',
+              reason: 'El cliente canceló',
+              createdBy: '01950000-0000-7000-8000-000000000001',
+              createdAt: new Date().toISOString(),
+              resolvedBy: null,
+              resolvedAt: null,
+              tripId: summary.id,
+              tripNumber: summary.tripNumber,
+            },
+          ],
+          notStarted: [
+            {
+              kind: 'trip_not_started',
+              tripId: summary.id,
+              tripNumber: summary.tripNumber,
+              unitCode: 'U-01',
+              operatorFullName: 'Luis Ramírez',
+              plannedDepartureAt: summary.plannedDepartureAt,
+              minutesLate: 25,
+            },
+          ],
+          serverTime: new Date().toISOString(),
+        } satisfies DispatchBoard,
+      }),
+    });
+
+    renderDispatch();
+    const strip = await screen.findByTestId('dispatch-board-strip');
+    expect(within(strip).getByText(/Cancelación solicitada/)).toBeInTheDocument();
+    expect(within(strip).getByText(/El viaje V-01 no arrancó/)).toBeInTheDocument();
+
+    // `Atender` abre el viaje y su banda de conclusión, sin modal (D-8).
+    await user.click(within(strip).getByRole('button', { name: 'Atender' }));
+    const drawer = await screen.findByTestId('trip-detail-drawer');
+    expect(within(drawer).getByTestId('trip-cancellation-band')).toBeInTheDocument();
+  });
+
+  it('edita las paradas de un viaje asignado y guarda con PATCH', async () => {
+    const user = userEvent.setup();
+    const shipment = makeShipment({ id: 'ship-trip-3', orders: [makeOrder({ erpFolio: 'F-2003' })] });
+    const summary = buildSummary();
+    const detail = buildDetail(summary, [buildEntregaStop(0, shipment.id, 'F-2003')]);
+
+    const calls = setupFetch({
+      list: () => makeList([shipment]),
+      trips: () => ({
+        status: 200,
+        body: { items: [summary], counts: { total: 1 }, nextCursor: null } satisfies TripListResponse,
+      }),
+      tripDetail: () => ({ status: 200, body: detail }),
+      updateStops: () => ({ status: 200, body: detail }),
+    });
+
+    renderDispatch();
+    await screen.findByTestId('dispatch-today-count');
+    await user.click(screen.getByRole('tab', { name: /Viajes/ }));
+    await user.click(await screen.findByTestId('trip-row-1'));
+    const drawer = await screen.findByTestId('trip-detail-drawer');
+    await user.click(within(drawer).getByRole('button', { name: 'Editar paradas' }));
+
+    // El armado reusa la pantalla con etiqueta de edición (E02-REQ-23).
+    const panel = await screen.findByTestId('armado-panel');
+    expect(within(panel).getByText('Editando viaje')).toBeInTheDocument();
+    await user.click(within(panel).getByRole('button', { name: 'Guardar cambios' }));
+
+    await waitFor(() =>
+      expect(
+        calls.some((call) => call.method === 'PATCH' && call.url.endsWith('/stops')),
+      ).toBe(true),
+    );
   });
 });

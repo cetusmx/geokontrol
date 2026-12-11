@@ -1,0 +1,82 @@
+import type { DispatchBoard } from '@geokontrol/core';
+import { formatTripFolio } from '@geokontrol/core';
+
+export interface BoardStripProps {
+  board: DispatchBoard | null;
+  onOpenTrip: (tripId: string) => void;
+  onAttend: (tripId: string) => void;
+  /** El `dueño` ve los avisos pero no los atiende. */
+  readOnly: boolean;
+  timeZone: string;
+}
+
+function clock(value: string, timeZone: string): string {
+  return new Intl.DateTimeFormat('es-MX', {
+    hour: '2-digit',
+    minute: '2-digit',
+    hour12: false,
+    timeZone,
+  }).format(new Date(value));
+}
+
+/**
+ * Franja de avisos del despacho: no bloquea, no abre modal y se anuncia como
+ * región viva (D-8, E02-REQ-43, E02-REQ-54). El sondeo vive en la página.
+ */
+export function BoardStrip(props: BoardStripProps) {
+  const pending = props.board?.pendingCancellations ?? [];
+  const notStarted = props.board?.notStarted ?? [];
+  if (pending.length === 0 && notStarted.length === 0) return null;
+
+  return (
+    <div
+      role="status"
+      aria-live="polite"
+      data-testid="dispatch-board-strip"
+      className="flex flex-col gap-1 border-b border-[var(--border)] bg-[var(--warn-bg)] px-4 py-2 text-[12.5px] text-[var(--warn-fg)]"
+    >
+      {pending.map((notice) => (
+        <div
+          key={`cancel-${notice.id}`}
+          data-testid={`board-notice-${notice.id}`}
+          className="flex items-center gap-2"
+        >
+          <span className="min-w-0 flex-1">
+            <strong>Cancelación solicitada</strong> · pedido {notice.erpFolioSnapshot} del viaje{' '}
+            {formatTripFolio(notice.tripNumber)}
+            {notice.reason ? ` · ${notice.reason}` : ''}
+          </span>
+          {!props.readOnly && (
+            <button
+              type="button"
+              onClick={() => props.onAttend(notice.tripId)}
+              className="gk-focus cursor-pointer rounded-[8px] border border-[var(--warn-fg)] bg-[var(--card)] px-2 py-0.5 text-[11.5px] font-semibold text-[var(--warn-fg)]"
+            >
+              Atender
+            </button>
+          )}
+        </div>
+      ))}
+      {notStarted.map((notice) => (
+        <div
+          key={`start-${notice.tripId}`}
+          data-testid={`board-not-started-${notice.tripNumber}`}
+          className="flex items-center gap-2"
+        >
+          <span className="min-w-0 flex-1">
+            <strong>El viaje {formatTripFolio(notice.tripNumber)} no arrancó</strong> · salida{' '}
+            {clock(notice.plannedDepartureAt, props.timeZone)} · la unidad {notice.unitCode} sigue
+            ocupada
+          </span>
+          <button
+            type="button"
+            onClick={() => props.onOpenTrip(notice.tripId)}
+            className="gk-focus cursor-pointer rounded-[8px] border border-[var(--warn-fg)] bg-[var(--card)] px-2 py-0.5 text-[11.5px] font-semibold text-[var(--warn-fg)]"
+          >
+            Abrir viaje
+          </button>
+        </div>
+      ))}
+    </div>
+  );
+}

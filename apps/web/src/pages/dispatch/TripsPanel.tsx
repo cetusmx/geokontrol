@@ -1,0 +1,530 @@
+import { useCallback, useEffect, useMemo, useState } from 'react';
+import {
+  formatTripFolio,
+  type CatalogOperator,
+  type DispatchCatalogs,
+  type DispatchBoardPendingNotice,
+  type TripDetail,
+  type TripListResponse,
+  type TripSummary,
+} from '@geokontrol/core';
+import { api, formatApiError } from '../../lib/api.js';
+
+export interface TripsPanelProps {
+  trips: TripListResponse | null;
+  loading: boolean;
+  error: string | null;
+  selectedTripId: string | null;
+  onSelect: (tripId: string | null) => void;
+  onReload: () => void;
+  onEditStops: (detail: TripDetail) => void;
+  onChanged: (detail: TripDetail) => void;
+  /** El detalle visible manda el mapa de la pestaña (AD-23, E05 dibuja lo real). */
+  onDetail?: (detail: TripDetail | null) => void;
+  readOnly: boolean;
+  pendingCancellations: DispatchBoardPendingNotice[];
+  catalogs: DispatchCatalogs | null;
+  timeZone: string;
+}
+
+type ConfirmKind = 'cancel' | 'depart' | 'conclude' | null;
+
+function clock(value: string | null, timeZone: string): string {
+  if (!value) return '—';
+  return new Intl.DateTimeFormat('es-MX', {
+    hour: '2-digit',
+    minute: '2-digit',
+    hour12: false,
+    timeZone,
+  }).format(new Date(value));
+}
+
+function statusLabel(trip: TripSummary): { text: string; tone: string } {
+  if (trip.status === 'asignado') {
+    const late = new Date(trip.plannedDepartureAt).getTime() < Date.now();
+    return { text: late ? 'sin arrancar · pasó la hora' : 'sin arrancar', tone: late ? 'warn' : 'neutral' };
+  }
+  if (trip.status === 'en_curso') return { text: 'en curso', tone: 'warn' };
+  if (trip.status === 'cerrado') return { text: 'cerrado', tone: 'ok' };
+  return { text: 'cancelado', tone: 'neutral' };
+}
+
+function pillClass(tone: string): string {
+  if (tone === 'warn') return 'bg-[var(--warn-bg)] text-[var(--warn-fg)]';
+  if (tone === 'ok') return 'bg-[var(--ok-bg)] text-[var(--ok-fg)]';
+  return 'bg-[var(--muted)] text-[var(--ink-muted)]';
+}
+
+/**
+ * Pestaña `Viajes`: listado del día con su detalle bajo la fila y las acciones
+ * que cada estado permite (E02-REQ-23..30, E02-REQ-43..46). La confirmación de
+ * anular y de concluir una cancelación vive en la misma banda, sin modal (D-8).
+ */
+export function TripsPanel(props: TripsPanelProps) {
+  const [detail, setDetail] = useState<TripDetail | null>(null);
+  const [detailLoading, setDetailLoading] = useState(false);
+  const [detailError, setDetailError] = useState<string | null>(null);
+  const [confirming, setConfirming] = useState<ConfirmKind>(null);
+  const [reason, setReason] = useState('');
+  const [actionError, setActionError] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [crewEditing, setCrewEditing] = useState(false);
+  const [crewOperatorId, setCrewOperatorId] = useState('');
+  const [crewAssistantIds, setCrewAssistantIds] = useState<string[]>([]);
+
+  const selectedTrip = props.trips?.items.find((trip) => trip.id === props.selectedTripId) ?? null;
+
+  const loadDetail = useCallback(
+    async (tripId: string) => {
+      setDetailLoading(true);
+      setDetailError(null);
+      try {
+        const res = await api.getTrip(tripId);
+        setDetail(res);
+        props.onDetail?.(res);
+      } catch (err) {
+        setDetail(null);
+        setDetailError(formatApiError(err, 'No se pudo leer el viaje.'));
+      } finally {
+        setDetailLoading(false);
+      }
+    },
+    [],
+  );
+
+  useEffect(() => {
+    setConfirming(null);
+    setCrewEditing(false);
+    setActionError(null);
+    if (!props.selectedTripId) {
+      setDetail(null);
+      props.onDetail?.(null);
+      return;
+    }
+    void loadDetail(props.selectedTripId);
+  }, [props.selectedTripId, loadDetail]);
+
+  useEffect(() => {
+    if (!detail) return;
+    setCrewOperatorId(detail.crew.operator.id);
+    setCrewAssistantIds(detail.crew.assistants.map((assistant) => assistant.assistantId));
+  }, [detail]);
+
+  const pendingForTrip = useMemo(
+    () => props.pendingCancellations.filter((notice) => notice.tripId === props.selectedTripId),
+    [props.pendingCancellations, props.selectedTripId],
+  );
+
+  const run = async (action: () => Promise<TripDetail>) => {
+    setBusy(true);
+    setActionError(null);
+    try {
+      const res = await action();
+      setDetail(res);
+      props.onDetail?.(res);
+      setConfirming(null);
+      setCrewEditing(false);
+      setReason('');
+      props.onChanged(res);
+    } catch (err) {
+      setActionError(formatApiError(err, 'No se pudo completar la acción.'));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleCancel = () =>
+    run(() => api.cancelTrip(props.selectedTripId!, { reason: reason.trim() || null }));
+
+  const handleDepart = () => run(() => api.departTrip(props.selectedTripId!));
+
+  const handleConclude = (orderId: string) =>
+    run(() => api.concludeCancellation(props.selectedTripId!, { orderId, reason: null }));
+
+  const handleCrewSave = () =>
+    run(() =>
+      api.updateTripCrew(props.selectedTripId!, {
+        operatorId: crewOperatorId,
+        assistantIds: crewAssistantIds,
+      }),
+    );
+
+  const toggleAssistant = (id: string) => {
+    setCrewAssistantIds((previous) =>
+      previous.includes(id) ? previous.filter((current) => current !== id) : [...previous, id],
+    );
+  };
+
+  const operators: CatalogOperator[] = props.catalogs?.operators ?? [];
+  const assistants = props.catalogs?.assistants ?? [];
+
+  return (
+    <div className="flex min-h-0 flex-1 flex-col gap-2 overflow-auto p-3">
+      {props.error && (
+        <div
+          role="status"
+          className="flex items-center gap-2 rounded-[8px] border border-[var(--border)] bg-[var(--danger-bg)] p-2 text-[12px] text-[var(--danger-fg)]"
+        >
+          <span className="flex-1">{props.error}</span>
+          <button
+            type="button"
+            onClick={props.onReload}
+            className="gk-focus cursor-pointer rounded-[8px] border border-[var(--danger-fg)] bg-[var(--card)] px-2 py-0.5 font-semibold"
+          >
+            Reintentar
+          </button>
+        </div>
+      )}
+
+      {props.loading && !props.trips && (
+        <div className="flex flex-col gap-2" aria-hidden="true">
+          {[0, 1, 2].map((index) => (
+            <div key={index} className="h-12 animate-pulse rounded-[8px] bg-[var(--muted)]" />
+          ))}
+        </div>
+      )}
+
+      {!props.loading && (props.trips?.items.length ?? 0) === 0 && !props.error && (
+        <p data-testid="trips-empty" className="m-0 p-2 text-[12.5px] text-[var(--ink-muted)]">
+          <strong className="text-[var(--ink)]">Sin viajes del día.</strong> Arma un viaje desde la
+          pestaña <em>Envíos</em>: elige un envío pivote o usa <em>＋ Viaje solo de carga</em>.
+        </p>
+      )}
+
+      {props.trips?.items.map((trip) => {
+        const selected = trip.id === props.selectedTripId;
+        const isCancelled = trip.status === 'cancelado';
+        const status = statusLabel(trip);
+        return (
+          <div key={trip.id} className="flex flex-col gap-1">
+            <button
+              type="button"
+              data-testid={`trip-row-${trip.tripNumber}`}
+              aria-pressed={selected}
+              onClick={() => props.onSelect(selected ? null : trip.id)}
+              className={`gk-focus grid w-full grid-cols-[auto_1fr_auto] items-center gap-2 rounded-[8px] border bg-[var(--card)] p-2 text-left ${
+                selected
+                  ? 'border-[var(--primary)] outline outline-2 outline-[var(--primary)]'
+                  : 'border-[var(--border)]'
+              } ${isCancelled ? 'opacity-60' : ''}`}
+            >
+              <span className="font-mono text-[12px] font-bold text-[var(--ink)]">
+                {formatTripFolio(trip.tripNumber)}
+              </span>
+              <span className="min-w-0">
+                <span className="block truncate text-[12.5px] font-bold text-[var(--ink)]">
+                  Unidad {trip.unit.code} · {trip.operator.fullName}
+                </span>
+                <span className="tnum block text-[11px] text-[var(--ink-muted)]">
+                  {isCancelled
+                    ? `anulado ${clock(trip.cancelledAt, props.timeZone)} · pedidos devueltos a capturado`
+                    : `${trip.stopCount} ${trip.stopCount === 1 ? 'parada' : 'paradas'} · salida ${clock(
+                        trip.plannedDepartureAt,
+                        props.timeZone,
+                      )} · regreso est. ${clock(trip.plannedReturnAt, props.timeZone)}`}
+                </span>
+              </span>
+              <span
+                className={`rounded-full px-2 py-0.5 text-[10.5px] font-semibold ${pillClass(status.tone)}`}
+              >
+                {trip.status === 'cancelado' ? 'cancelado' : status.text}
+              </span>
+            </button>
+
+            {selected && (
+              <div
+                data-testid="trip-detail-drawer"
+                className="rounded-[8px] border border-[var(--border)] border-l-4 border-l-[var(--primary)] bg-[var(--card)] p-2.5"
+              >
+                {detailLoading && (
+                  <p className="m-0 text-[12px] text-[var(--ink-muted)]">Leyendo el viaje…</p>
+                )}
+                {detailError && (
+                  <p className="m-0 text-[12px] text-[var(--danger-fg)]">{detailError}</p>
+                )}
+                {detail && !detailLoading && (
+                  <div className="flex flex-col gap-2">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <strong className="font-mono text-[12.5px]">{formatTripFolio(trip.tripNumber)}</strong>
+                      <span className={`rounded-full px-2 py-0.5 text-[10.5px] font-semibold ${pillClass(status.tone)}`}>
+                        {trip.status === 'cancelado' ? 'cancelado' : status.text}
+                      </span>
+                      <span className="flex-1" />
+                      {!props.readOnly && detail.trip.status === 'asignado' && (
+                        <>
+                          <button
+                            type="button"
+                            onClick={() => props.onEditStops(detail)}
+                            className="gk-focus cursor-pointer rounded-[8px] border border-[var(--border)] bg-[var(--surface)] px-2 py-0.5 text-[11.5px] font-semibold"
+                          >
+                            Editar paradas
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setConfirming('depart')}
+                            className="gk-focus cursor-pointer rounded-[8px] border border-[var(--border)] bg-[var(--surface)] px-2 py-0.5 text-[11.5px] font-semibold"
+                          >
+                            Registrar salida
+                          </button>
+                        </>
+                      )}
+                      {!props.readOnly &&
+                        (detail.trip.status === 'asignado' || detail.trip.status === 'en_curso') && (
+                          <button
+                            type="button"
+                            onClick={() => setCrewEditing((value) => !value)}
+                            className="gk-focus cursor-pointer rounded-[8px] border border-[var(--border)] bg-[var(--surface)] px-2 py-0.5 text-[11.5px] font-semibold"
+                          >
+                            Corregir tripulación
+                          </button>
+                        )}
+                      {!props.readOnly && detail.trip.status === 'asignado' && (
+                        <button
+                          type="button"
+                          onClick={() => setConfirming('cancel')}
+                          className="gk-focus cursor-pointer rounded-[8px] border border-[var(--danger-fg)] bg-[var(--card)] px-2 py-0.5 text-[11.5px] font-semibold text-[var(--danger-fg)]"
+                        >
+                          Anular viaje
+                        </button>
+                      )}
+                      {detail.trip.status === 'en_curso' && (
+                        <span className="text-[11px] text-[var(--ink-muted)]">
+                          Editable hasta que la unidad arranque; después solo se corrige la
+                          tripulación (INV-19).
+                        </span>
+                      )}
+                    </div>
+
+                    <dl className="m-0 grid grid-cols-[auto_1fr] gap-x-3 gap-y-1 text-[11.5px]">
+                      <dt className="font-semibold text-[var(--ink-muted)]">Tripulación</dt>
+                      <dd className="m-0">
+                        {detail.crew.operator.fullName} · Unidad {detail.crew.unit.code}
+                        {detail.crew.assistants.length > 0
+                          ? ` · ayudantes ${detail.crew.assistants
+                              .map((assistant) => assistant.fullName)
+                              .join(', ')}`
+                          : ''}
+                      </dd>
+                      <dt className="font-semibold text-[var(--ink-muted)]">Paradas</dt>
+                      <dd className="tnum m-0">
+                        {detail.stops.length === 0
+                          ? 'Sin paradas'
+                          : detail.stops
+                              .map(
+                                (stop) =>
+                                  `${stop.sequence} · ${stop.label ?? stop.stopType} ${clock(
+                                    stop.etaAt,
+                                    props.timeZone,
+                                  )}`,
+                              )
+                              .join('   ')}
+                      </dd>
+                      <dt className="font-semibold text-[var(--ink-muted)]">Ruta</dt>
+                      <dd className="m-0">
+                        Planeada guardada aparte de la trayectoria real · salida{' '}
+                        {clock(detail.trip.plannedDepartureAt, props.timeZone)} · regreso{' '}
+                        {clock(detail.trip.plannedReturnAt, props.timeZone)}
+                      </dd>
+                    </dl>
+
+                    {detail.trip.status === 'en_curso' && (
+                      <p className="m-0 text-[11.5px] text-[var(--ink-muted)]">
+                        El viaje ya arrancó: se cierra al regreso.
+                      </p>
+                    )}
+
+                    {crewEditing && (
+                      <div className="flex flex-col gap-2 rounded-[8px] border border-[var(--border)] bg-[var(--surface)] p-2">
+                        <label className="flex flex-col gap-1 text-[11.5px] font-semibold">
+                          Operador
+                          <select
+                            value={crewOperatorId}
+                            onChange={(event) => setCrewOperatorId(event.target.value)}
+                            className="gk-focus rounded-[8px] border border-[var(--border)] bg-[var(--card)] px-2 py-1 text-[12px] font-normal"
+                          >
+                            {operators.map((operator) => (
+                              <option key={operator.id} value={operator.id}>
+                                {operator.fullName}
+                              </option>
+                            ))}
+                          </select>
+                        </label>
+                        <fieldset className="m-0 flex flex-col gap-1 border-0 p-0">
+                          <legend className="p-0 text-[11.5px] font-semibold">
+                            Ayudantes ({crewAssistantIds.length}/5)
+                          </legend>
+                          {assistants.map((assistant) => (
+                            <label key={assistant.id} className="flex items-center gap-2 text-[11.5px]">
+                              <input
+                                type="checkbox"
+                                checked={crewAssistantIds.includes(assistant.id)}
+                                disabled={
+                                  !crewAssistantIds.includes(assistant.id) &&
+                                  crewAssistantIds.length >= 5
+                                }
+                                onChange={() => toggleAssistant(assistant.id)}
+                              />
+                              {assistant.fullName}
+                            </label>
+                          ))}
+                        </fieldset>
+                        <div className="flex items-center gap-2">
+                          <button
+                            type="button"
+                            disabled={busy}
+                            onClick={() => void handleCrewSave()}
+                            className="gk-focus cursor-pointer rounded-[8px] bg-[var(--primary)] px-2 py-0.5 text-[11.5px] font-semibold text-[var(--primary-fg)] disabled:opacity-60"
+                          >
+                            Guardar corrección
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setCrewEditing(false)}
+                            className="gk-focus cursor-pointer rounded-[8px] border border-[var(--border)] bg-[var(--card)] px-2 py-0.5 text-[11.5px] font-semibold"
+                          >
+                            Cancelar
+                          </button>
+                        </div>
+                      </div>
+                    )}
+
+                    {pendingForTrip.length > 0 && !props.readOnly && (
+                      <div
+                        data-testid="trip-cancellation-band"
+                        className="flex flex-col gap-1 rounded-[8px] border border-[var(--warn-fg)] bg-[var(--warn-bg)] p-2 text-[11.5px] text-[var(--warn-fg)]"
+                      >
+                        {pendingForTrip.map((notice) => (
+                          <div key={notice.id} className="flex flex-wrap items-center gap-2">
+                            <span className="min-w-0 flex-1">
+                              <strong>Cancelación solicitada</strong> · pedido{' '}
+                              {notice.erpFolioSnapshot} · {notice.customerNameSnapshot}
+                              {notice.reason ? ` · ${notice.reason}` : ''}
+                            </span>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setConfirming('conclude');
+                                setReason(notice.orderId);
+                              }}
+                              className="gk-focus cursor-pointer rounded-[8px] border border-[var(--warn-fg)] bg-[var(--card)] px-2 py-0.5 font-semibold"
+                            >
+                              Concluir cancelación
+                            </button>
+                          </div>
+                        ))}
+                      </div>
+                    )}
+
+                    {confirming === 'cancel' && (
+                      <div
+                        data-testid="trip-cancel-confirm"
+                        className="flex flex-col gap-2 rounded-[8px] border border-[var(--danger-fg)] bg-[var(--danger-bg)] p-2 text-[11.5px] text-[var(--danger-fg)]"
+                      >
+                        <span>
+                          Se anula el viaje, los pedidos vuelven a capturado y la unidad y el
+                          operador quedan libres.
+                        </span>
+                        <label className="flex flex-col gap-1 font-semibold">
+                          Motivo (opcional)
+                          <input
+                            value={reason}
+                            onChange={(event) => setReason(event.target.value)}
+                            className="gk-focus rounded-[8px] border border-[var(--border)] bg-[var(--card)] px-2 py-1 text-[12px] font-normal text-[var(--ink)]"
+                          />
+                        </label>
+                        <div className="flex items-center gap-2">
+                          <button
+                            type="button"
+                            disabled={busy}
+                            onClick={() => void handleCancel()}
+                            className="gk-focus cursor-pointer rounded-[8px] border border-[var(--danger-fg)] bg-[var(--card)] px-2 py-0.5 font-semibold disabled:opacity-60"
+                          >
+                            Anular viaje
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setConfirming(null)}
+                            className="gk-focus cursor-pointer rounded-[8px] border border-[var(--border)] bg-[var(--card)] px-2 py-0.5 font-semibold text-[var(--ink)]"
+                          >
+                            Cancelar
+                          </button>
+                        </div>
+                      </div>
+                    )}
+
+                    {confirming === 'depart' && (
+                      <div
+                        data-testid="trip-depart-confirm"
+                        className="flex flex-wrap items-center gap-2 rounded-[8px] border border-[var(--border)] bg-[var(--surface)] p-2 text-[11.5px]"
+                      >
+                        <span className="flex-1">
+                          Se registra la salida con tu autor y hora; después solo se corrige la
+                          tripulación.
+                        </span>
+                        <button
+                          type="button"
+                          disabled={busy}
+                          onClick={() => void handleDepart()}
+                          className="gk-focus cursor-pointer rounded-[8px] bg-[var(--primary)] px-2 py-0.5 font-semibold text-[var(--primary-fg)] disabled:opacity-60"
+                        >
+                          Registrar salida
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setConfirming(null)}
+                          className="gk-focus cursor-pointer rounded-[8px] border border-[var(--border)] bg-[var(--card)] px-2 py-0.5 font-semibold"
+                        >
+                          Cancelar
+                        </button>
+                      </div>
+                    )}
+
+                    {confirming === 'conclude' && (
+                      <div
+                        data-testid="trip-conclude-confirm"
+                        className="flex flex-wrap items-center gap-2 rounded-[8px] border border-[var(--border)] bg-[var(--surface)] p-2 text-[11.5px]"
+                      >
+                        <span className="flex-1">
+                          Se retira el pedido de la parada, se elimina si queda vacía y el pedido
+                          pasa a cancelado.
+                        </span>
+                        <button
+                          type="button"
+                          disabled={busy}
+                          onClick={() => void handleConclude(reason)}
+                          className="gk-focus cursor-pointer rounded-[8px] bg-[var(--primary)] px-2 py-0.5 font-semibold text-[var(--primary-fg)] disabled:opacity-60"
+                        >
+                          Concluir cancelación
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setConfirming(null)}
+                          className="gk-focus cursor-pointer rounded-[8px] border border-[var(--border)] bg-[var(--card)] px-2 py-0.5 font-semibold"
+                        >
+                          Cancelar
+                        </button>
+                      </div>
+                    )}
+
+                    {actionError && (
+                      <p role="status" className="m-0 text-[11.5px] text-[var(--danger-fg)]">
+                        {actionError}
+                      </p>
+                    )}
+                  </div>
+                )}
+              </div>
+            )}
+          </div>
+        );
+      })}
+
+      {selectedTrip && detail && !detailLoading && (
+        <span className="text-[10.5px] text-[var(--ink-muted)]">
+          Ruta planeada vigente: {detail.plannedRoute.legs.length} tramos ·{' '}
+          {Math.round(detail.plannedRoute.totalDurationSeconds / 60)} min
+        </span>
+      )}
+    </div>
+  );
+}

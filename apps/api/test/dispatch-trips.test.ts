@@ -20,6 +20,7 @@ import {
 
 const TZ = 'America/Mexico_City';
 const TODAY = getTodayInTimezone(TZ);
+const INTERNAL_TOKEN = 'internal-test-token';
 
 interface UserRecord {
   id: string;
@@ -132,7 +133,28 @@ interface TripRecord {
   status: string;
   planned_departure_at: Date;
   planned_return_at: Date | null;
+  started_at: Date | null;
+  started_by: string | null;
+  start_source: string | null;
+  closed_at: Date | null;
+  cancelled_at: Date | null;
+  cancelled_by: string | null;
+  cancel_reason: string | null;
   created_by: string;
+}
+
+interface NoticeRecord {
+  id: string;
+  order_id: string;
+  notice_type: string;
+  status: string;
+  erp_folio_snapshot: string;
+  customer_name_snapshot: string;
+  reason: string | null;
+  created_by: string;
+  created_at: Date;
+  resolved_by: string | null;
+  resolved_at: Date | null;
 }
 
 interface TripStopRecord {
@@ -211,6 +233,7 @@ function createTripPool() {
   const plannedRoutes: PlannedRouteRecord[] = [];
   const auditEvents: AuditEventRecord[] = [];
   const dispatchEvents: DispatchEventRecord[] = [];
+  const notices: NoticeRecord[] = [];
   const incidents: Array<{
     incident_type: string;
     severity: string;
@@ -234,6 +257,7 @@ function createTripPool() {
     plannedRoutes: plannedRoutes.map((route) => ({ ...route })),
     auditEvents: auditEvents.map((event) => ({ ...event })),
     dispatchEvents: dispatchEvents.map((event) => ({ ...event })),
+    notices: notices.map((notice) => ({ ...notice })),
     orders: new Map([...orders].map(([id, order]) => [id, { ...order }])),
     reservations: new Map([...reservations].map(([id, reservation]) => [id, { ...reservation }])),
   });
@@ -256,6 +280,7 @@ function createTripPool() {
     replaceList(plannedRoutes, snapshot.plannedRoutes);
     replaceList(auditEvents, snapshot.auditEvents);
     replaceList(dispatchEvents, snapshot.dispatchEvents);
+    replaceList(notices, snapshot.notices);
   };
 
   const liveReservations = (shipmentIds?: string[]) => {
@@ -709,6 +734,13 @@ function createTripPool() {
         status: 'asignado',
         planned_departure_at: new Date(String(departureAt)),
         planned_return_at: returnAt === null ? null : new Date(String(returnAt)),
+        started_at: null,
+        started_by: null,
+        start_source: null,
+        closed_at: null,
+        cancelled_at: null,
+        cancelled_by: null,
+        cancel_reason: null,
         created_by: String(createdBy),
       };
       trips.set(trip.id, trip);
@@ -784,9 +816,30 @@ function createTripPool() {
       });
       return emptyResult();
     }
+    if (normalized.startsWith('UPDATE trip_planned_routes SET is_current = false')) {
+      const tripId = String(params[0]);
+      let count = 0;
+      for (const route of plannedRoutes) {
+        if (route.trip_id === tripId && route.is_current) {
+          route.is_current = false;
+          count += 1;
+        }
+      }
+      return { rows: [], rowCount: count };
+    }
+    if (normalized.startsWith('SELECT coalesce(max(version), 0) + 1 AS next_version')) {
+      const tripId = String(params[0]);
+      const versions = plannedRoutes
+        .filter((route) => route.trip_id === tripId)
+        .map((route) => route.version);
+      return emptyResult([
+        { next_version: versions.length === 0 ? 1 : Math.max(...versions) + 1 },
+      ]);
+    }
     if (normalized.startsWith('INSERT INTO trip_planned_routes (')) {
       const [
         tripId,
+        version,
         orderMode,
         osrmService,
         geometry,
@@ -796,10 +849,22 @@ function createTripPool() {
         serviceSeconds,
         ,
         computedAt,
-      ] = params as [string, string, string, string, string, number, number, number, string, string];
+      ] = params as [
+        string,
+        number,
+        string,
+        string,
+        string,
+        string,
+        number,
+        number,
+        number,
+        string,
+        string,
+      ];
       plannedRoutes.push({
         trip_id: String(tripId),
-        version: 1,
+        version: Number(version),
         is_current: true,
         order_mode: String(orderMode),
         osrm_service: String(osrmService),
@@ -821,12 +886,275 @@ function createTripPool() {
         id: crypto.randomUUID(),
         entity_type: 'trip',
         entity_id: String(params[0]),
-        event_type: 'trip_created',
-        payload: JSON.parse(String(params[1])) as Record<string, unknown>,
-        author_id: String(params[2]),
+        event_type: String(params[1]),
+        payload: JSON.parse(String(params[2])) as Record<string, unknown>,
+        author_id: String(params[3]),
         created_at: new Date(),
       });
       return emptyResult();
+    }
+
+    /* ---------------------- vida del viaje (E02-S5) --------------------- */
+    if (normalized.startsWith('SELECT status FROM orders WHERE id = $1')) {
+      const order = orders.get(String(params[0]));
+      return emptyResult(order ? [{ status: order.status }] : []);
+    }
+    if (
+      normalized.startsWith(
+        'SELECT tso.order_id, tso.trip_stop_id, ts.sequence, o.status, o.shipment_id',
+      )
+    ) {
+      const tripId = String(params[0]);
+      const rows = [];
+      for (const link of tripStopOrders) {
+        const stop = tripStops.get(link.trip_stop_id);
+        if (!stop || stop.trip_id !== tripId) continue;
+        const order = orders.get(link.order_id);
+        if (!order) continue;
+        rows.push({
+          order_id: order.id,
+          trip_stop_id: stop.id,
+          sequence: stop.sequence,
+          status: order.status,
+          shipment_id: order.shipment_id,
+        });
+      }
+      rows.sort((a, b) => a.sequence - b.sequence || a.order_id.localeCompare(b.order_id));
+      return emptyResult(rows);
+    }
+    if (normalized.startsWith('SELECT ts.id, ts.sequence, ts.stop_type')) {
+      const tripId = String(params[0]);
+      return emptyResult(
+        [...tripStops.values()]
+          .filter((stop) => stop.trip_id === tripId)
+          .sort((a, b) => a.sequence - b.sequence)
+          .map((stop) => ({
+            ...stop,
+            order_count: tripStopOrders.filter((link) => link.trip_stop_id === stop.id).length,
+          })),
+      );
+    }
+    if (
+      normalized.startsWith(
+        'SELECT count(*)::int AS total FROM trip_stop_orders WHERE trip_stop_id = $1',
+      )
+    ) {
+      const stopId = String(params[0]);
+      return emptyResult([
+        { total: tripStopOrders.filter((link) => link.trip_stop_id === stopId).length },
+      ]);
+    }
+    if (normalized.startsWith("UPDATE orders SET status = 'capturado'")) {
+      const raw = params[0];
+      const ids = new Set(Array.isArray(raw) ? raw.map(String) : [String(raw)]);
+      let count = 0;
+      for (const order of orders.values()) {
+        if (ids.has(order.id)) {
+          order.status = 'capturado';
+          count += 1;
+        }
+      }
+      return { rows: [], rowCount: count };
+    }
+    if (normalized.startsWith("UPDATE orders SET status = 'cancelado'")) {
+      const raw = params[0];
+      const ids = new Set(Array.isArray(raw) ? raw.map(String) : [String(raw)]);
+      let count = 0;
+      for (const order of orders.values()) {
+        if (ids.has(order.id)) {
+          order.status = 'cancelado';
+          count += 1;
+        }
+      }
+      return { rows: [], rowCount: count };
+    }
+    if (normalized.startsWith("UPDATE trips SET status = 'en_curso'")) {
+      const trip = trips.get(String(params[0]));
+      if (!trip) return { rows: [], rowCount: 0 };
+      trip.status = 'en_curso';
+      trip.started_at = new Date(String(params[1]));
+      trip.start_source = normalized.includes("'telemetria'") ? 'telemetria' : 'manual';
+      trip.started_by = params.length > 2 ? String(params[2]) : null;
+      return { rows: [], rowCount: 1 };
+    }
+    if (normalized.startsWith("UPDATE trips SET status = 'cancelado'")) {
+      const trip = trips.get(String(params[0]));
+      if (!trip) return { rows: [], rowCount: 0 };
+      trip.status = 'cancelado';
+      trip.cancelled_at = new Date();
+      trip.cancelled_by = params.length > 1 ? String(params[1]) : null;
+      trip.cancel_reason =
+        params.length > 2 && params[2] !== null ? String(params[2]) : null;
+      return { rows: [], rowCount: 1 };
+    }
+    if (normalized.startsWith('UPDATE trips SET operator_id = $2')) {
+      const trip = trips.get(String(params[0]));
+      if (!trip) return { rows: [], rowCount: 0 };
+      trip.operator_id = String(params[1]);
+      return { rows: [], rowCount: 1 };
+    }
+    if (normalized.startsWith('UPDATE trips SET planned_departure_at = $2')) {
+      const trip = trips.get(String(params[0]));
+      if (!trip) return { rows: [], rowCount: 0 };
+      trip.planned_departure_at = new Date(String(params[1]));
+      trip.planned_return_at = params[2] === null ? null : new Date(String(params[2]));
+      return { rows: [], rowCount: 1 };
+    }
+    if (normalized.startsWith('UPDATE trips SET planned_return_at = $2')) {
+      const trip = trips.get(String(params[0]));
+      if (!trip) return { rows: [], rowCount: 0 };
+      trip.planned_return_at = params[1] === null ? null : new Date(String(params[1]));
+      return { rows: [], rowCount: 1 };
+    }
+    if (normalized.startsWith('DELETE FROM trip_stops WHERE trip_id = $1')) {
+      const tripId = String(params[0]);
+      for (const [id, stop] of [...tripStops]) {
+        if (stop.trip_id !== tripId) continue;
+        tripStops.delete(id);
+        for (let index = tripStopOrders.length - 1; index >= 0; index -= 1) {
+          if (tripStopOrders[index]!.trip_stop_id === id) tripStopOrders.splice(index, 1);
+        }
+      }
+      return emptyResult();
+    }
+    if (normalized.startsWith('DELETE FROM trip_stops WHERE id = $1')) {
+      const stopId = String(params[0]);
+      tripStops.delete(stopId);
+      for (let index = tripStopOrders.length - 1; index >= 0; index -= 1) {
+        if (tripStopOrders[index]!.trip_stop_id === stopId) tripStopOrders.splice(index, 1);
+      }
+      return emptyResult();
+    }
+    if (normalized.startsWith('DELETE FROM trip_stop_orders WHERE trip_stop_id = $1')) {
+      const stopId = String(params[0]);
+      const orderId = params.length > 1 ? String(params[1]) : null;
+      for (let index = tripStopOrders.length - 1; index >= 0; index -= 1) {
+        const link = tripStopOrders[index]!;
+        if (link.trip_stop_id === stopId && (orderId === null || link.order_id === orderId)) {
+          tripStopOrders.splice(index, 1);
+        }
+      }
+      return emptyResult();
+    }
+    if (normalized.startsWith('DELETE FROM trip_assistants WHERE trip_id = $1')) {
+      const tripId = String(params[0]);
+      for (let index = tripAssistants.length - 1; index >= 0; index -= 1) {
+        if (tripAssistants[index]!.trip_id === tripId) tripAssistants.splice(index, 1);
+      }
+      return emptyResult();
+    }
+    if (normalized.startsWith("UPDATE order_board_notices SET status = 'resolved'")) {
+      const ids = new Set((params[0] as string[]).map((id) => id.toLowerCase()));
+      let count = 0;
+      for (const notice of notices) {
+        if (
+          ids.has(notice.order_id.toLowerCase()) &&
+          notice.status === 'pending' &&
+          notice.notice_type === 'cancellation_requested'
+        ) {
+          notice.status = 'resolved';
+          notice.resolved_by = String(params[1]);
+          notice.resolved_at = new Date();
+          count += 1;
+        }
+      }
+      return { rows: [], rowCount: count };
+    }
+    if (normalized.startsWith('SELECT count(*)::int AS total FROM trips t WHERE')) {
+      const date = String(params[0]);
+      const statusFilter = normalized.includes('t.status = $2') ? String(params[1]) : null;
+      const total = [...trips.values()].filter(
+        (trip) =>
+          trip.operational_date === date && (!statusFilter || trip.status === statusFilter),
+      ).length;
+      return emptyResult([{ total }]);
+    }
+    if (
+      normalized.startsWith('SELECT t.id, t.trip_number') &&
+      normalized.includes('LEFT JOIN trip_planned_routes')
+    ) {
+      const date = String(params[0]);
+      const statusFilter = normalized.includes('t.status = $2') ? String(params[1]) : null;
+      const limit = Number(params[params.length - 1]);
+      const rows = [...trips.values()]
+        .filter(
+          (trip) =>
+            trip.operational_date === date && (!statusFilter || trip.status === statusFilter),
+        )
+        .sort((left, right) => right.trip_number - left.trip_number)
+        .slice(0, limit)
+        .map((trip) => {
+          const unit = units.get(trip.unit_id)!;
+          const operator = operators.get(trip.operator_id)!;
+          const routes = plannedRoutes.filter((route) => route.trip_id === trip.id);
+          const route =
+            routes.find((candidate) => candidate.is_current) ??
+            routes.sort((a, b) => b.version - a.version)[0];
+          const stops = [...tripStops.values()].filter((stop) => stop.trip_id === trip.id);
+          return {
+            id: trip.id,
+            trip_number: trip.trip_number,
+            operational_date: trip.operational_date,
+            status: trip.status,
+            start_source: trip.start_source,
+            planned_departure_at: trip.planned_departure_at,
+            planned_return_at: trip.planned_return_at,
+            started_at: trip.started_at,
+            closed_at: trip.closed_at,
+            cancelled_at: trip.cancelled_at,
+            unit_id: unit.id,
+            unit_code: unit.code,
+            unit_plate: unit.plate,
+            unit_is_active: unit.is_active,
+            operator_id: operator.id,
+            operator_full_name: operator.full_name,
+            operator_phone: operator.phone,
+            operator_is_active: operator.is_active,
+            assistant_count: tripAssistants.filter((row) => row.trip_id === trip.id).length,
+            stop_count: stops.length,
+            delivery_count: stops.filter((stop) => stop.stop_type === 'entrega').length,
+            total_duration_seconds: route?.total_duration_seconds ?? null,
+            total_distance_meters: route?.total_distance_meters ?? null,
+          };
+        });
+      return emptyResult(rows);
+    }
+    if (normalized.startsWith('SELECT n.id, n.order_id')) {
+      const rows = [];
+      for (const notice of notices) {
+        if (notice.status !== 'pending' || notice.notice_type !== 'cancellation_requested') {
+          continue;
+        }
+        for (const link of tripStopOrders) {
+          if (link.order_id !== notice.order_id) continue;
+          const stop = tripStops.get(link.trip_stop_id);
+          if (!stop) continue;
+          const trip = trips.get(stop.trip_id);
+          if (!trip || (trip.status !== 'asignado' && trip.status !== 'en_curso')) continue;
+          rows.push({ ...notice, trip_id: trip.id, trip_number: trip.trip_number });
+        }
+      }
+      return emptyResult(rows);
+    }
+    if (normalized.startsWith('SELECT t.id, t.trip_number, u.code AS unit_code')) {
+      const now = params[0] instanceof Date ? (params[0] as Date) : new Date(String(params[0]));
+      const rows = [...trips.values()]
+        .filter(
+          (trip) =>
+            trip.status === 'asignado' &&
+            trip.planned_departure_at.getTime() + 20 * 60_000 < now.getTime(),
+        )
+        .map((trip) => ({
+          id: trip.id,
+          trip_number: trip.trip_number,
+          unit_code: units.get(trip.unit_id)?.code ?? '',
+          operator_full_name: operators.get(trip.operator_id)?.full_name ?? '',
+          planned_departure_at: trip.planned_departure_at,
+          minutes_late: Math.floor(
+            (now.getTime() - trip.planned_departure_at.getTime()) / 60_000,
+          ),
+        }));
+      return emptyResult(rows);
     }
 
     /* ---------------------------- detalle ------------------------------- */
@@ -841,12 +1169,12 @@ function createTripPool() {
           trip_number: trip.trip_number,
           operational_date: trip.operational_date,
           status: trip.status,
-          start_source: null,
+          start_source: trip.start_source,
           planned_departure_at: trip.planned_departure_at,
           planned_return_at: trip.planned_return_at,
-          started_at: null,
-          closed_at: null,
-          cancelled_at: null,
+          started_at: trip.started_at,
+          closed_at: trip.closed_at,
+          cancelled_at: trip.cancelled_at,
           unit_id: unit.id,
           unit_code: unit.code,
           unit_plate: unit.plate,
@@ -910,15 +1238,17 @@ function createTripPool() {
           joint_delivery_group_id: order.joint_delivery_group_id,
           probable_delivery_date: order.probable_delivery_date,
           status: order.status,
+          shipment_id: order.shipment_id,
         });
       }
       return emptyResult(rows);
     }
     if (normalized.startsWith('SELECT order_mode, osrm_service, geometry, legs')) {
       const tripId = String(params[0]);
-      const route = plannedRoutes.find(
-        (candidate) => candidate.trip_id === tripId && candidate.is_current,
-      );
+      const forTrip = plannedRoutes.filter((candidate) => candidate.trip_id === tripId);
+      const route =
+        forTrip.find((candidate) => candidate.is_current) ??
+        forTrip.sort((a, b) => b.version - a.version)[0];
       if (!route) return emptyResult();
       return emptyResult([
         {
@@ -968,6 +1298,7 @@ function createTripPool() {
     auditEvents,
     dispatchEvents,
     incidents,
+    notices,
     setCompany(patch: Partial<typeof company>) {
       company = { ...company, ...patch };
     },
@@ -1180,6 +1511,7 @@ async function setupApp() {
     pool,
     cookieSecure: false,
     appTimezone: TZ,
+    internalApiToken: INTERNAL_TOKEN,
     osrm: {
       baseUrl: 'http://osrm:5000',
       originSnapRadiusM: 500,
@@ -1335,6 +1667,76 @@ async function getCrewAvailability(
     cookies: { [SESSION_COOKIE_NAME]: cookie ?? ctx.supervisorCookie },
   });
 }
+
+async function patch(
+  ctx: Ctx,
+  url: string,
+  cookie: string,
+  payload: unknown,
+): Promise<{ statusCode: number; body: Record<string, unknown> }> {
+  const res = await ctx.app.inject({
+    method: 'PATCH',
+    url,
+    cookies: { [SESSION_COOKIE_NAME]: cookie },
+    payload: payload as Record<string, unknown>,
+  });
+  return { statusCode: res.statusCode, body: res.json() };
+}
+
+async function getJson(
+  ctx: Ctx,
+  url: string,
+  options: { cookie?: string; token?: string } = {},
+): Promise<{ statusCode: number; body: Record<string, unknown> }> {
+  const res = await ctx.app.inject({
+    method: 'GET',
+    url,
+    ...(options.cookie
+      ? { cookies: { [SESSION_COOKIE_NAME]: options.cookie } }
+      : {}),
+    ...(options.token ? { headers: { 'x-internal-token': options.token } } : {}),
+  });
+  return { statusCode: res.statusCode, body: res.json() };
+}
+
+async function postInternal<T extends Record<string, unknown>>(
+  ctx: Ctx,
+  url: string,
+  payload: unknown,
+  token?: string,
+): Promise<{ statusCode: number; body: T }> {
+  const res = await ctx.app.inject({
+    method: 'POST',
+    url,
+    ...(token ? { headers: { 'x-internal-token': token } } : {}),
+    payload: payload as Record<string, unknown>,
+  });
+  return { statusCode: res.statusCode, body: res.json() as T };
+}
+
+/** Aviso `pending` del mostrador sobre un pedido ya asignado (E01 → E02). */
+function seedCancellationNotice(
+  pool: TripPool,
+  order: { id: string; erp_folio: string; customer_name_snapshot: string },
+  createdBy: string,
+): NoticeRecord {
+  const notice: NoticeRecord = {
+    id: crypto.randomUUID(),
+    order_id: order.id,
+    notice_type: 'cancellation_requested',
+    status: 'pending',
+    erp_folio_snapshot: order.erp_folio,
+    customer_name_snapshot: order.customer_name_snapshot,
+    reason: 'El cliente canceló la compra',
+    created_by: createdBy,
+    created_at: new Date(),
+    resolved_by: null,
+    resolved_at: null,
+  };
+  pool.notices.push(notice);
+  return notice;
+}
+
 
 describe('E02-S2 armado de viaje con ruta y tiempos', () => {
   it('planea desde un pivote con orden propuesto y compone tramos, servicio y horas', async () => {
@@ -2853,5 +3255,709 @@ describe('E02-S4 tiempo de servicio por parada (AD-27)', () => {
         warehouseLoadingMinutes: null,
       }),
     ).toBe(30);
+  });
+});
+describe('E02-S5 vida del viaje y cancelación', () => {
+  /** Guarda un viaje de N entregas con la tripulación mínima y su reserva. */
+  async function saveTripWith(
+    ctx: Ctx,
+    options: {
+      stops: Array<{ lat: number; lng: number; folio: string }>;
+      departureAt?: string;
+      unitCode?: string;
+      operatorName?: string;
+    },
+  ) {
+    const seeded = options.stops.map((stop) =>
+      seedShipmentWithOrders(ctx.pool, {
+        lat: stop.lat,
+        lng: stop.lng,
+        orders: [{ erpFolio: stop.folio, customerName: `Cliente ${stop.folio}` }],
+      }),
+    );
+    const unit = seedUnit(ctx.pool, options.unitCode ?? 'U-90');
+    const operator = seedOperator(ctx.pool, options.operatorName ?? 'Ana Torres');
+    const draft = draftId();
+    await reserveDraft(
+      ctx,
+      draft,
+      seeded.map((item) => item.shipment.id),
+    );
+    ctx.setOsrmPlan({
+      stops: seeded.length,
+      order: seeded.map((_, index) => index + 1),
+    });
+    const saved = await post(ctx, '/api/v1/dispatch/trips', ctx.supervisorCookie, {
+      draftId: draft,
+      departureAt: options.departureAt ?? new Date().toISOString(),
+      orderMode: 'manual',
+      unitId: unit.id,
+      operatorId: operator.id,
+      stops: seeded.map((item, index) => entregaStop(`s-${index + 1}`, item.shipment.id)),
+    });
+    expect(saved.statusCode).toBe(201);
+    return {
+      detail: saved.body as unknown as TripDetail,
+      seeded,
+      unit,
+      operator,
+      stops: seeded.map((item, index) => entregaStop(`s-${index + 1}`, item.shipment.id)),
+    };
+  }
+
+  it('lista los viajes del día con sus conteos', async () => {
+    const ctx = await setupApp();
+    try {
+      const { detail } = await saveTripWith(ctx, {
+        stops: [{ lat: 21.15, lng: -101.65, folio: 'F-9001' }],
+      });
+
+      const res = await getJson(ctx, '/api/v1/dispatch/trips', { cookie: ctx.supervisorCookie });
+      expect(res.statusCode).toBe(200);
+      const list = res.body as unknown as import('@geokontrol/core').TripListResponse;
+      expect(list.items).toHaveLength(1);
+      expect(list.items[0]!.id).toBe(detail.trip.id);
+      expect(list.items[0]!.stopCount).toBe(1);
+      expect(list.items[0]!.deliveryCount).toBe(1);
+      expect(list.counts.total).toBe(1);
+      expect(list.nextCursor).toBeNull();
+
+      // El dueño lee la lista; el vendedor no.
+      const owner = await getJson(ctx, '/api/v1/dispatch/trips', { cookie: ctx.duenoCookie });
+      expect(owner.statusCode).toBe(200);
+      const vendor = await getJson(ctx, '/api/v1/dispatch/trips', { cookie: ctx.vendorCookie });
+      expect(vendor.statusCode).toBe(403);
+    } finally {
+      await ctx.app.close();
+    }
+  });
+
+  it('edita paradas y salida con una versión nueva y bloquea la edición tras el arranque', async () => {
+    const ctx = await setupApp();
+    try {
+      const first = await saveTripWith(ctx, {
+        stops: [
+          { lat: 21.15, lng: -101.65, folio: 'F-9001' },
+          { lat: 21.2, lng: -101.7, folio: 'F-9002' },
+        ],
+      });
+      const departureAt = new Date(Date.now() + 30 * 60_000).toISOString();
+
+      const res = await patch(
+        ctx,
+        `/api/v1/dispatch/trips/${first.detail.trip.id}/stops`,
+        ctx.supervisorCookie,
+        { departureAt, orderMode: 'manual', stops: first.stops },
+      );
+      expect(res.statusCode).toBe(200);
+      const detail = res.body as unknown as TripDetail;
+      expect(detail.trip.plannedDepartureAt).toBe(departureAt);
+      expect(ctx.pool.plannedRoutes.filter((route) => route.trip_id === detail.trip.id)).toHaveLength(2);
+      const current = ctx.pool.plannedRoutes.filter(
+        (route) => route.trip_id === detail.trip.id && route.is_current,
+      );
+      expect(current).toHaveLength(1);
+      expect(current[0]!.version).toBe(2);
+      expect(
+        detail.auditEvents.some((event) => event.eventType === 'stops_updated'),
+      ).toBe(true);
+
+      // Tras arrancar, la edición se rechaza (E02-REQ-25).
+      const depart = await post(
+        ctx,
+        `/api/v1/dispatch/trips/${detail.trip.id}/depart`,
+        ctx.supervisorCookie,
+        {},
+      );
+      expect(depart.statusCode).toBe(200);
+      const locked = await patch(
+        ctx,
+        `/api/v1/dispatch/trips/${detail.trip.id}/stops`,
+        ctx.supervisorCookie,
+        { departureAt, orderMode: 'manual', stops: first.stops },
+      );
+      expect(locked.statusCode).toBe(409);
+      expect(locked.body.code).toBe('TRIP_NOT_EDITABLE_IN_STATUS');
+    } finally {
+      await ctx.app.close();
+    }
+  });
+
+  it('corrige la tripulación sin cambiar la unidad y rechaza el intento de cambiarla', async () => {
+    const ctx = await setupApp();
+    try {
+      const trip = await saveTripWith(ctx, {
+        stops: [{ lat: 21.15, lng: -101.65, folio: 'F-9001' }],
+      });
+      const next = seedOperator(ctx.pool, 'Luis Ramírez');
+      const assistant = seedAssistant(ctx.pool, 'Rubén');
+
+      const res = await patch(
+        ctx,
+        `/api/v1/dispatch/trips/${trip.detail.trip.id}/crew`,
+        ctx.supervisorCookie,
+        { operatorId: next.id, assistantIds: [assistant.id] },
+      );
+      expect(res.statusCode).toBe(200);
+      const detail = res.body as unknown as TripDetail;
+      expect(detail.crew.operator.id).toBe(next.id);
+      const event = detail.auditEvents.find((item) => item.eventType === 'crew_corrected');
+      expect(event).toBeDefined();
+      expect(event!.payload).toMatchObject({
+        previous: { operatorId: trip.operator.id },
+        next: { operatorId: next.id, assistantIds: [assistant.id] },
+      });
+
+      const otherUnit = seedUnit(ctx.pool, 'U-91');
+      const immutable = await patch(
+        ctx,
+        `/api/v1/dispatch/trips/${trip.detail.trip.id}/crew`,
+        ctx.supervisorCookie,
+        { operatorId: next.id, unitId: otherUnit.id },
+      );
+      expect(immutable.statusCode).toBe(409);
+      expect(immutable.body.code).toBe('TRIP_UNIT_IMMUTABLE');
+
+      // Con el viaje anulado ya no se corrige (E02-REQ-26/27).
+      const cancelled = await post(
+        ctx,
+        `/api/v1/dispatch/trips/${trip.detail.trip.id}/cancel`,
+        ctx.supervisorCookie,
+        { reason: 'Cambio de plan' },
+      );
+      expect(cancelled.statusCode).toBe(200);
+      const afterCancel = await patch(
+        ctx,
+        `/api/v1/dispatch/trips/${trip.detail.trip.id}/crew`,
+        ctx.supervisorCookie,
+        { operatorId: next.id },
+      );
+      expect(afterCancel.statusCode).toBe(409);
+      expect(afterCancel.body.code).toBe('TRIP_NOT_EDITABLE_IN_STATUS');
+    } finally {
+      await ctx.app.close();
+    }
+  });
+
+  it('registra la salida a mano con autor y hora y no la repite', async () => {
+    const ctx = await setupApp();
+    try {
+      const trip = await saveTripWith(ctx, {
+        stops: [{ lat: 21.15, lng: -101.65, folio: 'F-9001' }],
+      });
+      const res = await post(
+        ctx,
+        `/api/v1/dispatch/trips/${trip.detail.trip.id}/depart`,
+        ctx.supervisorCookie,
+        {},
+      );
+      expect(res.statusCode).toBe(200);
+      const detail = res.body as unknown as TripDetail;
+      expect(detail.trip.status).toBe('en_curso');
+      expect(detail.trip.startSource).toBe('manual');
+      const event = detail.auditEvents.find((item) => item.eventType === 'trip_started');
+      expect(event).toBeDefined();
+      expect(event!.payload).toMatchObject({ source: 'manual' });
+
+      const again = await post(
+        ctx,
+        `/api/v1/dispatch/trips/${trip.detail.trip.id}/depart`,
+        ctx.supervisorCookie,
+        {},
+      );
+      expect(again.statusCode).toBe(409);
+      expect(again.body.code).toBe('TRIP_NOT_STARTABLE');
+    } finally {
+      await ctx.app.close();
+    }
+  });
+
+  it('arranca por la costura interna de forma idempotente y exige token', async () => {
+    const ctx = await setupApp();
+    try {
+      const trip = await saveTripWith(ctx, {
+        stops: [{ lat: 21.15, lng: -101.65, folio: 'F-9001' }],
+      });
+      const url = '/api/v1/internal/dispatch/trips/start-by-unit';
+      const occurredAt = new Date().toISOString();
+
+      const noToken = await postInternal(ctx, url, { unitId: trip.unit.id, occurredAt });
+      expect(noToken.statusCode).toBe(401);
+      const wrong = await postInternal(ctx, url, { unitId: trip.unit.id, occurredAt }, 'otro');
+      expect(wrong.statusCode).toBe(401);
+
+      const first = await postInternal<{ started: boolean }>(
+        ctx,
+        url,
+        { unitId: trip.unit.id, occurredAt },
+        INTERNAL_TOKEN,
+      );
+      expect(first.statusCode).toBe(200);
+      expect(first.body.started).toBe(true);
+      expect(ctx.pool.trips.get(trip.detail.trip.id)!.start_source).toBe('telemetria');
+
+      const again = await postInternal<{ started: boolean }>(
+        ctx,
+        url,
+        { unitId: trip.unit.id, occurredAt },
+        INTERNAL_TOKEN,
+      );
+      expect(again.statusCode).toBe(200);
+      expect(again.body.started).toBe(false);
+
+      const stranger = await postInternal<{ started: boolean; trip: unknown }>(
+        ctx,
+        url,
+        { unitId: crypto.randomUUID(), occurredAt },
+        INTERNAL_TOKEN,
+      );
+      expect(stranger.statusCode).toBe(200);
+      expect(stranger.body.started).toBe(false);
+      expect(stranger.body.trip).toBeNull();
+    } finally {
+      await ctx.app.close();
+    }
+  });
+
+  it('anula el viaje asignado: pedidos al mostrador y unidad libre', async () => {
+    const ctx = await setupApp();
+    try {
+      const trip = await saveTripWith(ctx, {
+        stops: [{ lat: 21.15, lng: -101.65, folio: 'F-9001' }],
+      });
+      const orderId = trip.seeded[0]!.orderIds[0]!;
+
+      const res = await post(
+        ctx,
+        `/api/v1/dispatch/trips/${trip.detail.trip.id}/cancel`,
+        ctx.supervisorCookie,
+        { reason: 'La obra cerró' },
+      );
+      expect(res.statusCode).toBe(200);
+      const detail = res.body as unknown as TripDetail;
+      expect(detail.trip.status).toBe('cancelado');
+      expect(ctx.pool.orders.get(orderId)!.status).toBe('capturado');
+      expect(ctx.pool.trips.get(trip.detail.trip.id)!.cancel_reason).toBe('La obra cerró');
+
+      // La unidad queda libre: otro viaje del día se guarda (E02-REQ-29).
+      const next = seedShipmentWithOrders(ctx.pool, {
+        lat: 21.3,
+        lng: -101.8,
+        orders: [{ erpFolio: 'F-9003', customerName: 'Cliente F-9003' }],
+      });
+      const draft = draftId();
+      await reserveDraft(ctx, draft, [next.shipment.id]);
+      ctx.setOsrmPlan({ stops: 1, order: [1] });
+      const again = await post(ctx, '/api/v1/dispatch/trips', ctx.supervisorCookie, {
+        draftId: draft,
+        departureAt: new Date().toISOString(),
+        orderMode: 'manual',
+        unitId: trip.unit.id,
+        operatorId: trip.operator.id,
+        stops: [entregaStop('s-1', next.shipment.id)],
+      });
+      expect(again.statusCode).toBe(201);
+
+      // Tras el arranque la anulación se rechaza (E02-REQ-30).
+      const secondTripId = (again.body as unknown as TripDetail).trip.id;
+      const started = await post(
+        ctx,
+        `/api/v1/dispatch/trips/${secondTripId}/depart`,
+        ctx.supervisorCookie,
+        {},
+      );
+      expect(started.statusCode).toBe(200);
+      const blocked = await post(
+        ctx,
+        `/api/v1/dispatch/trips/${secondTripId}/cancel`,
+        ctx.supervisorCookie,
+        {},
+      );
+      expect(blocked.statusCode).toBe(409);
+      expect(blocked.body.code).toBe('TRIP_NOT_CANCELLABLE');
+    } finally {
+      await ctx.app.close();
+    }
+  });
+
+  it('anula con solicitud pendiente: el pedido queda cancelado y su aviso resuelto', async () => {
+    const ctx = await setupApp();
+    try {
+      const trip = await saveTripWith(ctx, {
+        stops: [
+          { lat: 21.15, lng: -101.65, folio: 'F-9001' },
+          { lat: 21.2, lng: -101.7, folio: 'F-9002' },
+        ],
+      });
+      const requested = trip.seeded[0]!.orderIds[0]!;
+      const other = trip.seeded[1]!.orderIds[0]!;
+      ctx.pool.orders.get(requested)!.status = 'cancelacion_solicitada';
+      const notice = seedCancellationNotice(
+        ctx.pool,
+        ctx.pool.orders.get(requested)!,
+        ctx.supervisor.id,
+      );
+
+      const res = await post(
+        ctx,
+        `/api/v1/dispatch/trips/${trip.detail.trip.id}/cancel`,
+        ctx.supervisorCookie,
+        {},
+      );
+      expect(res.statusCode).toBe(200);
+      expect(ctx.pool.orders.get(requested)!.status).toBe('cancelado');
+      expect(ctx.pool.orders.get(other)!.status).toBe('capturado');
+      expect(ctx.pool.notices.find((item) => item.id === notice.id)!.status).toBe('resolved');
+    } finally {
+      await ctx.app.close();
+    }
+  });
+
+  it('concluye la cancelación con el viaje asignado: recalcula y elimina la parada vacía', async () => {
+    const ctx = await setupApp();
+    try {
+      const trip = await saveTripWith(ctx, {
+        stops: [
+          { lat: 21.15, lng: -101.65, folio: 'F-9001' },
+          { lat: 21.2, lng: -101.7, folio: 'F-9002' },
+        ],
+      });
+      const orderId = trip.seeded[0]!.orderIds[0]!;
+      ctx.pool.orders.get(orderId)!.status = 'cancelacion_solicitada';
+      const notice = seedCancellationNotice(ctx.pool, ctx.pool.orders.get(orderId)!, ctx.supervisor.id);
+      ctx.setOsrmPlan({ stops: 1, order: [1] });
+
+      const res = await post(
+        ctx,
+        `/api/v1/dispatch/trips/${trip.detail.trip.id}/conclude-cancellation`,
+        ctx.supervisorCookie,
+        { orderId },
+      );
+      expect(res.statusCode).toBe(200);
+      const detail = res.body as unknown as TripDetail;
+      expect(detail.stops).toHaveLength(1);
+      expect(ctx.pool.orders.get(orderId)!.status).toBe('cancelado');
+      expect(ctx.pool.notices.find((item) => item.id === notice.id)!.status).toBe('resolved');
+      const current = ctx.pool.plannedRoutes.filter(
+        (route) => route.trip_id === detail.trip.id && route.is_current,
+      );
+      expect(current).toHaveLength(1);
+      expect(current[0]!.version).toBe(2);
+      const event = detail.auditEvents.find((item) => item.eventType === 'cancellation_concluded');
+      expect(event).toBeDefined();
+      expect(event!.payload).toMatchObject({ orderId, stopRemoved: true });
+    } finally {
+      await ctx.app.close();
+    }
+  });
+
+  it('concluye la cancelación con el viaje en curso y conserva la ruta vigente', async () => {
+    const ctx = await setupApp();
+    try {
+      const trip = await saveTripWith(ctx, {
+        stops: [
+          { lat: 21.15, lng: -101.65, folio: 'F-9001' },
+          { lat: 21.2, lng: -101.7, folio: 'F-9002' },
+        ],
+      });
+      await post(
+        ctx,
+        `/api/v1/dispatch/trips/${trip.detail.trip.id}/depart`,
+        ctx.supervisorCookie,
+        {},
+      );
+      const orderId = trip.seeded[0]!.orderIds[0]!;
+      ctx.pool.orders.get(orderId)!.status = 'cancelacion_solicitada';
+      seedCancellationNotice(ctx.pool, ctx.pool.orders.get(orderId)!, ctx.supervisor.id);
+
+      const res = await post(
+        ctx,
+        `/api/v1/dispatch/trips/${trip.detail.trip.id}/conclude-cancellation`,
+        ctx.supervisorCookie,
+        { orderId },
+      );
+      expect(res.statusCode).toBe(200);
+      const detail = res.body as unknown as TripDetail;
+      expect(detail.stops).toHaveLength(1);
+      // La ruta no se reescribe y la parada restante conserva su secuencia.
+      expect(detail.plannedRoute.legs).toHaveLength(3);
+      expect(detail.stops[0]!.sequence).toBe(2);
+      expect(
+        ctx.pool.plannedRoutes.filter((route) => route.trip_id === detail.trip.id),
+      ).toHaveLength(1);
+    } finally {
+      await ctx.app.close();
+    }
+  });
+
+  it('concluye la última parada y anula el viaje; rechaza pedido ajeno o ya concluido', async () => {
+    const ctx = await setupApp();
+    try {
+      const trip = await saveTripWith(ctx, {
+        stops: [{ lat: 21.15, lng: -101.65, folio: 'F-9001' }],
+      });
+      const orderId = trip.seeded[0]!.orderIds[0]!;
+      ctx.pool.orders.get(orderId)!.status = 'cancelacion_solicitada';
+      seedCancellationNotice(ctx.pool, ctx.pool.orders.get(orderId)!, ctx.supervisor.id);
+
+      const foreign = await post(
+        ctx,
+        `/api/v1/dispatch/trips/${trip.detail.trip.id}/conclude-cancellation`,
+        ctx.supervisorCookie,
+        { orderId: crypto.randomUUID() },
+      );
+      expect(foreign.statusCode).toBe(404);
+      expect(foreign.body.code).toBe('ORDER_NOT_IN_TRIP');
+
+      const res = await post(
+        ctx,
+        `/api/v1/dispatch/trips/${trip.detail.trip.id}/conclude-cancellation`,
+        ctx.supervisorCookie,
+        { orderId },
+      );
+      expect(res.statusCode).toBe(200);
+      const detail = res.body as unknown as TripDetail;
+      expect(detail.trip.status).toBe('cancelado');
+      expect(detail.stops).toHaveLength(0);
+
+      const stale = await post(
+        ctx,
+        `/api/v1/dispatch/trips/${trip.detail.trip.id}/conclude-cancellation`,
+        ctx.supervisorCookie,
+        { orderId },
+      );
+      expect(stale.statusCode).toBe(409);
+      expect(stale.body.code).toBe('TRIP_NOT_EDITABLE_IN_STATUS');
+    } finally {
+      await ctx.app.close();
+    }
+  });
+
+  it('arma el tablero con la cancelación pendiente y el viaje sin arrancar', async () => {
+    const ctx = await setupApp();
+    try {
+      const late = new Date(Date.now() - 30 * 60_000).toISOString();
+      const trip = await saveTripWith(ctx, {
+        stops: [{ lat: 21.15, lng: -101.65, folio: 'F-9001' }],
+        departureAt: late,
+      });
+      const orderId = trip.seeded[0]!.orderIds[0]!;
+      ctx.pool.orders.get(orderId)!.status = 'cancelacion_solicitada';
+      const notice = seedCancellationNotice(ctx.pool, ctx.pool.orders.get(orderId)!, ctx.supervisor.id);
+
+      const res = await getJson(ctx, '/api/v1/dispatch/board', { cookie: ctx.supervisorCookie });
+      expect(res.statusCode).toBe(200);
+      const board = res.body as unknown as import('@geokontrol/core').DispatchBoard;
+      expect(board.pendingCancellations).toHaveLength(1);
+      expect(board.pendingCancellations[0]).toMatchObject({
+        id: notice.id,
+        tripId: trip.detail.trip.id,
+        tripNumber: trip.detail.trip.tripNumber,
+      });
+      expect(board.notStarted).toHaveLength(1);
+      expect(board.notStarted[0]).toMatchObject({
+        kind: 'trip_not_started',
+        tripId: trip.detail.trip.id,
+        unitCode: 'U-90',
+      });
+      expect(board.notStarted[0]!.minutesLate).toBeGreaterThanOrEqual(20);
+      expect(board.serverTime).toBeTruthy();
+
+      // Al arrancar, el aviso derivado desaparece sin escribir nada.
+      await post(
+        ctx,
+        `/api/v1/dispatch/trips/${trip.detail.trip.id}/depart`,
+        ctx.supervisorCookie,
+        {},
+      );
+      const after = await getJson(ctx, '/api/v1/dispatch/board', { cookie: ctx.supervisorCookie });
+      const afterBoard = after.body as unknown as import('@geokontrol/core').DispatchBoard;
+      expect(afterBoard.notStarted).toHaveLength(0);
+      expect(ctx.pool.dispatchEvents.filter((event) => event.event_type === 'trip_closed')).toHaveLength(0);
+    } finally {
+      await ctx.app.close();
+    }
+  });
+});
+
+describe('E02-S5 huecos de la matriz', () => {
+  async function tripWith(
+    ctx: Ctx,
+    stops: Array<{ lat: number; lng: number; folio: string }>,
+  ) {
+    const seeded = stops.map((stop) =>
+      seedShipmentWithOrders(ctx.pool, {
+        lat: stop.lat,
+        lng: stop.lng,
+        orders: [{ erpFolio: stop.folio, customerName: `Cliente ${stop.folio}` }],
+      }),
+    );
+    const unit = seedUnit(ctx.pool, 'U-95');
+    const operator = seedOperator(ctx.pool, 'Ana Torres');
+    const draft = draftId();
+    await reserveDraft(
+      ctx,
+      draft,
+      seeded.map((item) => item.shipment.id),
+    );
+    ctx.setOsrmPlan({ stops: seeded.length, order: seeded.map((_, index) => index + 1) });
+    const saved = await post(ctx, '/api/v1/dispatch/trips', ctx.supervisorCookie, {
+      draftId: draft,
+      departureAt: new Date().toISOString(),
+      orderMode: 'manual',
+      unitId: unit.id,
+      operatorId: operator.id,
+      stops: seeded.map((item, index) => entregaStop(`s-${index + 1}`, item.shipment.id)),
+    });
+    expect(saved.statusCode).toBe(201);
+    return {
+      detail: saved.body as unknown as TripDetail,
+      seeded,
+      unit,
+      operator,
+      stops: seeded.map((item, index) => entregaStop(`s-${index + 1}`, item.shipment.id)),
+    };
+  }
+
+  it('rechaza agregar un envío cuyos pedidos ya no están capturado', async () => {
+    const ctx = await setupApp();
+    try {
+      const trip = await tripWith(ctx, [{ lat: 21.15, lng: -101.65, folio: 'F-9101' }]);
+      const extra = seedShipmentWithOrders(ctx.pool, {
+        lat: 21.25,
+        lng: -101.75,
+        orders: [{ erpFolio: 'F-9102', customerName: 'Cliente F-9102', status: 'asignado' }],
+      });
+      ctx.setOsrmPlan({ stops: 2, order: [1, 2] });
+
+      const res = await patch(
+        ctx,
+        `/api/v1/dispatch/trips/${trip.detail.trip.id}/stops`,
+        ctx.supervisorCookie,
+        {
+          orderMode: 'manual',
+          stops: [...trip.stops, entregaStop('s-x', extra.shipment.id)],
+        },
+      );
+      expect(res.statusCode).toBe(409);
+      expect(res.body.code).toBe('SHIPMENT_CHANGED');
+    } finally {
+      await ctx.app.close();
+    }
+  });
+
+  it('rechaza quitar un envío con cancelación solicitada pendiente', async () => {
+    const ctx = await setupApp();
+    try {
+      const trip = await tripWith(ctx, [
+        { lat: 21.15, lng: -101.65, folio: 'F-9103' },
+        { lat: 21.25, lng: -101.75, folio: 'F-9104' },
+      ]);
+      const requested = trip.seeded[0]!.orderIds[0]!;
+      ctx.pool.orders.get(requested)!.status = 'cancelacion_solicitada';
+      ctx.setOsrmPlan({ stops: 1, order: [1] });
+
+      const res = await patch(
+        ctx,
+        `/api/v1/dispatch/trips/${trip.detail.trip.id}/stops`,
+        ctx.supervisorCookie,
+        { orderMode: 'manual', stops: [trip.stops[1]!] },
+      );
+      expect(res.statusCode).toBe(409);
+      expect(res.body.code).toBe('SHIPMENT_CHANGED');
+    } finally {
+      await ctx.app.close();
+    }
+  });
+
+  it('rechaza la edición con el ruteo caído', async () => {
+    const ctx = await setupApp();
+    try {
+      const trip = await tripWith(ctx, [{ lat: 21.15, lng: -101.65, folio: 'F-9105' }]);
+      ctx.setOsrmMode('down');
+      const res = await patch(
+        ctx,
+        `/api/v1/dispatch/trips/${trip.detail.trip.id}/stops`,
+        ctx.supervisorCookie,
+        { orderMode: 'manual', stops: trip.stops },
+      );
+      expect(res.statusCode).toBe(409);
+      expect(res.body.code).toBe('ROUTE_UNAVAILABLE');
+    } finally {
+      await ctx.app.close();
+    }
+  });
+
+  it('rechaza concluir un pedido que ya no está en cancelación solicitada', async () => {
+    const ctx = await setupApp();
+    try {
+      const trip = await tripWith(ctx, [
+        { lat: 21.15, lng: -101.65, folio: 'F-9106' },
+        { lat: 21.25, lng: -101.75, folio: 'F-9107' },
+      ]);
+      const res = await post(
+        ctx,
+        `/api/v1/dispatch/trips/${trip.detail.trip.id}/conclude-cancellation`,
+        ctx.supervisorCookie,
+        { orderId: trip.seeded[0]!.orderIds[0]! },
+      );
+      expect(res.statusCode).toBe(409);
+      expect(res.body.code).toBe('SHIPMENT_CHANGED');
+    } finally {
+      await ctx.app.close();
+    }
+  });
+
+  it('rechaza concluir con el ruteo caído cuando hay que recalcular', async () => {
+    const ctx = await setupApp();
+    try {
+      const trip = await tripWith(ctx, [
+        { lat: 21.15, lng: -101.65, folio: 'F-9108' },
+        { lat: 21.25, lng: -101.75, folio: 'F-9109' },
+      ]);
+      const orderId = trip.seeded[0]!.orderIds[0]!;
+      ctx.pool.orders.get(orderId)!.status = 'cancelacion_solicitada';
+      ctx.setOsrmMode('down');
+      const res = await post(
+        ctx,
+        `/api/v1/dispatch/trips/${trip.detail.trip.id}/conclude-cancellation`,
+        ctx.supervisorCookie,
+        { orderId },
+      );
+      expect(res.statusCode).toBe(409);
+      expect(res.body.code).toBe('ROUTE_UNAVAILABLE');
+    } finally {
+      await ctx.app.close();
+    }
+  });
+
+  it('con la última parada cancelada y el viaje en curso, el viaje sigue abierto', async () => {
+    const ctx = await setupApp();
+    try {
+      const trip = await tripWith(ctx, [{ lat: 21.15, lng: -101.65, folio: 'F-9110' }]);
+      await post(
+        ctx,
+        `/api/v1/dispatch/trips/${trip.detail.trip.id}/depart`,
+        ctx.supervisorCookie,
+        {},
+      );
+      const orderId = trip.seeded[0]!.orderIds[0]!;
+      ctx.pool.orders.get(orderId)!.status = 'cancelacion_solicitada';
+      seedCancellationNotice(ctx.pool, ctx.pool.orders.get(orderId)!, ctx.supervisor.id);
+
+      const res = await post(
+        ctx,
+        `/api/v1/dispatch/trips/${trip.detail.trip.id}/conclude-cancellation`,
+        ctx.supervisorCookie,
+        { orderId },
+      );
+      expect(res.statusCode).toBe(200);
+      const detail = res.body as unknown as TripDetail;
+      expect(detail.stops).toHaveLength(0);
+      expect(detail.trip.status).toBe('en_curso');
+      expect(ctx.pool.orders.get(orderId)!.status).toBe('cancelado');
+    } finally {
+      await ctx.app.close();
+    }
   });
 });

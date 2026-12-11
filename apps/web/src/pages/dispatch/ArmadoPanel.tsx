@@ -25,6 +25,8 @@ export interface ArmadoPanelProps {
   saveError: string | null;
   expired: boolean;
   expiresAt: string | null;
+  /** Edición de un viaje guardado: sin reserva y con etiqueta propia. */
+  editing?: boolean;
   conflictNotice: string | null;
   reorderNotice: string | null;
   catalogs: DispatchCatalogs | null;
@@ -114,15 +116,17 @@ export function ArmadoPanel(props: ArmadoPanelProps) {
       className="flex min-h-0 flex-1 flex-col overflow-hidden"
     >
       <div className="flex shrink-0 flex-wrap items-center gap-2 border-b border-[var(--border)] bg-[var(--card)] px-3 py-2">
-        <span className="text-[13px] font-bold">Armando viaje</span>
+        <span className="text-[13px] font-bold">{props.editing ? 'Editando viaje' : 'Armando viaje'}</span>
         <span className="text-[11px] text-[var(--ink-muted)]">
-          {props.expired ? 'sin reserva' : 'sin guardar'}
+          {props.editing ? 'cambios sin guardar' : props.expired ? 'sin reserva' : 'sin guardar'}
         </span>
-        <ReservationCountdown
-          expiresAt={props.expiresAt}
-          onExpire={props.onExpire}
-          paused={props.expired}
-        />
+        {!props.editing && (
+          <ReservationCountdown
+            expiresAt={props.expiresAt}
+            onExpire={props.onExpire}
+            paused={props.expired}
+          />
+        )}
         <span className="flex-1" />
         <button
           type="button"
@@ -139,7 +143,7 @@ export function ArmadoPanel(props: ArmadoPanelProps) {
           disabled={saveDisabled}
           className="gk-focus h-8 cursor-pointer rounded-[8px] border border-[var(--primary)] bg-[var(--primary)] px-2.5 text-[12px] font-semibold text-[var(--primary-fg)] disabled:cursor-not-allowed disabled:opacity-50"
         >
-          {props.saving ? 'Guardando…' : 'Guardar viaje'}
+          {props.saving ? 'Guardando…' : props.editing ? 'Guardar cambios' : 'Guardar viaje'}
         </button>
       </div>
 

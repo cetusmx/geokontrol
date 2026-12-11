@@ -600,6 +600,9 @@ export const SHIPMENT_ORDER_STATUSES = [
   'capturado',
   'asignado',
   'cancelacion_solicitada',
+  // Un viaje anulado o una cancelación concluida dejan el pedido en `cancelado`
+  // y su parada lo sigue mostrando: la lista de envíos ya lo filtra.
+  'cancelado',
 ] as const;
 export type ShipmentOrderStatus = (typeof SHIPMENT_ORDER_STATUSES)[number];
 
@@ -902,6 +905,11 @@ export const TripStopSchema = z.object({
   serviceMinutes: z.number().int(),
   etaAt: z.string().nullable(),
   orders: z.array(ShipmentOrderRefSchema),
+  /**
+   * Envíos que siguen en la parada: la edición reenvía la parada con ellos y no
+   * vuelve a geocodificar ni a resolver pines (E02-REQ-23, INV-12).
+   */
+  shipmentIds: z.array(z.string().uuid()),
 });
 export type TripStop = z.infer<typeof TripStopSchema>;
 
@@ -1033,4 +1041,116 @@ export const CrewAvailabilityQuerySchema = z.object({
   operatorId: z.string().uuid('operatorId inválido.').optional(),
 });
 export type CrewAvailabilityQuery = z.infer<typeof CrewAvailabilityQuerySchema>;
+
+/* ------------------------------------------------------------------ *
+ * Vida del viaje y cancelación (E02-S5)
+ * ------------------------------------------------------------------ */
+
+/**
+ * Listado del día operativo. El cursor es el id del último viaje y la llave es
+ * `(operational_date, trip_number)`, así que la página siguiente empieza después
+ * de ese consecutivo.
+ */
+export const TripListQuerySchema = z.object({
+  date: DispatchShipmentDateSchema,
+  status: TripStatusSchema.optional(),
+  limit: z.coerce.number().int().min(1).max(200).optional().default(50),
+  cursor: z.string().uuid('cursor inválido.').optional(),
+});
+export type TripListQuery = z.input<typeof TripListQuerySchema>;
+
+export const TripListResponseSchema = z.object({
+  items: z.array(TripSummarySchema),
+  counts: z.object({ total: z.number().int().nonnegative() }),
+  nextCursor: z.string().uuid().nullable(),
+});
+export type TripListResponse = z.infer<typeof TripListResponseSchema>;
+
+/**
+ * Edición de paradas y orden con el viaje `asignado` (E02-REQ-23). La salida es
+ * opcional: sin ella se conserva la vigente. La edición no reserva envíos.
+ */
+export const UpdateTripStopsRequestSchema = z.object({
+  departureAt: IsoDateTimeSchema.optional(),
+  orderMode: OrderModeSchema,
+  stops: z.array(PlanStopInputSchema).min(1, 'Agrega al menos una parada.').max(50),
+});
+export type UpdateTripStopsRequest = z.infer<typeof UpdateTripStopsRequestSchema>;
+
+/** Corrección de personas: la unidad viaja solo para detectar el intento (INV-19). */
+export const UpdateTripCrewRequestSchema = z.object({
+  operatorId: z.string().uuid('Selecciona el operador.'),
+  assistantIds: z.array(z.string().uuid('assistantId inválido.')).optional(),
+  unitId: z.string().uuid('unitId inválido.').optional(),
+});
+export type UpdateTripCrewRequest = z.infer<typeof UpdateTripCrewRequestSchema>;
+
+/** Salida manual con hora real opcional; sin ella se usa el reloj del backend. */
+export const DepartTripRequestSchema = z
+  .object({ occurredAt: IsoDateTimeSchema.optional() })
+  .optional();
+export type DepartTripRequest = z.infer<typeof DepartTripRequestSchema>;
+
+/** La anulación admite motivo; el viaje se anula antes del arranque (E02-REQ-29). */
+export const CancelTripRequestSchema = z
+  .object({ reason: z.string().trim().max(500).nullable().optional() })
+  .optional();
+export type CancelTripRequest = z.infer<typeof CancelTripRequestSchema>;
+
+/** Conclusión de una solicitud de cancelación desde el tablero (E02-REQ-44). */
+export const ConcludeCancellationRequestSchema = z.object({
+  orderId: z.string().uuid('orderId inválido.'),
+  reason: z.string().trim().max(500).nullable().optional(),
+});
+export type ConcludeCancellationRequest = z.infer<typeof ConcludeCancellationRequestSchema>;
+
+/**
+ * Aviso `pending` del tablero enriquecido con su viaje: la franja ofrece
+ * `Atender` sobre el pedido y el viaje implicados (E02-REQ-43).
+ */
+export const DispatchBoardPendingNoticeSchema = BoardNoticeSchema.extend({
+  tripId: z.string().uuid(),
+  tripNumber: z.number().int(),
+});
+export type DispatchBoardPendingNotice = z.infer<typeof DispatchBoardPendingNoticeSchema>;
+
+/**
+ * Aviso derivado al leer, sin fila propia ni cron: el viaje `asignado` que pasó
+ * veinte minutos su salida planeada (AD-26, E02-REQ-54).
+ */
+export const DispatchBoardDerivedNoticeSchema = z.object({
+  kind: z.literal('trip_not_started'),
+  tripId: z.string().uuid(),
+  tripNumber: z.number().int(),
+  unitCode: z.string(),
+  operatorFullName: z.string(),
+  plannedDepartureAt: z.string(),
+  minutesLate: z.number().int().nonnegative(),
+});
+export type DispatchBoardDerivedNotice = z.infer<typeof DispatchBoardDerivedNoticeSchema>;
+
+export const DispatchBoardQuerySchema = z.object({
+  since: IsoDateTimeSchema.optional(),
+});
+export type DispatchBoardQuery = z.infer<typeof DispatchBoardQuerySchema>;
+
+export const DispatchBoardSchema = z.object({
+  pendingCancellations: z.array(DispatchBoardPendingNoticeSchema),
+  notStarted: z.array(DispatchBoardDerivedNoticeSchema),
+  serverTime: z.string(),
+});
+export type DispatchBoard = z.infer<typeof DispatchBoardSchema>;
+
+/** Costura interna E05 → E02 para el arranque por telemetría (E02-REQ-24, INV-3). */
+export const StartByUnitRequestSchema = z.object({
+  unitId: z.string().uuid('unitId inválido.'),
+  occurredAt: IsoDateTimeSchema,
+});
+export type StartByUnitRequest = z.infer<typeof StartByUnitRequestSchema>;
+
+export const StartByUnitResponseSchema = z.object({
+  trip: DispatchTripSummaryRefSchema.nullable(),
+  started: z.boolean(),
+});
+export type StartByUnitResponse = z.infer<typeof StartByUnitResponseSchema>;
 

@@ -1,4 +1,5 @@
 import fp from 'fastify-plugin';
+import { timingSafeEqual } from 'node:crypto';
 import type { Pool } from 'pg';
 import { AppError, ERROR_CODES, type AuthUser, type Role } from '@geokontrol/core';
 import {
@@ -10,7 +11,11 @@ import {
 
 declare module 'fastify' {
   interface FastifyContextConfig {
-    auth?: 'public' | 'session';
+    /**
+     * `public` no pide credenciales, `session` usa la cookie y `internal` valida
+     * `X-Internal-Token` contra `INTERNAL_API_TOKEN` (costura E05 → E02).
+     */
+    auth?: 'public' | 'session' | 'internal';
     allowMustChangePassword?: boolean;
     roles?: readonly Role[];
   }
@@ -24,6 +29,15 @@ declare module 'fastify' {
 export interface AuthPluginOptions {
   pool: Pool;
   cookieSecure: boolean;
+  internalApiToken?: string;
+}
+
+/** Comparación en tiempo constante que tolera longitudes distintas. */
+function sameToken(provided: string, expected: string): boolean {
+  const a = Buffer.from(provided, 'utf8');
+  const b = Buffer.from(expected, 'utf8');
+  if (a.length !== b.length) return false;
+  return timingSafeEqual(a, b);
 }
 
 export const authPlugin = fp<AuthPluginOptions>(async (fastify, options) => {
@@ -33,6 +47,17 @@ export const authPlugin = fp<AuthPluginOptions>(async (fastify, options) => {
   fastify.addHook('onRequest', async (request, reply) => {
     const routeConfig = request.routeOptions.config;
     if (request.url === '/health' || routeConfig?.auth === 'public') {
+      return;
+    }
+
+    // Sin token configurado la costura queda cerrada: nunca abierta por olvido.
+    if (routeConfig?.auth === 'internal') {
+      const header = request.headers['x-internal-token'];
+      const provided = Array.isArray(header) ? header[0] : header;
+      const expected = options.internalApiToken;
+      if (!expected || typeof provided !== 'string' || !sameToken(provided, expected)) {
+        throw new AppError(401, ERROR_CODES.UNAUTHORIZED, 'Token interno requerido.');
+      }
       return;
     }
 

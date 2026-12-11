@@ -23,9 +23,11 @@ import {
   type StopType,
   type TripAssistant,
   type TripDetail,
+  type TripListResponse,
   type TripPlan,
   type TripStop,
   type TripSummary,
+  type StartByUnitResponse,
 } from '@geokontrol/core';
 import { withTransaction, type DbClient } from '../db.js';
 import type { OsrmClient } from '../routing/osrm-client.js';
@@ -909,6 +911,7 @@ interface TripStopOrderRow {
   joint_delivery_group_id: string | null;
   probable_delivery_date: string;
   status: string;
+  shipment_id: string | null;
 }
 
 interface PlannedRouteRow {
@@ -952,7 +955,11 @@ function isUniqueViolation(error: unknown, constraint: string): boolean {
   );
 }
 
-async function loadTripRow(client: DbClient, tripId: string): Promise<TripRow> {
+async function loadTripRow(
+  client: DbClient,
+  tripId: string,
+  forUpdate = false,
+): Promise<TripRow> {
   const res = await client.query<TripRow>(
     `SELECT t.id,
             t.trip_number,
@@ -975,7 +982,8 @@ async function loadTripRow(client: DbClient, tripId: string): Promise<TripRow> {
      FROM trips t
      JOIN units u ON u.id = t.unit_id
      JOIN operators o ON o.id = t.operator_id
-     WHERE t.id = $1`,
+     WHERE t.id = $1
+     ${forUpdate ? 'FOR UPDATE OF t' : ''}`,
     [tripId],
   );
   const row = res.rows[0];
@@ -989,7 +997,7 @@ async function loadCurrentRoute(
   client: DbClient,
   tripId: string,
 ): Promise<PlannedRoute> {
-  const res = await client.query<PlannedRouteRow>(
+  const currentRes = await client.query<PlannedRouteRow>(
     `SELECT order_mode,
             osrm_service,
             geometry,
@@ -1003,6 +1011,26 @@ async function loadCurrentRoute(
        AND is_current = true`,
     [tripId],
   );
+  // Respaldo: si la marca `is_current` quedara sin fila (una anulación o un
+  // viaje antiguo), la versión más alta sigue siendo el plan vigente (AD-23).
+  const res =
+    currentRes.rows.length > 0
+      ? currentRes
+      : await client.query<PlannedRouteRow>(
+          `SELECT order_mode,
+                  osrm_service,
+                  geometry,
+                  legs,
+                  total_duration_seconds,
+                  total_distance_meters,
+                  service_seconds,
+                  computed_at
+           FROM trip_planned_routes
+           WHERE trip_id = $1
+           ORDER BY version DESC
+           LIMIT 1`,
+          [tripId],
+        );
   const row = res.rows[0];
   if (!row) {
     throw new AppError(
@@ -1095,7 +1123,8 @@ export async function loadTripDetail(client: DbClient, tripId: string): Promise<
                   o.delivery_window_text,
                   o.joint_delivery_group_id,
                   o.probable_delivery_date::text AS probable_delivery_date,
-                  o.status
+                  o.status,
+                  o.shipment_id
            FROM trip_stop_orders tso
            JOIN orders o ON o.id = tso.order_id
            WHERE tso.trip_stop_id = ANY($1::uuid[])
@@ -1139,6 +1168,15 @@ export async function loadTripDetail(client: DbClient, tripId: string): Promise<
       probableDeliveryDate: order.probable_delivery_date,
       status: order.status as TripStop['orders'][number]['status'],
     })),
+    // Identidad del envío por parada: la edición reenvía la parada con ellos y
+    // nunca vuelve a geocodificar (E02-REQ-23, INV-12).
+    shipmentIds: [
+      ...new Set(
+        (ordersByStop.get(row.id) ?? [])
+          .map((order) => order.shipment_id)
+          .filter((value): value is string => value !== null),
+      ),
+    ],
   }));
 
   const eventsRes = await client.query<DispatchEventRow>(
@@ -1206,6 +1244,118 @@ export async function loadTripDetail(client: DbClient, tripId: string): Promise<
     departureCenter: center,
     auditEvents,
   };
+}
+
+/**
+ * Guarda una versión nueva de la ruta planeada: apaga la vigente anterior e
+ * inserta la siguiente sin tocar los tramos ni la geometría ya guardados
+ * (AD-23, INV-10). Un solo camino para el guardado y para cada recálculo.
+ */
+export async function insertRouteVersion(
+  client: DbClient,
+  options: {
+    tripId: string;
+    route: PlannedRoute;
+    actorId: string;
+    version?: number;
+  },
+): Promise<number> {
+  await client.query(
+    `UPDATE trip_planned_routes
+     SET is_current = false
+     WHERE trip_id = $1
+       AND is_current`,
+    [options.tripId],
+  );
+
+  let version = options.version;
+  if (version === undefined) {
+    const versionRes = await client.query<{ next_version: number | string }>(
+      `SELECT coalesce(max(version), 0) + 1 AS next_version
+       FROM trip_planned_routes
+       WHERE trip_id = $1`,
+      [options.tripId],
+    );
+    version = Number(versionRes.rows[0]?.next_version ?? 1);
+  }
+
+  // El plan ya usa los identificadores estables `center` / `stop-<n>`, los
+  // mismos que expone el detalle guardado.
+  const sequenceFromNodeId = (nodeId: string): number | null => {
+    if (nodeId === 'center') return null;
+    const match = /^stop-(\d+)$/.exec(nodeId);
+    return match ? Number(match[1]) : null;
+  };
+  const storedLegs: StoredLeg[] = options.route.legs.map((leg) => ({
+    fromSequence: sequenceFromNodeId(leg.fromStopClientId),
+    toSequence: sequenceFromNodeId(leg.toStopClientId),
+    durationSeconds: leg.durationSeconds,
+    distanceMeters: leg.distanceMeters,
+  }));
+
+  await client.query(
+    `INSERT INTO trip_planned_routes (
+       trip_id, version, is_current, order_mode, osrm_service,
+       geometry, legs, total_duration_seconds, total_distance_meters,
+       service_seconds, computed_by, computed_at
+     )
+     VALUES ($1, $2, true, $3, $4, $5::jsonb, $6::jsonb, $7, $8, $9, $10, $11)`,
+    [
+      options.tripId,
+      version,
+      options.route.orderMode,
+      options.route.osrmService,
+      JSON.stringify(options.route.geometry),
+      JSON.stringify(storedLegs),
+      options.route.totalDurationSeconds,
+      options.route.totalDistanceMeters,
+      options.route.serviceSeconds,
+      options.actorId,
+      options.route.computedAt,
+    ],
+  );
+
+  return version;
+}
+
+/** Acto manual del despacho con autor y hora en `dispatch_events`. */
+export async function insertDispatchEvent(
+  client: DbClient,
+  options: {
+    tripId: string;
+    eventType: string;
+    payload: Record<string, unknown>;
+    authorId: string;
+  },
+): Promise<void> {
+  await client.query(
+    `INSERT INTO dispatch_events (entity_type, entity_id, event_type, payload, author_id)
+     VALUES ('trip', $1, $2, $3::jsonb, $4)`,
+    [options.tripId, options.eventType, JSON.stringify(options.payload), options.authorId],
+  );
+}
+
+/**
+ * Traduce el choque del índice único de secuencias a su código: la restricción
+ * es diferible y revienta al confirmar, así que se mapea al cerrar la
+ * transacción (E02-REQ-23).
+ */
+async function runTripWrite<T>(
+  pool: Pool,
+  fn: Parameters<typeof withTransaction<T>>[1],
+): Promise<T> {
+  try {
+    return await withTransaction(pool, fn);
+  } catch (error) {
+    if (isUniqueViolation(error, 'trip_stops_trip_sequence_key')) {
+      throw new AppError(
+        409,
+        ERROR_CODES.STOP_SEQUENCE_CONFLICT,
+        'La secuencia de paradas choca con otra ya guardada en el viaje.',
+      );
+    }
+    throw error;
+  }
 }
 
 /**
@@ -1494,64 +1644,34 @@ export async function saveTrip(pool: Pool, options: SaveTripOptions): Promise<Tr
         );
       }
 
-      // El plan ya usa los identificadores estables `center` / `stop-<n>`, los
-      // mismos que expone el detalle guardado.
-      const sequenceFromNodeId = (nodeId: string): number | null => {
-        if (nodeId === 'center') return null;
-        const match = /^stop-(\d+)$/.exec(nodeId);
-        return match ? Number(match[1]) : null;
-      };
-      const storedLegs: StoredLeg[] = computed.plan.route.legs.map((leg) => ({
-        fromSequence: sequenceFromNodeId(leg.fromStopClientId),
-        toSequence: sequenceFromNodeId(leg.toStopClientId),
-        durationSeconds: leg.durationSeconds,
-        distanceMeters: leg.distanceMeters,
-      }));
+      // Una versión inicial `v1` por el mismo camino que cada recálculo.
+      await insertRouteVersion(client, {
+        tripId: tripIdValue,
+        route: computed.plan.route,
+        actorId: options.actorId,
+        version: 1,
+      });
 
-      await client.query(
-        `INSERT INTO trip_planned_routes (
-           trip_id, version, is_current, order_mode, osrm_service,
-           geometry, legs, total_duration_seconds, total_distance_meters,
-           service_seconds, computed_by, computed_at
-         )
-         VALUES ($1, 1, true, $2, $3, $4::jsonb, $5::jsonb, $6, $7, $8, $9, $10)`,
-        [
-          tripIdValue,
-          computed.plan.route.orderMode,
-          computed.plan.route.osrmService,
-          JSON.stringify(computed.plan.route.geometry),
-          JSON.stringify(storedLegs),
-          computed.plan.route.totalDurationSeconds,
-          computed.plan.route.totalDistanceMeters,
-          computed.plan.route.serviceSeconds,
-          options.actorId,
-          computed.plan.route.computedAt,
-        ],
-      );
-
-      await client.query(
-        `INSERT INTO dispatch_events (entity_type, entity_id, event_type, payload, author_id)
-         VALUES ('trip', $1, 'trip_created', $2::jsonb, $3)`,
-        [
-          tripIdValue,
-          JSON.stringify({
-            tripNumber,
-            operationalDate,
-            stopCount: stopRows.length,
-            shipmentIds: requiredShipmentIds,
-            pivotShipmentId: options.pivotShipmentId ?? null,
-            orderMode: computed.plan.route.orderMode,
-            unitCode: unit.code,
-            operatorName: operator.full_name,
-            assistantIds: assistants.map((assistant) => assistant.id),
-            operatorBusyConfirmed,
-            conflictTripNumber,
-            plannedDepartureAt: computed.plan.departureAt,
-            totalDurationSeconds: computed.plan.route.totalDurationSeconds,
-          }),
-          options.actorId,
-        ],
-      );
+      await insertDispatchEvent(client, {
+        tripId: tripIdValue,
+        eventType: 'trip_created',
+        payload: {
+          tripNumber,
+          operationalDate,
+          stopCount: stopRows.length,
+          shipmentIds: requiredShipmentIds,
+          pivotShipmentId: options.pivotShipmentId ?? null,
+          orderMode: computed.plan.route.orderMode,
+          unitCode: unit.code,
+          operatorName: operator.full_name,
+          assistantIds: assistants.map((assistant) => assistant.id),
+          operatorBusyConfirmed,
+          conflictTripNumber,
+          plannedDepartureAt: computed.plan.departureAt,
+          totalDurationSeconds: computed.plan.route.totalDurationSeconds,
+        },
+        authorId: options.actorId,
+      });
 
       await releaseDraftReservations(client, {
         draftId: options.draftId,
@@ -1589,6 +1709,1085 @@ export async function saveTrip(pool: Pool, options: SaveTripOptions): Promise<Tr
   }
 
   return withTransaction(pool, (client) => loadTripDetail(client, tripId));
+}
+
+/* ------------------------------------------------------------------ *
+ * Vida del viaje y cancelación (E02-REQ-23..30, E02-REQ-43..46)
+ * ------------------------------------------------------------------ */
+
+export interface ListTripsOptions {
+  appTimezone: string;
+  date?: string;
+  status?: string;
+  limit?: number;
+  cursor?: string;
+  now?: Date;
+}
+
+interface TripListRow extends TripRow {
+  assistant_count: number | string;
+  stop_count: number | string;
+  delivery_count: number | string;
+  total_duration_seconds: number | string | null;
+  total_distance_meters: number | string | null;
+}
+
+/** Resumen del listado con los mismos campos que el detalle (E02-REQ-23). */
+function toTripSummaryFromRow(row: TripListRow): TripSummary {
+  return {
+    id: row.id,
+    tripNumber: Number(row.trip_number),
+    operationalDate: row.operational_date,
+    status: row.status as TripSummary['status'],
+    startSource: row.start_source as TripSummary['startSource'],
+    unit: {
+      id: row.unit_id,
+      code: row.unit_code,
+      plate: row.unit_plate,
+      isActive: row.unit_is_active,
+    },
+    operator: {
+      id: row.operator_id,
+      fullName: row.operator_full_name,
+      phone: row.operator_phone,
+      isActive: row.operator_is_active,
+    },
+    assistantCount: Number(row.assistant_count),
+    stopCount: Number(row.stop_count),
+    deliveryCount: Number(row.delivery_count),
+    plannedDepartureAt: new Date(row.planned_departure_at).toISOString(),
+    plannedReturnAt: iso(row.planned_return_at),
+    startedAt: iso(row.started_at),
+    closedAt: iso(row.closed_at),
+    cancelledAt: iso(row.cancelled_at),
+    totalDurationSeconds: Number(row.total_duration_seconds ?? 0),
+    totalDistanceMeters: Number(row.total_distance_meters ?? 0),
+  };
+}
+
+/**
+ * Listado de viajes del día operativo con su folio, tripulación, paradas y
+ * totales de la ruta vigente (E02-REQ-23). La llave del cursor es
+ * `(operational_date, trip_number)`, así que la página siguiente empieza en el
+ * consecutivo anterior al último de la página.
+ */
+export async function listTrips(
+  client: DbClient,
+  options: ListTripsOptions,
+): Promise<TripListResponse> {
+  const limit = Math.min(Math.max(options.limit ?? 50, 1), 200);
+  const date =
+    options.date ?? getTodayInTimezone(options.appTimezone, options.now ?? new Date());
+  const params: unknown[] = [date];
+  const filters = ['t.operational_date = $1'];
+  if (options.status) {
+    params.push(options.status);
+    filters.push(`t.status = $${params.length}`);
+  }
+
+  const countRes = await client.query<{ total: number | string }>(
+    `SELECT count(*)::int AS total FROM trips t WHERE ${filters.join(' AND ')}`,
+    [...params],
+  );
+
+  const pageFilters = [...filters];
+  if (options.cursor) {
+    params.push(options.cursor);
+    pageFilters.push(
+      `t.trip_number < (SELECT c.trip_number FROM trips c WHERE c.id = $${params.length} AND c.operational_date = $1)`,
+    );
+  }
+  params.push(limit + 1);
+
+  const res = await client.query<TripListRow>(
+    `SELECT t.id,
+            t.trip_number,
+            t.operational_date::text AS operational_date,
+            t.status,
+            t.start_source,
+            t.planned_departure_at,
+            t.planned_return_at,
+            t.started_at,
+            t.closed_at,
+            t.cancelled_at,
+            u.id AS unit_id,
+            u.code AS unit_code,
+            u.plate AS unit_plate,
+            u.is_active AS unit_is_active,
+            o.id AS operator_id,
+            o.full_name AS operator_full_name,
+            o.phone AS operator_phone,
+            o.is_active AS operator_is_active,
+            (SELECT count(*)::int FROM trip_assistants ta WHERE ta.trip_id = t.id) AS assistant_count,
+            (SELECT count(*)::int FROM trip_stops ts WHERE ts.trip_id = t.id) AS stop_count,
+            (SELECT count(*)::int FROM trip_stops ts
+              WHERE ts.trip_id = t.id AND ts.stop_type = 'entrega') AS delivery_count,
+            r.total_duration_seconds,
+            r.total_distance_meters
+     FROM trips t
+     JOIN units u ON u.id = t.unit_id
+     JOIN operators o ON o.id = t.operator_id
+     LEFT JOIN trip_planned_routes r ON r.trip_id = t.id AND r.is_current
+     WHERE ${pageFilters.join(' AND ')}
+     ORDER BY t.trip_number DESC
+     LIMIT $${params.length}`,
+    params,
+  );
+
+  const rows = res.rows.slice(0, limit);
+  return {
+    items: rows.map(toTripSummaryFromRow),
+    counts: { total: Number(countRes.rows[0]?.total ?? 0) },
+    nextCursor: res.rows.length > limit ? (rows[rows.length - 1]?.id ?? null) : null,
+  };
+}
+
+/* ------------------------------------------------------------------ *
+ * Paradas guardadas: lectura y reemplazo
+ * ------------------------------------------------------------------ */
+
+interface TripOrderRow {
+  order_id: string;
+  trip_stop_id: string;
+  sequence: number | string;
+  status: string;
+  shipment_id: string | null;
+}
+
+/** Pedidos del viaje con su parada y su envío; se bloquean cuando se escribe. */
+async function loadTripOrderRows(
+  client: DbClient,
+  tripId: string,
+  forUpdate = false,
+): Promise<TripOrderRow[]> {
+  const res = await client.query<TripOrderRow>(
+    `SELECT tso.order_id,
+            tso.trip_stop_id,
+            ts.sequence,
+            o.status,
+            o.shipment_id
+     FROM trip_stop_orders tso
+     JOIN trip_stops ts ON ts.id = tso.trip_stop_id
+     JOIN orders o ON o.id = tso.order_id
+     WHERE ts.trip_id = $1
+     ORDER BY ts.sequence ASC, o.id ASC
+     ${forUpdate ? 'FOR UPDATE OF o' : ''}`,
+    [tripId],
+  );
+  return res.rows;
+}
+
+interface TripStopWithCountRow extends TripStopRow {
+  order_count: number | string;
+}
+
+async function loadTripStopRows(
+  client: DbClient,
+  tripId: string,
+): Promise<TripStopWithCountRow[]> {
+  const res = await client.query<TripStopWithCountRow>(
+    `SELECT ts.id,
+            ts.sequence,
+            ts.stop_type,
+            ts.delivery_point_id,
+            ts.fuel_station_id,
+            ts.warehouse_id,
+            ts.label,
+            ts.lat,
+            ts.lng,
+            ts.service_minutes,
+            ts.eta_at,
+            (SELECT count(*)::int FROM trip_stop_orders tso
+              WHERE tso.trip_stop_id = ts.id) AS order_count
+     FROM trip_stops ts
+     WHERE ts.trip_id = $1
+     ORDER BY ts.sequence ASC`,
+    [tripId],
+  );
+  return res.rows;
+}
+
+/** Envíos por parada, sin repetir y sin nulos, para reenviar la parada. */
+function shipmentsByStop(rows: TripOrderRow[], excludeOrderId?: string): Map<string, string[]> {
+  const map = new Map<string, string[]>();
+  for (const row of rows) {
+    if (excludeOrderId && row.order_id.toLowerCase() === excludeOrderId.toLowerCase()) continue;
+    if (!row.shipment_id) continue;
+    const list = map.get(row.trip_stop_id) ?? [];
+    if (!list.includes(row.shipment_id)) list.push(row.shipment_id);
+    map.set(row.trip_stop_id, list);
+  }
+  return map;
+}
+
+/** Parada guardada → entrada del cálculo, sin volver a geocodificar (INV-12). */
+function planInputFromStop(
+  stop: TripStopWithCountRow,
+  shipmentIds: string[],
+): PlanStopInput {
+  const base = { clientId: `stop-${stop.sequence}`, label: stop.label ?? undefined };
+  if (stop.stop_type === 'entrega') {
+    return { ...base, stopType: 'entrega', shipmentIds };
+  }
+  if (stop.stop_type === 'gasolinera') {
+    return { ...base, stopType: 'gasolinera', fuelStationId: stop.fuel_station_id ?? undefined };
+  }
+  if (stop.stop_type === 'almacen') {
+    return { ...base, stopType: 'almacen', warehouseId: stop.warehouse_id ?? undefined };
+  }
+  return { ...base, stopType: 'comida' };
+}
+
+/** Pedidos por envío, para ligar cada parada nueva con los suyos. */
+function ordersGroupedByShipment(
+  rows: TripOrderRow[],
+  excludeOrderId?: string,
+): Map<string, string[]> {
+  const map = new Map<string, string[]>();
+  for (const row of rows) {
+    if (excludeOrderId && row.order_id.toLowerCase() === excludeOrderId.toLowerCase()) continue;
+    if (!row.shipment_id) continue;
+    const list = map.get(row.shipment_id) ?? [];
+    list.push(row.order_id);
+    map.set(row.shipment_id, list);
+  }
+  return map;
+}
+
+/**
+ * Reescribe la secuencia del viaje con el plan calculado: las paradas viejas se
+ * van con sus ligas (cascada) y las nuevas entran numeradas de 1 a n, en el
+ * orden del plan, con sus minutos y su hora.
+ */
+async function replaceTripStops(
+  client: DbClient,
+  options: {
+    tripId: string;
+    stops: ResolvedStop[];
+    plan: TripPlan;
+    ordersByShipment: Map<string, string[]>;
+  },
+): Promise<void> {
+  await client.query('DELETE FROM trip_stops WHERE trip_id = $1', [options.tripId]);
+
+  for (const [index, stop] of options.stops.entries()) {
+    const planStop = options.plan.stops[index];
+    if (!planStop) {
+      throw new AppError(
+        500,
+        ERROR_CODES.INTERNAL_ERROR,
+        'El plan calculado no coincide con la secuencia de paradas.',
+      );
+    }
+    const stopRes = await client.query<{ id: string }>(
+      `INSERT INTO trip_stops (
+         trip_id, sequence, stop_type, delivery_point_id, fuel_station_id,
+         warehouse_id, label, lat, lng, service_minutes, eta_at
+       )
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)
+       RETURNING id`,
+      [
+        options.tripId,
+        index + 1,
+        stop.stopType,
+        stop.deliveryPointId,
+        stop.fuelStationId,
+        stop.warehouseId,
+        stop.label,
+        stop.lat,
+        stop.lng,
+        stop.serviceMinutes,
+        planStop.etaAt,
+      ],
+    );
+    const tripStopId = stopRes.rows[0]!.id;
+    for (const shipmentId of stop.shipmentIds) {
+      for (const orderId of options.ordersByShipment.get(shipmentId) ?? []) {
+        await client.query(
+          `INSERT INTO trip_stop_orders (trip_stop_id, order_id)
+           VALUES ($1, $2)`,
+          [tripStopId, orderId],
+        );
+      }
+    }
+  }
+}
+
+/**
+ * Marca resueltos los avisos de cancelación pendientes de esos pedidos
+ * (E02-REQ-43..45). El aviso se resuelve con autor y hora.
+ */
+export async function resolvePendingNotices(
+  client: DbClient,
+  orderIds: string[],
+  actorId: string,
+): Promise<void> {
+  if (orderIds.length === 0) return;
+  await client.query(
+    `UPDATE order_board_notices
+     SET status = 'resolved',
+         resolved_by = $2,
+         resolved_at = now()
+     WHERE order_id = ANY($1::uuid[])
+       AND status = 'pending'
+       AND notice_type = 'cancellation_requested'`,
+    [orderIds, actorId],
+  );
+}
+
+/** Auditoría del pedido que deja el viaje y vuelve al mostrador o se cancela. */
+async function auditOrderAssignmentCancelled(
+  client: DbClient,
+  options: {
+    orderId: string;
+    tripId: string;
+    tripNumber: number;
+    previousStatus: string;
+    nextStatus: string;
+    actorId: string;
+  },
+): Promise<void> {
+  await client.query(
+    `INSERT INTO order_audit_events (order_id, event_type, payload, author_id)
+     VALUES ($1, $2, $3::jsonb, $4)`,
+    [
+      options.orderId,
+      'assignment_cancelled',
+      JSON.stringify({
+        tripId: options.tripId,
+        tripNumber: options.tripNumber,
+        previousStatus: options.previousStatus,
+        nextStatus: options.nextStatus,
+      }),
+      options.actorId,
+    ],
+  );
+}
+
+/* ------------------------------------------------------------------ *
+ * Edición de paradas y orden antes del arranque (E02-REQ-23)
+ * ------------------------------------------------------------------ */
+
+export interface UpdateTripStopsOptions {
+  tripId: string;
+  actorId: string;
+  orderMode: OrderMode;
+  stops: PlanStopInput[];
+  departureAt?: Date;
+  osrmClient: OsrmClient;
+}
+
+/**
+ * Reemplaza paradas y orden de un viaje `asignado` con una versión nueva de la
+ * ruta (AD-23). La edición no reserva envíos: los nuevos deben seguir
+ * `capturado` y los retirados vuelven a `capturado` con auditoría.
+ */
+export async function updateTripStops(
+  pool: Pool,
+  options: UpdateTripStopsOptions,
+): Promise<TripDetail> {
+  const current = await withTransaction(pool, (client) => loadTripRow(client, options.tripId));
+  if (current.status !== 'asignado') {
+    throw new AppError(
+      409,
+      ERROR_CODES.TRIP_NOT_EDITABLE_IN_STATUS,
+      'Solo un viaje sin arrancar admite cambios de paradas u orden.',
+    );
+  }
+  const departureAt = options.departureAt ?? new Date(current.planned_departure_at);
+  const computed = await computeTripPlan(pool, options.osrmClient, {
+    actorId: options.actorId,
+    stops: options.stops,
+    orderMode: options.orderMode,
+    departureAt,
+  });
+
+  await runTripWrite(pool, async (client) => {
+    const trip = await loadTripRow(client, options.tripId, true);
+    if (trip.status !== 'asignado') {
+      throw new AppError(
+        409,
+        ERROR_CODES.TRIP_NOT_EDITABLE_IN_STATUS,
+        'El viaje dejó de estar asignado: ya no admite cambios.',
+      );
+    }
+    const tripNumber = Number(trip.trip_number);
+    const existing = await loadTripOrderRows(client, options.tripId, true);
+    const requiredShipments = [
+      ...new Set(computed.stops.flatMap((stop) => stop.shipmentIds)),
+    ];
+    const requiredSet = new Set(requiredShipments);
+    const existingShipments = new Set(
+      existing
+        .map((row) => row.shipment_id)
+        .filter((value): value is string => value !== null),
+    );
+    const newShipments = requiredShipments.filter((id) => !existingShipments.has(id));
+
+    const ordersByShipment = new Map<string, string[]>();
+
+    // Los envíos nuevos se toman de sus pedidos pendientes; la edición no reserva.
+    if (newShipments.length > 0) {
+      const res = await client.query<{ id: string; status: string; shipment_id: string }>(
+        `SELECT id, status, shipment_id
+         FROM orders
+         WHERE shipment_id = ANY($1::uuid[])
+           AND status <> 'cancelado'
+         ORDER BY id ASC
+         FOR UPDATE`,
+        [newShipments],
+      );
+      for (const row of res.rows) {
+        if (row.status !== 'capturado') {
+          throw new AppError(
+            409,
+            ERROR_CODES.SHIPMENT_CHANGED,
+            'Un envío agregado ya no está pendiente de despacho.',
+          );
+        }
+        const list = ordersByShipment.get(row.shipment_id) ?? [];
+        list.push(row.id);
+        ordersByShipment.set(row.shipment_id, list);
+      }
+      for (const shipmentId of newShipments) {
+        if ((ordersByShipment.get(shipmentId) ?? []).length === 0) {
+          throw new AppError(
+            409,
+            ERROR_CODES.SHIPMENT_CHANGED,
+            'Un envío agregado ya no tiene pedidos pendientes de despacho.',
+          );
+        }
+      }
+    }
+
+    // Los envíos que se quedan conservan sus pedidos tal como estaban.
+    const keptByShipment = ordersGroupedByShipment(existing).entries();
+    for (const [shipmentId, orderIds] of keptByShipment) {
+      if (!requiredSet.has(shipmentId)) continue;
+      const list = ordersByShipment.get(shipmentId) ?? [];
+      list.push(...orderIds);
+      ordersByShipment.set(shipmentId, list);
+    }
+
+    const keptOrderIds = new Set([...ordersByShipment.values()].flat());
+    const removed = existing.filter(
+      (row) => !keptOrderIds.has(row.order_id) && row.status !== 'cancelado',
+    );
+    for (const row of removed) {
+      if (row.status === 'cancelacion_solicitada') {
+        throw new AppError(
+          409,
+          ERROR_CODES.SHIPMENT_CHANGED,
+          'El pedido tiene una cancelación solicitada: conclúyela desde el tablero.',
+        );
+      }
+      if (row.status !== 'asignado') {
+        throw new AppError(
+          409,
+          ERROR_CODES.SHIPMENT_CHANGED,
+          'Un pedido retirado dejó de estar asignado a este viaje.',
+        );
+      }
+    }
+    if (removed.length > 0) {
+      const removedIds = removed.map((row) => row.order_id);
+      await client.query(
+        `UPDATE orders
+         SET status = 'capturado',
+             updated_by = $2,
+             updated_at = now()
+         WHERE id = ANY($1::uuid[])`,
+        [removedIds, options.actorId],
+      );
+      for (const row of removed) {
+        await auditOrderAssignmentCancelled(client, {
+          orderId: row.order_id,
+          tripId: options.tripId,
+          tripNumber,
+          previousStatus: row.status,
+          nextStatus: 'capturado',
+          actorId: options.actorId,
+        });
+      }
+    }
+
+    const assignedOrderIds = newShipments.flatMap(
+      (shipmentId) => ordersByShipment.get(shipmentId) ?? [],
+    );
+    if (assignedOrderIds.length > 0) {
+      await client.query(
+        `UPDATE orders
+         SET status = 'asignado',
+             updated_by = $2,
+             updated_at = now()
+         WHERE id = ANY($1::uuid[])`,
+        [assignedOrderIds, options.actorId],
+      );
+      for (const orderId of assignedOrderIds) {
+        await client.query(
+          `INSERT INTO order_audit_events (order_id, event_type, payload, author_id)
+           VALUES ($1, 'assigned', $2::jsonb, $3)`,
+          [
+            orderId,
+            JSON.stringify({
+              tripId: options.tripId,
+              tripNumber,
+              operationalDate: trip.operational_date,
+              plannedDepartureAt: computed.plan.departureAt,
+              unitCode: trip.unit_code,
+              previousStatus: 'capturado',
+            }),
+            options.actorId,
+          ],
+        );
+      }
+    }
+
+    await replaceTripStops(client, {
+      tripId: options.tripId,
+      stops: computed.stops,
+      plan: computed.plan,
+      ordersByShipment,
+    });
+
+    await client.query(
+      `UPDATE trips
+       SET planned_departure_at = $2,
+           planned_return_at = $3,
+           updated_by = $4,
+           updated_at = now()
+       WHERE id = $1`,
+      [
+        options.tripId,
+        computed.plan.departureAt,
+        computed.plan.returnAt,
+        options.actorId,
+      ],
+    );
+
+    await insertRouteVersion(client, {
+      tripId: options.tripId,
+      route: computed.plan.route,
+      actorId: options.actorId,
+    });
+
+    await insertDispatchEvent(client, {
+      tripId: options.tripId,
+      eventType: 'stops_updated',
+      payload: {
+        tripNumber,
+        stopCount: computed.stops.length,
+        orderMode: computed.plan.route.orderMode,
+        plannedDepartureAt: computed.plan.departureAt,
+        shipmentIds: requiredShipments,
+        returnedOrderIds: removed.map((row) => row.order_id),
+        assignedOrderIds,
+        totalDurationSeconds: computed.plan.route.totalDurationSeconds,
+      },
+      authorId: options.actorId,
+    });
+  });
+
+  return withTransaction(pool, (client) => loadTripDetail(client, options.tripId));
+}
+
+/* ------------------------------------------------------------------ *
+ * Corrección de tripulación (E02-REQ-26, E02-REQ-27, INV-19)
+ * ------------------------------------------------------------------ */
+
+export interface UpdateTripCrewOptions {
+  tripId: string;
+  actorId: string;
+  operatorId: string;
+  assistantIds: string[];
+  unitId?: string;
+}
+
+/** La persona se corrige; la unidad del viaje nunca cambia (AD-28). */
+export async function updateTripCrew(
+  pool: Pool,
+  options: UpdateTripCrewOptions,
+): Promise<TripDetail> {
+  await withTransaction(pool, async (client) => {
+    const trip = await loadTripRow(client, options.tripId, true);
+    if (trip.status !== 'asignado' && trip.status !== 'en_curso') {
+      throw new AppError(
+        409,
+        ERROR_CODES.TRIP_NOT_EDITABLE_IN_STATUS,
+        'El viaje ya no admite corrección de tripulación.',
+      );
+    }
+    if (options.unitId && options.unitId.toLowerCase() !== trip.unit_id.toLowerCase()) {
+      throw new AppError(
+        409,
+        ERROR_CODES.TRIP_UNIT_IMMUTABLE,
+        'La unidad del viaje no se puede cambiar.',
+        { unitId: ['Corrige el operador o los ayudantes; la unidad queda como está.'] },
+      );
+    }
+
+    const operatorRes = await client.query<{ id: string; full_name: string }>(
+      `SELECT id, full_name FROM operators WHERE id = $1 AND is_active = true`,
+      [options.operatorId],
+    );
+    const operator = operatorRes.rows[0];
+    if (!operator) {
+      throw new AppError(400, ERROR_CODES.VALIDATION_ERROR, 'Selecciona un operador activo.', {
+        operatorId: ['El operador no existe o está inactivo.'],
+      });
+    }
+
+    const assistants = await loadAssistantsForSave(client, options.assistantIds);
+    const previousRes = await client.query<{ assistant_id: string; full_name: string }>(
+      `SELECT ta.assistant_id, a.full_name, ta.position
+       FROM trip_assistants ta
+       JOIN assistants a ON a.id = ta.assistant_id
+       WHERE ta.trip_id = $1
+       ORDER BY ta.position ASC`,
+      [options.tripId],
+    );
+
+    await client.query('DELETE FROM trip_assistants WHERE trip_id = $1', [options.tripId]);
+    for (const [index, assistant] of assistants.entries()) {
+      await client.query(
+        `INSERT INTO trip_assistants (trip_id, assistant_id, position)
+         VALUES ($1, $2, $3)`,
+        [options.tripId, assistant.id, index + 1],
+      );
+    }
+
+    await client.query(
+      `UPDATE trips
+       SET operator_id = $2,
+           updated_by = $3,
+           updated_at = now()
+       WHERE id = $1`,
+      [options.tripId, options.operatorId, options.actorId],
+    );
+
+    await insertDispatchEvent(client, {
+      tripId: options.tripId,
+      eventType: 'crew_corrected',
+      payload: {
+        tripNumber: Number(trip.trip_number),
+        unitCode: trip.unit_code,
+        previous: {
+          operatorId: trip.operator_id,
+          operatorFullName: trip.operator_full_name,
+          assistantIds: previousRes.rows.map((row) => row.assistant_id),
+          assistantNames: previousRes.rows.map((row) => row.full_name),
+        },
+        next: {
+          operatorId: operator.id,
+          operatorFullName: operator.full_name,
+          assistantIds: assistants.map((assistant) => assistant.id),
+          assistantNames: assistants.map((assistant) => assistant.fullName),
+        },
+      },
+      authorId: options.actorId,
+    });
+  });
+
+  return withTransaction(pool, (client) => loadTripDetail(client, options.tripId));
+}
+
+/* ------------------------------------------------------------------ *
+ * Salida del viaje (E02-REQ-24, INV-3)
+ * ------------------------------------------------------------------ */
+
+export interface DepartTripOptions {
+  tripId: string;
+  actorId: string;
+  occurredAt?: Date;
+}
+
+/** Salida registrada a mano: deja autor y hora en la bitácora (INV-3). */
+export async function departTrip(pool: Pool, options: DepartTripOptions): Promise<TripDetail> {
+  await withTransaction(pool, async (client) => {
+    const trip = await loadTripRow(client, options.tripId, true);
+    if (trip.status !== 'asignado') {
+      throw new AppError(
+        409,
+        ERROR_CODES.TRIP_NOT_STARTABLE,
+        'El viaje ya arrancó o no está asignado.',
+      );
+    }
+    const startedAt = options.occurredAt ?? new Date();
+    await client.query(
+      `UPDATE trips
+       SET status = 'en_curso',
+           started_at = $2,
+           started_by = $3,
+           start_source = 'manual',
+           updated_by = $3,
+           updated_at = now()
+       WHERE id = $1`,
+      [options.tripId, startedAt, options.actorId],
+    );
+    await insertDispatchEvent(client, {
+      tripId: options.tripId,
+      eventType: 'trip_started',
+      payload: {
+        tripNumber: Number(trip.trip_number),
+        unitCode: trip.unit_code,
+        source: 'manual',
+        plannedDepartureAt: new Date(trip.planned_departure_at).toISOString(),
+        startedAt: startedAt.toISOString(),
+      },
+      authorId: options.actorId,
+    });
+  });
+
+  return withTransaction(pool, (client) => loadTripDetail(client, options.tripId));
+}
+
+/**
+ * Costura interna `E05 → E02`: la unidad reportó su primer punto. Idempotente y
+ * sin autor porque no hay persona detrás; la bitácora se reserva a los actos
+ * manuales (AD-28, AD-26).
+ */
+export async function startTripByUnit(
+  pool: Pool,
+  options: { unitId: string; occurredAt: Date },
+): Promise<StartByUnitResponse> {
+  return withTransaction(pool, async (client) => {
+    const res = await client.query<{ id: string; trip_number: number | string; status: string }>(
+      `SELECT id, trip_number, status
+       FROM trips
+       WHERE unit_id = $1
+         AND status IN ('asignado', 'en_curso')
+       ORDER BY trip_number ASC
+       LIMIT 1
+       FOR UPDATE`,
+      [options.unitId],
+    );
+    const trip = res.rows[0];
+    if (!trip) return { trip: null, started: false };
+    const ref = {
+      tripId: trip.id,
+      tripNumber: Number(trip.trip_number),
+      status: trip.status as NonNullable<StartByUnitResponse['trip']>['status'],
+    };
+    if (trip.status === 'en_curso') {
+      return { trip: ref, started: false };
+    }
+
+    await client.query(
+      `UPDATE trips
+       SET status = 'en_curso',
+           started_at = $2,
+           started_by = NULL,
+           start_source = 'telemetria',
+           updated_at = now()
+       WHERE id = $1`,
+      [trip.id, options.occurredAt],
+    );
+    return { trip: { ...ref, status: 'en_curso' }, started: true };
+  });
+}
+
+/* ------------------------------------------------------------------ *
+ * Anulación antes del arranque (E02-REQ-29, E02-REQ-30)
+ * ------------------------------------------------------------------ */
+
+export interface CancelTripOptions {
+  tripId: string;
+  actorId: string;
+  reason?: string | null;
+}
+
+/**
+ * Anula un viaje sin arrancar: los pedidos vuelven al mostrador, salvo el que
+ * tiene una solicitud pendiente, que se cumple y queda `cancelado` con su aviso
+ * resuelto (E02-REQ-29, decisión del dueño 2026-12-10).
+ */
+export async function cancelTrip(pool: Pool, options: CancelTripOptions): Promise<TripDetail> {
+  await withTransaction(pool, async (client) => {
+    const trip = await loadTripRow(client, options.tripId, true);
+    if (trip.status !== 'asignado') {
+      throw new AppError(
+        409,
+        ERROR_CODES.TRIP_NOT_CANCELLABLE,
+        'El viaje ya arrancó: se cierra al regreso.',
+      );
+    }
+    const rows = await loadTripOrderRows(client, options.tripId, true);
+    const returned = rows.filter((row) => row.status !== 'cancelacion_solicitada');
+    const cancelled = rows.filter((row) => row.status === 'cancelacion_solicitada');
+
+    if (returned.length > 0) {
+      await client.query(
+        `UPDATE orders
+         SET status = 'capturado',
+             updated_by = $2,
+             updated_at = now()
+         WHERE id = ANY($1::uuid[])`,
+        [returned.map((row) => row.order_id), options.actorId],
+      );
+    }
+    if (cancelled.length > 0) {
+      await client.query(
+        `UPDATE orders
+         SET status = 'cancelado',
+             cancelled_by = $2,
+             cancelled_at = now(),
+             updated_by = $2,
+             updated_at = now()
+         WHERE id = ANY($1::uuid[])`,
+        [cancelled.map((row) => row.order_id), options.actorId],
+      );
+      await resolvePendingNotices(
+        client,
+        cancelled.map((row) => row.order_id),
+        options.actorId,
+      );
+    }
+    for (const row of rows) {
+      await auditOrderAssignmentCancelled(client, {
+        orderId: row.order_id,
+        tripId: options.tripId,
+        tripNumber: Number(trip.trip_number),
+        previousStatus: row.status,
+        nextStatus: row.status === 'cancelacion_solicitada' ? 'cancelado' : 'capturado',
+        actorId: options.actorId,
+      });
+    }
+
+    await client.query(
+      `UPDATE trips
+       SET status = 'cancelado',
+           cancelled_at = now(),
+           cancelled_by = $2,
+           cancel_reason = $3,
+           updated_by = $2,
+           updated_at = now()
+       WHERE id = $1`,
+      [options.tripId, options.actorId, options.reason ?? null],
+    );
+
+    await insertDispatchEvent(client, {
+      tripId: options.tripId,
+      eventType: 'trip_cancelled',
+      payload: {
+        tripNumber: Number(trip.trip_number),
+        reason: options.reason ?? null,
+        returnedOrderIds: returned.map((row) => row.order_id),
+        cancelledOrderIds: cancelled.map((row) => row.order_id),
+      },
+      authorId: options.actorId,
+    });
+  });
+
+  return withTransaction(pool, (client) => loadTripDetail(client, options.tripId));
+}
+
+/* ------------------------------------------------------------------ *
+ * Cancelación solicitada desde mostrador (E02-REQ-43..46)
+ * ------------------------------------------------------------------ */
+
+export interface ConcludeCancellationOptions {
+  tripId: string;
+  actorId: string;
+  orderId: string;
+  reason?: string | null;
+  osrmClient: OsrmClient;
+}
+
+/**
+ * Retira el pedido de su parada y concluye la solicitud. Con el viaje
+ * `asignado` recalcula desde el centro y versiona la ruta; con el viaje
+ * `en_curso` conserva el plan vigente y las secuencias restantes (E02-REQ-46).
+ */
+export async function concludeCancellation(
+  pool: Pool,
+  options: ConcludeCancellationOptions,
+): Promise<TripDetail> {
+  const pre = await withTransaction(pool, async (client) => {
+    const trip = await loadTripRow(client, options.tripId);
+    if (trip.status !== 'asignado' && trip.status !== 'en_curso') {
+      throw new AppError(
+        409,
+        ERROR_CODES.TRIP_NOT_EDITABLE_IN_STATUS,
+        'El viaje ya no admite la conclusión de una cancelación.',
+      );
+    }
+    const rows = await loadTripOrderRows(client, options.tripId);
+    const target = rows.find(
+      (row) => row.order_id.toLowerCase() === options.orderId.toLowerCase(),
+    );
+    if (!target) {
+      throw new AppError(
+        404,
+        ERROR_CODES.ORDER_NOT_IN_TRIP,
+        'El pedido no pertenece a este viaje.',
+      );
+    }
+    const stops = await loadTripStopRows(client, options.tripId);
+    const route = await loadCurrentRoute(client, options.tripId);
+    return { trip, rows, target, stops, route };
+  });
+
+  if (pre.target.status !== 'cancelacion_solicitada') {
+    throw new AppError(
+      409,
+      ERROR_CODES.SHIPMENT_CHANGED,
+      'El pedido ya no tiene una cancelación solicitada pendiente.',
+    );
+  }
+
+  const targetStop = pre.stops.find((stop) => stop.id === pre.target.trip_stop_id);
+  if (!targetStop) {
+    throw new AppError(404, ERROR_CODES.ORDER_NOT_IN_TRIP, 'El pedido no pertenece a este viaje.');
+  }
+  const stopIsOnlyThisOrder = Number(targetStop.order_count) <= 1;
+  const remainingStops = stopIsOnlyThisOrder
+    ? pre.stops.filter((stop) => stop.id !== targetStop.id)
+    : pre.stops;
+  const assignments = shipmentsByStop(pre.rows);
+  const remainingOrdersByShipment = ordersGroupedByShipment(pre.rows, options.orderId);
+
+  let computed: ComputedPlan | null = null;
+  if (pre.trip.status === 'asignado' && remainingStops.length > 0) {
+    computed = await computeTripPlan(pool, options.osrmClient, {
+      actorId: options.actorId,
+      stops: remainingStops.map((stop) =>
+        planInputFromStop(stop, assignments.get(stop.id) ?? []),
+      ),
+      orderMode: pre.route.orderMode,
+      departureAt: new Date(pre.trip.planned_departure_at),
+    });
+  }
+
+  const tripNumber = Number(pre.trip.trip_number);
+  let stopRemoved = stopIsOnlyThisOrder;
+  let tripCancelled = false;
+
+  await runTripWrite(pool, async (client) => {
+    const trip = await loadTripRow(client, options.tripId, true);
+    if (trip.status !== pre.trip.status) {
+      throw new AppError(
+        409,
+        ERROR_CODES.TRIP_NOT_EDITABLE_IN_STATUS,
+        'El viaje cambió de estado: vuelve a leerlo.',
+      );
+    }
+    const orderRes = await client.query<{ status: string }>(
+      `SELECT status FROM orders WHERE id = $1 FOR UPDATE`,
+      [options.orderId],
+    );
+    if (orderRes.rows[0]?.status !== 'cancelacion_solicitada') {
+      throw new AppError(
+        409,
+        ERROR_CODES.SHIPMENT_CHANGED,
+        'El pedido ya no tiene una cancelación solicitada pendiente.',
+      );
+    }
+
+    if (trip.status === 'en_curso') {
+      await client.query(
+        `DELETE FROM trip_stop_orders
+         WHERE trip_stop_id = $1
+           AND order_id = $2`,
+        [targetStop!.id, options.orderId],
+      );
+      const leftRes = await client.query<{ total: number | string }>(
+        `SELECT count(*)::int AS total FROM trip_stop_orders WHERE trip_stop_id = $1`,
+        [targetStop!.id],
+      );
+      if (Number(leftRes.rows[0]?.total ?? 0) === 0) {
+        await client.query('DELETE FROM trip_stops WHERE id = $1', [targetStop!.id]);
+        stopRemoved = true;
+      }
+    } else if (remainingStops.length === 0) {
+      await client.query('DELETE FROM trip_stops WHERE trip_id = $1', [options.tripId]);
+      await client.query(
+        `UPDATE trips
+         SET status = 'cancelado',
+             cancelled_at = now(),
+             cancelled_by = $2,
+             cancel_reason = $3,
+             updated_by = $2,
+             updated_at = now()
+         WHERE id = $1`,
+        [
+          options.tripId,
+          options.actorId,
+          options.reason ?? 'Cancelación de la última parada del viaje.',
+        ],
+      );
+      tripCancelled = true;
+      stopRemoved = true;
+      await insertDispatchEvent(client, {
+        tripId: options.tripId,
+        eventType: 'trip_cancelled',
+        payload: {
+          tripNumber,
+          reason: options.reason ?? 'Cancelación de la última parada del viaje.',
+          cause: 'last_stop_cancelled',
+        },
+        authorId: options.actorId,
+      });
+    } else if (computed) {
+      await replaceTripStops(client, {
+        tripId: options.tripId,
+        stops: computed.stops,
+        plan: computed.plan,
+        ordersByShipment: remainingOrdersByShipment,
+      });
+      await client.query(
+        `UPDATE trips
+         SET planned_return_at = $2,
+             updated_by = $3,
+             updated_at = now()
+         WHERE id = $1`,
+        [options.tripId, computed.plan.returnAt, options.actorId],
+      );
+      await insertRouteVersion(client, {
+        tripId: options.tripId,
+        route: computed.plan.route,
+        actorId: options.actorId,
+      });
+    }
+
+    await client.query(
+      `UPDATE orders
+       SET status = 'cancelado',
+           cancelled_by = $2,
+           cancelled_at = now(),
+           updated_by = $2,
+           updated_at = now()
+       WHERE id = $1`,
+      [options.orderId, options.actorId],
+    );
+    await resolvePendingNotices(client, [options.orderId], options.actorId);
+    await auditOrderAssignmentCancelled(client, {
+      orderId: options.orderId,
+      tripId: options.tripId,
+      tripNumber,
+      previousStatus: 'cancelacion_solicitada',
+      nextStatus: 'cancelado',
+      actorId: options.actorId,
+    });
+
+    await insertDispatchEvent(client, {
+      tripId: options.tripId,
+      eventType: 'cancellation_concluded',
+      payload: {
+        tripNumber,
+        orderId: options.orderId,
+        tripStopId: targetStop!.id,
+        sequence: Number(targetStop!.sequence),
+        stopRemoved,
+        tripCancelled,
+        recalculation:
+          trip.status === 'asignado' && remainingStops.length > 0 ? 'nueva_version' : 'ninguna',
+        reason: options.reason ?? null,
+      },
+      authorId: options.actorId,
+    });
+  });
+
+  return withTransaction(pool, (client) => loadTripDetail(client, options.tripId));
 }
 
 /** Reserva del armado desde la ruta: barre vencidas y usa el plazo de la empresa. */

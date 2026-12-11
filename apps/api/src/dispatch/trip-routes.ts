@@ -2,26 +2,45 @@ import type { FastifyInstance } from 'fastify';
 import type { ZodTypeProvider } from 'fastify-type-provider-zod';
 import type { Pool } from 'pg';
 import {
+  CancelTripRequestSchema,
+  ConcludeCancellationRequestSchema,
   CrewAvailabilityQuerySchema,
   CrewAvailabilitySchema,
+  DepartTripRequestSchema,
+  DispatchBoardQuerySchema,
+  DispatchBoardSchema,
   DraftIdParamsSchema,
   PlanDraftRequestSchema,
   ReserveShipmentsRequestSchema,
   ReserveShipmentsResponseSchema,
   SaveTripRequestSchema,
+  StartByUnitRequestSchema,
+  StartByUnitResponseSchema,
   TripDetailSchema,
   TripIdParamsSchema,
+  TripListQuerySchema,
+  TripListResponseSchema,
   TripPlanSchema,
+  UpdateTripCrewRequestSchema,
+  UpdateTripStopsRequestSchema,
 } from '@geokontrol/core';
 import { withTransaction } from '../db.js';
 import type { OsrmClient } from '../routing/osrm-client.js';
+import { loadDispatchBoard } from './board.js';
 import { releaseDraftReservations } from './reservations.js';
 import {
+  cancelTrip,
   computeTripPlan,
+  concludeCancellation,
+  departTrip,
+  listTrips,
   loadCrewAvailability,
   loadTripDetail,
   reserveDraftShipments,
   saveTrip,
+  startTripByUnit,
+  updateTripCrew,
+  updateTripStops,
 } from './trips.js';
 
 export interface TripRoutesOptions {
@@ -165,6 +184,177 @@ export async function tripRoutes(
       return withTransaction(options.pool, (client) =>
         loadTripDetail(client, request.params.id.toLowerCase()),
       );
+    },
+  );
+
+  /* ---------------------------------------------------------------- *
+   * Vida del viaje y cancelación (E02-REQ-23..30, E02-REQ-43..46)
+   * ---------------------------------------------------------------- */
+
+  app.get(
+    '/api/v1/dispatch/trips',
+    {
+      config: { roles: ['supervisor', 'dueno'] },
+      schema: {
+        querystring: TripListQuerySchema,
+        response: { 200: TripListResponseSchema },
+      },
+    },
+    async (request) => {
+      return withTransaction(options.pool, (client) =>
+        listTrips(client, {
+          appTimezone: options.appTimezone,
+          date: request.query.date,
+          status: request.query.status,
+          limit: request.query.limit,
+          cursor: request.query.cursor,
+        }),
+      );
+    },
+  );
+
+  app.patch(
+    '/api/v1/dispatch/trips/:id/stops',
+    {
+      config: { roles: ['supervisor'] },
+      schema: {
+        params: TripIdParamsSchema,
+        body: UpdateTripStopsRequestSchema,
+        response: { 200: TripDetailSchema },
+      },
+    },
+    async (request) => {
+      const actor = request.authUser!;
+      return updateTripStops(options.pool, {
+        tripId: request.params.id.toLowerCase(),
+        actorId: actor.id,
+        orderMode: request.body.orderMode,
+        stops: request.body.stops,
+        departureAt: request.body.departureAt ? new Date(request.body.departureAt) : undefined,
+        osrmClient: options.osrmClient,
+      });
+    },
+  );
+
+  app.patch(
+    '/api/v1/dispatch/trips/:id/crew',
+    {
+      config: { roles: ['supervisor'] },
+      schema: {
+        params: TripIdParamsSchema,
+        body: UpdateTripCrewRequestSchema,
+        response: { 200: TripDetailSchema },
+      },
+    },
+    async (request) => {
+      const actor = request.authUser!;
+      return updateTripCrew(options.pool, {
+        tripId: request.params.id.toLowerCase(),
+        actorId: actor.id,
+        operatorId: request.body.operatorId.toLowerCase(),
+        assistantIds: (request.body.assistantIds ?? []).map((id) => id.toLowerCase()),
+        unitId: request.body.unitId?.toLowerCase(),
+      });
+    },
+  );
+
+  app.post(
+    '/api/v1/dispatch/trips/:id/depart',
+    {
+      config: { roles: ['supervisor'] },
+      schema: {
+        params: TripIdParamsSchema,
+        body: DepartTripRequestSchema,
+        response: { 200: TripDetailSchema },
+      },
+    },
+    async (request) => {
+      const actor = request.authUser!;
+      const occurredAt = request.body?.occurredAt ? new Date(request.body.occurredAt) : undefined;
+      return departTrip(options.pool, {
+        tripId: request.params.id.toLowerCase(),
+        actorId: actor.id,
+        occurredAt,
+      });
+    },
+  );
+
+  app.post(
+    '/api/v1/dispatch/trips/:id/cancel',
+    {
+      config: { roles: ['supervisor'] },
+      schema: {
+        params: TripIdParamsSchema,
+        body: CancelTripRequestSchema,
+        response: { 200: TripDetailSchema },
+      },
+    },
+    async (request) => {
+      const actor = request.authUser!;
+      return cancelTrip(options.pool, {
+        tripId: request.params.id.toLowerCase(),
+        actorId: actor.id,
+        reason: request.body?.reason ?? null,
+      });
+    },
+  );
+
+  app.post(
+    '/api/v1/dispatch/trips/:id/conclude-cancellation',
+    {
+      config: { roles: ['supervisor'] },
+      schema: {
+        params: TripIdParamsSchema,
+        body: ConcludeCancellationRequestSchema,
+        response: { 200: TripDetailSchema },
+      },
+    },
+    async (request) => {
+      const actor = request.authUser!;
+      return concludeCancellation(options.pool, {
+        tripId: request.params.id.toLowerCase(),
+        actorId: actor.id,
+        orderId: request.body.orderId.toLowerCase(),
+        reason: request.body.reason ?? null,
+        osrmClient: options.osrmClient,
+      });
+    },
+  );
+
+  app.get(
+    '/api/v1/dispatch/board',
+    {
+      config: { roles: ['supervisor', 'dueno'] },
+      schema: {
+        querystring: DispatchBoardQuerySchema,
+        response: { 200: DispatchBoardSchema },
+      },
+    },
+    async (request) => {
+      return withTransaction(options.pool, (client) =>
+        loadDispatchBoard(client, {
+          since: request.query.since ? new Date(request.query.since) : undefined,
+        }),
+      );
+    },
+  );
+
+  // Costura interna E05 → E02: la llama `apps/worker` con `X-Internal-Token`,
+  // fuera de la cookie de sesión (E02-REQ-24, INV-3).
+  app.post(
+    '/api/v1/internal/dispatch/trips/start-by-unit',
+    {
+      config: { auth: 'internal' },
+      schema: {
+        body: StartByUnitRequestSchema,
+        response: { 200: StartByUnitResponseSchema },
+      },
+    },
+    async (request) => {
+      return startTripByUnit(options.pool, {
+        unitId: request.body.unitId.toLowerCase(),
+        occurredAt: new Date(request.body.occurredAt),
+      });
     },
   );
 }

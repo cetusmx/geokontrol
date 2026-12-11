@@ -8,6 +8,7 @@ import {
   type CreateUserRequest,
   type CrewAvailability,
   type CustomerSearchResponse,
+  type DispatchBoard,
   type DispatchShipmentRouteResponse,
   type DispatchCatalogs,
   type ErrorEnvelope,
@@ -27,7 +28,9 @@ import {
   type ResetPasswordRequest,
   type SaveTripRequest,
   type TripDetail,
+  type TripListResponse,
   type TripPlan,
+  type TripSummary,
   type UpdateCompanyRequest,
   type UpdateUserRequest,
   type UserSummary,
@@ -396,6 +399,83 @@ export const api = {
 
   getTrip(id: string, options?: { signal?: AbortSignal }): Promise<TripDetail> {
     return requestJson<TripDetail>(`/dispatch/trips/${id}`, {
+      method: 'GET',
+      signal: options?.signal,
+    });
+  },
+
+  /* ------------------------------------------------------------------ *
+   * Vida del viaje y cancelación (E02-S5)
+   * ------------------------------------------------------------------ */
+
+  listTrips(
+    params: { date?: string; status?: TripSummary['status']; limit?: number; cursor?: string } = {},
+    options?: { signal?: AbortSignal },
+  ): Promise<TripListResponse> {
+    const search = new URLSearchParams();
+    if (params.date) search.set('date', params.date);
+    if (params.status) search.set('status', params.status);
+    if (params.limit) search.set('limit', String(params.limit));
+    if (params.cursor) search.set('cursor', params.cursor);
+    const qs = search.toString();
+    return requestJson<TripListResponse>(`/dispatch/trips${qs ? `?${qs}` : ''}`, {
+      method: 'GET',
+      signal: options?.signal,
+    });
+  },
+
+  updateTripStops(
+    id: string,
+    body: { departureAt?: string; orderMode: OrderMode; stops: PlanStopInput[] },
+  ): Promise<TripDetail> {
+    return requestJson<TripDetail>(`/dispatch/trips/${id}/stops`, {
+      method: 'PATCH',
+      body: JSON.stringify(body),
+    });
+  },
+
+  updateTripCrew(
+    id: string,
+    body: { operatorId: string; assistantIds?: string[]; unitId?: string },
+  ): Promise<TripDetail> {
+    return requestJson<TripDetail>(`/dispatch/trips/${id}/crew`, {
+      method: 'PATCH',
+      body: JSON.stringify(body),
+    });
+  },
+
+  departTrip(id: string, body: { occurredAt?: string } = {}): Promise<TripDetail> {
+    return requestJson<TripDetail>(`/dispatch/trips/${id}/depart`, {
+      method: 'POST',
+      body: JSON.stringify(body),
+    });
+  },
+
+  cancelTrip(id: string, body: { reason?: string | null } = {}): Promise<TripDetail> {
+    return requestJson<TripDetail>(`/dispatch/trips/${id}/cancel`, {
+      method: 'POST',
+      body: JSON.stringify(body),
+    });
+  },
+
+  concludeCancellation(
+    id: string,
+    body: { orderId: string; reason?: string | null },
+  ): Promise<TripDetail> {
+    return requestJson<TripDetail>(`/dispatch/trips/${id}/conclude-cancellation`, {
+      method: 'POST',
+      body: JSON.stringify(body),
+    });
+  },
+
+  getDispatchBoard(
+    params: { since?: string } = {},
+    options?: { signal?: AbortSignal },
+  ): Promise<DispatchBoard> {
+    const search = new URLSearchParams();
+    if (params.since) search.set('since', params.since);
+    const qs = search.toString();
+    return requestJson<DispatchBoard>(`/dispatch/board${qs ? `?${qs}` : ''}`, {
       method: 'GET',
       signal: options?.signal,
     });

@@ -27,6 +27,7 @@ export interface BuildAppOptions {
   corsOrigin?: string;
   logger?: boolean;
   appTimezone?: string;
+  internalApiToken?: string;
   osrm?: {
     baseUrl?: string;
     originSnapRadiusM?: number;
@@ -106,6 +107,7 @@ export async function buildApp(options: BuildAppOptions): Promise<FastifyInstanc
   await app.register(authPlugin, {
     pool: options.pool,
     cookieSecure: options.cookieSecure,
+    internalApiToken: options.internalApiToken,
   });
 
   await app.register(authRoutes, {

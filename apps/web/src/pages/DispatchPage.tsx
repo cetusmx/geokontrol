@@ -19,6 +19,7 @@ import {
   formatTripFolio,
   getTodayInTimezone,
   type CrewAvailability,
+  type DispatchBoard,
   type DispatchCatalogs,
   type DispatchShipment,
   type DispatchShipmentRouteResponse,
@@ -28,6 +29,8 @@ import {
   type ShipmentOrderRef,
   type StopType,
   type SuggestedShipmentPair,
+  type TripDetail,
+  type TripListResponse,
   type TripPlan,
 } from '@geokontrol/core';
 import { ApiError, api, formatApiError } from '../lib/api.js';
@@ -37,10 +40,12 @@ import { PALETTE_SIZE, paletteColor, resolveCssColor, resolvePaletteColor } from
 import { formatClock, formatDuration, wallClockToIso } from '../lib/datetime.js';
 import { uuidv7 } from '../lib/draft-id.js';
 import { ArmadoPanel } from './dispatch/ArmadoPanel.js';
+import { BoardStrip } from './dispatch/BoardStrip.js';
 import { MAX_TRIP_ASSISTANTS as MAX_ASSISTANTS } from './dispatch/CrewBlock.js';
 import { MapErrorBoundary } from './dispatch/MapErrorBoundary.js';
 import { PlanMap, buildPlanMapLegs, type PlanMapStop } from './dispatch/PlanMap.js';
 import type { SequenceStopView } from './dispatch/SequenceList.js';
+import { TripsPanel } from './dispatch/TripsPanel.js';
 
 interface LatLng {
   lat: number;
@@ -505,12 +510,24 @@ export function DispatchPage() {
   const [selectedStopClientId, setSelectedStopClientId] = useState<string | null>(null);
   const [specialPicker, setSpecialPicker] = useState<SpecialPicker>(null);
 
+  // Pestaña del panel, tablero y viajes guardados (E02-S5).
+  const [activeTab, setActiveTab] = useState<'envios' | 'viajes'>('envios');
+  const [trips, setTrips] = useState<TripListResponse | null>(null);
+  const [tripsLoading, setTripsLoading] = useState(false);
+  const [tripsError, setTripsError] = useState<string | null>(null);
+  const [selectedTripId, setSelectedTripId] = useState<string | null>(null);
+  const [visibleTrip, setVisibleTrip] = useState<TripDetail | null>(null);
+  const [board, setBoard] = useState<DispatchBoard | null>(null);
+  const [boardRefreshKey, setBoardRefreshKey] = useState(0);
+  const [editingTripId, setEditingTripId] = useState<string | null>(null);
+
   const listSeqRef = useRef(0);
   const listAbortRef = useRef<AbortController | null>(null);
   const routeSeqRef = useRef(0);
   const routeAbortRef = useRef<AbortController | null>(null);
   const planSeqRef = useRef(0);
   const availabilitySeqRef = useRef(0);
+  const tripsSeqRef = useRef(0);
   const saveButtonRef = useRef<HTMLButtonElement | null>(null);
   const colorIndexByIdRef = useRef<Map<string, number>>(new Map());
   const nextColorRef = useRef(0);
@@ -885,6 +902,7 @@ export function DispatchPage() {
     setSaveUnitBusy(null);
     setSaveOperatorBusy(null);
     setConfirmingOperatorBusy(false);
+    setEditingTripId(null);
   }, []);
 
   const handleStartArmado = () => {
@@ -1206,6 +1224,99 @@ export function DispatchPage() {
     });
   };
 
+  /** Viajes del día y tablero: se leen al montar y tras cada acción (E02-REQ-23, 43). */
+  const loadTrips = useCallback(async (options: { silent?: boolean } = {}) => {
+    const seq = tripsSeqRef.current + 1;
+    tripsSeqRef.current = seq;
+    if (!options.silent) setTripsLoading(true);
+    setTripsError(null);
+    try {
+      const res = await api.listTrips({});
+      if (tripsSeqRef.current !== seq) return;
+      setTrips(res);
+      setSelectedTripId((previous) =>
+        previous && res.items.some((trip) => trip.id === previous) ? previous : null,
+      );
+    } catch (err) {
+      if (tripsSeqRef.current !== seq) return;
+      setTripsError(formatApiError(err, 'No se pudieron leer los viajes.'));
+    } finally {
+      if (tripsSeqRef.current === seq) setTripsLoading(false);
+    }
+  }, []);
+
+  const loadBoard = useCallback(async () => {
+    try {
+      const res = await api.getDispatchBoard();
+      setBoard(res);
+    } catch {
+      // La franja no bloquea el despacho: un fallo de lectura se queda callado.
+    }
+  }, []);
+
+  useEffect(() => {
+    void loadTrips({ silent: true });
+  }, [loadTrips]);
+
+  // Sondeo de treinta segundos del tablero hasta que `E05` entregue SSE (AD-26).
+  useEffect(() => {
+    void loadBoard();
+    const timer = setInterval(() => void loadBoard(), 30_000);
+    return () => clearInterval(timer);
+  }, [loadBoard, boardRefreshKey]);
+
+  useEffect(() => {
+    if (activeTab === 'viajes') void loadTrips({ silent: true });
+  }, [activeTab, loadTrips]);
+
+  /**
+   * Abre el viaje guardado en el armado: mismas paradas, orden y salida, sin
+   * reservar nada. El guardado usa `PATCH` y no `POST` (E02-REQ-23).
+   */
+  const handleEditTripStops = useCallback(
+    (detail: TripDetail) => {
+      const stops: LocalStop[] = detail.stops.map((stop) => ({
+        clientId: `stop-${stop.sequence}`,
+        stopType: stop.stopType,
+        shipmentId: stop.shipmentIds[0] ?? null,
+        fuelStationId: stop.fuelStationId,
+        warehouseId: stop.warehouseId,
+        label: stop.label,
+      }));
+      setEditingTripId(detail.trip.id);
+      // El cálculo del plan no persiste: el id del viaje sirve como armado.
+      setDraftId(detail.trip.id);
+      setPivotShipmentId(null);
+      setUnitId(detail.crew.unit.id);
+      setOperatorId(detail.crew.operator.id);
+      setAssistantIds(detail.crew.assistants.map((assistant) => assistant.assistantId));
+      setDepartureAt(detail.trip.plannedDepartureAt);
+      setOrderMode(detail.plannedRoute.orderMode);
+      setLocalStops(stops);
+      setPlan(null);
+      setPlanStatus('idle');
+      setPlanError(null);
+      setExpiresAt(null);
+      setExpired(false);
+      setConflictNotice(null);
+      setReorderNotice(null);
+      setSaveError(null);
+      setSavedNotice(null);
+      setSelectedStopClientId(null);
+      setMode('armado');
+      // La vista previa se calcula en el backend y no reserva nada (E02-REQ-23).
+      void applyPlan({
+        draftId: detail.trip.id,
+        stops,
+        orderMode: detail.plannedRoute.orderMode,
+        departureAtIso: detail.trip.plannedDepartureAt,
+        pivotShipmentId: null,
+        reserve: false,
+      });
+    },
+    [applyPlan],
+  );
+
   const handleSave = async (
     options: { confirmOperatorBusy?: boolean } = {},
   ): Promise<void> => {
@@ -1233,6 +1344,27 @@ export function DispatchPage() {
     setSaving(true);
     setSaveError(null);
     try {
+      // Edición de un viaje guardado: misma pantalla, sin reservas, `PATCH`.
+      if (editingTripId) {
+        const detail = await api.updateTripStops(editingTripId, {
+          departureAt,
+          orderMode,
+          stops: toPayload(activeStops),
+        });
+        const number = detail.trip.tripNumber;
+        resetArmado();
+        setSavedNotice(
+          `Viaje ${formatTripFolio(number)} actualizado · ${
+            detail.trip.stopCount
+          } ${detail.trip.stopCount === 1 ? 'parada' : 'paradas'} · salida ${formatClock(
+            detail.trip.plannedDepartureAt,
+            APP_TIMEZONE,
+          )}`,
+        );
+        setBoardRefreshKey((value) => value + 1);
+        await Promise.all([loadShipments({ silent: true }), loadTrips({ silent: true })]);
+        return;
+      }
       const detail = await api.saveTrip({
         draftId,
         departureAt,
@@ -1253,7 +1385,8 @@ export function DispatchPage() {
           APP_TIMEZONE,
         )}`,
       );
-      await loadShipments({ silent: true });
+      setBoardRefreshKey((value) => value + 1);
+      await Promise.all([loadShipments({ silent: true }), loadTrips({ silent: true })]);
     } catch (err) {
       if (err instanceof ApiError && err.code === 'TRIP_UNIT_BUSY') {
         // La unidad y el folio salen de `fields`, no del mensaje: así el aviso
@@ -1600,6 +1733,20 @@ export function DispatchPage() {
         </div>
       )}
 
+      <BoardStrip
+        board={board}
+        readOnly={!isSupervisor}
+        timeZone={APP_TIMEZONE}
+        onOpenTrip={(tripId) => {
+          setActiveTab('viajes');
+          setSelectedTripId(tripId);
+        }}
+        onAttend={(tripId) => {
+          setActiveTab('viajes');
+          setSelectedTripId(tripId);
+        }}
+      />
+
       <main className="grid flex-1 grid-cols-1 lg:min-h-0 lg:grid-cols-[40fr_60fr] lg:overflow-hidden">
         <section className="flex min-w-0 flex-col border-b border-[var(--border)] bg-[var(--surface)] lg:min-h-0 lg:overflow-hidden lg:border-b-0 lg:border-r">
           {mode === 'armado' ? (
@@ -1619,6 +1766,7 @@ export function DispatchPage() {
               saveError={saveError}
               expired={expired}
               expiresAt={expiresAt}
+              editing={Boolean(editingTripId)}
               conflictNotice={conflictNotice}
               reorderNotice={reorderNotice}
               catalogs={catalogs}
@@ -1659,8 +1807,13 @@ export function DispatchPage() {
                   <button
                     type="button"
                     role="tab"
-                    aria-selected="true"
-                    className="gk-focus inline-flex cursor-pointer items-center gap-1.5 border-b-2 border-[var(--primary)] px-2.5 pb-2 text-[13px] font-semibold text-[var(--primary)]"
+                    aria-selected={activeTab === 'envios'}
+                    onClick={() => setActiveTab('envios')}
+                    className={`gk-focus inline-flex cursor-pointer items-center gap-1.5 border-b-2 px-2.5 pb-2 text-[13px] font-semibold ${
+                      activeTab === 'envios'
+                        ? 'border-[var(--primary)] text-[var(--primary)]'
+                        : 'border-transparent text-[var(--ink-muted)]'
+                    }`}
                   >
                     <span>Envíos</span>
                     <span
@@ -1668,6 +1821,25 @@ export function DispatchPage() {
                       className="tnum rounded-full bg-[var(--muted)] px-2 py-0.5 text-[11px] font-bold text-[var(--ink)]"
                     >
                       {data?.counts.today ?? 0}
+                    </span>
+                  </button>
+                  <button
+                    type="button"
+                    role="tab"
+                    aria-selected={activeTab === 'viajes'}
+                    onClick={() => setActiveTab('viajes')}
+                    className={`gk-focus inline-flex cursor-pointer items-center gap-1.5 border-b-2 px-2.5 pb-2 text-[13px] font-semibold ${
+                      activeTab === 'viajes'
+                        ? 'border-[var(--primary)] text-[var(--primary)]'
+                        : 'border-transparent text-[var(--ink-muted)]'
+                    }`}
+                  >
+                    <span>Viajes</span>
+                    <span
+                      data-testid="dispatch-trips-count"
+                      className="tnum rounded-full bg-[var(--muted)] px-2 py-0.5 text-[11px] font-bold text-[var(--ink)]"
+                    >
+                      {trips?.counts.total ?? 0}
                     </span>
                   </button>
                 </div>
@@ -1683,6 +1855,27 @@ export function DispatchPage() {
                 </div>
               </div>
 
+              {activeTab === 'viajes' ? (
+                <TripsPanel
+                  trips={trips}
+                  loading={tripsLoading}
+                  error={tripsError}
+                  selectedTripId={selectedTripId}
+                  onSelect={setSelectedTripId}
+                  onReload={() => void loadTrips()}
+                  onEditStops={handleEditTripStops}
+                  onChanged={() => {
+                    void loadTrips({ silent: true });
+                    void loadShipments({ silent: true });
+                    setBoardRefreshKey((value) => value + 1);
+                  }}
+                  readOnly={!isSupervisor}
+                  pendingCancellations={board?.pendingCancellations ?? []}
+                  catalogs={catalogs}
+                  timeZone={APP_TIMEZONE}
+                  onDetail={setVisibleTrip}
+                />
+              ) : (
               <div className="flex min-h-0 flex-1 flex-col gap-2.5 overflow-auto p-3">
                 {mode === 'add' && (
                   <div className="flex items-center gap-2 rounded-[8px] border border-[var(--border)] bg-[var(--card)] p-2 text-[11.5px] text-[var(--ink-muted)]">
@@ -1927,23 +2120,31 @@ export function DispatchPage() {
                   </>
                 )}
               </div>
+              )}
 
               <div className="flex shrink-0 items-center gap-2 border-t border-[var(--border)] bg-[var(--card)] px-3 py-2 text-[11.5px] text-[var(--ink-muted)]">
                 <span className="tnum">
-                  {data?.counts.today ?? 0} de hoy · {data?.counts.upcoming ?? 0} próximos ·{' '}
-                  {data?.counts.overdue ?? 0} atrasados
+                  {activeTab === 'viajes'
+                    ? `${trips?.counts.total ?? 0} viajes del día`
+                    : `${data?.counts.today ?? 0} de hoy · ${data?.counts.upcoming ?? 0} próximos · ${
+                        data?.counts.overdue ?? 0
+                      } atrasados`}
                 </span>
                 <span className="flex-1" />
-                {mode === 'list' && isSupervisor && companyConfigured && selected && (
-                  <button
-                    type="button"
-                    onClick={handleStartArmado}
-                    className="gk-focus cursor-pointer rounded-[8px] border border-[var(--primary)] bg-[var(--primary)] px-2.5 py-1 text-[11.5px] font-semibold text-[var(--primary-fg)]"
-                  >
-                    Armar viaje
-                  </button>
-                )}
-                {mode === 'list' && isSupervisor && companyConfigured && (
+                {activeTab === 'envios' &&
+                  mode === 'list' &&
+                  isSupervisor &&
+                  companyConfigured &&
+                  selected && (
+                    <button
+                      type="button"
+                      onClick={handleStartArmado}
+                      className="gk-focus cursor-pointer rounded-[8px] border border-[var(--primary)] bg-[var(--primary)] px-2.5 py-1 text-[11.5px] font-semibold text-[var(--primary-fg)]"
+                    >
+                      Armar viaje
+                    </button>
+                  )}
+                {activeTab === 'envios' && mode === 'list' && isSupervisor && companyConfigured && (
                   <button
                     type="button"
                     data-testid="start-fuel-only"
@@ -1955,7 +2156,11 @@ export function DispatchPage() {
                 )}
                 <button
                   type="button"
-                  onClick={() => void loadShipments({ silent: true })}
+                  onClick={() =>
+                    activeTab === 'viajes'
+                      ? void loadTrips({ silent: true })
+                      : void loadShipments({ silent: true })
+                  }
                   className="gk-focus cursor-pointer rounded-[8px] border border-[var(--border)] bg-[var(--surface)] px-2 py-0.5 text-[11.5px] font-semibold text-[var(--ink)]"
                 >
                   Actualizar
@@ -1967,10 +2172,49 @@ export function DispatchPage() {
 
         <section className="relative flex min-h-[420px] min-w-0 flex-col bg-[var(--map-bg)] lg:min-h-0">
           <span className="pointer-events-none absolute left-3 top-3 z-10 rounded-[8px] border border-[var(--border)] bg-[var(--card)] px-2 py-1 text-[10.5px] font-bold uppercase tracking-[0.06em] text-[var(--ink-muted)]">
-            {inArmado ? 'Mapa · ruta planeada del viaje' : 'Mapa · ruta del envío seleccionado'}
+            {activeTab === 'viajes'
+              ? 'Mapa · viaje seleccionado'
+              : inArmado
+                ? 'Mapa · ruta planeada del viaje'
+                : 'Mapa · ruta del envío seleccionado'}
           </span>
 
-          {inArmado ? (
+          {activeTab === 'viajes' ? (
+            visibleTrip ? (
+              <PlanMap
+                center={visibleTrip.departureCenter}
+                stops={visibleTrip.stops
+                  .filter(
+                    (stop): stop is typeof stop & { lat: number; lng: number } =>
+                      stop.lat !== null && stop.lng !== null,
+                  )
+                  .map((stop) => ({
+                    clientId: `stop-${stop.sequence}`,
+                    sequence: stop.sequence,
+                    lat: stop.lat,
+                    lng: stop.lng,
+                    color: 'var(--primary)',
+                    title: stop.label ?? stop.stopType,
+                  }))}
+                legs={
+                  visibleTrip.plannedRoute.geometry.length >= 2
+                    ? [{ color: 'var(--primary)', path: visibleTrip.plannedRoute.geometry }]
+                    : []
+                }
+                candidates={[]}
+                selectedClientId={null}
+                onSelectStop={() => undefined}
+                useGoogleMaps={useGoogleMaps}
+                googleMapsApiKey={googleMapsApiKey}
+                onMapsError={() => setMapsFailed(true)}
+              />
+            ) : (
+              <div className="flex flex-1 items-center justify-center p-6 text-center text-[12.5px] text-[var(--ink-muted)]">
+                Elige un viaje para ver su ruta planeada. La posición viva de la unidad llega con
+                E05.
+              </div>
+            )
+          ) : inArmado ? (
             <PlanMap
               center={mapCenter}
               stops={planStops}
