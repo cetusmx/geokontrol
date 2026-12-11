@@ -1820,7 +1820,13 @@ describe('E09-S1 catálogos operativos (web)', () => {
       screen.getByText('El tiempo de servicio debe estar entre 1 y 240 minutos.'),
     ).toBeInTheDocument();
     expect(service).toHaveAttribute('aria-invalid', 'true');
-    expect(service).toHaveAttribute('aria-describedby', 'params-stopServiceMinutes-error');
+    expect((service.getAttribute('aria-describedby') ?? '').split(' ')).toEqual(
+      expect.arrayContaining([
+        'params-stopServiceMinutes-range',
+        'params-stopServiceMinutes-hint',
+        'params-stopServiceMinutes-error',
+      ]),
+    );
 
     await user.clear(service);
     await user.type(service, '241');
@@ -1840,6 +1846,11 @@ describe('E09-S1 catálogos operativos (web)', () => {
     expect(
       screen.getByText('El plazo de la reserva debe estar entre 1 y 240 minutos.'),
     ).toBeInTheDocument();
+
+    // Vacío no es «fuera de rango»: pide el valor.
+    await user.clear(service);
+    await user.click(save);
+    expect(screen.getByText('Ingresa el tiempo de servicio.')).toBeInTheDocument();
 
     // Nada salió a la red: el valor anterior sigue vigente en la tarjeta.
     expect(calls.puts()).toHaveLength(0);
@@ -1871,6 +1882,114 @@ describe('E09-S1 catálogos operativos (web)', () => {
     expect(
       screen.getByText('El tiempo de servicio debe estar entre 1 y 240 minutos.'),
     ).toBeInTheDocument();
+  });
+
+  it('Descartar devuelve los valores vigentes y apaga la guardia de cambios', async () => {
+    const user = userEvent.setup();
+    const calls = setupFetch({
+      catalogs: makeCatalogs({
+        settings: makeSettings({
+          stopServiceMinutes: 20,
+          dispatchReservationMinutes: 30,
+          updatedAt: ISO,
+          updatedByName: 'r.ortega',
+        }),
+      }),
+    });
+
+    renderRoute('/admin/catalogos/parametros');
+    const { service, reservation } = await loadedParams();
+    await user.clear(service);
+    await user.type(service, '45');
+    await user.clear(reservation);
+    await user.type(reservation, '60');
+
+    await user.click(screen.getByRole('button', { name: 'Descartar' }));
+
+    expect(service).toHaveValue('20');
+    expect(reservation).toHaveValue('30');
+    // Sin cambios pendientes el primer clic en otra pestaña navega.
+    await user.click(screen.getByRole('tab', { name: /Unidades/ }));
+    expect(await screen.findByText('Sin unidades en el catálogo.')).toBeInTheDocument();
+    expect(calls.puts()).toHaveLength(0);
+  });
+
+  it('envía una sola petición, muestra Guardando… y bloquea los campos', async () => {
+    const user = userEvent.setup();
+    let release!: (result: WriteResult) => void;
+    const calls = setupFetch({
+      catalogs: makeCatalogs(),
+      onSaveSettings: () =>
+        new Promise<WriteResult>((resolve) => {
+          release = resolve;
+        }),
+    });
+
+    renderRoute('/admin/catalogos/parametros');
+    const { service } = await loadedParams();
+    await user.clear(service);
+    await user.type(service, '20');
+
+    await user.dblClick(screen.getByRole('button', { name: 'Guardar parámetros' }));
+
+    expect(calls.puts()).toHaveLength(1);
+    expect(screen.getByRole('button', { name: 'Guardando…' })).toBeDisabled();
+    expect(service).toHaveAttribute('readonly');
+
+    // La referencia síncrona corta un envío más aunque no pase por el botón.
+    fireEvent.submit(service.closest('form')!);
+    expect(calls.puts()).toHaveLength(1);
+
+    release({
+      status: 200,
+      body: makeSettings({ stopServiceMinutes: 20, updatedAt: ISO, updatedByName: 'R. Ortega' }),
+    });
+    expect(await screen.findByRole('status')).toHaveTextContent(
+      'Parámetros del despacho guardados: 20 minutos de servicio por parada y 20 de reserva.',
+    );
+  });
+
+  it('tras guardar, un solo clic en otra pestaña navega sin avisar', async () => {
+    const user = userEvent.setup();
+    setupFetch({
+      catalogs: makeCatalogs({ units: [makeUnit({ code: 'U-01' })] }),
+      onSaveSettings: () => ({
+        status: 200,
+        body: makeSettings({ updatedAt: ISO, updatedByName: 'R. Ortega' }),
+      }),
+    });
+
+    renderRoute('/admin/catalogos/parametros');
+    const { service, save } = await loadedParams();
+    await user.clear(service);
+    await user.type(service, '20');
+    await user.click(save);
+    expect(await screen.findByRole('status')).toBeInTheDocument();
+
+    await user.click(screen.getByRole('tab', { name: /Unidades/ }));
+
+    expect(await screen.findByText('U-01')).toBeInTheDocument();
+    expect(
+      screen.queryByText('Cambios sin guardar. Pulsa otra vez la pestaña para descartarlos.'),
+    ).not.toBeInTheDocument();
+  });
+
+  it('no cuenta como cambio un texto que escribe el mismo número', async () => {
+    const user = userEvent.setup();
+    setupFetch({ catalogs: makeCatalogs({ units: [makeUnit({ code: 'U-01' })] }) });
+
+    renderRoute('/admin/catalogos/parametros');
+    const { service } = await loadedParams();
+    // `015` escribe el mismo minuto que el vigente `15`.
+    await user.clear(service);
+    await user.type(service, '015');
+
+    await user.click(screen.getByRole('tab', { name: /Unidades/ }));
+
+    expect(await screen.findByText('U-01')).toBeInTheDocument();
+    expect(
+      screen.queryByText('Cambios sin guardar. Pulsa otra vez la pestaña para descartarlos.'),
+    ).not.toBeInTheDocument();
   });
 
   it('guarda los parámetros, confirma en la franja y actualiza el pie con autor y hora', async () => {
@@ -1983,10 +2102,15 @@ describe('E09-S1 catálogos operativos (web)', () => {
     await user.type(service, '20');
     await user.click(save);
 
-    expect(await screen.findByRole('alert')).toHaveTextContent(message);
-    // El mensaje del servidor queda bajo el campo, enlazado por aria-describedby.
-    const describedBy = service.getAttribute('aria-describedby')!;
-    expect(document.getElementById(describedBy)).toHaveTextContent(message);
+    // La franja y el campo anuncian el mismo `400`; el mensaje queda bajo el
+    // campo, enlazado por aria-describedby junto al rango y al efecto.
+    const alerts = await screen.findAllByRole('alert');
+    expect(alerts.some((alert) => alert.textContent?.includes(message))).toBe(true);
+    const describedBy = (service.getAttribute('aria-describedby') ?? '').split(' ');
+    expect(describedBy).toContain('params-stopServiceMinutes-range');
+    expect(describedBy).toContain('params-stopServiceMinutes-hint');
+    expect(describedBy).toContain('params-stopServiceMinutes-error');
+    expect(document.getElementById('params-stopServiceMinutes-error')).toHaveTextContent(message);
     expect(service).toHaveAttribute('aria-invalid', 'true');
     expect(service).toHaveValue('20');
   });

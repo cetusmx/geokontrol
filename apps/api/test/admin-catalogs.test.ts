@@ -312,6 +312,41 @@ function createCatalogPool() {
       ]);
     }
 
+    /* -------------------- datos de empresa (PUT de E01) ------------------ */
+    if (
+      normalized.startsWith(
+        'INSERT INTO company_settings ( id, legal_name, trade_name, rfc, phone, address_text, dist_center_lat,',
+      )
+    ) {
+      const now = new Date();
+      // El `UPSERT` de empresa escribe sólo sus columnas: los cuatro valores
+      // del despacho y su auditoría siguen como estaban (`AD-25`).
+      company = {
+        id: 1,
+        dist_center_lat:
+          params[5] === null || params[5] === undefined ? null : String(params[5]),
+        dist_center_lng:
+          params[6] === null || params[6] === undefined ? null : String(params[6]),
+        stop_service_minutes: company?.stop_service_minutes ?? 15,
+        dispatch_reservation_minutes: company?.dispatch_reservation_minutes ?? 20,
+        dispatch_settings_updated_by: company?.dispatch_settings_updated_by ?? null,
+        dispatch_settings_updated_at: company?.dispatch_settings_updated_at ?? null,
+      };
+      return emptyResult([
+        {
+          legal_name: String(params[0]),
+          trade_name: String(params[1]),
+          rfc: (params[2] as string | null) ?? null,
+          phone: (params[3] as string | null) ?? null,
+          address_text: String(params[4]),
+          dist_center_lat: company.dist_center_lat,
+          dist_center_lng: company.dist_center_lng,
+          dist_center_updated_at: now,
+          updated_at: now,
+        },
+      ]);
+    }
+
     /* ------------------- lectura del despacho (solo activas) ------------- */
     if (normalized.startsWith('SELECT id, code, plate, is_active FROM units WHERE is_active = true')) {
       const rows = [...units.values()]
@@ -1903,6 +1938,136 @@ describe('E09-S3 parámetros del despacho (doble de Pool)', () => {
       updatedAt: res.json().updatedAt,
       updatedByName: 'Roberto Salazar',
     });
+
+    await ctx.app.close();
+  });
+
+  it('guarda sólo el plazo cuando únicamente el plazo cambia (E09-REQ-20, 21)', async () => {
+    const ctx: Ctx = await setup();
+    const at = new Date('2026-12-11T18:04:00.000Z');
+    seedCompany(ctx.pool, {
+      stop_service_minutes: 15,
+      dispatch_reservation_minutes: 20,
+      dispatch_settings_updated_by: ctx.admin.id,
+      dispatch_settings_updated_at: at,
+    });
+
+    const res = await ctx.app.inject({
+      method: 'PUT',
+      url: PARAMS_URL,
+      cookies: ctx.adminCookie,
+      payload: { stopServiceMinutes: 15, dispatchReservationMinutes: 30 },
+    });
+    expect(res.statusCode, JSON.stringify(res.json())).toBe(200);
+    expect(res.json()).toMatchObject({
+      stopServiceMinutes: 15,
+      dispatchReservationMinutes: 30,
+      updatedByName: 'Roberto Salazar',
+    });
+
+    const company = ctx.pool.getCompany()!;
+    expect(company.stop_service_minutes).toBe(15);
+    expect(company.dispatch_reservation_minutes).toBe(30);
+    expect(company.dispatch_settings_updated_by).toBe(ctx.admin.id);
+    expect(company.dispatch_settings_updated_at!.getTime()).toBeGreaterThan(at.getTime());
+
+    await ctx.app.close();
+  });
+
+  it('un segundo administrador guarda los valores vigentes sin mover autor ni hora', async () => {
+    const ctx: Ctx = await setup();
+    const second = await seedUser(ctx.pool, {
+      username: 'a.identicos',
+      fullName: 'Ana Administradora',
+      role: 'administrador',
+    });
+    const secondCookie = await cookieFor(ctx.pool, second.id);
+    const at = new Date('2026-12-11T18:04:00.000Z');
+    seedCompany(ctx.pool, {
+      stop_service_minutes: 20,
+      dispatch_reservation_minutes: 30,
+      dispatch_settings_updated_by: ctx.admin.id,
+      dispatch_settings_updated_at: at,
+    });
+
+    const res = await ctx.app.inject({
+      method: 'PUT',
+      url: PARAMS_URL,
+      cookies: secondCookie,
+      payload: { stopServiceMinutes: 20, dispatchReservationMinutes: 30 },
+    });
+    expect(res.statusCode, JSON.stringify(res.json())).toBe(200);
+    // El pie devuelve a quien confirmó los valores vigentes, no a quien
+    // reenvió los mismos números.
+    expect(res.json()).toEqual({
+      stopServiceMinutes: 20,
+      dispatchReservationMinutes: 30,
+      updatedAt: at.toISOString(),
+      updatedByName: 'Roberto Salazar',
+    });
+
+    const company = ctx.pool.getCompany()!;
+    expect(company.dispatch_settings_updated_by).toBe(ctx.admin.id);
+    expect(company.dispatch_settings_updated_at).toEqual(at);
+
+    await ctx.app.close();
+  });
+
+  it('el PUT de empresa no toca los parámetros y el de parámetros rechaza claves desconocidas', async () => {
+    const ctx: Ctx = await setup();
+    const at = new Date('2026-12-11T18:04:00.000Z');
+    seedCompany(ctx.pool, {
+      stop_service_minutes: 20,
+      dispatch_reservation_minutes: 30,
+      dispatch_settings_updated_by: ctx.admin.id,
+      dispatch_settings_updated_at: at,
+    });
+
+    const companyRes = await ctx.app.inject({
+      method: 'PUT',
+      url: '/api/v1/admin/company',
+      cookies: ctx.adminCookie,
+      payload: {
+        legalName: 'Materiales del Bajío SA',
+        tradeName: 'Matriz Norte',
+        addressText: 'Blvd Aeropuerto Km 3.2',
+        distCenterLat: 21.10421,
+        distCenterLng: -101.62184,
+      },
+    });
+    expect(companyRes.statusCode, JSON.stringify(companyRes.json())).toBe(200);
+
+    const afterCompany = { ...ctx.pool.getCompany()! };
+    expect(afterCompany).toMatchObject({
+      stop_service_minutes: 20,
+      dispatch_reservation_minutes: 30,
+      dispatch_settings_updated_by: ctx.admin.id,
+      dispatch_settings_updated_at: at,
+    });
+
+    const read = await ctx.app.inject({
+      method: 'GET',
+      url: '/api/v1/admin/catalogos',
+      cookies: ctx.adminCookie,
+    });
+    expect(read.json().settings).toEqual({
+      stopServiceMinutes: 20,
+      dispatchReservationMinutes: 30,
+      updatedAt: at.toISOString(),
+      updatedByName: 'Roberto Salazar',
+    });
+
+    // El cuerpo es estricto: una llave ajena se rechaza y no escribe nada.
+    const unknownKey = await ctx.app.inject({
+      method: 'PUT',
+      url: PARAMS_URL,
+      cookies: ctx.adminCookie,
+      payload: { stopServiceMinutes: 20, dispatchReservationMinutes: 30, companyId: 1 },
+    });
+    expect(unknownKey.statusCode).toBe(400);
+    expect(unknownKey.json().code).toBe('VALIDATION_ERROR');
+    expect(Object.keys(unknownKey.json().fields).length).toBeGreaterThan(0);
+    expect(ctx.pool.getCompany()).toEqual(afterCompany);
 
     await ctx.app.close();
   });

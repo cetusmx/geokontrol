@@ -14,6 +14,8 @@ interface ParamCard {
   title: string;
   /** Sujeto de los mensajes: «El tiempo de servicio debe estar entre 1 y 240». */
   subject: string;
+  /** Mensaje del campo vacío: «Ingresa el tiempo de servicio.». */
+  missing: string;
   /** Efecto del parámetro en el próximo viaje que se guarde. */
   hint: string;
 }
@@ -23,12 +25,14 @@ const CARDS: ParamCard[] = [
     key: 'stopServiceMinutes',
     title: 'Tiempo de servicio por parada',
     subject: 'El tiempo de servicio',
+    missing: 'Ingresa el tiempo de servicio.',
     hint: 'Se suma a la ruta planeada por cada parada de entrega.',
   },
   {
     key: 'dispatchReservationMinutes',
     title: 'Plazo de la reserva del armado',
     subject: 'El plazo de la reserva',
+    missing: 'Ingresa el plazo de la reserva.',
     hint: 'Un envío reservado por otro supervisor vuelve a estar libre al vencer.',
   },
 ];
@@ -50,16 +54,30 @@ function valuesFromSettings(settings: AdminDispatchSettings | null): ParamValues
  * Valida en línea antes de enviar: entero entre `1` y `240` (`E09-REQ-19`,
  * `E09-REQ-20`). El `400` del servidor queda como respaldo de otros clientes.
  */
-function minutesError(raw: string, subject: string): string | null {
+function minutesError(raw: string, subject: string, missing: string): string | null {
   const trimmed = raw.trim();
-  if (trimmed !== '' && !/^\d+$/.test(trimmed)) {
+  if (trimmed === '') return missing;
+  if (!/^\d+$/.test(trimmed)) {
     return `${subject} debe ser un número entero.`;
   }
-  const value = trimmed === '' ? Number.NaN : Number(trimmed);
+  const value = Number(trimmed);
   if (!Number.isInteger(value) || value < 1 || value > 240) {
     return `${subject} debe estar entre 1 y 240 minutos.`;
   }
   return null;
+}
+
+/**
+ * ` 20` y `020` escriben el mismo minuto que `20`: con las dos capturas
+ * numéricas se comparan los números y no el texto, así no hay cambios falsos.
+ */
+function sameMinutes(left: string, right: string): boolean {
+  const leftTrimmed = left.trim();
+  const rightTrimmed = right.trim();
+  if (/^\d+$/.test(leftTrimmed) && /^\d+$/.test(rightTrimmed)) {
+    return Number(leftTrimmed) === Number(rightTrimmed);
+  }
+  return leftTrimmed === rightTrimmed;
 }
 
 export interface DispatchSettingsPanelProps {
@@ -91,6 +109,16 @@ export function DispatchSettingsPanel(props: DispatchSettingsPanelProps) {
 
   // Guarda síncrona: un doble clic no puede mandar dos `PUT`.
   const inFlightRef = useRef(false);
+  // Una respuesta que llega después de cambiar de pestaña no escribe la franja
+  // de la pestaña que el usuario tiene ahora delante.
+  const mountedRef = useRef(true);
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
 
   // La respuesta del guardado y la recarga de la página reemplazan el objeto de
   // los parámetros: el formulario vuelve a partir de los valores vigentes.
@@ -102,8 +130,8 @@ export function DispatchSettingsPanel(props: DispatchSettingsPanelProps) {
   }, [settings]);
 
   const dirty =
-    values.stopServiceMinutes !== initialValues.stopServiceMinutes ||
-    values.dispatchReservationMinutes !== initialValues.dispatchReservationMinutes;
+    !sameMinutes(values.stopServiceMinutes, initialValues.stopServiceMinutes) ||
+    !sameMinutes(values.dispatchReservationMinutes, initialValues.dispatchReservationMinutes);
 
   useEffect(() => {
     onDirtyChange(dirty);
@@ -113,6 +141,8 @@ export function DispatchSettingsPanel(props: DispatchSettingsPanelProps) {
 
   const changeValue = (key: ParamKey, value: string) => {
     setValues((prev) => ({ ...prev, [key]: value }));
+    // La franja del guardado anterior ya no describe lo que hay en pantalla.
+    onStrip(null);
     // Teclear limpia la marca del campo: el aviso ya no aplica al valor nuevo.
     setFieldErrors((prev) => {
       if (!prev[key]) return prev;
@@ -125,6 +155,9 @@ export function DispatchSettingsPanel(props: DispatchSettingsPanelProps) {
   const discard = () => {
     setValues(initialValues);
     setFieldErrors({});
+    // Descartar deja el formulario como recién cargado; la franja anterior
+    // hablaba de otro estado.
+    onStrip(null);
   };
 
   /** El `400` del servidor se lee campo por campo, como en las listas. */
@@ -164,7 +197,7 @@ export function DispatchSettingsPanel(props: DispatchSettingsPanelProps) {
 
     const nextErrors: ParamErrors = {};
     for (const card of CARDS) {
-      const error = minutesError(values[card.key], card.subject);
+      const error = minutesError(values[card.key], card.subject, card.missing);
       if (error) nextErrors[card.key] = error;
     }
     if (Object.keys(nextErrors).length > 0) {
@@ -182,16 +215,20 @@ export function DispatchSettingsPanel(props: DispatchSettingsPanelProps) {
         stopServiceMinutes: Number(values.stopServiceMinutes.trim()),
         dispatchReservationMinutes: Number(values.dispatchReservationMinutes.trim()),
       });
+      // Cambiar de pestaña a mitad del guardado desmonta el formulario: la
+      // respuesta tardía no puede escribir la franja de otra pestaña.
+      if (!mountedRef.current) return;
       props.onSaved(saved);
       onStrip({
         kind: 'ok',
         text: `Parámetros del despacho guardados: ${saved.stopServiceMinutes} minutos de servicio por parada y ${saved.dispatchReservationMinutes} de reserva.`,
       });
     } catch (err) {
+      if (!mountedRef.current) return;
       handleWriteError(err);
     } finally {
       inFlightRef.current = false;
-      setSaving(false);
+      if (mountedRef.current) setSaving(false);
     }
   };
 
@@ -245,7 +282,9 @@ export function DispatchSettingsPanel(props: DispatchSettingsPanelProps) {
                     readOnly={saving}
                     aria-required
                     aria-invalid={error ? true : undefined}
-                    aria-describedby={error ? errorId : `${rangeId} ${hintId}`}
+                    aria-describedby={
+                      error ? `${rangeId} ${hintId} ${errorId}` : `${rangeId} ${hintId}`
+                    }
                     className={`tnum min-h-[36px] w-24 rounded-[8px] border px-2.5 text-right font-mono text-[13.5px] text-[var(--ink)] ${
                       error
                         ? 'border-2 border-[var(--danger-fg)] bg-[var(--danger-bg)]'
@@ -260,6 +299,7 @@ export function DispatchSettingsPanel(props: DispatchSettingsPanelProps) {
                 {error && (
                   <p
                     id={errorId}
+                    role="alert"
                     className="mt-2 mb-0 border-l-[3px] border-[var(--danger-fg)] pl-2 text-[12px] font-semibold text-[var(--danger-fg)]"
                   >
                     {error}
