@@ -3,6 +3,7 @@ import { Navigate, useNavigate, useParams } from 'react-router-dom';
 import type {
   AdminAssistant,
   AdminCatalogs,
+  AdminDispatchSettings,
   AdminFuelStation,
   AdminOperator,
   AdminUnit,
@@ -16,7 +17,7 @@ import {
   type CatalogRowView,
   type CatalogStrip,
 } from './admin/CatalogListPanel.js';
-import { DeferredCatalogPanel } from './admin/DeferredCatalogPanel.js';
+import { DispatchSettingsPanel } from './admin/DispatchSettingsPanel.js';
 
 const TAB_IDS = [
   'unidades',
@@ -259,6 +260,15 @@ export function AdminCatalogosPage() {
     // Si la carga inicial falló no hay lista donde insertar la fila: se relee
     // para que el guardado se vea en su lugar y la franja `danger` se apague.
     if (catalogs === null) void load();
+  };
+
+  /**
+   * La respuesta del `PUT` de parámetros es la fila vigente: reemplaza los dos
+   * valores y el autor sin volver a leer la pantalla (`E09-REQ-21`).
+   */
+  const applySettings = (settings: AdminDispatchSettings) => {
+    setLoadError(false);
+    setCatalogs((prev) => (prev ? { ...prev, settings } : prev));
   };
 
   const requestTab = (target: CatalogTab) => {
@@ -777,11 +787,14 @@ export function AdminCatalogosPage() {
               />
             )}
             {activeTab === 'parametros' && (
-              <DeferredCatalogPanel
-                tab={activeTab}
-                catalogs={catalogs}
+              <DispatchSettingsPanel
+                settings={catalogs?.settings ?? null}
                 loading={loading}
                 failed={loadFailed}
+                unsavedWarning={pendingTab !== null}
+                onDirtyChange={handleDirtyChange}
+                onStrip={setStrip}
+                onSaved={applySettings}
               />
             )}
           </div>

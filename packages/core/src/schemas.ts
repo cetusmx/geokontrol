@@ -878,6 +878,29 @@ export const AdminCatalogsSchema = z.object({
 });
 export type AdminCatalogs = z.infer<typeof AdminCatalogsSchema>;
 
+/**
+ * Los dos parámetros del despacho se guardan juntos en un solo `PUT`: el
+ * formulario manda las dos tarjetas y el rango `1..240` de `AD-25` lo valida
+ * Zod, así el `400` nombra `stopServiceMinutes` o `dispatchReservationMinutes`
+ * (`E09-REQ-19`, `E09-REQ-20`).
+ */
+function dispatchMinutesSchema(subject: string) {
+  const bounds = `${subject} debe estar entre 1 y 240 minutos.`;
+  return z
+    .number({ error: `${subject} debe ser un número entre 1 y 240 minutos.` })
+    .int(`${subject} debe ser un número entero.`)
+    .min(1, bounds)
+    .max(240, bounds);
+}
+
+export const UpdateDispatchSettingsRequestSchema = z
+  .object({
+    stopServiceMinutes: dispatchMinutesSchema('El tiempo de servicio'),
+    dispatchReservationMinutes: dispatchMinutesSchema('El plazo de la reserva'),
+  })
+  .strict();
+export type UpdateDispatchSettingsRequest = z.infer<typeof UpdateDispatchSettingsRequestSchema>;
+
 const CatalogCodeSchema = z
   .string()
   .trim()

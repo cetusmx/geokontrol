@@ -2,6 +2,7 @@ import {
   ERROR_CODES,
   type AdminAssistant,
   type AdminCatalogs,
+  type AdminDispatchSettings,
   type AdminFuelStation,
   type AdminOperator,
   type AdminUnit,
@@ -48,6 +49,7 @@ import {
   type UpdateCatalogUnitRequest,
   type UpdateCatalogWarehouseRequest,
   type UpdateCompanyRequest,
+  type UpdateDispatchSettingsRequest,
   type UpdateUserRequest,
   type UserSummary,
   type ValidatePinRequest,
@@ -280,6 +282,17 @@ export const api = {
   ): Promise<AdminCatalogEntry> {
     return requestJson<AdminCatalogEntry>(`/admin/catalogos/${list}/${id}`, {
       method: 'PATCH',
+      body: JSON.stringify(body),
+    });
+  },
+
+  /**
+   * Los dos parámetros del despacho se guardan juntos y la respuesta trae el
+   * autor y la hora vigentes (`E09-REQ-19`..`21`).
+   */
+  updateDispatchSettings(body: UpdateDispatchSettingsRequest): Promise<AdminDispatchSettings> {
+    return requestJson<AdminDispatchSettings>('/admin/catalogos/parametros', {
+      method: 'PUT',
       body: JSON.stringify(body),
     });
   },

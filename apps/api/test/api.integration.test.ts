@@ -4495,4 +4495,454 @@ describe.skipIf(!TEST_DB_URL)('PostgreSQL 18 integration & concurrency suite', (
         .warehouses.some((row: { id: string }) => row.id === warehouse.id),
     ).toBe(false);
   }, 120_000);
+
+  it('supports E09-S3: dispatch parameters drive the plan and the reservation expiry on PostgreSQL 18', async () => {
+    // Autosuficiente: corre sola o después de E01/E02/E09-S1/S2.
+    const existingAdmin = await pool.query<{ id: string }>(
+      `SELECT id FROM users WHERE lower(username) = 'r.salazar'`,
+    );
+    if (!existingAdmin.rows[0]) {
+      await seedInitialAdmin({
+        pool,
+        username: 'r.salazar',
+        fullName: 'Roberto Salazar',
+        password: 'AdminPassword123!',
+      });
+    }
+
+    const ensureUser = async (
+      username: string,
+      fullName: string,
+      role: 'supervisor' | 'vendedor' | 'administrador',
+    ): Promise<void> => {
+      const existing = await pool.query<{ id: string }>(
+        `SELECT id FROM users WHERE lower(username) = lower($1)`,
+        [username],
+      );
+      if (existing.rows[0]) return;
+      await pool.query(
+        `INSERT INTO users (
+           username, full_name, password_hash, role, status, must_change_password
+         )
+         VALUES ($1, $2, $3, $4, 'active', false)`,
+        [username, fullName, await hashPassword('ParametrosFinal123!'), role],
+      );
+    };
+    await ensureUser('s.parametros', 'Sofía Parámetros', 'supervisor');
+    await ensureUser('v.parametros', 'Vendedor Parámetros', 'vendedor');
+
+    const login = async (username: string, password: string) => {
+      const res = await app.inject({
+        method: 'POST',
+        url: '/api/v1/auth/login',
+        payload: { username, password },
+      });
+      expect(res.statusCode).toBe(200);
+      return parseSetCookieValue(res.headers['set-cookie']);
+    };
+
+    const adminCookie = await login('r.salazar', 'AdminPassword123!');
+    const supervisorCookie = await login('s.parametros', 'ParametrosFinal123!');
+    const vendorCookie = await login('v.parametros', 'ParametrosFinal123!');
+    const adminAuth = { [SESSION_COOKIE_NAME]: adminCookie };
+    const supervisorAuth = { [SESSION_COOKIE_NAME]: supervisorCookie };
+    const vendorAuth = { [SESSION_COOKIE_NAME]: vendorCookie };
+
+    const adminRow = await pool.query<{ id: string }>(
+      `SELECT id FROM users WHERE lower(username) = 'r.salazar'`,
+    );
+    const adminId = adminRow.rows[0]!.id;
+
+    const osrmMockPlan = async (url: string) => {
+      const isTrip = url.includes('/trip/v1/driving/');
+      const path = url.split('/driving/')[1]!.split('?')[0]!;
+      const coordinateCount = path.split(';').length;
+      const legCount = isTrip ? coordinateCount : coordinateCount - 1;
+      const legs = Array.from({ length: legCount }, () => ({ duration: 600, distance: 9000 }));
+      const geometry = {
+        type: 'LineString',
+        coordinates: [
+          [-101.62184, 21.10421],
+          [-101.35, 21.3],
+          [-101.11, 21.43],
+        ],
+      };
+      if (isTrip) {
+        const stopCount = coordinateCount - 1;
+        const waypoints = [{ waypoint_index: 0 }];
+        for (let index = 0; index < stopCount; index += 1) {
+          waypoints.push({ waypoint_index: stopCount - index });
+        }
+        return new Response(
+          JSON.stringify({
+            code: 'Ok',
+            trips: [{ duration: legCount * 600, distance: legCount * 9000, geometry, legs }],
+            waypoints,
+          }),
+          { status: 200 },
+        );
+      }
+      return new Response(
+        JSON.stringify({
+          code: 'Ok',
+          routes: [{ duration: legCount * 600, distance: legCount * 9000, geometry, legs }],
+          waypoints: Array.from({ length: coordinateCount }, () => ({ distance: 6 })),
+        }),
+        { status: 200 },
+      );
+    };
+    osrmMockHandler = osrmMockPlan;
+
+    const settingsRow = async () =>
+      (
+        await pool.query<{
+          stop_service_minutes: number;
+          dispatch_reservation_minutes: number;
+          dispatch_settings_updated_by: string | null;
+          dispatch_settings_updated_at: Date | null;
+        }>(
+          `SELECT stop_service_minutes,
+                  dispatch_reservation_minutes,
+                  dispatch_settings_updated_by,
+                  dispatch_settings_updated_at
+           FROM company_settings
+           WHERE id = 1`,
+        )
+      ).rows[0];
+
+    // Estado previo de la fila única: se restituye entera al final, con o sin
+    // fallo, para no dejar la empresa vacía a las pruebas siguientes.
+    const companySnapshot = (
+      await pool.query<Record<string, unknown>>('SELECT * FROM company_settings WHERE id = 1')
+    ).rows[0];
+    const restoreCompany = async () => {
+      if (!companySnapshot) {
+        await pool.query('DELETE FROM company_settings WHERE id = 1');
+        return;
+      }
+      const columns = Object.keys(companySnapshot);
+      const assignments = columns
+        .filter((column) => column !== 'id')
+        .map((column) => `${column} = EXCLUDED.${column}`)
+        .join(', ');
+      await pool.query(
+        `INSERT INTO company_settings (${columns.join(', ')})
+         VALUES (${columns.map((_, index) => `$${index + 1}`).join(', ')})
+         ON CONFLICT (id) DO UPDATE SET ${assignments}`,
+        columns.map((column) => companySnapshot[column]),
+      );
+    };
+
+    try {
+      // ---- Sin fila de empresa, el PUT la crea con los valores y el autor ----
+      await pool.query('DELETE FROM company_settings WHERE id = 1');
+      expect(await settingsRow()).toBeUndefined();
+
+      const created = await app.inject({
+        method: 'PUT',
+        url: '/api/v1/admin/catalogos/parametros',
+        cookies: adminAuth,
+        payload: { stopServiceMinutes: 20, dispatchReservationMinutes: 30 },
+      });
+      expect(created.statusCode, JSON.stringify(created.json())).toBe(200);
+      expect(created.json()).toMatchObject({
+        stopServiceMinutes: 20,
+        dispatchReservationMinutes: 30,
+        updatedByName: 'Roberto Salazar',
+      });
+
+      const createdRow = await settingsRow();
+      expect(createdRow).toMatchObject({
+        stop_service_minutes: 20,
+        dispatch_reservation_minutes: 30,
+        dispatch_settings_updated_by: adminId,
+      });
+      expect(createdRow!.dispatch_settings_updated_at).toBeInstanceOf(Date);
+      const createdAuditAt = createdRow!.dispatch_settings_updated_at!.getTime();
+
+      // ---- Los valores inválidos no escriben (E09-REQ-19, 20) ----
+      for (const payload of [
+        { stopServiceMinutes: 0, dispatchReservationMinutes: 30 },
+        { stopServiceMinutes: 241, dispatchReservationMinutes: 30 },
+        { stopServiceMinutes: 15.5, dispatchReservationMinutes: 30 },
+        { stopServiceMinutes: 20, dispatchReservationMinutes: 241 },
+      ]) {
+        const invalid = await app.inject({
+          method: 'PUT',
+          url: '/api/v1/admin/catalogos/parametros',
+          cookies: adminAuth,
+          payload,
+        });
+        expect(invalid.statusCode, JSON.stringify(invalid.json())).toBe(400);
+        expect(invalid.json().code).toBe('VALIDATION_ERROR');
+      }
+      expect(await settingsRow()).toMatchObject({
+        stop_service_minutes: 20,
+        dispatch_reservation_minutes: 30,
+        dispatch_settings_updated_by: adminId,
+      });
+
+      // El centro de distribución se configura para poder armar el viaje.
+      await pool.query(
+        `UPDATE company_settings
+         SET dist_center_lat = 21.10421, dist_center_lng = -101.62184
+         WHERE id = 1`,
+      );
+
+      // ---- Con autor previo, guardar los mismos valores no mueve el pie ----
+      const sameValues = await app.inject({
+        method: 'PUT',
+        url: '/api/v1/admin/catalogos/parametros',
+        cookies: adminAuth,
+        payload: { stopServiceMinutes: 20, dispatchReservationMinutes: 30 },
+      });
+      expect(sameValues.statusCode, JSON.stringify(sameValues.json())).toBe(200);
+      expect(sameValues.json()).toMatchObject({
+        stopServiceMinutes: 20,
+        dispatchReservationMinutes: 30,
+        updatedByName: 'Roberto Salazar',
+      });
+      expect((await settingsRow())!.dispatch_settings_updated_at!.getTime()).toBe(createdAuditAt);
+
+      // ---- El despacho lee el valor vigente en la misma llamada ----
+      const dispatchWithParams = await app.inject({
+        method: 'GET',
+        url: '/api/v1/dispatch/catalogs',
+        cookies: supervisorAuth,
+      });
+      expect(dispatchWithParams.statusCode).toBe(200);
+      expect(dispatchWithParams.json().settings).toEqual({
+        stopServiceMinutes: 20,
+        dispatchReservationMinutes: 30,
+      });
+
+      // ---- Catálogo y pedidos para el viaje ----
+      const unitRes = await app.inject({
+        method: 'POST',
+        url: '/api/v1/admin/catalogos/unidades',
+        cookies: adminAuth,
+        payload: { code: 'S3-01' },
+      });
+      expect(unitRes.statusCode, JSON.stringify(unitRes.json())).toBe(201);
+      const unit = unitRes.json() as { id: string };
+      const operatorRes = await app.inject({
+        method: 'POST',
+        url: '/api/v1/admin/catalogos/operadores',
+        cookies: adminAuth,
+        payload: { fullName: 'Operador Parámetros' },
+      });
+      expect(operatorRes.statusCode, JSON.stringify(operatorRes.json())).toBe(201);
+      const operator = operatorRes.json() as { id: string };
+
+      const today = getTodayInTimezone('America/Mexico_City');
+      const midday = new Date(`${today}T12:00:00-06:00`).toISOString();
+
+      const createOrder = async (folio: string, coords: { lat: number; lng: number }) => {
+        const validation = await app.inject({
+          method: 'POST',
+          url: '/api/v1/orders/validate-pin',
+          cookies: vendorAuth,
+          payload: coords,
+        });
+        expect(validation.statusCode, JSON.stringify(validation.json())).toBe(200);
+        const res = await app.inject({
+          method: 'POST',
+          url: '/api/v1/orders',
+          cookies: vendorAuth,
+          payload: {
+            erpFolio: folio,
+            probableDeliveryDate: today,
+            customerName: `Cliente ${folio}`,
+            deliveryAddressText: `Calle ${folio} 700`,
+            contactPhone: '477 555 3131',
+            deliveryWindowText: '09:00 a 14:00',
+            lat: coords.lat,
+            lng: coords.lng,
+            validationId: validation.json().validationId,
+          },
+        });
+        expect(res.statusCode, JSON.stringify(res.json())).toBe(201);
+        return res.json().order as { id: string };
+      };
+
+      const orderA = await createOrder('CATP-1', { lat: 21.7811, lng: -101.4511 });
+      const orderB = await createOrder('CATP-2', { lat: 21.7822, lng: -101.4522 });
+
+      const materialize = await app.inject({
+        method: 'GET',
+        url: '/api/v1/dispatch/shipments',
+        cookies: supervisorAuth,
+      });
+      expect(materialize.statusCode, JSON.stringify(materialize.json())).toBe(200);
+      const shipmentFor = async (orderId: string): Promise<string> => {
+        const res = await pool.query<{ shipment_id: string }>(
+          'SELECT shipment_id FROM orders WHERE id = $1',
+          [orderId],
+        );
+        return res.rows[0]!.shipment_id;
+      };
+      const shipmentA = await shipmentFor(orderA.id);
+      const shipmentB = await shipmentFor(orderB.id);
+
+      // ---- El viaje con dos entregas suma 2 × 20 minutos sobre OSRM (E09-REQ-22) ----
+      const draftId = crypto.randomUUID();
+      const reserved = await app.inject({
+        method: 'POST',
+        url: `/api/v1/dispatch/drafts/${draftId}/reservations`,
+        cookies: supervisorAuth,
+        payload: { shipmentIds: [shipmentA, shipmentB] },
+      });
+      expect(reserved.statusCode, JSON.stringify(reserved.json())).toBe(200);
+
+      const tripRes = await app.inject({
+        method: 'POST',
+        url: '/api/v1/dispatch/trips',
+        cookies: supervisorAuth,
+        payload: {
+          draftId,
+          departureAt: midday,
+          orderMode: 'manual',
+          unitId: unit.id,
+          operatorId: operator.id,
+          stops: [
+            { clientId: 'p-a', stopType: 'entrega', shipmentIds: [shipmentA] },
+            { clientId: 'p-b', stopType: 'entrega', shipmentIds: [shipmentB] },
+          ],
+        },
+      });
+      expect(tripRes.statusCode, JSON.stringify(tripRes.json())).toBe(201);
+      const savedTrip = tripRes.json() as {
+        trip: { id: string; totalDurationSeconds: number; plannedReturnAt: string };
+        stops: Array<{ stopType: string; serviceMinutes: number; etaAt: string }>;
+        plannedRoute: { serviceSeconds: number; totalDurationSeconds: number; computedAt: string };
+      };
+      const tripId = savedTrip.trip.id;
+      const deliveries = savedTrip.stops.filter((stop) => stop.stopType === 'entrega');
+      expect(deliveries).toHaveLength(2);
+      expect(deliveries.map((stop) => stop.serviceMinutes)).toEqual([20, 20]);
+      const osrmSeconds = 3 * 600; // salida → entrega → entrega → centro
+      const serviceSeconds = 40 * 60; // 2 × 20 minutos de servicio
+      expect(savedTrip.plannedRoute.serviceSeconds).toBe(serviceSeconds);
+      expect(savedTrip.plannedRoute.totalDurationSeconds).toBe(osrmSeconds + serviceSeconds);
+      expect(savedTrip.trip.totalDurationSeconds).toBe(osrmSeconds + serviceSeconds);
+      expect(savedTrip.trip.plannedReturnAt).toBe(
+        new Date(new Date(midday).getTime() + (osrmSeconds + serviceSeconds) * 1000).toISOString(),
+      );
+      const savedEtas = savedTrip.stops.map((stop) => stop.etaAt);
+      const savedComputedAt = savedTrip.plannedRoute.computedAt;
+
+      // ---- El plazo de 30 minutos vence la reserva de un envío nuevo ----
+      const orderC = await createOrder('CATP-3', { lat: 21.7833, lng: -101.4533 });
+      const materializeC = await app.inject({
+        method: 'GET',
+        url: '/api/v1/dispatch/shipments',
+        cookies: supervisorAuth,
+      });
+      expect(materializeC.statusCode).toBe(200);
+      const shipmentC = await shipmentFor(orderC.id);
+      const expiryDraft = crypto.randomUUID();
+      const reservedC = await app.inject({
+        method: 'POST',
+        url: `/api/v1/dispatch/drafts/${expiryDraft}/reservations`,
+        cookies: supervisorAuth,
+        payload: { shipmentIds: [shipmentC] },
+      });
+      expect(reservedC.statusCode, JSON.stringify(reservedC.json())).toBe(200);
+      const reservation = reservedC.json().reservations[0] as {
+        reservedAt: string;
+        expiresAt: string;
+      };
+      expect(
+        (new Date(reservation.expiresAt).getTime() - new Date(reservation.reservedAt).getTime()) /
+          1000,
+      ).toBe(30 * 60);
+      const storedExpiry = await pool.query<{ seconds: number }>(
+        `SELECT EXTRACT(EPOCH FROM (expires_at - last_action_at))::int AS seconds
+         FROM dispatch_reservations
+         WHERE shipment_id = $1 AND released_at IS NULL`,
+        [shipmentC],
+      );
+      expect(storedExpiry.rows[0]!.seconds).toBe(30 * 60);
+      await app.inject({
+        method: 'DELETE',
+        url: `/api/v1/dispatch/drafts/${expiryDraft}/reservations`,
+        cookies: supervisorAuth,
+      });
+
+      // ---- Mover los parámetros no toca el viaje ya guardado (E09-REQ-22) ----
+      const changed = await app.inject({
+        method: 'PUT',
+        url: '/api/v1/admin/catalogos/parametros',
+        cookies: adminAuth,
+        payload: { stopServiceMinutes: 45, dispatchReservationMinutes: 60 },
+      });
+      expect(changed.statusCode, JSON.stringify(changed.json())).toBe(200);
+      expect(changed.json()).toMatchObject({
+        stopServiceMinutes: 45,
+        dispatchReservationMinutes: 60,
+        updatedByName: 'Roberto Salazar',
+      });
+      const movedRow = await settingsRow();
+      expect(movedRow).toMatchObject({
+        stop_service_minutes: 45,
+        dispatch_reservation_minutes: 60,
+        dispatch_settings_updated_by: adminId,
+      });
+      expect(movedRow!.dispatch_settings_updated_at!.getTime()).toBeGreaterThan(createdAuditAt);
+
+      const detailAfterChange = await app.inject({
+        method: 'GET',
+        url: `/api/v1/dispatch/trips/${tripId}`,
+        cookies: supervisorAuth,
+      });
+      expect(detailAfterChange.statusCode, JSON.stringify(detailAfterChange.json())).toBe(200);
+      const unchanged = detailAfterChange.json() as {
+        trip: { totalDurationSeconds: number };
+        stops: Array<{ serviceMinutes: number; etaAt: string }>;
+        plannedRoute: { serviceSeconds: number; totalDurationSeconds: number; computedAt: string };
+      };
+      expect(unchanged.stops.map((stop) => stop.serviceMinutes)).toEqual(
+        savedTrip.stops.map((stop) => stop.serviceMinutes),
+      );
+      expect(unchanged.stops.map((stop) => stop.etaAt)).toEqual(savedEtas);
+      expect(unchanged.plannedRoute.serviceSeconds).toBe(serviceSeconds);
+      expect(unchanged.plannedRoute.totalDurationSeconds).toBe(osrmSeconds + serviceSeconds);
+      expect(unchanged.plannedRoute.computedAt).toBe(savedComputedAt);
+      expect(unchanged.trip.totalDurationSeconds).toBe(osrmSeconds + serviceSeconds);
+
+      const storedStops = await pool.query<{ service_minutes: number }>(
+        `SELECT service_minutes FROM trip_stops WHERE trip_id = $1 ORDER BY sequence`,
+        [tripId],
+      );
+      expect(storedStops.rows.map((row) => row.service_minutes)).toEqual([20, 20]);
+
+      // INV-15: `company_settings` conserva exactamente sus dieciséis columnas,
+      // sin `empresa_id` ni ninguna otra llave de empresa.
+      const companyColumns = await pool.query<{ column_name: string }>(
+        `SELECT column_name
+         FROM information_schema.columns
+         WHERE table_schema = 'public' AND table_name = 'company_settings'`,
+      );
+      expect(companyColumns.rows.map((row) => row.column_name).sort()).toEqual([
+        'address_text',
+        'dispatch_reservation_minutes',
+        'dispatch_settings_updated_at',
+        'dispatch_settings_updated_by',
+        'dist_center_lat',
+        'dist_center_lng',
+        'dist_center_updated_at',
+        'dist_center_updated_by',
+        'id',
+        'legal_name',
+        'phone',
+        'rfc',
+        'stop_service_minutes',
+        'trade_name',
+        'updated_at',
+        'updated_by',
+      ]);
+    } finally {
+      await restoreCompany();
+    }
+  }, 120_000);
 });

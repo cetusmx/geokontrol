@@ -6,6 +6,7 @@ import { createMemoryRouter, MemoryRouter, RouterProvider } from 'react-router-d
 import type {
   AdminAssistant,
   AdminCatalogs,
+  AdminDispatchSettings,
   AdminFuelStation,
   AdminOperator,
   AdminUnit,
@@ -110,6 +111,15 @@ function makeCatalogs(overrides: Partial<AdminCatalogs> = {}): AdminCatalogs {
   };
 }
 
+function makeSettings(overrides: Partial<AdminDispatchSettings> = {}): AdminDispatchSettings {
+  return {
+    stopServiceMinutes: overrides.stopServiceMinutes ?? 15,
+    dispatchReservationMinutes: overrides.dispatchReservationMinutes ?? 20,
+    updatedAt: overrides.updatedAt ?? null,
+    updatedByName: overrides.updatedByName ?? null,
+  };
+}
+
 interface WriteResult {
   status: number;
   body: unknown;
@@ -135,6 +145,8 @@ interface MockOptions {
     id: string,
     body: Record<string, unknown>,
   ) => WriteResult | Promise<WriteResult>;
+  /** `PUT /admin/catalogos/parametros`. */
+  onSaveSettings?: (body: Record<string, unknown>) => WriteResult | Promise<WriteResult>;
 }
 
 function setupFetch(options: MockOptions = {}) {
@@ -178,6 +190,12 @@ function setupFetch(options: MockOptions = {}) {
 
       const list = segments[0] ?? '';
       const id = segments[1];
+      if (method === 'PUT' && list === 'parametros' && !id) {
+        const result = options.onSaveSettings
+          ? await options.onSaveSettings(body ?? {})
+          : { status: 200, body: makeSettings() };
+        return jsonResponse(result.body, result.status);
+      }
       if (method === 'POST') {
         const result = options.onCreate
           ? await options.onCreate(list, body ?? {})
@@ -229,6 +247,13 @@ function setupFetch(options: MockOptions = {}) {
         (call) => call.method === 'PATCH' && call.url.includes(`/admin/catalogos/${list}/`),
       );
     },
+    /** `PUT` de los parámetros del despacho. */
+    puts() {
+      return calls.filter(
+        (call) =>
+          call.method === 'PUT' && call.url.includes('/admin/catalogos/parametros'),
+      );
+    },
   };
 }
 
@@ -260,6 +285,23 @@ function mockSvgRect(width: number, height: number): void {
     height,
     toJSON: () => ({}),
   } as DOMRect);
+}
+
+/**
+ * Campos de `Parámetros del despacho` una vez terminó la carga: con la lectura
+ * en curso los campos están deshabilitados y vacíos.
+ */
+async function loadedParams() {
+  const service = await screen.findByLabelText<HTMLInputElement>(
+    /^Tiempo de servicio por parada/,
+  );
+  await waitFor(() => expect(service).toBeEnabled());
+  await waitFor(() => expect(service.value).not.toBe(''));
+  return {
+    service,
+    reservation: screen.getByLabelText<HTMLInputElement>(/^Plazo de la reserva del armado/),
+    save: screen.getByRole('button', { name: 'Guardar parámetros' }),
+  };
 }
 
 describe('E09-S1 catálogos operativos (web)', () => {
@@ -1732,24 +1774,263 @@ describe('E09-S1 catálogos operativos (web)', () => {
     expect(calls.patches('gasolineras')).toHaveLength(1);
   });
 
-  it('muestra los parámetros con Último cambio — y la carga fallida de las pestañas', async () => {
+  it('muestra los valores vigentes de los parámetros con su rango, su efecto y su autor', async () => {
     setupFetch({
       catalogs: makeCatalogs({
-        warehouses: [makeWarehouse({ name: 'Bodega Norte', loadingMinutes: 45 })],
+        settings: makeSettings({
+          stopServiceMinutes: 20,
+          dispatchReservationMinutes: 30,
+          updatedAt: ISO,
+          updatedByName: 'r.ortega',
+        }),
       }),
     });
 
-    renderRoute('/admin/catalogos/almacenes');
-    expect(await screen.findByText('Bodega Norte')).toBeInTheDocument();
-    expect(await screen.findByText('45')).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: '+ Nuevo almacén' })).toBeInTheDocument();
-
-    cleanup();
     renderRoute('/admin/catalogos/parametros');
-    expect(await screen.findByText('15 min')).toBeInTheDocument();
-    expect(screen.getByText('20 min')).toBeInTheDocument();
+    const service = await screen.findByLabelText(/^Tiempo de servicio por parada/);
+    await waitFor(() => expect(service).toHaveValue('20'));
+
+    expect(screen.getByLabelText(/^Plazo de la reserva del armado/)).toHaveValue('30');
+    expect(screen.getByText('De 1 a 240 minutos · vigente 20 min')).toBeInTheDocument();
+    expect(screen.getByText('De 1 a 240 minutos · vigente 30 min')).toBeInTheDocument();
+    expect(
+      screen.getByText('Se suma a la ruta planeada por cada parada de entrega.'),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByText('Un envío reservado por otro supervisor vuelve a estar libre al vencer.'),
+    ).toBeInTheDocument();
+    // Los dos campos son obligatorios: la etiqueta visible lo marca con `*`.
+    expect(screen.getByLabelText(/^Tiempo de servicio por parada \*$/)).toBe(service);
+    expect(screen.getByLabelText(/^Plazo de la reserva del armado \*$/)).toBeInTheDocument();
+    expect(screen.getByText(/Último cambio:/)).toHaveTextContent('Último cambio: r.ortega ·');
+    expect(screen.getByRole('button', { name: 'Guardar parámetros' })).toBeEnabled();
+  });
+
+  it('marca en línea 0, 241 y 15.5 y no envía la petición (E09-REQ-19, 20)', async () => {
+    const user = userEvent.setup();
+    const calls = setupFetch({ catalogs: makeCatalogs() });
+
+    renderRoute('/admin/catalogos/parametros');
+    const { service, reservation, save } = await loadedParams();
+
+    await user.clear(service);
+    await user.type(service, '0');
+    await user.click(save);
+    expect(
+      screen.getByText('El tiempo de servicio debe estar entre 1 y 240 minutos.'),
+    ).toBeInTheDocument();
+    expect(service).toHaveAttribute('aria-invalid', 'true');
+    expect(service).toHaveAttribute('aria-describedby', 'params-stopServiceMinutes-error');
+
+    await user.clear(service);
+    await user.type(service, '241');
+    await user.click(save);
+    expect(
+      screen.getByText('El tiempo de servicio debe estar entre 1 y 240 minutos.'),
+    ).toBeInTheDocument();
+
+    await user.clear(service);
+    await user.type(service, '15.5');
+    await user.click(save);
+    expect(screen.getByText('El tiempo de servicio debe ser un número entero.')).toBeInTheDocument();
+
+    await user.clear(reservation);
+    await user.type(reservation, '241');
+    await user.click(save);
+    expect(
+      screen.getByText('El plazo de la reserva debe estar entre 1 y 240 minutos.'),
+    ).toBeInTheDocument();
+
+    // Nada salió a la red: el valor anterior sigue vigente en la tarjeta.
+    expect(calls.puts()).toHaveLength(0);
+    expect(screen.getByText('De 1 a 240 minutos · vigente 15 min')).toBeInTheDocument();
+  });
+
+  it('limpia la franja anterior cuando la validación en línea detiene el envío', async () => {
+    const user = userEvent.setup();
+    setupFetch({
+      catalogs: makeCatalogs(),
+      onSaveSettings: () => ({
+        status: 200,
+        body: makeSettings({ updatedAt: '2026-12-11T18:04:00.000Z', updatedByName: 'R. Ortega' }),
+      }),
+    });
+
+    renderRoute('/admin/catalogos/parametros');
+    const { service, save } = await loadedParams();
+
+    await user.click(save);
+    expect(await screen.findByRole('status')).toBeInTheDocument();
+
+    await user.clear(service);
+    await user.type(service, '0');
+    await user.click(save);
+
+    // El envío que la validación detiene no deja colgado el `ok` anterior.
+    expect(screen.queryByRole('status')).not.toBeInTheDocument();
+    expect(
+      screen.getByText('El tiempo de servicio debe estar entre 1 y 240 minutos.'),
+    ).toBeInTheDocument();
+  });
+
+  it('guarda los parámetros, confirma en la franja y actualiza el pie con autor y hora', async () => {
+    const user = userEvent.setup();
+    const calls = setupFetch({
+      catalogs: makeCatalogs({
+        settings: makeSettings({ updatedAt: ISO, updatedByName: 'r.ortega' }),
+      }),
+      onSaveSettings: (body) => ({
+        status: 200,
+        body: makeSettings({
+          stopServiceMinutes: Number(body.stopServiceMinutes),
+          dispatchReservationMinutes: Number(body.dispatchReservationMinutes),
+          updatedAt: '2026-12-11T18:04:00.000Z',
+          updatedByName: 'R. Ortega',
+        }),
+      }),
+    });
+
+    renderRoute('/admin/catalogos/parametros');
+    const { service, reservation, save } = await loadedParams();
+
+    await user.clear(service);
+    await user.type(service, '20');
+    await user.clear(reservation);
+    await user.type(reservation, '30');
+    await user.click(save);
+
+    expect(await screen.findByRole('status')).toHaveTextContent(
+      'Parámetros del despacho guardados: 20 minutos de servicio por parada y 30 de reserva.',
+    );
+    expect(calls.puts()).toHaveLength(1);
+    expect(calls.puts()[0]!.body).toEqual({
+      stopServiceMinutes: 20,
+      dispatchReservationMinutes: 30,
+    });
+    expect(screen.getByText(/Último cambio:/)).toHaveTextContent('Último cambio: R. Ortega ·');
+    expect(screen.getByText('De 1 a 240 minutos · vigente 20 min')).toBeInTheDocument();
+    expect(screen.getByText('De 1 a 240 minutos · vigente 30 min')).toBeInTheDocument();
+  });
+
+  it('guardar los valores vigentes responde 200 y no mueve el pie con autor previo', async () => {
+    const user = userEvent.setup();
+    const calls = setupFetch({
+      catalogs: makeCatalogs({
+        settings: makeSettings({ updatedAt: ISO, updatedByName: 'r.ortega' }),
+      }),
+      onSaveSettings: () => ({
+        status: 200,
+        body: makeSettings({ updatedAt: ISO, updatedByName: 'r.ortega' }),
+      }),
+    });
+
+    renderRoute('/admin/catalogos/parametros');
+    const { save } = await loadedParams();
+    const before = screen.getByText(/Último cambio:/).textContent;
+
+    await user.click(save);
+
+    expect(await screen.findByRole('status')).toHaveTextContent(
+      'Parámetros del despacho guardados: 15 minutos de servicio por parada y 20 de reserva.',
+    );
+    expect(calls.puts()).toHaveLength(1);
+    expect(screen.getByText(/Último cambio:/).textContent).toBe(before);
+  });
+
+  it('la primera confirmación sin autor previo estampa autor y hora al pie', async () => {
+    const user = userEvent.setup();
+    setupFetch({
+      catalogs: makeCatalogs(),
+      onSaveSettings: () => ({
+        status: 200,
+        body: makeSettings({
+          updatedAt: '2026-12-11T18:04:00.000Z',
+          updatedByName: 'R. Ortega',
+        }),
+      }),
+    });
+
+    renderRoute('/admin/catalogos/parametros');
+    const { save } = await loadedParams();
     expect(screen.getByText(/Último cambio:/)).toHaveTextContent('Último cambio: —');
-    expect(screen.queryByRole('button', { name: 'Guardar parámetros' })).not.toBeInTheDocument();
+
+    // El botón no se deshabilita por falta de cambios: reenviar los valores
+    // por defecto es lo que estampa el primer autor (`FIRST_CONFIRM`).
+    await user.click(save);
+
+    expect(await screen.findByRole('status')).toBeInTheDocument();
+    expect(screen.getByText(/Último cambio:/)).toHaveTextContent('Último cambio: R. Ortega ·');
+  });
+
+  it('muestra bajo el campo el 400 de respaldo del servidor y conserva lo capturado', async () => {
+    const user = userEvent.setup();
+    const message = 'El tiempo de servicio debe estar entre 1 y 240 minutos.';
+    setupFetch({
+      catalogs: makeCatalogs(),
+      onSaveSettings: () => ({
+        status: 400,
+        body: {
+          code: 'VALIDATION_ERROR',
+          message: 'Datos de entrada inválidos.',
+          fields: { stopServiceMinutes: [message] },
+        },
+      }),
+    });
+
+    renderRoute('/admin/catalogos/parametros');
+    const { service, save } = await loadedParams();
+    await user.clear(service);
+    await user.type(service, '20');
+    await user.click(save);
+
+    expect(await screen.findByRole('alert')).toHaveTextContent(message);
+    // El mensaje del servidor queda bajo el campo, enlazado por aria-describedby.
+    const describedBy = service.getAttribute('aria-describedby')!;
+    expect(document.getElementById(describedBy)).toHaveTextContent(message);
+    expect(service).toHaveAttribute('aria-invalid', 'true');
+    expect(service).toHaveValue('20');
+  });
+
+  it('pide un segundo clic antes de cambiar de pestaña con parámetros sin guardar', async () => {
+    const user = userEvent.setup();
+    const calls = setupFetch({ catalogs: makeCatalogs({ units: [makeUnit({ code: 'U-01' })] }) });
+
+    renderRoute('/admin/catalogos/parametros');
+    const { service } = await loadedParams();
+    await user.clear(service);
+    await user.type(service, '20');
+
+    await user.click(screen.getByRole('tab', { name: /Unidades/ }));
+    expect(
+      screen.getByText('Cambios sin guardar. Pulsa otra vez la pestaña para descartarlos.'),
+    ).toBeInTheDocument();
+    // El primer clic no navega: el formulario sigue a la vista.
+    expect(service).toHaveValue('20');
+
+    await user.click(screen.getByRole('tab', { name: /Unidades/ }));
+    expect(await screen.findByText('U-01')).toBeInTheDocument();
+    expect(calls.puts()).toHaveLength(0);
+  });
+
+  it('conserva los parámetros capturados cuando el servicio no responde', async () => {
+    const user = userEvent.setup();
+    setupFetch({
+      catalogs: makeCatalogs(),
+      onSaveSettings: () => {
+        throw new Error('network down');
+      },
+    });
+
+    renderRoute('/admin/catalogos/parametros');
+    const { service, save } = await loadedParams();
+    await user.clear(service);
+    await user.type(service, '25');
+    await user.click(save);
+
+    expect(await screen.findByRole('alert')).toHaveTextContent(
+      'No se guardó: el servicio no respondió.',
+    );
+    expect(service).toHaveValue('25');
   });
 
   it('muestra el fallo de carga en gasolineras, almacenes y parámetros', async () => {
@@ -1774,7 +2055,10 @@ describe('E09-S1 catálogos operativos (web)', () => {
       'No se pudieron cargar los catálogos.',
     );
     expect(screen.getByText('Sin datos: no se pudieron cargar.')).toBeInTheDocument();
-    expect(screen.queryByText('15 min')).not.toBeInTheDocument();
+    // Las dos tarjetas caen al respaldo sin valores vigentes.
+    expect(screen.getAllByText('De 1 a 240 minutos · vigente —')).toHaveLength(2);
+    expect(screen.getByLabelText(/^Tiempo de servicio por parada/)).toBeDisabled();
+    expect(screen.getByRole('button', { name: 'Guardar parámetros' })).toBeDisabled();
     expect(screen.getByText(/Último cambio:/)).toHaveTextContent('Último cambio: —');
   });
 

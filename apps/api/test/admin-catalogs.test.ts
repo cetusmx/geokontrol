@@ -1,9 +1,13 @@
 import crypto from 'node:crypto';
+import fs from 'node:fs/promises';
+import path from 'node:path';
 import { describe, expect, it } from 'vitest';
 import type { Pool } from 'pg';
 import type { Role } from '@geokontrol/core';
 import { buildApp } from '../src/app.js';
 import { createSession, SESSION_COOKIE_NAME } from '../src/auth/session.js';
+
+const REPO_ROOT = path.resolve(import.meta.dirname, '../../..');
 
 interface UserRecord {
   id: string;
@@ -239,6 +243,71 @@ function createCatalogPool() {
           updated_by_name: company.dispatch_settings_updated_by
             ? (users.get(company.dispatch_settings_updated_by)?.full_name ?? null)
             : null,
+        },
+      ]);
+    }
+
+    /* ------------------- parámetros del despacho (PUT) ------------------- */
+    if (
+      normalized.startsWith(
+        'SELECT c.stop_service_minutes, c.dispatch_reservation_minutes, c.dispatch_settings_updated_by,',
+      )
+    ) {
+      if (!company) return emptyResult();
+      return emptyResult([
+        {
+          stop_service_minutes: company.stop_service_minutes,
+          dispatch_reservation_minutes: company.dispatch_reservation_minutes,
+          dispatch_settings_updated_by: company.dispatch_settings_updated_by,
+          dispatch_settings_updated_at: company.dispatch_settings_updated_at,
+          updated_by_name: company.dispatch_settings_updated_by
+            ? (users.get(company.dispatch_settings_updated_by)?.full_name ?? null)
+            : null,
+        },
+      ]);
+    }
+
+    if (
+      normalized.startsWith(
+        'INSERT INTO company_settings ( id, stop_service_minutes, dispatch_reservation_minutes',
+      )
+    ) {
+      const now = new Date();
+      // El `UPSERT` conserva el centro ya configurado y crea la fila si faltaba.
+      company = {
+        id: 1,
+        dist_center_lat: company?.dist_center_lat ?? null,
+        dist_center_lng: company?.dist_center_lng ?? null,
+        stop_service_minutes: Number(params[0]),
+        dispatch_reservation_minutes: Number(params[1]),
+        dispatch_settings_updated_by: String(params[2]),
+        dispatch_settings_updated_at: now,
+      };
+      return emptyResult([
+        {
+          stop_service_minutes: company.stop_service_minutes,
+          dispatch_reservation_minutes: company.dispatch_reservation_minutes,
+          dispatch_settings_updated_at: company.dispatch_settings_updated_at,
+        },
+      ]);
+    }
+
+    if (normalized.startsWith('UPDATE company_settings SET stop_service_minutes = $1,')) {
+      if (!company) return emptyResult();
+      company = {
+        ...company,
+        stop_service_minutes: Number(params[0]),
+        dispatch_reservation_minutes: Number(params[1]),
+        dispatch_settings_updated_by: String(params[2]),
+        dispatch_settings_updated_at: company.dispatch_settings_updated_at
+          ? advanced(company.dispatch_settings_updated_at)
+          : new Date(),
+      };
+      return emptyResult([
+        {
+          stop_service_minutes: company.stop_service_minutes,
+          dispatch_reservation_minutes: company.dispatch_reservation_minutes,
+          dispatch_settings_updated_at: company.dispatch_settings_updated_at,
         },
       ]);
     }
@@ -529,6 +598,9 @@ function createCatalogPool() {
     setCompany(next: CompanyRecord | null) {
       company = next;
     },
+    getCompany(): CompanyRecord | null {
+      return company;
+    },
     query: (sql: string, params?: unknown[]) => runQuery(sql, params),
     connect: async () => {
       let releasePrev!: () => void;
@@ -667,6 +739,30 @@ function seedFuelStation(
   return station;
 }
 
+/** La fila única de empresa con los dos parámetros del despacho (`AD-25`). */
+function seedCompany(
+  pool: CatalogPool,
+  overrides: Partial<Omit<CompanyRecord, 'id'>> = {},
+): CompanyRecord {
+  const company: CompanyRecord = {
+    id: 1,
+    dist_center_lat: overrides.dist_center_lat ?? '21.104210',
+    dist_center_lng: overrides.dist_center_lng ?? '-101.621840',
+    stop_service_minutes: overrides.stop_service_minutes ?? 15,
+    dispatch_reservation_minutes: overrides.dispatch_reservation_minutes ?? 20,
+    dispatch_settings_updated_by: overrides.dispatch_settings_updated_by ?? null,
+    dispatch_settings_updated_at: overrides.dispatch_settings_updated_at ?? null,
+  };
+  pool.setCompany(company);
+  return company;
+}
+
+/** Sesión de otro usuario sobre el mismo doble, sin pasar por el login. */
+async function cookieFor(pool: CatalogPool, userId: string) {
+  const session = await createSession(pool, userId);
+  return { [SESSION_COOKIE_NAME]: session!.rawToken };
+}
+
 async function setup() {
   const pool = createCatalogPool();
   const admin = await seedUser(pool, {
@@ -761,6 +857,29 @@ describe('E09-S1 administración de catálogos operativos (doble de Pool)', () =
     expect(ctx.pool.assistants.get(assistant.id)!.is_active).toBe(true);
     expect(ctx.pool.fuelStations.get(station.id)!.is_active).toBe(true);
     expect(ctx.pool.warehouses.get(warehouse.id)!.is_active).toBe(true);
+
+    // Los parámetros tampoco se escriben desde un rol ajeno (`E09-REQ-02`).
+    seedCompany(ctx.pool);
+    const putSettings = await ctx.app.inject({
+      method: 'PUT',
+      url: '/api/v1/admin/catalogos/parametros',
+      cookies: ctx.supervisorCookie,
+      payload: { stopServiceMinutes: 20, dispatchReservationMinutes: 30 },
+    });
+    expect(putSettings.statusCode).toBe(403);
+    expect(putSettings.json().code).toBe('FORBIDDEN');
+
+    const listedSettings = await ctx.app.inject({
+      method: 'GET',
+      url: '/api/v1/admin/catalogos',
+      cookies: ctx.adminCookie,
+    });
+    expect(listedSettings.json().settings).toMatchObject({
+      stopServiceMinutes: 15,
+      dispatchReservationMinutes: 20,
+      updatedAt: null,
+      updatedByName: null,
+    });
 
     await ctx.app.close();
   });
@@ -1597,5 +1716,276 @@ describe('E09-S2 gasolineras y almacenes del catálogo (doble de Pool)', () => {
     expect(ctx.pool.warehouses.get(warehouse.id)!.loading_minutes).toBe(45);
 
     await ctx.app.close();
+  });
+});
+
+describe('E09-S3 parámetros del despacho (doble de Pool)', () => {
+  const PARAMS_URL = '/api/v1/admin/catalogos/parametros';
+
+  it('guarda los dos valores con autor y hora y el despacho lee el valor vigente', async () => {
+    const ctx: Ctx = await setup();
+    seedCompany(ctx.pool);
+
+    const saved = await ctx.app.inject({
+      method: 'PUT',
+      url: PARAMS_URL,
+      cookies: ctx.adminCookie,
+      payload: { stopServiceMinutes: 20, dispatchReservationMinutes: 30 },
+    });
+    expect(saved.statusCode, JSON.stringify(saved.json())).toBe(200);
+    expect(saved.json()).toMatchObject({
+      stopServiceMinutes: 20,
+      dispatchReservationMinutes: 30,
+      updatedByName: 'Roberto Salazar',
+    });
+    expect(saved.json().updatedAt).toMatch(/^\d{4}-\d{2}-\d{2}T/);
+
+    const read = await ctx.app.inject({
+      method: 'GET',
+      url: '/api/v1/admin/catalogos',
+      cookies: ctx.adminCookie,
+    });
+    expect(read.json().settings).toEqual({
+      stopServiceMinutes: 20,
+      dispatchReservationMinutes: 30,
+      updatedAt: saved.json().updatedAt,
+      updatedByName: 'Roberto Salazar',
+    });
+
+    // El despacho lee los dos valores vigentes en la misma llamada de catálogos.
+    const dispatch = await ctx.app.inject({
+      method: 'GET',
+      url: '/api/v1/dispatch/catalogs',
+      cookies: ctx.supervisorCookie,
+    });
+    expect(dispatch.statusCode).toBe(200);
+    expect(dispatch.json().settings).toEqual({
+      stopServiceMinutes: 20,
+      dispatchReservationMinutes: 30,
+    });
+
+    await ctx.app.close();
+  });
+
+  it('rechaza 0, 241 y 15.5 con el campo culpable y sin escribir (E09-REQ-19, 20)', async () => {
+    const ctx: Ctx = await setup();
+    seedCompany(ctx.pool);
+
+    for (const payload of [
+      { stopServiceMinutes: 0, dispatchReservationMinutes: 20 },
+      { stopServiceMinutes: 241, dispatchReservationMinutes: 20 },
+      { stopServiceMinutes: 15.5, dispatchReservationMinutes: 20 },
+    ]) {
+      const res = await ctx.app.inject({
+        method: 'PUT',
+        url: PARAMS_URL,
+        cookies: ctx.adminCookie,
+        payload,
+      });
+      expect(res.statusCode, JSON.stringify(res.json())).toBe(400);
+      expect(res.json().code).toBe('VALIDATION_ERROR');
+      expect(res.json().fields.stopServiceMinutes?.[0]).toBeTruthy();
+    }
+
+    for (const value of [0, 241]) {
+      const res = await ctx.app.inject({
+        method: 'PUT',
+        url: PARAMS_URL,
+        cookies: ctx.adminCookie,
+        payload: { stopServiceMinutes: 20, dispatchReservationMinutes: value },
+      });
+      expect(res.statusCode).toBe(400);
+      expect(res.json().code).toBe('VALIDATION_ERROR');
+      expect(res.json().fields.dispatchReservationMinutes?.[0]).toBeTruthy();
+    }
+
+    // Nada se escribió: el valor vigente y el pie siguen como estaban.
+    const company = ctx.pool.getCompany()!;
+    expect(company.stop_service_minutes).toBe(15);
+    expect(company.dispatch_reservation_minutes).toBe(20);
+    expect(company.dispatch_settings_updated_by).toBeNull();
+    expect(company.dispatch_settings_updated_at).toBeNull();
+
+    await ctx.app.close();
+  });
+
+  it('con autor previo guarda los mismos valores sin mover autor ni hora (E09-REQ-21)', async () => {
+    const ctx: Ctx = await setup();
+    const at = new Date('2026-12-11T18:04:00.000Z');
+    seedCompany(ctx.pool, {
+      stop_service_minutes: 20,
+      dispatch_reservation_minutes: 30,
+      dispatch_settings_updated_by: ctx.admin.id,
+      dispatch_settings_updated_at: at,
+    });
+
+    const res = await ctx.app.inject({
+      method: 'PUT',
+      url: PARAMS_URL,
+      cookies: ctx.adminCookie,
+      payload: { stopServiceMinutes: 20, dispatchReservationMinutes: 30 },
+    });
+    expect(res.statusCode, JSON.stringify(res.json())).toBe(200);
+    expect(res.json()).toEqual({
+      stopServiceMinutes: 20,
+      dispatchReservationMinutes: 30,
+      updatedAt: at.toISOString(),
+      updatedByName: 'Roberto Salazar',
+    });
+
+    const company = ctx.pool.getCompany()!;
+    expect(company.dispatch_settings_updated_by).toBe(ctx.admin.id);
+    expect(company.dispatch_settings_updated_at).toEqual(at);
+
+    await ctx.app.close();
+  });
+
+  it('sin autor previo la primera confirmación estampa autor y hora (E09-REQ-21)', async () => {
+    const ctx: Ctx = await setup();
+    seedCompany(ctx.pool);
+
+    const res = await ctx.app.inject({
+      method: 'PUT',
+      url: PARAMS_URL,
+      cookies: ctx.adminCookie,
+      payload: { stopServiceMinutes: 15, dispatchReservationMinutes: 20 },
+    });
+    expect(res.statusCode, JSON.stringify(res.json())).toBe(200);
+    expect(res.json()).toMatchObject({
+      stopServiceMinutes: 15,
+      dispatchReservationMinutes: 20,
+      updatedByName: 'Roberto Salazar',
+    });
+    expect(res.json().updatedAt).toMatch(/^\d{4}-\d{2}-\d{2}T/);
+
+    const company = ctx.pool.getCompany()!;
+    expect(company.dispatch_settings_updated_by).toBe(ctx.admin.id);
+    expect(company.dispatch_settings_updated_at).toBeInstanceOf(Date);
+
+    await ctx.app.close();
+  });
+
+  it('crea la fila de empresa con los valores, el autor y la hora si faltaba', async () => {
+    const ctx: Ctx = await setup();
+    ctx.pool.setCompany(null);
+
+    const res = await ctx.app.inject({
+      method: 'PUT',
+      url: PARAMS_URL,
+      cookies: ctx.adminCookie,
+      payload: { stopServiceMinutes: 20, dispatchReservationMinutes: 30 },
+    });
+    expect(res.statusCode, JSON.stringify(res.json())).toBe(200);
+    expect(res.json()).toMatchObject({
+      stopServiceMinutes: 20,
+      dispatchReservationMinutes: 30,
+      updatedByName: 'Roberto Salazar',
+    });
+
+    const company = ctx.pool.getCompany();
+    expect(company).not.toBeNull();
+    expect(company).toMatchObject({
+      id: 1,
+      stop_service_minutes: 20,
+      dispatch_reservation_minutes: 30,
+      dispatch_settings_updated_by: ctx.admin.id,
+    });
+    expect(company!.dispatch_settings_updated_at).toBeInstanceOf(Date);
+
+    const read = await ctx.app.inject({
+      method: 'GET',
+      url: '/api/v1/admin/catalogos',
+      cookies: ctx.adminCookie,
+    });
+    expect(read.json().settings).toEqual({
+      stopServiceMinutes: 20,
+      dispatchReservationMinutes: 30,
+      updatedAt: res.json().updatedAt,
+      updatedByName: 'Roberto Salazar',
+    });
+
+    await ctx.app.close();
+  });
+
+  it('un segundo administrador mueve el autor y la hora al cambiar un valor (E09-REQ-21)', async () => {
+    const ctx: Ctx = await setup();
+    const second = await seedUser(ctx.pool, {
+      username: 'a.parametros',
+      fullName: 'Ana Administradora',
+      role: 'administrador',
+    });
+    const secondCookie = await cookieFor(ctx.pool, second.id);
+    const at = new Date('2026-12-11T18:04:00.000Z');
+    seedCompany(ctx.pool, {
+      stop_service_minutes: 20,
+      dispatch_reservation_minutes: 30,
+      dispatch_settings_updated_by: ctx.admin.id,
+      dispatch_settings_updated_at: at,
+    });
+
+    const changed = await ctx.app.inject({
+      method: 'PUT',
+      url: PARAMS_URL,
+      cookies: secondCookie,
+      payload: { stopServiceMinutes: 25, dispatchReservationMinutes: 30 },
+    });
+    expect(changed.statusCode, JSON.stringify(changed.json())).toBe(200);
+    expect(changed.json()).toMatchObject({
+      stopServiceMinutes: 25,
+      dispatchReservationMinutes: 30,
+      updatedByName: 'Ana Administradora',
+    });
+
+    const company = ctx.pool.getCompany()!;
+    expect(company.dispatch_settings_updated_by).toBe(second.id);
+    expect(company.dispatch_settings_updated_at!.getTime()).toBeGreaterThan(at.getTime());
+
+    await ctx.app.close();
+  });
+
+  it('no agrega columnas ajenas a company_settings (INV-15)', async () => {
+    const migrationsDir = path.join(REPO_ROOT, 'infra', 'migrations');
+    const base = await fs.readFile(
+      path.join(migrationsDir, '202612070001_auth_company_settings.sql'),
+      'utf8',
+    );
+    const catalogs = await fs.readFile(
+      path.join(migrationsDir, '202612090001_dispatch_catalogs.sql'),
+      'utf8',
+    );
+
+    // El conjunto exacto se lee del DDL de las dos migraciones, no de una lista
+    // a mano, y se compara con las dieciséis columnas de la fila de empresa.
+    const createStart = base.indexOf('CREATE TABLE company_settings (');
+    const createTable = base.slice(createStart, base.indexOf(');', createStart));
+    const created = [
+      ...createTable.matchAll(
+        /^ {2}([a-z_]+) (?:SMALLINT|TEXT|UUID|NUMERIC|TIMESTAMPTZ|BOOLEAN|INTEGER)/gm,
+      ),
+    ].map((match) => match[1]!);
+    const alter = catalogs.slice(
+      catalogs.indexOf('ALTER TABLE company_settings'),
+      catalogs.indexOf('-- migrate:down'),
+    );
+    const added = [...alter.matchAll(/ADD COLUMN ([a-z_]+)/g)].map((match) => match[1]!);
+
+    expect([...created, ...added].sort()).toEqual([
+      'address_text',
+      'dispatch_reservation_minutes',
+      'dispatch_settings_updated_at',
+      'dispatch_settings_updated_by',
+      'dist_center_lat',
+      'dist_center_lng',
+      'dist_center_updated_at',
+      'dist_center_updated_by',
+      'id',
+      'legal_name',
+      'phone',
+      'rfc',
+      'stop_service_minutes',
+      'trade_name',
+      'updated_at',
+      'updated_by',
+    ]);
   });
 });

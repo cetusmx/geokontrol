@@ -4,6 +4,7 @@ import type { Pool } from 'pg';
 import {
   AdminAssistantSchema,
   AdminCatalogsSchema,
+  AdminDispatchSettingsSchema,
   AdminFuelStationSchema,
   AdminOperatorSchema,
   AdminUnitSchema,
@@ -21,6 +22,7 @@ import {
   UpdateCatalogOperatorRequestSchema,
   UpdateCatalogUnitRequestSchema,
   UpdateCatalogWarehouseRequestSchema,
+  UpdateDispatchSettingsRequestSchema,
   type AdminAssistant,
   type AdminCatalogs,
   type AdminDispatchSettings,
@@ -89,6 +91,11 @@ interface DispatchSettingsRow {
   dispatch_reservation_minutes: number | string | null;
   dispatch_settings_updated_at: Date | null;
   updated_by_name: string | null;
+}
+
+/** La lectura bloqueada del `PUT` añade el autor vigente para responder sin escribir. */
+interface DispatchSettingsLockRow extends DispatchSettingsRow {
+  dispatch_settings_updated_by: string | null;
 }
 
 function iso(value: Date | string | null | undefined): string {
@@ -731,6 +738,91 @@ export async function adminCatalogRoutes(
           [id, nextName, pin.lat, pin.lng, nextLoading, nextActive, actor.id],
         );
         return mapWarehouse(result.rows[0]!, actor.fullName);
+      });
+    },
+  );
+
+  /* ----------------------- parámetros del despacho ---------------------- */
+
+  /**
+   * Los dos parámetros acotados de `AD-25` se guardan juntos y con su autor y
+   * hora (`E09-REQ-19`..`21`). Con autor previo y los mismos valores no se
+   * escribe: el pie no se mueve; sin autor previo, el primer guardado lo
+   * estampa. Sin fila de empresa, el `UPSERT` la crea (`INV-15`).
+   */
+  app.put(
+    '/api/v1/admin/catalogos/parametros',
+    {
+      config: { roles: ['administrador'] },
+      schema: {
+        body: UpdateDispatchSettingsRequestSchema,
+        response: { 200: AdminDispatchSettingsSchema },
+      },
+    },
+    async (request) => {
+      const actor = request.authUser!;
+      const { stopServiceMinutes, dispatchReservationMinutes } = request.body;
+
+      return withTransaction(options.pool, async (client) => {
+        const currentRes = await client.query<DispatchSettingsLockRow>(
+          `SELECT c.stop_service_minutes,
+                  c.dispatch_reservation_minutes,
+                  c.dispatch_settings_updated_by,
+                  c.dispatch_settings_updated_at,
+                  a.full_name AS updated_by_name
+           FROM company_settings c
+           LEFT JOIN users a ON a.id = c.dispatch_settings_updated_by
+           WHERE c.id = 1
+           FOR UPDATE OF c`,
+        );
+        const current = currentRes.rows[0];
+
+        // Sin fila de empresa: el `UPSERT` la crea con los valores y el autor.
+        if (!current) {
+          const created = await client.query<DispatchSettingsRow>(
+            `INSERT INTO company_settings (
+               id,
+               stop_service_minutes,
+               dispatch_reservation_minutes,
+               dispatch_settings_updated_by,
+               dispatch_settings_updated_at
+             )
+             VALUES (1, $1, $2, $3, now())
+             ON CONFLICT (id) DO UPDATE SET
+               stop_service_minutes = EXCLUDED.stop_service_minutes,
+               dispatch_reservation_minutes = EXCLUDED.dispatch_reservation_minutes,
+               dispatch_settings_updated_by = EXCLUDED.dispatch_settings_updated_by,
+               dispatch_settings_updated_at = now()
+             RETURNING stop_service_minutes,
+                       dispatch_reservation_minutes,
+                       dispatch_settings_updated_at`,
+            [stopServiceMinutes, dispatchReservationMinutes, actor.id],
+          );
+          return mapSettings({ ...created.rows[0]!, updated_by_name: actor.fullName });
+        }
+
+        const sameValues =
+          Number(current.stop_service_minutes) === stopServiceMinutes &&
+          Number(current.dispatch_reservation_minutes) === dispatchReservationMinutes;
+        // Con autor previo y valores idénticos no se escribe: el pie vigente
+        // sigue igual y el `200` devuelve la fila tal como estaba.
+        if (sameValues && current.dispatch_settings_updated_by !== null) {
+          return mapSettings(current);
+        }
+
+        const updated = await client.query<DispatchSettingsRow>(
+          `UPDATE company_settings
+           SET stop_service_minutes = $1,
+               dispatch_reservation_minutes = $2,
+               dispatch_settings_updated_by = $3,
+               dispatch_settings_updated_at = now()
+           WHERE id = 1
+           RETURNING stop_service_minutes,
+                     dispatch_reservation_minutes,
+                     dispatch_settings_updated_at`,
+          [stopServiceMinutes, dispatchReservationMinutes, actor.id],
+        );
+        return mapSettings({ ...updated.rows[0]!, updated_by_name: actor.fullName });
       });
     },
   );
