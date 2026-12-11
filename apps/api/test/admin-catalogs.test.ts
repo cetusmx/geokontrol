@@ -465,39 +465,18 @@ function createCatalogPool() {
     /* ------------------------------ almacenes ---------------------------- */
     if (
       normalized.startsWith(
-        'INSERT INTO warehouses (name, lat, lng, created_by, updated_by)',
-      )
-    ) {
-      const now = new Date();
-      const warehouse: WarehouseRecord = {
-        id: crypto.randomUUID(),
-        name: String(params[0]),
-        lat: String(params[1]),
-        lng: String(params[2]),
-        // La columna omite los minutos y la base aplica 30 (E09-REQ-16).
-        loading_minutes: 30,
-        is_active: true,
-        created_by: String(params[3]),
-        created_at: now,
-        updated_by: String(params[3]),
-        updated_at: now,
-      };
-      warehouses.set(warehouse.id, warehouse);
-      return emptyResult([warehouse]);
-    }
-
-    if (
-      normalized.startsWith(
         'INSERT INTO warehouses (name, lat, lng, loading_minutes, created_by, updated_by)',
       )
     ) {
       const now = new Date();
+      const minutes = params[3] === null || params[3] === undefined ? 30 : Number(params[3]);
       const warehouse: WarehouseRecord = {
         id: crypto.randomUUID(),
         name: String(params[0]),
         lat: String(params[1]),
         lng: String(params[2]),
-        loading_minutes: Number(params[3]),
+        // Sin minutos (null) la base aplica 30 (E09-REQ-16).
+        loading_minutes: minutes,
         is_active: true,
         created_by: String(params[4]),
         created_at: now,
@@ -712,7 +691,7 @@ async function setup() {
 type Ctx = Awaited<ReturnType<typeof setup>>;
 
 describe('E09-S1 administración de catálogos operativos (doble de Pool)', () => {
-  it('responde 403 FORBIDDEN a un rol que no es administrador en las siete rutas', async () => {
+  it('responde 403 FORBIDDEN a un rol que no es administrador en todas las rutas de catálogo', async () => {
     const ctx: Ctx = await setup();
     const unit = seedUnit(ctx.pool, { code: 'U-01' });
     const operator = seedOperator(ctx.pool, { fullName: 'Luis Ramírez' });
@@ -1298,6 +1277,20 @@ describe('E09-S2 gasolineras y almacenes del catálogo (doble de Pool)', () => {
       expect(outOfRange.json().fields.loadingMinutes).toBeDefined();
     }
     expect(ctx.pool.warehouses.size).toBe(2);
+
+    // El mismo rango se exige en la edición: un 481 no debe llegar al CHECK.
+    for (const loadingMinutes of [0, 481]) {
+      const invalidPatch = await ctx.app.inject({
+        method: 'PATCH',
+        url: `/api/v1/admin/catalogos/almacenes/${warehouse.id}`,
+        cookies: ctx.adminCookie,
+        payload: { loadingMinutes },
+      });
+      expect(invalidPatch.statusCode).toBe(400);
+      expect(invalidPatch.json().code).toBe('VALIDATION_ERROR');
+      expect(invalidPatch.json().fields.loadingMinutes).toBeDefined();
+    }
+    expect(ctx.pool.warehouses.get(warehouse.id)!.loading_minutes).toBe(45);
 
     const noPin = await ctx.app.inject({
       method: 'POST',

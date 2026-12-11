@@ -119,6 +119,8 @@ context:
 - **Web.** `CatalogListPanel` conserva la guardia de cambios, el guardado único y el mapeo de errores; gana `kind: 'number' | 'pin'`, `extraColumns` y los valores numéricos de la fila. El pin se delega a `PinCaptureBlock`, que usa el centro de distribución al crear y el pin de la fila al editar, con `MapFallback` como respaldo (sin llave, `gm_authFailure` o límite de error). El número vacío de minutos se omite del cuerpo; lat/lng vacías viajan como `null` y el servidor responde `fields.pin`.
 - **Verificación.** La suite de integración se corrió contra PostgreSQL 18 en un contenedor efímero (`postgres:18-alpine` publicado en `localhost:55432`): 99 casos verdes, incluido el nuevo `E09-S2` con almacén de `45` → `60` y el recálculo congelado tras concluir una cancelación.
 
+- **Revisión de código, grupo 1 (API y core).** La integración guarda también una gasolinera como parada, la edita y la desactiva, y comprueba que la cancelación concluida conserva su pin y su rótulo; el `PATCH` de minutos se prueba con `0` y `481`. Los cuerpos de alta son estrictos, el `INSERT` de almacén usa `COALESCE($4, 30)`, la regla del nombre se declara una vez, media coordenada tiene su propio mensaje y el comentario del congelado nombra al llamador.
+
 ## Plan Change Log
 
 ## Review Triage Log
@@ -154,3 +156,18 @@ Quick lens (`quick`), pass 1, build review. No loopback: no `intent_gap` or `bad
 - `pnpm --filter @geokontrol/web test` -- expected: `admin-catalogos.test.tsx` verde con los casos reescritos.
 - `pnpm typecheck` y `pnpm build` -- expected: sin errores.
 - `$env:TEST_DATABASE_URL='postgres://…'; pnpm --filter @geokontrol/api test` -- expected: el caso de `E09-REQ-18`, el recálculo congelado, `E09-REQ-04` y `OKR-1` verdes contra PostgreSQL.
+
+## Code Review
+
+### 2026-12-11 — Grupo 1 de 3 (API y core): 0 decision-needed, 8 patch, 0 defer, 17 rechazados.
+
+- [x] [Review][Patch] El camino congelado de la gasolinera no tiene prueba [apps/api/test/api.integration.test.ts] — gasolinera como parada, edición de nombre y pin, cancelación concluida y parada intacta; también desactivada.
+- [x] [Review][Patch] El rango de minutos no se prueba en la edición [apps/api/test/admin-catalogs.test.ts:1289] — `PATCH` con `0` y `481`, `400` con `fields.loadingMinutes` y fila sin cambiar.
+- [x] [Review][Patch] Mensajes de validación engañosos [packages/core/src/schemas.ts, apps/api/src/admin/catalog-routes.ts] — minutos `null` con mensaje de rango; media coordenada con su propio mensaje.
+- [x] [Review][Patch] Las altas no rechazan campos desconocidos [packages/core/src/schemas.ts] — `.strict()` en los dos cuerpos de alta.
+- [x] [Review][Patch] El alta de almacén duplica el `INSERT` [apps/api/src/admin/catalog-routes.ts:645-676] — un solo `INSERT` con `COALESCE($4, 30)`.
+- [x] [Review][Patch] La regla del nombre se declara tres veces [packages/core/src/schemas.ts] — una sola declaración reutilizada.
+- [x] [Review][Patch] El comentario del congelado no describe al llamador [apps/api/src/dispatch/trips.ts:264-270,2215] — congelado aportado por el llamador y excepción de `updateTripStops` anotada.
+- [x] [Review][Patch] El nombre de la prueba de `403` quedó obsoleto [apps/api/test/admin-catalogs.test.ts:715] — «todas las rutas de catálogo».
+
+**Rechazados (17):** R1/R16 pin guardado fuera de rango (sólo escribible a mano), R5 pin nulo congelado (columna `NOT NULL`), R6 `clientId` sin `stopType` (un solo llamador con ids únicos), R7/R14 desactivar almacén bloquea re-planear (cierre intacto; arreglo complejo), R8 límites del pin duplicados, R11 arreglos paralelos, R12 comida congelada (sin catálogo), R15 entrada congelada ausente, R18 título de la historia, R22 web fuera del recorte, R23 error de tipo en `fields.lat`, R24 sin filtro de activo (decisión), R25 fila sin pin (inalcanzable).

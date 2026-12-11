@@ -887,7 +887,7 @@ const CatalogCodeSchema = z
 const CatalogFullNameSchema = z
   .string()
   .trim()
-  .min(2, 'Ingresa el nombre completo.')
+  .min(2, 'Ingresa el nombre.')
   .max(150, 'El nombre no puede exceder 150 caracteres.');
 
 export const CreateCatalogUnitRequestSchema = z.object({
@@ -943,11 +943,8 @@ export type UpdateCatalogAssistantRequest = z.infer<typeof UpdateCatalogAssistan
  * `fields.pin`, así la falta, el rango y el limpiado hablan del mismo campo
  * (`E09-REQ-13`, `E09-REQ-14`).
  */
-const CatalogNameSchema = z
-  .string()
-  .trim()
-  .min(2, 'Ingresa el nombre.')
-  .max(150, 'El nombre no puede exceder 150 caracteres.');
+/** Misma regla que operadores y ayudantes: una sola declaración del nombre. */
+const CatalogNameSchema = CatalogFullNameSchema;
 
 const CatalogPinCoordinateSchema = z
   .number({ error: 'Coordenada inválida.' })
@@ -955,26 +952,30 @@ const CatalogPinCoordinateSchema = z
 
 /** `1..480` con `30` por defecto lo aplica la base (`AD-25`, `E09-REQ-15`). */
 const CatalogLoadingMinutesSchema = z
-  .number({ error: 'Los minutos de carga son obligatorios.' })
+  .number({ error: 'Los minutos de carga deben ser un número entre 1 y 480.' })
   .int('Los minutos de carga deben ser un número entero.')
   .min(1, 'Los minutos de carga deben estar entre 1 y 480.')
   .max(480, 'Los minutos de carga deben estar entre 1 y 480.');
 
-export const CreateCatalogFuelStationRequestSchema = z.object({
-  name: CatalogNameSchema,
-  lat: CatalogPinCoordinateSchema.nullable().optional(),
-  lng: CatalogPinCoordinateSchema.nullable().optional(),
-});
+export const CreateCatalogFuelStationRequestSchema = z
+  .object({
+    name: CatalogNameSchema,
+    lat: CatalogPinCoordinateSchema.nullable().optional(),
+    lng: CatalogPinCoordinateSchema.nullable().optional(),
+  })
+  .strict();
 export type CreateCatalogFuelStationRequest = z.infer<
   typeof CreateCatalogFuelStationRequestSchema
 >;
 
-export const CreateCatalogWarehouseRequestSchema = z.object({
-  name: CatalogNameSchema,
-  lat: CatalogPinCoordinateSchema.nullable().optional(),
-  lng: CatalogPinCoordinateSchema.nullable().optional(),
-  loadingMinutes: CatalogLoadingMinutesSchema.optional(),
-});
+export const CreateCatalogWarehouseRequestSchema = z
+  .object({
+    name: CatalogNameSchema,
+    lat: CatalogPinCoordinateSchema.nullable().optional(),
+    lng: CatalogPinCoordinateSchema.nullable().optional(),
+    loadingMinutes: CatalogLoadingMinutesSchema.optional(),
+  })
+  .strict();
 export type CreateCatalogWarehouseRequest = z.infer<
   typeof CreateCatalogWarehouseRequestSchema
 >;

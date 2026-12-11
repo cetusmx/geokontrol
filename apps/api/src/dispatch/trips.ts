@@ -265,7 +265,8 @@ interface WarehousePinRow {
 /**
  * Resuelve cada parada del armado con los pines ya guardados: el envío desde
  * `dispatch_shipments`, la gasolinera y el almacén desde su catálogo o, cuando
- * el viaje ya existe, desde los valores congelados de su parada (`AD-27`).
+ * el llamador aporta `frozenStops` (el recálculo automático de un viaje
+ * guardado), desde los valores congelados de su parada (`AD-27`).
  * Nunca se geocodifica ni se aceptan coordenadas escritas a mano (E02-REQ-14,
  * E02-REQ-48, INV-12, E09-REQ-18).
  */
@@ -2186,6 +2187,10 @@ export interface UpdateTripStopsOptions {
  * Reemplaza paradas y orden de un viaje `asignado` con una versión nueva de la
  * ruta (AD-23). La edición no reserva envíos: los nuevos deben seguir
  * `capturado` y los retirados vuelven a `capturado` con auditoría.
+ *
+ * Es un replan intencional: resuelve otra vez el catálogo y no recibe
+ * `frozenStops`, a diferencia del recálculo automático de
+ * `concludeCancellation` (`E09-REQ-18`).
  */
 export async function updateTripStops(
   pool: Pool,

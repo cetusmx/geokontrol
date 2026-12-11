@@ -4230,6 +4230,7 @@ describe.skipIf(!TEST_DB_URL)('PostgreSQL 18 integration & concurrency suite', (
         stops: [
           { clientId: 's-a', stopType: 'entrega', shipmentIds: [shipmentA] },
           { clientId: 's-wh', stopType: 'almacen', warehouseId: warehouse.id },
+          { clientId: 's-gas', stopType: 'gasolinera', fuelStationId: station.id },
           { clientId: 's-b', stopType: 'entrega', shipmentIds: [shipmentB] },
         ],
       },
@@ -4240,6 +4241,7 @@ describe.skipIf(!TEST_DB_URL)('PostgreSQL 18 integration & concurrency suite', (
     interface StoredStop {
       stopType: string;
       warehouseId: string | null;
+      fuelStationId: string | null;
       lat: number | null;
       lng: number | null;
       serviceMinutes: number;
@@ -4247,6 +4249,8 @@ describe.skipIf(!TEST_DB_URL)('PostgreSQL 18 integration & concurrency suite', (
     }
     const warehouseStop = (stops: StoredStop[]) =>
       stops.find((stop) => stop.stopType === 'almacen')!;
+    const fuelStationStop = (stops: StoredStop[]) =>
+      stops.find((stop) => stop.stopType === 'gasolinera')!;
 
     const savedWarehouseStop = warehouseStop(tripRes.json().stops as StoredStop[]);
     expect(savedWarehouseStop).toMatchObject({
@@ -4256,6 +4260,14 @@ describe.skipIf(!TEST_DB_URL)('PostgreSQL 18 integration & concurrency suite', (
       serviceMinutes: 45,
     });
     expect(savedWarehouseStop.label).toContain('Bodega Cuarenta y Cinco');
+
+    const savedFuelStop = fuelStationStop(tripRes.json().stops as StoredStop[]);
+    expect(savedFuelStop).toMatchObject({
+      fuelStationId: station.id,
+      lat: 21.1219,
+      lng: -101.6824,
+    });
+    expect(savedFuelStop.label).toContain('Pemex Carretera Cuarenta y Cinco');
 
     // ---- Editar el almacén no mueve la parada guardada (E09-REQ-18) ----
     const editedWarehouse = await app.inject({
@@ -4299,6 +4311,23 @@ describe.skipIf(!TEST_DB_URL)('PostgreSQL 18 integration & concurrency suite', (
     expect(Number(storedStops.rows[0]!.lng)).toBe(-101.6905);
     expect(storedStops.rows[0]!.service_minutes).toBe(45);
 
+    // ---- La gasolinera se edita y se desactiva: la parada guardada manda ----
+    const editedStation = await app.inject({
+      method: 'PATCH',
+      url: `/api/v1/admin/catalogos/gasolineras/${station.id}`,
+      cookies: adminAuth,
+      payload: { name: 'Pemex Renombrada', lat: 21.098812, lng: -101.6743 },
+    });
+    expect(editedStation.statusCode, JSON.stringify(editedStation.json())).toBe(200);
+
+    const deactivatedStation = await app.inject({
+      method: 'PATCH',
+      url: `/api/v1/admin/catalogos/gasolineras/${station.id}`,
+      cookies: adminAuth,
+      payload: { isActive: false },
+    });
+    expect(deactivatedStation.statusCode, JSON.stringify(deactivatedStation.json())).toBe(200);
+
     // ---- Concluir una cancelación recalcula con los valores congelados ----
     const cancellation = await app.inject({
       method: 'POST',
@@ -4335,13 +4364,19 @@ describe.skipIf(!TEST_DB_URL)('PostgreSQL 18 integration & concurrency suite', (
       stops: StoredStop[];
     };
     expect(concludedBody.trip.status).toBe('asignado');
-    expect(concludedBody.stops).toHaveLength(2);
+    expect(concludedBody.stops).toHaveLength(3);
     expect(warehouseStop(concludedBody.stops)).toMatchObject({
       warehouseId: warehouse.id,
       lat: 21.1308,
       lng: -101.6905,
       serviceMinutes: 45,
     });
+    expect(fuelStationStop(concludedBody.stops)).toMatchObject({
+      fuelStationId: station.id,
+      lat: 21.1219,
+      lng: -101.6824,
+    });
+    expect(fuelStationStop(concludedBody.stops).label).toContain('Pemex Carretera Cuarenta y Cinco');
 
     const versions = await pool.query<{ version: number; is_current: boolean }>(
       `SELECT version, is_current FROM trip_planned_routes WHERE trip_id = $1 ORDER BY version`,

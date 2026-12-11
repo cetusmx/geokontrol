@@ -194,12 +194,20 @@ const CATALOG_PIN_REQUIRED_MESSAGE = 'Falta el pin: marca el punto en el mapa.';
  * `null` responden todos en `fields.pin`.
  */
 function requirePin(lat: number | null, lng: number | null): { lat: number; lng: number } {
-  if (
-    lat === null ||
-    lng === null ||
-    !Number.isFinite(lat) ||
-    !Number.isFinite(lng)
-  ) {
+  if (lat === null && lng === null) {
+    throw new AppError(400, ERROR_CODES.VALIDATION_ERROR, CATALOG_PIN_REQUIRED_MESSAGE, {
+      pin: [CATALOG_PIN_REQUIRED_MESSAGE],
+    });
+  }
+  if (lat === null || lng === null) {
+    // Media coordenada no es «falta el pin»: se nombra la que falta.
+    const message =
+      lat === null
+        ? 'Falta la latitud del pin: escribe o marca el punto en el mapa.'
+        : 'Falta la longitud del pin: escribe o marca el punto en el mapa.';
+    throw new AppError(400, ERROR_CODES.VALIDATION_ERROR, message, { pin: [message] });
+  }
+  if (!Number.isFinite(lat) || !Number.isFinite(lng)) {
     throw new AppError(400, ERROR_CODES.VALIDATION_ERROR, CATALOG_PIN_REQUIRED_MESSAGE, {
       pin: [CATALOG_PIN_REQUIRED_MESSAGE],
     });
@@ -657,20 +665,12 @@ export async function adminCatalogRoutes(
       const pin = requirePin(lat ?? null, lng ?? null);
 
       // Sin minutos se omite la columna y la base aplica 30 (`E09-REQ-16`).
-      const result =
-        loadingMinutes === undefined
-          ? await options.pool.query<WarehouseRow>(
-              `INSERT INTO warehouses (name, lat, lng, created_by, updated_by)
-               VALUES ($1, $2, $3, $4, $4)
-               RETURNING id, name, lat, lng, loading_minutes, is_active, updated_at`,
-              [name, pin.lat, pin.lng, actor.id],
-            )
-          : await options.pool.query<WarehouseRow>(
-              `INSERT INTO warehouses (name, lat, lng, loading_minutes, created_by, updated_by)
-               VALUES ($1, $2, $3, $4, $5, $5)
-               RETURNING id, name, lat, lng, loading_minutes, is_active, updated_at`,
-              [name, pin.lat, pin.lng, loadingMinutes, actor.id],
-            );
+      const result = await options.pool.query<WarehouseRow>(
+        `INSERT INTO warehouses (name, lat, lng, loading_minutes, created_by, updated_by)
+         VALUES ($1, $2, $3, COALESCE($4, 30), $5, $5)
+         RETURNING id, name, lat, lng, loading_minutes, is_active, updated_at`,
+        [name, pin.lat, pin.lng, loadingMinutes ?? null, actor.id],
+      );
       return reply.status(201).send(mapWarehouse(result.rows[0]!, actor.fullName));
     },
   );
