@@ -4106,6 +4106,25 @@ describe.skipIf(!TEST_DB_URL)('PostgreSQL 18 integration & concurrency suite', (
       updatedByName: 'Roberto Salazar',
     });
 
+    // El alta sin minutos deja que la base aplique 30 (E09-REQ-16).
+    const defaultWarehouseRes = await app.inject({
+      method: 'POST',
+      url: '/api/v1/admin/catalogos/almacenes',
+      cookies: adminAuth,
+      payload: { name: 'Bodega Treinta', lat: 21.135, lng: -101.695 },
+    });
+    expect(defaultWarehouseRes.statusCode, JSON.stringify(defaultWarehouseRes.json())).toBe(201);
+    const defaultWarehouse = defaultWarehouseRes.json() as {
+      id: string;
+      loadingMinutes: number;
+    };
+    expect(defaultWarehouse.loadingMinutes).toBe(30);
+    const defaultWarehouseRow = await pool.query<{ loading_minutes: number }>(
+      'SELECT loading_minutes FROM warehouses WHERE id = $1',
+      [defaultWarehouse.id],
+    );
+    expect(defaultWarehouseRow.rows[0]!.loading_minutes).toBe(30);
+
     const stationRes = await app.inject({
       method: 'POST',
       url: '/api/v1/admin/catalogos/gasolineras',
@@ -4266,6 +4285,8 @@ describe.skipIf(!TEST_DB_URL)('PostgreSQL 18 integration & concurrency suite', (
       fuelStationId: station.id,
       lat: 21.1219,
       lng: -101.6824,
+      // La gasolinera suma 0 minutos por diseño (AD-27): el optimismo declarado.
+      serviceMinutes: 0,
     });
     expect(savedFuelStop.label).toContain('Pemex Carretera Cuarenta y Cinco');
 
@@ -4375,6 +4396,7 @@ describe.skipIf(!TEST_DB_URL)('PostgreSQL 18 integration & concurrency suite', (
       fuelStationId: station.id,
       lat: 21.1219,
       lng: -101.6824,
+      serviceMinutes: 0,
     });
     expect(fuelStationStop(concludedBody.stops).label).toContain('Pemex Carretera Cuarenta y Cinco');
 
@@ -4382,7 +4404,12 @@ describe.skipIf(!TEST_DB_URL)('PostgreSQL 18 integration & concurrency suite', (
       `SELECT version, is_current FROM trip_planned_routes WHERE trip_id = $1 ORDER BY version`,
       [tripId],
     );
-    expect(versions.rows.map((row) => row.version)).toEqual([1, 2]);
+    expect(
+      versions.rows.map((row) => ({ version: row.version, isCurrent: row.is_current })),
+    ).toEqual([
+      { version: 1, isCurrent: false },
+      { version: 2, isCurrent: true },
+    ]);
     expect(
       (await pool.query<{ service_minutes: number; lat: string }>(
         `SELECT service_minutes, lat FROM trip_stops
@@ -4437,5 +4464,35 @@ describe.skipIf(!TEST_DB_URL)('PostgreSQL 18 integration & concurrency suite', (
       lng: -101.7002,
       serviceMinutes: 60,
     });
+
+    // ---- Desactivar el almacén lo saca de la lectura del despacho (E09-REQ-04) ----
+    const deactivatedWarehouse = await app.inject({
+      method: 'PATCH',
+      url: `/api/v1/admin/catalogos/almacenes/${warehouse.id}`,
+      cookies: adminAuth,
+      payload: { isActive: false },
+    });
+    expect(deactivatedWarehouse.statusCode, JSON.stringify(deactivatedWarehouse.json())).toBe(200);
+    expect(deactivatedWarehouse.json().isActive).toBe(false);
+    expect(
+      (
+        await pool.query<{ is_active: boolean }>(
+          'SELECT is_active FROM warehouses WHERE id = $1',
+          [warehouse.id],
+        )
+      ).rows[0]!.is_active,
+    ).toBe(false);
+
+    const dispatchAfterWarehouseOff = await app.inject({
+      method: 'GET',
+      url: '/api/v1/dispatch/catalogs',
+      cookies: supervisorAuth,
+    });
+    expect(dispatchAfterWarehouseOff.statusCode).toBe(200);
+    expect(
+      dispatchAfterWarehouseOff
+        .json()
+        .warehouses.some((row: { id: string }) => row.id === warehouse.id),
+    ).toBe(false);
   }, 120_000);
 });

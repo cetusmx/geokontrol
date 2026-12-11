@@ -153,7 +153,10 @@ export function MapFallback(props: MapFallbackProps) {
           ) : null}
         </g>
       </svg>
-      <p className="pointer-events-none absolute inset-x-2.5 bottom-2.5 m-0 rounded-[6px] border border-[var(--border)] bg-[var(--card)] px-2.5 py-1.5 text-[11.5px] text-[var(--ink-muted)]">
+      <p
+        onClick={(event) => event.stopPropagation()}
+        className="pointer-events-none absolute inset-x-2.5 bottom-2.5 m-0 rounded-[6px] border border-[var(--border)] bg-[var(--card)] px-2.5 py-1.5 text-[11.5px] text-[var(--ink-muted)]"
+      >
         {note}
       </p>
     </div>

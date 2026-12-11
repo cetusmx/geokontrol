@@ -80,8 +80,8 @@ context:
 - `apps/web/src/pages/AdminCompanyPage.tsx:30-37` -- centro por defecto desde `VITE_DEFAULT_MAP_CENTER_*`; `:96-106` `gm_authFailure`; `:108-134` pin válido y mapeo del clic en el respaldo; `:386-455` el SVG.
 - `apps/web/src/pages/dispatch/MapErrorBoundary.tsx` -- atrapa el fallo del mapa de Google.
 - `apps/web/src/auth/AuthContext.tsx:5-16` -- `distributionCenter` para centrar una fila nueva.
-- `apps/web/test/admin-catalogos.test.tsx` -- 32 casos; `:1031-1090` son los de solo lectura de gasolineras/almacenes y parámetros que esta historia reescribe.
-- `apps/api/test/admin-catalogs.test.ts` -- doble de `Pool` con las cinco tablas; `apps/api/test/api.integration.test.ts` -- caso E09 con OSRM simulado y viaje guardado.
+- `apps/web/test/admin-catalogos.test.tsx` -- 52 casos; `:1031-1090` son los de solo lectura de gasolineras/almacenes y parámetros que esta historia reescribió.
+- `apps/api/test/admin-catalogs.test.ts` -- doble de `Pool` con las cinco tablas (15 casos); `apps/api/test/api.integration.test.ts` -- caso E09 con OSRM simulado y viaje guardado (14 casos en la suite con base).
 
 ## Tasks & Acceptance
 
@@ -123,6 +123,8 @@ context:
 
 - **Revisión de código, grupo 2 (web).** La suite web llegó a 108 casos: se prueba la rama de Google Maps (clic, arrastre y caída al respaldo), la posición dibujada del pin, el alta de almacén con 45 minutos, la guardia de rango y la de cambios con sólo la longitud. El bloque respeta `readOnly`, el pin y la nota del respaldo no se tragan clics, `gm_authFailure` encadena el manejador previo, la nota habla de estado del usuario, el hint de minutos cubre alta y edición, los errores `lat`/`lng` se pintan bajo el bloque y la ayuda del pin viene por prop explícita.
 
+- **Revisión de código, grupo 3 (pruebas y documentos).** La suite web cerró en 114 casos y la API en 89 con 14 de integración: autoría con un segundo administrador, `30` leído de la base, desactivación de almacén en PostgreSQL, pin limpiado y rango en edición, cuerpo sin pin, `gm_authFailure` y límite de error, clics en el pin y la nota, captura durante el guardado, `fields.lat`, pin del almacén y edición de gasolinera, y el recorte vertical del respaldo. El plan corrigió los conteos, declaró el span del respaldo y registró el comando exacto de la base desechable.
+
 ## Plan Change Log
 
 ## Review Triage Log
@@ -147,7 +149,7 @@ Quick lens (`quick`), pass 1, build review. No loopback: no `intent_gap` or `bad
 - **Pin.** La API recibe `lat`/`lng` sin acotar y `nullable`, fusiona con la fila y llama `requirePin`, que responde `fields.pin` (no `fields.lat`). Así el rango, la falta y el limpiado hablan del mismo campo, y un `PATCH { isActive }` o de minutos no exige pin.
 - **Autor en la respuesta.** `mapFuelStation`/`mapWarehouse` reciben el nombre del actor, como las otras listas, para que la fila aplicada en el lugar no muestre `—` hasta recargar.
 - **Minutos.** Alta sin minutos omite la columna y la base aplica `30`; la edición envía sólo los campos tocados.
-- **Mapa.** El centro de una fila nueva es el centro de distribución de `useAuth`; al editar, el mapa se encuadra en el pin de la fila. Sin clave de Google o con `gm_authFailure` se usa `MapFallback`, que no reemplaza los respaldos existentes.
+- **Mapa.** El centro de una fila nueva es el centro de distribución de `useAuth`; al editar, el mapa se encuadra en el pin de la fila. Sin clave de Google o con `gm_authFailure` se usa `MapFallback`, que no reemplaza los respaldos existentes. El respaldo cubre **0.08° de latitud y 0.1° de longitud** alrededor del encuadre, dibuja el pin con **seis decimales** y convierte el clic con el recorte real de `xMidYMid slice` (escala = el mayor de los dos cocientes), no con el rect del elemento.
 - **Viaje guardado.** Editar el catálogo no escribe `trip_stops` y el recálculo automático tras una cancelación reutiliza el pin y los minutos guardados por parada en vez de releer el catálogo. Queda una segunda vía que sí vuelve a leerlo: la edición explícita de paradas del supervisor (`PATCH /trips/:id/stops`), que es un replan intencional y deja una versión nueva de `trip_planned_routes`, nunca un cambio silencioso del viaje guardado.
 
 ## Verification
@@ -157,7 +159,11 @@ Quick lens (`quick`), pass 1, build review. No loopback: no `intent_gap` or `bad
 - `pnpm --filter @geokontrol/api test` -- expected: API y `admin-catalogs.test.ts` verdes; integración omitida sin URL.
 - `pnpm --filter @geokontrol/web test` -- expected: `admin-catalogos.test.tsx` verde con los casos reescritos.
 - `pnpm typecheck` y `pnpm build` -- expected: sin errores.
-- `$env:TEST_DATABASE_URL='postgres://…'; pnpm --filter @geokontrol/api test` -- expected: el caso de `E09-REQ-18`, el recálculo congelado, `E09-REQ-04` y `OKR-1` verdes contra PostgreSQL.
+- Contra PostgreSQL 18 desechable:
+  `docker run --rm -d --name gk-it-postgres -e POSTGRES_USER=geokontrol -e POSTGRES_PASSWORD=change_me_local_dev_password -e POSTGRES_DB=geokontrol_test -p 55432:5432 postgres:18-alpine`
+  y `$env:TEST_DATABASE_URL='postgres://geokontrol:change_me_local_dev_password@localhost:55432/geokontrol_test?sslmode=disable'; pnpm --filter @geokontrol/api exec vitest run test/api.integration.test.ts`
+  -- resultado del 2026-12-11: **14 casos verdes (1 archivo)**, incluidos `E09-REQ-18`, el recálculo congelado, `E09-REQ-04` y `OKR-1`; el contenedor se detuvo al terminar y `--rm` lo eliminó.
+- Resultado de los archivos tocados: `test/admin-catalogs.test.ts` **15 casos verdes**; `test/admin-catalogos.test.tsx` **52 casos verdes**.
 
 ## Code Review
 
@@ -191,3 +197,23 @@ Quick lens (`quick`), pass 1, build review. No loopback: no `intent_gap` or `bad
 - [x] [Review][Patch] Dos declaraciones en la misma línea [CatalogListPanel.tsx:336, admin-catalogos.test.tsx:1135,1349] — partir las líneas.
 
 **Rechazados (26):** R2/R3 accesibilidad del SVG (la UX fija la coordenada escrita como camino accesible y el `aria-label` del respaldo), R5/R6/R37 rango y marcas de más (se cubren con F4 y el mensaje del servidor), R9 constantes del SVG, R10 resolución aproximada (declarada), R12 marca del centro, R13/R14/R15 duplicaciones de parseo, decimales y el 30, R18 modelo del pin, R19 `numberOrNull`, R20 guardias de tipo, R21 minutos duplicados en la fila, R22 prop muerta de diferidos, R23 capas del boundary, R24 remontaje de `APIProvider`, R26 clamp del pin, R36 fila sin pin (esquema), R38 registro de campos, R39 pruebas fuera del recorte.
+
+### 2026-12-11 — Grupo 3 de 3 (pruebas y documentos): 0 decision-needed, 15 patch, 0 defer, 11 rechazados.
+
+- [x] [Review][Patch] Ningún test prueba el autor de una edición de otro administrador [apps/api/test/admin-catalogs.test.ts] — segundo administrador edita gasolinera y almacén; `updatedByName` cambia y la hora avanza.
+- [x] [Review][Patch] El `30` por defecto no se lee de la base desde la ruta [apps/api/test/api.integration.test.ts] — alta de almacén sin minutos y `30` leído de `warehouses`.
+- [x] [Review][Patch] La desactivación de almacén no llega a la base y la gasolinera no afirma minutos [apps/api/test/api.integration.test.ts] — desactivar y releer el despacho; `serviceMinutes: 0` en la parada de gasolinera.
+- [x] [Review][Patch] Limpiar el pin del almacén no tiene prueba [apps/api/test/admin-catalogs.test.ts] — `PATCH { lat: null }` → `400` con `fields.pin` y fila intacta.
+- [x] [Review][Patch] El rango del pin en edición y las dos coordenadas nulas no se prueban [apps/api/test/admin-catalogs.test.ts] — `PATCH` con `95` y con `null/null` en las dos listas.
+- [x] [Review][Patch] La web no afirma el cuerpo sin pin [apps/web/test/admin-catalogos.test.tsx] — `lat: null, lng: null` en gasolineras y almacenes.
+- [x] [Review][Patch] `gm_authFailure` y el límite de error del mapa no se prueban [apps/web/test/admin-catalogos.test.tsx] — espía previo, respaldo visible y clic que captura.
+- [x] [Review][Patch] El pin y la nota del respaldo no tienen prueba de clic [apps/web/test/admin-catalogos.test.tsx] — el clic en ambos no mueve las coordenadas.
+- [x] [Review][Patch] Capturar durante el guardado no se prueba [apps/web/test/admin-catalogos.test.tsx] — con el envío en vuelo, el clic no cambia lat/lng.
+- [x] [Review][Patch] Los errores `fields.lat`/`fields.lng` no se prueban en la web [apps/web/test/admin-catalogos.test.tsx] — `400` con `fields.lat` se pinta bajo el bloque.
+- [x] [Review][Patch] El pin del almacén y la edición de gasolinera no se prueban en la web [apps/web/test/admin-catalogos.test.tsx] — `400` de pin en almacenes y edición de gasolinera con cuerpo exacto.
+- [x] [Review][Patch] El recorte vertical del respaldo no se prueba [apps/web/test/admin-catalogos.test.tsx] — caja 700×300 con clic descentrado.
+- [x] [Review][Patch] Ni las altas estrictas ni los mensajes de minutos se prueban [apps/api/test/admin-catalogs.test.ts] — campo extra, `null` y `4.5` con su mensaje.
+- [x] [Review][Patch] El plan y las pruebas tienen deriva documental [plan + pruebas] — conteos, span del respaldo, comando de contenedor, `is_current` y comentario del doble.
+- [x] [Review][Patch] Limpiezas de las pruebas [apps/web/test/admin-catalogos.test.tsx] — helper de rect, limpieza en `finally` y aserción del texto de error.
+
+**Rechazados (11):** «el diff no trae código» y «el recorte no trae pruebas» (recorte por grupos), «el Code Review termina en el grupo 2» (se escribe al cerrar), «rechazos por ID» (el plan acompaña cada ID con su resumen), «inconsistencia de `low`» (regla del flujo), «`Plan Change Log` vacío» (es de los loopbacks de plan), «mutaciones sin restaurar» y «autosuficiencia a medias» (el `beforeAll` resetea el esquema), «respaldo aproximado» (decisión declarada), «renderizado real del SVG» (jsdom es el entorno), y las lecturas ya decididas (armado por API, «transaccional» sin rollback, fila antigua sin pin, re-plan explícito).

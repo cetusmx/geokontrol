@@ -110,6 +110,11 @@ function createCatalogPool() {
     return id ? (users.get(id)?.full_name ?? null) : null;
   };
 
+  // `now()` en PostgreSQL siempre avanza: el doble garantiza que la edición
+  // deje una hora posterior a la del alta aunque corran en el mismo milisegundo.
+  const advanced = (current: Date): Date =>
+    new Date(Math.max(Date.now(), current.getTime() + 1));
+
   const runQuery = async (sql: string, params: unknown[] = []) => {
     const normalized = sql.replace(/\s+/g, ' ').trim();
 
@@ -431,7 +436,7 @@ function createCatalogPool() {
         lat: String(params[1]),
         lng: String(params[2]),
         is_active: true,
-        // El INSERT envía el autor en $3 para created_by y updated_by.
+        // El INSERT envía el autor en $4 para created_by y updated_by.
         created_by: String(params[3]),
         created_at: now,
         updated_by: String(params[3]),
@@ -458,7 +463,7 @@ function createCatalogPool() {
       station.lng = String(params[3]);
       station.is_active = Boolean(params[4]);
       station.updated_by = String(params[5]);
-      station.updated_at = new Date();
+      station.updated_at = advanced(station.updated_at);
       return emptyResult([station]);
     }
 
@@ -478,6 +483,7 @@ function createCatalogPool() {
         // Sin minutos (null) la base aplica 30 (E09-REQ-16).
         loading_minutes: minutes,
         is_active: true,
+        // El INSERT envía el autor en $5 para created_by y updated_by.
         created_by: String(params[4]),
         created_at: now,
         updated_by: String(params[4]),
@@ -505,7 +511,7 @@ function createCatalogPool() {
       warehouse.loading_minutes = Number(params[4]);
       warehouse.is_active = Boolean(params[5]);
       warehouse.updated_by = String(params[6]);
-      warehouse.updated_at = new Date();
+      warehouse.updated_at = advanced(warehouse.updated_at);
       return emptyResult([warehouse]);
     }
 
@@ -1424,6 +1430,171 @@ describe('E09-S2 gasolineras y almacenes del catálogo (doble de Pool)', () => {
     expect(
       dispatchBack.json().warehouses.map((row: { loadingMinutes: number }) => row.loadingMinutes),
     ).toEqual([45]);
+
+    await ctx.app.close();
+  });
+
+  it('mueve el autor y la hora al editar una gasolinera y un almacén y conserva el creador', async () => {
+    const ctx: Ctx = await setup();
+    const editor = await seedUser(ctx.pool, {
+      username: 'a.gutierrez',
+      fullName: 'Ana Gutiérrez',
+      role: 'administrador',
+    });
+    const editorSession = await createSession(ctx.pool, editor.id);
+    const editorCookie = { [SESSION_COOKIE_NAME]: editorSession!.rawToken };
+
+    // Filas creadas por el administrador de la sesión inicial.
+    const station = seedFuelStation(ctx.pool, { name: 'Pemex Centro' });
+    const warehouse = seedWarehouse(ctx.pool, 'Bodega Norte', 45);
+    for (const row of [station, warehouse]) {
+      row.created_by = ctx.admin.id;
+      row.updated_by = ctx.admin.id;
+    }
+    const stationCreatedAt = station.created_at;
+    const warehouseCreatedAt = warehouse.created_at;
+
+    const stationEdit = await ctx.app.inject({
+      method: 'PATCH',
+      url: `/api/v1/admin/catalogos/gasolineras/${station.id}`,
+      cookies: editorCookie,
+      payload: { name: 'Pemex Editada' },
+    });
+    expect(stationEdit.statusCode, JSON.stringify(stationEdit.json())).toBe(200);
+    expect(stationEdit.json()).toMatchObject({
+      id: station.id,
+      name: 'Pemex Editada',
+      updatedByName: 'Ana Gutiérrez',
+    });
+
+    const warehouseEdit = await ctx.app.inject({
+      method: 'PATCH',
+      url: `/api/v1/admin/catalogos/almacenes/${warehouse.id}`,
+      cookies: editorCookie,
+      payload: { loadingMinutes: 60 },
+    });
+    expect(warehouseEdit.statusCode, JSON.stringify(warehouseEdit.json())).toBe(200);
+    expect(warehouseEdit.json()).toMatchObject({
+      id: warehouse.id,
+      loadingMinutes: 60,
+      updatedByName: 'Ana Gutiérrez',
+    });
+
+    const stationRow = ctx.pool.fuelStations.get(station.id)!;
+    expect(stationRow.created_by).toBe(ctx.admin.id);
+    expect(stationRow.updated_by).toBe(editor.id);
+    expect(stationRow.updated_at.getTime()).toBeGreaterThan(stationCreatedAt.getTime());
+
+    const warehouseRow = ctx.pool.warehouses.get(warehouse.id)!;
+    expect(warehouseRow.created_by).toBe(ctx.admin.id);
+    expect(warehouseRow.updated_by).toBe(editor.id);
+    expect(warehouseRow.updated_at.getTime()).toBeGreaterThan(warehouseCreatedAt.getTime());
+
+    await ctx.app.close();
+  });
+
+  it('rechaza limpiar el pin de un almacén sin escribir', async () => {
+    const ctx: Ctx = await setup();
+    const warehouse = seedWarehouse(ctx.pool, 'Bodega Norte', 45);
+
+    const cleared = await ctx.app.inject({
+      method: 'PATCH',
+      url: `/api/v1/admin/catalogos/almacenes/${warehouse.id}`,
+      cookies: ctx.adminCookie,
+      payload: { lat: null },
+    });
+    expect(cleared.statusCode).toBe(400);
+    expect(cleared.json().code).toBe('VALIDATION_ERROR');
+    expect(cleared.json().fields.pin).toBeDefined();
+
+    // Nada se escribió: la fila conserva su pin y sus minutos.
+    const stored = ctx.pool.warehouses.get(warehouse.id)!;
+    expect(stored.lat).toBe('21.130800');
+    expect(stored.lng).toBe('-101.690500');
+    expect(stored.loading_minutes).toBe(45);
+    expect(stored.updated_by).toBeNull();
+
+    await ctx.app.close();
+  });
+
+  it('rechaza el pin fuera de rango y las dos coordenadas vacías en la edición de las dos listas', async () => {
+    const ctx: Ctx = await setup();
+    const station = seedFuelStation(ctx.pool, { name: 'Pemex Centro' });
+    const warehouse = seedWarehouse(ctx.pool, 'Bodega Norte', 45);
+
+    for (const [list, id] of [
+      ['gasolineras', station.id],
+      ['almacenes', warehouse.id],
+    ] as const) {
+      for (const payload of [{ lat: 95 }, { lat: null, lng: null }]) {
+        const rejected = await ctx.app.inject({
+          method: 'PATCH',
+          url: `/api/v1/admin/catalogos/${list}/${id}`,
+          cookies: ctx.adminCookie,
+          payload,
+        });
+        expect(rejected.statusCode).toBe(400);
+        expect(rejected.json().code).toBe('VALIDATION_ERROR');
+        expect(rejected.json().fields.pin).toBeDefined();
+      }
+    }
+
+    const storedStation = ctx.pool.fuelStations.get(station.id)!;
+    expect(storedStation.lat).toBe('21.123456');
+    expect(storedStation.lng).toBe('-101.680112');
+    expect(storedStation.name).toBe('Pemex Centro');
+    expect(storedStation.updated_by).toBeNull();
+
+    const storedWarehouse = ctx.pool.warehouses.get(warehouse.id)!;
+    expect(storedWarehouse.lat).toBe('21.130800');
+    expect(storedWarehouse.lng).toBe('-101.690500');
+    expect(storedWarehouse.loading_minutes).toBe(45);
+    expect(storedWarehouse.updated_by).toBeNull();
+
+    await ctx.app.close();
+  });
+
+  it('rechaza campos desconocidos en el alta y minutos no numéricos con su propio mensaje', async () => {
+    const ctx: Ctx = await setup();
+
+    const stationWithExtra = await ctx.app.inject({
+      method: 'POST',
+      url: '/api/v1/admin/catalogos/gasolineras',
+      cookies: ctx.adminCookie,
+      payload: { name: 'Pemex Centro', lat: 21.12, lng: -101.68, plate: 'JHM-1' },
+    });
+    expect(stationWithExtra.statusCode).toBe(400);
+    expect(stationWithExtra.json().code).toBe('VALIDATION_ERROR');
+    expect(Object.keys(stationWithExtra.json().fields).length).toBeGreaterThan(0);
+
+    const warehouseWithExtra = await ctx.app.inject({
+      method: 'POST',
+      url: '/api/v1/admin/catalogos/almacenes',
+      cookies: ctx.adminCookie,
+      payload: { name: 'Bodega Norte', lat: 21.13, lng: -101.69, code: 'ALM-1' },
+    });
+    expect(warehouseWithExtra.statusCode).toBe(400);
+    expect(warehouseWithExtra.json().code).toBe('VALIDATION_ERROR');
+    expect(Object.keys(warehouseWithExtra.json().fields).length).toBeGreaterThan(0);
+    expect(ctx.pool.fuelStations.size).toBe(0);
+    expect(ctx.pool.warehouses.size).toBe(0);
+
+    const warehouse = seedWarehouse(ctx.pool, 'Bodega Norte', 45);
+    for (const loadingMinutes of [null, 4.5]) {
+      const invalid = await ctx.app.inject({
+        method: 'PATCH',
+        url: `/api/v1/admin/catalogos/almacenes/${warehouse.id}`,
+        cookies: ctx.adminCookie,
+        payload: { loadingMinutes },
+      });
+      expect(invalid.statusCode).toBe(400);
+      expect(invalid.json().code).toBe('VALIDATION_ERROR');
+      const message = invalid.json().fields.loadingMinutes[0] as string;
+      expect(message).toBeTruthy();
+      // El rango exacto se reserva para 0 y 481: aquí el error es de tipo.
+      expect(message).not.toBe('Los minutos de carga deben estar entre 1 y 480.');
+    }
+    expect(ctx.pool.warehouses.get(warehouse.id)!.loading_minutes).toBe(45);
 
     await ctx.app.close();
   });
