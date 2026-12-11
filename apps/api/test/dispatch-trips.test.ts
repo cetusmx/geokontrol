@@ -247,6 +247,8 @@ function createTripPool() {
     dispatch_reservation_minutes: 20,
   };
   let txLock: Promise<void> = Promise.resolve();
+  // Choque del índice diferible de secuencias: en PostgreSQL revienta al confirmar.
+  let commitError: unknown = null;
 
   // Estado en memoria que `ROLLBACK` debe deshacer (el doble no tiene MVCC).
   const snapshotState = () => ({
@@ -1078,6 +1080,18 @@ function createTripPool() {
       }
       return { rows: [], rowCount: count };
     }
+    if (normalized.startsWith('SELECT t.trip_number FROM trips t WHERE')) {
+      const cursorId = String(params[params.length - 1]);
+      const date = String(params[0]);
+      const statusFilter = normalized.includes('t.status = $2') ? String(params[1]) : null;
+      const trip = [...trips.values()].find(
+        (candidate) =>
+          candidate.id === cursorId &&
+          candidate.operational_date === date &&
+          (!statusFilter || candidate.status === statusFilter),
+      );
+      return emptyResult(trip ? [{ trip_number: trip.trip_number }] : []);
+    }
     if (normalized.startsWith('SELECT count(*)::int AS total FROM trips t WHERE')) {
       const date = String(params[0]);
       const statusFilter = normalized.includes('t.status = $2') ? String(params[1]) : null;
@@ -1089,15 +1103,22 @@ function createTripPool() {
     }
     if (
       normalized.startsWith('SELECT t.id, t.trip_number') &&
-      normalized.includes('LEFT JOIN trip_planned_routes')
+      normalized.includes('LEFT JOIN LATERAL')
     ) {
       const date = String(params[0]);
       const statusFilter = normalized.includes('t.status = $2') ? String(params[1]) : null;
       const limit = Number(params[params.length - 1]);
+      // Con cursor, el consecutivo de la página anterior viaja antes del límite.
+      const before =
+        params.length > 2 && typeof params[params.length - 2] === 'number'
+          ? Number(params[params.length - 2])
+          : null;
       const rows = [...trips.values()]
         .filter(
           (trip) =>
-            trip.operational_date === date && (!statusFilter || trip.status === statusFilter),
+            trip.operational_date === date &&
+            (!statusFilter || trip.status === statusFilter) &&
+            (before === null || trip.trip_number < before),
         )
         .sort((left, right) => right.trip_number - left.trip_number)
         .slice(0, limit)
@@ -1321,6 +1342,10 @@ function createTripPool() {
     setCompany(patch: Partial<typeof company>) {
       company = { ...company, ...patch };
     },
+    /** Hace que el próximo `COMMIT` reviente como el índice de secuencias. */
+    failCommitWith(error: unknown) {
+      commitError = error;
+    },
     query: (sql: string, params?: unknown[]) => runQuery(sql, params),
     connect: async () => {
       let releasePrev!: () => void;
@@ -1332,6 +1357,8 @@ function createTripPool() {
       // El doble guarda en memoria: para que `ROLLBACK` no deje viajes a medias
       // se captura el estado antes de la transacción y se restaura al revertir.
       let snapshot: ReturnType<typeof snapshotState> | null = null;
+      // El índice diferible solo revienta si la transacción escribió algo.
+      let wrote = false;
       return {
         query: async (sql: string, params?: unknown[]) => {
           if (sql === 'BEGIN') {
@@ -1340,6 +1367,11 @@ function createTripPool() {
           }
           if (sql === 'COMMIT') {
             snapshot = null;
+            if (commitError && wrote) {
+              const error = commitError;
+              commitError = null;
+              throw error;
+            }
             return emptyResult();
           }
           if (sql === 'ROLLBACK') {
@@ -1347,6 +1379,7 @@ function createTripPool() {
             snapshot = null;
             return emptyResult();
           }
+          if (/^(INSERT|UPDATE|DELETE)/i.test(sql.trim())) wrote = true;
           return runQuery(sql, params);
         },
         release: () => {
@@ -3975,6 +4008,75 @@ describe('E02-S5 huecos de la matriz', () => {
       expect(detail.stops).toHaveLength(0);
       expect(detail.trip.status).toBe('en_curso');
       expect(ctx.pool.orders.get(orderId)!.status).toBe('cancelado');
+    } finally {
+      await ctx.app.close();
+    }
+  });
+
+  it('rechaza un cursor de otro listado en vez de devolver una página vacía', async () => {
+    const ctx = await setupApp();
+    try {
+      const trip = await tripWith(ctx, [{ lat: 21.15, lng: -101.65, folio: 'F-9111' }]);
+      const foreign = await getJson(
+        ctx,
+        `/api/v1/dispatch/trips?cursor=${crypto.randomUUID()}`,
+        { cookie: ctx.supervisorCookie },
+      );
+      expect(foreign.statusCode).toBe(400);
+      expect(foreign.body.code).toBe('VALIDATION_ERROR');
+
+      // Un viaje de la lista sí pagina: la página siguiente empieza después de él.
+      const first = await getJson(ctx, `/api/v1/dispatch/trips?cursor=${trip.detail.trip.id}`, {
+        cookie: ctx.supervisorCookie,
+      });
+      expect(first.statusCode).toBe(200);
+      const page = first.body as unknown as import('@geokontrol/core').TripListResponse;
+      expect(page.items).toHaveLength(0);
+      expect(page.counts.total).toBe(1);
+    } finally {
+      await ctx.app.close();
+    }
+  });
+
+  it('traduce el choque del índice de secuencias a STOP_SEQUENCE_CONFLICT', async () => {
+    const ctx = await setupApp();
+    try {
+      const trip = await tripWith(ctx, [{ lat: 21.15, lng: -101.65, folio: 'F-9112' }]);
+      ctx.pool.failCommitWith(
+        Object.assign(new Error('duplicate key value violates unique constraint'), {
+          code: '23505',
+          constraint: 'trip_stops_trip_sequence_key',
+        }),
+      );
+      const res = await patch(
+        ctx,
+        `/api/v1/dispatch/trips/${trip.detail.trip.id}/stops`,
+        ctx.supervisorCookie,
+        { orderMode: 'manual', stops: trip.stops },
+      );
+      expect(res.statusCode).toBe(409);
+      expect(res.body.code).toBe('STOP_SEQUENCE_CONFLICT');
+    } finally {
+      await ctx.app.close();
+    }
+  });
+
+  it('muestra los totales del listado desde la versión más alta si falta la vigente', async () => {
+    const ctx = await setupApp();
+    try {
+      const trip = await tripWith(ctx, [{ lat: 21.15, lng: -101.65, folio: 'F-9113' }]);
+      // La marca `is_current` se pierde: el respaldo del detalle ya cae a la
+      // versión más alta y el listado debe responder lo mismo (AD-23).
+      for (const route of ctx.pool.plannedRoutes) {
+        if (route.trip_id === trip.detail.trip.id) route.is_current = false;
+      }
+      const res = await getJson(ctx, '/api/v1/dispatch/trips', { cookie: ctx.supervisorCookie });
+      expect(res.statusCode).toBe(200);
+      const list = res.body as unknown as import('@geokontrol/core').TripListResponse;
+      expect(list.items[0]!.totalDurationSeconds).toBe(
+        trip.detail.plannedRoute.totalDurationSeconds,
+      );
+      expect(list.items[0]!.totalDistanceMeters).toBe(trip.detail.plannedRoute.totalDistanceMeters);
     } finally {
       await ctx.app.close();
     }

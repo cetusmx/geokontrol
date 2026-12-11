@@ -3,7 +3,7 @@ title: 'Vida del viaje y cancelación (E02-S5)'
 type: feature
 ticket: '5'
 created: '2026-12-10'
-status: built
+status: done
 baseline_revision: 'b3ae737dcac3dcf37a674637e2db24e5e205fae4'
 route: full
 route_source: auto
@@ -107,7 +107,7 @@ context:
 - [x] `apps/api/src/dispatch/trip-routes.ts` -- registrar las ocho rutas con roles, respuestas y `config.auth='internal'` en la costura -- `E02-REQ-23`..`30`, `43`, `44`, `54`, `INV-3`.
 - [x] `apps/api/src/auth/plugin.ts`, `apps/api/src/app.ts`, `apps/api/src/config.ts`, `apps/api/src/server.ts`, `.env.example`, `infra/docker-compose.yml` -- `internalApiToken` opcional y el guardia `internal` con comparación en tiempo constante -- `INV-3`.
 - [x] `apps/api/test/dispatch-trips.test.ts` -- ramas del doble para cada SQL nuevo y las filas de la matriz: versión `v+1`, bloqueo por estado, pedidos `asignado` del propio viaje, bitácora de tripulación, anulación con solicitud pendiente, conclusión en `asignado` y `en_curso`, última parada, token y tablero -- toda la matriz.
-- [ ] `apps/api/test/api.integration.test.ts` -- PostgreSQL real con las diez filas de `Verification` de la historia: edición con versión nueva y envío conservado, salida manual y por costura, `TRIP_UNIT_IMMUTABLE`, anulación con motivo, conclusión con y sin recálculo, aviso resuelto y viaje sin paradas -- las diez filas de `Verification`. **Pendiente**: no hay `TEST_DATABASE_URL` en esta corrida.
+- [x] `apps/api/test/api.integration.test.ts` -- PostgreSQL real con las diez filas de `Verification` de la historia: edición con versión nueva y envío conservado, salida manual y por costura, `TRIP_UNIT_IMMUTABLE`, anulación con motivo, conclusión con y sin recálculo, aviso resuelto y viaje sin paradas -- las diez filas de `Verification`.
 - [x] `apps/web/src/lib/api.ts` -- `listTrips`, `updateTripStops`, `updateTripCrew`, `departTrip`, `cancelTrip`, `concludeCancellation`, `getDispatchBoard` -- superficie del cliente.
 - [x] `apps/web/src/pages/dispatch/TripsPanel.tsx` (nuevo) -- listado con píldora de estado (incluye `sin arrancar` y `sin arrancar · pasó la hora`), fila atenuada del `cancelado` con `anulado HH:MM · pedidos devueltos a capturado`, `detail-drawer` bajo la fila con tripulación, paradas y horas, y las acciones por estado con confirmación en línea y campo de motivo al anular -- `E02-REQ-23`..`27`, `29`, `30`, `44`..`46`.
 - [x] `apps/web/src/pages/dispatch/BoardStrip.tsx` (nuevo) y el sondeo de 30 s en `DispatchPage.tsx` -- franja no bloqueante con `Atender` y `Abrir viaje`, `role="status"`/región viva, limpieza del intervalo -- `E02-REQ-43`, `E02-REQ-54`.
@@ -181,11 +181,28 @@ context:
 - La anulación por quedar sin paradas solo aplica al viaje `asignado`; con `en_curso` el viaje queda abierto sin paradas y lo cierra `E05` (`E02-REQ-30`).
 - `start-by-unit` no escribe `dispatch_events`: `author_id` es `NOT NULL` y no hay persona detrás; deja `started_at` y `start_source='telemetria'` con `started_by NULL`. La salida manual sí deja `trip_started` con autor y hora.
 - Enmiendas de UX registradas: `Registrar salida` como cuarta acción del drawer y sin botón `＋ Nuevo viaje` en `Viajes`. Ambas van al `.memlog.md` de la épica.
-- Integración contra PostgreSQL **no ejecutada** en esta corrida: no hay `TEST_DATABASE_URL` ni base disponible. Las filas de la matriz se cubren con el doble de `Pool` en `dispatch-trips.test.ts` (16 pruebas nuevas entre S5 y sus huecos) y la integración queda pendiente para quien tenga la base.
+- Integración contra PostgreSQL **ejecutada** el 2026-12-10 contra un `postgres:18-alpine` desechable: las diez filas de `Verification` quedan verdes en `api.integration.test.ts`.
 - Correcciones de la revisión (`quick`, 15 hallazgos): token interno documentado en `.env.example` y compose; catálogos leídos al montar la página; tripulación en solo lectura dentro de «Editando viaje»; estados separados para motivo de anulación y pedido a concluir; edición que reenvía todos los envíos de la parada; tablero acotado al día operativo; huella de paradas/pedidos revalidada en la conclusión; payload de `cancellation_concluded` completo; región viva montada siempre; el drawer relee tras un rechazo y el motivo es obligatorio en la UI.
 - Correcciones de la auditoría de tres lentes (bloqueantes): secuencia e identidad de viaje en el drawer; la edición ya no reserva en ninguna interacción (`editingTripIdRef`); forma del viaje validada al editar y al concluir; ocupación del operador comprobada al corregir tripulación; tablero y listado ven los viajes abiertos de días anteriores; la costura no arranca viajes de otro día; la anulación rechaza estados inesperados y bloquea pedidos por id; el mapa del armado manda en modo edición. Seis pruebas nuevas de API y una web cubren token sin configurar, autoría de la salida, costura de otro día, operador ocupado, forma inválida y drawer `en_curso`.
+- Cierre de los cuatro pendientes diferidos (2026-12-10): (1) escribí la suite de integración de PostgreSQL con las diez filas de `Verification` y la corrí contra un PostgreSQL 18 desechable, 12 pruebas verdes en dos corridas seguidas; (2) el mapeo `23505` → `409 STOP_SEQUENCE_CONFLICT` se conserva como defensa declarada en el contrato y ahora tiene prueba que lo dispara desde el `COMMIT`; (3) el respaldo de la versión más alta que ya usaba `loadCurrentRoute` pasa al listado con un `LEFT JOIN LATERAL`, el cursor de otro listado responde `400 VALIDATION_ERROR` en vez de una página vacía y el conflicto de huella conserva `TRIP_NOT_EDITABLE_IN_STATUS` con el mensaje «los datos del viaje cambiaron»; (4) la píldora «sin arrancar · pasó la hora» usa el `serverTime` del tablero y ya no el reloj del navegador.
 
 ## Plan Change Log
+
+Cierre de los cuatro pendientes diferidos, 2026-12-10, tras la corrida de verificación completa.
+
+| Change | Why |
+|---|---|
+| `apps/api/test/api.integration.test.ts` — suite `E02-S5` con las diez filas de `Verification` | La tarea estaba destildada por falta de `TEST_DATABASE_URL`. Corrida contra un PostgreSQL 18 desechable: 12 pruebas verdes en dos pasadas seguidas. |
+| `apps/api/src/dispatch/trips.ts` — `resolveCursorTripNumber` + `400 VALIDATION_ERROR` en `listTrips` | Un cursor ajeno devolvía página vacía, que el cliente lee como «no hay más» (detalle del DTO diferido). |
+| `apps/api/src/dispatch/trips.ts` — `LEFT JOIN LATERAL` con orden `is_current DESC, version DESC` | El listado quedaba en totales cero si faltaba la marca `is_current` mientras el detalle caía a la versión más alta (AD-23). |
+| `apps/api/src/dispatch/trips.ts` — mensaje del conflicto de huella en `concludeCancellation` | El código `TRIP_NOT_EDITABLE_IN_STATUS` sigue siendo el declarado en el contrato; el texto ahora dice «los datos del viaje cambiaron» como espera la UI. |
+| `apps/web/src/pages/dispatch/TripsPanel.tsx` — `serverTime` del tablero en `statusLabel` | La píldora «sin arrancar · pasó la hora» comparaba con `Date.now()` del navegador. |
+| `apps/api/test/dispatch-trips.test.ts` — `failCommitWith` en el doble y tres pruebas nuevas | El mapeo de `23505` quedaba como defensa sin disparador; ahora tiene test, y el doble cubre cursor y respaldo de versión. |
+| `apps/web/test/dispatch.test.tsx` — una prueba con el reloj del backend adelantado | Prueba de que la píldora no depende del reloj del navegador. |
+
+Decisión: el conflicto de huella conserva `TRIP_NOT_EDITABLE_IN_STATUS` porque es el código que declara el contrato de la épica y la UI no ramifica por código, solo muestra el mensaje. Si UX necesita distinguir «lo movió otro» de «el viaje ya no está en ese estado», hace falta un código propio en el contrato: es decisión del arquitecto y va con E05.
+
+Decisión: el cursor inválido responde `400 VALIDATION_ERROR` y no un código propio, porque el contrato del listado no declara errores y el cursor es entrada del cliente.
 
 ## Review Triage Log
 
@@ -280,10 +297,14 @@ Pre-approval plan review (2 reviewers: code and specification), 2026-12-10. Not 
 - **UI de edición:** `Editar paradas` carga `TripDetail` en el armado existente (`editingTripId`), con `departureAt` y `orderMode` del viaje; `handleSave` llama `PATCH`, no reserva y pide el plan sin `reserve`.
 - **Pestaña `Viajes`:** las filas muestran folio en mono, unidad y operador, número de paradas y horas; sin punto de color por envío (la paleta es del envío y se asigna en `Envíos`). El estado vacío dice `Sin viajes del día` y remite a `Envíos`.
 - **Riesgo alto:** es la primera historia que mueve pedidos a `cancelado` y anula viajes de forma irreversible; comprobación extra — anular un viaje con una cancelación pendiente deja el aviso resuelto, los pedidos en su estado correcto y el siguiente viaje de la unidad guardable el mismo día.
+- **Cursor del listado:** el cursor es el id del último viaje y se resuelve a su consecutivo dentro del mismo filtro de fecha y estado. Uno ajeno o caducado responde `400 VALIDATION_ERROR` con `fields.cursor`: una página vacía se leería como fin del listado y perdería viajes.
+- **Totales del listado:** el `LEFT JOIN LATERAL` ordena por `is_current DESC, version DESC`, igual que el respaldo de `loadCurrentRoute`, para que la fila y el detalle nunca discrepen sobre qué versión es la vigente (AD-23).
+- **Reloj de la píldora:** `TripsPanel` recibe `serverTime` del tablero; sin él (lectura fallida) cae al reloj del navegador, que es el único dato disponible.
 
 ## Verification
 
-**Commands:**
-- `pnpm test` -- expected: `core`, `dispatch-trips.test.ts`, `dispatch.test.tsx` e `infra.test.ts` verdes; integración omitida sin `TEST_DATABASE_URL`.
-- `pnpm typecheck` y `pnpm build` -- expected: sin errores.
-- `$env:TEST_DATABASE_URL='postgres://…'; pnpm --filter @geokontrol/api test` -- expected: las diez filas de `Verification` de la historia verdes contra PostgreSQL.
+**Commands (corridos el 2026-12-10):**
+- `pnpm test` -- `core` 17/17, `api` 74 verdes y 12 omitidas (la suite de integración sin `TEST_DATABASE_URL`), `web` 62/62.
+- `pnpm typecheck` -- sin errores en `core`, `api`, `web` y `worker`.
+- `pnpm build` -- sin errores.
+- `TEST_DATABASE_URL=postgres://…@localhost:55432/geokontrol pnpm --filter @geokontrol/api exec vitest run test/api.integration.test.ts` -- 12/12 verdes en dos corridas seguidas contra un `postgres:18-alpine` desechable; las diez filas de `Verification` de la historia quedan cubiertas en la prueba `E02-S5 trip life cycle`.

@@ -27,6 +27,11 @@ export interface TripsPanelProps {
   pendingCancellations: DispatchBoardPendingNotice[];
   catalogs: DispatchCatalogs | null;
   timeZone: string;
+  /**
+   * Hora del backend en la última lectura del tablero: la píldora de «pasó la
+   * hora» se decide con ella y no con el reloj del navegador (E02-REQ-54).
+   */
+  serverTime?: string | null;
 }
 
 type ConfirmKind = 'cancel' | 'depart' | 'conclude' | null;
@@ -41,9 +46,9 @@ function clock(value: string | null, timeZone: string): string {
   }).format(new Date(value));
 }
 
-function statusLabel(trip: TripSummary): { text: string; tone: string } {
+function statusLabel(trip: TripSummary, now: number): { text: string; tone: string } {
   if (trip.status === 'asignado') {
-    const late = new Date(trip.plannedDepartureAt).getTime() < Date.now();
+    const late = new Date(trip.plannedDepartureAt).getTime() < now;
     return { text: late ? 'sin arrancar · pasó la hora' : 'sin arrancar', tone: late ? 'warn' : 'neutral' };
   }
   if (trip.status === 'en_curso') return { text: 'en curso', tone: 'warn' };
@@ -182,6 +187,9 @@ export function TripsPanel(props: TripsPanelProps) {
 
   const operators: CatalogOperator[] = props.catalogs?.operators ?? [];
   const assistants = props.catalogs?.assistants ?? [];
+  // El reloj del backend manda: un navegador adelantado o atrasado no debe
+  // cambiar el estado que se muestra (E02-REQ-54).
+  const nowMs = props.serverTime ? new Date(props.serverTime).getTime() : Date.now();
   // Un aviso del tablero puede apuntar a un viaje fuera de la página cargada:
   // el detalle se lee por id y la fila se sintetiza para que `Atender` funcione.
   const baseItems = props.trips?.items ?? [];
@@ -228,7 +236,7 @@ export function TripsPanel(props: TripsPanelProps) {
       {items.map((trip) => {
         const selected = trip.id === props.selectedTripId;
         const isCancelled = trip.status === 'cancelado';
-        const status = statusLabel(trip);
+        const status = statusLabel(trip, nowMs);
         return (
           <div key={trip.id} className="flex flex-col gap-1">
             <button

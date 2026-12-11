@@ -1897,6 +1897,7 @@ export function DispatchPage() {
                   pendingCancellations={board?.pendingCancellations ?? []}
                   catalogs={catalogs}
                   timeZone={APP_TIMEZONE}
+                  serverTime={board?.serverTime ?? null}
                   refreshKey={pollTick}
                   onDetail={setVisibleTrip}
                 />

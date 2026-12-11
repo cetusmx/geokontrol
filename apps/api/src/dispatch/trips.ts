@@ -1766,6 +1766,35 @@ function toTripSummaryFromRow(row: TripListRow): TripSummary {
 }
 
 /**
+ * Consecutivo del viaje que abre la página. Un cursor de otro viaje, de otra
+ * fecha o de otro estado se rechaza: una página vacía se leería como «no hay
+ * más» y el cliente perdería el resto del listado (E02-REQ-23).
+ */
+async function resolveCursorTripNumber(
+  client: DbClient,
+  cursor: string,
+  filters: string[],
+  params: unknown[],
+): Promise<number> {
+  const res = await client.query<{ trip_number: number | string }>(
+    `SELECT t.trip_number
+     FROM trips t
+     WHERE ${filters.join(' AND ')} AND t.id = $${params.length + 1}`,
+    [...params, cursor],
+  );
+  const row = res.rows[0];
+  if (!row) {
+    throw new AppError(
+      400,
+      ERROR_CODES.VALIDATION_ERROR,
+      'El cursor no corresponde a este listado: vuelve a empezar la paginación.',
+      { cursor: ['cursor fuera de la fecha o el estado pedidos.'] },
+    );
+  }
+  return Number(row.trip_number);
+}
+
+/**
  * Listado de viajes del día operativo con su folio, tripulación, paradas y
  * totales de la ruta vigente (E02-REQ-23). La llave del cursor es
  * `(operational_date, trip_number)`, así que la página siguiente empieza en el
@@ -1794,10 +1823,8 @@ export async function listTrips(
 
   const pageFilters = [...filters];
   if (options.cursor) {
-    params.push(options.cursor);
-    pageFilters.push(
-      `t.trip_number < (SELECT c.trip_number FROM trips c WHERE c.id = $${params.length} AND c.operational_date = $1)`,
-    );
+    params.push(await resolveCursorTripNumber(client, options.cursor, filters, params));
+    pageFilters.push(`t.trip_number < $${params.length}`);
   }
   params.push(limit + 1);
 
@@ -1829,7 +1856,17 @@ export async function listTrips(
      FROM trips t
      JOIN units u ON u.id = t.unit_id
      JOIN operators o ON o.id = t.operator_id
-     LEFT JOIN trip_planned_routes r ON r.trip_id = t.id AND r.is_current
+     -- Mismo respaldo que loadCurrentRoute: si la marca is_current quedó sin
+     -- fila, la versión más alta sigue siendo el plan vigente (AD-23), así que el
+     -- listado no muestra totales en cero mientras el detalle sí los trae.
+     LEFT JOIN LATERAL (
+       SELECT pr.total_duration_seconds,
+              pr.total_distance_meters
+       FROM trip_planned_routes pr
+       WHERE pr.trip_id = t.id
+       ORDER BY pr.is_current DESC, pr.version DESC
+       LIMIT 1
+     ) r ON true
      WHERE ${pageFilters.join(' AND ')}
      ORDER BY t.trip_number DESC
      LIMIT $${params.length}`,
@@ -2774,7 +2811,7 @@ export async function concludeCancellation(
       throw new AppError(
         409,
         ERROR_CODES.TRIP_NOT_EDITABLE_IN_STATUS,
-        'El viaje cambió mientras se atendía la cancelación: vuelve a leerlo.',
+        'Los datos del viaje cambiaron mientras se atendía la cancelación: vuelve a leerlo.',
       );
     }
     const orderRes = await client.query<{ status: string }>(

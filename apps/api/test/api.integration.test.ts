@@ -103,6 +103,8 @@ describe.skipIf(!TEST_DB_URL)('PostgreSQL 18 integration & concurrency suite', (
       pool,
       cookieSecure: false,
       appTimezone: 'America/Mexico_City',
+      // La costura E05 → E02 solo existe con este token (E02-REQ-24, INV-3).
+      internalApiToken: 'itest-internal-token',
       osrm: {
         baseUrl: 'http://osrm:5000',
         originSnapRadiusM: 500,
@@ -2746,4 +2748,741 @@ describe.skipIf(!TEST_DB_URL)('PostgreSQL 18 integration & concurrency suite', (
     // 30 + 45 minutos de carga en el total (E02-REQ-51).
     expect(manualBodyPlan.route.totalDurationSeconds).toBe(3 * 600 + (30 + 45) * 60);
   }, 60_000);
+
+  it('supports E02-S5 trip life cycle: edit, start, crew, cancel, conclude and board on PostgreSQL 18', async () => {
+    const login = async (username: string, password: string) => {
+      const res = await app.inject({
+        method: 'POST',
+        url: '/api/v1/auth/login',
+        payload: { username, password },
+      });
+      expect(res.statusCode).toBe(200);
+      return parseSetCookieValue(res.headers['set-cookie']);
+    };
+    const supervisorCookie = await login('s.trips', 'TripsFinal123!');
+    const vendorCookie = await login('v.trips', 'TripsFinal123!');
+    const duenoCookie = await login('d.trips', 'TripsFinal123!');
+    const auth = { [SESSION_COOKIE_NAME]: supervisorCookie };
+    const today = getTodayInTimezone('America/Mexico_City');
+    // Una salida fija del día operativo: mover la hora no debe cruzar la fecha.
+    const midday = new Date(`${today}T12:00:00-06:00`).toISOString();
+
+    const createOrder = async (folio: string, coords: { lat: number; lng: number }) => {
+      const validation = await app.inject({
+        method: 'POST',
+        url: '/api/v1/orders/validate-pin',
+        cookies: { [SESSION_COOKIE_NAME]: vendorCookie },
+        payload: coords,
+      });
+      expect(validation.statusCode).toBe(200);
+      const res = await app.inject({
+        method: 'POST',
+        url: '/api/v1/orders',
+        cookies: { [SESSION_COOKIE_NAME]: vendorCookie },
+        payload: {
+          erpFolio: folio,
+          probableDeliveryDate: today,
+          customerName: `Cliente ${folio}`,
+          deliveryAddressText: `Calle ${folio} 200`,
+          contactPhone: '477 555 3344',
+          deliveryWindowText: '09:00 a 14:00',
+          lat: coords.lat,
+          lng: coords.lng,
+          validationId: validation.json().validationId,
+        },
+      });
+      expect(res.statusCode).toBe(201);
+      return res.json().order as { id: string };
+    };
+
+    const shipmentFor = async (orderId: string): Promise<string> => {
+      const res = await pool.query<{ shipment_id: string }>(
+        'SELECT shipment_id FROM orders WHERE id = $1',
+        [orderId],
+      );
+      return res.rows[0]!.shipment_id;
+    };
+
+    const seedUnit = async (code: string) =>
+      (
+        await pool.query<{ id: string }>('INSERT INTO units (code) VALUES ($1) RETURNING id', [code])
+      ).rows[0]!.id;
+    const seedOperator = async (fullName: string) =>
+      (
+        await pool.query<{ id: string }>(
+          'INSERT INTO operators (full_name) VALUES ($1) RETURNING id',
+          [fullName],
+        )
+      ).rows[0]!.id;
+
+    const osrmMockPlan = async (url: string) => {
+      const isTrip = url.includes('/trip/v1/driving/');
+      const path = url.split('/driving/')[1]!.split('?')[0]!;
+      const coordinateCount = path.split(';').length;
+      const legCount = isTrip ? coordinateCount : coordinateCount - 1;
+      const legs = Array.from({ length: legCount }, () => ({ duration: 600, distance: 9000 }));
+      const geometry = {
+        type: 'LineString',
+        coordinates: [
+          [-101.62184, 21.10421],
+          [-101.35, 21.3],
+          [-101.11, 21.43],
+        ],
+      };
+      if (isTrip) {
+        const stopCount = coordinateCount - 1;
+        const waypoints = [{ waypoint_index: 0 }];
+        for (let index = 0; index < stopCount; index += 1) {
+          waypoints.push({ waypoint_index: stopCount - index });
+        }
+        return new Response(
+          JSON.stringify({
+            code: 'Ok',
+            trips: [{ duration: legCount * 600, distance: legCount * 9000, geometry, legs }],
+            waypoints,
+          }),
+          { status: 200 },
+        );
+      }
+      return new Response(
+        JSON.stringify({
+          code: 'Ok',
+          routes: [{ duration: legCount * 600, distance: legCount * 9000, geometry, legs }],
+          waypoints: Array.from({ length: coordinateCount }, () => ({ distance: 6 })),
+        }),
+        { status: 200 },
+      );
+    };
+    osrmMockHandler = osrmMockPlan;
+
+    /** Arma, reserva y guarda un viaje manual de una parada por envío. */
+    const saveTrip = async (options: {
+      unitId: string;
+      operatorId: string;
+      orderIds: string[];
+      departureAt?: string;
+    }) => {
+      // El envío se materializa al leer el despacho (AD-20).
+      const materialize = await app.inject({
+        method: 'GET',
+        url: '/api/v1/dispatch/shipments',
+        cookies: auth,
+      });
+      expect(materialize.statusCode).toBe(200);
+      const shipmentIds = await Promise.all(options.orderIds.map((id) => shipmentFor(id)));
+      const draftId = crypto.randomUUID();
+      const reserved = await app.inject({
+        method: 'POST',
+        url: `/api/v1/dispatch/drafts/${draftId}/reservations`,
+        cookies: auth,
+        payload: { shipmentIds },
+      });
+      expect(reserved.statusCode, JSON.stringify(reserved.json())).toBe(200);
+      const res = await app.inject({
+        method: 'POST',
+        url: '/api/v1/dispatch/trips',
+        cookies: auth,
+        payload: {
+          draftId,
+          departureAt: options.departureAt ?? midday,
+          orderMode: 'manual',
+          unitId: options.unitId,
+          operatorId: options.operatorId,
+          stops: shipmentIds.map((shipmentId, index) => ({
+            clientId: `s-${index + 1}`,
+            stopType: 'entrega',
+            shipmentIds: [shipmentId],
+          })),
+        },
+      });
+      expect(res.statusCode, JSON.stringify(res.json())).toBe(201);
+      return res.json() as {
+        trip: { id: string; tripNumber: number; status: string };
+        stops: Array<{ sequence: number; shipmentIds: string[]; etaAt: string | null }>;
+        plannedRoute: { totalDurationSeconds: number; legs: unknown[] };
+      };
+    };
+
+    const requestCancellation = async (orderId: string) => {
+      const res = await app.inject({
+        method: 'POST',
+        url: `/api/v1/orders/${orderId}/request-cancellation`,
+        cookies: { [SESSION_COOKIE_NAME]: vendorCookie },
+        payload: { reason: 'El cliente canceló' },
+      });
+      expect(res.statusCode, JSON.stringify(res.json())).toBe(200);
+    };
+
+    const orderStatus = async (orderId: string) =>
+      (
+        await pool.query<{ status: string }>('SELECT status FROM orders WHERE id = $1', [orderId])
+      ).rows[0]!.status;
+
+    const noticeStatus = async (orderId: string) =>
+      (
+        await pool.query<{ status: string }>(
+          `SELECT status FROM order_board_notices WHERE order_id = $1 ORDER BY created_at DESC LIMIT 1`,
+          [orderId],
+        )
+      ).rows[0]?.status ?? null;
+
+    const routeVersions = async (tripId: string) =>
+      (
+        await pool.query<{ version: number; is_current: boolean }>(
+          `SELECT version, is_current FROM trip_planned_routes
+           WHERE trip_id = $1 ORDER BY version`,
+          [tripId],
+        )
+      ).rows;
+
+    const dispatchEvents = async (tripId: string) =>
+      (
+        await pool.query<{ event_type: string; author_id: string | null }>(
+          'SELECT event_type, author_id FROM dispatch_events WHERE entity_id = $1',
+          [tripId],
+        )
+      ).rows;
+
+    // ---- E02-REQ-23: editar paradas y salida deja versión nueva ----
+    const editOrders = [
+      await createOrder('LIFE-1', { lat: 21.41, lng: -101.11 }),
+      await createOrder('LIFE-2', { lat: 21.42, lng: -101.12 }),
+      await createOrder('LIFE-3', { lat: 21.43, lng: -101.13 }),
+    ];
+    const materialized = await app.inject({
+      method: 'GET',
+      url: '/api/v1/dispatch/shipments',
+      cookies: auth,
+    });
+    expect(materialized.statusCode).toBe(200);
+    const editShipments = await Promise.all(editOrders.map((order) => shipmentFor(order.id)));
+
+    const unitEdit = await seedUnit('LIFE-01');
+    const operatorEdit = await seedOperator('Operador Vida Uno');
+    const editTrip = await saveTrip({
+      unitId: unitEdit,
+      operatorId: operatorEdit,
+      orderIds: editOrders.map((order) => order.id),
+    });
+    expect(editTrip.stops).toHaveLength(3);
+    expect(await routeVersions(editTrip.trip.id)).toHaveLength(1);
+
+    const reversed = [...editShipments].reverse();
+    const moved = await app.inject({
+      method: 'PATCH',
+      url: `/api/v1/dispatch/trips/${editTrip.trip.id}/stops`,
+      cookies: auth,
+      payload: {
+        departureAt: new Date(`${today}T13:30:00-06:00`).toISOString(),
+        orderMode: 'manual',
+        stops: reversed.map((shipmentId, index) => ({
+          clientId: `s-${index + 1}`,
+          stopType: 'entrega',
+          shipmentIds: [shipmentId],
+        })),
+      },
+    });
+    expect(moved.statusCode, JSON.stringify(moved.json())).toBe(200);
+    const movedDetail = moved.json() as {
+      trip: { plannedDepartureAt: string };
+      stops: Array<{ sequence: number; shipmentIds: string[] }>;
+      auditEvents: Array<{ eventType: string }>;
+    };
+    expect(movedDetail.trip.plannedDepartureAt).toBe(
+      new Date(`${today}T13:30:00-06:00`).toISOString(),
+    );
+    expect(movedDetail.stops.map((stop) => stop.shipmentIds[0])).toEqual(reversed);
+    expect(movedDetail.auditEvents.some((event) => event.eventType === 'stops_updated')).toBe(true);
+    const versionsAfterEdit = await routeVersions(editTrip.trip.id);
+    expect(versionsAfterEdit.map((row) => row.version)).toEqual([1, 2]);
+    expect(versionsAfterEdit.map((row) => row.is_current)).toEqual([false, true]);
+
+    // ---- E02-REQ-24: salida manual con autor y hora ----
+    const departed = await app.inject({
+      method: 'POST',
+      url: `/api/v1/dispatch/trips/${editTrip.trip.id}/depart`,
+      cookies: auth,
+      payload: {},
+    });
+    expect(departed.statusCode).toBe(200);
+    const departedDetail = departed.json() as {
+      trip: { status: string; startSource: string | null; startedAt: string | null };
+    };
+    expect(departedDetail.trip.status).toBe('en_curso');
+    expect(departedDetail.trip.startSource).toBe('manual');
+    expect(departedDetail.trip.startedAt).toBeTruthy();
+    const editEvents = await dispatchEvents(editTrip.trip.id);
+    expect(editEvents.some((event) => event.event_type === 'trip_started' && event.author_id)).toBe(
+      true,
+    );
+
+    // ---- E02-REQ-23, E02-REQ-25: con el viaje en curso no se editan paradas ----
+    const lockedEdit = await app.inject({
+      method: 'PATCH',
+      url: `/api/v1/dispatch/trips/${editTrip.trip.id}/stops`,
+      cookies: auth,
+      payload: {
+        orderMode: 'manual',
+        stops: reversed.map((shipmentId, index) => ({
+          clientId: `s-${index + 1}`,
+          stopType: 'entrega',
+          shipmentIds: [shipmentId],
+        })),
+      },
+    });
+    expect(lockedEdit.statusCode).toBe(409);
+    expect(lockedEdit.json().code).toBe('TRIP_NOT_EDITABLE_IN_STATUS');
+    expect(await routeVersions(editTrip.trip.id)).toHaveLength(2);
+
+    // ---- E02-REQ-26, E02-REQ-27: corregir tripulación sin cambiar la unidad ----
+    const crewOrders = [
+      await createOrder('LIFE-4', { lat: 21.44, lng: -101.14 }),
+      await createOrder('LIFE-5', { lat: 21.45, lng: -101.15 }),
+    ];
+    const unitCrew = await seedUnit('LIFE-02');
+    const operatorCrew = await seedOperator('Operador Vida Dos');
+    const replacementOperator = await seedOperator('Operador Vida Tres');
+    const assistant = (
+      await pool.query<{ id: string }>(
+        `INSERT INTO assistants (full_name) VALUES ('Ayudante Vida') RETURNING id`,
+      )
+    ).rows[0]!.id;
+    const crewTrip = await saveTrip({
+      unitId: unitCrew,
+      operatorId: operatorCrew,
+      orderIds: crewOrders.map((order) => order.id),
+    });
+
+    const crewAsignado = await app.inject({
+      method: 'PATCH',
+      url: `/api/v1/dispatch/trips/${crewTrip.trip.id}/crew`,
+      cookies: auth,
+      payload: { operatorId: replacementOperator, assistantIds: [assistant] },
+    });
+    expect(crewAsignado.statusCode, JSON.stringify(crewAsignado.json())).toBe(200);
+    const crewDetail = crewAsignado.json() as {
+      crew: { operator: { id: string }; assistants: Array<{ assistantId: string }> };
+      auditEvents: Array<{ eventType: string; payload: Record<string, unknown> }>;
+    };
+    expect(crewDetail.crew.operator.id).toBe(replacementOperator);
+    expect(crewDetail.crew.assistants.map((row) => row.assistantId)).toEqual([assistant]);
+    const crewEvent = crewDetail.auditEvents.find((event) => event.eventType === 'crew_corrected');
+    expect(crewEvent?.payload).toMatchObject({
+      previous: { operatorId: operatorCrew },
+      next: { operatorId: replacementOperator, assistantIds: [assistant] },
+    });
+
+    // ---- E02-REQ-24: costura interna idempotente y unidad sin viaje ----
+    const seam = await app.inject({
+      method: 'POST',
+      url: '/api/v1/internal/dispatch/trips/start-by-unit',
+      headers: { 'x-internal-token': 'itest-internal-token' },
+      payload: { unitId: unitCrew, occurredAt: new Date().toISOString() },
+    });
+    expect(seam.statusCode).toBe(200);
+    expect(seam.json()).toMatchObject({ started: true, trip: { status: 'en_curso' } });
+    const startedAtSeam = (
+      await pool.query<{ started_at: Date; start_source: string }>(
+        'SELECT started_at, start_source FROM trips WHERE id = $1',
+        [crewTrip.trip.id],
+      )
+    ).rows[0]!;
+    expect(startedAtSeam.start_source).toBe('telemetria');
+    expect(
+      (await dispatchEvents(crewTrip.trip.id)).some((event) => event.event_type === 'trip_started'),
+    ).toBe(false);
+
+    const repeatedSeam = await app.inject({
+      method: 'POST',
+      url: '/api/v1/internal/dispatch/trips/start-by-unit',
+      headers: { 'x-internal-token': 'itest-internal-token' },
+      payload: { unitId: unitCrew, occurredAt: new Date().toISOString() },
+    });
+    expect(repeatedSeam.statusCode).toBe(200);
+    expect(repeatedSeam.json().started).toBe(false);
+    const startedAtAfter = (
+      await pool.query<{ started_at: Date }>('SELECT started_at FROM trips WHERE id = $1', [
+        crewTrip.trip.id,
+      ])
+    ).rows[0]!.started_at;
+    expect(startedAtAfter.getTime()).toBe(startedAtSeam.started_at.getTime());
+
+    const freeUnit = await seedUnit('LIFE-03');
+    const orphanSeam = await app.inject({
+      method: 'POST',
+      url: '/api/v1/internal/dispatch/trips/start-by-unit',
+      headers: { 'x-internal-token': 'itest-internal-token' },
+      payload: { unitId: freeUnit, occurredAt: new Date().toISOString() },
+    });
+    expect(orphanSeam.statusCode).toBe(200);
+    expect(orphanSeam.json()).toEqual({ trip: null, started: false });
+
+    const withoutToken = await app.inject({
+      method: 'POST',
+      url: '/api/v1/internal/dispatch/trips/start-by-unit',
+      payload: { unitId: freeUnit, occurredAt: new Date().toISOString() },
+    });
+    expect(withoutToken.statusCode).toBe(401);
+
+    // ---- E02-REQ-26, E02-REQ-27: en curso sí, otra unidad no, cerrado no ----
+    const crewEnCurso = await app.inject({
+      method: 'PATCH',
+      url: `/api/v1/dispatch/trips/${crewTrip.trip.id}/crew`,
+      cookies: auth,
+      payload: { operatorId: operatorCrew, assistantIds: [] },
+    });
+    expect(crewEnCurso.statusCode, JSON.stringify(crewEnCurso.json())).toBe(200);
+    expect((crewEnCurso.json() as { crew: { operator: { id: string } } }).crew.operator.id).toBe(
+      operatorCrew,
+    );
+
+    const otherUnit = await seedUnit('LIFE-04');
+    const unitImmutable = await app.inject({
+      method: 'PATCH',
+      url: `/api/v1/dispatch/trips/${crewTrip.trip.id}/crew`,
+      cookies: auth,
+      payload: { operatorId: operatorCrew, unitId: otherUnit },
+    });
+    expect(unitImmutable.statusCode).toBe(409);
+    expect(unitImmutable.json().code).toBe('TRIP_UNIT_IMMUTABLE');
+
+    // El cierre es de E05: aquí se simula el estado para comprobar el rechazo.
+    await pool.query(`UPDATE trips SET status = 'cerrado', closed_at = now() WHERE id = $1`, [
+      crewTrip.trip.id,
+    ]);
+    const closedCrew = await app.inject({
+      method: 'PATCH',
+      url: `/api/v1/dispatch/trips/${crewTrip.trip.id}/crew`,
+      cookies: auth,
+      payload: { operatorId: operatorCrew },
+    });
+    expect(closedCrew.statusCode).toBe(409);
+    expect(closedCrew.json().code).toBe('TRIP_NOT_EDITABLE_IN_STATUS');
+
+    // ---- E02-REQ-43: el pedido en cancelación solicitada llega al tablero ----
+    const cancelOrders = [
+      await createOrder('LIFE-6', { lat: 21.46, lng: -101.16 }),
+      await createOrder('LIFE-7', { lat: 21.47, lng: -101.17 }),
+    ];
+    const unitCancel = await seedUnit('LIFE-05');
+    const operatorCancel = await seedOperator('Operador Vida Cinco');
+    const cancelTrip = await saveTrip({
+      unitId: unitCancel,
+      operatorId: operatorCancel,
+      orderIds: cancelOrders.map((order) => order.id),
+    });
+    await requestCancellation(cancelOrders[0]!.id);
+    const boardWithNotice = await app.inject({
+      method: 'GET',
+      url: '/api/v1/dispatch/board',
+      cookies: auth,
+    });
+    expect(boardWithNotice.statusCode).toBe(200);
+    const boardBody = boardWithNotice.json() as {
+      pendingCancellations: Array<{ orderId: string; tripId: string; tripNumber: number }>;
+      notStarted: Array<{ tripId: string }>;
+      serverTime: string;
+    };
+    expect(boardBody.serverTime).toBeTruthy();
+    const notice = boardBody.pendingCancellations.find(
+      (item) => item.orderId === cancelOrders[0]!.id,
+    );
+    expect(notice?.tripId).toBe(cancelTrip.trip.id);
+    expect(notice?.tripNumber).toBe(cancelTrip.trip.tripNumber);
+
+    // ---- E02-REQ-29, E02-REQ-30: anular antes del arranque libera unidad ----
+    const cancelled = await app.inject({
+      method: 'POST',
+      url: `/api/v1/dispatch/trips/${cancelTrip.trip.id}/cancel`,
+      cookies: auth,
+      payload: { reason: 'Camión averiado' },
+    });
+    expect(cancelled.statusCode, JSON.stringify(cancelled.json())).toBe(200);
+    const cancelledDetail = cancelled.json() as {
+      trip: { status: string; cancelledAt: string | null };
+      stops: Array<{ orders: Array<{ id: string; status: string }> }>;
+    };
+    expect(cancelledDetail.trip.status).toBe('cancelado');
+    expect(cancelledDetail.trip.cancelledAt).toBeTruthy();
+    expect(await orderStatus(cancelOrders[0]!.id)).toBe('cancelado');
+    expect(await orderStatus(cancelOrders[1]!.id)).toBe('capturado');
+    expect(await noticeStatus(cancelOrders[0]!.id)).toBe('resolved');
+    const cancelReason = (
+      await pool.query<{ cancel_reason: string; cancelled_by: string }>(
+        'SELECT cancel_reason, cancelled_by FROM trips WHERE id = $1',
+        [cancelTrip.trip.id],
+      )
+    ).rows[0]!;
+    expect(cancelReason.cancel_reason).toBe('Camión averiado');
+    expect(cancelReason.cancelled_by).toBeTruthy();
+    // Los pedidos devueltos y la unidad quedan libres para otro viaje del día.
+    const reuseTrip = await saveTrip({
+      unitId: unitCancel,
+      operatorId: operatorCancel,
+      orderIds: [cancelOrders[1]!.id],
+    });
+    expect(reuseTrip.trip.status).toBe('asignado');
+
+    const startedCancelOrders = [await createOrder('LIFE-8', { lat: 21.48, lng: -101.18 })];
+    const unitStarted = await seedUnit('LIFE-06');
+    const operatorStarted = await seedOperator('Operador Vida Seis');
+    const startedTrip = await saveTrip({
+      unitId: unitStarted,
+      operatorId: operatorStarted,
+      orderIds: startedCancelOrders.map((order) => order.id),
+    });
+    const startIt = await app.inject({
+      method: 'POST',
+      url: `/api/v1/dispatch/trips/${startedTrip.trip.id}/depart`,
+      cookies: auth,
+      payload: {},
+    });
+    expect(startIt.statusCode).toBe(200);
+    const cancelStarted = await app.inject({
+      method: 'POST',
+      url: `/api/v1/dispatch/trips/${startedTrip.trip.id}/cancel`,
+      cookies: auth,
+      payload: { reason: 'Ya salió' },
+    });
+    expect(cancelStarted.statusCode).toBe(409);
+    expect(cancelStarted.json().code).toBe('TRIP_NOT_CANCELLABLE');
+
+    // ---- E02-REQ-44, E02-REQ-45: concluir con el viaje asignado recalcula ----
+    const concludeOrders = [
+      await createOrder('LIFE-9', { lat: 21.49, lng: -101.19 }),
+      await createOrder('LIFE-10', { lat: 21.5, lng: -101.2 }),
+    ];
+    const unitConclude = await seedUnit('LIFE-07');
+    const operatorConclude = await seedOperator('Operador Vida Siete');
+    const concludeTrip = await saveTrip({
+      unitId: unitConclude,
+      operatorId: operatorConclude,
+      orderIds: concludeOrders.map((order) => order.id),
+    });
+    const etaBefore = (
+      await pool.query<{ eta_at: Date }>(
+        `SELECT eta_at FROM trip_stops WHERE trip_id = $1 ORDER BY sequence LIMIT 1`,
+        [concludeTrip.trip.id],
+      )
+    ).rows[0]!.eta_at;
+    await requestCancellation(concludeOrders[1]!.id);
+    const concluded = await app.inject({
+      method: 'POST',
+      url: `/api/v1/dispatch/trips/${concludeTrip.trip.id}/conclude-cancellation`,
+      cookies: auth,
+      payload: { orderId: concludeOrders[1]!.id, reason: 'Cliente canceló' },
+    });
+    expect(concluded.statusCode, JSON.stringify(concluded.json())).toBe(200);
+    const concludedDetail = concluded.json() as {
+      trip: { id: string; status: string; stopCount: number };
+      stops: Array<{ sequence: number; etaAt: string | null }>;
+    };
+    expect(concludedDetail.trip.status).toBe('asignado');
+    expect(concludedDetail.trip.stopCount).toBe(1);
+    expect(concludedDetail.stops).toHaveLength(1);
+    expect(await orderStatus(concludeOrders[1]!.id)).toBe('cancelado');
+    expect(await noticeStatus(concludeOrders[1]!.id)).toBe('resolved');
+    const versionsAfterConclude = await routeVersions(concludeTrip.trip.id);
+    expect(versionsAfterConclude.map((row) => row.version)).toEqual([1, 2]);
+    expect(versionsAfterConclude[1]!.is_current).toBe(true);
+    const etaAfter = new Date(concludedDetail.stops[0]!.etaAt!).getTime();
+    expect(etaAfter).toBeLessThanOrEqual(etaBefore.getTime());
+    expect(
+      (await dispatchEvents(concludeTrip.trip.id)).some(
+        (event) => event.event_type === 'cancellation_concluded',
+      ),
+    ).toBe(true);
+
+    // ---- E02-REQ-44, E02-REQ-46: con el viaje en curso no se reescribe la ruta ----
+    const enCursoOrders = [
+      await createOrder('LIFE-11', { lat: 21.51, lng: -101.21 }),
+      await createOrder('LIFE-12', { lat: 21.52, lng: -101.22 }),
+    ];
+    const unitEnCurso = await seedUnit('LIFE-08');
+    const operatorEnCurso = await seedOperator('Operador Vida Ocho');
+    const enCursoTrip = await saveTrip({
+      unitId: unitEnCurso,
+      operatorId: operatorEnCurso,
+      orderIds: enCursoOrders.map((order) => order.id),
+    });
+    await app.inject({
+      method: 'POST',
+      url: `/api/v1/dispatch/trips/${enCursoTrip.trip.id}/depart`,
+      cookies: auth,
+      payload: {},
+    });
+    await requestCancellation(enCursoOrders[1]!.id);
+    const concludedEnCurso = await app.inject({
+      method: 'POST',
+      url: `/api/v1/dispatch/trips/${enCursoTrip.trip.id}/conclude-cancellation`,
+      cookies: auth,
+      payload: { orderId: enCursoOrders[1]!.id },
+    });
+    expect(concludedEnCurso.statusCode, JSON.stringify(concludedEnCurso.json())).toBe(200);
+    const enCursoDetail = concludedEnCurso.json() as {
+      trip: { status: string };
+      stops: Array<{ sequence: number }>;
+    };
+    expect(enCursoDetail.trip.status).toBe('en_curso');
+    expect(enCursoDetail.stops).toHaveLength(1);
+    // La parada retirada no renumera: su hueco queda como rastro.
+    expect(enCursoDetail.stops[0]!.sequence).toBe(1);
+    expect(await routeVersions(enCursoTrip.trip.id)).toHaveLength(1);
+
+    // ---- E02-REQ-46: concluir la última parada anula el viaje y libera ----
+    const lastOrders = [await createOrder('LIFE-13', { lat: 21.53, lng: -101.23 })];
+    const unitLast = await seedUnit('LIFE-09');
+    const operatorLast = await seedOperator('Operador Vida Nueve');
+    const lastTrip = await saveTrip({
+      unitId: unitLast,
+      operatorId: operatorLast,
+      orderIds: lastOrders.map((order) => order.id),
+    });
+    await requestCancellation(lastOrders[0]!.id);
+    const lastConcluded = await app.inject({
+      method: 'POST',
+      url: `/api/v1/dispatch/trips/${lastTrip.trip.id}/conclude-cancellation`,
+      cookies: auth,
+      payload: { orderId: lastOrders[0]!.id },
+    });
+    expect(lastConcluded.statusCode, JSON.stringify(lastConcluded.json())).toBe(200);
+    const lastDetail = lastConcluded.json() as {
+      trip: { status: string; cancelledAt: string | null };
+      stops: unknown[];
+    };
+    expect(lastDetail.trip.status).toBe('cancelado');
+    expect(lastDetail.trip.cancelledAt).toBeTruthy();
+    expect(lastDetail.stops).toHaveLength(0);
+    const afterLastCancel = await createOrder('LIFE-14', { lat: 21.54, lng: -101.24 });
+    const reusedAfterLastCancel = await saveTrip({
+      unitId: unitLast,
+      operatorId: operatorLast,
+      orderIds: [afterLastCancel.id],
+    });
+    expect(reusedAfterLastCancel.trip.status).toBe('asignado');
+
+    // ---- E02-REQ-44 (fallo): sin solicitud pendiente y con el ruteo caído ----
+    const noRequestOrders = [await createOrder('LIFE-15', { lat: 21.55, lng: -101.25 })];
+    const unitNoRequest = await seedUnit('LIFE-10');
+    const operatorNoRequest = await seedOperator('Operador Vida Diez');
+    const noRequestTrip = await saveTrip({
+      unitId: unitNoRequest,
+      operatorId: operatorNoRequest,
+      orderIds: noRequestOrders.map((order) => order.id),
+    });
+    const withoutRequest = await app.inject({
+      method: 'POST',
+      url: `/api/v1/dispatch/trips/${noRequestTrip.trip.id}/conclude-cancellation`,
+      cookies: auth,
+      payload: { orderId: noRequestOrders[0]!.id },
+    });
+    expect(withoutRequest.statusCode).toBe(409);
+    expect(withoutRequest.json().code).toBe('SHIPMENT_CHANGED');
+
+    const routeDownOrders = [
+      await createOrder('LIFE-16', { lat: 21.56, lng: -101.26 }),
+      await createOrder('LIFE-17', { lat: 21.57, lng: -101.27 }),
+    ];
+    const unitRouteDown = await seedUnit('LIFE-11');
+    const operatorRouteDown = await seedOperator('Operador Vida Once');
+    const routeDownTrip = await saveTrip({
+      unitId: unitRouteDown,
+      operatorId: operatorRouteDown,
+      orderIds: routeDownOrders.map((order) => order.id),
+    });
+    await requestCancellation(routeDownOrders[1]!.id);
+    osrmMockHandler = async () => new Response('{"code":"Error"}', { status: 500 });
+    const routeDown = await app.inject({
+      method: 'POST',
+      url: `/api/v1/dispatch/trips/${routeDownTrip.trip.id}/conclude-cancellation`,
+      cookies: auth,
+      payload: { orderId: routeDownOrders[1]!.id },
+    });
+    expect(routeDown.statusCode).toBe(409);
+    expect(routeDown.json().code).toBe('ROUTE_UNAVAILABLE');
+    expect(await orderStatus(routeDownOrders[1]!.id)).toBe('cancelacion_solicitada');
+    expect(await routeVersions(routeDownTrip.trip.id)).toHaveLength(1);
+    osrmMockHandler = osrmMockPlan;
+
+    // ---- E02-REQ-54: el viaje veintiún minutos tarde aparece en el tablero ----
+    const lateOrders = [await createOrder('LIFE-18', { lat: 21.58, lng: -101.28 })];
+    const unitLate = await seedUnit('LIFE-12');
+    const operatorLate = await seedOperator('Operador Vida Doce');
+    const lateTrip = await saveTrip({
+      unitId: unitLate,
+      operatorId: operatorLate,
+      orderIds: lateOrders.map((order) => order.id),
+    });
+    // La salida se corre sin tocar la fecha operativa (E02-REQ-54).
+    await pool.query(
+      `UPDATE trips SET planned_departure_at = planned_departure_at - interval '25 minutes'
+       WHERE id = $1`,
+      [lateTrip.trip.id],
+    );
+    const boardLate = await app.inject({
+      method: 'GET',
+      url: '/api/v1/dispatch/board',
+      cookies: auth,
+    });
+    expect(boardLate.statusCode).toBe(200);
+    const notStarted = (boardLate.json() as { notStarted: Array<{ tripId: string; minutesLate: number }> })
+      .notStarted;
+    const lateNotice = notStarted.find((item) => item.tripId === lateTrip.trip.id);
+    expect(lateNotice?.minutesLate).toBeGreaterThanOrEqual(20);
+    await app.inject({
+      method: 'POST',
+      url: `/api/v1/internal/dispatch/trips/start-by-unit`,
+      headers: { 'x-internal-token': 'itest-internal-token' },
+      payload: { unitId: unitLate, occurredAt: new Date().toISOString() },
+    });
+    const boardAfterStart = await app.inject({
+      method: 'GET',
+      url: '/api/v1/dispatch/board',
+      cookies: auth,
+    });
+    expect(
+      (boardAfterStart.json() as { notStarted: Array<{ tripId: string }> }).notStarted.some(
+        (item) => item.tripId === lateTrip.trip.id,
+      ),
+    ).toBe(false);
+
+    // ---- Listado del día: conteo, cursor y roles ----
+    const list = await app.inject({
+      method: 'GET',
+      url: `/api/v1/dispatch/trips?date=${today}`,
+      cookies: auth,
+    });
+    expect(list.statusCode).toBe(200);
+    const listBody = list.json() as {
+      items: Array<{ id: string; totalDurationSeconds: number }>;
+      counts: { total: number };
+      nextCursor: string | null;
+    };
+    expect(listBody.items.some((item) => item.id === editTrip.trip.id)).toBe(true);
+    expect(listBody.counts.total).toBeGreaterThanOrEqual(listBody.items.length);
+    expect(
+      listBody.items.find((item) => item.id === editTrip.trip.id)!.totalDurationSeconds,
+    ).toBeGreaterThan(0);
+
+    const foreignCursor = await app.inject({
+      method: 'GET',
+      url: `/api/v1/dispatch/trips?date=${today}&cursor=${crypto.randomUUID()}`,
+      cookies: auth,
+    });
+    expect(foreignCursor.statusCode).toBe(400);
+    expect(foreignCursor.json().code).toBe('VALIDATION_ERROR');
+
+    const ownerList = await app.inject({
+      method: 'GET',
+      url: `/api/v1/dispatch/trips?date=${today}`,
+      cookies: { [SESSION_COOKIE_NAME]: duenoCookie },
+    });
+    expect(ownerList.statusCode).toBe(200);
+    const vendorList = await app.inject({
+      method: 'GET',
+      url: `/api/v1/dispatch/trips?date=${today}`,
+      cookies: { [SESSION_COOKIE_NAME]: vendorCookie },
+    });
+    expect(vendorList.statusCode).toBe(403);
+  }, 120_000);
 });

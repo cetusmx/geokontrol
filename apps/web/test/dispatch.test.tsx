@@ -2172,6 +2172,38 @@ describe('E02-S5 vida del viaje y cancelación', () => {
     expect(within(drawer).getByTestId('trip-cancellation-band')).toBeInTheDocument();
   });
 
+  it('decide «pasó la hora» con el reloj del backend y no con el del navegador', async () => {
+    const user = userEvent.setup();
+    const shipment = makeShipment({ id: 'ship-trip-clock', orders: [makeOrder({ erpFolio: 'F-2010' })] });
+    const summary = buildSummary();
+    const detail = buildDetail(summary, [buildEntregaStop(0, shipment.id, 'F-2010')]);
+
+    setupFetch({
+      list: () => makeList([shipment]),
+      trips: () => ({
+        status: 200,
+        body: { items: [summary], counts: { total: 1 }, nextCursor: null } satisfies TripListResponse,
+      }),
+      tripDetail: () => ({ status: 200, body: detail }),
+      // El backend va cuarenta minutos adelantado: su hora ya pasó la salida
+      // planeada aunque el reloj del navegador todavía no (E02-REQ-54).
+      board: () => ({
+        status: 200,
+        body: {
+          pendingCancellations: [],
+          notStarted: [],
+          serverTime: new Date(Date.now() + 40 * 60_000).toISOString(),
+        } satisfies DispatchBoard,
+      }),
+    });
+
+    renderDispatch();
+    await screen.findByTestId('dispatch-today-count');
+    await user.click(screen.getByRole('tab', { name: /Viajes/ }));
+    const row = await screen.findByTestId('trip-row-1');
+    expect(within(row).getByText('sin arrancar · pasó la hora')).toBeInTheDocument();
+  });
+
   it('edita las paradas de un viaje asignado y guarda con PATCH', async () => {
     const user = userEvent.setup();
     const shipment = makeShipment({ id: 'ship-trip-3', orders: [makeOrder({ erpFolio: 'F-2003' })] });
