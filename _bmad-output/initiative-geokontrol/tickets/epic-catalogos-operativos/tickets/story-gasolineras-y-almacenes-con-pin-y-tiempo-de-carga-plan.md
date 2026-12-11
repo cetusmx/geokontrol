@@ -3,7 +3,7 @@ title: 'Gasolineras y almacenes con pin y tiempo de carga (E09-S2)'
 type: feature
 ticket: '2'
 created: '2026-12-11'
-status: built
+status: done
 baseline_revision: '124e5b5af1bd1aabb468f658f1410e9d236f8910'
 route: full
 route_source: auto

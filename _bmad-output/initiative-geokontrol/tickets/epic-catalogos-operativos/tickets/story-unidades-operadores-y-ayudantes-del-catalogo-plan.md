@@ -3,7 +3,7 @@ title: 'Unidades, operadores y ayudantes del catálogo (E09-S1)'
 type: feature
 ticket: '1'
 created: '2026-12-11'
-status: built
+status: done
 baseline_revision: 'ac19379465da87b6a6b1c7b256d05a235b02fb71'
 route: full
 route_source: auto
