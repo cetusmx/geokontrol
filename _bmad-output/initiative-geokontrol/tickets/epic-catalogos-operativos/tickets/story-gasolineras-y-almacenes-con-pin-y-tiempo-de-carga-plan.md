@@ -121,6 +121,8 @@ context:
 
 - **Revisión de código, grupo 1 (API y core).** La integración guarda también una gasolinera como parada, la edita y la desactiva, y comprueba que la cancelación concluida conserva su pin y su rótulo; el `PATCH` de minutos se prueba con `0` y `481`. Los cuerpos de alta son estrictos, el `INSERT` de almacén usa `COALESCE($4, 30)`, la regla del nombre se declara una vez, media coordenada tiene su propio mensaje y el comentario del congelado nombra al llamador.
 
+- **Revisión de código, grupo 2 (web).** La suite web llegó a 108 casos: se prueba la rama de Google Maps (clic, arrastre y caída al respaldo), la posición dibujada del pin, el alta de almacén con 45 minutos, la guardia de rango y la de cambios con sólo la longitud. El bloque respeta `readOnly`, el pin y la nota del respaldo no se tragan clics, `gm_authFailure` encadena el manejador previo, la nota habla de estado del usuario, el hint de minutos cubre alta y edición, los errores `lat`/`lng` se pintan bajo el bloque y la ayuda del pin viene por prop explícita.
+
 ## Plan Change Log
 
 ## Review Triage Log
@@ -171,3 +173,21 @@ Quick lens (`quick`), pass 1, build review. No loopback: no `intent_gap` or `bad
 - [x] [Review][Patch] El nombre de la prueba de `403` quedó obsoleto [apps/api/test/admin-catalogs.test.ts:715] — «todas las rutas de catálogo».
 
 **Rechazados (17):** R1/R16 pin guardado fuera de rango (sólo escribible a mano), R5 pin nulo congelado (columna `NOT NULL`), R6 `clientId` sin `stopType` (un solo llamador con ids únicos), R7/R14 desactivar almacén bloquea re-planear (cierre intacto; arreglo complejo), R8 límites del pin duplicados, R11 arreglos paralelos, R12 comida congelada (sin catálogo), R15 entrada congelada ausente, R18 título de la historia, R22 web fuera del recorte, R23 error de tipo en `fields.lat`, R24 sin filtro de activo (decisión), R25 fila sin pin (inalcanzable).
+
+### 2026-12-11 — Grupo 2 de 3 (web): 0 decision-needed, 13 patch, 0 defer, 26 rechazados.
+
+- [x] [Review][Patch] La rama de Google Maps del bloque de pin no tiene prueba [apps/web/test/admin-catalogos.test.tsx] — clic, arrastre y caída al respaldo por `onError`.
+- [x] [Review][Patch] La posición dibujada del pin no se afirma [apps/web/test/admin-catalogos.test.tsx:1207] — `transform` del marcador con un pin descentrado.
+- [x] [Review][Patch] El alta de almacén con minutos válidos no se prueba [apps/web/test/admin-catalogos.test.tsx:1260] — `45` tecleado, cuerpo con `loadingMinutes: 45` y fila con `45`.
+- [x] [Review][Patch] La guardia de rango del bloque no se prueba [apps/web/test/admin-catalogos.test.tsx] — `95` deja `Pendiente` y sin marcador capturado.
+- [x] [Review][Patch] La guardia de cambios no se prueba con sólo la longitud [apps/web/test/admin-catalogos.test.tsx] — aviso de dos clics tras escribir sólo `Longitud`.
+- [x] [Review][Patch] Capturar durante el guardado no está bloqueado [apps/web/src/pages/admin/PinCaptureBlock.tsx:95] — `pick` respeta `readOnly`.
+- [x] [Review][Patch] El pin y la nota del respaldo deben tragarse el clic [apps/web/src/components/MapFallback.tsx] — sin propagación en el pin y nota sin eventos.
+- [x] [Review][Patch] `gm_authFailure` no encadena el manejador previo [apps/web/src/pages/admin/PinCaptureBlock.tsx:55-63] — invocarlo antes de marcar el fallo.
+- [x] [Review][Patch] La nota del respaldo es copy técnica [apps/web/src/components/MapFallback.tsx:34] — texto de estado del usuario.
+- [x] [Review][Patch] El hint de minutos sólo describe el alta [apps/web/src/pages/AdminCatalogosPage.tsx] — vacío guarda 30 en alta y conserva en edición.
+- [x] [Review][Patch] Los errores `lat`/`lng` no se pintan [apps/web/src/pages/admin/CatalogListPanel.tsx:216-248] — llevarlos al bloque de pin.
+- [x] [Review][Patch] La ayuda del bloque depende de comparar una etiqueta visible [apps/web/src/pages/admin/PinCaptureBlock.tsx:155] — prop explícita.
+- [x] [Review][Patch] Dos declaraciones en la misma línea [CatalogListPanel.tsx:336, admin-catalogos.test.tsx:1135,1349] — partir las líneas.
+
+**Rechazados (26):** R2/R3 accesibilidad del SVG (la UX fija la coordenada escrita como camino accesible y el `aria-label` del respaldo), R5/R6/R37 rango y marcas de más (se cubren con F4 y el mensaje del servidor), R9 constantes del SVG, R10 resolución aproximada (declarada), R12 marca del centro, R13/R14/R15 duplicaciones de parseo, decimales y el 30, R18 modelo del pin, R19 `numberOrNull`, R20 guardias de tipo, R21 minutos duplicados en la fila, R22 prop muerta de diferidos, R23 capas del boundary, R24 remontaje de `APIProvider`, R26 clamp del pin, R36 fila sin pin (esquema), R38 registro de campos, R39 pruebas fuera del recorte.

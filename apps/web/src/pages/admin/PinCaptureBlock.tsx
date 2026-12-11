@@ -9,6 +9,8 @@ export interface PinCaptureBlockProps {
   idPrefix: string;
   /** Rótulo de la franja: `Pin de la gasolinera` o `Pin del almacén`. */
   pinLabel: string;
+  /** Instrucción del bloque; cada lista trae la suya. */
+  pinHint?: string;
   /** Nombre capturado de la fila; se pinta en la etiqueta del pin. */
   name: string;
   /** Letra del pin: `G` gasolinera, `A` almacén. */
@@ -55,6 +57,9 @@ export function PinCaptureBlock(props: PinCaptureBlockProps) {
     const win = window as unknown as { gm_authFailure?: () => void };
     const prevHandler = win.gm_authFailure;
     win.gm_authFailure = () => {
+      // El manejador previo puede ser de otra pantalla: se respeta antes de
+      // cambiar al respaldo.
+      if (typeof prevHandler === 'function') prevHandler();
       setMapsFailed(true);
     };
     return () => {
@@ -93,6 +98,9 @@ export function PinCaptureBlock(props: PinCaptureBlockProps) {
   });
 
   const pick = (lat: number, lng: number) => {
+    // Durante el guardado el formulario es de solo lectura: un clic o un
+    // arrastre no puede cambiar lo que ya se está enviando.
+    if (props.readOnly) return;
     props.onLatChange(lat.toFixed(6));
     props.onLngChange(lng.toFixed(6));
   };
@@ -152,9 +160,8 @@ export function PinCaptureBlock(props: PinCaptureBlockProps) {
           </div>
 
           <div className="rounded-[8px] border border-[var(--border)] bg-[var(--surface)] px-3 py-2 text-[12px] text-[var(--ink-muted)]">
-            {props.pinLabel === 'Pin de la gasolinera'
-              ? 'Haz clic en el mapa para marcar el punto exacto de carga, o escribe las coordenadas. El pin que se guarda es el que queda en el mapa.'
-              : 'Haz clic en el mapa para marcar el punto de carga, o escribe las coordenadas. El pin que se guarda es el que queda en el mapa.'}
+            {props.pinHint ??
+              'Haz clic en el mapa para marcar el punto, o escribe las coordenadas. El pin que se guarda es el que queda en el mapa.'}
           </div>
           <p className="m-0 text-[12px] text-[var(--ink-muted)]">
             Se guarda una sola vez: el despacho lo reutiliza sin volver a geocodificar.

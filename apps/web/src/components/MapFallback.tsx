@@ -26,7 +26,7 @@ const VIEW_HEIGHT = 420;
 const DEFAULT_SPAN_LAT = 0.08;
 const DEFAULT_SPAN_LNG = 0.1;
 const DEFAULT_NOTE =
-  'Respaldo SVG: se pinta cuando falta la llave de Google Maps o la carga falla. El clic sigue capturando el pin.';
+  'Mapa aproximado: haz clic para ajustar el punto; el pin se guarda donde lo dejes.';
 
 function clamp(value: number, min: number, max: number): number {
   return Math.min(max, Math.max(min, value));
@@ -104,6 +104,7 @@ export function MapFallback(props: MapFallbackProps) {
           data-pin={pin ? `${pin.lat.toFixed(6)},${pin.lng.toFixed(6)}` : ''}
           transform={`translate(${x.toFixed(1)},${y.toFixed(1)})`}
           style={{ opacity: pin ? 1 : 0.32 }}
+          onClick={(event) => event.stopPropagation()}
         >
           <circle r="30" fill="var(--primary)" opacity="0.16" />
           <rect
@@ -152,7 +153,7 @@ export function MapFallback(props: MapFallbackProps) {
           ) : null}
         </g>
       </svg>
-      <p className="absolute inset-x-2.5 bottom-2.5 m-0 rounded-[6px] border border-[var(--border)] bg-[var(--card)] px-2.5 py-1.5 text-[11.5px] text-[var(--ink-muted)]">
+      <p className="pointer-events-none absolute inset-x-2.5 bottom-2.5 m-0 rounded-[6px] border border-[var(--border)] bg-[var(--card)] px-2.5 py-1.5 text-[11.5px] text-[var(--ink-muted)]">
         {note}
       </p>
     </div>

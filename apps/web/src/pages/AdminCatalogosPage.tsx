@@ -486,6 +486,8 @@ export function AdminCatalogosPage() {
     genericErrorMessage: 'No se guardó la gasolinera.',
     pinLabel: 'Pin de la gasolinera',
     pinLetter: 'G',
+    pinHint:
+      'Haz clic en el mapa para marcar el punto exacto de carga, o escribe las coordenadas. El pin que se guarda es el que queda en el mapa.',
     empty: {
       title: 'Sin gasolineras en el catálogo.',
       consequence:
@@ -549,6 +551,8 @@ export function AdminCatalogosPage() {
     genericErrorMessage: 'No se guardó el almacén.',
     pinLabel: 'Pin del almacén',
     pinLetter: 'A',
+    pinHint:
+      'Haz clic en el mapa para marcar el punto de carga, o escribe las coordenadas. El pin que se guarda es el que queda en el mapa.',
     empty: {
       title: 'Sin almacenes en el catálogo.',
       consequence:
@@ -568,7 +572,7 @@ export function AdminCatalogosPage() {
         label: 'Minutos de carga',
         required: false,
         optional: true,
-        hint: 'De 1 a 480. Sin captura se guardan 30 minutos.',
+        hint: 'De 1 a 480. Sin captura, el alta guarda 30 minutos y la edición conserva los actuales.',
         maxLength: 3,
         kind: 'number',
         min: 1,

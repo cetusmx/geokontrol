@@ -1132,7 +1132,8 @@ describe('E09-S1 catálogos operativos (web)', () => {
     expect(screen.getByText('21.104210, -101.621840')).toBeInTheDocument();
   });
 
-  it('da de alta una gasolinera escribiendo latitud y longitud a mano', async () => {    const user = userEvent.setup();
+  it('da de alta una gasolinera escribiendo latitud y longitud a mano', async () => {
+    const user = userEvent.setup();
     const calls = setupFetch({
       catalogs: makeCatalogs(),
       onCreate: (_list, body) => ({
@@ -1204,11 +1205,55 @@ describe('E09-S1 catálogos operativos (web)', () => {
 
     expect((screen.getByLabelText(/^Latitud/) as HTMLInputElement).value).toBe('21.104210');
     expect((screen.getByLabelText(/^Longitud/) as HTMLInputElement).value).toBe('-101.651840');
-    // El pin se dibuja con la misma coordenada capturada.
-    expect(screen.getByTestId('map-fallback-pin')).toHaveAttribute(
-      'data-pin',
-      '21.104210,-101.651840',
+    // El pin se dibuja con la misma coordenada capturada: 0.3 de span a la
+    // izquierda del centro sobre 0.1 de longitud = 140 de 700 px.
+    const marker = screen.getByTestId('map-fallback-pin');
+    expect(marker).toHaveAttribute('data-pin', '21.104210,-101.651840');
+    expect(marker).toHaveAttribute('transform', 'translate(140.0,210.0)');
+  });
+
+  it('mantiene el pin pendiente cuando la latitud está fuera de rango', async () => {
+    const user = userEvent.setup();
+    setupFetch({ catalogs: makeCatalogs() });
+
+    renderRoute('/admin/catalogos/gasolineras');
+    await screen.findByRole('tab', { name: 'Gasolineras 0' });
+    await user.click(screen.getByRole('button', { name: '+ Nueva gasolinera' }));
+
+    fireEvent.change(screen.getByLabelText(/^Latitud/), { target: { value: '95' } });
+    fireEvent.change(screen.getByLabelText(/^Longitud/), { target: { value: '-101.65' } });
+
+    // 95 no es una latitud válida: el pin no se considera capturado.
+    expect(screen.getByText('Pendiente')).toBeInTheDocument();
+    expect(screen.getByText('sin capturar')).toBeInTheDocument();
+    expect(screen.getByTestId('map-fallback-pin')).toHaveAttribute('data-captured', 'false');
+    expect(screen.queryByText('Capturado')).not.toBeInTheDocument();
+  });
+
+  it('pide el segundo clic cuando sólo se editó la longitud del pin', async () => {
+    const user = userEvent.setup();
+    setupFetch({
+      catalogs: makeCatalogs({ warehouses: [makeWarehouse({ name: 'Bodega Norte' })] }),
+    });
+
+    renderRoute('/admin/catalogos/gasolineras');
+    await screen.findByRole('tab', { name: 'Gasolineras 0' });
+    await user.click(screen.getByRole('button', { name: '+ Nueva gasolinera' }));
+    fireEvent.change(screen.getByLabelText(/^Longitud/), { target: { value: '-101.7' } });
+
+    await user.click(screen.getByRole('tab', { name: 'Almacenes 1' }));
+
+    expect(
+      await screen.findByText(
+        'Cambios sin guardar. Pulsa otra vez la pestaña para descartarlos.',
+      ),
+    ).toBeInTheDocument();
+    expect(screen.getByRole('tab', { name: 'Gasolineras 0' })).toHaveAttribute(
+      'aria-selected',
+      'true',
     );
+    expect(screen.getByRole('heading', { name: 'Nueva gasolinera' })).toBeInTheDocument();
+    expect((screen.getByLabelText(/^Longitud/) as HTMLInputElement).value).toBe('-101.7');
   });
 
   it('mantiene el formulario abierto con el nombre cuando la API responde sin pin', async () => {
@@ -1289,7 +1334,11 @@ describe('E09-S1 catálogos operativos (web)', () => {
     ).toBeInTheDocument();
 
     await user.click(screen.getByRole('button', { name: '+ Nuevo almacén' }));
-    expect(screen.getByText('De 1 a 480. Sin captura se guardan 30 minutos.')).toBeInTheDocument();
+    expect(
+      screen.getByText(
+        'De 1 a 480. Sin captura, el alta guarda 30 minutos y la edición conserva los actuales.',
+      ),
+    ).toBeInTheDocument();
 
     await user.type(screen.getByLabelText(/^Nombre/), 'Bodega Norte');
     fireEvent.change(screen.getByLabelText(/^Latitud/), { target: { value: '21.1308' } });
@@ -1306,6 +1355,47 @@ describe('E09-S1 catálogos operativos (web)', () => {
       lng: -101.6905,
     });
     expect(within(rowElements()[0]!).getByText('30')).toBeInTheDocument();
+  });
+
+  it('da de alta un almacén con los minutos capturados a mano', async () => {
+    const user = userEvent.setup();
+    const calls = setupFetch({
+      catalogs: makeCatalogs(),
+      onCreate: (list, body) => {
+        expect(list).toBe('almacenes');
+        return {
+          status: 201,
+          body: makeWarehouse({
+            name: String(body.name),
+            lat: Number(body.lat),
+            lng: Number(body.lng),
+            loadingMinutes: Number(body.loadingMinutes),
+            updatedByName: 'R. Ortega',
+          }),
+        };
+      },
+    });
+
+    renderRoute('/admin/catalogos/almacenes');
+    await screen.findByRole('tab', { name: 'Almacenes 0' });
+    await user.click(screen.getByRole('button', { name: '+ Nuevo almacén' }));
+
+    await user.type(screen.getByLabelText(/^Nombre/), 'Bodega Norte');
+    fireEvent.change(screen.getByLabelText(/^Minutos de carga/), { target: { value: '45' } });
+    fireEvent.change(screen.getByLabelText(/^Latitud/), { target: { value: '21.1308' } });
+    fireEvent.change(screen.getByLabelText(/^Longitud/), { target: { value: '-101.6905' } });
+    await user.click(screen.getByRole('button', { name: 'Guardar almacén' }));
+
+    expect(await screen.findByRole('status')).toHaveTextContent(
+      'Almacén Bodega Norte creado: 45 minutos de carga.',
+    );
+    expect(calls.posts('almacenes')[0]!.body).toEqual({
+      name: 'Bodega Norte',
+      lat: 21.1308,
+      lng: -101.6905,
+      loadingMinutes: 45,
+    });
+    expect(within(rowElements()[0]!).getByText('45')).toBeInTheDocument();
   });
 
   it('marca los minutos fuera de rango bajo el campo y conserva lo capturado', async () => {
@@ -1346,7 +1436,8 @@ describe('E09-S1 catálogos operativos (web)', () => {
     expect((screen.getByLabelText(/^Nombre/) as HTMLInputElement).value).toBe('Bodega Loca');
   });
 
-  it('edita un almacén precargado, encuadra el mapa en su pin y suma minutos', async () => {    const user = userEvent.setup();
+  it('edita un almacén precargado, encuadra el mapa en su pin y suma minutos', async () => {
+    const user = userEvent.setup();
     const warehouse = makeWarehouse({
       name: 'Bodega Norte',
       lat: 21.1308,
@@ -1507,6 +1598,130 @@ describe('E09-S1 catálogos operativos (web)', () => {
     expect(screen.getByText('Sin datos: no se pudieron cargar.')).toBeInTheDocument();
     expect(screen.queryByText('15 min')).not.toBeInTheDocument();
     expect(screen.getByText(/Último cambio:/)).toHaveTextContent('Último cambio: —');
+  });
+
+  it('captura el pin en el mapa de Google y cae al respaldo cuando el proveedor falla', async () => {
+    vi.stubEnv('VITE_GOOGLE_MAPS_API_KEY', 'test-key');
+    vi.resetModules();
+    mockSvgRect(700, 420);
+
+    vi.doMock('@vis.gl/react-google-maps', () => ({
+      APIProvider: ({
+        children,
+        onError,
+      }: {
+        children: React.ReactNode;
+        onError?: (err: unknown) => void;
+      }) => (
+        <div data-testid="mock-pin-api">
+          <button
+            type="button"
+            data-testid="trigger-pin-maps-error"
+            onClick={() => onError?.(new Error('Maps load failure'))}
+          >
+            Falla el mapa
+          </button>
+          {children}
+        </div>
+      ),
+      Map: ({
+        children,
+        onClick,
+      }: {
+        children: React.ReactNode;
+        onClick?: (event: { detail: { latLng: { lat: number; lng: number } } }) => void;
+      }) => (
+        <div data-testid="mock-google-map">
+          <button
+            type="button"
+            data-testid="trigger-google-map-click"
+            onClick={() =>
+              onClick?.({ detail: { latLng: { lat: 21.2, lng: -101.7 } } })
+            }
+          >
+            Clic en el mapa
+          </button>
+          {children}
+        </div>
+      ),
+      AdvancedMarker: ({
+        onDragEnd,
+      }: {
+        onDragEnd?: (event: { latLng: { lat: () => number; lng: () => number } }) => void;
+      }) => (
+        <button
+          type="button"
+          data-testid="trigger-marker-drag"
+          onClick={() => onDragEnd?.({ latLng: { lat: () => 21.3, lng: () => -101.8 } })}
+        >
+          Arrastra el pin
+        </button>
+      ),
+      Polyline: () => null,
+      useMap: () => null,
+      useMapsLibrary: () => null,
+    }));
+
+    const calls = setupFetch({
+      catalogs: makeCatalogs(),
+      onCreate: (_list, body) => ({
+        status: 201,
+        body: makeFuelStation({
+          name: String(body.name),
+          lat: Number(body.lat),
+          lng: Number(body.lng),
+          updatedByName: 'R. Ortega',
+        }),
+      }),
+    });
+
+    const { AuthProvider: FreshAuthProvider } = await import('../src/auth/AuthContext.js');
+    const { AppRoutes: FreshAppRoutes } = await import('../src/App.js');
+    const user = userEvent.setup();
+
+    window.history.pushState({}, '', '/admin/catalogos/gasolineras');
+    render(
+      <FreshAuthProvider>
+        <MemoryRouter initialEntries={['/admin/catalogos/gasolineras']}>
+          <FreshAppRoutes />
+        </MemoryRouter>
+      </FreshAuthProvider>,
+    );
+
+    await screen.findByRole('tab', { name: 'Gasolineras 0' });
+    await user.click(screen.getByRole('button', { name: '+ Nueva gasolinera' }));
+    await user.type(screen.getByLabelText(/^Nombre/), 'Pemex Silao');
+
+    // (a) Clic en el mapa y arrastre del marcador llenan latitud y longitud.
+    await user.click(screen.getByTestId('trigger-google-map-click'));
+    expect((screen.getByLabelText(/^Latitud/) as HTMLInputElement).value).toBe('21.200000');
+    expect((screen.getByLabelText(/^Longitud/) as HTMLInputElement).value).toBe('-101.700000');
+
+    await user.click(screen.getByTestId('trigger-marker-drag'));
+    expect((screen.getByLabelText(/^Latitud/) as HTMLInputElement).value).toBe('21.300000');
+    expect((screen.getByLabelText(/^Longitud/) as HTMLInputElement).value).toBe('-101.800000');
+
+    await user.click(screen.getByRole('button', { name: 'Guardar gasolinera' }));
+    expect(await screen.findByRole('status')).toHaveTextContent('Gasolinera Pemex Silao creada.');
+    expect(calls.posts('gasolineras')[0]!.body).toEqual({
+      name: 'Pemex Silao',
+      lat: 21.3,
+      lng: -101.8,
+    });
+
+    // (b) El proveedor falla: el respaldo reemplaza el mapa y su clic captura.
+    await user.click(screen.getByRole('button', { name: '+ Nueva gasolinera' }));
+    await user.click(screen.getByTestId('trigger-pin-maps-error'));
+    const fallback = await screen.findByTestId('map-fallback');
+    expect(screen.queryByTestId('mock-google-map')).not.toBeInTheDocument();
+
+    fireEvent.click(fallback, { clientX: 350, clientY: 210 });
+    expect((screen.getByLabelText(/^Latitud/) as HTMLInputElement).value).toBe('21.104210');
+    expect((screen.getByLabelText(/^Longitud/) as HTMLInputElement).value).toBe('-101.621840');
+    expect(screen.getByText('Capturado')).toBeInTheDocument();
+
+    vi.doUnmock('@vis.gl/react-google-maps');
+    vi.unstubAllEnvs();
   });
 
   it('oculta la entrada y redirige a otro rol fuera de /admin/catalogos', async () => {

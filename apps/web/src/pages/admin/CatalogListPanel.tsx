@@ -76,6 +76,8 @@ export interface CatalogListSpec {
   pinLabel?: string;
   /** Letra del pin en el mapa de respaldo. */
   pinLetter?: string;
+  /** Instrucción del bloque de pin, propia de cada lista. */
+  pinHint?: string;
   empty: {
     title: string;
     consequence: string;
@@ -234,7 +236,11 @@ export function CatalogListPanel(props: CatalogListPanelProps) {
       for (const [path, messages] of Object.entries(err.fields)) {
         const key = path.split('.').pop() ?? path;
         const first = messages[0];
-        if (first) next[key] = first;
+        if (!first) continue;
+        // `lat`/`lng` no tienen campo propio: el bloque de pin muestra el
+        // mensaje de la coordenada bajo el bloque como error del pin.
+        const target = key === 'lat' || key === 'lng' ? 'pin' : key;
+        next[target] = next[target] ?? first;
       }
       if (markFields) setFieldErrors(next);
       // El pin habla por su propio campo: la franja repite lo que dijo la API
@@ -333,7 +339,8 @@ export function CatalogListPanel(props: CatalogListPanelProps) {
   };
 
   const columnCount =
-    4 + (spec.secondaryColumn ? 1 : 0) + (spec.extraColumns?.length ?? 0);  const inputFields = spec.fields.filter((field) => field.kind !== 'pin');
+    4 + (spec.secondaryColumn ? 1 : 0) + (spec.extraColumns?.length ?? 0);
+  const inputFields = spec.fields.filter((field) => field.kind !== 'pin');
   const pinField = spec.fields.find((field) => field.kind === 'pin') ?? null;
   const formColumns =
     inputFields.length <= 1
@@ -435,6 +442,7 @@ export function CatalogListPanel(props: CatalogListPanelProps) {
                 key={`${inputPrefix}-${editingId ?? 'new'}`}
                 idPrefix={`${inputPrefix}-pin`}
                 pinLabel={spec.pinLabel ?? 'Pin'}
+                pinHint={spec.pinHint}
                 name={(values.name ?? values.fullName ?? '').trim()}
                 letter={spec.pinLetter}
                 latValue={values.lat ?? ''}
