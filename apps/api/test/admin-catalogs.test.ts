@@ -1,0 +1,937 @@
+import crypto from 'node:crypto';
+import { describe, expect, it } from 'vitest';
+import type { Pool } from 'pg';
+import type { Role } from '@geokontrol/core';
+import { buildApp } from '../src/app.js';
+import { createSession, SESSION_COOKIE_NAME } from '../src/auth/session.js';
+
+interface UserRecord {
+  id: string;
+  username: string;
+  full_name: string;
+  role: Role;
+  status: 'active' | 'inactive';
+  must_change_password: boolean;
+}
+
+interface SessionRecord {
+  id: string;
+  user_id: string;
+  token_hash: Buffer;
+  created_at: Date;
+  last_activity_at: Date;
+  expires_at: Date;
+  max_expires_at: Date;
+  revoked_at: Date | null;
+}
+
+interface AuditFields {
+  created_by: string | null;
+  created_at: Date;
+  updated_by: string | null;
+  updated_at: Date;
+}
+
+interface UnitRecord extends AuditFields {
+  id: string;
+  code: string;
+  plate: string | null;
+  is_active: boolean;
+}
+
+interface OperatorRecord extends AuditFields {
+  id: string;
+  full_name: string;
+  phone: string | null;
+  is_active: boolean;
+}
+
+interface AssistantRecord extends AuditFields {
+  id: string;
+  full_name: string;
+  is_active: boolean;
+}
+
+interface FuelStationRecord extends AuditFields {
+  id: string;
+  name: string;
+  lat: string;
+  lng: string;
+  is_active: boolean;
+}
+
+interface WarehouseRecord extends AuditFields {
+  id: string;
+  name: string;
+  lat: string;
+  lng: string;
+  loading_minutes: number;
+  is_active: boolean;
+}
+
+interface CompanyRecord {
+  id: 1;
+  dist_center_lat: string | null;
+  dist_center_lng: string | null;
+  stop_service_minutes: number;
+  dispatch_reservation_minutes: number;
+  dispatch_settings_updated_by: string | null;
+  dispatch_settings_updated_at: Date | null;
+}
+
+const emptyResult = (rows: unknown[] = []) => ({ rows, rowCount: rows.length });
+
+function duplicateKeyError(): Error & { code: string } {
+  const error = new Error('duplicate key value violates unique constraint "units_code_uidx"') as Error & {
+    code: string;
+  };
+  error.code = '23505';
+  return error;
+}
+
+/**
+ * Doble de `Pool` en memoria por coincidencia de SQL, como `routes.test.ts`.
+ * Emula la fila única de empresa, las cinco tablas del catálogo y la resolución
+ * del autor por `COALESCE(updated_by, created_by)`.
+ */
+function createCatalogPool() {
+  const users = new Map<string, UserRecord>();
+  const sessions = new Map<string, SessionRecord>();
+  const units = new Map<string, UnitRecord>();
+  const operators = new Map<string, OperatorRecord>();
+  const assistants = new Map<string, AssistantRecord>();
+  const fuelStations = new Map<string, FuelStationRecord>();
+  const warehouses = new Map<string, WarehouseRecord>();
+  let company: CompanyRecord | null = null;
+  let txLock: Promise<void> = Promise.resolve();
+
+  const authorName = (row: AuditFields): string | null => {
+    const id = row.updated_by ?? row.created_by;
+    return id ? (users.get(id)?.full_name ?? null) : null;
+  };
+
+  const runQuery = async (sql: string, params: unknown[] = []) => {
+    const normalized = sql.replace(/\s+/g, ' ').trim();
+
+    /* ------------------------------- auth -------------------------------- */
+    if (normalized === 'SELECT 1') {
+      return emptyResult([{ '?column?': 1 }]);
+    }
+
+    if (normalized.startsWith('INSERT INTO sessions (')) {
+      const userId = String(params[0]);
+      const user = users.get(userId);
+      if (!user || user.status !== 'active') return emptyResult();
+      const now = new Date();
+      const session: SessionRecord = {
+        id: crypto.randomUUID(),
+        user_id: userId,
+        token_hash: params[1] as Buffer,
+        created_at: now,
+        last_activity_at: now,
+        expires_at: new Date(now.getTime() + 12 * 3600_000),
+        max_expires_at: new Date(now.getTime() + 7 * 86400_000),
+        revoked_at: null,
+      };
+      sessions.set(session.id, session);
+      return emptyResult([{ expires_at: session.expires_at, max_expires_at: session.max_expires_at }]);
+    }
+
+    if (normalized.startsWith('WITH valid_session AS')) {
+      const tokenHash = params[0] as Buffer;
+      const now = new Date();
+      const session = [...sessions.values()].find(
+        (candidate) =>
+          candidate.token_hash.equals(tokenHash) &&
+          candidate.revoked_at === null &&
+          candidate.expires_at > now &&
+          candidate.max_expires_at > now,
+      );
+      if (!session) return emptyResult();
+      const user = users.get(session.user_id);
+      if (!user || user.status !== 'active') return emptyResult();
+      session.last_activity_at = now;
+      return emptyResult([
+        {
+          session_id: session.id,
+          expires_at: session.expires_at,
+          user_id: user.id,
+          username: user.username,
+          full_name: user.full_name,
+          role: user.role,
+          must_change_password: user.must_change_password,
+        },
+      ]);
+    }
+
+    /* -------------------- lectura de administración ---------------------- */
+    if (
+      normalized.startsWith(
+        'SELECT u.id, u.code, u.plate, u.is_active, u.updated_at, a.full_name AS updated_by_name FROM units u',
+      )
+    ) {
+      const rows = [...units.values()]
+        .sort((left, right) => (left.code < right.code ? -1 : left.code > right.code ? 1 : 0))
+        .map((unit) => ({ ...unit, updated_by_name: authorName(unit) }));
+      return emptyResult(rows);
+    }
+
+    if (
+      normalized.startsWith(
+        'SELECT o.id, o.full_name, o.phone, o.is_active, o.updated_at, a.full_name AS updated_by_name FROM operators o',
+      )
+    ) {
+      const rows = [...operators.values()]
+        .sort((left, right) => left.full_name.localeCompare(right.full_name))
+        .map((operator) => ({ ...operator, updated_by_name: authorName(operator) }));
+      return emptyResult(rows);
+    }
+
+    if (
+      normalized.startsWith(
+        'SELECT s.id, s.full_name, s.is_active, s.updated_at, a.full_name AS updated_by_name FROM assistants s',
+      )
+    ) {
+      const rows = [...assistants.values()]
+        .sort((left, right) => left.full_name.localeCompare(right.full_name))
+        .map((assistant) => ({ ...assistant, updated_by_name: authorName(assistant) }));
+      return emptyResult(rows);
+    }
+
+    if (
+      normalized.startsWith(
+        'SELECT f.id, f.name, f.lat, f.lng, f.is_active, f.updated_at, a.full_name AS updated_by_name FROM fuel_stations f',
+      )
+    ) {
+      const rows = [...fuelStations.values()]
+        .sort((left, right) => left.name.localeCompare(right.name))
+        .map((station) => ({ ...station, updated_by_name: authorName(station) }));
+      return emptyResult(rows);
+    }
+
+    if (
+      normalized.startsWith(
+        'SELECT w.id, w.name, w.lat, w.lng, w.loading_minutes, w.is_active, w.updated_at, a.full_name AS updated_by_name FROM warehouses w',
+      )
+    ) {
+      const rows = [...warehouses.values()]
+        .sort((left, right) => left.name.localeCompare(right.name))
+        .map((warehouse) => ({ ...warehouse, updated_by_name: authorName(warehouse) }));
+      return emptyResult(rows);
+    }
+
+    if (
+      normalized.startsWith(
+        'SELECT c.stop_service_minutes, c.dispatch_reservation_minutes, c.dispatch_settings_updated_at',
+      )
+    ) {
+      if (!company) return emptyResult();
+      return emptyResult([
+        {
+          stop_service_minutes: company.stop_service_minutes,
+          dispatch_reservation_minutes: company.dispatch_reservation_minutes,
+          dispatch_settings_updated_at: company.dispatch_settings_updated_at,
+          updated_by_name: company.dispatch_settings_updated_by
+            ? (users.get(company.dispatch_settings_updated_by)?.full_name ?? null)
+            : null,
+        },
+      ]);
+    }
+
+    /* ------------------- lectura del despacho (solo activas) ------------- */
+    if (normalized.startsWith('SELECT id, code, plate, is_active FROM units WHERE is_active = true')) {
+      const rows = [...units.values()]
+        .filter((unit) => unit.is_active)
+        .sort((left, right) => (left.code < right.code ? -1 : left.code > right.code ? 1 : 0));
+      return emptyResult(rows);
+    }
+
+    if (
+      normalized.startsWith(
+        'SELECT id, full_name, phone, is_active FROM operators WHERE is_active = true',
+      )
+    ) {
+      return emptyResult(
+        [...operators.values()]
+          .filter((operator) => operator.is_active)
+          .sort((left, right) => left.full_name.localeCompare(right.full_name)),
+      );
+    }
+
+    if (
+      normalized.startsWith('SELECT id, full_name, is_active FROM assistants WHERE is_active = true')
+    ) {
+      return emptyResult(
+        [...assistants.values()]
+          .filter((assistant) => assistant.is_active)
+          .sort((left, right) => left.full_name.localeCompare(right.full_name)),
+      );
+    }
+
+    if (
+      normalized.startsWith(
+        'SELECT id, name, lat, lng, is_active FROM fuel_stations WHERE is_active = true',
+      )
+    ) {
+      return emptyResult([...fuelStations.values()].filter((station) => station.is_active));
+    }
+
+    if (
+      normalized.startsWith(
+        'SELECT id, name, lat, lng, loading_minutes, is_active FROM warehouses WHERE is_active = true',
+      )
+    ) {
+      return emptyResult([...warehouses.values()].filter((warehouse) => warehouse.is_active));
+    }
+
+    if (normalized.startsWith('SELECT dist_center_lat, dist_center_lng, stop_service_minutes')) {
+      if (!company) return emptyResult();
+      return emptyResult([
+        {
+          dist_center_lat: company.dist_center_lat,
+          dist_center_lng: company.dist_center_lng,
+          stop_service_minutes: company.stop_service_minutes,
+          dispatch_reservation_minutes: company.dispatch_reservation_minutes,
+        },
+      ]);
+    }
+
+    /* ------------------------------ unidades ----------------------------- */
+    if (normalized.startsWith('INSERT INTO units (code, plate, created_by, updated_by)')) {
+      const code = String(params[0]);
+      if ([...units.values()].some((unit) => unit.code === code)) {
+        throw duplicateKeyError();
+      }
+      const now = new Date();
+      const unit: UnitRecord = {
+        id: crypto.randomUUID(),
+        code,
+        plate: (params[1] as string | null) ?? null,
+        is_active: true,
+        // El INSERT envía el autor en $3 para created_by y updated_by.
+        created_by: String(params[2]),
+        created_at: now,
+        updated_by: String(params[2]),
+        updated_at: now,
+      };
+      units.set(unit.id, unit);
+      return emptyResult([unit]);
+    }
+
+    if (
+      normalized.startsWith(
+        'SELECT id, code, plate, is_active, updated_at FROM units WHERE id = $1 FOR UPDATE',
+      )
+    ) {
+      const unit = units.get(String(params[0]));
+      return emptyResult(unit ? [unit] : []);
+    }
+
+    if (normalized.startsWith('UPDATE units SET code = $2,')) {
+      const unit = units.get(String(params[0]));
+      if (!unit) return emptyResult();
+      const code = String(params[1]);
+      if ([...units.values()].some((candidate) => candidate.id !== unit.id && candidate.code === code)) {
+        throw duplicateKeyError();
+      }
+      unit.code = code;
+      unit.plate = (params[2] as string | null) ?? null;
+      unit.is_active = Boolean(params[3]);
+      unit.updated_by = String(params[4]);
+      unit.updated_at = new Date();
+      return emptyResult([unit]);
+    }
+
+    /* ----------------------------- operadores ---------------------------- */
+    if (
+      normalized.startsWith('INSERT INTO operators (full_name, phone, created_by, updated_by)')
+    ) {
+      const now = new Date();
+      const operator: OperatorRecord = {
+        id: crypto.randomUUID(),
+        full_name: String(params[0]),
+        phone: (params[1] as string | null) ?? null,
+        is_active: true,
+        // El INSERT envía el autor en $3 para created_by y updated_by.
+        created_by: String(params[2]),
+        created_at: now,
+        updated_by: String(params[2]),
+        updated_at: now,
+      };
+      operators.set(operator.id, operator);
+      return emptyResult([operator]);
+    }
+
+    if (
+      normalized.startsWith(
+        'SELECT id, full_name, phone, is_active, updated_at FROM operators WHERE id = $1 FOR UPDATE',
+      )
+    ) {
+      const operator = operators.get(String(params[0]));
+      return emptyResult(operator ? [operator] : []);
+    }
+
+    if (normalized.startsWith('UPDATE operators SET full_name = $2,')) {
+      const operator = operators.get(String(params[0]));
+      if (!operator) return emptyResult();
+      operator.full_name = String(params[1]);
+      operator.phone = (params[2] as string | null) ?? null;
+      operator.is_active = Boolean(params[3]);
+      operator.updated_by = String(params[4]);
+      operator.updated_at = new Date();
+      return emptyResult([operator]);
+    }
+
+    /* ------------------------------ ayudantes ---------------------------- */
+    if (normalized.startsWith('INSERT INTO assistants (full_name, created_by, updated_by)')) {
+      const now = new Date();
+      const assistant: AssistantRecord = {
+        id: crypto.randomUUID(),
+        full_name: String(params[0]),
+        is_active: true,
+        // El INSERT envía el autor en $2 para created_by y updated_by.
+        created_by: String(params[1]),
+        created_at: now,
+        updated_by: String(params[1]),
+        updated_at: now,
+      };
+      assistants.set(assistant.id, assistant);
+      return emptyResult([assistant]);
+    }
+
+    if (
+      normalized.startsWith(
+        'SELECT id, full_name, is_active, updated_at FROM assistants WHERE id = $1 FOR UPDATE',
+      )
+    ) {
+      const assistant = assistants.get(String(params[0]));
+      return emptyResult(assistant ? [assistant] : []);
+    }
+
+    if (normalized.startsWith('UPDATE assistants SET full_name = $2,')) {
+      const assistant = assistants.get(String(params[0]));
+      if (!assistant) return emptyResult();
+      assistant.full_name = String(params[1]);
+      assistant.is_active = Boolean(params[2]);
+      assistant.updated_by = String(params[3]);
+      assistant.updated_at = new Date();
+      return emptyResult([assistant]);
+    }
+
+    throw new Error(`Unhandled query in fake pool: ${normalized}`);
+  };
+
+  const pool = {
+    users,
+    sessions,
+    units,
+    operators,
+    assistants,
+    fuelStations,
+    warehouses,
+    setCompany(next: CompanyRecord | null) {
+      company = next;
+    },
+    query: (sql: string, params?: unknown[]) => runQuery(sql, params),
+    connect: async () => {
+      let releasePrev!: () => void;
+      const prev = txLock;
+      txLock = new Promise<void>((resolve) => {
+        releasePrev = resolve;
+      });
+      await prev;
+      return {
+        query: async (sql: string, params?: unknown[]) => {
+          if (sql === 'BEGIN' || sql === 'COMMIT' || sql === 'ROLLBACK') {
+            return emptyResult();
+          }
+          return runQuery(sql, params);
+        },
+        release: () => {
+          releasePrev();
+        },
+      };
+    },
+    end: async () => undefined,
+  };
+
+  return pool as unknown as Pool & typeof pool;
+}
+
+type CatalogPool = ReturnType<typeof createCatalogPool>;
+
+async function seedUser(
+  pool: CatalogPool,
+  options: { username: string; fullName: string; role: Role },
+): Promise<UserRecord> {
+  const user: UserRecord = {
+    id: crypto.randomUUID(),
+    username: options.username,
+    full_name: options.fullName,
+    role: options.role,
+    status: 'active',
+    must_change_password: false,
+  };
+  pool.users.set(user.id, user);
+  return user;
+}
+
+function seedUnit(
+  pool: CatalogPool,
+  options: { code: string; plate?: string | null; isActive?: boolean; createdBy?: string | null },
+): UnitRecord {
+  const now = new Date();
+  const unit: UnitRecord = {
+    id: crypto.randomUUID(),
+    code: options.code,
+    plate: options.plate ?? null,
+    is_active: options.isActive ?? true,
+    created_by: options.createdBy ?? null,
+    created_at: now,
+    updated_by: null,
+    updated_at: now,
+  };
+  pool.units.set(unit.id, unit);
+  return unit;
+}
+
+function seedOperator(
+  pool: CatalogPool,
+  options: { fullName: string; phone?: string | null; isActive?: boolean },
+): OperatorRecord {
+  const now = new Date();
+  const operator: OperatorRecord = {
+    id: crypto.randomUUID(),
+    full_name: options.fullName,
+    phone: options.phone ?? null,
+    is_active: options.isActive ?? true,
+    created_by: null,
+    created_at: now,
+    updated_by: null,
+    updated_at: now,
+  };
+  pool.operators.set(operator.id, operator);
+  return operator;
+}
+
+function seedAssistant(
+  pool: CatalogPool,
+  options: { fullName: string; isActive?: boolean },
+): AssistantRecord {
+  const now = new Date();
+  const assistant: AssistantRecord = {
+    id: crypto.randomUUID(),
+    full_name: options.fullName,
+    is_active: options.isActive ?? true,
+    created_by: null,
+    created_at: now,
+    updated_by: null,
+    updated_at: now,
+  };
+  pool.assistants.set(assistant.id, assistant);
+  return assistant;
+}
+
+function seedWarehouse(pool: CatalogPool, name: string, loadingMinutes = 30): WarehouseRecord {
+  const now = new Date();
+  const warehouse: WarehouseRecord = {
+    id: crypto.randomUUID(),
+    name,
+    lat: '21.130800',
+    lng: '-101.690500',
+    loading_minutes: loadingMinutes,
+    is_active: true,
+    created_by: null,
+    created_at: now,
+    updated_by: null,
+    updated_at: now,
+  };
+  pool.warehouses.set(warehouse.id, warehouse);
+  return warehouse;
+}
+
+async function setup() {
+  const pool = createCatalogPool();
+  const admin = await seedUser(pool, {
+    username: 'r.salazar',
+    fullName: 'Roberto Salazar',
+    role: 'administrador',
+  });
+  const supervisor = await seedUser(pool, {
+    username: 's.catalogos',
+    fullName: 'Ana Torres',
+    role: 'supervisor',
+  });
+  const app = await buildApp({ pool, cookieSecure: false });
+
+  const adminSession = await createSession(pool, admin.id);
+  const supervisorSession = await createSession(pool, supervisor.id);
+
+  return {
+    app,
+    pool,
+    admin,
+    supervisor,
+    adminCookie: { [SESSION_COOKIE_NAME]: adminSession!.rawToken },
+    supervisorCookie: { [SESSION_COOKIE_NAME]: supervisorSession!.rawToken },
+  };
+}
+
+type Ctx = Awaited<ReturnType<typeof setup>>;
+
+describe('E09-S1 administración de catálogos operativos (doble de Pool)', () => {
+  it('responde 403 FORBIDDEN a un rol que no es administrador', async () => {
+    const ctx: Ctx = await setup();
+    const unit = seedUnit(ctx.pool, { code: 'U-01' });
+
+    const read = await ctx.app.inject({
+      method: 'GET',
+      url: '/api/v1/admin/catalogos',
+      cookies: ctx.supervisorCookie,
+    });
+    expect(read.statusCode).toBe(403);
+    expect(read.json().code).toBe('FORBIDDEN');
+
+    const create = await ctx.app.inject({
+      method: 'POST',
+      url: '/api/v1/admin/catalogos/unidades',
+      cookies: ctx.supervisorCookie,
+      payload: { code: 'U-02' },
+    });
+    expect(create.statusCode).toBe(403);
+    expect(create.json().code).toBe('FORBIDDEN');
+    expect(ctx.pool.units.size).toBe(1);
+
+    const patch = await ctx.app.inject({
+      method: 'PATCH',
+      url: `/api/v1/admin/catalogos/unidades/${unit.id}`,
+      cookies: ctx.supervisorCookie,
+      payload: { isActive: false },
+    });
+    expect(patch.statusCode).toBe(403);
+    expect(patch.json().code).toBe('FORBIDDEN');
+    expect(ctx.pool.units.get(unit.id)!.is_active).toBe(true);
+
+    await ctx.app.close();
+  });
+
+  it('lista unidades por código y el resto por nombre, con activas, inactivas y autor resuelto', async () => {
+    const ctx: Ctx = await setup();
+    seedUnit(ctx.pool, { code: 'U-2', plate: 'JHM-1', createdBy: ctx.admin.id });
+    seedUnit(ctx.pool, { code: 'U-10' });
+    seedUnit(ctx.pool, { code: 'U-3', isActive: false, createdBy: ctx.admin.id });
+    seedOperator(ctx.pool, { fullName: 'Zoe Ramírez', phone: '477 111 2222' });
+    seedOperator(ctx.pool, { fullName: 'Ana Torres', isActive: false });
+    seedAssistant(ctx.pool, { fullName: 'Miriam Cruz' });
+    seedWarehouse(ctx.pool, 'Bodega Norte', 45);
+
+    const res = await ctx.app.inject({
+      method: 'GET',
+      url: '/api/v1/admin/catalogos',
+      cookies: ctx.adminCookie,
+    });
+    expect(res.statusCode).toBe(200);
+    const body = res.json();
+
+    expect(body.units.map((unit: { code: string }) => unit.code)).toEqual(['U-10', 'U-2', 'U-3']);
+    expect(body.units[1].isActive).toBe(true);
+    expect(body.units[2].isActive).toBe(false);
+    expect(body.units[0].updatedByName).toBeNull();
+    expect(body.units[1].updatedByName).toBe('Roberto Salazar');
+    expect(body.units[0].updatedAt).toMatch(/^\d{4}-\d{2}-\d{2}T/);
+
+    expect(body.operators.map((operator: { fullName: string }) => operator.fullName)).toEqual([
+      'Ana Torres',
+      'Zoe Ramírez',
+    ]);
+    expect(body.operators[0].isActive).toBe(false);
+    expect(body.assistants.map((assistant: { fullName: string }) => assistant.fullName)).toEqual([
+      'Miriam Cruz',
+    ]);
+    expect(body.warehouses[0]).toMatchObject({ name: 'Bodega Norte', loadingMinutes: 45 });
+
+    // Sin fila de empresa, los parámetros caen al respaldo y no hay autor.
+    expect(body.settings).toEqual({
+      stopServiceMinutes: 15,
+      dispatchReservationMinutes: 20,
+      updatedAt: null,
+      updatedByName: null,
+    });
+
+    await ctx.app.close();
+  });
+
+  it('da de alta y edita unidades, operadores y ayudantes con autor y hora', async () => {
+    const ctx: Ctx = await setup();
+
+    const created = await ctx.app.inject({
+      method: 'POST',
+      url: '/api/v1/admin/catalogos/unidades',
+      cookies: ctx.adminCookie,
+      payload: { code: ' U-05 ', plate: 'JHM-3350-D' },
+    });
+    expect(created.statusCode).toBe(201);
+    const createdUnit = created.json();
+    expect(createdUnit).toMatchObject({
+      code: 'U-05',
+      plate: 'JHM-3350-D',
+      isActive: true,
+      updatedByName: 'Roberto Salazar',
+    });
+    expect(createdUnit.updatedAt).toMatch(/^\d{4}-\d{2}-\d{2}T/);
+
+    // La lista resuelve el autor de la fila recién insertada (E09-REQ-26).
+    const listedAfterCreate = await ctx.app.inject({
+      method: 'GET',
+      url: '/api/v1/admin/catalogos',
+      cookies: ctx.adminCookie,
+    });
+    expect(listedAfterCreate.statusCode).toBe(200);
+    expect(
+      listedAfterCreate
+        .json()
+        .units.find((unit: { id: string }) => unit.id === createdUnit.id),
+    ).toMatchObject({ code: 'U-05', updatedByName: 'Roberto Salazar' });
+
+    const updated = await ctx.app.inject({
+      method: 'PATCH',
+      url: `/api/v1/admin/catalogos/unidades/${createdUnit.id}`,
+      cookies: ctx.adminCookie,
+      payload: { code: 'U-06', plate: null },
+    });
+    expect(updated.statusCode).toBe(200);
+    expect(updated.json()).toMatchObject({
+      id: createdUnit.id,
+      code: 'U-06',
+      plate: null,
+      isActive: true,
+      updatedByName: 'Roberto Salazar',
+    });
+
+    const duplicate = await ctx.app.inject({
+      method: 'POST',
+      url: '/api/v1/admin/catalogos/unidades',
+      cookies: ctx.adminCookie,
+      payload: { code: 'U-06' },
+    });
+    expect(duplicate.statusCode).toBe(409);
+    expect(duplicate.json().code).toBe('UNIT_CODE_TAKEN');
+    expect(duplicate.json().fields.code[0]).toContain('El código U-06 ya existe en otra unidad.');
+
+    seedUnit(ctx.pool, { code: 'U-07' });
+    const duplicateOnEdit = await ctx.app.inject({
+      method: 'PATCH',
+      url: `/api/v1/admin/catalogos/unidades/${createdUnit.id}`,
+      cookies: ctx.adminCookie,
+      payload: { code: 'U-07' },
+    });
+    expect(duplicateOnEdit.statusCode).toBe(409);
+    expect(duplicateOnEdit.json().code).toBe('UNIT_CODE_TAKEN');
+    expect(ctx.pool.units.get(createdUnit.id)!.code).toBe('U-06');
+
+    const operator = await ctx.app.inject({
+      method: 'POST',
+      url: '/api/v1/admin/catalogos/operadores',
+      cookies: ctx.adminCookie,
+      payload: { fullName: 'Luis Ramírez', phone: '477 555 1122' },
+    });
+    expect(operator.statusCode).toBe(201);
+    expect(operator.json()).toMatchObject({ fullName: 'Luis Ramírez', phone: '477 555 1122' });
+
+    const operatorWithoutPhone = await ctx.app.inject({
+      method: 'POST',
+      url: '/api/v1/admin/catalogos/operadores',
+      cookies: ctx.adminCookie,
+      payload: { fullName: 'Sin Teléfono' },
+    });
+    expect(operatorWithoutPhone.statusCode).toBe(201);
+    expect(operatorWithoutPhone.json().phone).toBeNull();
+
+    const renamedOperator = await ctx.app.inject({
+      method: 'PATCH',
+      url: `/api/v1/admin/catalogos/operadores/${operator.json().id}`,
+      cookies: ctx.adminCookie,
+      payload: { fullName: 'Luis Ramírez Cornejo' },
+    });
+    expect(renamedOperator.statusCode).toBe(200);
+    expect(renamedOperator.json().fullName).toBe('Luis Ramírez Cornejo');
+    expect(renamedOperator.json().phone).toBe('477 555 1122');
+
+    const assistant = await ctx.app.inject({
+      method: 'POST',
+      url: '/api/v1/admin/catalogos/ayudantes',
+      cookies: ctx.adminCookie,
+      payload: { fullName: 'Jorge Salas' },
+    });
+    expect(assistant.statusCode).toBe(201);
+    expect(assistant.json()).toMatchObject({ fullName: 'Jorge Salas', isActive: true });
+
+    const renamedAssistant = await ctx.app.inject({
+      method: 'PATCH',
+      url: `/api/v1/admin/catalogos/ayudantes/${assistant.json().id}`,
+      cookies: ctx.adminCookie,
+      payload: { fullName: 'Jorge Salas Ruiz' },
+    });
+    expect(renamedAssistant.statusCode).toBe(200);
+    expect(renamedAssistant.json().fullName).toBe('Jorge Salas Ruiz');
+
+    await ctx.app.close();
+  });
+
+  it('rechaza el alta sin el campo obligatorio, el PATCH vacío y el id inexistente', async () => {
+    const ctx: Ctx = await setup();
+
+    const unitWithoutCode = await ctx.app.inject({
+      method: 'POST',
+      url: '/api/v1/admin/catalogos/unidades',
+      cookies: ctx.adminCookie,
+      payload: { plate: 'JHM-0001' },
+    });
+    expect(unitWithoutCode.statusCode).toBe(400);
+    expect(unitWithoutCode.json().code).toBe('VALIDATION_ERROR');
+    expect(unitWithoutCode.json().fields.code).toBeDefined();
+
+    const operatorWithoutName = await ctx.app.inject({
+      method: 'POST',
+      url: '/api/v1/admin/catalogos/operadores',
+      cookies: ctx.adminCookie,
+      payload: { phone: '477 000 0000' },
+    });
+    expect(operatorWithoutName.statusCode).toBe(400);
+    expect(operatorWithoutName.json().fields.fullName).toBeDefined();
+
+    const assistantWithoutName = await ctx.app.inject({
+      method: 'POST',
+      url: '/api/v1/admin/catalogos/ayudantes',
+      cookies: ctx.adminCookie,
+      payload: {},
+    });
+    expect(assistantWithoutName.statusCode).toBe(400);
+    expect(assistantWithoutName.json().fields.fullName).toBeDefined();
+
+    const unknown = crypto.randomUUID();
+    const emptyPatch = await ctx.app.inject({
+      method: 'PATCH',
+      url: `/api/v1/admin/catalogos/ayudantes/${unknown}`,
+      cookies: ctx.adminCookie,
+      payload: {},
+    });
+    expect(emptyPatch.statusCode).toBe(400);
+    expect(emptyPatch.json().code).toBe('EMPTY_PATCH_PAYLOAD');
+
+    const notFoundPatch = await ctx.app.inject({
+      method: 'PATCH',
+      url: `/api/v1/admin/catalogos/ayudantes/${unknown}`,
+      cookies: ctx.adminCookie,
+      payload: { fullName: 'Nadie' },
+    });
+    expect(notFoundPatch.statusCode).toBe(404);
+    expect(notFoundPatch.json().code).toBe('CATALOG_ENTRY_NOT_FOUND');
+
+    await ctx.app.close();
+  });
+
+  it('desactiva y reactiva sin borrar, y el despacho solo ofrece activas al instante', async () => {
+    const ctx: Ctx = await setup();
+    const unit = seedUnit(ctx.pool, { code: 'U-01' });
+    const assistant = seedAssistant(ctx.pool, { fullName: 'Miriam Cruz' });
+    seedUnit(ctx.pool, { code: 'U-02', isActive: false });
+
+    const deactivated = await ctx.app.inject({
+      method: 'PATCH',
+      url: `/api/v1/admin/catalogos/unidades/${unit.id}`,
+      cookies: ctx.adminCookie,
+      payload: { isActive: false },
+    });
+    expect(deactivated.statusCode).toBe(200);
+    expect(deactivated.json().isActive).toBe(false);
+    // La baja es lógica: la fila sigue existiendo.
+    expect(ctx.pool.units.get(unit.id)!.is_active).toBe(false);
+
+    const dispatchAfterDeactivate = await ctx.app.inject({
+      method: 'GET',
+      url: '/api/v1/dispatch/catalogs',
+      cookies: ctx.supervisorCookie,
+    });
+    expect(dispatchAfterDeactivate.statusCode).toBe(200);
+    expect(dispatchAfterDeactivate.json().units).toEqual([]);
+
+    const reactivated = await ctx.app.inject({
+      method: 'PATCH',
+      url: `/api/v1/admin/catalogos/unidades/${unit.id}`,
+      cookies: ctx.adminCookie,
+      payload: { isActive: true },
+    });
+    expect(reactivated.statusCode).toBe(200);
+    expect(reactivated.json().isActive).toBe(true);
+
+    const createdAssistant = await ctx.app.inject({
+      method: 'POST',
+      url: '/api/v1/admin/catalogos/ayudantes',
+      cookies: ctx.adminCookie,
+      payload: { fullName: 'Nuevo Ayudante' },
+    });
+    expect(createdAssistant.statusCode).toBe(201);
+
+    const dispatchActive = await ctx.app.inject({
+      method: 'GET',
+      url: '/api/v1/dispatch/catalogs',
+      cookies: ctx.supervisorCookie,
+    });
+    const active = dispatchActive.json();
+    expect(active.units.map((row: { code: string }) => row.code)).toEqual(['U-01']);
+    expect(active.assistants.map((row: { fullName: string }) => row.fullName)).toEqual([
+      'Miriam Cruz',
+      'Nuevo Ayudante',
+    ]);
+
+    const deactivatedAssistant = await ctx.app.inject({
+      method: 'PATCH',
+      url: `/api/v1/admin/catalogos/ayudantes/${assistant.id}`,
+      cookies: ctx.adminCookie,
+      payload: { isActive: false },
+    });
+    expect(deactivatedAssistant.statusCode).toBe(200);
+
+    const dispatchAfterAssistant = await ctx.app.inject({
+      method: 'GET',
+      url: '/api/v1/dispatch/catalogs',
+      cookies: ctx.supervisorCookie,
+    });
+    expect(
+      dispatchAfterAssistant
+        .json()
+        .assistants.map((row: { fullName: string }) => row.fullName),
+    ).toEqual(['Nuevo Ayudante']);
+
+    await ctx.app.close();
+  });
+
+  it('lee los parámetros vigentes con su autor y hora cuando la fila existe', async () => {
+    const ctx: Ctx = await setup();
+    ctx.pool.setCompany({
+      id: 1,
+      dist_center_lat: '21.104210',
+      dist_center_lng: '-101.621840',
+      stop_service_minutes: 20,
+      dispatch_reservation_minutes: 30,
+      dispatch_settings_updated_by: ctx.admin.id,
+      dispatch_settings_updated_at: new Date('2026-12-11T18:04:00.000Z'),
+    });
+
+    const res = await ctx.app.inject({
+      method: 'GET',
+      url: '/api/v1/admin/catalogos',
+      cookies: ctx.adminCookie,
+    });
+    expect(res.statusCode).toBe(200);
+    expect(res.json().settings).toEqual({
+      stopServiceMinutes: 20,
+      dispatchReservationMinutes: 30,
+      updatedAt: '2026-12-11T18:04:00.000Z',
+      updatedByName: 'Roberto Salazar',
+    });
+
+    await ctx.app.close();
+  });
+});

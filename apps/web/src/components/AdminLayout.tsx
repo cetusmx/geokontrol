@@ -88,6 +88,18 @@ export function AdminLayout({ children }: { children: React.ReactNode }) {
           >
             <span>Empresa y centro</span>
           </NavLink>
+          <NavLink
+            to="/admin/catalogos"
+            className={({ isActive }) =>
+              `gk-focus flex w-full items-center justify-between rounded-[8px] px-2.5 py-2 text-[13.5px] font-semibold ${
+                isActive
+                  ? 'bg-[var(--muted)] text-[var(--primary)] shadow-[inset_3px_0_0_var(--primary)]'
+                  : 'text-[var(--ink)] hover:bg-[var(--surface)]'
+              }`
+            }
+          >
+            <span>Catálogos operativos</span>
+          </NavLink>
           <div className="mt-auto rounded-[8px] border border-[var(--border)] bg-[var(--surface)] p-2.5 text-[11.5px] text-[var(--ink-muted)]">
             Sin permisos operativos ni de auditoría de viajes (<code>AD-14</code>).
           </div>

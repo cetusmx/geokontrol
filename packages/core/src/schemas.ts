@@ -820,6 +820,122 @@ export const DispatchCatalogsSchema = z.object({
 });
 export type DispatchCatalogs = z.infer<typeof DispatchCatalogsSchema>;
 
+/* ------------------------------------------------------------------ *
+ * Administración de catálogos operativos (E09-S1)
+ * ------------------------------------------------------------------ */
+
+/**
+ * Lectura de administración: las cinco listas con activas e inactivas y el
+ * nombre de quien hizo el último cambio, ya resuelto. El despacho conserva su
+ * lectura de solo activos (`DispatchCatalogsSchema`) sin tocarse.
+ */
+export const AdminUnitSchema = CatalogUnitSchema.extend({
+  updatedAt: z.string(),
+  updatedByName: z.string().nullable(),
+});
+export type AdminUnit = z.infer<typeof AdminUnitSchema>;
+
+export const AdminOperatorSchema = CatalogOperatorSchema.extend({
+  updatedAt: z.string(),
+  updatedByName: z.string().nullable(),
+});
+export type AdminOperator = z.infer<typeof AdminOperatorSchema>;
+
+export const AdminAssistantSchema = CatalogAssistantSchema.extend({
+  updatedAt: z.string(),
+  updatedByName: z.string().nullable(),
+});
+export type AdminAssistant = z.infer<typeof AdminAssistantSchema>;
+
+export const AdminFuelStationSchema = CatalogFuelStationSchema.extend({
+  updatedAt: z.string(),
+  updatedByName: z.string().nullable(),
+});
+export type AdminFuelStation = z.infer<typeof AdminFuelStationSchema>;
+
+export const AdminWarehouseSchema = CatalogWarehouseSchema.extend({
+  updatedAt: z.string(),
+  updatedByName: z.string().nullable(),
+});
+export type AdminWarehouse = z.infer<typeof AdminWarehouseSchema>;
+
+/** Dos parámetros del despacho con su autor y hora; `null` sin guardado aún. */
+export const AdminDispatchSettingsSchema = z.object({
+  stopServiceMinutes: z.number().int(),
+  dispatchReservationMinutes: z.number().int(),
+  updatedAt: z.string().nullable(),
+  updatedByName: z.string().nullable(),
+});
+export type AdminDispatchSettings = z.infer<typeof AdminDispatchSettingsSchema>;
+
+export const AdminCatalogsSchema = z.object({
+  units: z.array(AdminUnitSchema),
+  operators: z.array(AdminOperatorSchema),
+  assistants: z.array(AdminAssistantSchema),
+  fuelStations: z.array(AdminFuelStationSchema),
+  warehouses: z.array(AdminWarehouseSchema),
+  settings: AdminDispatchSettingsSchema,
+});
+export type AdminCatalogs = z.infer<typeof AdminCatalogsSchema>;
+
+const CatalogCodeSchema = z
+  .string()
+  .trim()
+  .min(1, 'Ingresa el código de la unidad.')
+  .max(50, 'El código no puede exceder 50 caracteres.');
+
+const CatalogFullNameSchema = z
+  .string()
+  .trim()
+  .min(2, 'Ingresa el nombre completo.')
+  .max(150, 'El nombre no puede exceder 150 caracteres.');
+
+export const CreateCatalogUnitRequestSchema = z.object({
+  code: CatalogCodeSchema,
+  plate: nullableTrimmed(30),
+});
+export type CreateCatalogUnitRequest = z.infer<typeof CreateCatalogUnitRequestSchema>;
+
+export const CreateCatalogOperatorRequestSchema = z.object({
+  fullName: CatalogFullNameSchema,
+  phone: nullableTrimmed(30),
+});
+export type CreateCatalogOperatorRequest = z.infer<typeof CreateCatalogOperatorRequestSchema>;
+
+export const CreateCatalogAssistantRequestSchema = z.object({
+  fullName: CatalogFullNameSchema,
+});
+export type CreateCatalogAssistantRequest = z.infer<typeof CreateCatalogAssistantRequestSchema>;
+
+/**
+ * Edición parcial. Un cuerpo vacío no lo rechaza Zod: la ruta responde
+ * `400 EMPTY_PATCH_PAYLOAD` como los pedidos, y `isActive` es la baja lógica.
+ */
+export const UpdateCatalogUnitRequestSchema = z.object({
+  code: CatalogCodeSchema.optional(),
+  plate: patchNullableTrimmed(30),
+  isActive: z.boolean().optional(),
+});
+export type UpdateCatalogUnitRequest = z.infer<typeof UpdateCatalogUnitRequestSchema>;
+
+export const UpdateCatalogOperatorRequestSchema = z.object({
+  fullName: CatalogFullNameSchema.optional(),
+  phone: patchNullableTrimmed(30),
+  isActive: z.boolean().optional(),
+});
+export type UpdateCatalogOperatorRequest = z.infer<typeof UpdateCatalogOperatorRequestSchema>;
+
+export const UpdateCatalogAssistantRequestSchema = z.object({
+  fullName: CatalogFullNameSchema.optional(),
+  isActive: z.boolean().optional(),
+});
+export type UpdateCatalogAssistantRequest = z.infer<typeof UpdateCatalogAssistantRequestSchema>;
+
+export const CatalogEntryIdParamsSchema = z.object({
+  id: z.string().uuid('ID del catálogo inválido.'),
+});
+
+
 export const PlanStopInputSchema = z.object({
   clientId: z.string().trim().min(1, 'clientId es obligatorio.').max(100),
   stopType: StopTypeSchema,

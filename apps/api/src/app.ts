@@ -13,6 +13,7 @@ import { authPlugin } from './auth/plugin.js';
 import { authRoutes } from './auth/routes.js';
 import { adminUsersRoutes } from './admin/users-routes.js';
 import { adminCompanyRoutes } from './admin/company-routes.js';
+import { adminCatalogRoutes } from './admin/catalog-routes.js';
 import { ordersRoutes } from './commercial/orders-routes.js';
 import { dispatchRoutes } from './dispatch/shipment-routes.js';
 import { tripRoutes } from './dispatch/trip-routes.js';
@@ -120,6 +121,10 @@ export async function buildApp(options: BuildAppOptions): Promise<FastifyInstanc
   });
 
   await app.register(adminCompanyRoutes, {
+    pool: options.pool,
+  });
+
+  await app.register(adminCatalogRoutes, {
     pool: options.pool,
   });
 

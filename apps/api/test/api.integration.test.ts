@@ -7,6 +7,7 @@ import type { Pool } from 'pg';
 import { buildApp } from '../src/app.js';
 import { createPool, verifyMigrationsApplied } from '../src/db.js';
 import { createSession, SESSION_COOKIE_NAME } from '../src/auth/session.js';
+import { hashPassword } from '../src/auth/password.js';
 import { seedInitialAdmin } from '../src/admin/seed.js';
 import { getTodayInTimezone } from '@geokontrol/core';
 
@@ -3484,5 +3485,336 @@ describe.skipIf(!TEST_DB_URL)('PostgreSQL 18 integration & concurrency suite', (
       cookies: { [SESSION_COOKIE_NAME]: vendorCookie },
     });
     expect(vendorList.statusCode).toBe(403);
+  }, 120_000);
+
+  it('supports E09-S1 catálogos: audit columns, resolved author, deactivation and open trip intact on PostgreSQL 18', async () => {
+    // Autosuficiente: esta prueba corre sola o después de las de E01/E02.
+    const existingAdmin = await pool.query<{ id: string }>(
+      `SELECT id FROM users WHERE lower(username) = 'r.salazar'`,
+    );
+    if (!existingAdmin.rows[0]) {
+      await seedInitialAdmin({
+        pool,
+        username: 'r.salazar',
+        fullName: 'Roberto Salazar',
+        password: 'AdminPassword123!',
+      });
+    }
+
+    // El pedido y el viaje exigen centro de distribución configurado.
+    await pool.query(
+      `INSERT INTO company_settings (
+         id, legal_name, trade_name, address_text, dist_center_lat, dist_center_lng
+       )
+       VALUES (1, 'Materiales del Bajío SA', 'Matriz Norte', 'Blvd Aeropuerto Km 3.2', 21.10421, -101.62184)
+       ON CONFLICT (id) DO UPDATE SET
+         dist_center_lat = EXCLUDED.dist_center_lat,
+         dist_center_lng = EXCLUDED.dist_center_lng`,
+    );
+
+    const ensureUser = async (
+      username: string,
+      fullName: string,
+      role: 'supervisor' | 'vendedor',
+    ): Promise<void> => {
+      const existing = await pool.query<{ id: string }>(
+        `SELECT id FROM users WHERE lower(username) = lower($1)`,
+        [username],
+      );
+      if (existing.rows[0]) return;
+      await pool.query(
+        `INSERT INTO users (
+           username, full_name, password_hash, role, status, must_change_password
+         )
+         VALUES ($1, $2, $3, $4, 'active', false)`,
+        [username, fullName, await hashPassword('CatalogFinal123!'), role],
+      );
+    };
+    await ensureUser('s.catalogos', 'Sofía Catálogos', 'supervisor');
+    await ensureUser('v.catalogos', 'Vendedor Catálogos', 'vendedor');
+
+    const login = async (username: string, password: string) => {
+      const res = await app.inject({
+        method: 'POST',
+        url: '/api/v1/auth/login',
+        payload: { username, password },
+      });
+      expect(res.statusCode).toBe(200);
+      return parseSetCookieValue(res.headers['set-cookie']);
+    };
+
+    const adminCookie = await login('r.salazar', 'AdminPassword123!');
+    const supervisorCookie = await login('s.catalogos', 'CatalogFinal123!');
+    const vendorCookie = await login('v.catalogos', 'CatalogFinal123!');
+    const adminAuth = { [SESSION_COOKIE_NAME]: adminCookie };
+    const supervisorAuth = { [SESSION_COOKIE_NAME]: supervisorCookie };
+    const vendorAuth = { [SESSION_COOKIE_NAME]: vendorCookie };
+
+    const adminRow = await pool.query<{ id: string }>(
+      `SELECT id FROM users WHERE lower(username) = 'r.salazar'`,
+    );
+    const adminId = adminRow.rows[0]!.id;
+
+    const osrmMockPlan = async (url: string) => {
+      const isTrip = url.includes('/trip/v1/driving/');
+      const path = url.split('/driving/')[1]!.split('?')[0]!;
+      const coordinateCount = path.split(';').length;
+      const legCount = isTrip ? coordinateCount : coordinateCount - 1;
+      const legs = Array.from({ length: legCount }, () => ({ duration: 600, distance: 9000 }));
+      const geometry = {
+        type: 'LineString',
+        coordinates: [
+          [-101.62184, 21.10421],
+          [-101.35, 21.3],
+          [-101.11, 21.43],
+        ],
+      };
+      if (isTrip) {
+        const stopCount = coordinateCount - 1;
+        const waypoints = [{ waypoint_index: 0 }];
+        for (let index = 0; index < stopCount; index += 1) {
+          waypoints.push({ waypoint_index: stopCount - index });
+        }
+        return new Response(
+          JSON.stringify({
+            code: 'Ok',
+            trips: [{ duration: legCount * 600, distance: legCount * 9000, geometry, legs }],
+            waypoints,
+          }),
+          { status: 200 },
+        );
+      }
+      return new Response(
+        JSON.stringify({
+          code: 'Ok',
+          routes: [{ duration: legCount * 600, distance: legCount * 9000, geometry, legs }],
+          waypoints: Array.from({ length: coordinateCount }, () => ({ distance: 6 })),
+        }),
+        { status: 200 },
+      );
+    };
+    osrmMockHandler = osrmMockPlan;
+
+    // ---- Alta de unidad, operador y ayudante con su autor resuelto ----
+    const unitRes = await app.inject({
+      method: 'POST',
+      url: '/api/v1/admin/catalogos/unidades',
+      cookies: adminAuth,
+      payload: { code: 'CAT-01', plate: 'JHM-9000-A' },
+    });
+    expect(unitRes.statusCode, JSON.stringify(unitRes.json())).toBe(201);
+    const unit = unitRes.json() as { id: string; code: string; updatedByName: string | null };
+    expect(unit).toMatchObject({ code: 'CAT-01', updatedByName: 'Roberto Salazar' });
+
+    const operatorRes = await app.inject({
+      method: 'POST',
+      url: '/api/v1/admin/catalogos/operadores',
+      cookies: adminAuth,
+      payload: { fullName: 'Catalina Operadora', phone: '477 111 0000' },
+    });
+    expect(operatorRes.statusCode, JSON.stringify(operatorRes.json())).toBe(201);
+    const operator = operatorRes.json() as { id: string; updatedByName: string | null };
+    expect(operator.updatedByName).toBe('Roberto Salazar');
+
+    const assistantRes = await app.inject({
+      method: 'POST',
+      url: '/api/v1/admin/catalogos/ayudantes',
+      cookies: adminAuth,
+      payload: { fullName: 'Ayudante Catálogo' },
+    });
+    expect(assistantRes.statusCode, JSON.stringify(assistantRes.json())).toBe(201);
+    const assistant = assistantRes.json() as { id: string; updatedByName: string | null };
+    expect(assistant.updatedByName).toBe('Roberto Salazar');
+
+    // ---- Las cuatro columnas de auditoría en cada alta (E09-REQ-03, 26) ----
+    for (const [table, row] of [
+      ['units', unit],
+      ['operators', operator],
+      ['assistants', assistant],
+    ] as const) {
+      const audit = await pool.query<{
+        created_by: string;
+        created_at: Date;
+        updated_by: string;
+        updated_at: Date;
+      }>(
+        `SELECT created_by, created_at, updated_by, updated_at FROM ${table} WHERE id = $1`,
+        [row.id],
+      );
+      expect(audit.rows[0]!.created_by).toBe(adminId);
+      expect(audit.rows[0]!.updated_by).toBe(adminId);
+      expect(audit.rows[0]!.created_at).toBeInstanceOf(Date);
+      expect(audit.rows[0]!.updated_at).toBeInstanceOf(Date);
+    }
+
+    // ---- Edición con autor y hora, y viaje abierto que usa la fila ----
+    const today = getTodayInTimezone('America/Mexico_City');
+    const midday = new Date(`${today}T12:00:00-06:00`).toISOString();
+
+    const validation = await app.inject({
+      method: 'POST',
+      url: '/api/v1/orders/validate-pin',
+      cookies: vendorAuth,
+      payload: { lat: 21.5, lng: -101.5 },
+    });
+    expect(validation.statusCode).toBe(200);
+    const orderRes = await app.inject({
+      method: 'POST',
+      url: '/api/v1/orders',
+      cookies: vendorAuth,
+      payload: {
+        erpFolio: 'CAT-TRIP-1',
+        probableDeliveryDate: today,
+        customerName: 'Cliente Catálogo',
+        deliveryAddressText: 'Calle Catálogo 300',
+        contactPhone: '477 555 7788',
+        deliveryWindowText: '09:00 a 14:00',
+        lat: 21.5,
+        lng: -101.5,
+        validationId: validation.json().validationId,
+      },
+    });
+    expect(orderRes.statusCode, JSON.stringify(orderRes.json())).toBe(201);
+    const orderId = orderRes.json().order.id as string;
+
+    // El envío se materializa al leer el despacho (AD-20).
+    const materialize = await app.inject({
+      method: 'GET',
+      url: '/api/v1/dispatch/shipments',
+      cookies: supervisorAuth,
+    });
+    expect(materialize.statusCode).toBe(200);
+    const shipmentRow = await pool.query<{ shipment_id: string }>(
+      'SELECT shipment_id FROM orders WHERE id = $1',
+      [orderId],
+    );
+    const shipmentId = shipmentRow.rows[0]!.shipment_id;
+
+    const draftId = crypto.randomUUID();
+    const reserved = await app.inject({
+      method: 'POST',
+      url: `/api/v1/dispatch/drafts/${draftId}/reservations`,
+      cookies: supervisorAuth,
+      payload: { shipmentIds: [shipmentId] },
+    });
+    expect(reserved.statusCode, JSON.stringify(reserved.json())).toBe(200);
+
+    const tripRes = await app.inject({
+      method: 'POST',
+      url: '/api/v1/dispatch/trips',
+      cookies: supervisorAuth,
+      payload: {
+        draftId,
+        departureAt: midday,
+        orderMode: 'manual',
+        unitId: unit.id,
+        operatorId: operator.id,
+        assistantIds: [assistant.id],
+        stops: [{ clientId: 'e-1', stopType: 'entrega', shipmentIds: [shipmentId] }],
+      },
+    });
+    expect(tripRes.statusCode, JSON.stringify(tripRes.json())).toBe(201);
+    const tripId = tripRes.json().trip.id as string;
+    const stopsBefore = tripRes.json().stops.length as number;
+
+    const countRows = async () => {
+      const trips = await pool.query<{ count: string }>('SELECT count(*)::text AS count FROM trips');
+      const stops = await pool.query<{ count: string }>(
+        'SELECT count(*)::text AS count FROM trip_stops WHERE trip_id = $1',
+        [tripId],
+      );
+      return { trips: trips.rows[0]!.count, stops: stops.rows[0]!.count };
+    };
+    const before = await countRows();
+
+    const patched = await app.inject({
+      method: 'PATCH',
+      url: `/api/v1/admin/catalogos/unidades/${unit.id}`,
+      cookies: adminAuth,
+      payload: { plate: 'GTO-1111-B', isActive: false },
+    });
+    expect(patched.statusCode, JSON.stringify(patched.json())).toBe(200);
+    expect(patched.json()).toMatchObject({
+      id: unit.id,
+      code: 'CAT-01',
+      plate: 'GTO-1111-B',
+      isActive: false,
+      updatedByName: 'Roberto Salazar',
+    });
+
+    // ---- El viaje y sus paradas quedan intactos y el detalle resuelve la
+    // unidad inactiva por id, sin filtro de estado (E09-REQ-25) ----
+    const detail = await app.inject({
+      method: 'GET',
+      url: `/api/v1/dispatch/trips/${tripId}`,
+      cookies: supervisorAuth,
+    });
+    expect(detail.statusCode, JSON.stringify(detail.json())).toBe(200);
+    const detailBody = detail.json();
+    expect(detailBody.trip.status).toBe('asignado');
+    expect(detailBody.crew.unit).toMatchObject({ id: unit.id, code: 'CAT-01', isActive: false });
+    expect(detailBody.stops).toHaveLength(stopsBefore);
+    expect(await countRows()).toEqual(before);
+
+    // ---- La lectura del despacho deja de ofrecerla y la devuelve al
+    // reactivarla (E09-REQ-04, 08, 23, 24) ----
+    const dispatchAfter = await app.inject({
+      method: 'GET',
+      url: '/api/v1/dispatch/catalogs',
+      cookies: supervisorAuth,
+    });
+    expect(dispatchAfter.statusCode).toBe(200);
+    expect(
+      dispatchAfter.json().units.some((row: { code: string }) => row.code === 'CAT-01'),
+    ).toBe(false);
+    expect(
+      dispatchAfter
+        .json()
+        .assistants.some((row: { id: string }) => row.id === assistant.id),
+    ).toBe(true);
+
+    const reactivated = await app.inject({
+      method: 'PATCH',
+      url: `/api/v1/admin/catalogos/unidades/${unit.id}`,
+      cookies: adminAuth,
+      payload: { isActive: true },
+    });
+    expect(reactivated.statusCode).toBe(200);
+    expect(reactivated.json().isActive).toBe(true);
+
+    const dispatchBack = await app.inject({
+      method: 'GET',
+      url: '/api/v1/dispatch/catalogs',
+      cookies: supervisorAuth,
+    });
+    expect(
+      dispatchBack.json().units.some((row: { code: string }) => row.code === 'CAT-01'),
+    ).toBe(true);
+
+    // ---- La lectura de administración conserva la fila y su autor ----
+    const adminList = await app.inject({
+      method: 'GET',
+      url: '/api/v1/admin/catalogos',
+      cookies: adminAuth,
+    });
+    expect(adminList.statusCode).toBe(200);
+    const listed = adminList
+      .json()
+      .units.find((row: { id: string }) => row.id === unit.id) as {
+      plate: string;
+      updatedByName: string;
+    };
+    expect(listed.plate).toBe('GTO-1111-B');
+    expect(listed.updatedByName).toBe('Roberto Salazar');
+
+    // INV-15: ninguna de las cinco tablas lleva columna de empresa.
+    const isolation = await pool.query<{ table_name: string }>(
+      `SELECT table_name
+       FROM information_schema.columns
+       WHERE table_schema = 'public'
+         AND column_name = 'empresa_id'
+         AND table_name IN ('units', 'operators', 'assistants', 'fuel_stations', 'warehouses')`,
+    );
+    expect(isolation.rows).toHaveLength(0);
   }, 120_000);
 });

@@ -1,6 +1,11 @@
 import { describe, expect, it } from 'vitest';
 import {
+  AdminCatalogsSchema,
   CancelOrderRequestSchema,
+  CatalogEntryIdParamsSchema,
+  CreateCatalogAssistantRequestSchema,
+  CreateCatalogOperatorRequestSchema,
+  CreateCatalogUnitRequestSchema,
   CreateOrderRequestSchema,
   CreateUserRequestSchema,
   CrewAvailabilityQuerySchema,
@@ -18,6 +23,9 @@ import {
   REDIRECT_MAP,
   ROLES,
   SaveTripRequestSchema,
+  UpdateCatalogAssistantRequestSchema,
+  UpdateCatalogOperatorRequestSchema,
+  UpdateCatalogUnitRequestSchema,
   UpdateCompanyRequestSchema,
   UpdateUserRequestSchema,
   ValidatePinRequestSchema,
@@ -508,5 +516,80 @@ describe('E02-S3 crew and occupancy schemas', () => {
     expect(CrewAvailabilityQuerySchema.safeParse({}).success).toBe(true);
     expect(CrewAvailabilityQuerySchema.safeParse({ unitId, operatorId }).success).toBe(true);
     expect(CrewAvailabilityQuerySchema.safeParse({ unitId: '07' }).success).toBe(false);
+  });
+});
+
+describe('E09-S1 admin catalog schemas', () => {
+  const unitId = '01950000-0000-7000-8000-000000000001';
+
+  it('trims required fields and turns an empty optional into null', () => {
+    expect(
+      CreateCatalogUnitRequestSchema.parse({ code: '  U-05  ', plate: '  JHM-3350-D ' }),
+    ).toEqual({ code: 'U-05', plate: 'JHM-3350-D' });
+    expect(CreateCatalogUnitRequestSchema.parse({ code: 'U-05', plate: '' })).toEqual({
+      code: 'U-05',
+      plate: null,
+    });
+    expect(CreateCatalogOperatorRequestSchema.parse({ fullName: ' Luis Ramírez ' })).toEqual({
+      fullName: 'Luis Ramírez',
+      phone: null,
+    });
+    expect(CreateCatalogAssistantRequestSchema.parse({ fullName: 'Jorge Salas' })).toEqual({
+      fullName: 'Jorge Salas',
+    });
+  });
+
+  it('rejects missing required fields and caps lengths', () => {
+    expect(CreateCatalogUnitRequestSchema.safeParse({}).success).toBe(false);
+    expect(CreateCatalogUnitRequestSchema.safeParse({ code: '' }).success).toBe(false);
+    expect(CreateCatalogUnitRequestSchema.safeParse({ code: 'x'.repeat(51) }).success).toBe(false);
+    expect(CreateCatalogOperatorRequestSchema.safeParse({}).success).toBe(false);
+    expect(CreateCatalogOperatorRequestSchema.safeParse({ fullName: 'A' }).success).toBe(false);
+    expect(CreateCatalogAssistantRequestSchema.safeParse({}).success).toBe(false);
+  });
+
+  it('keeps the PATCH body partial so the backend can answer EMPTY_PATCH_PAYLOAD', () => {
+    expect(UpdateCatalogUnitRequestSchema.parse({})).toEqual({});
+    expect(UpdateCatalogUnitRequestSchema.parse({ isActive: false })).toEqual({
+      isActive: false,
+    });
+    expect(UpdateCatalogUnitRequestSchema.parse({ plate: '' })).toEqual({ plate: null });
+    expect(UpdateCatalogOperatorRequestSchema.parse({ phone: '477 111 2222' })).toEqual({
+      phone: '477 111 2222',
+    });
+    expect(UpdateCatalogAssistantRequestSchema.parse({ fullName: 'Nuevo Nombre' })).toEqual({
+      fullName: 'Nuevo Nombre',
+    });
+    expect(CatalogEntryIdParamsSchema.safeParse({ id: unitId }).success).toBe(true);
+    expect(CatalogEntryIdParamsSchema.safeParse({ id: 'U-01' }).success).toBe(false);
+  });
+
+  it('describes the admin read with the resolved author and nullable settings timestamp', () => {
+    const parsed = AdminCatalogsSchema.parse({
+      units: [
+        {
+          id: unitId,
+          code: 'U-05',
+          plate: null,
+          isActive: true,
+          updatedAt: '2026-12-11T18:04:00.000Z',
+          updatedByName: 'R. Salazar',
+        },
+      ],
+      operators: [],
+      assistants: [],
+      fuelStations: [],
+      warehouses: [],
+      settings: {
+        stopServiceMinutes: 15,
+        dispatchReservationMinutes: 20,
+        updatedAt: null,
+        updatedByName: null,
+      },
+    });
+    expect(parsed.units[0]!.updatedByName).toBe('R. Salazar');
+    expect(parsed.settings.updatedAt).toBeNull();
+    expect(ERROR_CODES.UNIT_CODE_TAKEN).toBe('UNIT_CODE_TAKEN');
+    expect(ERROR_CODES.CATALOG_ENTRY_NOT_FOUND).toBe('CATALOG_ENTRY_NOT_FOUND');
   });
 });

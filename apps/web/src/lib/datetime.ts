@@ -19,9 +19,34 @@ export function formatClock(
   }).format(date);
 }
 
+/**
+ * `usuario · dd mmm hh:mm` del último cambio de una fila del catálogo
+ * (E09-REQ-26). Sin usuario no hay nombre y la celda dice `—`, nunca un id.
+ */
+export function formatLastChange(
+  name: string | null | undefined,
+  iso: string | null | undefined,
+  timeZone: string = DEFAULT_TIMEZONE,
+): string {
+  const author = name?.trim() ? name.trim() : '—';
+  if (!iso) return author;
+  const date = new Date(iso);
+  if (Number.isNaN(date.getTime())) return author;
+  const stamp = new Intl.DateTimeFormat('es-MX', {
+    day: '2-digit',
+    month: 'short',
+    hour: '2-digit',
+    minute: '2-digit',
+    hourCycle: 'h23',
+    timeZone,
+  }).format(date);
+  return `${author} · ${stamp}`;
+}
+
 /** Duración legible en horas y minutos a partir de los segundos del backend. */
 export function formatDuration(seconds: number | null | undefined): string {
   if (seconds === null || seconds === undefined || !Number.isFinite(seconds)) return '—';
+
   const totalMinutes = Math.max(0, Math.round(seconds / 60));
   const hours = Math.floor(totalMinutes / 60);
   const minutes = totalMinutes % 60;

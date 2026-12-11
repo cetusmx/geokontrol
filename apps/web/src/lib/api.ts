@@ -1,8 +1,15 @@
 import {
   ERROR_CODES,
+  type AdminAssistant,
+  type AdminCatalogs,
+  type AdminOperator,
+  type AdminUnit,
   type AuthMeResponse,
   type CancelOrderResponse,
   type CompanySettings,
+  type CreateCatalogAssistantRequest,
+  type CreateCatalogOperatorRequest,
+  type CreateCatalogUnitRequest,
   type CreateOrderRequest,
   type CreateOrderResponse,
   type CreateUserRequest,
@@ -31,12 +38,31 @@ import {
   type TripListResponse,
   type TripPlan,
   type TripSummary,
+  type UpdateCatalogAssistantRequest,
+  type UpdateCatalogOperatorRequest,
+  type UpdateCatalogUnitRequest,
   type UpdateCompanyRequest,
   type UpdateUserRequest,
   type UserSummary,
   type ValidatePinRequest,
   type ValidatePinResponse,
 } from '@geokontrol/core';
+
+/** Las tres listas con escritura en `9.1`; gasolineras y almacenes llegan en `9.2`. */
+export type AdminCatalogList = 'unidades' | 'operadores' | 'ayudantes';
+
+export type AdminCatalogEntry = AdminUnit | AdminOperator | AdminAssistant;
+
+export type CreateCatalogEntryRequest =
+  | CreateCatalogUnitRequest
+  | CreateCatalogOperatorRequest
+  | CreateCatalogAssistantRequest;
+
+export type UpdateCatalogEntryRequest =
+  | UpdateCatalogUnitRequest
+  | UpdateCatalogOperatorRequest
+  | UpdateCatalogAssistantRequest;
+
 
 export class ApiError extends Error {
   readonly status: number;
@@ -203,6 +229,38 @@ export const api = {
   updateCompany(body: UpdateCompanyRequest): Promise<CompanySettings> {
     return requestJson<CompanySettings>('/admin/company', {
       method: 'PUT',
+      body: JSON.stringify(body),
+    });
+  },
+
+  /* ------------------------------------------------------------------ *
+   * Catálogos operativos (E09-S1)
+   * ------------------------------------------------------------------ */
+
+  getAdminCatalogs(options?: { signal?: AbortSignal }): Promise<AdminCatalogs> {
+    return requestJson<AdminCatalogs>('/admin/catalogos', {
+      method: 'GET',
+      signal: options?.signal,
+    });
+  },
+
+  createCatalogEntry(
+    list: AdminCatalogList,
+    body: CreateCatalogEntryRequest,
+  ): Promise<AdminCatalogEntry> {
+    return requestJson<AdminCatalogEntry>(`/admin/catalogos/${list}`, {
+      method: 'POST',
+      body: JSON.stringify(body),
+    });
+  },
+
+  updateCatalogEntry(
+    list: AdminCatalogList,
+    id: string,
+    body: UpdateCatalogEntryRequest,
+  ): Promise<AdminCatalogEntry> {
+    return requestJson<AdminCatalogEntry>(`/admin/catalogos/${list}/${id}`, {
+      method: 'PATCH',
       body: JSON.stringify(body),
     });
   },

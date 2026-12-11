@@ -8,6 +8,7 @@ import {
 } from '@geokontrol/core';
 import { AuthProvider, useAuth } from './auth/AuthContext.js';
 import { RoleShell } from './components/RoleShell.js';
+import { AdminCatalogosPage } from './pages/AdminCatalogosPage.js';
 import { AdminCompanyPage } from './pages/AdminCompanyPage.js';
 import { AdminUsersPage } from './pages/AdminUsersPage.js';
 import { ChangePasswordPage } from './pages/ChangePasswordPage.js';
@@ -95,6 +96,22 @@ export function AppRoutes() {
         element={
           <RequireRole roles={['administrador']}>
             <AdminCompanyPage />
+          </RequireRole>
+        }
+      />
+      <Route
+        path="/admin/catalogos"
+        element={
+          <RequireRole roles={['administrador']}>
+            <Navigate to="/admin/catalogos/unidades" replace />
+          </RequireRole>
+        }
+      />
+      <Route
+        path="/admin/catalogos/:tab"
+        element={
+          <RequireRole roles={['administrador']}>
+            <AdminCatalogosPage />
           </RequireRole>
         }
       />
