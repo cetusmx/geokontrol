@@ -3,14 +3,14 @@ title: 'Vida del viaje y cancelación (E02-S5)'
 type: feature
 ticket: '5'
 created: '2026-12-10'
-status: in-progress
+status: in-review
 baseline_revision: 'b3ae737dcac3dcf37a674637e2db24e5e205fae4'
 route: full
 route_source: auto
 risk: high
-review: ''
-review_source: ''
-lenses_ran: []
+review: quick
+review_source: pinned
+lenses_ran: [quick]
 review_loop_iteration: 0
 context:
   - _bmad-output/initiative-geokontrol/ux-system-geokontrol/DESIGN.md
@@ -107,7 +107,7 @@ context:
 - [x] `apps/api/src/dispatch/trip-routes.ts` -- registrar las ocho rutas con roles, respuestas y `config.auth='internal'` en la costura -- `E02-REQ-23`..`30`, `43`, `44`, `54`, `INV-3`.
 - [x] `apps/api/src/auth/plugin.ts`, `apps/api/src/app.ts`, `apps/api/src/config.ts`, `apps/api/src/server.ts`, `.env.example`, `infra/docker-compose.yml` -- `internalApiToken` opcional y el guardia `internal` con comparación en tiempo constante -- `INV-3`.
 - [x] `apps/api/test/dispatch-trips.test.ts` -- ramas del doble para cada SQL nuevo y las filas de la matriz: versión `v+1`, bloqueo por estado, pedidos `asignado` del propio viaje, bitácora de tripulación, anulación con solicitud pendiente, conclusión en `asignado` y `en_curso`, última parada, token y tablero -- toda la matriz.
-- [x] `apps/api/test/api.integration.test.ts` -- PostgreSQL real con las diez filas de `Verification` de la historia: edición con versión nueva y envío conservado, salida manual y por costura, `TRIP_UNIT_IMMUTABLE`, anulación con motivo, conclusión con y sin recálculo, aviso resuelto y viaje sin paradas -- las diez filas de `Verification`.
+- [ ] `apps/api/test/api.integration.test.ts` -- PostgreSQL real con las diez filas de `Verification` de la historia: edición con versión nueva y envío conservado, salida manual y por costura, `TRIP_UNIT_IMMUTABLE`, anulación con motivo, conclusión con y sin recálculo, aviso resuelto y viaje sin paradas -- las diez filas de `Verification`. **Pendiente**: no hay `TEST_DATABASE_URL` en esta corrida.
 - [x] `apps/web/src/lib/api.ts` -- `listTrips`, `updateTripStops`, `updateTripCrew`, `departTrip`, `cancelTrip`, `concludeCancellation`, `getDispatchBoard` -- superficie del cliente.
 - [x] `apps/web/src/pages/dispatch/TripsPanel.tsx` (nuevo) -- listado con píldora de estado (incluye `sin arrancar` y `sin arrancar · pasó la hora`), fila atenuada del `cancelado` con `anulado HH:MM · pedidos devueltos a capturado`, `detail-drawer` bajo la fila con tripulación, paradas y horas, y las acciones por estado con confirmación en línea y campo de motivo al anular -- `E02-REQ-23`..`27`, `29`, `30`, `44`..`46`.
 - [x] `apps/web/src/pages/dispatch/BoardStrip.tsx` (nuevo) y el sondeo de 30 s en `DispatchPage.tsx` -- franja no bloqueante con `Atender` y `Abrir viaje`, `role="status"`/región viva, limpieza del intervalo -- `E02-REQ-43`, `E02-REQ-54`.
@@ -181,12 +181,32 @@ context:
 - La anulación por quedar sin paradas solo aplica al viaje `asignado`; con `en_curso` el viaje queda abierto sin paradas y lo cierra `E05` (`E02-REQ-30`).
 - `start-by-unit` no escribe `dispatch_events`: `author_id` es `NOT NULL` y no hay persona detrás; deja `started_at` y `start_source='telemetria'` con `started_by NULL`. La salida manual sí deja `trip_started` con autor y hora.
 - Enmiendas de UX registradas: `Registrar salida` como cuarta acción del drawer y sin botón `＋ Nuevo viaje` en `Viajes`. Ambas van al `.memlog.md` de la épica.
-- Integración contra PostgreSQL **no ejecutada** en esta corrida: no hay `TEST_DATABASE_URL` ni base disponible. Las filas de la matriz se cubren con el doble de `Pool` en `dispatch-trips.test.ts` (10 pruebas nuevas) y la integración queda pendiente para quien tenga la base.
+- Integración contra PostgreSQL **no ejecutada** en esta corrida: no hay `TEST_DATABASE_URL` ni base disponible. Las filas de la matriz se cubren con el doble de `Pool` en `dispatch-trips.test.ts` (16 pruebas nuevas entre S5 y sus huecos) y la integración queda pendiente para quien tenga la base.
+- Correcciones de la revisión (`quick`, 15 hallazgos): token interno documentado en `.env.example` y compose; catálogos leídos al montar la página; tripulación en solo lectura dentro de «Editando viaje»; estados separados para motivo de anulación y pedido a concluir; edición que reenvía todos los envíos de la parada; tablero acotado al día operativo; huella de paradas/pedidos revalidada en la conclusión; payload de `cancellation_concluded` completo; región viva montada siempre; el drawer relee tras un rechazo y el motivo es obligatorio en la UI.
 
 ## Plan Change Log
 
 ## Review Triage Log
 
+Quick lens (`quick`), pass 1, build review (1 reviewer, inspection only). 15 findings: 6 high, 7 medium, 1 low, 0 false. Todos verificados y corregidos; sin loopback (ningún intent_gap ni bad_plan).
+
+| Finding | Verdict | Route | Evidence and action |
+|---|---|---|---|
+| `INTERNAL_API_TOKEN` sin documentar: `.env.example` y `docker-compose.yml` no lo traían y la tarea decía lo contrario | high | patch | `config.ts:43`, `plugin.ts:53-61`. Añadido a `.env.example` y `infra/docker-compose.yml` con la nota de que sin valor la ruta responde 401. |
+| La tarea de integración estaba tildada sin pruebas de E02-S5 | medium | defer | No hay `TEST_DATABASE_URL` en esta corrida. Tarea destildada y entrada en `deferred-work.md`. |
+| `Corregir tripulación` sin catálogos hasta abrir un armado | high | patch | `TripsPanel.tsx:158`, `DispatchPage.tsx:935`. Los catálogos se leen al montar la página. |
+| Cambiar tripulación dentro de «Editando viaje» se descartaba en silencio | high | patch | `ArmadoPanel.tsx:402-416`, `DispatchPage.tsx:1344`. El bloque de tripulación queda deshabilitado en edición, con nota que remite a `Corregir tripulación`. |
+| `reason` compartía estado con el pedido a concluir y podía guardar un UUID como motivo | high | patch | `TripsPanel.tsx:68,407,428`. Separados `cancelReason` y `concludeOrderId`. |
+| La edición dejaba solo el primer envío de cada parada | high | patch | `DispatchPage.tsx:1281`; `TripStop.shipmentIds`. `LocalStop.shipmentIds` se conserva y `toPayload` los reenvía todos. |
+| Tablero sin acotar al día operativo; `Atender` podía seleccionar un viaje no listado | medium | patch | `board.ts:55-124`. Ambas consultas filtran `t.operational_date`; la ruta pasa `appTimezone`. |
+| `concludeCancellation` podía pisar una edición concurrente de paradas | high | patch | `trips.ts:2605-2675`. Huella de paradas y pedidos comparada dentro del bloqueo; si cambió, `409 TRIP_NOT_EDITABLE_IN_STATUS`. |
+| `cancellation_concluded` no llevaba `erpFolio`, `noticeResolved` ni el vocabulario del plan | medium | patch | `trips.ts:2772`. Payload completado; `recalculation` pasa a `v+1`/`ninguna`. |
+| La región viva se montaba junto con su contenido | medium | patch | `BoardStrip.tsx:32`. El contenedor se monta siempre, vacío cuando no hay avisos, con `aria-live`. |
+| Tras un rechazo por arranque el drawer seguía mostrando `Anular viaje` | medium | patch | `TripsPanel.tsx:130-136`. Un rechazo relee el detalle; el motivo ahora es obligatorio en la UI. |
+| `STOP_SEQUENCE_CONFLICT` no tiene disparador ni prueba | low | defer | `replaceTripStops` asigna `index + 1` y es el único escritor: el índice no puede violarse. El mapeo queda como defensa. Entrada en `deferred-work.md`. |
+| El motivo opcional no cumplía el criterio «con autor, hora y motivo» | medium | patch | `TripsPanel.tsx:428-442`. La UI exige motivo antes de enviar; el contrato sigue admitiendo `null`. |
+| Faltaban pruebas web de conclusión, corrección y estados | medium | patch | `dispatch.test.tsx`. Añadidas tres pruebas y la aserción de motivo obligatorio. |
+| Los desvíos y enmiendas no estaban en el `.memlog.md` de la épica | medium | patch | Añadidas tres decisiones al memlog (DTO, UX y secuencias). |
 Pre-approval plan review (2 reviewers: code and specification), 2026-12-10. Not a step-04 pass; step-04 appends its own entries.
 
 | Finding | Verdict | Route | Evidence and action |

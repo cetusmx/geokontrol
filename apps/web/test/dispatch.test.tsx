@@ -2092,7 +2092,9 @@ describe('E02-S5 vida del viaje y cancelación', () => {
     // Anular pide confirmación y motivo antes de enviar (E02-REQ-29).
     await user.click(within(drawer).getByRole('button', { name: 'Anular viaje' }));
     const confirm = await screen.findByTestId('trip-cancel-confirm');
-    await user.type(within(confirm).getByLabelText('Motivo (opcional)'), 'La obra cerró');
+    // Sin motivo la anulación no se envía (E02-REQ-29).
+    expect(within(confirm).getByRole('button', { name: 'Anular viaje' })).toBeDisabled();
+    await user.type(within(confirm).getByLabelText('Motivo'), 'La obra cerró');
     await user.click(within(confirm).getByRole('button', { name: 'Anular viaje' }));
 
     await waitFor(() =>
@@ -2203,5 +2205,135 @@ describe('E02-S5 vida del viaje y cancelación', () => {
         calls.some((call) => call.method === 'PATCH' && call.url.endsWith('/stops')),
       ).toBe(true),
     );
+  });
+
+  it('concluye la cancelación solicitada desde el drawer con confirmación', async () => {
+    const user = userEvent.setup();
+    const shipment = makeShipment({ id: 'ship-trip-4', orders: [makeOrder({ erpFolio: 'F-2004' })] });
+    const summary = buildSummary();
+    const detail = buildDetail(summary, [buildEntregaStop(0, shipment.id, 'F-2004')]);
+    const notice = {
+      id: '01950000-0000-7000-a000-000000000004',
+      orderId: '01950000-0000-7000-c000-000000000001',
+      noticeType: 'cancellation_requested' as const,
+      status: 'pending' as const,
+      erpFolioSnapshot: 'F-2004',
+      customerNameSnapshot: 'Cliente F-2004',
+      reason: 'El cliente canceló',
+      createdBy: '01950000-0000-7000-8000-000000000001',
+      createdAt: new Date().toISOString(),
+      resolvedBy: null,
+      resolvedAt: null,
+      tripId: summary.id,
+      tripNumber: summary.tripNumber,
+    };
+
+    const calls = setupFetch({
+      list: () => makeList([shipment]),
+      trips: () => ({
+        status: 200,
+        body: { items: [summary], counts: { total: 1 }, nextCursor: null } satisfies TripListResponse,
+      }),
+      tripDetail: () => ({ status: 200, body: detail }),
+      board: () => ({
+        status: 200,
+        body: {
+          pendingCancellations: [notice],
+          notStarted: [],
+          serverTime: new Date().toISOString(),
+        } satisfies DispatchBoard,
+      }),
+      conclude: () => ({ status: 200, body: detail }),
+    });
+
+    renderDispatch();
+    await screen.findByTestId('dispatch-board-strip');
+    await user.click(screen.getByRole('tab', { name: /Viajes/ }));
+    await user.click(await screen.findByTestId('trip-row-1'));
+
+    const band = await screen.findByTestId('trip-cancellation-band');
+    await user.click(within(band).getByRole('button', { name: 'Concluir cancelación' }));
+    const confirm = await screen.findByTestId('trip-conclude-confirm');
+    await user.click(within(confirm).getByRole('button', { name: 'Concluir cancelación' }));
+
+    await waitFor(() =>
+      expect(
+        calls.some(
+          (call) =>
+            call.method === 'POST' &&
+            call.url.endsWith('/conclude-cancellation') &&
+            (call.body as { orderId?: string }).orderId === notice.orderId,
+        ),
+      ).toBe(true),
+    );
+  });
+
+  it('corrige la tripulación desde el drawer sin cambiar la unidad', async () => {
+    const user = userEvent.setup();
+    const shipment = makeShipment({ id: 'ship-trip-5', orders: [makeOrder({ erpFolio: 'F-2005' })] });
+    const summary = buildSummary();
+    const detail = buildDetail(summary, [buildEntregaStop(0, shipment.id, 'F-2005')]);
+    const otherOperator = CATALOGS.operators[0]!;
+
+    const calls = setupFetch({
+      list: () => makeList([shipment]),
+      trips: () => ({
+        status: 200,
+        body: { items: [summary], counts: { total: 1 }, nextCursor: null } satisfies TripListResponse,
+      }),
+      tripDetail: () => ({ status: 200, body: detail }),
+      crew: () => ({ status: 200, body: detail }),
+    });
+
+    renderDispatch();
+    await screen.findByTestId('dispatch-today-count');
+    await user.click(screen.getByRole('tab', { name: /Viajes/ }));
+    await user.click(await screen.findByTestId('trip-row-1'));
+    const drawer = await screen.findByTestId('trip-detail-drawer');
+    await user.click(within(drawer).getByRole('button', { name: 'Corregir tripulación' }));
+
+    const select = within(drawer).getByLabelText('Operador');
+    await user.selectOptions(select, otherOperator.id);
+    await user.click(within(drawer).getByRole('button', { name: 'Guardar corrección' }));
+
+    await waitFor(() =>
+      expect(
+        calls.some(
+          (call) =>
+            call.method === 'PATCH' &&
+            call.url.endsWith('/crew') &&
+            (call.body as { operatorId?: string }).operatorId === otherOperator.id,
+        ),
+      ).toBe(true),
+    );
+    // La corrección nunca manda la unidad (INV-19).
+    expect(
+      (calls.find((call) => call.url.endsWith('/crew'))!.body as { unitId?: string }).unitId,
+    ).toBeUndefined();
+  });
+
+  it('muestra el viaje cerrado en solo lectura, sin acciones', async () => {
+    const user = userEvent.setup();
+    const shipment = makeShipment({ id: 'ship-trip-6', orders: [makeOrder({ erpFolio: 'F-2006' })] });
+    const summary = buildSummary({ status: 'cerrado', closedAt: new Date().toISOString() });
+    const detail = buildDetail(summary, [buildEntregaStop(0, shipment.id, 'F-2006')]);
+
+    setupFetch({
+      list: () => makeList([shipment]),
+      trips: () => ({
+        status: 200,
+        body: { items: [summary], counts: { total: 1 }, nextCursor: null } satisfies TripListResponse,
+      }),
+      tripDetail: () => ({ status: 200, body: detail }),
+    });
+
+    renderDispatch();
+    await screen.findByTestId('dispatch-today-count');
+    await user.click(screen.getByRole('tab', { name: /Viajes/ }));
+    await user.click(await screen.findByTestId('trip-row-1'));
+    const drawer = await screen.findByTestId('trip-detail-drawer');
+    expect(within(drawer).queryByRole('button', { name: 'Anular viaje' })).toBeNull();
+    expect(within(drawer).queryByRole('button', { name: 'Editar paradas' })).toBeNull();
+    expect(within(drawer).queryByRole('button', { name: 'Corregir tripulación' })).toBeNull();
   });
 });

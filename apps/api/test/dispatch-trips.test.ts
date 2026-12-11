@@ -899,6 +899,10 @@ function createTripPool() {
       const order = orders.get(String(params[0]));
       return emptyResult(order ? [{ status: order.status }] : []);
     }
+    if (normalized.startsWith('SELECT erp_folio FROM orders WHERE id = $1')) {
+      const order = orders.get(String(params[0]));
+      return emptyResult(order ? [{ erp_folio: order.erp_folio }] : []);
+    }
     if (
       normalized.startsWith(
         'SELECT tso.order_id, tso.trip_stop_id, ts.sequence, o.status, o.shipment_id',
@@ -1137,7 +1141,8 @@ function createTripPool() {
       return emptyResult(rows);
     }
     if (normalized.startsWith('SELECT t.id, t.trip_number, u.code AS unit_code')) {
-      const now = params[0] instanceof Date ? (params[0] as Date) : new Date(String(params[0]));
+      const nowParam = params[1] ?? params[0];
+      const now = nowParam instanceof Date ? (nowParam as Date) : new Date(String(nowParam));
       const rows = [...trips.values()]
         .filter(
           (trip) =>

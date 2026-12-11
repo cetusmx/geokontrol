@@ -399,6 +399,12 @@ export function ArmadoPanel(props: ArmadoPanelProps) {
           </span>
         </div>
 
+        {props.editing && (
+          <p className="m-0 text-[11px] text-[var(--ink-muted)]">
+            La tripulación se corrige desde «Corregir tripulación»; aquí solo cambian paradas y
+            orden.
+          </p>
+        )}
         <CrewBlock
           catalogs={props.catalogs}
           unitId={props.unitId}
@@ -407,7 +413,7 @@ export function ArmadoPanel(props: ArmadoPanelProps) {
           unitBusyNotice={props.unitBusyNotice}
           operatorBusyNotice={props.operatorBusyNotice}
           confirmingOperatorBusy={props.confirmingOperatorBusy}
-          disabled={disabled}
+          disabled={disabled || Boolean(props.editing)}
           onUnitChange={props.onUnitChange}
           onOperatorChange={props.onOperatorChange}
           onAssistantToggle={props.onAssistantToggle}

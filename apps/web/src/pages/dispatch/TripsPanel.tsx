@@ -65,7 +65,8 @@ export function TripsPanel(props: TripsPanelProps) {
   const [detailLoading, setDetailLoading] = useState(false);
   const [detailError, setDetailError] = useState<string | null>(null);
   const [confirming, setConfirming] = useState<ConfirmKind>(null);
-  const [reason, setReason] = useState('');
+  const [cancelReason, setCancelReason] = useState('');
+  const [concludeOrderId, setConcludeOrderId] = useState<string | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [crewEditing, setCrewEditing] = useState(false);
@@ -124,17 +125,20 @@ export function TripsPanel(props: TripsPanelProps) {
       props.onDetail?.(res);
       setConfirming(null);
       setCrewEditing(false);
-      setReason('');
+      setCancelReason('');
+      setConcludeOrderId(null);
       props.onChanged(res);
     } catch (err) {
       setActionError(formatApiError(err, 'No se pudo completar la acción.'));
+      // Un rechazo por arranque o por estado deja el drawer leyendo la verdad.
+      if (props.selectedTripId) void loadDetail(props.selectedTripId);
     } finally {
       setBusy(false);
     }
   };
 
   const handleCancel = () =>
-    run(() => api.cancelTrip(props.selectedTripId!, { reason: reason.trim() || null }));
+    run(() => api.cancelTrip(props.selectedTripId!, { reason: cancelReason.trim() }));
 
   const handleDepart = () => run(() => api.departTrip(props.selectedTripId!));
 
@@ -404,7 +408,7 @@ export function TripsPanel(props: TripsPanelProps) {
                               type="button"
                               onClick={() => {
                                 setConfirming('conclude');
-                                setReason(notice.orderId);
+                                setConcludeOrderId(notice.orderId);
                               }}
                               className="gk-focus cursor-pointer rounded-[8px] border border-[var(--warn-fg)] bg-[var(--card)] px-2 py-0.5 font-semibold"
                             >
@@ -425,17 +429,17 @@ export function TripsPanel(props: TripsPanelProps) {
                           operador quedan libres.
                         </span>
                         <label className="flex flex-col gap-1 font-semibold">
-                          Motivo (opcional)
+                          Motivo
                           <input
-                            value={reason}
-                            onChange={(event) => setReason(event.target.value)}
+                            value={cancelReason}
+                            onChange={(event) => setCancelReason(event.target.value)}
                             className="gk-focus rounded-[8px] border border-[var(--border)] bg-[var(--card)] px-2 py-1 text-[12px] font-normal text-[var(--ink)]"
                           />
                         </label>
                         <div className="flex items-center gap-2">
                           <button
                             type="button"
-                            disabled={busy}
+                            disabled={busy || cancelReason.trim().length === 0}
                             onClick={() => void handleCancel()}
                             className="gk-focus cursor-pointer rounded-[8px] border border-[var(--danger-fg)] bg-[var(--card)] px-2 py-0.5 font-semibold disabled:opacity-60"
                           >
@@ -491,7 +495,7 @@ export function TripsPanel(props: TripsPanelProps) {
                         <button
                           type="button"
                           disabled={busy}
-                          onClick={() => void handleConclude(reason)}
+                          onClick={() => void handleConclude(concludeOrderId ?? '')}
                           className="gk-focus cursor-pointer rounded-[8px] bg-[var(--primary)] px-2 py-0.5 font-semibold text-[var(--primary-fg)] disabled:opacity-60"
                         >
                           Concluir cancelación

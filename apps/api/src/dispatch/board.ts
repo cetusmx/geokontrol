@@ -4,6 +4,7 @@ import type {
   DispatchBoardDerivedNotice,
   DispatchBoardPendingNotice,
 } from '@geokontrol/core';
+import { getTodayInTimezone } from '@geokontrol/core';
 import type { DbClient } from '../db.js';
 
 /**
@@ -42,20 +43,23 @@ function iso(value: Date | string | null): string | null {
 }
 
 /**
- * Tablero del despacho: los avisos pendientes de cancelación llevan su viaje y
- * los viajes sin arrancar se derivan de `trips` al leer, sin escritor ni cron
- * (AD-26). El sondeo de la web es de treinta segundos hasta que `E05` traiga SSE.
+ * Tablero del despacho del día operativo: los avisos pendientes de cancelación
+ * llevan su viaje y los viajes sin arrancar se derivan de `trips` al leer, sin
+ * escritor ni cron (AD-26). El día acota el tablero a los viajes que la pestaña
+ * `Viajes` puede mostrar; si no, un aviso de ayer no se podría atender.
  */
 export async function loadDispatchBoard(
   client: DbClient,
-  options: { since?: Date; now?: Date } = {},
+  options: { since?: Date; now?: Date; appTimezone: string },
 ): Promise<DispatchBoard> {
   const now = options.now ?? new Date();
-  const params: unknown[] = [];
+  const operationalDate = getTodayInTimezone(options.appTimezone, now);
+  const params: unknown[] = [operationalDate];
   const filters = [
     `n.status = 'pending'`,
     `n.notice_type = 'cancellation_requested'`,
     `t.status IN ('asignado', 'en_curso')`,
+    `t.operational_date = $1`,
   ];
   if (options.since) {
     params.push(options.since);
@@ -114,15 +118,16 @@ export async function loadDispatchBoard(
             o.full_name AS operator_full_name,
             t.planned_departure_at,
             floor(
-              extract(epoch FROM ($1::timestamptz - t.planned_departure_at)) / 60
+              extract(epoch FROM ($2::timestamptz - t.planned_departure_at)) / 60
             )::int AS minutes_late
      FROM trips t
      JOIN units u ON u.id = t.unit_id
      JOIN operators o ON o.id = t.operator_id
      WHERE t.status = 'asignado'
-       AND t.planned_departure_at + interval '${NOT_STARTED_MINUTES} minutes' < $1::timestamptz
+       AND t.operational_date = $1
+       AND t.planned_departure_at + interval '${NOT_STARTED_MINUTES} minutes' < $2::timestamptz
      ORDER BY t.planned_departure_at ASC, t.trip_number ASC`,
-    [now],
+    [operationalDate, now],
   );
 
   const notStarted: DispatchBoardDerivedNotice[] = notStartedRes.rows.map((row) => ({

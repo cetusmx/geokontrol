@@ -57,6 +57,8 @@ interface LocalStop {
   stopType: StopType;
   /** Solo la entrega lleva envío; la comida no trae referencia (E02-REQ-34). */
   shipmentId: string | null;
+  /** La parada puede agrupar varios envíos: la edición los reenvía todos. */
+  shipmentIds?: string[];
   fuelStationId?: string | null;
   warehouseId?: string | null;
   /** Rótulo de respaldo mientras el plan no trae el del backend. */
@@ -694,7 +696,7 @@ export function DispatchPage() {
           return {
             clientId: stop.clientId,
             stopType: 'entrega',
-            shipmentIds: stop.shipmentId ? [stop.shipmentId] : [],
+            shipmentIds: stop.shipmentIds ?? (stop.shipmentId ? [stop.shipmentId] : []),
           };
         }),
     [],
@@ -1258,6 +1260,12 @@ export function DispatchPage() {
     void loadTrips({ silent: true });
   }, [loadTrips]);
 
+  // Los catálogos alimentan la corrección de tripulación de la pestaña `Viajes`
+  // aunque el supervisor nunca abra un armado (E02-REQ-26).
+  useEffect(() => {
+    void loadCatalogs();
+  }, [loadCatalogs]);
+
   // Sondeo de treinta segundos del tablero hasta que `E05` entregue SSE (AD-26).
   useEffect(() => {
     void loadBoard();
@@ -1279,6 +1287,7 @@ export function DispatchPage() {
         clientId: `stop-${stop.sequence}`,
         stopType: stop.stopType,
         shipmentId: stop.shipmentIds[0] ?? null,
+        shipmentIds: stop.shipmentIds,
         fuelStationId: stop.fuelStationId,
         warehouseId: stop.warehouseId,
         label: stop.label,

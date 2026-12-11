@@ -334,6 +334,7 @@ export async function tripRoutes(
       return withTransaction(options.pool, (client) =>
         loadDispatchBoard(client, {
           since: request.query.since ? new Date(request.query.since) : undefined,
+          appTimezone: options.appTimezone,
         }),
       );
     },

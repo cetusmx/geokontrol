@@ -26,14 +26,20 @@ function clock(value: string, timeZone: string): string {
 export function BoardStrip(props: BoardStripProps) {
   const pending = props.board?.pendingCancellations ?? [];
   const notStarted = props.board?.notStarted ?? [];
-  if (pending.length === 0 && notStarted.length === 0) return null;
+  const empty = pending.length === 0 && notStarted.length === 0;
 
+  // La región viva se monta siempre (aunque esté vacía): un contenedor que
+  // aparece junto con su contenido no se anuncia (E02-REQ-43).
   return (
     <div
-      role="status"
       aria-live="polite"
+      aria-atomic="false"
       data-testid="dispatch-board-strip"
-      className="flex flex-col gap-1 border-b border-[var(--border)] bg-[var(--warn-bg)] px-4 py-2 text-[12.5px] text-[var(--warn-fg)]"
+      className={
+        empty
+          ? ''
+          : 'flex flex-col gap-1 border-b border-[var(--border)] bg-[var(--warn-bg)] px-4 py-2 text-[12.5px] text-[var(--warn-fg)]'
+      }
     >
       {pending.map((notice) => (
         <div

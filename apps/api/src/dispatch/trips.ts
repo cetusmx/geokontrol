@@ -2021,9 +2021,9 @@ export async function resolvePendingNotices(
   client: DbClient,
   orderIds: string[],
   actorId: string,
-): Promise<void> {
-  if (orderIds.length === 0) return;
-  await client.query(
+): Promise<number> {
+  if (orderIds.length === 0) return 0;
+  const res = await client.query(
     `UPDATE order_board_notices
      SET status = 'resolved',
          resolved_by = $2,
@@ -2033,6 +2033,7 @@ export async function resolvePendingNotices(
        AND notice_type = 'cancellation_requested'`,
     [orderIds, actorId],
   );
+  return res.rowCount ?? 0;
 }
 
 /** Auditoría del pedido que deja el viaje y vuelve al mostrador o se cancela. */
@@ -2627,6 +2628,17 @@ export async function concludeCancellation(
     return { trip, rows, target, stops, route };
   });
 
+  // Huella de paradas y pedidos: si otra escritura las movió entre la lectura y
+  // el bloqueo, se rechaza y se vuelve a leer en lugar de pisar su cambio.
+  const fingerprint = (rows: TripOrderRow[], stops: TripStopWithCountRow[]): string =>
+    JSON.stringify({
+      rows: rows
+        .map((row) => `${row.order_id}:${row.trip_stop_id}:${row.status}`)
+        .sort(),
+      stops: stops.map((stop) => `${stop.id}:${stop.sequence}`),
+    });
+  const snapshot = fingerprint(pre.rows, pre.stops);
+
   if (pre.target.status !== 'cancelacion_solicitada') {
     throw new AppError(
       409,
@@ -2669,6 +2681,15 @@ export async function concludeCancellation(
         409,
         ERROR_CODES.TRIP_NOT_EDITABLE_IN_STATUS,
         'El viaje cambió de estado: vuelve a leerlo.',
+      );
+    }
+    const liveRows = await loadTripOrderRows(client, options.tripId);
+    const liveStops = await loadTripStopRows(client, options.tripId);
+    if (fingerprint(liveRows, liveStops) !== snapshot) {
+      throw new AppError(
+        409,
+        ERROR_CODES.TRIP_NOT_EDITABLE_IN_STATUS,
+        'El viaje cambió mientras se atendía la cancelación: vuelve a leerlo.',
       );
     }
     const orderRes = await client.query<{ status: string }>(
@@ -2759,7 +2780,17 @@ export async function concludeCancellation(
        WHERE id = $1`,
       [options.orderId, options.actorId],
     );
-    await resolvePendingNotices(client, [options.orderId], options.actorId);
+    const noticeResolved = (await resolvePendingNotices(
+      client,
+      [options.orderId],
+      options.actorId,
+    )) > 0;
+    const folioRes = await client.query<{ erp_folio: string }>(
+      `SELECT erp_folio FROM orders WHERE id = $1`,
+      [options.orderId],
+    );
+    const recalculation =
+      trip.status === 'asignado' && remainingStops.length > 0 ? 'v+1' : 'ninguna';
     await auditOrderAssignmentCancelled(client, {
       orderId: options.orderId,
       tripId: options.tripId,
@@ -2775,12 +2806,13 @@ export async function concludeCancellation(
       payload: {
         tripNumber,
         orderId: options.orderId,
+        erpFolio: folioRes.rows[0]?.erp_folio ?? null,
         tripStopId: targetStop!.id,
         sequence: Number(targetStop!.sequence),
         stopRemoved,
         tripCancelled,
-        recalculation:
-          trip.status === 'asignado' && remainingStops.length > 0 ? 'nueva_version' : 'ninguna',
+        recalculation,
+        noticeResolved,
         reason: options.reason ?? null,
       },
       authorId: options.actorId,
