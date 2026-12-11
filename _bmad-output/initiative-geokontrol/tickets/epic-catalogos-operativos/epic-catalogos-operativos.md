@@ -12,8 +12,9 @@ companions:
   - "_bmad-output/initiative-geokontrol/arch-spine-geokontrol/arch-spine-geokontrol.md"
   - "_bmad-output/initiative-geokontrol/tickets/epic-agrupacion-y-asignacion/arch-epic-agrupacion-y-asignacion/arch-epic-agrupacion-y-asignacion.md"
   - "_bmad-output/initiative-geokontrol/tickets/epic-agrupacion-y-asignacion/arch-epic-agrupacion-y-asignacion/contract.yaml"
+  - "infra/migrations/202612090001_dispatch_catalogs.sql"
 after: []
-refined: false
+refined: true
 risk: low
 ---
 
@@ -31,17 +32,45 @@ El administrador mantiene los catálogos operativos sin tocar el despacho, y el 
 
 | ID | Measure | Baseline | Passable | Good | Excellent | How Measured | Owning Stories |
 |---|---|---|---|---|---|---|---|
-| OKR-1 (habilitador) | Catálogos del despacho disponibles y editables por el administrador | No existen | — | — | — | El supervisor agrega como parada un almacén recién dado de alta | Por definir al refinar |
+| OKR-1 (habilitador) | Catálogos del despacho disponibles y editables por el administrador | No existen | — | — | — | El supervisor agrega como parada un almacén recién dado de alta | E09-S2 |
 
 ## Invariants
 
 - **INV-15 — Aislamiento por empresa:** El sistema shall limitar cada consulta a los datos de una sola empresa.
 
+## Requirements
+
+- **E09-REQ-01 — Listas con su estado:** WHEN el `administrador` abre la administración de catálogos, el sistema shall listar las cinco listas con sus filas activas e inactivas.
+- **E09-REQ-02 — Solo el administrador:** IF quien pide la administración de catálogos no es `administrador`, THEN el sistema shall rechazar la petición con `403 FORBIDDEN`.
+- **E09-REQ-03 — Autor y hora:** WHEN el `administrador` crea o edita una fila de catálogo, el sistema shall guardar autor y hora del cambio.
+- **E09-REQ-04 — Desactivar no borra:** WHEN el `administrador` desactiva una fila, el sistema shall conservarla inactiva y retirarla de las listas que consume el despacho.
+- **E09-REQ-05 — Alta de unidad:** WHEN el `administrador` da de alta una unidad, el sistema shall exigir un código y aceptar una placa opcional.
+- **E09-REQ-06 — Código repetido:** IF el código de la unidad ya existe, THEN el sistema shall rechazar el alta con `409 UNIT_CODE_TAKEN`.
+- **E09-REQ-07 — Edición de unidad:** WHEN el `administrador` edita una unidad, el sistema shall aceptar cambios de código y placa sin cambiar su identificador.
+- **E09-REQ-08 — Reactivación:** WHEN el `administrador` reactiva una unidad, el sistema shall devolverla a la lista que consume el despacho.
+- **E09-REQ-09 — Alta de operador:** WHEN el `administrador` da de alta un operador, el sistema shall exigir su nombre y aceptar un teléfono opcional.
+- **E09-REQ-10 — Edición de operador:** WHEN el `administrador` edita un operador, el sistema shall aceptar cambios de nombre y teléfono.
+- **E09-REQ-11 — Alta de ayudante:** WHEN el `administrador` da de alta un ayudante, el sistema shall exigir solo su nombre.
+- **E09-REQ-12 — Edición de ayudante:** WHEN el `administrador` edita un ayudante, el sistema shall aceptar el cambio de nombre.
+- **E09-REQ-13 — Alta de gasolinera con pin:** WHEN el `administrador` da de alta una gasolinera, el sistema shall exigir nombre y un pin capturado en el mapa.
+- **E09-REQ-14 — Gasolinera sin pin:** IF la gasolinera no trae coordenadas, THEN el sistema shall rechazar el alta con `400 VALIDATION_ERROR`.
+- **E09-REQ-15 (OKR-1) — Alta de almacén:** WHEN el `administrador` da de alta un almacén, el sistema shall exigir nombre, pin y minutos de carga entre 1 y 480.
+- **E09-REQ-16 — Treinta minutos por defecto:** WHEN el `administrador` no indica minutos de carga, el sistema shall guardar 30 minutos.
+- **E09-REQ-17 — Edición de almacén:** WHEN el `administrador` edita un almacén, el sistema shall aceptar nombre, pin y minutos de carga.
+- **E09-REQ-18 — Viajes guardados intactos:** WHEN el `administrador` edita un almacén, el sistema shall no modificar las paradas de viajes ya guardados.
+- **E09-REQ-19 — Tiempo de servicio acotado:** WHEN el `administrador` edita el tiempo de servicio por parada, el sistema shall aceptar valores entre 1 y 240 minutos.
+- **E09-REQ-20 — Plazo de reserva acotado:** WHEN el `administrador` edita el plazo de la reserva, el sistema shall aceptar valores entre 1 y 240 minutos.
+- **E09-REQ-21 — Autor y hora del parámetro:** WHEN el `administrador` guarda los parámetros del despacho, el sistema shall registrar autor y hora del cambio.
+- **E09-REQ-22 — Valor vigente al guardar:** WHEN un viaje se guarda después de un cambio de parámetros, el sistema shall usar el tiempo de servicio vigente en ese momento.
+- **E09-REQ-23 — Lectura solo de activos:** WHEN el despacho lee los catálogos, el sistema shall devolver solo las filas activas de las cinco listas.
+- **E09-REQ-24 — Alta visible al instante:** WHEN el `administrador` da de alta una fila de catálogo, el sistema shall ofrecerla en el despacho sin reiniciar ni recompilar.
+- **E09-REQ-25 — Viaje abierto sobre fila inactiva:** IF la fila desactivada está en un viaje abierto, THEN el sistema shall dejarlo intacto y permitir cerrarlo.
+
 ## Done when
 
-- El administrador da de alta, edita y desactiva unidades, operadores, ayudantes, gasolineras y almacenes con pin, nombre y tiempo de carga por almacén (30 min por defecto).
-- Los parámetros de empresa del despacho (tiempo de servicio por parada y plazo de la reserva del armado) son editables con autor y hora del cambio.
-- El supervisor de `E02` consume cada catálogo dado de alta: el almacén aparece como parada disponible en el armado, y la unidad y el operador en la tripulación.
+- El `administrador` da de alta, edita, desactiva y reactiva unidades, operadores, ayudantes, gasolineras y almacenes; la gasolinera y el almacén exigen pin, y el almacén guarda minutos de carga entre 1 y 480 con 30 por defecto.
+- El supervisor del despacho ve la fila nueva en el armado sin reiniciar el sistema, deja de verla al desactivarla y puede cerrar un viaje abierto que la usa.
+- Los dos parámetros del despacho se editan con su rango validado y quedan con autor y hora; el siguiente viaje guardado usa el valor vigente.
 
 ## Boundaries
 
@@ -56,9 +85,15 @@ El administrador mantiene los catálogos operativos sin tocar el despacho, y el 
 - [parent — _bmad-output/initiative-geokontrol/initiative-geokontrol.md, section Capabilities]
 - [prd — _bmad-output/initiative-geokontrol/prd-geokontrol/prd-geokontrol.md, section Epic map (E09)]
 - [architecture — _bmad-output/initiative-geokontrol/arch-spine-geokontrol/arch-spine-geokontrol.md, section Invariants and decisions (AD-14)]
+- [contract — _bmad-output/initiative-geokontrol/tickets/epic-agrupacion-y-asignacion/arch-epic-agrupacion-y-asignacion/contract.yaml, grupos catalogs y parámetros del despacho]
+- [architecture — _bmad-output/initiative-geokontrol/tickets/epic-agrupacion-y-asignacion/arch-epic-agrupacion-y-asignacion/arch-epic-agrupacion-y-asignacion.md, section Catálogos operativos y parámetros del despacho (AD-25)]
+- [schema — infra/migrations/202612090001_dispatch_catalogs.sql, secciones up y down]
 
 ## Notes
 
 - Decision: 2026-12-09 — Épica creada por decisión del dueño al abrir `E02`: el alta de almacenes (pin, nombre, 30 min configurables por almacén) y de los demás catálogos del despacho vive aquí; `E02` y `E05` solo consumen.
 - Decision: 2026-12-09 — `AD-25` (diseño técnico de E02) fija el esquema de los catálogos: E09 administra las tablas de la migración `202612090001_dispatch_catalogs.sql` sin cambiar nombre, tipo ni nulabilidad de las columnas que el despacho lee, y su diseño de épica lee el diseño de E02 antes de escribir su propio esquema.
-- Open question: Al abrir la épica, decidir si pasa por `prd-epic` (John) y pasada de UX (Sally) o si sus historias se rebanan directo contra el módulo de administración entregado por E01.
+- Decision: 2026-12-10 — Sin `prd-epic`: el alcance lo fijan el contrato de `E02` (grupo catálogos), la migración `202612090001_dispatch_catalogs.sql` (columnas, nulos, topes y valores por defecto) y la consola de administración de `E01` (roles de `AD-14`, patrón de pantalla y captura de pin). El único borde de producto —quién administra— ya lo cerró el dueño el 2026-12-09 al crear la épica: el `administrador`. Lo que queda abierto es de UX y de mecánica, no de descubrimiento.
+- Decision: 2026-12-10 — Orden E01 → E02 → E09: esta épica consume el esquema que fijó la migración de E02 (`202612090001`) y la lectura de solo activos que ya implementa el armado, así que primero se entrega el consumidor y luego su administración. Antes iba antes de E02 porque las historias S3 y S4 sembraban las filas a mano; ese motivo desapareció al cerrar E02. Dentro de la épica el orden es 9.1 → 9.2 → 9.3 sobre la misma pantalla de `/admin`.
+- Source conflict: [`prd-geokontrol.md`](../../prd-geokontrol/prd-geokontrol.md) todavía dice que `E09` abre en paralelo con `E02`; la decisión del 2026-12-10 la pone después. Se mantiene la decisión y la corrección del PRD queda para John.
+- Decision: 2026-12-10 — Pasada de UX aceptada por el dueño: `ux-epic-catalogos-operativos` con Sally en un chat aparte antes de detallar las historias, porque las cinco listas, sus estados y el mockup de la pantalla no existen y el `EXPERIENCE.md` del sistema ubica al `administrador` solo en cuentas, roles y datos de empresa. El corte en tres historias queda en borrador hasta que ese run exista; no cambia el alcance ni las IDs.

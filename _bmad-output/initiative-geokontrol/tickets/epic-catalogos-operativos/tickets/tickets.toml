@@ -1,0 +1,93 @@
+# Desglose de E09: Administración de catálogos operativos (`tickets/tickets.toml`)
+# Orden de la tabla = orden de construcción (1 -> 2 -> 3) sobre la consola de administración de `E01` (`/admin` en `apps/web` y el módulo `admin` en `apps/api`).
+# La historia 1 abre la administración de catálogos y la endurece; las historias 2 y 3 cuelgan de la misma pantalla.
+# El esquema lo fija `infra/migrations/202612090001_dispatch_catalogs.sql` (AD-25): esta épica administra esas columnas sin renombrarlas, retiparlas ni anularlas.
+
+[[entry]]
+id = 1
+type = "story"
+title = "Unidades, operadores y ayudantes del catálogo"
+description = "Sobre la consola de administración de E01, el administrador lista, da de alta, edita, desactiva y reactiva unidades, operadores y ayudantes; el despacho ve al instante solo las filas activas y un viaje abierto que usa una fila desactivada sigue cerrable."
+verify = "El administrador crea una unidad, un operador y un ayudante, los ve en la lista con su estado y desactiva la unidad; el supervisor abre el armado y la unidad ya no aparece, mientras un viaje abierto con esa unidad sigue mostrándose y se puede cerrar."
+covers = ["E09-REQ-01", "E09-REQ-02", "E09-REQ-03", "E09-REQ-04", "E09-REQ-05", "E09-REQ-06", "E09-REQ-07", "E09-REQ-08", "E09-REQ-09", "E09-REQ-10", "E09-REQ-11", "E09-REQ-12", "E09-REQ-23", "E09-REQ-24", "E09-REQ-25"]
+okrs = ["OKR-1"]
+invariants = ["INV-15"]
+context = [
+  "_bmad-output/initiative-geokontrol/ux-system-geokontrol/DESIGN.md",
+  "_bmad-output/initiative-geokontrol/ux-system-geokontrol/EXPERIENCE.md",
+  "_bmad-output/initiative-geokontrol/tickets/epic-agrupacion-y-asignacion/arch-epic-agrupacion-y-asignacion/arch-epic-agrupacion-y-asignacion.md",
+  "_bmad-output/initiative-geokontrol/tickets/epic-agrupacion-y-asignacion/arch-epic-agrupacion-y-asignacion/contract.yaml",
+  "infra/migrations/202612090001_dispatch_catalogs.sql",
+]
+references = [
+  "design — _bmad-output/initiative-geokontrol/ux-system-geokontrol/DESIGN.md#components",
+  "design — _bmad-output/initiative-geokontrol/ux-system-geokontrol/EXPERIENCE.md#component-patterns",
+  "design — _bmad-output/initiative-geokontrol/ux-system-geokontrol/EXPERIENCE.md#state-patterns",
+  "architecture — _bmad-output/initiative-geokontrol/tickets/epic-agrupacion-y-asignacion/arch-epic-agrupacion-y-asignacion/arch-epic-agrupacion-y-asignacion.md#invariants-and-decisions (AD-25)",
+  "architecture — _bmad-output/initiative-geokontrol/tickets/epic-agrupacion-y-asignacion/arch-epic-agrupacion-y-asignacion/arch-epic-agrupacion-y-asignacion.md#catálogos-operativos-y-parámetros-del-despacho",
+  "contract — _bmad-output/initiative-geokontrol/tickets/epic-agrupacion-y-asignacion/arch-epic-agrupacion-y-asignacion/contract.yaml, group catalogos",
+  "schema — infra/migrations/202612090001_dispatch_catalogs.sql, tablas units, operators y assistants",
+]
+after = ["epic-pedido-con-pin-verificado", "epic-agrupacion-y-asignacion"]
+hitl = false
+risk = "medium"
+refine = true
+
+[[entry]]
+id = 2
+type = "story"
+title = "Gasolineras y almacenes con pin y tiempo de carga"
+description = "Sobre la pantalla de catálogos que abre la historia 1, el administrador captura en el mapa el pin de cada gasolinera y de cada almacén, fija los minutos de carga por almacén (30 por defecto) y el despacho los ofrece como parada sin tocar las paradas de los viajes ya guardados."
+verify = "El administrador crea un almacén con pin y 45 minutos y una gasolinera con pin; el supervisor los agrega como parada en el armado, y editar después los minutos del almacén no cambia la parada de un viaje ya guardado."
+covers = ["E09-REQ-13", "E09-REQ-14", "E09-REQ-15", "E09-REQ-16", "E09-REQ-17", "E09-REQ-18"]
+okrs = ["OKR-1"]
+invariants = ["INV-15"]
+context = [
+  "_bmad-output/initiative-geokontrol/ux-system-geokontrol/DESIGN.md",
+  "_bmad-output/initiative-geokontrol/ux-system-geokontrol/EXPERIENCE.md",
+  "_bmad-output/initiative-geokontrol/tickets/epic-agrupacion-y-asignacion/arch-epic-agrupacion-y-asignacion/arch-epic-agrupacion-y-asignacion.md",
+  "_bmad-output/initiative-geokontrol/tickets/epic-agrupacion-y-asignacion/arch-epic-agrupacion-y-asignacion/contract.yaml",
+  "infra/migrations/202612090001_dispatch_catalogs.sql",
+]
+references = [
+  "design — _bmad-output/initiative-geokontrol/ux-system-geokontrol/DESIGN.md#components",
+  "design — _bmad-output/initiative-geokontrol/ux-system-geokontrol/EXPERIENCE.md#component-patterns",
+  "design — _bmad-output/initiative-geokontrol/ux-system-geokontrol/EXPERIENCE.md#interaction-primitives",
+  "architecture — _bmad-output/initiative-geokontrol/tickets/epic-agrupacion-y-asignacion/arch-epic-agrupacion-y-asignacion/arch-epic-agrupacion-y-asignacion.md#invariants-and-decisions (AD-22, AD-25, AD-27)",
+  "architecture — _bmad-output/initiative-geokontrol/tickets/epic-agrupacion-y-asignacion/arch-epic-agrupacion-y-asignacion/arch-epic-agrupacion-y-asignacion.md#paradas-especiales",
+  "contract — _bmad-output/initiative-geokontrol/tickets/epic-agrupacion-y-asignacion/arch-epic-agrupacion-y-asignacion/contract.yaml, special_stop_rules",
+  "schema — infra/migrations/202612090001_dispatch_catalogs.sql, tablas fuel_stations y warehouses",
+]
+after = [1]
+hitl = false
+risk = "medium"
+refine = true
+
+[[entry]]
+id = 3
+type = "story"
+title = "Parámetros del despacho"
+description = "Sobre la pantalla de catálogos que abre la historia 1, el administrador edita el tiempo de servicio por parada y el plazo de la reserva del armado con su rango validado y su autor y hora; el siguiente viaje guardado usa el valor vigente."
+verify = "El administrador cambia el tiempo de servicio a 20 minutos y el plazo de la reserva a 30; la siguiente ruta suma 20 minutos por parada, una reserva nueva vence a los 30 minutos y el cambio queda con autor y hora."
+covers = ["E09-REQ-19", "E09-REQ-20", "E09-REQ-21", "E09-REQ-22"]
+okrs = ["OKR-1"]
+invariants = ["INV-15"]
+context = [
+  "_bmad-output/initiative-geokontrol/ux-system-geokontrol/DESIGN.md",
+  "_bmad-output/initiative-geokontrol/ux-system-geokontrol/EXPERIENCE.md",
+  "_bmad-output/initiative-geokontrol/tickets/epic-agrupacion-y-asignacion/arch-epic-agrupacion-y-asignacion/arch-epic-agrupacion-y-asignacion.md",
+  "_bmad-output/initiative-geokontrol/tickets/epic-agrupacion-y-asignacion/arch-epic-agrupacion-y-asignacion/contract.yaml",
+  "infra/migrations/202612090001_dispatch_catalogs.sql",
+]
+references = [
+  "design — _bmad-output/initiative-geokontrol/ux-system-geokontrol/DESIGN.md#components",
+  "design — _bmad-output/initiative-geokontrol/ux-system-geokontrol/EXPERIENCE.md#component-patterns",
+  "architecture — _bmad-output/initiative-geokontrol/tickets/epic-agrupacion-y-asignacion/arch-epic-agrupacion-y-asignacion/arch-epic-agrupacion-y-asignacion.md#invariants-and-decisions (AD-24, AD-25, AD-27)",
+  "architecture — _bmad-output/initiative-geokontrol/tickets/epic-agrupacion-y-asignacion/arch-epic-agrupacion-y-asignacion/arch-epic-agrupacion-y-asignacion.md#reserva-con-vencimiento-y-liberación-e02-req-20-req-21-req-52-req-53",
+  "contract — _bmad-output/initiative-geokontrol/tickets/epic-agrupacion-y-asignacion/arch-epic-agrupacion-y-asignacion/contract.yaml, group catalogos y parámetros",
+  "schema — infra/migrations/202612090001_dispatch_catalogs.sql, columnas stop_service_minutes y dispatch_reservation_minutes",
+]
+after = [1]
+hitl = false
+risk = "low"
+refine = true

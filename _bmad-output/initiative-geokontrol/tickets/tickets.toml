@@ -1,5 +1,5 @@
-# Épicas de Geokontrol en orden de arranque del PRD (`Orden de arranque`: E01 -> E09 -> E02 -> E05 -> E04 -> E08 -> E06; E03 y E07 donde haya espacio).
-# E09 va antes de E02: sus catálogos alimentan a E02-S3/S4 y a E05 (resolución de unidades/operadores); la historia E02-S1 no la espera y puede avanzar en paralelo.
+# Épicas de Geokontrol en orden de construcción: E01 -> E02 -> E09 -> E05 -> E04 -> E08 -> E06; E03 y E07 donde haya espacio.
+# E09 va después de E02 desde el 2026-12-10: consume el esquema de catálogos que fijó la migración de E02 (`202612090001`) y la lectura de solo activos del armado; antes iba primero porque E02-S3/S4 sembraban las filas a mano.
 # El orden de las tablas es el orden de construcción; `id` coincide con E01..E09 del PRD.
 
 [[epic]]
@@ -11,14 +11,6 @@ covers = ["CAP-1"]
 okrs = ["OKR-1"]
 
 [[epic]]
-id = 9
-slug = "epic-catalogos-operativos"
-title = "E09: Administración de catálogos operativos"
-description = "El administrador da de alta, edita y desactiva los catálogos que el despacho consume: unidades, operadores, ayudantes (solo nombre), gasolineras y almacenes (pin, nombre y tiempo de carga por almacén), más los parámetros de empresa del despacho (tiempo de servicio por parada y plazo de la reserva)."
-covers = ["CAP-11"]
-after = [{ epic = 1, needs = "módulo de administración con sesión opaca, roles y datos de empresa" }]
-
-[[epic]]
 id = 2
 slug = "epic-agrupacion-y-asignacion"
 title = "E02: Agrupación y asignación"
@@ -26,6 +18,17 @@ description = "El supervisor agrupa pedidos por punto confirmado, arma paradas m
 covers = ["CAP-2"]
 okrs = ["OKR-1"]
 after = [{ epic = 1, needs = "pedidos con punto de entrega verificado, base de API/DB/OSRM y autenticación" }]
+
+[[epic]]
+id = 9
+slug = "epic-catalogos-operativos"
+title = "E09: Administración de catálogos operativos"
+description = "El administrador da de alta, edita y desactiva los catálogos que el despacho consume: unidades, operadores, ayudantes (solo nombre), gasolineras y almacenes (pin, nombre y tiempo de carga por almacén), más los parámetros de empresa del despacho (tiempo de servicio por parada y plazo de la reserva)."
+covers = ["CAP-11"]
+after = [
+  { epic = 1, needs = "módulo de administración con sesión opaca, roles y datos de empresa" },
+  { epic = 2, needs = "esquema de catálogos del despacho (migración 202612090001) y la lectura de solo activos que consume el armado" },
+]
 
 [[epic]]
 id = 5
