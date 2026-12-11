@@ -773,6 +773,34 @@ describe('E09-S1 administración de catálogos operativos (doble de Pool)', () =
     expect(renamedOperator.json().fullName).toBe('Luis Ramírez Cornejo');
     expect(renamedOperator.json().phone).toBe('477 555 1122');
 
+    // El toggle sólo cambia `isActive`: nombre y teléfono sobreviven al merge.
+    const deactivatedOperator = await ctx.app.inject({
+      method: 'PATCH',
+      url: `/api/v1/admin/catalogos/operadores/${operator.json().id}`,
+      cookies: ctx.adminCookie,
+      payload: { isActive: false },
+    });
+    expect(deactivatedOperator.statusCode).toBe(200);
+    expect(deactivatedOperator.json()).toMatchObject({
+      id: operator.json().id,
+      fullName: 'Luis Ramírez Cornejo',
+      phone: '477 555 1122',
+      isActive: false,
+    });
+
+    const reactivatedOperator = await ctx.app.inject({
+      method: 'PATCH',
+      url: `/api/v1/admin/catalogos/operadores/${operator.json().id}`,
+      cookies: ctx.adminCookie,
+      payload: { isActive: true },
+    });
+    expect(reactivatedOperator.statusCode).toBe(200);
+    expect(reactivatedOperator.json()).toMatchObject({
+      fullName: 'Luis Ramírez Cornejo',
+      phone: '477 555 1122',
+      isActive: true,
+    });
+
     const assistant = await ctx.app.inject({
       method: 'POST',
       url: '/api/v1/admin/catalogos/ayudantes',

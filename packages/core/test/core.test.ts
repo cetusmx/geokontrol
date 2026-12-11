@@ -543,6 +543,9 @@ describe('E09-S1 admin catalog schemas', () => {
     expect(CreateCatalogUnitRequestSchema.safeParse({}).success).toBe(false);
     expect(CreateCatalogUnitRequestSchema.safeParse({ code: '' }).success).toBe(false);
     expect(CreateCatalogUnitRequestSchema.safeParse({ code: 'x'.repeat(51) }).success).toBe(false);
+    expect(
+      CreateCatalogUnitRequestSchema.safeParse({ code: 'U-1', plate: 'x'.repeat(31) }).success,
+    ).toBe(false);
     expect(CreateCatalogOperatorRequestSchema.safeParse({}).success).toBe(false);
     expect(CreateCatalogOperatorRequestSchema.safeParse({ fullName: 'A' }).success).toBe(false);
     expect(CreateCatalogAssistantRequestSchema.safeParse({}).success).toBe(false);

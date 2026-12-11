@@ -37,7 +37,7 @@ context:
 
 **Always:** `INV-15` (aislamiento por empresa; las cinco tablas del catálogo no llevan columna de empresa). El esquema de `202612090001` no cambia nombre, tipo ni nulabilidad de `id`, `code`, `name`, `full_name`, `lat`, `lng`, `loading_minutes`, `is_active` (`AD-25`); no hay migración. La lectura del despacho sigue filtrando `is_active = true` y el detalle del viaje sigue uniendo unidad y operador por id sin filtro de estado. Solo `administrador`: `403 FORBIDDEN` en la API y sin entrada de navegación para otros roles. La baja es desactivación; nunca se borra una fila. Autor y hora se guardan en cada escritura.
 
-**Never:** Alta, edición o pin de gasolineras y almacenes (`9.2`); edición de los dos parámetros del despacho (`9.3`); rendimiento de referencia de la unidad (aparcado, sin requisito ni columna); buscador, filtros, paginación, orden por columna, exportación o historial; cuentas, roles y datos de empresa de `E01`; borrado físico de filas.
+**Never:** Alta, edición o pin de gasolineras y almacenes (`9.2`); edición de los dos parámetros del despacho (`9.3`); los requisitos `E09-REQ-13` a `E09-REQ-22` (pin, minutos de carga y parámetros acotados) pertenecen a `9.2` y `9.3`, y aquí sus pestañas son de solo lectura; rendimiento de referencia de la unidad (aparcado, sin requisito ni columna); buscador, filtros, paginación, orden por columna, exportación o historial; cuentas, roles y datos de empresa de `E01`; borrado físico de filas.
 
 ## I/O & Edge-Case Matrix
 
@@ -80,7 +80,7 @@ context:
 ## Code Map
 
 - `packages/core/src/schemas.ts:768-821` -- DTO de solo activos y `DispatchCatalogsSchema`; los esquemas de administración van junto a ellos. `:130,143` fijan `fullName` 2..150 y los opcionales con `nullableTrimmed`.
-- `packages/core/src/errors.ts:7-56` -- `ERROR_CODES`; faltan `UNIT_CODE_TAKEN` y `CATALOG_ENTRY_NOT_FOUND`.
+- `packages/core/src/errors.ts:7-56` -- `ERROR_CODES`; la historia suma `UNIT_CODE_TAKEN` y `CATALOG_ENTRY_NOT_FOUND` y reutiliza `EMPTY_PATCH_PAYLOAD` de los pedidos.
 - `apps/api/src/admin/users-routes.ts:53-160,173-245` -- patrón de ruta `administrador`: `request.authUser`, `23505` → `409` con `fields`, y `withTransaction` en el `PATCH`.
 - `apps/api/src/admin/company-routes.ts:26-54,71-84` -- mapeo de fila con fechas a ISO y lectura de `company_settings`.
 - `apps/api/src/app.ts:14-15,118-124` -- donde se registran las rutas de `admin`.
@@ -103,7 +103,7 @@ context:
 - [x] `apps/web/src/lib/api.ts` -- métodos `getAdminCatalogs`, `createCatalogEntry`, `updateCatalogEntry` sobre `/admin/catalogos` -- cliente de la pantalla.
 - [x] `apps/web/src/lib/datetime.ts` -- `formatLastChange(name, iso)` → `usuario · dd mmm hh:mm` con la zona por defecto del cliente -- `E09-REQ-26`.
 - [x] `apps/web/src/pages/AdminCatalogosPage.tsx` (nuevo) -- pestañas que son rutas (`tablist` con flechas), carga única, franjas `status`/`alert`, vacío con `Reintentar`, guardia de cambios sin guardar, foco inicial y `Escape` -- `E09-REQ-01`, `02`.
-- [x] `apps/web/src/pages/admin/CatalogListPanel.tsx` (nuevo) -- tabla genérica con barra `N activas · M inactivas`, `+ Nuevo…`, alta en línea, edición en `detail-drawer`, `Guardando…` con envío único, vacío con su consecuencia y microcopy (`El código U-01 ya existe en otra unidad.`, `Guardar unidad`) -- `E09-REQ-01..12`.
+- [x] `apps/web/src/pages/admin/CatalogListPanel.tsx` (nuevo) -- tabla genérica con barra `N activas · M inactivas`, `+ Nuevo…`, alta y edición en línea dentro de la tabla, `Guardando…` con envío único, vacío con su consecuencia y microcopy (`El código U-01 ya existe en otra unidad.`, `Guardar unidad`) -- `E09-REQ-01..12`.
 - [x] `apps/web/src/pages/admin/DeferredCatalogPanel.tsx` (nuevo) -- tablas de solo lectura de gasolineras y almacenes y tarjeta de los dos parámetros con `Último cambio` (`—` sin autor), sin acciones de escritura -- decisión de pestañas diferidas.
 - [x] `apps/web/src/components/AdminLayout.tsx` -- `NavLink` `Catálogos operativos` -- `E09-REQ-01`.
 - [x] `apps/web/src/App.tsx` -- `/admin/catalogos` como `<Navigate to="unidades" replace>` y `/admin/catalogos/:tab` bajo `RequireRole`, validando las seis pestañas conocidas y cayendo a `unidades` -- pestañas como rutas y URL directa.
@@ -123,6 +123,10 @@ context:
 - E09-REQ-03, E09-REQ-26: WHEN el administrador crea o edita una fila, el sistema shall guardar autor y hora y devolver el nombre de quien la cambió con su hora.
 - E09-REQ-04, E09-REQ-08: WHEN el administrador desactiva o reactiva una fila, el sistema shall conservarla y retirarla o devolverla a la lectura del despacho.
 - E09-REQ-05, E09-REQ-09, E09-REQ-11: IF el alta llega sin el campo obligatorio, THEN el sistema shall responder `400 VALIDATION_ERROR` con el campo en `fields`.
+- E09-REQ-06: IF el código de la unidad ya existe, THEN el sistema shall responder `409 UNIT_CODE_TAKEN`, shall no escribir fila y shall mantener el formulario abierto.
+- E09-REQ-07: WHEN el administrador edita una unidad, el sistema shall aceptar cambios de código y placa y shall conservar su identificador.
+- E09-REQ-10: WHEN el administrador edita un operador, el sistema shall aceptar cambios de nombre y teléfono.
+- E09-REQ-12: WHEN el administrador edita un ayudante, el sistema shall aceptar el cambio de nombre.
 - E09-REQ-23, E09-REQ-24: WHEN el despacho lee los catálogos, el sistema shall devolver solo las filas activas y ofrecer al instante la fila recién dada de alta.
 - E09-REQ-25: IF la fila desactivada está en un viaje abierto, THEN el sistema shall dejarlo intacto y su detalle shall seguir mostrando esa unidad.
 - INV-15: El sistema shall no agregar columna de empresa a ninguna de las cinco tablas del catálogo.
@@ -135,11 +139,12 @@ context:
 - **Sin migración.** No se agregó ni modificó ningún archivo de `infra/migrations`; las cinco tablas conservan sus columnas y `INV-15` sigue sin columna de empresa.
 - **Web.** La pantalla vive en `AdminCatalogosPage.tsx` con `CatalogListPanel.tsx` (lista genérica parametrizada por etiquetas, columnas y campos) y `DeferredCatalogPanel.tsx` (gasolineras, almacenes y parámetros de solo lectura). Las pestañas son rutas (`/admin/catalogos/:tab`), con `tablist`, flechas de foco, `Enter` para navegar y `Escape` para cerrar el formulario devolviendo el foco.
 - **Guardas de envío.** El formulario usa una referencia síncrona de «en vuelo» además del botón deshabilitado, porque el doble clic en un ayudante podría crear dos filas sin índice único.
-- **Pruebas.** `apps/api/test/admin-catalogs.test.ts` (doble de `Pool` propio, 6 casos) y `apps/web/test/admin-catalogos.test.tsx` (17 casos) son nuevos; `apps/api/test/api.integration.test.ts` suma un caso autosuficiente que siembra su admin/usuarios/empresa y cubre auditoría, autor resuelto, desactivación y viaje abierto intacto. `packages/core/test/core.test.ts` cubre los esquemas nuevos.
+- **Pruebas.** `apps/api/test/admin-catalogs.test.ts` (doble de `Pool` propio, 6 casos) y `apps/web/test/admin-catalogos.test.tsx` (26 casos) son nuevos; `apps/api/test/api.integration.test.ts` suma un caso autosuficiente que siembra su admin/usuarios/empresa y cubre auditoría, autor resuelto, desactivación y viaje abierto intacto. `packages/core/test/core.test.ts` cubre los esquemas nuevos.
 - **Verificación.** `pnpm test` verde (core 21, api 80 + 13 de integración omitidos, web 79), `pnpm typecheck` y `pnpm build` sin errores. El caso de integración se ejecutó contra un PostgreSQL 18 desechable con `TEST_DATABASE_URL`: 12 de 13 casos verdes; el caso `E02-S5` falla por una condición de hora del día ya existente (el tablero compara la salida planeada de mediodía contra `now()` y la corrida fue de madrugada), ajena a esta historia y reproducible sin estos cambios.
 - **Auditoría de la matriz (implementación).** El `colSpan` de los formularios contaba una columna de más (ahora `4 + columna secundaria`). Se sumaron tres casos web que faltaban para cerrar la matriz: franja de error de carga con `Reintentar`, alta cerrada al editar otra fila y desactivación desde la tabla; la suite web pasa de 76 a 79 casos.
 - **Revisión de código, grupo 1 (API y core).** Los respaldos 15/20 ahora se importan de `dispatch/plan.ts` y `dispatch/reservations.ts`; el `GET` corre dentro de `withTransaction` para leer las seis listas del mismo snapshot; los tres esquemas de actualización usan `.strict()`; y las pruebas ganaron el orden y el autor de las tres listas y una edición hecha por un segundo administrador contra PostgreSQL. El caso E09 de la integración se ejecutó en un contenedor `postgres:18-alpine` desechable y pasa; el único fallo de esa corrida es el caso `E02-S5` (compara una salida planeada de mediodía contra el reloj y no encuentra el aviso por la mañana), ajeno a esta historia.
 - **Revisión de código, grupo 2 (web).** La pantalla distingue una carga fallida de una carga en curso, limpia franja y guardia al cambiar de pestaña o al volver limpio el formulario, ignora `Escape` a mitad del guardado y descarta respuestas de un formulario anterior, usa `APP_TIMEZONE` como el resto de la app y manda los fallos del toggle sólo a la franja. La suite web pasó de 17 a 26 casos: edición guardada, altas de operador y ayudante, `400` con campos, último cambio con autor y hora, volver atrás, franja y guardia limpias.
+- **Revisión de código, grupo 3 (pruebas y documentos).** La suite web llegó a 32 casos: `Enter` sobre el botón de una fila, orden con acentos, hora exacta `09-dic, 14:32`, `409` de edición, toggle fallido, fallo de carga en pestañas diferidas, reintento de red, alta desde el vacío, respuesta tardía y carga única. Contra PostgreSQL se añadieron el `409` real en alta y edición, la auditoría de la edición de operadores y ayudantes y la presencia de cada fila antes de comparar orden. El plan recuperó los cuatro criterios EARS que faltaban, nombró 13–22 como alcance de 9.2/9.3 y corrigió el conteo y la descripción de la edición.
 
 ## Plan Change Log
 
@@ -211,3 +216,23 @@ Quick lens (`quick`), pass 1, build review. No loopback: no `intent_gap` or `bad
 - [x] [Review][Patch] Líneas en blanco ajenas al cambio [apps/web/src/lib/datetime.ts, apps/web/src/lib/api.ts] — quitarlas.
 
 **Rechazados (45):** R1, R2, R3, R4, R8, R9, R10, R11, R13, R14, R15, R17, R18, R20, R21, R22, R23, R24, R25, R26, R27, R28, R30, R31, R34, R35, R37, R38, R40, R41, R42, R43, R45, R51, R52, R53, R54, R55, R56, R57, R58, R59, R60, R61, R64 — razones en el triage: decisiones ya registradas, estados inalcanzables (`NOT NULL`), pulido de accesibilidad o tipado con arreglo no directo, y bordes detrás del descarte explícito.
+
+### 2026-12-11 — Grupo 3 de 3 (pruebas y documentos): 0 decision-needed, 15 patch, 0 defer, 15 rechazados.
+
+- [x] [Review][Patch] `Enter` sobre un botón de fila no tiene prueba de regresión [apps/web/test/admin-catalogos.test.tsx:707-740] — enfocar `Desactivar`, pulsar `Enter` y afirmar el PATCH sin abrir la edición.
+- [x] [Review][Patch] El orden con acentos y la hora exacta del último cambio no se afirman [apps/web/test/admin-catalogos.test.tsx] — `Ángel`/`Zoe`, `r.ortega · 09-dic, 14:32` y la celda en gasolineras.
+- [x] [Review][Patch] La auditoría de la edición sólo se afirma en unidades [apps/api/test/api.integration.test.ts] — editar operador y ayudante con el segundo administrador y afirmar sus columnas.
+- [x] [Review][Patch] El `409` real nunca se ejerce contra PostgreSQL [apps/api/test/api.integration.test.ts] — duplicar `CAT-01` en alta y en edición.
+- [x] [Review][Patch] Las aserciones de orden pasan con una fila ausente [apps/api/test/api.integration.test.ts:3695-3703] — `toContain` antes de comparar posiciones.
+- [x] [Review][Patch] Un toggle fallido puede volver a marcar campos inexistentes [apps/web/test/admin-catalogos.test.tsx:626-681] — `500` en el toggle, franja y sin `aria-invalid`.
+- [x] [Review][Patch] El estado de fallo de las pestañas diferidas no se prueba [apps/web/test/admin-catalogos.test.tsx:917-936] — `Sin datos…` y `—`, sin `15 min`.
+- [x] [Review][Patch] El reintento tras un fallo de red no está probado [apps/web/test/admin-catalogos.test.tsx] — segundo envío `201` con la franja `ok`.
+- [x] [Review][Patch] El alta desde el vacío no se pulsa en la prueba [apps/web/test/admin-catalogos.test.tsx] — pulsar el CTA y afirmar el formulario.
+- [x] [Review][Patch] El toggle de operador con sólo `isActive` no se prueba [apps/api/test/admin-catalogs.test.ts:862-936] — nombre y teléfono sobreviven; reactivar.
+- [x] [Review][Patch] La respuesta tardía de un formulario anterior no tiene prueba [apps/web/test/admin-catalogos.test.tsx:742-773] — abrir otra fila y liberar; el formulario nuevo sigue abierto.
+- [x] [Review][Patch] La carga única no se afirma [apps/web/test/admin-catalogos.test.tsx] — contar los GET en la prueba de ida y vuelta.
+- [x] [Review][Patch] Falta la prueba del tope de la placa [packages/core/test/core.test.ts] — 31 caracteres fallan.
+- [x] [Review][Patch] El `409` de edición no se prueba en web [apps/web/test/admin-catalogos.test.tsx] — editar a un código usado y afirmar campo y formulario abierto.
+- [x] [Review][Patch] El plan se contradice en conteos, criterios y descripciones [plan] — 26 casos, cuatro criterios EARS para `E09-REQ-06/07/10/12`, 13–22 nombrados como alcance de 9.2/9.3 (bloque congelado actualizado con autorización del dueño, 2026-12-11), «formulario en línea» en la tarea y Code Map al día.
+
+**Rechazados (15):** R4 (el bloque del grupo 3 se escribe al cerrar la revisión), R5 (frontmatter de `bmad-build`), R12 (`INV-15` en la codificación de la casa), R13 (el `beforeAll` resetea el esquema), R14 (el caso no depende del reloj), R18 (formato de diferidos del flujo), R21 (`Verification` es criterio esperado), R28 (cubrir la fuga de navegación exige montar el shell con otro rol), R37 (`Guardando…`, red y sólo lectura son contrato de UX), R39 (REQ-24/25 por lectura y decisión), R40 (guardia acotada a pestañas), R41 (`INV-15` estrecho), R42 (doble frente a Postgres: patrón de la casa), R43 (orden cliente/SQL sin daño demostrado), R44 (el doble empareja por prefijo).

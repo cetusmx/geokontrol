@@ -3664,6 +3664,25 @@ describe.skipIf(!TEST_DB_URL)('PostgreSQL 18 integration & concurrency suite', (
     expect(extraUnitRes.statusCode, JSON.stringify(extraUnitRes.json())).toBe(201);
     const extraUnit = extraUnitRes.json() as { id: string };
 
+    // El índice único real responde 409 en alta y en edición (E09-REQ-06).
+    const duplicateUnit = await app.inject({
+      method: 'POST',
+      url: '/api/v1/admin/catalogos/unidades',
+      cookies: adminAuth,
+      payload: { code: 'CAT-01' },
+    });
+    expect(duplicateUnit.statusCode).toBe(409);
+    expect(duplicateUnit.json().code).toBe('UNIT_CODE_TAKEN');
+
+    const duplicateOnEdit = await app.inject({
+      method: 'PATCH',
+      url: `/api/v1/admin/catalogos/unidades/${extraUnit.id}`,
+      cookies: adminAuth,
+      payload: { code: 'CAT-01' },
+    });
+    expect(duplicateOnEdit.statusCode).toBe(409);
+    expect(duplicateOnEdit.json().code).toBe('UNIT_CODE_TAKEN');
+
     const extraOperatorRes = await app.inject({
       method: 'POST',
       url: '/api/v1/admin/catalogos/operadores',
@@ -3692,12 +3711,18 @@ describe.skipIf(!TEST_DB_URL)('PostgreSQL 18 integration & concurrency suite', (
       assistants: Array<{ id: string; fullName: string; updatedByName: string | null }>;
     };
     const unitCodes = orderedBody.units.map((row) => row.code);
+    expect(unitCodes).toContain('CAT-00');
+    expect(unitCodes).toContain('CAT-01');
     expect(unitCodes.indexOf('CAT-00')).toBeLessThan(unitCodes.indexOf('CAT-01'));
     const operatorNames = orderedBody.operators.map((row) => row.fullName);
+    expect(operatorNames).toContain('Abel Catálogo');
+    expect(operatorNames).toContain('Catalina Operadora');
     expect(operatorNames.indexOf('Abel Catálogo')).toBeLessThan(
       operatorNames.indexOf('Catalina Operadora'),
     );
     const assistantNames = orderedBody.assistants.map((row) => row.fullName);
+    expect(assistantNames).toContain('Abel Ayudante');
+    expect(assistantNames).toContain('Ayudante Catálogo');
     expect(assistantNames.indexOf('Abel Ayudante')).toBeLessThan(
       assistantNames.indexOf('Ayudante Catálogo'),
     );
@@ -3732,6 +3757,54 @@ describe.skipIf(!TEST_DB_URL)('PostgreSQL 18 integration & concurrency suite', (
     expect(auditAfterEdit.rows[0]!.updated_by).toBe(secondAdminId);
     expect(auditAfterEdit.rows[0]!.created_by).toBe(adminId);
     expect(auditAfterEdit.rows[0]!.moved).toBe(true);
+
+    // ---- La misma auditoría en operadores y ayudantes (E09-REQ-03, 26) ----
+    const editedOperator = await app.inject({
+      method: 'PATCH',
+      url: `/api/v1/admin/catalogos/operadores/${operator.id}`,
+      cookies: secondAdminAuth,
+      payload: { phone: '477 000 1111' },
+    });
+    expect(editedOperator.statusCode, JSON.stringify(editedOperator.json())).toBe(200);
+    expect(editedOperator.json().updatedByName).toBe('Ana Administradora');
+
+    const editedAssistant = await app.inject({
+      method: 'PATCH',
+      url: `/api/v1/admin/catalogos/ayudantes/${assistant.id}`,
+      cookies: secondAdminAuth,
+      payload: { fullName: 'Ayudante Catálogo Editado' },
+    });
+    expect(editedAssistant.statusCode, JSON.stringify(editedAssistant.json())).toBe(200);
+    expect(editedAssistant.json().updatedByName).toBe('Ana Administradora');
+
+    for (const [table, id] of [
+      ['operators', operator.id],
+      ['assistants', assistant.id],
+    ] as const) {
+      const audit = await pool.query<{ updated_by: string; created_by: string; moved: boolean }>(
+        `SELECT updated_by, created_by, updated_at > created_at AS moved FROM ${table} WHERE id = $1`,
+        [id],
+      );
+      expect(audit.rows[0]!.updated_by).toBe(secondAdminId);
+      expect(audit.rows[0]!.created_by).toBe(adminId);
+      expect(audit.rows[0]!.moved).toBe(true);
+    }
+
+    const afterEdits = await app.inject({
+      method: 'GET',
+      url: '/api/v1/admin/catalogos',
+      cookies: adminAuth,
+    });
+    const editedOperatorRow = (afterEdits.json().operators as Array<{
+      id: string;
+      updatedByName: string | null;
+    }>).find((row) => row.id === operator.id);
+    const editedAssistantRow = (afterEdits.json().assistants as Array<{
+      id: string;
+      updatedByName: string | null;
+    }>).find((row) => row.id === assistant.id);
+    expect(editedOperatorRow!.updatedByName).toBe('Ana Administradora');
+    expect(editedAssistantRow!.updatedByName).toBe('Ana Administradora');
 
     // ---- Edición con autor y hora, y viaje abierto que usa la fila ----
     const today = getTodayInTimezone('America/Mexico_City');
