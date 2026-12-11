@@ -1,0 +1,3 @@
+# Stamp Author and Time on the First Confirmation of Dispatch Parameters
+
+The administrator saves the two dispatch parameters together through one `PUT`, and the system records who confirmed the current values and when. Identical values with a stored author do not move the footer; the first save over the defaults stamps author and time, and a missing company row is created with both values. This rule traces the person who confirmed the current values without rewriting the footer on every identical save, and it differs from catalog rows on purpose. The decision comes from `story-parametros-del-despacho-plan.md` (Decisions, 2026-12-11), landed in commits `86854c8` and `18304b2`, and governs `E09-REQ-19`, `E09-REQ-20`, `E09-REQ-21`, and `AD-25`.
