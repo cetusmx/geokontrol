@@ -3,7 +3,7 @@ title: 'Vida del viaje y cancelación (E02-S5)'
 type: feature
 ticket: '5'
 created: '2026-12-10'
-status: in-review
+status: built
 baseline_revision: 'b3ae737dcac3dcf37a674637e2db24e5e205fae4'
 route: full
 route_source: auto
