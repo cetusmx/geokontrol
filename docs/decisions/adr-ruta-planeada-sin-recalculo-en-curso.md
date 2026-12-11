@@ -1,0 +1,3 @@
+# Do Not Recalculate the Planned Route While the Trip Is in Progress
+
+The mostrador can request a cancellation after the trip starts, and `E02-REQ-46` asks the system to delete the empty stop and recalculate the route. With a trip in `en_curso`, the system instead removes the order and the empty stop, keeps the current route version untouched, and leaves a trip with no delivery stops open for `E05` to close. A route recalculated from the distribution center mid-trip would be false and would reorder stops already visited, so `INV-10` auditability wins over the literal instruction. The decision comes from `story-vida-del-viaje-y-cancelacion-plan.md`, landed in commits `9b2d1d0` and `db6d80e`, and governs `E02-REQ-46`, `INV-10`, and `AD-23`.

@@ -1,0 +1,3 @@
+# Do Not Fabricate an Audit Author for Telemetry Started Trips
+
+The telemetry seam starts a trip without a session user, and `dispatch_events.author_id` is `NOT NULL`. When `start-by-unit` marks a trip as started, it writes only the trip columns (`started_at`, `start_source = 'telemetria'`, `started_by = NULL`) and writes no dispatch event; a manual departure still writes `trip_started` with author and time. An audit row names the person behind the act, so the system leaves the slot empty instead of inventing one. The decision is recorded in `story-vida-del-viaje-y-cancelacion-plan.md`, landed in commits `9b2d1d0` and `0cd0597`, and governs `E02-REQ-24` and `INV-3`. The supervisor decision for a trip that never reports remains open for `E05`.

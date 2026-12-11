@@ -20,6 +20,7 @@ companions:
 after: []
 refined: true
 risk: medium
+status: done
 ---
 
 # E02: Agrupación y asignación
@@ -163,3 +164,4 @@ El supervisor convierte pedidos pendientes en viajes asignados con paradas agrup
 - Decision: 2026-12-09 — `E02-REQ-06` se reparte por superficie: la historia 1 marca el vínculo en el listado y la historia 2 en el armado; la matriz de cobertura lo refleja en ambas.
 - Decision: 2026-12-09 — Secuencia de migraciones por historia: la 1 agrega `001` (catálogos y parámetros del despacho) y `002` (envíos, reservas y bitácora); la 2 agrega `003` (viajes). Así `003` nunca se aplica sin las referencias de `001` y las historias 3 y 4 consumen el esquema ya fijado (`AD-25`).
 - Decision: 2026-12-10 — El guardado del viaje se completa en la historia 2: unidad y operador obligatorios, pedidos a `asignado` y viaje consultable al guardar. `E02-REQ-28`, `E02-REQ-36` y `E02-REQ-41` pasan de la historia 3 a la 2, y la historia 3 conserva `E02-REQ-37`..`40` y `E02-REQ-42`. El armado exige tripulación para guardar, así que el corte anterior habría dejado la historia 2 sin resultado persistido. `GET /dispatch/catalogs` también se adelanta a la historia 2 por la misma razón.
+- Decision: 2026-12-10 — Épica cerrada (`status: done`) tras la retrospectiva `accepted-with-open-items`. El chequeo de cierre de contexto fresco confirmó los 54 requisitos y cuatro de las cinco cláusulas de `Done when` con fuente en código y pruebas. La quinta se lee como ya quedó fijado el 2026-12-09: esta épica opera sobre las filas del catálogo y el alta la administra `epic-catalogos-operativos` (E09), así que la llegada del catálogo no es criterio de cierre de E02. Quedan abiertos, fuera del código entregado: los cinco desvíos que `contract.yaml` no declara (arquitecto) y las dos enmiendas de `EXPERIENCE.md` (UX).
