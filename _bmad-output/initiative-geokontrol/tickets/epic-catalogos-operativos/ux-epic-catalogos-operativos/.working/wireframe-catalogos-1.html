@@ -1,0 +1,937 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Wireframe — Catálogos operativos (E09)</title>
+<style>
+  :root{
+    --bg:#e9e9e9; --surface:#ffffff; --fill:#f3f3f3; --fill-2:#e4e4e4;
+    --line:#cfcfcf; --line-strong:#8d8d8d; --ink:#2b2b2b; --muted:#6d6d6d;
+    --active:#dcdcdc; --ghost:#bdbdbd;
+  }
+  *{box-sizing:border-box}
+  html,body{margin:0;height:100%}
+  body{
+    font-family:Inter, "Segoe UI", system-ui, sans-serif;
+    background:var(--bg); color:var(--ink); font-size:13px;
+  }
+  .scenario-bar{
+    display:flex; flex-wrap:wrap; gap:6px; align-items:center;
+    padding:8px 12px; background:#1f1f1f; color:#f0f0f0; font-size:12px;
+    position:sticky; top:0; z-index:50;
+  }
+  .scenario-bar strong{font-weight:700; letter-spacing:.02em; text-transform:uppercase; font-size:10.5px; opacity:.75; margin-right:4px}
+  .scenario-bar button{
+    font:inherit; cursor:pointer; border:1px solid #4a4a4a; background:#2f2f2f; color:#e8e8e8;
+    border-radius:6px; padding:4px 8px;
+  }
+  .scenario-bar button[aria-pressed="true"]{background:#e8e8e8; color:#1f1f1f; border-color:#e8e8e8; font-weight:700}
+
+  .viewport{padding:18px}
+  .screen{
+    background:var(--surface); border:1px solid var(--line-strong); border-radius:10px;
+    max-width:1180px; margin:0 auto; overflow:hidden;
+  }
+  .chrome{
+    display:flex; align-items:center; justify-content:space-between; gap:12px;
+    border-bottom:1px solid var(--line); padding:8px 12px; background:var(--fill);
+  }
+  .chrome-left{display:flex; align-items:center; gap:8px}
+  .burger{width:26px; height:22px; border:1px solid var(--line-strong); border-radius:5px; display:grid; place-items:center; font-size:10px; color:var(--muted)}
+  .badge-sq{width:22px; height:22px; border-radius:5px; border:1px solid var(--line-strong); background:var(--fill-2); display:grid; place-items:center; font-weight:800; font-size:11px}
+  .wordmark{font-weight:700; font-size:13.5px}
+  .pill{border:1px solid var(--line-strong); border-radius:999px; padding:1px 8px; font-size:10px; font-weight:700; text-transform:uppercase; letter-spacing:.05em; color:var(--muted)}
+  .chrome-right{display:flex; align-items:center; gap:10px; font-size:11.5px; color:var(--muted)}
+  .btn{border:1px solid var(--line-strong); background:var(--surface); border-radius:6px; padding:4px 9px; font-size:11.5px; font-weight:600; color:var(--ink); cursor:default}
+  .btn-solid{background:var(--ink); color:#fff; border-color:var(--ink)}
+  .btn-ghost{background:var(--fill)}
+  .btn-danger{background:var(--fill); border-style:dashed}
+
+  .body{display:flex; min-height:620px}
+  .side{width:190px; flex:0 0 190px; border-right:1px solid var(--line); padding:10px 8px; background:var(--surface)}
+  .side h2{font-size:10px; text-transform:uppercase; letter-spacing:.06em; color:var(--muted); margin:4px 6px 8px}
+  .nav-item{display:block; padding:6px 8px; border-radius:6px; font-size:12.5px; font-weight:600; margin-bottom:2px; border-left:3px solid transparent}
+  .nav-item.is-active{background:var(--active); border-left-color:var(--ink)}
+  .side-note{margin-top:26px; border:1px dashed var(--line-strong); border-radius:6px; padding:7px; font-size:10.5px; color:var(--muted); line-height:1.35}
+
+  .main{flex:1; min-width:0; padding:14px 16px 22px}
+  .page-head{display:flex; align-items:flex-start; justify-content:space-between; gap:12px}
+  h1{font-size:17px; font-weight:700; margin:0; letter-spacing:-.01em}
+  .sub{margin:2px 0 0; font-size:12px; color:var(--muted)}
+  .tabs{display:flex; flex-wrap:wrap; gap:2px; border-bottom:1px solid var(--line-strong); margin:14px 0 0}
+  .tab{border:1px solid transparent; border-bottom:none; border-radius:6px 6px 0 0; padding:6px 11px; font-size:12.5px; font-weight:600; color:var(--muted); background:transparent; margin-bottom:-1px}
+  .tab.is-active{background:var(--surface); border-color:var(--line-strong); color:var(--ink)}
+  .tab .count{font-variant-numeric:tabular-nums; color:var(--muted); font-weight:600; margin-left:4px}
+
+  .banner{display:flex; gap:8px; align-items:center; border:1px solid var(--line-strong); border-radius:6px; padding:7px 10px; font-size:12px; margin-top:12px; background:var(--fill)}
+  .banner.danger{background:repeating-linear-gradient(135deg,#f4f4f4 0 8px,#ebebeb 8px 16px); border-left:4px solid var(--ink)}
+  .banner.ok{background:var(--fill)}
+  .banner .tag{font-size:10px; font-weight:800; text-transform:uppercase; letter-spacing:.05em; border:1px solid var(--line-strong); border-radius:4px; padding:1px 5px; background:var(--surface)}
+
+  .panel{border:1px solid var(--line-strong); border-radius:8px; margin-top:12px; overflow:hidden; background:var(--surface)}
+  .panel-head{display:flex; align-items:center; justify-content:space-between; gap:10px; padding:8px 10px; border-bottom:1px solid var(--line); background:var(--fill)}
+  .panel-head h3{font-size:12.5px; margin:0; font-weight:700}
+  .panel-head .meta{font-size:11px; color:var(--muted); font-variant-numeric:tabular-nums}
+
+  table{width:100%; border-collapse:collapse}
+  thead th{
+    text-align:left; font-size:10px; text-transform:uppercase; letter-spacing:.05em; color:var(--muted);
+    font-weight:800; padding:7px 10px; border-bottom:1px solid var(--line); background:#fafafa; white-space:nowrap;
+  }
+  tbody td{padding:8px 10px; border-bottom:1px solid var(--line); font-size:12px; vertical-align:middle}
+  tbody tr:last-child td{border-bottom:none}
+  .mono{font-family:ui-monospace, Consolas, monospace; font-size:11.5px; font-weight:600}
+  .tnum{font-variant-numeric:tabular-nums}
+  .row-actions{display:flex; gap:5px; flex-wrap:wrap}
+  .row-inactive{background:#fbfbfb; color:var(--muted)}
+  .row-inactive .mono, .row-inactive td{color:var(--muted)}
+  .row-selected{background:var(--active); box-shadow:inset 3px 0 0 var(--ink)}
+  .state-pill{display:inline-block; border-radius:999px; padding:1px 8px; font-size:10.5px; font-weight:700; border:1px solid var(--line-strong); background:var(--surface)}
+  .state-pill.inactive{background:var(--fill-2); border-style:dashed; color:var(--muted)}
+  .state-pill.ok{background:var(--fill)}
+
+  .empty{padding:26px 12px; text-align:center}
+  .empty .big{font-size:12.5px; font-weight:700}
+  .empty .small{font-size:11.5px; color:var(--muted); margin-top:3px}
+  .empty .btn{margin-top:10px}
+
+  .skeleton{height:9px; border-radius:3px; background:var(--fill-2)}
+
+  .drawer{border:1px solid var(--line-strong); border-left:4px solid var(--ink); background:#fcfcfc; padding:11px 12px; border-top:none}
+  .drawer-head{display:flex; align-items:center; justify-content:space-between; gap:10px; margin-bottom:10px}
+  .drawer-head h4{margin:0; font-size:12.5px}
+  .drawer-head .who{font-size:11px; color:var(--muted)}
+  .form-grid{display:grid; grid-template-columns:1fr 1fr; gap:10px}
+  .form-grid.cols-3{grid-template-columns:1fr 1fr 1fr}
+  .field{display:flex; flex-direction:column; gap:3px}
+  .field label{font-size:10.5px; font-weight:800; text-transform:uppercase; letter-spacing:.04em; color:var(--muted)}
+  .field label .req{color:var(--ink)}
+  .input{border:1px solid var(--line-strong); border-radius:6px; background:var(--surface); padding:6px 8px; font-size:12px; min-height:30px; display:flex; align-items:center}
+  .input.mono{font-family:ui-monospace, Consolas, monospace}
+  .input.invalid{border-style:dashed; border-width:2px; background:repeating-linear-gradient(135deg,#f6f6f6 0 6px,#ededed 6px 12px)}
+  .hint{font-size:10.5px; color:var(--muted)}
+  .field-error{font-size:10.5px; font-weight:700; color:var(--ink); border-left:3px solid var(--ink); padding-left:6px}
+  .drawer-foot{display:flex; justify-content:flex-end; gap:6px; margin-top:11px; border-top:1px dashed var(--line); padding-top:9px}
+  .drawer-foot .left{margin-right:auto; font-size:10.5px; color:var(--muted); align-self:center}
+
+  .split{display:grid; grid-template-columns:42fr 58fr; gap:10px; align-items:stretch}
+  .map{position:relative; border:1px solid var(--line-strong); border-radius:8px; overflow:hidden; background:#f7f7f7; min-height:250px}
+  .map-overlay{position:absolute; inset:7px 7px auto 7px; display:flex; align-items:center; justify-content:space-between; gap:8px; background:var(--surface); border:1px solid var(--line-strong); border-radius:6px; padding:4px 8px; font-size:11px; z-index:2}
+  .map svg{display:block; width:100%; height:100%; min-height:250px}
+  .map-note{position:absolute; bottom:7px; left:7px; right:7px; background:rgba(255,255,255,.94); border:1px dashed var(--line-strong); border-radius:6px; padding:4px 8px; font-size:10.5px; color:var(--muted); z-index:2}
+
+  .notice{border:1px dashed var(--line-strong); border-radius:6px; padding:7px 9px; font-size:11px; color:var(--muted); background:var(--fill)}
+
+  .params{display:grid; grid-template-columns:1fr 1fr; gap:14px}
+  .param-card{border:1px solid var(--line-strong); border-radius:8px; padding:10px}
+  .param-card h4{margin:0 0 3px; font-size:12.5px}
+  .param-card .range{font-size:10.5px; color:var(--muted); margin-bottom:8px}
+  .inline-unit{display:flex; align-items:center; gap:6px}
+  .inline-unit .input{min-width:74px; justify-content:flex-end}
+  .inline-unit span{font-size:11.5px; color:var(--muted)}
+
+  .annotation{max-width:1180px; margin:8px auto 0; font-size:11px; color:#4a4a4a; line-height:1.45}
+  .annotation b{font-weight:800}
+  .annotation .ids{font-family:ui-monospace, Consolas, monospace; font-size:10.5px; color:#3a3a3a}
+
+  [data-view]{display:none}
+  [data-view].is-shown{display:block}
+</style>
+</head>
+<body>
+
+<div class="scenario-bar" role="group" aria-label="Estados del wireframe">
+  <strong>Wireframe E09</strong>
+  <button type="button" data-target="v-filas" aria-pressed="true">1 · Con filas + fila inactiva</button>
+  <button type="button" data-target="v-vacio" aria-pressed="false">2 · Lista vacía</button>
+  <button type="button" data-target="v-cargando" aria-pressed="false">3 · Cargando</button>
+  <button type="button" data-target="v-alta" aria-pressed="false">4 · Alta en línea</button>
+  <button type="button" data-target="v-edicion-error" aria-pressed="false">5 · Edición + error al guardar</button>
+  <button type="button" data-target="v-pin-form" aria-pressed="false">6 · Gasolinera: formulario + mapa</button>
+  <button type="button" data-target="v-pin-error" aria-pressed="false">7 · Gasolinera sin pin</button>
+  <button type="button" data-target="v-almacen" aria-pressed="false">8 · Almacén: edición con minutos</button>
+  <button type="button" data-target="v-parametros" aria-pressed="false">9 · Parámetros del despacho</button>
+</div>
+
+<div class="viewport">
+
+<!-- ============================ 1 · CON FILAS ============================ -->
+<section data-view="v-filas" class="is-shown">
+  <div class="screen">
+    <div class="chrome">
+      <div class="chrome-left">
+        <span class="burger">☰</span>
+        <span class="badge-sq">G</span><span class="wordmark">Geokontrol</span>
+        <span class="pill">Administrador</span>
+      </div>
+      <div class="chrome-right"><span>Tema</span><span>admin: <b>r.ortega</b></span><span class="btn btn-ghost">Cerrar sesión</span></div>
+    </div>
+    <div class="body">
+      <div class="side">
+        <h2>Administración</h2>
+        <span class="nav-item">Cuentas y roles</span>
+        <span class="nav-item">Empresa y centro</span>
+        <span class="nav-item is-active">Catálogos operativos</span>
+        <div class="side-note">Sin permisos operativos ni de auditoría de viajes (AD-14).</div>
+      </div>
+      <div class="main">
+        <div class="page-head">
+          <div>
+            <h1>Catálogos operativos</h1>
+            <p class="sub">Lo que el despacho puede armar. Desactivar una fila la retira del armado sin borrarla; los viajes abiertos que la usan siguen cerrables.</p>
+          </div>
+        </div>
+        <div class="tabs">
+          <span class="tab is-active">Unidades <span class="count">4</span></span>
+          <span class="tab">Operadores <span class="count">6</span></span>
+          <span class="tab">Ayudantes <span class="count">2</span></span>
+          <span class="tab">Gasolineras <span class="count">3</span></span>
+          <span class="tab">Almacenes <span class="count">2</span></span>
+          <span class="tab">Parámetros del despacho</span>
+        </div>
+
+        <div class="panel">
+          <div class="panel-head">
+            <h3>Unidades</h3>
+            <div style="display:flex; align-items:center; gap:10px">
+              <span class="meta">3 activas · 1 inactiva</span>
+              <span class="btn btn-solid">+ Nueva unidad</span>
+            </div>
+          </div>
+          <table>
+            <thead>
+              <tr><th>Código</th><th>Placa</th><th>Estado</th><th>Último cambio</th><th>Acciones</th></tr>
+            </thead>
+            <tbody>
+              <tr>
+                <td class="mono">U-01</td><td class="mono">JHM-2481-A</td>
+                <td><span class="state-pill ok">Activa</span></td>
+                <td class="tnum">r.ortega · 09 dic 14:32</td>
+                <td><div class="row-actions"><span class="btn">Editar</span><span class="btn btn-danger">Desactivar</span></div></td>
+              </tr>
+              <tr>
+                <td class="mono">U-02</td><td class="mono">GTO-7742-B</td>
+                <td><span class="state-pill ok">Activa</span></td>
+                <td class="tnum">r.ortega · 09 dic 14:32</td>
+                <td><div class="row-actions"><span class="btn">Editar</span><span class="btn btn-danger">Desactivar</span></div></td>
+              </tr>
+              <tr class="row-inactive">
+                <td class="mono">U-03</td><td class="mono">—</td>
+                <td><span class="state-pill inactive">Inactiva</span></td>
+                <td class="tnum">r.ortega · 02 dic 09:10</td>
+                <td><div class="row-actions"><span class="btn">Editar</span><span class="btn btn-ghost">Reactivar</span></div></td>
+              </tr>
+              <tr>
+                <td class="mono">U-04</td><td class="mono">JHM-1190-C</td>
+                <td><span class="state-pill ok">Activa</span></td>
+                <td class="tnum">a.gutierrez · 01 dic 17:45</td>
+                <td><div class="row-actions"><span class="btn">Editar</span><span class="btn btn-danger">Desactivar</span></div></td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+    </div>
+  </div>
+  <p class="annotation"><b>W1.</b> Una sola pantalla con tira de pestañas; cada pestaña es una ruta propia. La fila inactiva se queda en la lista en gris, con <b>Reactivar</b> en lugar de <b>Desactivar</b>. La columna <b>Último cambio</b> muestra autor y hora sin abrir nada. <span class="ids">E09-REQ-01 · REQ-03 · REQ-04 · REQ-08</span></p>
+</section>
+
+<!-- ============================ 2 · VACÍO ============================ -->
+<section data-view="v-vacio">
+  <div class="screen">
+    <div class="chrome">
+      <div class="chrome-left">
+        <span class="burger">☰</span>
+        <span class="badge-sq">G</span><span class="wordmark">Geokontrol</span>
+        <span class="pill">Administrador</span>
+      </div>
+      <div class="chrome-right"><span>Tema</span><span>admin: <b>r.ortega</b></span><span class="btn btn-ghost">Cerrar sesión</span></div>
+    </div>
+    <div class="body">
+      <div class="side">
+        <h2>Administración</h2>
+        <span class="nav-item">Cuentas y roles</span>
+        <span class="nav-item">Empresa y centro</span>
+        <span class="nav-item is-active">Catálogos operativos</span>
+        <div class="side-note">Sin permisos operativos ni de auditoría de viajes (AD-14).</div>
+      </div>
+      <div class="main">
+        <div class="page-head">
+          <div>
+            <h1>Catálogos operativos</h1>
+            <p class="sub">Lo que el despacho puede armar. Desactivar una fila la retira del armado sin borrarla; los viajes abiertos que la usan siguen cerrables.</p>
+          </div>
+        </div>
+        <div class="tabs">
+          <span class="tab">Unidades <span class="count">4</span></span>
+          <span class="tab">Operadores <span class="count">6</span></span>
+          <span class="tab is-active">Ayudantes <span class="count">0</span></span>
+          <span class="tab">Gasolineras <span class="count">3</span></span>
+          <span class="tab">Almacenes <span class="count">2</span></span>
+          <span class="tab">Parámetros del despacho</span>
+        </div>
+
+        <div class="panel">
+          <div class="panel-head">
+            <h3>Ayudantes</h3>
+            <div style="display:flex; align-items:center; gap:10px">
+              <span class="meta">0 ayudantes</span>
+              <span class="btn btn-solid">+ Nuevo ayudante</span>
+            </div>
+          </div>
+          <table>
+            <thead><tr><th>Nombre</th><th>Estado</th><th>Último cambio</th><th>Acciones</th></tr></thead>
+          </table>
+          <div class="empty">
+            <div class="big">Sin ayudantes en el catálogo.</div>
+            <div class="small">El supervisor no puede sumar ayudantes a un viaje hasta que exista al menos uno.</div>
+            <span class="btn btn-solid">+ Dar de alta el primer ayudante</span>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+  <p class="annotation"><b>W2.</b> Vacío real: el conteo lo dice la pestaña y el encabezado, y el botón lleva al siguiente paso del rol. El texto nombra la consecuencia en el despacho, no "no hay datos". <span class="ids">E09-REQ-01 · patrón «vacío operativo» del sistema</span></p>
+</section>
+
+<!-- ============================ 3 · CARGANDO ============================ -->
+<section data-view="v-cargando">
+  <div class="screen">
+    <div class="chrome">
+      <div class="chrome-left">
+        <span class="burger">☰</span>
+        <span class="badge-sq">G</span><span class="wordmark">Geokontrol</span>
+        <span class="pill">Administrador</span>
+      </div>
+      <div class="chrome-right"><span>Tema</span><span>admin: <b>r.ortega</b></span><span class="btn btn-ghost">Cerrar sesión</span></div>
+    </div>
+    <div class="body">
+      <div class="side">
+        <h2>Administración</h2>
+        <span class="nav-item">Cuentas y roles</span>
+        <span class="nav-item">Empresa y centro</span>
+        <span class="nav-item is-active">Catálogos operativos</span>
+        <div class="side-note">Sin permisos operativos ni de auditoría de viajes (AD-14).</div>
+      </div>
+      <div class="main">
+        <div class="page-head">
+          <div>
+            <h1>Catálogos operativos</h1>
+            <p class="sub">Lo que el despacho puede armar. Desactivar una fila la retira del armado sin borrarla; los viajes abiertos que la usan siguen cerrables.</p>
+          </div>
+        </div>
+        <div class="tabs">
+          <span class="tab is-active">Unidades <span class="count">—</span></span>
+          <span class="tab">Operadores <span class="count">—</span></span>
+          <span class="tab">Ayudantes <span class="count">—</span></span>
+          <span class="tab">Gasolineras <span class="count">—</span></span>
+          <span class="tab">Almacenes <span class="count">—</span></span>
+          <span class="tab">Parámetros del despacho</span>
+        </div>
+
+        <div class="panel">
+          <div class="panel-head">
+            <h3>Unidades</h3>
+            <div style="display:flex; align-items:center; gap:10px">
+              <span class="meta">Cargando…</span>
+              <span class="btn btn-solid" style="opacity:.5">+ Nueva unidad</span>
+            </div>
+          </div>
+          <table>
+            <thead><tr><th>Código</th><th>Placa</th><th>Estado</th><th>Último cambio</th><th>Acciones</th></tr></thead>
+            <tbody>
+              <tr><td><div class="skeleton" style="width:58%"></div></td><td><div class="skeleton" style="width:72%"></div></td><td><div class="skeleton" style="width:44%"></div></td><td><div class="skeleton" style="width:80%"></div></td><td><div class="skeleton" style="width:66%"></div></td></tr>
+              <tr><td><div class="skeleton" style="width:66%"></div></td><td><div class="skeleton" style="width:58%"></div></td><td><div class="skeleton" style="width:44%"></div></td><td><div class="skeleton" style="width:74%"></div></td><td><div class="skeleton" style="width:60%"></div></td></tr>
+              <tr><td><div class="skeleton" style="width:50%"></div></td><td><div class="skeleton" style="width:64%"></div></td><td><div class="skeleton" style="width:44%"></div></td><td><div class="skeleton" style="width:78%"></div></td><td><div class="skeleton" style="width:64%"></div></td></tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+    </div>
+  </div>
+  <p class="annotation"><b>W3.</b> Esqueletos por fila, no un spinner de pantalla: la tira de pestañas se pinta de inmediato con `—` y la barra lateral nunca se bloquea. <span class="ids">estado «carga inicial» del sistema</span></p>
+</section>
+
+<!-- ============================ 4 · ALTA ============================ -->
+<section data-view="v-alta">
+  <div class="screen">
+    <div class="chrome">
+      <div class="chrome-left">
+        <span class="burger">☰</span>
+        <span class="badge-sq">G</span><span class="wordmark">Geokontrol</span>
+        <span class="pill">Administrador</span>
+      </div>
+      <div class="chrome-right"><span>Tema</span><span>admin: <b>r.ortega</b></span><span class="btn btn-ghost">Cerrar sesión</span></div>
+    </div>
+    <div class="body">
+      <div class="side">
+        <h2>Administración</h2>
+        <span class="nav-item">Cuentas y roles</span>
+        <span class="nav-item">Empresa y centro</span>
+        <span class="nav-item is-active">Catálogos operativos</span>
+        <div class="side-note">Sin permisos operativos ni de auditoría de viajes (AD-14).</div>
+      </div>
+      <div class="main">
+        <div class="page-head">
+          <div>
+            <h1>Catálogos operativos</h1>
+            <p class="sub">Lo que el despacho puede armar. Desactivar una fila la retira del armado sin borrarla; los viajes abiertos que la usan siguen cerrables.</p>
+          </div>
+        </div>
+        <div class="tabs">
+          <span class="tab is-active">Unidades <span class="count">4</span></span>
+          <span class="tab">Operadores <span class="count">6</span></span>
+          <span class="tab">Ayudantes <span class="count">2</span></span>
+          <span class="tab">Gasolineras <span class="count">3</span></span>
+          <span class="tab">Almacenes <span class="count">2</span></span>
+          <span class="tab">Parámetros del despacho</span>
+        </div>
+
+        <div class="panel">
+          <div class="panel-head">
+            <h3>Unidades</h3>
+            <div style="display:flex; align-items:center; gap:10px">
+              <span class="meta">3 activas · 1 inactiva</span>
+              <span class="btn btn-solid">+ Nueva unidad</span>
+            </div>
+          </div>
+          <table>
+            <thead><tr><th>Código</th><th>Placa</th><th>Estado</th><th>Último cambio</th><th>Acciones</th></tr></thead>
+          </table>
+          <div class="drawer">
+            <div class="drawer-head">
+              <h4>Nueva unidad</h4>
+              <span class="who">se guardará como <b>r.ortega</b> · ahora</span>
+            </div>
+            <div class="form-grid">
+              <div class="field">
+                <label for="alta-code">Código <span class="req">*</span></label>
+                <div class="input mono" id="alta-code">U-05</div>
+              </div>
+              <div class="field">
+                <label for="alta-plate">Placa <span style="text-transform:none; letter-spacing:0; font-weight:600">(opcional)</span></label>
+                <div class="input mono" id="alta-plate">JHM-3350-D</div>
+              </div>
+            </div>
+            <div class="drawer-foot">
+              <span class="left">El código no se puede repetir. La placa puede quedar vacía.</span>
+              <span class="btn">Cancelar</span>
+              <span class="btn btn-solid">Guardar unidad</span>
+            </div>
+          </div>
+          <table>
+            <tbody>
+              <tr><td class="mono">U-01</td><td class="mono">JHM-2481-A</td><td><span class="state-pill ok">Activa</span></td><td class="tnum">r.ortega · 09 dic 14:32</td><td><div class="row-actions"><span class="btn">Editar</span></div></td></tr>
+              <tr><td class="mono">U-02</td><td class="mono">GTO-7742-B</td><td><span class="state-pill ok">Activa</span></td><td class="tnum">r.ortega · 09 dic 14:32</td><td><div class="row-actions"><span class="btn">Editar</span></div></td></tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+    </div>
+  </div>
+  <p class="annotation"><b>W4.</b> El alta abre un renglón de formulario <b>arriba de la tabla</b>, conservando los encabezados a la vista para no perder las columnas. Nunca es un modal. <span class="ids">E09-REQ-05 · REQ-06 · REQ-07</span></p>
+</section>
+
+<!-- ============================ 5 · EDICIÓN + ERROR ============================ -->
+<section data-view="v-edicion-error">
+  <div class="screen">
+    <div class="chrome">
+      <div class="chrome-left">
+        <span class="burger">☰</span>
+        <span class="badge-sq">G</span><span class="wordmark">Geokontrol</span>
+        <span class="pill">Administrador</span>
+      </div>
+      <div class="chrome-right"><span>Tema</span><span>admin: <b>r.ortega</b></span><span class="btn btn-ghost">Cerrar sesión</span></div>
+    </div>
+    <div class="body">
+      <div class="side">
+        <h2>Administración</h2>
+        <span class="nav-item">Cuentas y roles</span>
+        <span class="nav-item">Empresa y centro</span>
+        <span class="nav-item is-active">Catálogos operativos</span>
+        <div class="side-note">Sin permisos operativos ni de auditoría de viajes (AD-14).</div>
+      </div>
+      <div class="main">
+        <div class="page-head">
+          <div>
+            <h1>Catálogos operativos</h1>
+            <p class="sub">Lo que el despacho puede armar. Desactivar una fila la retira del armado sin borrarla; los viajes abiertos que la usan siguen cerrables.</p>
+          </div>
+        </div>
+        <div class="tabs">
+          <span class="tab is-active">Unidades <span class="count">4</span></span>
+          <span class="tab">Operadores <span class="count">6</span></span>
+          <span class="tab">Ayudantes <span class="count">2</span></span>
+          <span class="tab">Gasolineras <span class="count">3</span></span>
+          <span class="tab">Almacenes <span class="count">2</span></span>
+          <span class="tab">Parámetros del despacho</span>
+        </div>
+
+        <div class="banner danger">
+          <span class="tag">Error</span>
+          <span><b>No se guardó la unidad:</b> el código <span class="mono">U-01</span> ya existe en otra unidad. Corrige el código y vuelve a guardar; la placa capturada se conserva.</span>
+        </div>
+
+        <div class="panel">
+          <div class="panel-head">
+            <h3>Unidades</h3>
+            <div style="display:flex; align-items:center; gap:10px">
+              <span class="meta">3 activas · 1 inactiva</span>
+              <span class="btn btn-solid">+ Nueva unidad</span>
+            </div>
+          </div>
+          <table>
+            <thead><tr><th>Código</th><th>Placa</th><th>Estado</th><th>Último cambio</th><th>Acciones</th></tr></thead>
+            <tbody>
+              <tr><td class="mono">U-01</td><td class="mono">JHM-2481-A</td><td><span class="state-pill ok">Activa</span></td><td class="tnum">r.ortega · 09 dic 14:32</td><td><div class="row-actions"><span class="btn">Editar</span></div></td></tr>
+              <tr class="row-selected"><td class="mono">U-02</td><td class="mono">GTO-7742-B</td><td><span class="state-pill ok">Activa</span></td><td class="tnum">r.ortega · 09 dic 14:32</td><td><div class="row-actions"><span class="btn">Editar</span></div></td></tr>
+            </tbody>
+          </table>
+          <div class="drawer">
+            <div class="drawer-head">
+              <h4>Editar unidad <span class="mono" style="font-weight:600">U-02</span></h4>
+              <span class="who">último cambio: r.ortega · 09 dic 14:32</span>
+            </div>
+            <div class="form-grid">
+              <div class="field">
+                <label for="edit-code">Código <span class="req">*</span></label>
+                <div class="input mono invalid" id="edit-code">U-01</div>
+                <div class="field-error">Ese código ya lo usa otra unidad.</div>
+              </div>
+              <div class="field">
+                <label for="edit-plate">Placa</label>
+                <div class="input mono" id="edit-plate">GTO-7742-B</div>
+              </div>
+            </div>
+            <div class="drawer-foot">
+              <span class="left">Cambiar el código no cambia el identificador: los viajes abiertos siguen apuntando a esta unidad.</span>
+              <span class="btn">Cancelar</span>
+              <span class="btn btn-solid">Guardar cambios</span>
+            </div>
+          </div>
+          <table>
+            <tbody>
+              <tr><td class="mono">U-03</td><td class="mono">—</td><td><span class="state-pill inactive">Inactiva</span></td><td class="tnum">r.ortega · 02 dic 09:10</td><td><div class="row-actions"><span class="btn">Editar</span><span class="btn btn-ghost">Reactivar</span></div></td></tr>
+              <tr><td class="mono">U-04</td><td class="mono">JHM-1190-C</td><td><span class="state-pill ok">Activa</span></td><td class="tnum">a.gutierrez · 01 dic 17:45</td><td><div class="row-actions"><span class="btn">Editar</span></div></td></tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+    </div>
+  </div>
+  <p class="annotation"><b>W5.</b> Error de guardado en dos niveles: franja de la operación con el motivo y el campo culpable marcado bajo el input. Nada se recarga, nada se vacía, el formulario queda abierto. <span class="ids">E09-REQ-06 · estado «error de guardado» del sistema</span></p>
+</section>
+
+<!-- ============================ 6 · GASOLINERA FORM + MAPA ============================ -->
+<section data-view="v-pin-form">
+  <div class="screen">
+    <div class="chrome">
+      <div class="chrome-left">
+        <span class="burger">☰</span>
+        <span class="badge-sq">G</span><span class="wordmark">Geokontrol</span>
+        <span class="pill">Administrador</span>
+      </div>
+      <div class="chrome-right"><span>Tema</span><span>admin: <b>r.ortega</b></span><span class="btn btn-ghost">Cerrar sesión</span></div>
+    </div>
+    <div class="body">
+      <div class="side">
+        <h2>Administración</h2>
+        <span class="nav-item">Cuentas y roles</span>
+        <span class="nav-item">Empresa y centro</span>
+        <span class="nav-item is-active">Catálogos operativos</span>
+        <div class="side-note">Sin permisos operativos ni de auditoría de viajes (AD-14).</div>
+      </div>
+      <div class="main">
+        <div class="page-head">
+          <div>
+            <h1>Catálogos operativos</h1>
+            <p class="sub">Lo que el despacho puede armar. Desactivar una fila la retira del armado sin borrarla; los viajes abiertos que la usan siguen cerrables.</p>
+          </div>
+        </div>
+        <div class="tabs">
+          <span class="tab">Unidades <span class="count">4</span></span>
+          <span class="tab">Operadores <span class="count">6</span></span>
+          <span class="tab">Ayudantes <span class="count">2</span></span>
+          <span class="tab is-active">Gasolineras <span class="count">3</span></span>
+          <span class="tab">Almacenes <span class="count">2</span></span>
+          <span class="tab">Parámetros del despacho</span>
+        </div>
+
+        <div class="panel">
+          <div class="panel-head">
+            <h3>Gasolineras</h3>
+            <div style="display:flex; align-items:center; gap:10px">
+              <span class="meta">3 activas</span>
+              <span class="btn btn-solid">+ Nueva gasolinera</span>
+            </div>
+          </div>
+          <table>
+            <thead><tr><th>Nombre</th><th>Pin</th><th>Estado</th><th>Último cambio</th><th>Acciones</th></tr></thead>
+            <tbody>
+              <tr><td>Pemex Blvd. Aeropuerto</td><td class="mono tnum">21.123456, -101.680112</td><td><span class="state-pill ok">Activa</span></td><td class="tnum">r.ortega · 09 dic 14:32</td><td><div class="row-actions"><span class="btn">Editar</span><span class="btn btn-danger">Desactivar</span></div></td></tr>
+              <tr><td>Gasolinera León Sur</td><td class="mono tnum">21.098812, -101.674300</td><td><span class="state-pill ok">Activa</span></td><td class="tnum">r.ortega · 08 dic 11:05</td><td><div class="row-actions"><span class="btn">Editar</span><span class="btn btn-danger">Desactivar</span></div></td></tr>
+            </tbody>
+          </table>
+          <div class="drawer">
+            <div class="drawer-head">
+              <h4>Nueva gasolinera</h4>
+              <span class="who">el pin es obligatorio</span>
+            </div>
+            <div class="split">
+              <div style="display:flex; flex-direction:column; gap:9px">
+                <div class="field">
+                  <label for="gas-name">Nombre <span class="req">*</span></label>
+                  <div class="input" id="gas-name">Pemex Salida a Silao</div>
+                </div>
+                <div class="form-grid">
+                  <div class="field">
+                    <label for="gas-lat">Latitud <span class="req">*</span></label>
+                    <div class="input mono tnum" id="gas-lat">21.121900</div>
+                  </div>
+                  <div class="field">
+                    <label for="gas-lng">Longitud <span class="req">*</span></label>
+                    <div class="input mono tnum" id="gas-lng">-101.682400</div>
+                  </div>
+                </div>
+                <div class="notice">Haz clic en el mapa para mover el pin, o escribe las coordenadas. El pin que se guarda es el que queda en el mapa.</div>
+              </div>
+              <div class="map">
+                <div class="map-overlay">
+                  <span><b>Pin de la gasolinera:</b> <span class="mono tnum">21.121900, -101.682400</span></span>
+                  <span class="state-pill ok">Capturado</span>
+                </div>
+                <svg viewBox="0 0 700 420" preserveAspectRatio="xMidYMid slice" style="cursor:crosshair" aria-label="Mapa de respaldo">
+                  <rect width="700" height="420" fill="#f7f7f7"/>
+                  <g stroke="#dcdcdc" stroke-width="1"><path d="M0 80 H700 M0 160 H700 M0 240 H700 M0 320 H700"/><path d="M100 0 V420 M200 0 V420 M300 0 V420 M400 0 V420 M500 0 V420 M600 0 V420"/></g>
+                  <g stroke="#c6c6c6" stroke-linecap="round" fill="none"><path d="M-20 290 Q 240 240 460 190 T 720 140" stroke-width="16"/><path d="M240 0 L 310 420" stroke-width="10"/></g>
+                  <g transform="translate(350,210)">
+                    <circle r="28" fill="#8d8d8d" opacity="0.18"/>
+                    <rect x="-13" y="-13" width="26" height="26" rx="7" fill="#2b2b2b" stroke="#ffffff" stroke-width="2.5"/>
+                    <text x="0" y="4.5" text-anchor="middle" fill="#ffffff" font-size="11" font-weight="800">G</text>
+                    <rect x="-86" y="21" width="172" height="23" rx="5" fill="#ffffff" stroke="#8d8d8d"/>
+                    <text x="0" y="36.5" text-anchor="middle" fill="#2b2b2b" font-size="11" font-weight="700">Pemex Salida a Silao</text>
+                  </g>
+                </svg>
+                <div class="map-note">Respaldo SVG: se pinta cuando falta la llave de Google Maps o la carga falla. El clic sigue capturando el pin.</div>
+              </div>
+            </div>
+            <div class="drawer-foot">
+              <span class="left">El pin se guarda una sola vez y el despacho lo reutiliza; no se vuelve a geocodificar.</span>
+              <span class="btn">Cancelar</span>
+              <span class="btn btn-solid">Guardar gasolinera</span>
+            </div>
+          </div>
+          <table>
+            <tbody>
+              <tr><td>Diésel Carretera 45</td><td class="mono tnum">21.150200, -101.701200</td><td><span class="state-pill ok">Activa</span></td><td class="tnum">r.ortega · 01 dic 08:20</td><td><div class="row-actions"><span class="btn">Editar</span></div></td></tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+    </div>
+  </div>
+  <p class="annotation"><b>W6.</b> El pin vive dentro del formulario en línea: campos a la izquierda (`42%`), mapa a la derecha (`58%`), igual que `Empresa y centro`. Coordenadas y mapa están enlazados en las dos direcciones. <span class="ids">E09-REQ-13 · AD-22 · patrón `AdminCompanyPage`</span></p>
+</section>
+
+<!-- ============================ 7 · SIN PIN ============================ -->
+<section data-view="v-pin-error">
+  <div class="screen">
+    <div class="chrome">
+      <div class="chrome-left">
+        <span class="burger">☰</span>
+        <span class="badge-sq">G</span><span class="wordmark">Geokontrol</span>
+        <span class="pill">Administrador</span>
+      </div>
+      <div class="chrome-right"><span>Tema</span><span>admin: <b>r.ortega</b></span><span class="btn btn-ghost">Cerrar sesión</span></div>
+    </div>
+    <div class="body">
+      <div class="side">
+        <h2>Administración</h2>
+        <span class="nav-item">Cuentas y roles</span>
+        <span class="nav-item">Empresa y centro</span>
+        <span class="nav-item is-active">Catálogos operativos</span>
+        <div class="side-note">Sin permisos operativos ni de auditoría de viajes (AD-14).</div>
+      </div>
+      <div class="main">
+        <div class="page-head">
+          <div>
+            <h1>Catálogos operativos</h1>
+            <p class="sub">Lo que el despacho puede armar. Desactivar una fila la retira del armado sin borrarla; los viajes abiertos que la usan siguen cerrables.</p>
+          </div>
+        </div>
+        <div class="tabs">
+          <span class="tab">Unidades <span class="count">4</span></span>
+          <span class="tab">Operadores <span class="count">6</span></span>
+          <span class="tab">Ayudantes <span class="count">2</span></span>
+          <span class="tab is-active">Gasolineras <span class="count">3</span></span>
+          <span class="tab">Almacenes <span class="count">2</span></span>
+          <span class="tab">Parámetros del despacho</span>
+        </div>
+
+        <div class="banner danger">
+          <span class="tag">Error</span>
+          <span><b>No se guardó la gasolinera:</b> faltan las coordenadas. Marca el pin en el mapa y vuelve a guardar; el nombre ya capturado se conserva.</span>
+        </div>
+
+        <div class="panel">
+          <div class="panel-head">
+            <h3>Gasolineras</h3>
+            <div style="display:flex; align-items:center; gap:10px">
+              <span class="meta">3 activas</span>
+              <span class="btn btn-solid">+ Nueva gasolinera</span>
+            </div>
+          </div>
+          <div class="drawer">
+            <div class="drawer-head">
+              <h4>Nueva gasolinera</h4>
+              <span class="who">falta el pin</span>
+            </div>
+            <div class="split">
+              <div style="display:flex; flex-direction:column; gap:9px">
+                <div class="field">
+                  <label for="gas2-name">Nombre <span class="req">*</span></label>
+                  <div class="input" id="gas2-name">Pemex Salida a Silao</div>
+                </div>
+                <div class="form-grid">
+                  <div class="field">
+                    <label for="gas2-lat">Latitud <span class="req">*</span></label>
+                    <div class="input mono tnum invalid" id="gas2-lat">&nbsp;</div>
+                  </div>
+                  <div class="field">
+                    <label for="gas2-lng">Longitud <span class="req">*</span></label>
+                    <div class="input mono tnum invalid" id="gas2-lng">&nbsp;</div>
+                  </div>
+                </div>
+                <div class="field-error">La gasolinera necesita un pin en el mapa.</div>
+                <div class="notice">Haz clic en el mapa para marcar el punto exacto de carga.</div>
+              </div>
+              <div class="map">
+                <div class="map-overlay">
+                  <span><b>Pin de la gasolinera:</b> sin capturar</span>
+                  <span class="state-pill inactive">Pendiente</span>
+                </div>
+                <svg viewBox="0 0 700 420" preserveAspectRatio="xMidYMid slice" style="cursor:crosshair" aria-label="Mapa de respaldo sin pin">
+                  <rect width="700" height="420" fill="#f7f7f7"/>
+                  <g stroke="#dcdcdc" stroke-width="1"><path d="M0 80 H700 M0 160 H700 M0 240 H700 M0 320 H700"/><path d="M100 0 V420 M200 0 V420 M300 0 V420 M400 0 V420 M500 0 V420 M600 0 V420"/></g>
+                  <g stroke="#c6c6c6" stroke-linecap="round" fill="none"><path d="M-20 290 Q 240 240 460 190 T 720 140" stroke-width="16"/><path d="M240 0 L 310 420" stroke-width="10"/></g>
+                  <g transform="translate(350,210)" opacity="0.3">
+                    <circle r="28" fill="#8d8d8d" opacity="0.18"/>
+                    <rect x="-13" y="-13" width="26" height="26" rx="7" fill="#8d8d8d" stroke="#ffffff" stroke-width="2.5" stroke-dasharray="4 3"/>
+                    <rect x="-80" y="21" width="160" height="23" rx="5" fill="#ffffff" stroke="#8d8d8d" stroke-dasharray="4 3"/>
+                    <text x="0" y="36.5" text-anchor="middle" fill="#6d6d6d" font-size="11" font-weight="700">sin pin</text>
+                  </g>
+                </svg>
+                <div class="map-note">Respaldo SVG con el mismo clic de captura que el mapa real.</div>
+              </div>
+            </div>
+            <div class="drawer-foot">
+              <span class="left">Guardar queda deshabilitado hasta que el pin exista.</span>
+              <span class="btn">Cancelar</span>
+              <span class="btn" style="opacity:.45">Guardar gasolinera</span>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+  <p class="annotation"><b>W7.</b> Camino de fallo del pin: el 400 se lee como falta de pin, el campo se marca y el botón de guardar se apaga en cuanto el backend rechaza. El nombre no se pierde. <span class="ids">E09-REQ-14 · estado «error de guardado»</span></p>
+</section>
+
+<!-- ============================ 8 · ALMACÉN ============================ -->
+<section data-view="v-almacen">
+  <div class="screen">
+    <div class="chrome">
+      <div class="chrome-left">
+        <span class="burger">☰</span>
+        <span class="badge-sq">G</span><span class="wordmark">Geokontrol</span>
+        <span class="pill">Administrador</span>
+      </div>
+      <div class="chrome-right"><span>Tema</span><span>admin: <b>r.ortega</b></span><span class="btn btn-ghost">Cerrar sesión</span></div>
+    </div>
+    <div class="body">
+      <div class="side">
+        <h2>Administración</h2>
+        <span class="nav-item">Cuentas y roles</span>
+        <span class="nav-item">Empresa y centro</span>
+        <span class="nav-item is-active">Catálogos operativos</span>
+        <div class="side-note">Sin permisos operativos ni de auditoría de viajes (AD-14).</div>
+      </div>
+      <div class="main">
+        <div class="page-head">
+          <div>
+            <h1>Catálogos operativos</h1>
+            <p class="sub">Lo que el despacho puede armar. Desactivar una fila la retira del armado sin borrarla; los viajes abiertos que la usan siguen cerrables.</p>
+          </div>
+        </div>
+        <div class="tabs">
+          <span class="tab">Unidades <span class="count">4</span></span>
+          <span class="tab">Operadores <span class="count">6</span></span>
+          <span class="tab">Ayudantes <span class="count">2</span></span>
+          <span class="tab">Gasolineras <span class="count">3</span></span>
+          <span class="tab is-active">Almacenes <span class="count">2</span></span>
+          <span class="tab">Parámetros del despacho</span>
+        </div>
+
+        <div class="banner ok">
+          <span class="tag">Guardado</span>
+          <span>Almacén <b>Bodega Norte</b> actualizado: 45 minutos de carga. Los viajes ya guardados conservan su parada como estaba.</span>
+        </div>
+
+        <div class="panel">
+          <div class="panel-head">
+            <h3>Almacenes</h3>
+            <div style="display:flex; align-items:center; gap:10px">
+              <span class="meta">2 activos</span>
+              <span class="btn btn-solid">+ Nuevo almacén</span>
+            </div>
+          </div>
+          <table>
+            <thead><tr><th>Nombre</th><th>Pin</th><th>Minutos de carga</th><th>Estado</th><th>Último cambio</th><th>Acciones</th></tr></thead>
+            <tbody>
+              <tr class="row-selected"><td>Bodega Norte</td><td class="mono tnum">21.130800, -101.690500</td><td class="mono tnum">45</td><td><span class="state-pill ok">Activo</span></td><td class="tnum">r.ortega · hoy 10:12</td><td><div class="row-actions"><span class="btn">Editar</span></div></td></tr>
+              <tr><td>Bodega Sur</td><td class="mono tnum">21.081100, -101.660200</td><td class="mono tnum">30</td><td><span class="state-pill ok">Activo</span></td><td class="tnum">r.ortega · 05 dic 16:40</td><td><div class="row-actions"><span class="btn">Editar</span><span class="btn btn-danger">Desactivar</span></div></td></tr>
+            </tbody>
+          </table>
+          <div class="drawer">
+            <div class="drawer-head">
+              <h4>Editar almacén <span style="font-weight:600">Bodega Norte</span></h4>
+              <span class="who">último cambio: r.ortega · hoy 10:12</span>
+            </div>
+            <div class="split">
+              <div style="display:flex; flex-direction:column; gap:9px">
+                <div class="field">
+                  <label for="alm-name">Nombre <span class="req">*</span></label>
+                  <div class="input" id="alm-name">Bodega Norte</div>
+                </div>
+                <div class="field">
+                  <label for="alm-min">Minutos de carga <span class="req">*</span></label>
+                  <div class="inline-unit"><div class="input mono tnum" id="alm-min">45</div><span>min</span></div>
+                  <div class="hint">De 1 a 480. Sin captura se guardan 30 minutos.</div>
+                </div>
+                <div class="form-grid">
+                  <div class="field">
+                    <label for="alm-lat">Latitud <span class="req">*</span></label>
+                    <div class="input mono tnum" id="alm-lat">21.130800</div>
+                  </div>
+                  <div class="field">
+                    <label for="alm-lng">Longitud <span class="req">*</span></label>
+                    <div class="input mono tnum" id="alm-lng">-101.690500</div>
+                  </div>
+                </div>
+                <div class="notice">Cambiar los minutos o el pin no toca las paradas de los viajes ya guardados.</div>
+              </div>
+              <div class="map">
+                <div class="map-overlay">
+                  <span><b>Pin del almacén:</b> <span class="mono tnum">21.130800, -101.690500</span></span>
+                  <span class="state-pill ok">Capturado</span>
+                </div>
+                <svg viewBox="0 0 700 420" preserveAspectRatio="xMidYMid slice" style="cursor:crosshair" aria-label="Mapa de respaldo">
+                  <rect width="700" height="420" fill="#f7f7f7"/>
+                  <g stroke="#dcdcdc" stroke-width="1"><path d="M0 80 H700 M0 160 H700 M0 240 H700 M0 320 H700"/><path d="M100 0 V420 M200 0 V420 M300 0 V420 M400 0 V420 M500 0 V420 M600 0 V420"/></g>
+                  <g stroke="#c6c6c6" stroke-linecap="round" fill="none"><path d="M-20 290 Q 240 240 460 190 T 720 140" stroke-width="16"/><path d="M240 0 L 310 420" stroke-width="10"/></g>
+                  <g transform="translate(392,176)">
+                    <circle r="28" fill="#8d8d8d" opacity="0.18"/>
+                    <rect x="-13" y="-13" width="26" height="26" rx="7" fill="#2b2b2b" stroke="#ffffff" stroke-width="2.5"/>
+                    <text x="0" y="4.5" text-anchor="middle" fill="#ffffff" font-size="11" font-weight="800">A</text>
+                    <rect x="-70" y="21" width="140" height="23" rx="5" fill="#ffffff" stroke="#8d8d8d"/>
+                    <text x="0" y="36.5" text-anchor="middle" fill="#2b2b2b" font-size="11" font-weight="700">Bodega Norte</text>
+                  </g>
+                </svg>
+                <div class="map-note">Respaldo SVG con el mismo clic de captura que el mapa real.</div>
+              </div>
+            </div>
+            <div class="drawer-foot">
+              <span class="left">Los viajes abiertos que usan este almacén siguen cerrables.</span>
+              <span class="btn">Cancelar</span>
+              <span class="btn btn-solid">Guardar cambios</span>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+  <p class="annotation"><b>W8.</b> Almacén suma un tercer campo y una columna propia: minutos de carga, con rango visible y el 30 por defecto dicho en el hint. La franja de guardado repite el alcance (los viajes guardados no cambian). <span class="ids">E09-REQ-15 · REQ-16 · REQ-17 · REQ-18</span></p>
+</section>
+
+<!-- ============================ 9 · PARÁMETROS ============================ -->
+<section data-view="v-parametros">
+  <div class="screen">
+    <div class="chrome">
+      <div class="chrome-left">
+        <span class="burger">☰</span>
+        <span class="badge-sq">G</span><span class="wordmark">Geokontrol</span>
+        <span class="pill">Administrador</span>
+      </div>
+      <div class="chrome-right"><span>Tema</span><span>admin: <b>r.ortega</b></span><span class="btn btn-ghost">Cerrar sesión</span></div>
+    </div>
+    <div class="body">
+      <div class="side">
+        <h2>Administración</h2>
+        <span class="nav-item">Cuentas y roles</span>
+        <span class="nav-item">Empresa y centro</span>
+        <span class="nav-item is-active">Catálogos operativos</span>
+        <div class="side-note">Sin permisos operativos ni de auditoría de viajes (AD-14).</div>
+      </div>
+      <div class="main">
+        <div class="page-head">
+          <div>
+            <h1>Catálogos operativos</h1>
+            <p class="sub">Lo que el despacho puede armar. Desactivar una fila la retira del armado sin borrarla; los viajes abiertos que la usan siguen cerrables.</p>
+          </div>
+        </div>
+        <div class="tabs">
+          <span class="tab">Unidades <span class="count">4</span></span>
+          <span class="tab">Operadores <span class="count">6</span></span>
+          <span class="tab">Ayudantes <span class="count">2</span></span>
+          <span class="tab">Gasolineras <span class="count">3</span></span>
+          <span class="tab">Almacenes <span class="count">2</span></span>
+          <span class="tab is-active">Parámetros del despacho</span>
+        </div>
+
+        <div class="panel">
+          <div class="panel-head">
+            <h3>Parámetros del despacho</h3>
+            <span class="meta">rigen el próximo viaje que se guarde</span>
+          </div>
+          <div style="padding:12px">
+            <div class="params">
+              <div class="param-card">
+                <h4>Tiempo de servicio por parada</h4>
+                <div class="range">De 1 a 240 minutos · hoy 15</div>
+                <div class="inline-unit"><div class="input mono tnum">15</div><span>min</span></div>
+                <p class="hint" style="margin:7px 0 0">Se suma a la ruta planeada por cada parada del viaje.</p>
+              </div>
+              <div class="param-card">
+                <h4>Plazo de la reserva del armado</h4>
+                <div class="range">De 1 a 240 minutos · hoy 20</div>
+                <div class="inline-unit"><div class="input mono tnum">20</div><span>min</span></div>
+                <p class="hint" style="margin:7px 0 0">Un envío reservado por otro supervisor vuelve a estar libre al vencer.</p>
+              </div>
+            </div>
+            <div class="drawer-foot">
+              <span class="left">Último cambio: r.ortega · 09 dic 18:05</span>
+              <span class="btn">Descartar</span>
+              <span class="btn btn-solid">Guardar parámetros</span>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+  <p class="annotation"><b>W9.</b> Parámetros como sexta pestaña: dos campos numéricos con rango visible, el valor vigente y el autor/hora del último cambio. Entran en vigor en el siguiente viaje guardado, no retroactivamente. <span class="ids">E09-REQ-19 · REQ-20 · REQ-21 · REQ-22</span></p>
+</section>
+
+</div>
+
+<script>
+  const buttons = Array.from(document.querySelectorAll('.scenario-bar button'));
+  const views = Array.from(document.querySelectorAll('[data-view]'));
+  function show(target, btn) {
+    views.forEach(v => v.classList.toggle('is-shown', v.dataset.view === target));
+    buttons.forEach(b => b.setAttribute('aria-pressed', String(b === btn)));
+  }
+  buttons.forEach(btn => btn.addEventListener('click', () => show(btn.dataset.target, btn)));
+</script>
+</body>
+</html>

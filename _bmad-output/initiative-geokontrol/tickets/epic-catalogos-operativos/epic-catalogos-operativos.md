@@ -13,6 +13,10 @@ companions:
   - "_bmad-output/initiative-geokontrol/tickets/epic-agrupacion-y-asignacion/arch-epic-agrupacion-y-asignacion/arch-epic-agrupacion-y-asignacion.md"
   - "_bmad-output/initiative-geokontrol/tickets/epic-agrupacion-y-asignacion/arch-epic-agrupacion-y-asignacion/contract.yaml"
   - "infra/migrations/202612090001_dispatch_catalogs.sql"
+  - "_bmad-output/initiative-geokontrol/tickets/epic-catalogos-operativos/ux-epic-catalogos-operativos/ux-epic-catalogos-operativos.md"
+  - "_bmad-output/initiative-geokontrol/tickets/epic-catalogos-operativos/ux-epic-catalogos-operativos/EXPERIENCE.md"
+  - "_bmad-output/initiative-geokontrol/tickets/epic-catalogos-operativos/ux-epic-catalogos-operativos/mockups/catalogos-1.html"
+  - "_bmad-output/initiative-geokontrol/ux-system-geokontrol/DESIGN.md"
 after: []
 refined: true
 risk: low
@@ -65,6 +69,7 @@ El administrador mantiene los catálogos operativos sin tocar el despacho, y el 
 - **E09-REQ-23 — Lectura solo de activos:** WHEN el despacho lee los catálogos, el sistema shall devolver solo las filas activas de las cinco listas.
 - **E09-REQ-24 — Alta visible al instante:** WHEN el `administrador` da de alta una fila de catálogo, el sistema shall ofrecerla en el despacho sin reiniciar ni recompilar.
 - **E09-REQ-25 — Viaje abierto sobre fila inactiva:** IF la fila desactivada está en un viaje abierto, THEN el sistema shall dejarlo intacto y permitir cerrarlo.
+- **E09-REQ-26 — Último cambio legible:** WHEN el `administrador` lista una fila de catálogo, el sistema shall devolver el nombre de quien la cambió y la hora del cambio.
 
 ## Done when
 
@@ -88,6 +93,10 @@ El administrador mantiene los catálogos operativos sin tocar el despacho, y el 
 - [contract — _bmad-output/initiative-geokontrol/tickets/epic-agrupacion-y-asignacion/arch-epic-agrupacion-y-asignacion/contract.yaml, grupos catalogs y parámetros del despacho]
 - [architecture — _bmad-output/initiative-geokontrol/tickets/epic-agrupacion-y-asignacion/arch-epic-agrupacion-y-asignacion/arch-epic-agrupacion-y-asignacion.md, section Catálogos operativos y parámetros del despacho (AD-25)]
 - [schema — infra/migrations/202612090001_dispatch_catalogs.sql, secciones up y down]
+- [ux-epic — _bmad-output/initiative-geokontrol/tickets/epic-catalogos-operativos/ux-epic-catalogos-operativos/ux-epic-catalogos-operativos.md, secciones Screens and IA y States and edge cases]
+- [experience — _bmad-output/initiative-geokontrol/tickets/epic-catalogos-operativos/ux-epic-catalogos-operativos/EXPERIENCE.md, secciones screens-and-surfaces, key-flows, state-patterns y microcopy]
+- [design — _bmad-output/initiative-geokontrol/tickets/epic-catalogos-operativos/ux-epic-catalogos-operativos/mockups/catalogos-1.html]
+- [design — _bmad-output/initiative-geokontrol/ux-system-geokontrol/DESIGN.md, secciones Colors y Components]
 
 ## Notes
 
@@ -97,3 +106,6 @@ El administrador mantiene los catálogos operativos sin tocar el despacho, y el 
 - Decision: 2026-12-10 — Orden E01 → E02 → E09: esta épica consume el esquema que fijó la migración de E02 (`202612090001`) y la lectura de solo activos que ya implementa el armado, así que primero se entrega el consumidor y luego su administración. Antes iba antes de E02 porque las historias S3 y S4 sembraban las filas a mano; ese motivo desapareció al cerrar E02. Dentro de la épica el orden es 9.1 → 9.2 → 9.3 sobre la misma pantalla de `/admin`.
 - Source conflict: [`prd-geokontrol.md`](../../prd-geokontrol/prd-geokontrol.md) todavía dice que `E09` abre en paralelo con `E02`; la decisión del 2026-12-10 la pone después. Se mantiene la decisión y la corrección del PRD queda para John.
 - Decision: 2026-12-10 — Pasada de UX aceptada por el dueño: `ux-epic-catalogos-operativos` con Sally en un chat aparte antes de detallar las historias, porque las cinco listas, sus estados y el mockup de la pantalla no existen y el `EXPERIENCE.md` del sistema ubica al `administrador` solo en cuentas, roles y datos de empresa. El corte en tres historias queda en borrador hasta que ese run exista; no cambia el alcance ni las IDs.
+- Decision: 2026-12-11 — Adoptado `ux-epic-catalogos-operativos` (`v1.1.0`, `status: final`) como compañero: una pantalla `/admin/catalogos` con seis pestañas que son rutas hijas, formulario en línea y nunca modal, fila inactiva visible y atenuada, y mockup estilizado con diez estados. Añade `E09-REQ-26` porque la columna `Último cambio` exige el nombre de quien cambió la fila, ya resuelto por el backend.
+- Parked: rendimiento de referencia de la unidad en km/L, pedido por el dueño el 2026-12-11. Queda fuera de `E09`: no hay requisito que lo cubra, la migración `202612090001` no tiene columna y el brief declara la referencia en litros por 100 km, que es como compara `E04`. Necesita requisito (`John`), columna y unidad canónica (`Winston`) antes de que una historia lo incluya; el mockup lo dibuja y la historia 9.1 no lo captura.
+- Decision: 2026-12-11 — Aprobado el juego de tres historias refinadas con sus archivos, requisitos y verificación: la 9.1 queda lista para arrancar y la 9.2 y la 9.3 esperan su turno. El corte pasó los chequeos de conjunto dos veces; los huecos que encontraron —atomicidad, cobertura de `E09-REQ-04`/`26` en las dos listas con pin, `INV-15` verificable y seis comportamientos de la UX sin dueño— quedaron corregidos antes de la aprobación.
