@@ -63,7 +63,6 @@ export type UpdateCatalogEntryRequest =
   | UpdateCatalogOperatorRequest
   | UpdateCatalogAssistantRequest;
 
-
 export class ApiError extends Error {
   readonly status: number;
   readonly code: string;

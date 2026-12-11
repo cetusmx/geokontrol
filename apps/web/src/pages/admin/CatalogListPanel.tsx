@@ -9,7 +9,7 @@ import {
   type CreateCatalogEntryRequest,
   type UpdateCatalogEntryRequest,
 } from '../../lib/api.js';
-import { formatLastChange } from '../../lib/datetime.js';
+import { APP_TIMEZONE, formatLastChange } from '../../lib/datetime.js';
 
 export interface CatalogRowView {
   id: string;
@@ -77,6 +77,8 @@ export interface CatalogStrip {
 export interface CatalogListPanelProps {
   spec: CatalogListSpec;
   loading: boolean;
+  /** La carga inicial falló y no hay datos que mostrar. */
+  failed: boolean;
   /** Segundo clic pedido al cambiar de pestaña con cambios sin guardar. */
   unsavedWarning: boolean;
   onDirtyChange: (dirty: boolean) => void;
@@ -101,7 +103,7 @@ function countLabel(count: number, word: string): string {
  * de cada lista la parametriza la página para no repetir el formulario.
  */
 export function CatalogListPanel(props: CatalogListPanelProps) {
-  const { spec, loading, unsavedWarning, onDirtyChange, onStrip } = props;
+  const { spec, loading, failed, unsavedWarning, onDirtyChange, onStrip } = props;
 
   const [formMode, setFormMode] = useState<FormMode | null>(null);
   const [editingId, setEditingId] = useState<string | null>(null);
@@ -116,6 +118,9 @@ export function CatalogListPanel(props: CatalogListPanelProps) {
   // Guarda síncrona: un doble clic no puede crear dos filas (los ayudantes no
   // tienen índice único, así que el botón deshabilitado no basta).
   const inFlightRef = useRef(false);
+  // Identifica el formulario abierto: una respuesta de un formulario anterior
+  // no puede cerrar el que el usuario tiene delante.
+  const formTokenRef = useRef(0);
 
   const totals = {
     total: spec.rows.length,
@@ -147,6 +152,7 @@ export function CatalogListPanel(props: CatalogListPanelProps) {
 
   const openCreate = (trigger: HTMLElement | null) => {
     triggerRef.current = trigger;
+    formTokenRef.current += 1;
     const blank = Object.fromEntries(spec.fields.map((field) => [field.name, ''])) as Record<
       string,
       string
@@ -160,6 +166,7 @@ export function CatalogListPanel(props: CatalogListPanelProps) {
 
   const openEdit = (row: CatalogRowView, trigger: HTMLElement | null) => {
     triggerRef.current = trigger;
+    formTokenRef.current += 1;
     const next = spec.toValues(row);
     setValues(next);
     setInitialValues(next);
@@ -169,13 +176,15 @@ export function CatalogListPanel(props: CatalogListPanelProps) {
   };
 
   const closeForm = () => {
+    formTokenRef.current += 1;
     setFormMode(null);
     setEditingId(null);
     setFieldErrors({});
     setSaving(false);
   };
 
-  const handleWriteError = (err: unknown) => {
+  const handleWriteError = (err: unknown, options: { markFields?: boolean } = {}) => {
+    const markFields = options.markFields !== false;
     if (!(err instanceof ApiError)) {
       onStrip({ kind: 'danger', text: 'No se guardó: el servicio no respondió.' });
       return;
@@ -185,7 +194,7 @@ export function CatalogListPanel(props: CatalogListPanelProps) {
       const message =
         err.fields?.code?.[0] ??
         spec.duplicateMessage((values.code ?? '').trim());
-      setFieldErrors({ code: message });
+      if (markFields) setFieldErrors({ code: message });
       onStrip({ kind: 'danger', text: message });
       return;
     }
@@ -197,7 +206,7 @@ export function CatalogListPanel(props: CatalogListPanelProps) {
         const first = messages[0];
         if (first) next[key] = first;
       }
-      setFieldErrors(next);
+      if (markFields) setFieldErrors(next);
       onStrip({ kind: 'danger', text: spec.validationMessage });
       return;
     }
@@ -209,6 +218,7 @@ export function CatalogListPanel(props: CatalogListPanelProps) {
     event.preventDefault();
     if (inFlightRef.current || formMode === null) return;
 
+    const token = formTokenRef.current;
     inFlightRef.current = true;
     setSaving(true);
     setFieldErrors({});
@@ -228,10 +238,18 @@ export function CatalogListPanel(props: CatalogListPanelProps) {
         props.onEntryUpdated(entry);
         onStrip({ kind: 'ok', text: spec.updatedMessage(entryName(entry)) });
       }
-      setFormMode(null);
-      setEditingId(null);
+      // Si el formulario cambió mientras la petición volaba (Escape, otra fila),
+      // no se cierra el que el usuario tiene abierto ahora.
+      if (formTokenRef.current === token) {
+        setFormMode(null);
+        setEditingId(null);
+      }
     } catch (err) {
-      handleWriteError(err);
+      if (formTokenRef.current === token) {
+        handleWriteError(err);
+      } else {
+        handleWriteError(err, { markFields: false });
+      }
     } finally {
       inFlightRef.current = false;
       setSaving(false);
@@ -256,7 +274,8 @@ export function CatalogListPanel(props: CatalogListPanelProps) {
           : spec.reactivatedMessage(row.primary),
       });
     } catch (err) {
-      handleWriteError(err);
+      // El toggle no tiene campos en pantalla: el error va sólo a la franja.
+      handleWriteError(err, { markFields: false });
     } finally {
       inFlightRef.current = false;
       setBusyId(null);
@@ -277,7 +296,9 @@ export function CatalogListPanel(props: CatalogListPanelProps) {
       <div
         className="border-b border-[var(--border)] border-l-4 border-l-[var(--primary)] bg-[var(--surface)] px-4 py-3"
         onKeyDown={(event) => {
-          if (event.key === 'Escape') {
+          // A mitad del guardado el formulario no se cierra: la respuesta
+          // tardía escribiría sus errores en un formulario que ya no existe.
+          if (event.key === 'Escape' && !saving) {
             event.preventDefault();
             closeForm();
           }
@@ -292,7 +313,7 @@ export function CatalogListPanel(props: CatalogListPanelProps) {
           </h4>
           <span className="text-[12px] text-[var(--ink-muted)]">
             {mode === 'edit' && row
-              ? `último cambio: ${formatLastChange(row.updatedByName, row.updatedAt)}`
+              ? `último cambio: ${formatLastChange(row.updatedByName, row.updatedAt, APP_TIMEZONE)}`
               : 'se guardará a tu nombre'}
           </span>
         </div>
@@ -390,18 +411,20 @@ export function CatalogListPanel(props: CatalogListPanelProps) {
         <h3 className="m-0 text-[16px] font-bold">{spec.title}</h3>
         <div className="flex flex-wrap items-center gap-3">
           <span className="tnum text-[12.5px] text-[var(--ink-muted)]">
-            {loading
-              ? 'Cargando…'
-              : totals.total === 0
-                ? `${totals.total} ${spec.countNoun}`
-                : `${countLabel(totals.active, spec.activeWord)} · ${countLabel(
-                    totals.inactive,
-                    spec.activeWord === 'activa' ? 'inactiva' : 'inactivo',
-                  )}`}
+            {failed
+              ? 'Sin datos: no se pudieron cargar.'
+              : loading
+                ? 'Cargando…'
+                : totals.total === 0
+                  ? `${totals.total} ${spec.countNoun}`
+                  : `${countLabel(totals.active, spec.activeWord)} · ${countLabel(
+                      totals.inactive,
+                      spec.activeWord === 'activa' ? 'inactiva' : 'inactivo',
+                    )}`}
           </span>
           <button
             type="button"
-            disabled={loading}
+            disabled={loading || failed}
             onClick={(event) => openCreate(event.currentTarget)}
             className="gk-focus min-h-[36px] cursor-pointer rounded-[8px] border-0 bg-[var(--primary)] px-3.5 text-[13px] font-semibold text-[var(--primary-fg)] disabled:opacity-60"
           >
@@ -431,6 +454,7 @@ export function CatalogListPanel(props: CatalogListPanelProps) {
             )}
 
             {!loading &&
+              !failed &&
               spec.rows.map((row) => {
                 const editing = formMode === 'edit' && editingId === row.id;
                 return (
@@ -486,7 +510,7 @@ export function CatalogListPanel(props: CatalogListPanelProps) {
                         </span>
                       </td>
                       <td className="tnum px-4 py-2.5 text-[12.5px] text-[var(--ink-muted)]">
-                        {formatLastChange(row.updatedByName, row.updatedAt)}
+                        {formatLastChange(row.updatedByName, row.updatedAt, APP_TIMEZONE)}
                       </td>
                       <td className="px-4 py-2.5">
                         <div className="flex flex-wrap gap-1.5">
@@ -532,7 +556,7 @@ export function CatalogListPanel(props: CatalogListPanelProps) {
           </tbody>
         </table>
 
-        {!loading && totals.total === 0 && (
+        {!loading && !failed && totals.total === 0 && (
           <div className="px-4 py-8 text-center">
             <p className="m-0 text-[14px] font-bold">{spec.empty.title}</p>
             <p className="mt-1 mb-0 text-[13px] text-[var(--ink-muted)]">

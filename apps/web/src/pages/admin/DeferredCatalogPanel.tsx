@@ -1,5 +1,5 @@
 import type { AdminCatalogs } from '@geokontrol/core';
-import { formatLastChange } from '../../lib/datetime.js';
+import { APP_TIMEZONE, formatLastChange } from '../../lib/datetime.js';
 
 export type DeferredCatalogTab = 'gasolineras' | 'almacenes' | 'parametros';
 
@@ -7,6 +7,8 @@ export interface DeferredCatalogPanelProps {
   tab: DeferredCatalogTab;
   catalogs: AdminCatalogs | null;
   loading: boolean;
+  /** La carga inicial falló: no hay datos ni valores que mostrar. */
+  failed: boolean;
 }
 
 function pinLabel(lat: number, lng: number): string {
@@ -47,7 +49,11 @@ export function DeferredCatalogPanel(props: DeferredCatalogPanelProps) {
         <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[var(--border)] px-4 py-2.5">
           <h3 className="m-0 text-[16px] font-bold">Parámetros del despacho</h3>
           <span className="text-[12.5px] text-[var(--ink-muted)]">
-            rigen el próximo viaje que se guarde
+            {props.failed
+              ? 'Sin datos: no se pudieron cargar.'
+              : props.loading
+                ? 'Cargando…'
+                : 'rigen el próximo viaje que se guarde'}
           </span>
         </div>
 
@@ -81,7 +87,7 @@ export function DeferredCatalogPanel(props: DeferredCatalogPanelProps) {
 
         <div className="border-t border-[var(--border)] px-4 py-2.5 text-[12px] text-[var(--ink-muted)]">
           Último cambio:{' '}
-          {settings ? formatLastChange(settings.updatedByName, settings.updatedAt) : '—'}
+          {settings ? formatLastChange(settings.updatedByName, settings.updatedAt, APP_TIMEZONE) : '—'}
         </div>
       </div>
     );
@@ -119,14 +125,16 @@ export function DeferredCatalogPanel(props: DeferredCatalogPanelProps) {
       <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[var(--border)] px-4 py-2.5">
         <h3 className="m-0 text-[16px] font-bold">{title}</h3>
         <span className="tnum text-[12.5px] text-[var(--ink-muted)]">
-          {props.loading
-            ? 'Cargando…'
-            : rows.length === 0
-              ? `${rows.length} ${isFuel ? 'gasolineras' : 'almacenes'}`
-              : `${countLabel(active, isFuel ? 'activa' : 'activo')} · ${countLabel(
-                  inactive,
-                  isFuel ? 'inactiva' : 'inactivo',
-                )}`}
+          {props.failed
+            ? 'Sin datos: no se pudieron cargar.'
+            : props.loading
+              ? 'Cargando…'
+              : rows.length === 0
+                ? `${rows.length} ${isFuel ? 'gasolineras' : 'almacenes'}`
+                : `${countLabel(active, isFuel ? 'activa' : 'activo')} · ${countLabel(
+                    inactive,
+                    isFuel ? 'inactiva' : 'inactivo',
+                  )}`}
         </span>
       </div>
 
@@ -143,6 +151,7 @@ export function DeferredCatalogPanel(props: DeferredCatalogPanelProps) {
           </thead>
           <tbody>
             {!props.loading &&
+              !props.failed &&
               rows.map((row) => (
                 <tr
                   key={row.id}
@@ -159,14 +168,14 @@ export function DeferredCatalogPanel(props: DeferredCatalogPanelProps) {
                     <StatusPill active={row.isActive} feminine={isFuel} />
                   </td>
                   <td className="tnum px-4 py-2.5 text-[12.5px] text-[var(--ink-muted)]">
-                    {formatLastChange(row.updatedByName, row.updatedAt)}
+                    {formatLastChange(row.updatedByName, row.updatedAt, APP_TIMEZONE)}
                   </td>
                 </tr>
               ))}
           </tbody>
         </table>
 
-        {!props.loading && rows.length === 0 && (
+        {!props.loading && !props.failed && rows.length === 0 && (
           <div className="px-4 py-8 text-center text-[13px] text-[var(--ink-muted)]">
             {emptyText}
           </div>

@@ -131,11 +131,17 @@ export function AdminCatalogosPage() {
     void load();
   }, [load]);
 
-  // Cambiar de ruta descarta el estado de guardia de la pestaña anterior.
+  // Cambiar de ruta descarta el estado de guardia y la franja de la pestaña anterior.
   useEffect(() => {
     setPendingTab(null);
     setDirty(false);
+    setStrip(null);
   }, [activeTab]);
+
+  // Un formulario que volvió a estar limpio ya no tiene cambios que perder.
+  useEffect(() => {
+    if (!dirty) setPendingTab(null);
+  }, [dirty]);
 
   const handleDirtyChange = useCallback((next: boolean) => setDirty(next), []);
 
@@ -202,8 +208,9 @@ export function AdminCatalogosPage() {
   };
 
   // Sin catálogos cargados no existe una lista vacía legítima: el panel no
-  // pinta el vacío que ofrece dar de alta el primer registro.
-  const panelLoading = loading || catalogs === null;
+  // pinta el vacío que ofrece dar de alta el primer registro, y una carga
+  // fallida se distingue de una carga en curso.
+  const loadFailed = loadError && catalogs === null;
 
   const unitSpec: CatalogListSpec = {
     list: 'unidades',
@@ -466,7 +473,8 @@ export function AdminCatalogosPage() {
               <CatalogListPanel
                 key="unidades"
                 spec={unitSpec}
-                loading={panelLoading}
+                loading={loading}
+                failed={loadFailed}
                 unsavedWarning={pendingTab !== null}
                 onDirtyChange={handleDirtyChange}
                 onStrip={setStrip}
@@ -478,7 +486,8 @@ export function AdminCatalogosPage() {
               <CatalogListPanel
                 key="operadores"
                 spec={operatorSpec}
-                loading={panelLoading}
+                loading={loading}
+                failed={loadFailed}
                 unsavedWarning={pendingTab !== null}
                 onDirtyChange={handleDirtyChange}
                 onStrip={setStrip}
@@ -490,7 +499,8 @@ export function AdminCatalogosPage() {
               <CatalogListPanel
                 key="ayudantes"
                 spec={assistantSpec}
-                loading={panelLoading}
+                loading={loading}
+                failed={loadFailed}
                 unsavedWarning={pendingTab !== null}
                 onDirtyChange={handleDirtyChange}
                 onStrip={setStrip}
@@ -504,7 +514,8 @@ export function AdminCatalogosPage() {
                 <DeferredCatalogPanel
                   tab={activeTab as DeferredCatalogTab}
                   catalogs={catalogs}
-                  loading={panelLoading}
+                  loading={loading}
+                  failed={loadFailed}
                 />
               )}
           </div>

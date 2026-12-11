@@ -1,6 +1,13 @@
 const DEFAULT_TIMEZONE = 'America/Mexico_City';
 
 /**
+ * Zona de la empresa tal como la configuran `DispatchPage` y `MostradorPage`,
+ * para que el mismo instante se pinte igual en todas las pantallas.
+ */
+export const APP_TIMEZONE =
+  (import.meta.env.VITE_APP_TIMEZONE as string | undefined) || DEFAULT_TIMEZONE;
+
+/**
  * Hora de reloj en la zona de la empresa: el cálculo del viaje vive en el
  * backend (INV-13) y aquí solo se presenta.
  */
@@ -46,7 +53,6 @@ export function formatLastChange(
 /** Duración legible en horas y minutos a partir de los segundos del backend. */
 export function formatDuration(seconds: number | null | undefined): string {
   if (seconds === null || seconds === undefined || !Number.isFinite(seconds)) return '—';
-
   const totalMinutes = Math.max(0, Math.round(seconds / 60));
   const hours = Math.floor(totalMinutes / 60);
   const minutes = totalMinutes % 60;
