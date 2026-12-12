@@ -10,6 +10,7 @@ context:
   - _bmad-output/initiative-geokontrol/tickets/epic-agrupacion-y-asignacion/arch-epic-agrupacion-y-asignacion/contract.yaml
   - _bmad-output/initiative-geokontrol/tickets/epic-agrupacion-y-asignacion/ux-epic-agrupacion-y-asignacion/EXPERIENCE.md
   - _bmad-output/initiative-geokontrol/tickets/epic-catalogos-operativos/epic-catalogos-operativos-retrospective.md
+  - _bmad-output/initiative-geokontrol/tickets/epic-catalogos-operativos/ux-epic-catalogos-operativos/EXPERIENCE.md
 after: [1]
 refined: true
 hitl: false
@@ -65,11 +66,13 @@ El panel siembra los ids de tripulación desde el detalle del viaje, que incluye
 - epic — _bmad-output/initiative-geokontrol/tickets/epic-agrupacion-y-asignacion/epic-agrupacion-y-asignacion.md, Requirements (E02-REQ-23, E02-REQ-26) e Invariants (INV-19)
 - retrospective — _bmad-output/initiative-geokontrol/tickets/epic-catalogos-operativos/epic-catalogos-operativos-retrospective.md, Findings F2 y Behavior verification
 - design — _bmad-output/initiative-geokontrol/tickets/epic-agrupacion-y-asignacion/ux-epic-agrupacion-y-asignacion/EXPERIENCE.md#state-patterns
+- design — _bmad-output/initiative-geokontrol/tickets/epic-catalogos-operativos/ux-epic-catalogos-operativos/EXPERIENCE.md#state-patterns (fila inactiva)
 - contract — _bmad-output/initiative-geokontrol/tickets/epic-agrupacion-y-asignacion/arch-epic-agrupacion-y-asignacion/contract.yaml, corrección de tripulación del viaje
 - architecture — _bmad-output/initiative-geokontrol/tickets/epic-agrupacion-y-asignacion/arch-epic-agrupacion-y-asignacion/arch-epic-agrupacion-y-asignacion.md#invariants-and-decisions (AD-22)
 
 ## Notes
 
 - Decision: 2026-12-11 — el miembro desactivado se muestra marcado y el guardado exige quitarlo; la API no admite ids desactivados aunque ya estuvieran asignados (dueño).
+- Decision: 2026-12-11 — el operador y el ayudante desactivados se tratan igual en la corrección; el código ya exige `is_active` para los dos, aunque la reproducción se hizo con un ayudante (dueño).
 - Decision: 2026-12-11 — E09 no cierra hasta resolver este defecto; vive como bug de esta épica y no en `backlog/` (dueño).
-- Assumption: el ayudante y el operador desactivados se tratan igual en esta corrección, aunque la reproducción se hizo con un ayudante.
+- Pattern: el miembro desactivado se dibuja como la fila inactiva del catálogo —atenuado, con la píldora `Inactiva` y su control de quitar en lugar de la casilla—, para no inventar un estado nuevo; la UX de la épica ya lo define así y el mockup lo muestra.
