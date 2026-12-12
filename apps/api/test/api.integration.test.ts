@@ -5102,6 +5102,7 @@ describe.skipIf(!TEST_DB_URL)('PostgreSQL 18 integration & concurrency suite', (
     let unitId: string;
     let deviceId: string;
     let supervisorCookie: string;
+    let ownerCookie: string;
     let vendorCookie: string;
 
     function forwarded(
@@ -5138,7 +5139,12 @@ describe.skipIf(!TEST_DB_URL)('PostgreSQL 18 integration & concurrency suite', (
     beforeAll(async () => {
       // Las particiones del mes del punto y las siguientes, por si la suite
       // corre lejos de la fecha con la que se escribió la migración.
-      await ensureTelemetryPartitions(pool, { now: baseTime, ahead: 2 });
+      const partitionClient = await pool.connect();
+      try {
+        await ensureTelemetryPartitions(partitionClient, { now: baseTime, ahead: 2 });
+      } finally {
+        partitionClient.release();
+      }
 
       const unit = await pool.query<{ id: string }>(
         `INSERT INTO units (code, plate) VALUES ('TEL-01', 'TEL-123-A') RETURNING id`,
@@ -5160,6 +5166,15 @@ describe.skipIf(!TEST_DB_URL)('PostgreSQL 18 integration & concurrency suite', (
       );
       const session = await createSession(pool, user.rows[0]!.id);
       supervisorCookie = session!.rawToken;
+
+      const owner = await pool.query<{ id: string }>(
+        `INSERT INTO users (username, full_name, password_hash, role, status, must_change_password)
+         VALUES ('t.dueno', 'Dueño de Telemetría', $1, 'dueno', 'active', false)
+         RETURNING id`,
+        [passwordHash],
+      );
+      const ownerSession = await createSession(pool, owner.rows[0]!.id);
+      ownerCookie = ownerSession!.rawToken;
 
       const vendor = await pool.query<{ id: string }>(
         `INSERT INTO users (username, full_name, password_hash, role, status, must_change_password)
@@ -5280,16 +5295,16 @@ describe.skipIf(!TEST_DB_URL)('PostgreSQL 18 integration & concurrency suite', (
         position: { fixTime: 'ayer a las cinco', latitude: 21.1, longitude: -101.6 },
       });
       expect(repeated.statusCode).toBe(200);
-      expect(repeated.json()).toEqual({ accepted: 0, duplicated: 0, quarantined: 1 });
+      expect(repeated.json()).toEqual({ accepted: 0, duplicated: 1, quarantined: 0 });
       const stillOne = await pool.query<{ total: string }>(
         `SELECT count(*)::text AS total FROM telemetry_quarantine WHERE imei = 'flota-norte-1'`,
       );
       expect(Number(stillOne.rows[0]!.total)).toBe(1);
 
-      // Un sobre distinto con la misma hora ilegible (origin_time nulo) sí se
-      // guarda: el payload forma parte de la clave de deduplicación.
+      // Otro sobre con hora ilegible distinta sí se guarda: la huella usa el
+      // `fixTime` crudo, no los ids que Traccar renumera en cada reenvío.
       await push({
-        device: { id: 42, uniqueId: 'flota-norte-1' },
+        device: { id: 99, uniqueId: 'flota-norte-1' },
         position: { fixTime: 'otra vez sin hora', latitude: 21.1, longitude: -101.6 },
       });
       const distinct = await pool.query<{ total: string }>(
@@ -5476,7 +5491,13 @@ describe.skipIf(!TEST_DB_URL)('PostgreSQL 18 integration & concurrency suite', (
       );
       expect(missing.rows[0]!.name).toBeNull();
 
-      const ensured = await ensureTelemetryPartitions(pool, { now: baseTime });
+      const partitionClient = await pool.connect();
+      let ensured: string[];
+      try {
+        ensured = await ensureTelemetryPartitions(partitionClient, { now: baseTime });
+      } finally {
+        partitionClient.release();
+      }
       expect(ensured).toContain(nextPartition);
 
       const recreated = await pool.query<{ name: string | null }>(
@@ -5495,6 +5516,14 @@ describe.skipIf(!TEST_DB_URL)('PostgreSQL 18 integration & concurrency suite', (
     });
 
     it('reports the last sweep run, each active device and the 24 h quarantine (E05-REQ-13)', async () => {
+      // El equipo inactivo se crea aquí, no en otra prueba: la aserción de
+      // exclusión tiene que valer aunque esta prueba corra sola.
+      await pool.query(
+        `INSERT INTO devices (imei, unit_id, is_active) VALUES ('356938035643897', $1, false)
+         ON CONFLICT (imei) DO NOTHING`,
+        [unitId],
+      );
+
       // Un equipo reportando, uno mudo y uno sin telemetría.
       await pool.query(
         `UPDATE devices
@@ -5529,8 +5558,8 @@ describe.skipIf(!TEST_DB_URL)('PostgreSQL 18 integration & concurrency suite', (
         unitCode: null,
         status: 'sin_telemetria',
       });
-      // El equipo retirado por E07 no aparece en la pantalla de ingesta.
-      expect(byImei.has('356938035643899')).toBe(false);
+      // El equipo inactivo no aparece en la pantalla de ingesta.
+      expect(byImei.has('356938035643897')).toBe(false);
 
       // La cuarentena contada es la de las últimas 24 h, no la de por vida.
       await pool.query(
@@ -5598,6 +5627,13 @@ describe.skipIf(!TEST_DB_URL)('PostgreSQL 18 integration & concurrency suite', (
     });
 
     it('restricts the ingest status to supervisor and owner (E05-REQ-13)', async () => {
+      const owner = await app.inject({
+        method: 'GET',
+        url: '/api/v1/telemetry/ingest/status',
+        cookies: { [SESSION_COOKIE_NAME]: ownerCookie },
+      });
+      expect(owner.statusCode).toBe(200);
+
       const vendor = await app.inject({
         method: 'GET',
         url: '/api/v1/telemetry/ingest/status',
@@ -5605,6 +5641,12 @@ describe.skipIf(!TEST_DB_URL)('PostgreSQL 18 integration & concurrency suite', (
       });
       expect(vendor.statusCode).toBe(403);
       expect(vendor.json().code).toBe('FORBIDDEN');
+
+      const anonymous = await app.inject({
+        method: 'GET',
+        url: '/api/v1/telemetry/ingest/status',
+      });
+      expect(anonymous.statusCode).toBe(401);
     });
   });
 });

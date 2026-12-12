@@ -101,6 +101,10 @@ CREATE TABLE ingest_runs (
 
 CREATE INDEX ingest_runs_started_idx ON ingest_runs (started_at DESC);
 
+-- El mantenimiento cierra las corridas abiertas con `finished_at IS NULL`; el
+-- índice parcial evita escanear la tabla entera cada arranque.
+CREATE INDEX ingest_runs_open_idx ON ingest_runs (started_at) WHERE finished_at IS NULL;
+
 -- Particiones del mes en curso y los tres siguientes. Los límites van en UTC
 -- explícito para que el mes no dependa de la zona de la sesión.
 CREATE TABLE telemetry_points_2026_12 PARTITION OF telemetry_points

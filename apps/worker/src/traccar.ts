@@ -50,7 +50,7 @@ export interface TraccarClientOptions {
  * el registro, en vez de dejar un bucle que falla para siempre (D-6).
  */
 export function createTraccarFromEnv(env: NodeJS.ProcessEnv = process.env): TraccarClient | null {
-  const baseUrl = env.TRACCAR_BASE_URL;
+  const baseUrl = env.TRACCAR_BASE_URL?.trim();
   const apiToken = env.TRACCAR_API_TOKEN?.trim();
   if (!baseUrl || !apiToken) return null;
   const parsedTimeout = Number(env.TRACCAR_TIMEOUT_MS);

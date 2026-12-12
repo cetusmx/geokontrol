@@ -68,9 +68,7 @@ function createFakePool(state: FakeState, options: { unitId?: string | null } = 
       return done([{ id: 'run-1' }], 1);
     }
     if (flat.startsWith('UPDATE ingest_runs')) {
-      // La corrida abandonada se cierra antes de abrir la nueva; no es parte
-      // del conteo de la corrida que se está probando.
-      if (!flat.includes('run_abandoned')) state.runUpdates.push(values);
+      state.runUpdates.push(values);
       return done([], 1);
     }
     if (flat.startsWith('SELECT id, imei FROM devices')) return done(state.devices);
@@ -89,7 +87,7 @@ function createFakePool(state: FakeState, options: { unitId?: string | null } = 
     }
     if (flat.includes('INSERT INTO telemetry_quarantine')) {
       state.quarantines.push(values);
-      return done([], 1);
+      return done([{ id: `quarantine-${state.quarantines.length}` }], 1);
     }
     if (flat.startsWith('UPDATE devices')) return done([], 1);
     if (flat.startsWith('INSERT INTO ingest_cursors')) {
@@ -246,19 +244,6 @@ describe('runSweepOnce — ventana y cursor (E05-REQ-11, E05-REQ-12)', () => {
     expect(state.unlockCalled).toBe(false);
     expect(state.released).toBe(1);
     expect(pool.log.some((call) => call.values.includes(SWEEP_ADVISORY_LOCK_KEY))).toBe(true);
-  });
-
-  it('closes runs left open by a crash before opening the new one', async () => {
-    const state = createState({ devices: [{ id: DEVICE_ID, imei: IMEI }] });
-    const pool = createFakePool(state);
-    const traccar = createTraccar({ devices: [{ id: 42, uniqueId: IMEI }] });
-
-    await runSweepOnce({ pool, traccar: traccar.client, now: () => NOW });
-
-    const abandoned = pool.log.find((call) => call.sql.includes('run_abandoned'));
-    expect(abandoned).toBeDefined();
-    expect(abandoned!.sql).toContain("interval '30 minutes'");
-    expect(state.runUpdates).toHaveLength(1);
   });
 });
 

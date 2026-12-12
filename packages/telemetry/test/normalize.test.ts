@@ -28,6 +28,12 @@ const DEFAULT_ROUTES: Route[] = [
     contains: 'to_regclass',
     result: () => ({ rows: [{ name: 'telemetry_points_2026_12' }], rowCount: 1 }),
   },
+  {
+    // La cuarentena inserta con `RETURNING id`: un insert sin fila es un
+    // duplicado que no se volvió a escribir.
+    contains: 'INSERT INTO telemetry_quarantine',
+    result: () => ({ rows: [{ id: 'quarantine-1' }], rowCount: 1 }),
+  },
 ];
 
 function createFakeClient(routes: Route[] = []) {
@@ -142,7 +148,7 @@ describe('normalizeAndStore — escritura única (AD-29, E05-REQ-01, E05-REQ-03)
     // Un reloj adelantado no deja `last_seen_at` en el futuro: la pantalla
     // mostraría `reportando` a un equipo mudo.
     expect(touch.sql).toContain('last_seen_at = LEAST(GREATEST(last_seen_at, $2), now())');
-    expect(touch.sql).toContain('last_point_at');
+    expect(touch.sql).toContain('WHEN $3 THEN LEAST(GREATEST(last_point_at, $2), now())');
     expect(touch.values).toEqual([DEVICE_ID, new Date('2026-12-11T14:32:10.000Z'), true]);
 
     const cursor = callsFor(client, 'INSERT INTO ingest_cursors')[0]!;
@@ -375,9 +381,11 @@ describe('storeQuarantine', () => {
     expect(insert.sql).toContain('source = $2');
     expect(insert.sql).toContain('origin_time IS NOT DISTINCT FROM $3');
     expect(insert.sql).toContain('reason = $4');
-    // El payload forma parte de la clave: dos sobres distintos que comparten
-    // `origin_time` nulo (el caso de `payload_invalido`) no se pisan.
-    expect(insert.sql).toContain('md5(payload::text) = md5($5::jsonb::text)');
+    // La huella ignora lo volátil (`position.id`, `serverTime`): dos reintentos
+    // del mismo sobre no pueden parecer distintos.
+    expect(insert.sql).toContain("payload->'position'->>'fixTime'");
+    expect(insert.sql).toContain("($5::jsonb)->'position'->>'fixTime'");
+    expect(insert.sql).toContain('RETURNING id');
     // El esquema y la inmutabilidad no cambian: la deduplicación es de la
     // sentencia, no de un índice único.
     expect(insert.sql.toUpperCase()).not.toContain('ON CONFLICT');
@@ -389,13 +397,27 @@ describe('storeQuarantine', () => {
     ]);
   });
 
-  it('clamps a phone accuracy that would overflow SMALLINT before the insert', async () => {
-    const client = createFakeClient([acceptedPointRoute()]);
-    const event = phoneEvent({ accuracyM: 40000, unitId: UNIT_ID });
+  it('clamps accuracy and drops values that cannot fit SMALLINT', async () => {
+    const high = createFakeClient([acceptedPointRoute()]);
+    await normalizeAndStore(high, phoneEvent({ accuracyM: 40000 }));
+    expect(callsFor(high, 'INSERT INTO telemetry_points')[0]!.values[10]).toBe(32767);
 
-    await normalizeAndStore(client, event);
+    const nan = createFakeClient([acceptedPointRoute()]);
+    await normalizeAndStore(nan, phoneEvent({ accuracyM: Number.NaN }));
+    expect(callsFor(nan, 'INSERT INTO telemetry_points')[0]!.values[10]).toBeNull();
 
-    const insert = callsFor(client, 'INSERT INTO telemetry_points')[0]!;
-    expect(insert.values[10]).toBe(32767);
+    const negative = createFakeClient([acceptedPointRoute()]);
+    await normalizeAndStore(negative, phoneEvent({ accuracyM: -5 }));
+    expect(callsFor(negative, 'INSERT INTO telemetry_points')[0]!.values[10]).toBeNull();
+  });
+
+  it('drops a speed that cannot fit NUMERIC(6,2) on any source', async () => {
+    const tooFast = createFakeClient([activeDeviceRoute(), acceptedPointRoute()]);
+    await normalizeAndStore(tooFast, localizadorEvent({ speedKmh: 11112 }));
+    expect(callsFor(tooFast, 'INSERT INTO telemetry_points')[0]!.values[6]).toBeNull();
+
+    const limit = createFakeClient([activeDeviceRoute(), acceptedPointRoute()]);
+    await normalizeAndStore(limit, localizadorEvent({ speedKmh: 9999.99 }));
+    expect(callsFor(limit, 'INSERT INTO telemetry_points')[0]!.values[6]).toBe(9999.99);
   });
 });

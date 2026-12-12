@@ -195,15 +195,11 @@ export function mapTraccarEnvelope(raw: unknown): EnvelopeMapping {
       originTime,
       lat,
       lng,
-      // Un `speed` negativo no existe en el equipo, y `speed_kmh` tiene
-      // `CHECK (speed_kmh >= 0)`: si se colara, el INSERT fallaría y el push
-      // respondería 5xx, con Traccar reintentando el mismo sobre para siempre.
-      // La misma razón vale para la magnitud: `NUMERIC(6,2)` desborda por
-      // encima de 9999.99 km/h, que ningún vehículo alcanza.
-      speedKmh:
-        knots === null || knots < 0 || knotsToKmh(knots) > 9999.99
-          ? null
-          : knotsToKmh(knots),
+      // Un `speed` negativo no existe en el equipo y `speed_kmh` tiene
+      // `CHECK (speed_kmh >= 0)`. El mapeo lo descarta; la magnitud y la
+      // precisión las sanea el normalizador, que es el único camino de
+      // escritura.
+      speedKmh: knots === null || knots < 0 ? null : knotsToKmh(knots),
       headingDeg: course === null ? null : normalizeHeading(course),
       ignition,
       // Un `valid: false` sí es un dato: se guarda y no se descarta.

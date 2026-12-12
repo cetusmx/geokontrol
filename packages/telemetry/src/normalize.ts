@@ -21,6 +21,29 @@ export interface TelemetryQueryable {
   ): Promise<{ rows: T[]; rowCount: number | null }>;
 }
 
+/** `speed_kmh` es `NUMERIC(6,2)`: por encima de este valor la columna desborda. */
+export const MAX_SPEED_KMH = 9999.99;
+
+/** `accuracy_m` es `SMALLINT`. */
+export const MAX_ACCURACY_M = 32767;
+
+/**
+ * Un punto con la hora más adelante que esto no es telemetría: es un reloj
+ * roto. Se cuarentena `fuera_de_ventana` en vez de dejar que envenene el pulso
+ * del equipo y el estado de reporte.
+ */
+export const MAX_CLOCK_SKEW_MS = 24 * 60 * 60_000;
+
+function sanitizeSpeed(value: number | null): number | null {
+  if (value === null || !Number.isFinite(value) || value < 0 || value > MAX_SPEED_KMH) return null;
+  return Math.round(value * 100) / 100;
+}
+
+function sanitizeAccuracy(value: number | null): number | null {
+  if (value === null || !Number.isFinite(value) || value < 0) return null;
+  return Math.min(Math.round(value), MAX_ACCURACY_M);
+}
+
 export type StoreOutcome = 'accepted' | 'duplicated' | 'quarantined';
 
 export interface StoreResult {
@@ -81,7 +104,12 @@ export async function storeQuarantine(
   // y un reintento de Traccar repiten puntos ya guardados. La cuarentena no
   // tiene llave de idempotencia ni admite limpieza (INV-17), así que una fila
   // idéntica no se vuelve a insertar.
-  await client.query(
+  //
+  // La comparación usa una huella estable de lo que importa —el `fixTime` crudo
+  // y las coordenadas—, no el JSON completo: Traccar renumera `position.id` y
+  // recalcula `serverTime` entre reintentos, y esos campos volátiles harían que
+  // cada reenvío pareciera distinto y la tabla creciera sin techo.
+  const inserted = await client.query<{ id: string }>(
     `INSERT INTO telemetry_quarantine (imei, source, origin_time, reason, payload)
      SELECT $1, $2, $3, $4, $5::jsonb
       WHERE NOT EXISTS (
@@ -91,8 +119,17 @@ export async function storeQuarantine(
            AND source = $2
            AND origin_time IS NOT DISTINCT FROM $3
            AND reason = $4
-           AND md5(payload::text) = md5($5::jsonb::text)
-      )`,
+           AND md5(concat_ws('|',
+                 coalesce(payload->'position'->>'fixTime', ''),
+                 coalesce(payload->'position'->>'latitude', ''),
+                 coalesce(payload->'position'->>'longitude', '')
+               )) = md5(concat_ws('|',
+                 coalesce(($5::jsonb)->'position'->>'fixTime', ''),
+                 coalesce(($5::jsonb)->'position'->>'latitude', ''),
+                 coalesce(($5::jsonb)->'position'->>'longitude', '')
+               ))
+      )
+     RETURNING id`,
     [
       entry.imei,
       entry.source,
@@ -101,7 +138,9 @@ export async function storeQuarantine(
       JSON.stringify(entry.payload ?? null),
     ],
   );
-  return { outcome: 'quarantined', pointId: null, reason: entry.reason };
+  return inserted.rows[0]
+    ? { outcome: 'quarantined', pointId: null, reason: entry.reason }
+    : { outcome: 'duplicated', pointId: null, reason: null };
 }
 
 /** Un evento que no se puede guardar como punto se cuarentena con su sobre original. */
@@ -193,6 +232,12 @@ export async function normalizeAndStore(
     return await quarantineEvent(client, event, 'fuera_de_ventana');
   }
 
+  if (event.originTime.getTime() > Date.now() + MAX_CLOCK_SKEW_MS) {
+    // Un reloj un día adelantado no es telemetría: se cuarentena para que no
+    // deje el pulso del equipo en el futuro ni el estado en «reportando».
+    return await quarantineEvent(client, event, 'fuera_de_ventana');
+  }
+
   const valid = isPointValid(event);
   const contentHash = computeContentHash(event);
 
@@ -211,13 +256,13 @@ export async function normalizeAndStore(
       event.originTime,
       event.lat,
       event.lng,
-      event.speedKmh,
+      sanitizeSpeed(event.speedKmh),
       event.headingDeg,
       event.ignition,
       valid,
       // `accuracy_m` es SMALLINT: una precisión absurda no debe desbordar la
       // columna y convertir el punto en un 5xx que Traccar reintenta sin fin.
-      event.accuracyM === null ? null : Math.min(Math.max(Math.round(event.accuracyM), 0), 32767),
+      sanitizeAccuracy(event.accuracyM),
       contentHash,
     ],
   );

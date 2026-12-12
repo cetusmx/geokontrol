@@ -152,14 +152,15 @@ describe('unit conversions and validity rules (E05-REQ-09, E05-REQ-10)', () => {
     expect(knotsToKmh(0)).toBe(0);
   });
 
-  it('drops a speed that cannot fit speed_kmh NUMERIC(6,2)', () => {
-    // 6000 nudos son 11112 km/h: ningún vehículo, y desborda la columna.
+  it('converts any speed and leaves its validity to the normalizer', () => {
+    // 6000 nudos son 11112 km/h: el mapeo convierte, el normalizador descarta
+    // lo que no cabe en NUMERIC(6,2).
     const envelope = fixtureCopy();
     envelope.position.speed = 6000;
 
     const mapped = mapTraccarEnvelope(envelope);
     expect(mapped.kind).toBe('event');
-    if (mapped.kind === 'event') expect(mapped.event.speedKmh).toBeNull();
+    if (mapped.kind === 'event') expect(mapped.event.speedKmh).toBe(11112);
   });
 
   it('rounds the course and normalizes it modulo 360', () => {

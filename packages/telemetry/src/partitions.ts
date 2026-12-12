@@ -54,15 +54,6 @@ export function partitionNameFor(time: Date): string {
 
 const quote = (value: string) => `'${value}'`;
 
-/** Un `Pool` toma una conexión distinta por sentencia: la transacción exige un cliente. */
-export interface TelemetryPool {
-  connect(): Promise<TelemetryQueryable & { release(): void }>;
-}
-
-function isPool(target: TelemetryQueryable | TelemetryPool): target is TelemetryPool {
-  return typeof (target as TelemetryPool).connect === 'function';
-}
-
 /**
  * `CREATE TABLE IF NOT EXISTS ... PARTITION OF ...` es idempotente, y el guardia
  * de `TRUNCATE` se reinstala en cada partición porque un truncado directo a la
@@ -71,27 +62,14 @@ function isPool(target: TelemetryQueryable | TelemetryPool): target is Telemetry
  * La partición y su guardia van en **una sola transacción**: si el proceso
  * muere entre las dos sentencias en autocommit, quedaría una partición sin
  * guardia de truncado y el hueco no se cerraría hasta la siguiente corrida.
- * Por eso acepta un cliente —o un pool, del que toma uno y lo devuelve—, nunca
- * un `Pool` usado como si fuera un cliente.
+ *
+ * Recibe **un cliente**, nunca un `Pool`: un `Pool` toma una conexión distinta
+ * por sentencia y la transacción no existiría. Tampoco vale detectar el pool por
+ * `connect()`: un `PoolClient` de `pg` también lo tiene.
  */
 export async function ensureTelemetryPartitions(
-  target: TelemetryQueryable | TelemetryPool,
-  options: PartitionEnsurer = {},
-): Promise<string[]> {
-  if (isPool(target)) {
-    const client = await target.connect();
-    try {
-      return await ensureOnClient(client, options);
-    } finally {
-      client.release();
-    }
-  }
-  return ensureOnClient(target, options);
-}
-
-async function ensureOnClient(
   client: TelemetryQueryable,
-  options: PartitionEnsurer,
+  options: PartitionEnsurer = {},
 ): Promise<string[]> {
   const now = options.now ?? new Date();
   const ahead = options.ahead ?? PARTITION_MONTHS_AHEAD;
