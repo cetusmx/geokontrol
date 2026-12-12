@@ -228,9 +228,10 @@ export interface ResolvedStop extends CompositionStop {
 }
 
 /**
- * Valores congelados de una parada especial ya guardada (`AD-27`,
- * `E09-REQ-18`): el recálculo de un viaje existente reutiliza el pin y los
- * minutos de su parada y nunca vuelve a leer el catálogo.
+ * Valores congelados de una parada ya guardada (`AD-27`, `E09-REQ-18`): el
+ * recálculo de un viaje existente reutiliza sus minutos; en gasolinera y
+ * almacén reutiliza además el pin y el rótulo, y nunca vuelve a leer el
+ * catálogo ni los parámetros vigentes.
  */
 export interface FrozenPlanStop {
   lat: number | null;
@@ -266,7 +267,9 @@ interface WarehousePinRow {
  * Resuelve cada parada del armado con los pines ya guardados: el envío desde
  * `dispatch_shipments`, la gasolinera y el almacén desde su catálogo o, cuando
  * el llamador aporta `frozenStops` (el recálculo automático de un viaje
- * guardado), desde los valores congelados de su parada (`AD-27`).
+ * guardado), desde los valores congelados de su parada (`AD-27`). De la
+ * entrega se congela el tiempo de servicio; su pin y sus envíos siguen
+ * saliendo de `dispatch_shipments` (`E09-REQ-18`, `E09-REQ-22`).
  * Nunca se geocodifica ni se aceptan coordenadas escritas a mano (E02-REQ-14,
  * E02-REQ-48, INV-12, E09-REQ-18).
  */
@@ -275,7 +278,7 @@ export async function resolvePlanStops(
   options: {
     stops: PlanStopInput[];
     stopServiceMinutes: number;
-    /** Pin y minutos guardados por `clientId`; sólo para paradas especiales. */
+    /** Minutos guardados por `clientId`, y pin de las paradas especiales. */
     frozenStops?: Map<string, FrozenPlanStop>;
   },
 ): Promise<ResolvedStop[]> {
@@ -483,9 +486,11 @@ export async function resolvePlanStops(
         lat: null,
         lng: null,
         label: 'Comida',
-        serviceMinutes: serviceMinutesForStop('comida', {
-          stopServiceMinutes: options.stopServiceMinutes,
-        }),
+        serviceMinutes:
+          frozen?.serviceMinutes ??
+          serviceMinutesForStop('comida', {
+            stopServiceMinutes: options.stopServiceMinutes,
+          }),
         customerCount: 0,
         shipmentIds: [],
         deliveryPointId: null,
@@ -510,9 +515,13 @@ export async function resolvePlanStops(
       lat: Number(first.lat),
       lng: Number(first.lng),
       label: stop.label ?? null,
-      serviceMinutes: serviceMinutesForStop(stop.stopType, {
-        stopServiceMinutes: options.stopServiceMinutes,
-      }),
+      // El recálculo automático conserva los minutos guardados de la entrega;
+      // el alta y el replan explícito leen el parámetro vigente (E09-REQ-22).
+      serviceMinutes:
+        frozen?.serviceMinutes ??
+        serviceMinutesForStop(stop.stopType, {
+          stopServiceMinutes: options.stopServiceMinutes,
+        }),
       customerCount: rows.reduce((sum, row) => sum + Number(row.customer_count), 0),
       shipmentIds: ids,
       deliveryPointId: first.delivery_point_id,
@@ -618,9 +627,9 @@ export interface PlanOptions {
   departureAt: Date;
   now?: Date;
   /**
-   * Paradas especiales de un viaje guardado con su pin y sus minutos
-   * congelados; el recálculo las reutiliza en vez de releer el catálogo
-   * (`E09-REQ-18`).
+   * Paradas de un viaje guardado con sus minutos congelados; el recálculo los
+   * reutiliza en vez de releer el catálogo o el parámetro vigente
+   * (`E09-REQ-18`, `E09-REQ-22`).
    */
   frozenStops?: Map<string, FrozenPlanStop>;
 }
@@ -2839,12 +2848,11 @@ export async function concludeCancellation(
   const remainingInputs = remainingStops.map((stop) =>
     planInputFromStop(stop, assignments.get(stop.id) ?? []),
   );
-  // El recálculo reutiliza el pin y los minutos guardados de cada parada
-  // especial: editar o desactivar el catálogo no puede mover un viaje ya
-  // guardado (AD-27, E09-REQ-18).
+  // El recálculo reutiliza los minutos guardados de cada parada que permanece
+  // (entrega incluida) y el pin de las especiales: ni el catálogo ni el
+  // parámetro pueden mover un viaje ya guardado (AD-27, E09-REQ-18, E09-REQ-22).
   const frozenStops = new Map<string, FrozenPlanStop>();
   for (const [index, stop] of remainingStops.entries()) {
-    if (stop.stop_type !== 'gasolinera' && stop.stop_type !== 'almacen') continue;
     const input = remainingInputs[index]!;
     frozenStops.set(input.clientId, {
       lat: stop.lat === null ? null : Number(stop.lat),

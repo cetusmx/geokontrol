@@ -4916,6 +4916,65 @@ describe.skipIf(!TEST_DB_URL)('PostgreSQL 18 integration & concurrency suite', (
       );
       expect(storedStops.rows.map((row) => row.service_minutes)).toEqual([20, 20]);
 
+      // ---- BUG-01/02: la conclusión de una cancelación no absorbe el parámetro ----
+      const cancelRequest = await app.inject({
+        method: 'POST',
+        url: `/api/v1/orders/${orderA.id}/request-cancellation`,
+        cookies: vendorAuth,
+        payload: { reason: 'Prueba de costura' },
+      });
+      expect(cancelRequest.statusCode, JSON.stringify(cancelRequest.json())).toBe(200);
+      const concludedTrip = await app.inject({
+        method: 'POST',
+        url: `/api/v1/dispatch/trips/${tripId}/conclude-cancellation`,
+        cookies: supervisorAuth,
+        payload: { orderId: orderA.id, reason: 'Prueba de costura' },
+      });
+      expect(concludedTrip.statusCode, JSON.stringify(concludedTrip.json())).toBe(200);
+      const afterCancellation = concludedTrip.json() as {
+        trip: { status: string; totalDurationSeconds: number; plannedReturnAt: string };
+        stops: Array<{ stopType: string; serviceMinutes: number }>;
+        plannedRoute: { serviceSeconds: number; totalDurationSeconds: number };
+      };
+      expect(afterCancellation.trip.status).toBe('asignado');
+      expect(afterCancellation.stops).toHaveLength(1);
+      expect(afterCancellation.stops[0]).toMatchObject({ stopType: 'entrega', serviceMinutes: 20 });
+      const remainingOsrmSeconds = 2 * 600; // salida → entrega → centro
+      expect(afterCancellation.plannedRoute.serviceSeconds).toBe(20 * 60);
+      expect(afterCancellation.plannedRoute.totalDurationSeconds).toBe(
+        remainingOsrmSeconds + 20 * 60,
+      );
+      expect(afterCancellation.trip.totalDurationSeconds).toBe(remainingOsrmSeconds + 20 * 60);
+      expect(afterCancellation.trip.plannedReturnAt).toBe(
+        new Date(new Date(midday).getTime() + (remainingOsrmSeconds + 20 * 60) * 1000).toISOString(),
+      );
+      const routeVersions = await pool.query<{
+        version: number;
+        is_current: boolean;
+        service_seconds: number;
+      }>(
+        `SELECT version, is_current, service_seconds
+         FROM trip_planned_routes
+         WHERE trip_id = $1
+         ORDER BY version`,
+        [tripId],
+      );
+      expect(
+        routeVersions.rows.map((row) => ({
+          version: row.version,
+          isCurrent: row.is_current,
+          serviceSeconds: row.service_seconds,
+        })),
+      ).toEqual([
+        { version: 1, isCurrent: false, serviceSeconds: 40 * 60 },
+        { version: 2, isCurrent: true, serviceSeconds: 20 * 60 },
+      ]);
+      const remainingStops = await pool.query<{ service_minutes: number }>(
+        `SELECT service_minutes FROM trip_stops WHERE trip_id = $1 ORDER BY sequence`,
+        [tripId],
+      );
+      expect(remainingStops.rows.map((row) => row.service_minutes)).toEqual([20]);
+
       // INV-15: `company_settings` conserva exactamente sus dieciséis columnas,
       // sin `empresa_id` ni ninguna otra llave de empresa.
       const companyColumns = await pool.query<{ column_name: string }>(

@@ -3675,6 +3675,9 @@ describe('E02-S5 vida del viaje y cancelación', () => {
         ],
       });
       const orderId = trip.seeded[0]!.orderIds[0]!;
+      // BUG-01/05: el recálculo automático no absorbe un parámetro cambiado
+      // después de guardar; la entrega conserva los 15 minutos del alta.
+      ctx.pool.setCompany({ stop_service_minutes: 45 });
       ctx.pool.orders.get(orderId)!.status = 'cancelacion_solicitada';
       const notice = seedCancellationNotice(ctx.pool, ctx.pool.orders.get(orderId)!, ctx.supervisor.id);
       ctx.setOsrmPlan({ stops: 1, order: [1] });
@@ -3688,6 +3691,7 @@ describe('E02-S5 vida del viaje y cancelación', () => {
       expect(res.statusCode).toBe(200);
       const detail = res.body as unknown as TripDetail;
       expect(detail.stops).toHaveLength(1);
+      expect(detail.stops[0]!.serviceMinutes).toBe(15);
       expect(ctx.pool.orders.get(orderId)!.status).toBe('cancelado');
       expect(ctx.pool.notices.find((item) => item.id === notice.id)!.status).toBe('resolved');
       const current = ctx.pool.plannedRoutes.filter(
@@ -3695,9 +3699,33 @@ describe('E02-S5 vida del viaje y cancelación', () => {
       );
       expect(current).toHaveLength(1);
       expect(current[0]!.version).toBe(2);
+      expect(current[0]!.service_seconds).toBe(15 * 60);
       const event = detail.auditEvents.find((item) => item.eventType === 'cancellation_concluded');
       expect(event).toBeDefined();
       expect(event!.payload).toMatchObject({ orderId, stopRemoved: true });
+    } finally {
+      await ctx.app.close();
+    }
+  });
+
+  it('el replan explícito del supervisor lee el parámetro vigente, no el congelado', async () => {
+    const ctx = await setupApp();
+    try {
+      const trip = await saveTripWith(ctx, {
+        stops: [{ lat: 21.15, lng: -101.65, folio: 'F-9001' }],
+      });
+      ctx.pool.setCompany({ stop_service_minutes: 45 });
+      ctx.setOsrmPlan({ stops: 1 });
+
+      const res = await patch(
+        ctx,
+        `/api/v1/dispatch/trips/${trip.detail.trip.id}/stops`,
+        ctx.supervisorCookie,
+        { orderMode: 'manual', stops: trip.stops },
+      );
+      expect(res.statusCode).toBe(200);
+      const detail = res.body as unknown as TripDetail;
+      expect(detail.stops[0]!.serviceMinutes).toBe(45);
     } finally {
       await ctx.app.close();
     }

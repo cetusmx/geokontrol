@@ -3,14 +3,14 @@ title: 'El parámetro del despacho reescribe un viaje ya guardado (9.4)'
 type: bugfix
 ticket: '4'
 created: '2026-12-11'
-status: draft
-baseline_revision: ''
+status: built
+baseline_revision: 'f7133751b52a0d2c2ed181d88b389c0c52c8b530'
 route: oneshot
 route_source: auto
 risk: high
-review: ''
-review_source: ''
-lenses_ran: []
+review: quick
+review_source: pinned
+lenses_ran: [quick]
 review_loop_iteration: 0
 context:
   - _bmad-output/initiative-geokontrol/tickets/epic-agrupacion-y-asignacion/arch-epic-agrupacion-y-asignacion/arch-epic-agrupacion-y-asignacion.md
@@ -25,37 +25,70 @@ context:
 
 **Traces:** BUG-01, BUG-02, BUG-03, BUG-04, BUG-05, BUG-06 (ticket); `E09-REQ-22` (referencia del padre)
 
-**Problem:** Al concluir una cancelación, el recálculo de un viaje `asignado` congela el pin y los minutos de gasolineras y almacenes, pero las paradas de entrega vuelven a leer `company_settings.stop_service_minutes`. Si el administrador cambió ese parámetro después de guardar el viaje, la entrega restante cambia de minutos y su tiempo estimado se mueve sin que nadie edite el viaje.
+**Problem:** Al concluir una cancelación, el recálculo de un viaje `asignado` congela el pin y los minutos de gasolineras y almacenes, pero las paradas de entrega vuelven a leer `company_settings.stop_service_minutes`. Si el administrador cambió ese parámetro después de guardar el viaje, la entrega restante cambia de minutos y la versión nueva de la ruta los guarda, así que el plan y su tiempo estimado se mueven por el parámetro y no por la parada que se canceló.
 
-**Approach:** Congelar también los `service_minutes` guardados de cada parada de entrega en el recálculo automático de `concludeCancellation`, sin tocar el replan explícito del supervisor ni el guardado de un viaje nuevo, que siguen leyendo el parámetro vigente.
+**Approach:** Reutilizar en el recálculo automático de `concludeCancellation` los `service_minutes` guardados de cada parada de entrega, por la misma vía congelada que ya usan gasolineras y almacenes. El alta de un viaje y el replan explícito del supervisor siguen leyendo el parámetro vigente.
 
 ## I/O & Edge-Case Matrix
 
 | ID | Scenario | Input / State | Expected Output / Behavior | Error Handling |
 |----|----------|--------------|---------------------------|----------------|
 | BUG-01 | DELIVERY_MINUTES_FROZEN | Viaje asignado con dos entregas guardadas a 20 min; el parámetro sube a 45; se concluye la cancelación de una entrega | La parada restante conserva 20 minutos en `trip_stops` y en el detalle | — |
-| BUG-02 | ROUTE_COMPOSITION | Misma secuencia que BUG-01 | La ruta que escriba la conclusión compone sus minutos con 20, no con 45 | — |
-| BUG-03 | ETA_FROM_STORED_MINUTES | Misma secuencia que BUG-01 | Las horas y la duración se derivan de 20; el parámetro no mueve el plan | — |
-| BUG-04 | NEW_TRIP_USES_CURRENT | Parámetro en 45 y se guarda un viaje nuevo | La entrega suma 45 (el congelado no alcanza al alta) | — |
-| BUG-05 | REGRESSION_SEAM | La suite corre la conclusión después de cambiar el parámetro | Falla sin el arreglo y pasa con él | — |
+| BUG-02 | ROUTE_COMPOSITION | Misma secuencia que BUG-01 | La versión nueva registra 1200 s de servicio por la parada que permanece, no 2700 | — |
+| BUG-03 | PARAMETER_ONLY | Solo cambia el tiempo de servicio, sin concluir nada | Ningún viaje guardado cambia sus paradas, sus horas ni su ruta vigente; lo cubren las aserciones de `api.integration.test.ts:4893-4917`, que se conservan antes de concluir | — |
+| BUG-04 | NEW_TRIP_USES_CURRENT | Un viaje se guarda por primera vez | La entrega suma el valor vigente en ese momento; el congelado no alcanza al alta ni al replan explícito | — |
+| BUG-05 | REGRESSION_SEAM | La suite corre la conclusión después de cambiar el parámetro | Falla sin el arreglo y pasa con él, en la suite por defecto y contra PostgreSQL | — |
+| BUG-06 | NO_FIX_NEEDED | La reproducción se corre antes de editar | Si ya pasa, se registra en `Notes` y el bug se cierra sin cambio | — |
+
+## Decisions
+
+- **La versión nueva se crea (AD-23).** El recálculo de una cancelación concluida sigue insertando una versión de `trip_planned_routes`; el defecto es que esa versión releía los minutos del parámetro, no que exista (dueño, 2026-12-11).
+- **El congelado solo aplica al recálculo automático.** El alta de un viaje y el replan explícito del supervisor siguen leyendo el parámetro y el catálogo vigentes (dueño, 2026-12-11).
 
 </frozen-after-approval>
 
 ## Implementation Notes
 
-Ruta `oneshot`: el cambio de producción son unas quince líneas en `trips.ts` más una prueba de integración; no toca más de dos archivos ni añade superficie pública. Riesgo `high` heredado del ticket: sin el arreglo se corrompe en silencio el registro auditable de un viaje guardado.
+Ruta `oneshot`: el cambio de producción son unas diez líneas en `trips.ts` más dos pruebas; no toca más de cuatro archivos ni añade superficie pública. Riesgo `high` heredado del ticket: sin el arreglo se corrompe en silencio el registro auditable de un viaje guardado.
 
-## Open Questions
+**Implementación (2026-12-11).**
+- `apps/api/src/dispatch/trips.ts`: `concludeCancellation` arma `frozenStops` con **todas** las paradas que permanecen (se quitó el filtro de tipo) y la rama `entrega` de `resolvePlanStops` usa `frozen?.serviceMinutes ?? serviceMinutesForStop(...)`. Los envíos, el pin, `deliveryPointId` y `customerCount` siguen saliendo de `dispatch_shipments`; no hubo cambio de firmas.
+- `docs/decisions/adr-congelar-pin-y-minutos-de-paradas-especiales.md`: la decisión se amplió a los minutos de las entregas en el recálculo automático y ahora gobierna el criterio de viaje guardado que la historia refina bajo `E09-REQ-22`.
+- Pruebas: unitaria en `dispatch-trips.test.ts:3668` (guarda a 15, cambia el parámetro a 45, concluye y exige 15) e integración en `E09-S3` (cancela `CATP-1`, exige 20 min, ruta v2 con 1200 s de servicio y 2400 s de total, `trip_planned_routes` v1 2400 / v2 1200).
+- Sorpresa: el doble de `Pool` expone `setCompany` en `ctx.pool`, no en el contexto de la prueba; la primera corrida falló por eso y no por el arreglo.
+- Verificación: `dispatch-trips.test.ts` 47/47; `pnpm --filter @geokontrol/api test` 100 verdes con 15 omitidas; integración 15/15 contra `postgres:18-alpine`; `pnpm typecheck` sin errores. Con el código previo al arreglo, la unitaria falla con `expected 45 to be 15` (BUG-05).
 
-1. **BUG-02 dice «shall no crear una versión nueva de la ruta planeada», pero el contrato de E02 dice lo contrario.** Al retirar la parada del pedido cancelado la ruta cambia de forma, y el contrato de `POST /trips/:id/conclude-cancellation` ordena «recalcula e inserta una versión nueva de `trip_planned_routes`» con `status=asignado` (y la prueba de 9.2 ya lo afirma). ¿Qué hago?
-   - **A (recomendado):** congelo los minutos de entrega y dejo que la conclusión versione la ruta como hoy; BUG-02 se lee como «la versión nueva no absorbe el parámetro» y Sofía corrige la redacción.
-   - **B:** implemento BUG-02 literal (no crear versión), lo que deja la ruta vigente apuntando a la parada cancelada y rompe el contrato y la prueba de 9.2.
+**Revisión `quick` (2026-12-11).** Se aplicaron cuatro correcciones: la comida también honra el minuto congelado si alguna vez difiere (`trips.ts:489-493`), la unitaria afirma `service_seconds` de la versión nueva (900, no 2700), una prueba nueva cubre el replan explícito leyendo el parámetro vigente (45) y el ADR precisa qué criterio de `E09-REQ-22` gobierna.
+
+**Costuras exactas (para no re-investigar):**
+- `apps/api/src/dispatch/trips.ts:2843-2855` arma `frozenStops` y hoy salta toda parada que no sea `gasolinera` o `almacen` (filtro de `:2847`). Quitar ese filtro: cada parada que permanece entra al mapa con `remainingInputs[index]!.clientId` (que `planInputFromStop` deriva como `stop-<sequence>`, `:2032`), su `Number(stop.service_minutes)` y su pin y rótulo guardados.
+- `apps/api/src/dispatch/trips.ts:500-522` (rama `entrega` de `resolvePlanStops`) hoy llama `serviceMinutesForStop` sin mirar `frozen`. Cambiar solo `serviceMinutes` a `frozen?.serviceMinutes ?? serviceMinutesForStop(...)`. **No** devolver temprano: `shipmentIds`, `deliveryPointId`, `customerCount` y el `404` de envío inexistente siguen saliendo de `dispatch_shipments` (`:497-505`).
+- Actualizar los comentarios que dicen «sólo para paradas especiales» (`:235-240`, `:278`, `:620-625`, `:2842-2844`).
+- No tocar `saveTrip` (`:1443`), `updateTripStops` (`:2220`) ni el armado de borrador (`trip-routes.ts:112`). La comida conserva su constante de 60 salvo que llegue un valor congelado; `en_curso` y `willCancelTrip` no recalculan (`trips.ts:2869`, `:2913`).
+- `docs/decisions/adr-congelar-pin-y-minutos-de-paradas-especiales.md`: ampliar la frase para que la reutilización cubra los minutos de las entregas en el recálculo automático.
+
+**Pruebas:**
+- Unitaria, `apps/api/test/dispatch-trips.test.ts:3668` (conclusión de una cancelación con el viaje asignado): tras guardar el viaje con los 15 min por defecto del doble, `ctx.pool.setCompany({ stop_service_minutes: 45 })` antes de concluir y afirmar que la parada restante conserva 15. Falla sin el arreglo en la suite por defecto (BUG-05).
+- Integración, extender el caso `E09-S3` (`apps/api/test/api.integration.test.ts:4499`, la suite sigue en 15 casos): después de las aserciones de no cambio (`:4893-4917`), solicitar la cancelación de `CATP-1` con `vendorAuth` y concluir con `supervisorAuth` (el pedido de la primera parada, para que la sobreviviente conserve `sequence` 2 y delate una clave por índice). Afirmar: una sola parada `entrega` con `serviceMinutes` 20 en detalle y en `trip_stops`; `plannedRoute.serviceSeconds` 1200; `totalDurationSeconds` 2400 (2 tramos × 600 + 1200); `trip_planned_routes` `[v1 2400 s, v2 1200 s]` con v2 vigente.
+
+## Review Triage Log
+
+| Finding | Verdict | Route | Evidence and action |
+|---|---|---|---|
+| El recálculo reenvía el envío del pedido cancelado a la parada que permanece y puede mover su pin | medium | defer | Real y anterior a 9.4: `shipmentsByStop(pre.rows)` sin `excludeOrderId` (`trips.ts:2844`) frente a `ordersGroupedByShipment`, que sí excluye; `replaceTripStops` escribe pin y `delivery_point_id` del primer envío (`:2093-2113`). Requiere una prueba con dos envíos en una parada, fuera del alcance del bug. Entrada en `deferred-work.md`. |
+| `comida` ignoraba el valor congelado mientras los comentarios y el ADR decían «cada parada» | low | patch | La rama de comida usa `frozen?.serviceMinutes ?? 60`; hoy no cambia nada (siempre 60) y la regla queda cierta. |
+| El `verify` de `tickets.toml` y el texto de la historia 9.3 siguen diciendo «sin versión nueva de ruta» | medium | defer | Contradicen BUG-02/03 corregidos, el contrato y las pruebas; corregir el ticket es de PO. Entrada en `deferred-work.md`. |
+| El ADR afirma gobernar `E09-REQ-22` cuya letra en la épica dice lo contrario | low | patch | El ADR precisa que gobierna el criterio de viaje guardado que la historia refina bajo `E09-REQ-22`; la reconciliación de la épica sigue en la acción 13 de la retrospectiva. |
+| Sin prueba de que el replan explícito lee el parámetro vigente | medium | patch | Prueba nueva: guarda a 15, cambia el parámetro a 45, `PATCH /trips/:id/stops` y exige 45. |
+| BUG-02 solo se afirmaba en la suite que necesita base | medium | patch | La unitaria ahora exige `service_seconds` 900 (15 min) en la versión nueva; sin el arreglo sería 2700. |
+| `cancellation_concluded` puede registrar `recalculation: 'v+1'` sin versión nueva | low | defer | Anterior a 9.4: la etiqueta no mira `willCancelTrip` (`trips.ts:3011-3012` frente a `:2934-2954`). Entrada en `deferred-work.md`. |
 
 ## Verification
 
 **Commands:**
+- `pnpm --filter @geokontrol/api exec vitest run test/dispatch-trips.test.ts` — esperado: verde, incluida la conclusión con el parámetro cambiado.
 - `pnpm --filter @geokontrol/api test` — esperado: verde; los 15 casos de integración se omiten sin base.
-- `$env:TEST_DATABASE_URL='postgres://…'; pnpm --filter @geokontrol/api exec vitest run test/api.integration.test.ts` — esperado: 15/15 contra PostgreSQL 18, incluido el caso nuevo de la costura.
+- `$env:TEST_DATABASE_URL='postgres://…'; pnpm --filter @geokontrol/api exec vitest run test/api.integration.test.ts` — esperado: 15/15 contra PostgreSQL 18, con el caso E09-S3 extendido.
 - `pnpm typecheck` — esperado: sin errores.
 
-**Ambiente:** PostgreSQL 18 desechable en `localhost:55432` y el doble HTTP de OSRM dentro de la suite; sin `TEST_DATABASE_URL` el caso se omite.
+**Ambiente:** PostgreSQL 18 desechable en `localhost:55432` y el doble HTTP de OSRM dentro de la suite; sin `TEST_DATABASE_URL` el caso de integración se omite.
