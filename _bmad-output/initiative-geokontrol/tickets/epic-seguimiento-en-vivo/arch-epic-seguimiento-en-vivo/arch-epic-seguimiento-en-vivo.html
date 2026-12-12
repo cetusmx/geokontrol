@@ -1,0 +1,1596 @@
+<!DOCTYPE html>
+<html lang="es" data-theme="light">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>E05 — Seguimiento en vivo · Diseño técnico</title>
+<style>
+  :root{
+    --surface:#F4F7FA; --card:#FFFFFF; --muted:#E6ECF2; --ink:#0F172A; --ink-muted:#475569;
+    --primary:#0B4F8A; --primary-fg:#FFFFFF; --accent:#0B6E6D; --accent-fg:#FFFFFF;
+    --border:#CBD5E1; --focus:#0B4F8A;
+    --ok-bg:#D1FAE5; --ok-fg:#065F46; --warn-bg:#FEF3C7; --warn-fg:#78350F;
+    --danger-bg:#FEE2E2; --danger-fg:#991B1B; --danger:#DC2626;
+    --r-sm:4px; --r-md:8px; --r-lg:12px;
+    --mono:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;
+    --sans:Inter,system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;
+    --sidebar:240px;
+  }
+  html[data-theme="dark"]{
+    --surface:#0B121B; --card:#121C29; --muted:#192638; --ink:#E8EEF5; --ink-muted:#9FB0C4;
+    --primary:#5AA9F0; --primary-fg:#091624; --accent:#2EC4B6; --accent-fg:#081C1A;
+    --border:#233246; --focus:#5AA9F0;
+    --ok-bg:#0E2E24; --ok-fg:#6EE7B7; --warn-bg:#2B200B; --warn-fg:#FCD34D;
+    --danger-bg:#321318; --danger-fg:#FCA5A5; --danger:#F87171;
+  }
+  *{box-sizing:border-box}
+  html,body{margin:0;padding:0}
+  body{background:var(--surface);color:var(--ink);font-family:var(--sans);font-size:14px;line-height:1.5;-webkit-font-smoothing:antialiased}
+  a{color:var(--primary);text-decoration:none}
+  a:hover{text-decoration:underline}
+  code,.mono{font-family:var(--mono);font-size:12.5px}
+  .tnum{font-variant-numeric:tabular-nums}
+
+  .shell{display:flex;min-height:100vh}
+  .nav{width:var(--sidebar);flex:0 0 var(--sidebar);position:sticky;top:0;height:100vh;overflow-y:auto;
+    border-right:1px solid var(--border);background:var(--card);padding:20px 14px 40px}
+  .brand{display:flex;align-items:center;gap:10px;margin-bottom:6px}
+  .brand-badge{width:26px;height:26px;border-radius:var(--r-md);background:var(--primary);color:var(--primary-fg);
+    display:grid;place-items:center;font-weight:700;font-size:12px;flex:0 0 26px}
+  .brand b{font-size:13px;letter-spacing:-.01em}
+  .brand small{display:block;color:var(--ink-muted);font-size:11px;font-weight:600}
+  .nav-group{margin-top:20px}
+  .nav-group h4{margin:0 0 6px;font-size:10.5px;text-transform:uppercase;letter-spacing:.08em;color:var(--ink-muted);font-weight:700}
+  .nav a{display:block;padding:6px 8px;border-radius:var(--r-sm);color:var(--ink-muted);font-size:12.5px;
+    font-weight:600;border-left:2px solid transparent;margin-left:-2px}
+  .nav a:hover{background:var(--muted);text-decoration:none;color:var(--ink)}
+  .nav a.on{background:var(--muted);color:var(--primary);border-left-color:var(--primary)}
+  .nav .num{font-family:var(--mono);font-size:10.5px;opacity:.65;margin-right:6px}
+  .nav .foot{margin-top:22px;padding-top:12px;border-top:1px solid var(--border);font-size:11px;color:var(--ink-muted)}
+
+  main{flex:1;min-width:0;padding:0 0 120px}
+  .wrap{max-width:1140px;margin:0 auto;padding:0 32px}
+
+  header.hero{border-bottom:1px solid var(--border);background:var(--card);padding:32px 0 26px;margin-bottom:34px}
+  .eyebrow{font-family:var(--mono);font-size:11px;font-weight:700;letter-spacing:.1em;text-transform:uppercase;color:var(--primary);margin-bottom:10px}
+  h1{font-size:30px;line-height:1.15;letter-spacing:-.025em;margin:0 0 10px;font-weight:700}
+  .lede{font-size:15px;color:var(--ink-muted);max-width:76ch;margin:0 0 20px}
+  .metabar{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
+  .pill{display:inline-flex;align-items:center;gap:6px;padding:3px 9px;border-radius:999px;font-size:11.5px;
+    font-weight:700;background:var(--muted);color:var(--ink-muted);border:1px solid var(--border);white-space:nowrap}
+  .pill.ok{background:var(--ok-bg);color:var(--ok-fg);border-color:transparent}
+  .pill.warn{background:var(--warn-bg);color:var(--warn-fg);border-color:transparent}
+  .pill.danger{background:var(--danger-bg);color:var(--danger-fg);border-color:transparent}
+  .pill.solid{background:var(--primary);color:var(--primary-fg);border-color:transparent}
+  .pill.accent{background:var(--accent);color:var(--accent-fg);border-color:transparent}
+  .spacer{flex:1}
+  button.ghost{font:inherit;font-size:12px;font-weight:700;padding:6px 12px;border-radius:var(--r-md);
+    border:1px solid var(--border);background:var(--card);color:var(--ink);cursor:pointer;min-height:36px}
+  button.ghost:hover{background:var(--muted)}
+
+  section{margin:0 0 46px;scroll-margin-top:20px}
+  h2{font-size:18px;letter-spacing:-.015em;margin:0 0 6px;font-weight:700;display:flex;align-items:baseline;gap:10px}
+  h2 .idx{font-family:var(--mono);font-size:11px;color:var(--ink-muted);font-weight:700}
+  .sub{color:var(--ink-muted);font-size:13px;margin:0 0 18px;max-width:82ch}
+  h3{font-size:14px;margin:26px 0 10px;font-weight:700;letter-spacing:-.01em}
+  h4.mini{font-size:11px;text-transform:uppercase;letter-spacing:.06em;color:var(--ink-muted);margin:18px 0 8px}
+
+  .card{background:var(--card);border:1px solid var(--border);border-radius:var(--r-lg);padding:16px 18px}
+  .grid{display:grid;gap:12px}
+  .g2{grid-template-columns:repeat(2,minmax(0,1fr))}
+  .g3{grid-template-columns:repeat(3,minmax(0,1fr))}
+  .g4{grid-template-columns:repeat(4,minmax(0,1fr))}
+  @media (max-width:1080px){ .g3,.g4{grid-template-columns:repeat(2,minmax(0,1fr))} }
+  @media (max-width:760px){ .g2,.g3,.g4{grid-template-columns:1fr} }
+
+  .callout{border-left:3px solid var(--primary);background:var(--card);border-radius:0 var(--r-md) var(--r-md) 0;
+    padding:12px 16px;border-top:1px solid var(--border);border-right:1px solid var(--border);border-bottom:1px solid var(--border)}
+  .callout.warn{border-left-color:#D97706}
+  .callout.danger{border-left-color:var(--danger)}
+  .callout > b:first-child{display:block;margin-bottom:3px;font-size:13px}
+  .callout b{font-weight:700}
+  .callout p{margin:0;color:var(--ink-muted);font-size:13px}
+  .callout p + p{margin-top:6px}
+
+  table{width:100%;border-collapse:collapse;font-size:12.5px}
+  th,td{text-align:left;padding:8px 10px;border-bottom:1px solid var(--border);vertical-align:top}
+  th{font-size:11px;text-transform:uppercase;letter-spacing:.05em;color:var(--ink-muted);font-weight:700}
+  tr:last-child td{border-bottom:none}
+  td.mono,th.mono{font-family:var(--mono);font-size:11.5px}
+  .tbl{background:var(--card);border:1px solid var(--border);border-radius:var(--r-lg);overflow:hidden}
+  .tbl.scroll{overflow-x:auto}
+  .tbl.scroll table{min-width:560px}
+
+  .nowrap{white-space:nowrap}
+
+  .chips{display:flex;flex-wrap:wrap;gap:6px}
+  .chip{font-family:var(--mono);font-size:11px;font-weight:700;padding:3px 7px;border-radius:var(--r-sm);
+    background:var(--muted);color:var(--ink-muted);border:1px solid var(--border)}
+  .chip.tagged{background:transparent;color:var(--primary);border-color:var(--primary)}
+  .chip.inv{background:var(--accent);color:var(--accent-fg);border-color:transparent}
+
+  .search{width:100%;font:inherit;font-size:13px;padding:10px 12px;border-radius:var(--r-md);
+    border:1px solid var(--border);background:var(--card);color:var(--ink);margin-bottom:14px}
+  .search:focus{outline:2px solid var(--focus);outline-offset:1px}
+
+  .ep-group{margin-bottom:14px}
+  .ep-group > .ghead{display:flex;align-items:center;gap:8px;margin-bottom:8px;font-size:11px;
+    text-transform:uppercase;letter-spacing:.07em;font-weight:700;color:var(--ink-muted)}
+  .ep{background:var(--card);border:1px solid var(--border);border-radius:var(--r-md);padding:11px 13px;
+    margin-bottom:7px;display:grid;gap:6px;grid-template-columns:70px 1fr;align-items:start}
+  .ep:hover{border-color:var(--primary)}
+  .m{font-family:var(--mono);font-size:10.5px;font-weight:700;padding:3px 0;text-align:center;border-radius:var(--r-sm);
+    background:var(--muted);color:var(--ink-muted)}
+  .m.GET{background:var(--ok-bg);color:var(--ok-fg)}
+  .m.POST{background:var(--primary);color:var(--primary-fg)}
+  .m.SSE{background:var(--accent);color:var(--accent-fg)}
+  .ep .path{font-family:var(--mono);font-size:12.5px;font-weight:600;word-break:break-all;cursor:pointer;
+    display:inline;padding:1px 3px;margin:-1px -3px;border-radius:var(--r-sm)}
+  .ep .path:hover{background:var(--muted)}
+  .ep .desc{grid-column:2;color:var(--ink-muted);font-size:12.5px;margin:0}
+  .ep .notes{grid-column:2;color:var(--ink-muted);font-size:12px;border-left:2px solid var(--border);padding-left:9px}
+  .ep .roles{grid-column:2;display:flex;gap:5px;flex-wrap:wrap;margin-top:1px}
+  .copied{position:fixed;bottom:20px;left:50%;transform:translateX(-50%) translateY(20px);background:var(--ink);
+    color:var(--card);padding:8px 16px;border-radius:var(--r-md);font-size:12px;font-weight:700;opacity:0;
+    transition:.18s;pointer-events:none;z-index:50}
+  .copied.show{opacity:1;transform:translateX(-50%) translateY(0)}
+
+  .ent{background:var(--card);border:1px solid var(--border);border-radius:var(--r-md);overflow:hidden}
+  .ent > .head{padding:9px 12px;background:var(--muted);border-bottom:1px solid var(--border);
+    display:flex;align-items:center;justify-content:space-between;gap:8px}
+  .ent > .head b{font-family:var(--mono);font-size:12px}
+  .ent .head .tag{font-size:10px;font-weight:700;text-transform:uppercase;letter-spacing:.05em;color:var(--ink-muted)}
+  .ent ul{margin:0;padding:8px 12px;list-style:none;font-family:var(--mono);font-size:11px;color:var(--ink-muted)}
+  .ent ul li{padding:2px 0}
+  .ent ul li b{color:var(--ink);font-weight:600}
+  .ent .rule{font-family:var(--mono);font-size:10.5px;color:var(--accent);padding:0 12px 10px;display:block}
+
+  .mig{position:relative;padding-left:22px}
+  .mig:before{content:"";position:absolute;left:7px;top:6px;bottom:6px;width:1px;background:var(--border)}
+  .mig .step{position:relative;margin-bottom:14px}
+  .mig .step:before{content:"";position:absolute;left:-19px;top:5px;width:9px;height:9px;border-radius:50%;
+    background:var(--primary);border:2px solid var(--surface)}
+  .mig .step b{font-family:var(--mono);font-size:11.5px;display:block}
+  .mig .step span{color:var(--ink-muted);font-size:12.5px}
+
+  .diagram{background:var(--card);border:1px solid var(--border);border-radius:var(--r-lg);padding:14px 10px 6px;overflow-x:auto}
+  html[data-theme="dark"] .diagram{background:#F8FAFC;border-color:#94A3B8}
+  html[data-theme="dark"] .diagram .cap{color:#475569}
+  .diagram svg{display:block;width:100%;height:auto;min-width:620px}
+  .cap{font-size:11.5px;color:var(--ink-muted);padding:6px 10px 8px}
+
+  .ad{background:var(--card);border:1px solid var(--border);border-radius:var(--r-lg);padding:15px 17px;border-top:3px solid var(--primary)}
+  .ad h4{margin:0 0 2px;font-size:13.5px;letter-spacing:-.01em}
+  .ad .id{font-family:var(--mono);font-size:10.5px;font-weight:700;color:var(--primary);letter-spacing:.04em}
+  .ad dl{margin:10px 0 0;display:grid;grid-template-columns:92px 1fr;gap:5px 10px}
+  .ad dt{font-size:10.5px;text-transform:uppercase;letter-spacing:.05em;font-weight:700;color:var(--ink-muted);padding-top:2px}
+  .ad dd{margin:0;font-size:12.5px}
+  .ad dd.why{color:var(--ink-muted);font-style:italic}
+  @media (max-width:560px){ .ad dl{grid-template-columns:1fr} }
+
+  .flow{display:grid;gap:0;border:1px solid var(--border);border-radius:var(--r-lg);overflow:hidden;background:var(--card)}
+  .flow .step{display:grid;grid-template-columns:34px 1fr;gap:12px;padding:11px 14px;border-bottom:1px solid var(--border)}
+  .flow .step:last-child{border-bottom:none}
+  .flow .n{font-family:var(--mono);font-size:11px;font-weight:700;color:var(--primary);padding-top:1px}
+  .flow .step > div > b{display:block;font-size:12.5px}
+  .flow .step span{color:var(--ink-muted);font-size:12px}
+
+  .kv{display:grid;grid-template-columns:150px 1fr;gap:6px 12px;font-size:12.5px}
+  .kv dt{color:var(--ink-muted);font-weight:600}
+  .kv dd{margin:0}
+  @media (max-width:560px){ .kv{grid-template-columns:1fr} }
+
+  .kpi{background:var(--card);border:1px solid var(--border);border-radius:var(--r-lg);padding:14px 16px}
+  .kpi .k{font-family:var(--mono);font-size:10.5px;font-weight:700;color:var(--primary);letter-spacing:.05em}
+  .kpi .t{font-size:13px;font-weight:700;margin:4px 0 8px;letter-spacing:-.01em}
+  .kpi .bands{display:grid;grid-template-columns:1fr;gap:3px;font-size:11.5px;color:var(--ink-muted)}
+  .kpi .bands span b{color:var(--ink);font-family:var(--mono);font-size:11px}
+
+  .legend{display:flex;flex-wrap:wrap;gap:10px;font-size:11px;color:var(--ink-muted);padding:8px 12px 4px}
+  .legend i{display:inline-block;width:9px;height:9px;border-radius:2px;margin-right:4px;vertical-align:-1px}
+
+  footer{border-top:1px solid var(--border);padding:22px 0 0;color:var(--ink-muted);font-size:12px}
+  @media (max-width:900px){
+    .nav{display:none}
+    .wrap{padding:0 16px}
+    h1{font-size:23px}
+    input.search,button.ghost{min-height:44px}
+  }
+  @media print{
+    .nav,button.ghost,.search{display:none}
+    main{padding:0}
+    section{break-inside:avoid}
+    .ep:hover{border-color:var(--border)}
+  }
+</style>
+</head>
+<body>
+<div class="shell">
+
+<nav class="nav" aria-label="Índice del documento">
+  <div class="brand">
+    <div class="brand-badge">GK</div>
+    <div>
+      <b>Geokontrol</b>
+      <small>E05 · Diseño técnico</small>
+    </div>
+  </div>
+
+  <div class="nav-group">
+    <h4>Lectura</h4>
+    <a href="#resumen"><span class="num">00</span>Resumen</a>
+    <a href="#contexto"><span class="num">01</span>Contexto y herencia</a>
+    <a href="#codigo"><span class="num">02</span>Estado del código</a>
+  </div>
+  <div class="nav-group">
+    <h4>Contrato</h4>
+    <a href="#endpoints"><span class="num">03</span>Endpoints</a>
+    <a href="#esquema"><span class="num">04</span>Esquema</a>
+  </div>
+  <div class="nav-group">
+    <h4>Comportamiento</h4>
+    <a href="#ingesta"><span class="num">05</span>Ingesta</a>
+    <a href="#vida"><span class="num">06</span>Vida del viaje</a>
+    <a href="#alertas"><span class="num">07</span>Alertas</a>
+    <a href="#veredicto"><span class="num">08</span>Veredicto</a>
+  </div>
+  <div class="nav-group">
+    <h4>Decisiones</h4>
+    <a href="#decisiones"><span class="num">09</span>AD-29 a AD-41</a>
+    <a href="#espina"><span class="num">10</span>Impacto en la espina</a>
+    <a href="#abiertas"><span class="num">11</span>Parámetros abiertos</a>
+  </div>
+
+  <div class="foot">
+    <div>arch-epic · v1.1.0</div>
+    <div>11 dic 2026</div>
+  </div>
+</nav>
+
+<main>
+
+<header class="hero">
+  <div class="wrap">
+    <div class="eyebrow">Epic Technical Design · arch-epic</div>
+    <h1>E05 — Seguimiento en vivo</h1>
+    <p class="lede">
+      Cómo entra la telemetría de un FMC130, se convierte en una sola verdad por unidad y termina
+      en un mapa que no miente, una jornada que se lee sin llamar a nadie y un veredicto que dice si el
+      viaje sirve para medir. Diseñado contra el código que E01 y E02 ya entregaron.
+    </p>
+    <div class="metabar">
+      <span class="pill solid">final</span>
+      <span class="pill">11 dic 2026</span>
+      <span class="pill">CAP-4 · CAP-5 · CAP-9</span>
+      <span class="pill">OKR-1 · OKR-3</span>
+      <span class="pill accent">13 decisiones · AD-29 a AD-41</span>
+      <span class="pill ok">spec_lint sin hallazgos</span>
+      <span class="spacer"></span>
+      <button class="ghost" id="themeBtn" type="button">Modo Noche</button>
+    </div>
+  </div>
+</header>
+
+<div class="wrap">
+
+<!-- ================= 00 ================= -->
+<section id="resumen">
+  <h2><span class="idx">00</span>Resumen en cuatro decisiones</h2>
+  <p class="sub">Lo que este diseño fija y que un constructor leyendo solo el PRD resolvería distinto. Cada una nace de una decisión heredada y cierra un hueco que hoy no tiene respuesta en el repositorio.</p>
+
+  <div class="grid g2">
+    <div class="card">
+      <div class="kpi" style="border:none;padding:0">
+        <div class="k">01 · Ingreso</div>
+        <div class="t">Un solo normalizador, escrito una vez</div>
+        <p style="margin:0;font-size:12.5px;color:var(--ink-muted)">
+          El push de Traccar entra por <code>api</code> y el barrido de 5 minutos corre en <code>worker</code>,
+          pero los dos usan <code>packages/telemetry</code>. La llave de contenido incluye la <b>fuente</b>:
+          si no, un punto del teléfono choca con uno del localizador y desaparece.
+        </p>
+      </div>
+    </div>
+    <div class="card">
+      <div class="kpi" style="border:none;padding:0">
+        <div class="k">02 · Verdad viva</div>
+        <div class="t">La posición solo avanza por hora de origen</div>
+        <p style="margin:0;font-size:12.5px;color:var(--ink-muted)">
+          Un lote atrasado entra a la historia y no mueve el camión ni dispara alertas. Lo que sí faltaba:
+          el flujo numera <b>en orden de confirmación</b>, o una alerta resuelta nunca llega al tablero.
+        </p>
+      </div>
+    </div>
+    <div class="card">
+      <div class="kpi" style="border:none;padding:0">
+        <div class="k">03 · Plan contra real</div>
+        <div class="t">El ETA vivo no reescribe el plan</div>
+        <p style="margin:0;font-size:12.5px;color:var(--ink-muted)">
+          El ETA de pantalla vive en <code>trip_live</code> y lo calcula solo <code>apps/api</code>. Si tocara
+          <code>trip_stops.eta_at</code>, E08 se quedaría sin qué comparar y el plan dejaría de ser auditable.
+        </p>
+      </div>
+    </div>
+    <div class="card">
+      <div class="kpi" style="border:none;padding:0">
+        <div class="k">04 · Juicio</div>
+        <div class="t">El veredicto se congela con su umbral</div>
+        <p style="margin:0;font-size:12.5px;color:var(--ink-muted)">
+          Cobertura por celdas de 10 minutos, umbral configurable y 72 h de reconciliación. Pasada la
+          ventana, el juicio queda congelado: cambiar el umbral no reescribe seis meses de <code>KR-1.2</code>.
+        </p>
+      </div>
+    </div>
+  </div>
+
+  <div class="callout warn" style="margin-top:14px">
+    <b>Lo que este diseño no resuelve solo</b>
+    <p>Los cinco números del dueño —corredor, reconciliación, corralón, cobertura y retención— se adoptan con valor provisional y quedan como configuración. Construir no se bloquea; <b>reportar la métrica sí</b> hasta que esos valores se firmen.</p>
+  </div>
+</section>
+
+<!-- ================= 01 ================= -->
+<section id="contexto">
+  <h2><span class="idx">01</span>Contexto y herencia</h2>
+  <p class="sub">E05 no decide el stack ni la cadena de hardware: eso está cerrado. Decide cómo se escribe, se lee y se juzga la telemetría dentro de ese marco. El ticket no tiene requisitos numerados; la numeración y el corte en historias los asigna Sofía.</p>
+
+  <div class="grid g2">
+    <div class="grid g2">
+      <div class="kpi">
+        <div class="k">KR-1.1</div>
+        <div class="t">Qué pasó en un viaje</div>
+        <div class="bands">
+          <span>Passable <b>≤ 10 min</b></span>
+          <span>Good <b>≤ 2 min</b></span>
+          <span>Excellent <b>≤ 30 s</b></span>
+        </div>
+        <p style="margin:8px 0 0;font-size:11.5px;color:var(--ink-muted)">La jornada se sirve compuesta; la pantalla no reprocesa historia.</p>
+      </div>
+      <div class="kpi">
+        <div class="k">KR-1.2</div>
+        <div class="t">Viajes con telemetría completa</div>
+        <div class="bands">
+          <span>Passable <b>70 %</b></span>
+          <span>Good <b>90 %</b></span>
+          <span>Excellent <b>98 %</b></span>
+        </div>
+        <p style="margin:8px 0 0;font-size:11.5px;color:var(--ink-muted)">Ingesta sin pérdida y veredicto guardado al cierre.</p>
+      </div>
+      <div class="kpi">
+        <div class="k">KR-3.1</div>
+        <div class="t">Unidades reportando</div>
+        <div class="bands">
+          <span>Passable <b>80 %</b></span>
+          <span>Good <b>95 %</b></span>
+          <span>Excellent <b>100 %</b></span>
+        </div>
+        <p style="margin:8px 0 0;font-size:11.5px;color:var(--ink-muted)">Última posición aceptada por unidad, de cualquier fuente; nunca la posición viva.</p>
+      </div>
+      <div class="kpi">
+        <div class="k">KR-3.2</div>
+        <div class="t">Noches en corralón</div>
+        <div class="bands">
+          <span>Passable <b>90 %</b></span>
+          <span>Good <b>98 %</b></span>
+          <span>Excellent <b>100 %</b></span>
+        </div>
+        <p style="margin:8px 0 0;font-size:11.5px;color:var(--ink-muted)">Evidencia de geocerca con hora de origen, no estado en memoria.</p>
+      </div>
+    </div>
+
+    <div>
+      <h4 class="mini">Invariantes que este diseño toca</h4>
+      <div class="chips" style="margin-bottom:16px">
+        <span class="chip inv">INV-1 fuente declarada</span>
+        <span class="chip inv">INV-2 hora por fuente</span>
+        <span class="chip inv">INV-3 aviso de arranque</span>
+        <span class="chip inv">INV-4 el arribo no mueve el estado</span>
+        <span class="chip inv">INV-5 cierre trazable</span>
+        <span class="chip inv">INV-6 atrasados sin ruido</span>
+        <span class="chip inv">INV-9 incompleto marcado</span>
+        <span class="chip inv">INV-10 plan intacto</span>
+        <span class="chip inv">INV-11 ruteo solo backend</span>
+        <span class="chip inv">INV-13 ETA en backend</span>
+        <span class="chip inv">INV-15 aislamiento</span>
+        <span class="chip inv">INV-17 punto inmutable</span>
+        <span class="chip inv">INV-20 retención 3 años</span>
+      </div>
+
+      <h4 class="mini">Decisiones heredadas, en solo lectura</h4>
+      <div class="tbl">
+        <table>
+          <tbody>
+            <tr><td class="mono">AD-2</td><td>La unidad es el sujeto; el IMEI es procedencia</td></tr>
+            <tr><td class="mono nowrap">AD-3</td><td>PostgreSQL único, particiones mensuales, sin series temporales</td></tr>
+            <tr><td class="mono nowrap">AD-4</td><td>La posición viva es una proyección que solo avanza</td></tr>
+            <tr><td class="mono nowrap">AD-6</td><td>El veredicto se guarda por viaje</td></tr>
+            <tr><td class="mono">AD-8</td><td>Una sola ingesta para las tres modalidades</td></tr>
+            <tr><td class="mono nowrap">AD-9</td><td>SSE; sin WebSocket y sin canal de vuelta</td></tr>
+            <tr><td class="mono">AD-10</td><td>Geometría en el backend, sin PostGIS</td></tr>
+            <tr><td class="mono">AD-11</td><td><code>api</code> y <code>worker</code> separados, sin memoria compartida</td></tr>
+            <tr><td class="mono nowrap">AD-14</td><td>Sesión opaca; <code>supervisor</code> opera, <code>dueño</code> lee</td></tr>
+            <tr><td class="mono">AD-27</td><td>El ETA planeado se congela; E05 no lo reescribe</td></tr>
+          </tbody>
+        </table>
+      </div>
+
+      <div class="callout" style="margin-top:14px">
+        <b>El ticket dice «normalizador único en el worker»</b>
+        <p>Es un <b>módulo</b> compartido, no un proceso: el push entra por <code>api</code> y el barrido corre en <code>worker</code>. Conviene corregir la frase antes de rebanar, para que nadie construya un servicio que no existe.</p>
+      </div>
+    </div>
+  </div>
+</section>
+
+<!-- ================= 02 ================= -->
+<section id="codigo">
+  <h2><span class="idx">02</span>Estado real del código</h2>
+  <p class="sub">Módulos inspeccionados en el repositorio. E05 los extiende; no reemplaza ninguno.</p>
+
+  <div class="tbl scroll">
+    <table>
+      <thead><tr><th style="width:210px">Seam vivo</th><th>Estado real</th><th style="width:36%">Qué hace E05</th></tr></thead>
+      <tbody>
+        <tr>
+          <td class="mono">apps/api/src/app.ts</td>
+          <td>Registra plugins sin <code>prefix</code>; cada ruta declara su ruta absoluta. Ya recibe <code>pool</code>, <code>osrmClient</code>, <code>appTimezone</code> e <code>internalApiToken</code>.</td>
+          <td>Registra <code>telemetryRoutes</code> con el mismo patrón.</td>
+        </tr>
+        <tr>
+          <td class="mono">auth/plugin.ts</td>
+          <td><code>auth: 'internal'</code> compara <code>X-Internal-Token</code> en tiempo constante; sin token configurado la costura queda cerrada. Cada petición hace <i>sliding</i> de 12 h.</td>
+          <td>Usa <code>internal</code> para el push y <code>roles</code> para lectura. El flujo necesita una lectura de sesión <b>sin</b> sliding.</td>
+        </tr>
+        <tr>
+          <td class="mono">dispatch/trips.ts</td>
+          <td><code>startTripByUnit</code> ya existe: idempotente, busca el viaje de la fecha operativa del punto y <b>no</b> escribe <code>dispatch_events</code>.</td>
+          <td>Lo dispara la salida del corralón. Añade <code>closeTrip</code> con la misma forma.</td>
+        </tr>
+        <tr>
+          <td class="mono">dispatch/plan.ts</td>
+          <td>El ETA planeado se compone una vez y queda en <code>trip_stops.eta_at</code>.</td>
+          <td><b>No lo toca.</b> El ETA vivo va a una proyección propia.</td>
+        </tr>
+        <tr>
+          <td class="mono">dispatch/geo.ts</td>
+          <td>Solo semiverseno: <code>haversineMeters</code> y <code>distanceMeters</code>.</td>
+          <td>Añade distancia punto-polilínea y radio, y las mueve al paquete compartido.</td>
+        </tr>
+        <tr>
+          <td class="mono">apps/worker/src/index.ts</td>
+          <td>Esqueleto: guard de migraciones y latido de 60 s. <b>Sin cola, sin cron, sin biblioteca de trabajos.</b></td>
+          <td>Bucle de barrido de 5 min con <i>advisory lock</i>, particiones y trabajos de cierre y veredicto.</td>
+        </tr>
+        <tr>
+          <td class="mono">infra/docker-compose.yml</td>
+          <td>Cinco servicios. Nada de Traccar. El <code>worker</code> no recibe token interno.</td>
+          <td>Añade <code>traccar</code> y <code>traccar-db</code>; publica solo el puerto del protocolo.</td>
+        </tr>
+        <tr>
+          <td class="mono">infra/Caddyfile</td>
+          <td><code>handle /api/*</code> con <code>encode gzip</code> global: <b>todo <code>/api/</code> queda publicado</b>, incluidas las rutas internas.</td>
+          <td>Bloquea <code>/api/v1/internal/*</code> y sirve el flujo SSE sin compresión.</td>
+        </tr>
+        <tr>
+          <td class="mono">apps/web/src/App.tsx</td>
+          <td>Rutas <code>/mostrador</code>, <code>/despacho</code>, <code>/admin/*</code> y <code>/analisis</code>. No hay ruta de monitoreo.</td>
+          <td>Añade <code>/monitoreo</code> y cambia <code>/despacho</code> del sondeo al flujo.</td>
+        </tr>
+        <tr>
+          <td class="mono">infra/migrations/</td>
+          <td>9 archivos reversibles con <code>dbmate</code>; <code>uuidv7()</code>, <code>TIMESTAMPTZ</code>, <code>NUMERIC(9,6)</code>, texto + <code>CHECK</code>.</td>
+          <td>5 migraciones con ese patrón, incluida la primera tabla particionada del repositorio.</td>
+        </tr>
+      </tbody>
+    </table>
+  </div>
+
+  <div class="callout danger" style="margin-top:14px">
+    <b>El hueco</b>
+    <p>No existe ninguna tabla de telemetría, ni canal de tiempo real, ni trabajos en el <code>worker</code>, ni Traccar en el compose, ni columnas de cierre en <code>trips</code>. El contrato de arranque por unidad está implementado y probado en E02 pero <b>nadie lo llama</b>. La ruta planeada existe y nada la evalúa contra movimiento.</p>
+  </div>
+</section>
+
+<!-- ================= 03 ================= -->
+<section id="endpoints">
+  <h2><span class="idx">03</span>Contrato: endpoints</h2>
+  <p class="sub">Todo bajo <code>/api/v1</code>. Lectura para <code>supervisor</code> y <code>dueño</code>; escritura de tablero y cierre, solo <code>supervisor</code>; ingesta, con token interno. El contrato legible por máquina está en <code>contract.yaml</code>.</p>
+
+  <input class="search" id="epSearch" type="search" placeholder="Filtrar endpoints: journey, close, stream, alerts…" aria-label="Filtrar endpoints">
+
+  <div id="epList">
+    <div class="ep-group" data-group>
+      <div class="ghead">Ingesta</div>
+      <div class="ep">
+        <span class="m POST">POST</span>
+        <span class="path" data-path="/api/v1/internal/telemetry/positions">/api/v1/internal/telemetry/positions</span>
+        <p class="desc">Sobre de reenvío de Traccar, una posición por petición (o lote de hasta 500). Responde <code>200</code> solo tras confirmar; si no, Traccar reintenta y el duplicado es inofensivo.</p>
+        <div class="roles"><span class="chip">X-Internal-Token o Basic</span><span class="chip">idempotente</span><span class="chip">cuarentena ≠ error</span></div>
+      </div>
+      <div class="ep">
+        <span class="m GET">GET</span>
+        <span class="path" data-path="/api/v1/telemetry/ingest/status">/api/v1/telemetry/ingest/status</span>
+        <p class="desc">Última corrida del barrido, equipos vistos, puntos aceptados en 24 h y equipos en cuarentena. Es la pantalla que hoy no existe para saber si el puente entrega.</p>
+        <div class="roles"><span class="chip">supervisor</span><span class="chip">dueño</span></div>
+      </div>
+    </div>
+
+    <div class="ep-group" data-group>
+      <div class="ghead">Posición viva y flujo</div>
+      <div class="ep">
+        <span class="m GET">GET</span>
+        <span class="path" data-path="/api/v1/telemetry/units">/api/v1/telemetry/units</span>
+        <p class="desc">Una fila por unidad activa con posición, hora de origen, fuente y estado del dispositivo. Lee la proyección, nunca la tabla histórica.</p>
+        <div class="roles"><span class="chip">supervisor</span><span class="chip">dueño</span></div>
+      </div>
+      <div class="ep">
+        <span class="m SSE">SSE</span>
+        <span class="path" data-path="/api/v1/telemetry/stream">/api/v1/telemetry/stream</span>
+        <p class="desc"><code>text/event-stream</code>: <code>snapshot</code> al abrir y deltas por <code>seq</code>. Reanuda con <code>Last-Event-ID</code> o <code>?since</code>. Reemplaza el sondeo de 30 s de <code>/despacho</code>.</p>
+        <div class="roles"><span class="chip">supervisor</span><span class="chip">dueño</span><span class="chip">máx. 20 conexiones</span></div>
+      </div>
+      <div class="ep">
+        <span class="m GET">GET</span>
+        <span class="path" data-path="/api/v1/telemetry/trips/:id/live">/api/v1/telemetry/trips/:id/live</span>
+        <p class="desc">Próxima parada, ETA vivo, demora, distancia restante y cobertura. Calculado en <code>apps/api</code>; no modifica <code>trip_stops.eta_at</code>.</p>
+        <div class="roles"><span class="chip">supervisor</span><span class="chip">dueño</span></div>
+      </div>
+    </div>
+
+    <div class="ep-group" data-group>
+      <div class="ghead">Jornada</div>
+      <div class="ep">
+        <span class="m GET">GET</span>
+        <span class="path" data-path="/api/v1/telemetry/units/:id/journey">/api/v1/telemetry/units/:id/journey</span>
+        <p class="desc">La jornada ya compuesta y ordenada por hora de origen: viajes con ruta y veredicto, puntos con la preferencia de fuente aplicada, geocercas, alertas y bitácora. El cliente pinta; no une fuentes.</p>
+        <div class="roles"><span class="chip">supervisor</span><span class="chip">dueño</span><span class="chip">?date=YYYY-MM-DD</span></div>
+      </div>
+      <div class="ep">
+        <span class="m GET">GET</span>
+        <span class="path" data-path="/api/v1/telemetry/trips/:id/track">/api/v1/telemetry/trips/:id/track</span>
+        <p class="desc">Trayectoria real ordenada por hora de origen, con fuente declarada. Es la lectura que E08 comparará contra el plan.</p>
+        <div class="roles"><span class="chip">supervisor</span><span class="chip">dueño</span></div>
+      </div>
+    </div>
+
+    <div class="ep-group" data-group>
+      <div class="ghead">Alertas</div>
+      <div class="ep">
+        <span class="m GET">GET</span>
+        <span class="path" data-path="/api/v1/telemetry/alerts">/api/v1/telemetry/alerts</span>
+        <p class="desc">Activas por defecto, ordenadas por hora de origen. El tablero y el flujo leen la misma fila.</p>
+        <div class="roles"><span class="chip">supervisor</span><span class="chip">dueño</span><span class="chip">?status=</span><span class="chip">?since=&lt;seq&gt;</span></div>
+      </div>
+      <div class="ep">
+        <span class="m POST">POST</span>
+        <span class="path" data-path="/api/v1/telemetry/alerts/:id/resolve">/api/v1/telemetry/alerts/:id/resolve</span>
+        <p class="desc"><code>{ resolution: 'atendido' | 'falso_positivo', note? }</code>. Guarda autor y hora: es la decisión que exige <code>INV-3</code>. <code>falso_positivo</code> deja la alerta descartada.</p>
+        <div class="roles"><span class="chip">supervisor</span></div>
+      </div>
+    </div>
+
+    <div class="ep-group" data-group>
+      <div class="ghead">Cierre</div>
+      <div class="ep">
+        <span class="m POST">POST</span>
+        <span class="path" data-path="/api/v1/dispatch/trips/:id/close">/api/v1/dispatch/trips/:id/close</span>
+        <p class="desc">Solo <code>en_curso</code>. Escribe <code>closed_by</code>, <code>close_source = manual</code>, <code>closed_at</code> y <code>dispatch_events:trip_closed</code>; calcula el veredicto. Fecha anterior al arranque o futura: <code>400</code> con <code>fields.closedAt</code>.</p>
+        <div class="roles"><span class="chip">supervisor</span><span class="chip">409 TRIP_NOT_CLOSABLE</span></div>
+      </div>
+      <div class="ep">
+        <span class="m POST">AUTO</span>
+        <span class="path" data-path="closeTrip()">cierre automático · sin endpoint</span>
+        <p class="desc">La entrada sostenida al corralón —5 min y 2 puntos, de cualquier fuente— cierra <b>solo desde</b> <code>planned_return_at − max(30 min, 10 % de la duración)</code>; antes abre <code>cierre_sugerido</code>. Deja <code>closed_by = NULL</code>, <code>close_source = automatico</code> y <b>sin</b> <code>dispatch_events</code>: <code>author_id</code> es <code>NOT NULL</code> y un acto automático no tiene autor. Su prueba son los <code>geofence_events</code>.</p>
+        <div class="roles"><span class="chip">no invocable por HTTP</span></div>
+      </div>
+    </div>
+  </div>
+
+  <h3>Eventos del flujo</h3>
+  <div class="tbl scroll">
+    <table>
+      <thead><tr><th style="width:120px"><code>event</code></th><th>Cuándo</th><th style="width:42%"><code>data</code></th></tr></thead>
+      <tbody>
+        <tr><td class="mono">snapshot</td><td>Al abrir, <b>siempre</b>, también al reanudar.</td><td>Unidades, alertas, viajes, hora del servidor y <code>seq</code>.</td></tr>
+        <tr><td class="mono">position</td><td>La proyección de una unidad avanzó. Un punto atrasado <b>no</b> lo emite.</td><td><code>UnitLive</code></td></tr>
+        <tr><td class="mono">alert</td><td>Se abrió o se resolvió un aviso.</td><td><code>TelemetryAlert</code></td></tr>
+        <tr><td class="mono">trip</td><td>Cambió el estado del viaje, su ETA vivo o su veredicto.</td><td><code>TripLiveStatus</code></td></tr>
+        <tr><td class="mono">session</td><td>La sesión se revocó o expiró: el cliente cierra y va a <code>/login</code>.</td><td><code>{ reason }</code></td></tr>
+      </tbody>
+    </table>
+  </div>
+  <p class="cap" style="padding-left:0">Todos los eventos llevan <code>id: &lt;seq&gt;</code>. Las tres proyecciones toman su número de un <b>solo contador</b> que se incrementa bajo bloqueo de fila dentro de la transacción, así que el orden de <code>seq</code> es el orden de confirmación.</p>
+
+  <h4 class="mini">Códigos de error nuevos</h4>
+  <div class="chips">
+    <span class="chip tagged">TRIP_NOT_CLOSABLE</span>
+    <span class="chip tagged">TRIP_ALREADY_CLOSED</span>
+    <span class="chip tagged">ALERT_NOT_FOUND</span>
+    <span class="chip tagged">ALERT_ALREADY_RESOLVED</span>
+    <span class="chip tagged">TELEMETRY_UNIT_UNKNOWN</span>
+    <span class="chip tagged">CORRALON_NOT_CONFIGURED</span>
+    <span class="chip tagged">STREAM_UNAVAILABLE</span>
+  </div>
+  <p class="cap" style="padding-left:0"><code>TELEMETRY_UNIT_UNKNOWN</code> no es un error del push: un equipo sin unidad se cuarentena y el lote responde <code>200</code>. Un 4xx haría que Traccar reintentara para siempre.</p>
+
+  <h3>Sobre de reenvío de Traccar</h3>
+  <div class="grid g2">
+    <div class="card">
+<pre style="margin:0;overflow-x:auto;font-family:var(--mono);font-size:11.5px;line-height:1.55"><code>{
+  "device":   { "id": 42, "uniqueId": "356938035643809" },
+  "position": {
+    "id": 918273, "deviceId": 42,
+    "fixTime": "2026-12-11T14:32:10.000+00:00",
+    "latitude": 21.1219, "longitude": -101.6824,
+    "speed": 24.7, "course": 187.5, "valid": true,
+    "attributes": { "ignition": true }
+  }
+}</code></pre>
+    </div>
+    <div>
+      <div class="tbl">
+        <table>
+          <tbody>
+            <tr><td class="mono">device.uniqueId</td><td>La identidad. Es el IMEI.</td></tr>
+            <tr><td class="mono">position.deviceId</td><td>Interno y numérico de Traccar: <b>se descarta</b>.</td></tr>
+            <tr><td class="mono">position.id</td><td>Se descarta, igual que el <code>positionId</code> de D-5.</td></tr>
+            <tr><td class="mono">speed</td><td>Entra en nudos y se guarda en km/h.</td></tr>
+            <tr><td class="mono">fixTime</td><td>Llega con desplazamiento UTC y se normaliza a instante UTC.</td></tr>
+          </tbody>
+        </table>
+      </div>
+      <div class="callout warn" style="margin-top:10px">
+        <b>Verificación de construcción</b>
+        <p>El mapeo se confirma contra la versión fijada de Traccar. Prueba de humo: el primer punto aparece en la jornada de la unidad correcta con hora UTC. Un sobre malformado va a cuarentena como <code>payload_invalido</code> y se ve distinto de un equipo sin alta.</p>
+      </div>
+    </div>
+  </div>
+</section>
+
+<!-- ================= 04 ================= -->
+<section id="esquema">
+  <h2><span class="idx">04</span>Esquema y migraciones</h2>
+  <p class="sub">Cinco migraciones <code>dbmate</code>, reversibles en orden inverso. Es la primera tabla particionada del repositorio y no se agrega ninguna extensión.</p>
+
+  <div class="grid g2">
+    <div class="card">
+      <div class="mig">
+        <div class="step"><b>202612110001_telemetry_devices.sql</b><span><code>devices</code> — resolución mínima IMEI → unidad</span></div>
+        <div class="step"><b>202612110002_telemetry_points.sql</b><span><code>telemetry_points</code> particionada + cuarentena, cursores y corridas</span></div>
+        <div class="step"><b>202612110003_telemetry_live.sql</b><span><code>unit_live_position</code>, <code>unit_geofence_state</code>, <code>trip_live</code>, contador del flujo</span></div>
+        <div class="step"><b>202612110004_telemetry_geofences_alerts.sql</b><span><code>geofences</code>, <code>geofence_events</code>, <code>alerts</code></span></div>
+        <div class="step"><b>202612110005_trip_verdicts.sql</b><span><code>trip_verdicts</code> + cierre en <code>trips</code> + seis parámetros</span></div>
+      </div>
+    </div>
+    <div>
+      <div class="callout">
+        <b>Reglas que el esquema hace imposibles</b>
+        <p><b>Duplicar un punto:</b> <code>UNIQUE (origin_time, content_hash)</code>, con la fuente dentro del hash.</p>
+        <p><b>Editar historia:</b> disparador <code>BEFORE UPDATE OR DELETE/TRUNCATE</code> sobre la tabla de puntos.</p>
+        <p><b>Borrar antes de tiempo:</b> retención por partición; el desprendimiento archiva, nunca borra filas.</p>
+        <p><b>Abrir dos alertas iguales:</b> índice parcial único sobre <code>dedupe_key</code> con <code>status='activa'</code>.</p>
+        <p><b>Cerrar sin hora:</b> <code>CHECK (status='cerrado') = (closed_at IS NOT NULL)</code>.</p>
+      </div>
+    </div>
+  </div>
+
+  <h3>Tablas principales</h3>
+  <div class="grid g3">
+    <div class="ent">
+      <div class="head"><b>telemetry_points</b><span class="tag">append-only · particionada</span></div>
+      <ul>
+        <li><b>unit_id</b> — sujeto (AD-2)</li>
+        <li><b>device_id</b> — procedencia; nulo en teléfono</li>
+        <li><b>source</b> — localizador | telefono</li>
+        <li><b>origin_time</b> — hora del equipo (INV-2)</li>
+        <li><b>received_at</b> — hora del servidor</li>
+        <li><b>lat · lng</b> NUMERIC(9,6)</li>
+        <li><b>speed_kmh</b> — convertida de nudos</li>
+        <li><b>valid</b> — sin fix se guarda, no se descarta</li>
+        <li><b>content_hash</b> BYTEA</li>
+      </ul>
+      <span class="rule">PK (id, origin_time) · UNIQUE (origin_time, content_hash)</span>
+    </div>
+
+    <div class="ent">
+      <div class="head"><b>unit_live_position</b><span class="tag">proyección</span></div>
+      <ul>
+        <li><b>unit_id</b> PK</li>
+        <li><b>lat · lng · origin_time</b></li>
+        <li><b>source</b> — de dónde viene (INV-1)</li>
+        <li><b>point_id</b> — el punto que la movió</li>
+        <li><b>seq</b> — cursor del flujo</li>
+      </ul>
+      <span class="rule">ON CONFLICT ... WHERE EXCLUDED.origin_time &gt; origin_time</span>
+    </div>
+
+    <div class="ent">
+      <div class="head"><b>telemetry_stream_seq</b><span class="tag">un solo contador</span></div>
+      <ul>
+        <li><b>id</b> SMALLINT — siempre 1</li>
+        <li><b>last_seq</b> BIGINT</li>
+      </ul>
+      <span class="rule">UPDATE ... RETURNING al inicio de la transacción</span>
+    </div>
+
+    <div class="ent">
+      <div class="head"><b>unit_reporting</b><span class="tag">pulso de la unidad</span></div>
+      <ul>
+        <li><b>unit_id</b> PK</li>
+        <li><b>last_seen_at</b> — todo punto aceptado</li>
+        <li><b>last_valid_point_at</b> — última con fix</li>
+        <li><b>last_source</b> — localizador | teléfono</li>
+      </ul>
+      <span class="rule">KR-3.1 cuenta aquí, no en el aparato</span>
+    </div>
+
+    <div class="ent">
+      <div class="head"><b>devices</b><span class="tag">E05 fija · E07 administra</span></div>
+      <ul>
+        <li><b>imei</b> UNIQUE</li>
+        <li><b>unit_id</b> — nulo hasta el alta</li>
+        <li><b>is_active</b></li>
+        <li><b>last_seen_at</b> — salud del equipo (E07)</li>
+        <li><b>last_point_at</b> — última con fix</li>
+      </ul>
+      <span class="rule">varios equipos por unidad: el repuesto no parte la historia</span>
+    </div>
+
+    <div class="ent">
+      <div class="head"><b>geofences · geofence_events</b><span class="tag">evidencia</span></div>
+      <ul>
+        <li><b>geofences</b> — corralón y sitios, con <b>el único radio</b></li>
+        <li><b>geofence_events</b> — entrada | salida</li>
+        <li><b>geofence_key</b> — corralon:·, corredor:trip:ver, parada:stop</li>
+        <li><b>origin_time</b> — hora del hecho</li>
+      </ul>
+      <span class="rule">UNIQUE (geofence_key, unit_id, event, origin_time)</span>
+    </div>
+
+    <div class="ent">
+      <div class="head"><b>alerts</b><span class="tag">ciclo de vida</span></div>
+      <ul>
+        <li><b>type</b> — cinco tipos</li>
+        <li><b>status</b> — activa | resuelta | descartada</li>
+        <li><b>dedupe_key</b></li>
+        <li><b>seq</b> — se toma al abrir <b>y al resolver</b></li>
+        <li><b>resolved_by · resolution_note</b></li>
+      </ul>
+      <span class="rule">UNIQUE (dedupe_key) WHERE status = 'activa'</span>
+    </div>
+
+    <div class="ent">
+      <div class="head"><b>trip_live</b><span class="tag">foto, no hecho</span></div>
+      <ul>
+        <li><b>next_stop_id · eta_at</b></li>
+        <li><b>delay_minutes</b> — contra el plan, +20 min</li>
+        <li><b>distance_remaining_m · coverage_ratio</b></li>
+        <li><b>computed_at</b></li>
+      </ul>
+      <span class="rule">la escribe solo apps/api (OSRM)</span>
+    </div>
+
+    <div class="ent">
+      <div class="head"><b>trip_verdicts</b><span class="tag">juicio congelable</span></div>
+      <ul>
+        <li><b>verdict</b> — completo | incompleto | excluido</li>
+        <li><b>coverage_ratio · threshold</b></li>
+        <li><b>rule_version</b></li>
+        <li><b>evaluated_at · frozen_at</b></li>
+        <li><b>excluded_by · exclusion_reason</b></li>
+      </ul>
+      <span class="rule">sin estado «pendiente»: sin fila = sin juzgar</span>
+    </div>
+
+    <div class="ent">
+      <div class="head"><b>ingest_cursors · ingest_runs</b><span class="tag">operación</span></div>
+      <ul>
+        <li><b>cursor</b> por equipo, en base</li>
+        <li>avanza <b>solo tras confirmar</b></li>
+        <li>primer barrido: <code>now() - 24 h</code></li>
+        <li><b>ingest_runs</b> — aceptados, duplicados, cuarentena, error</li>
+      </ul>
+      <span class="rule">el cursor no vive en memoria (AD-11)</span>
+    </div>
+  </div>
+
+  <h3>Alteraciones</h3>
+  <div class="grid g2">
+    <div class="card">
+      <b style="font-size:13px">trips</b>
+      <ul style="margin:8px 0 0;padding-left:18px;font-family:var(--mono);font-size:11.5px;color:var(--ink-muted)">
+        <li>+ <b style="color:var(--ink)">closed_by</b> UUID → users</li>
+        <li>+ <b style="color:var(--ink)">close_source</b> automatico | manual</li>
+        <li>+ CHECK de coherencia con <code>closed_at</code></li>
+      </ul>
+      <p style="margin:8px 0 0;font-size:12px;color:var(--ink-muted)">La migración aborta si encuentra un viaje cerrado sin hora, para fallar en ensayo y no en producción.</p>
+    </div>
+    <div class="card">
+      <b style="font-size:13px">company_settings</b>
+      <ul style="margin:8px 0 0;padding-left:18px;font-family:var(--mono);font-size:11.5px;color:var(--ink-muted)">
+        <li>+ telemetry_corridor_width_m <b style="color:var(--ink)">500</b></li>
+        <li>+ telemetry_stop_radius_m <b style="color:var(--ink)">150</b></li>
+        <li>+ corralon_expected_arrival <b style="color:var(--ink)">20:00</b></li>
+        <li>+ corralon_tolerance_minutes <b style="color:var(--ink)">90</b></li>
+        <li>+ verdict_min_coverage <b style="color:var(--ink)">0.80</b></li>
+        <li>+ verdict_reconciliation_hours <b style="color:var(--ink)">72</b></li>
+      </ul>
+      <p style="margin:8px 0 0;font-size:12px;color:var(--ink-muted)">El radio del corralón vive en <code>geofences</code>, no aquí: un solo radio, un solo dueño. La demora reusa el umbral de 20 min de E02.</p>
+    </div>
+  </div>
+</section>
+
+<!-- ================= 05 ================= -->
+<section id="ingesta">
+  <h2><span class="idx">05</span>Ingesta: dos caminos, una escritura</h2>
+  <p class="sub">El push da latencia; el barrido da completitud. Lo que hace completa la entrega es el barrido, no el reintento de Traccar: su cola es acotada y descarta al agotarse.</p>
+
+  <div class="diagram">
+    <svg viewBox="0 0 900 300" role="img" aria-label="Flujo de ingesta: equipo, Traccar, api con push, worker con barrido, módulo compartido, PostgreSQL y flujo SSE">
+      <defs>
+        <marker id="ar" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+          <path d="M0 0 L10 5 L0 10 z" fill="#94A3B8"/>
+        </marker>
+        <style>
+          .box{fill:#FFFFFF;stroke:#CBD5E1;stroke-width:1.2;rx:10}
+          .box-p{fill:#EFF6FF;stroke:#0B4F8A;stroke-width:1.4}
+          .box-w{fill:#F0FDFA;stroke:#0B6E6D;stroke-width:1.4}
+          .t{font-family:ui-monospace,Menlo,Consolas,monospace;font-size:12px;fill:#0F172A}
+          .s{font-family:Inter,system-ui,sans-serif;font-size:10.5px;fill:#475569}
+          .l{font-family:Inter,system-ui,sans-serif;font-size:10px;fill:#475569}
+          .ln{stroke:#94A3B8;stroke-width:1.3;fill:none;marker-end:url(#ar)}
+        </style>
+      </defs>
+
+      <rect x="176" y="4" width="120" height="58" rx="10" class="box"/>
+      <text x="236" y="27" text-anchor="middle" class="t">Teléfono (E03)</text>
+      <text x="236" y="43" text-anchor="middle" class="s">cola offline</text>
+
+      <rect x="16" y="112" width="118" height="66" rx="10" class="box"/>
+      <text x="75" y="137" text-anchor="middle" class="t">FMC130</text>
+      <text x="75" y="153" text-anchor="middle" class="s">TCP · Codec 8E</text>
+      <text x="75" y="168" text-anchor="middle" class="s">cada 60 s / 300 s</text>
+
+      <rect x="176" y="100" width="120" height="90" rx="10" class="box"/>
+      <text x="236" y="125" text-anchor="middle" class="t">Traccar</text>
+      <text x="236" y="141" text-anchor="middle" class="s">búfer 14 días</text>
+      <text x="236" y="155" text-anchor="middle" class="s">no es fuente de verdad</text>
+      <text x="236" y="172" text-anchor="middle" class="s">panel no publicado</text>
+
+      <rect x="340" y="52" width="150" height="72" rx="10" class="box-p"/>
+      <text x="415" y="76" text-anchor="middle" class="t">api</text>
+      <text x="415" y="92" text-anchor="middle" class="s">push · sync E03</text>
+      <text x="415" y="108" text-anchor="middle" class="s">200 solo tras COMMIT</text>
+
+      <rect x="340" y="176" width="150" height="86" rx="10" class="box-w"/>
+      <text x="415" y="200" text-anchor="middle" class="t">worker</text>
+      <text x="415" y="216" text-anchor="middle" class="s">barrido cada 5 min</text>
+      <text x="415" y="230" text-anchor="middle" class="s">cursor − 10 min</text>
+      <text x="415" y="246" text-anchor="middle" class="s">advisory lock</text>
+
+      <rect x="532" y="112" width="152" height="72" rx="10" class="box-p" style="fill:#F5F3FF;stroke:#6D28D9"/>
+      <text x="608" y="136" text-anchor="middle" class="t">packages/telemetry</text>
+      <text x="608" y="152" text-anchor="middle" class="s">normaliza · hash</text>
+      <text x="608" y="166" text-anchor="middle" class="s">nudos→km/h · IMEI · accuracy</text>
+
+      <rect x="726" y="112" width="152" height="72" rx="10" class="box"/>
+      <text x="802" y="136" text-anchor="middle" class="t">PostgreSQL</text>
+      <text x="802" y="152" text-anchor="middle" class="s">puntos + proyección</text>
+      <text x="802" y="166" text-anchor="middle" class="s">alertas + veredicto</text>
+
+      <path d="M134 145 L172 145" class="ln"/>
+      <path d="M296 38 L336 70" class="ln"/>
+      <path d="M296 126 L336 96" class="ln"/>
+      <path d="M296 166 L336 206" class="ln"/>
+      <path d="M490 88 L528 118" class="ln"/>
+      <path d="M490 216 L528 178" class="ln"/>
+      <path d="M684 148 L722 148" class="ln"/>
+
+      <rect x="726" y="16" width="152" height="58" rx="10" class="box" style="fill:#F0FDF4;stroke:#16A34A"/>
+      <text x="802" y="40" text-anchor="middle" class="t">Flujo SSE</text>
+      <text x="802" y="56" text-anchor="middle" class="s">lee seq &gt; cursor</text>
+      <path d="M802 108 L802 78" class="ln"/>
+
+      <text x="340" y="24" class="l">Un solo normalizador: el push y el barrido llaman al mismo módulo.</text>
+    </svg>
+    <div class="cap">El push de Traccar y la sincronización del teléfono (E03) entran por el mismo módulo; el barrido de reconciliación corre en <code>worker</code>. Ninguno escribe sin el módulo compartido.</div>
+  </div>
+
+  <div class="grid g2" style="margin-top:14px">
+    <div>
+      <h3 style="margin-top:0">El barrido, paso a paso</h3>
+      <div class="flow">
+        <div class="step"><span class="n">01</span><div><b>Toma el <i>advisory lock</i></b><span>Si no lo consigue, duerme: dos barridos nunca se solapan.</span></div></div>
+        <div class="step"><span class="n">02</span><div><b>Asegura particiones</b><span>Mes en curso y siguiente. También al arrancar, una vez al día.</span></div></div>
+        <div class="step"><span class="n">03</span><div><b>Pide a Traccar por equipo</b><span>Desde <code>last_origin_time − 10 min</code>; sin cursor, <code>now() − 24 h</code>.</span></div></div>
+        <div class="step"><span class="n">04</span><div><b>Escribe con el mismo normalizador</b><span>Idempotente: el solape produce duplicados que <code>ON CONFLICT</code> absorbe.</span></div></div>
+        <div class="step"><span class="n">05</span><div><b>Avanza el cursor tras confirmar</b><span>Si Traccar falla, la corrida queda con error y el cursor no se mueve.</span></div></div>
+        <div class="step"><span class="n">06</span><div><b>Recalcula veredictos afectados</b><span>Solo viajes cerrados, no congelados, con puntos dentro de su ventana.</span></div></div>
+      </div>
+    </div>
+    <div>
+      <div class="callout">
+        <b>Dos reglas que evitan dos desastres</b>
+        <p><b>Sin unidad no es error:</b> se cuarentena y el push responde <code>200</code>. Un 4xx haría que Traccar reintentara para siempre un punto que nunca va a resolver.</p>
+        <p><b>El hash incluye la fuente:</b> dos puntos del mismo segundo, uno del localizador y uno del teléfono, se guardan los dos. Si el hash no distinguiera, uno desaparecería.</p>
+      </div>
+      <div class="callout" style="margin-top:12px;border-left-color:var(--accent)">
+        <b>Tres destinos, no uno</b>
+        <p><b>Historia:</b> todo punto aceptado, siempre, aunque llegue tarde.</p>
+        <p><b>Posición viva:</b> solo si su hora de origen es mayor que la actual.</p>
+        <p><b>Cuarentena:</b> lo que no resuelve a una unidad, con su razón visible. Nada se tira (D-6).</p>
+      </div>
+    </div>
+  </div>
+
+  <h3>Qué pasa con cada punto</h3>
+  <div class="tbl">
+    <table>
+      <thead><tr><th>Llega</th><th>Historia</th><th>Posición viva</th><th>Alertas</th><th>Veredicto</th></tr></thead>
+      <tbody>
+        <tr><td>Con hora de origen mayor</td><td>Se inserta</td><td>Avanza y emite <code>position</code></td><td>Se evalúa</td><td>No aplica</td></tr>
+        <tr><td>Con hora de origen menor</td><td>Se inserta</td><td><b>No se toca</b></td><td><b>No se disparan</b></td><td>Se recalcula si cae en un viaje cerrado no congelado</td></tr>
+        <tr><td>De un equipo sin unidad</td><td>Cuarentena</td><td>No se toca</td><td>No se disparan</td><td>No aplica</td></tr>
+      </tbody>
+    </table>
+  </div>
+  <p class="cap" style="padding-left:0">La segunda fila es la que evita el ruido que prohíbe <code>INV-6</code>: un lote de dos días de puntos perdidos no produce cien alertas de corredor ni una posición viva falsa.</p>
+
+  <h3>Deduplicación de fuentes</h3>
+  <div class="grid g2">
+    <div class="card">
+      <p style="margin:0;font-size:12.5px">Los dos puntos se guardan. Cuando un punto del localizador y uno del teléfono de la misma unidad caen a menos de <b>90 s y 50 m</b>, el del localizador es el preferido.</p>
+      <ul style="margin:10px 0 0;padding-left:18px;font-size:12.5px">
+        <li>Presencia, corredor, corralón y distancia usan <b>solo preferidos</b>.</li>
+        <li>El del teléfono queda como corroboración y como evidencia del acto de entrega.</li>
+        <li>La regla vive en <code>packages/telemetry</code>; no se resuelve borrando (<code>INV-17</code>).</li>
+        <li>El normalizador la aplica <b>antes</b> de mover la posición viva.</li>
+      </ul>
+    </div>
+    <div class="card">
+      <p style="margin:0;font-size:12.5px"><b>El teléfono nunca define presencia.</b> No depende de la batería del operador de forma confiable, así que no puede sostener <code>CAP-5</code>.</p>
+      <div class="callout" style="margin-top:10px;border-left-color:var(--accent)">
+        <b>OQ-5 cerrada aquí</b>
+        <p>El teléfono reporta cada 60 s en movimiento y 300 s detenido, igual que el localizador. Cambiar esa frecuencia no mueve ninguna métrica, porque el teléfono es corroboración.</p>
+      </div>
+    </div>
+  </div>
+</section>
+
+<!-- ================= 06 ================= -->
+<section id="vida">
+  <h2><span class="idx">06</span>Vida del viaje y cierre</h2>
+  <p class="sub">Dos disparadores para arrancar, dos para cerrar y dos avisos para cuando el cierre no ocurre; un solo escritor por transición. El viaje cerrado sigue aceptando puntos: la historia no se corta con el cierre.</p>
+
+  <div class="diagram">
+    <svg viewBox="0 0 900 230" role="img" aria-label="Estados del viaje: asignado, en curso, cerrado y cancelado">
+      <defs>
+        <marker id="ar2" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+          <path d="M0 0 L10 5 L0 10 z" fill="#94A3B8"/>
+        </marker>
+        <style>
+          .st{fill:#FFFFFF;stroke:#CBD5E1;stroke-width:1.4}
+          .st-a{fill:#EFF6FF;stroke:#0B4F8A}
+          .st-b{fill:#F0FDFA;stroke:#0B6E6D}
+          .st-c{fill:#F0FDF4;stroke:#16A34A}
+          .st-d{fill:#FEF2F2;stroke:#991B1B}
+          .tt{font-family:ui-monospace,Menlo,Consolas,monospace;font-size:12.5px;fill:#0F172A}
+          .ee{stroke:#94A3B8;stroke-width:1.3;fill:none;marker-end:url(#ar2)}
+          .el{font-family:Inter,system-ui,sans-serif;font-size:10.5px;fill:#475569}
+        </style>
+      </defs>
+
+      <rect x="40" y="86" width="150" height="56" rx="28" class="st st-a"/>
+      <text x="115" y="119" text-anchor="middle" class="tt">asignado</text>
+
+      <rect x="310" y="86" width="150" height="56" rx="28" class="st st-b"/>
+      <text x="385" y="119" text-anchor="middle" class="tt">en_curso</text>
+
+      <rect x="610" y="40" width="150" height="56" rx="28" class="st st-c"/>
+      <text x="685" y="73" text-anchor="middle" class="tt">cerrado</text>
+
+      <rect x="610" y="172" width="150" height="52" rx="26" class="st st-d"/>
+      <text x="685" y="204" text-anchor="middle" class="tt">cancelado</text>
+
+      <path d="M192 114 L306 114" class="ee"/>
+      <text x="249" y="104" text-anchor="middle" class="el">depart · manual</text>
+      <text x="249" y="134" text-anchor="middle" class="el">o salida del corralón</text>
+
+      <path d="M462 104 L606 74" class="ee"/>
+      <text x="534" y="78" text-anchor="middle" class="el">entrada sostenida</text>
+      <text x="534" y="92" text-anchor="middle" class="el">desde la compuerta</text>
+
+      <path d="M462 132 L606 172" class="ee"/>
+      <text x="534" y="164" text-anchor="middle" class="el">cierre manual</text>
+
+      <path d="M115 146 C115 196 240 198 306 190" class="ee" style="stroke-dasharray:4 4"/>
+      <text x="210" y="216" text-anchor="middle" class="el">cancelar (solo antes del arranque)</text>
+
+      <path d="M685 100 C685 130 760 130 760 100" class="ee"/>
+      <text x="800" y="122" text-anchor="end" class="el">puntos atrasados → solo veredicto</text>
+    </svg>
+    <div class="cap">El arranque automático exige salida del corralón y un viaje <code>asignado</code> con salida planeada a menos de 60 min.</div>
+  </div>
+
+  <div class="grid g2" style="margin-top:14px">
+    <div>
+      <h3 style="margin-top:0">Cierre automático</h3>
+      <div class="flow">
+        <div class="step"><span class="n">01</span><div><b>La unidad tiene un viaje <code>en_curso</code></b><span>Si no, la entrada al corralón es solo evidencia.</span></div></div>
+        <div class="step"><span class="n">02</span><div><b>Un punto avanza la posición viva y cae dentro</b><span>Un punto atrasado no cierra nada.</span></div></div>
+        <div class="step"><span class="n">03</span><div><b>Se acumula evidencia</b><span>Dentro 5 min con al menos 2 puntos, <b>de cualquier fuente</b>. La ignición no participa: un teléfono no la reporta.</span></div></div>
+        <div class="step"><span class="n">04</span><div><b>Compuerta del regreso planeado</b><span>Antes de <code>planned_return_at − max(30 min, 10 %)</code> <b>no cierra</b>: abre <code>cierre_sugerido</code>. Es la vuelta a cargar a media ruta.</span></div></div>
+        <div class="step"><span class="n">05</span><div><b>Cierra desde la compuerta</b><span><code>closed_at</code> = hora del punto que completó la evidencia; nunca <code>now()</code>.</span></div></div>
+        <div class="step"><span class="n">06</span><div><b>Escribe estado y veredicto</b><span><code>closed_by = NULL</code>, <code>close_source = automatico</code>, sin bitácora. La prueba son los <code>geofence_events</code>.</span></div></div>
+        <div class="step"><span class="n">07</span><div><b>Si nunca vuelve</b><span>A las 2 h de <code>planned_return_at</code>, <code>viaje_sin_cerrar</code>: el camión no volvió o volvió fuera del radio. El detalle dice si sigue reportando.</span></div></div>
+      </div>
+      <div class="callout warn" style="margin-top:12px">
+        <b>Dos salidas para dos fallos</b>
+        <p><b>Vuelve temprano:</b> <code>cierre_sugerido</code> lo pone en el tablero en el momento y decide el supervisor. <b>No vuelve:</b> <code>viaje_sin_cerrar</code> evita que la unidad quede tomada por el índice de <code>AD-21</code> y que el despacho siguiente falle con <code>TRIP_UNIT_BUSY</code> sin decir por qué.</p>
+      </div>
+    </div>
+    <div>
+      <h3 style="margin-top:0">Cierre manual</h3>
+      <div class="tbl">
+        <table>
+          <tbody>
+            <tr><th style="width:130px">Rol</th><td><code>supervisor</code> únicamente (OQ-4 adoptado)</td></tr>
+            <tr><th>Estado</th><td>Solo <code>en_curso</code>; si no, <code>409 TRIP_NOT_CLOSABLE</code></td></tr>
+            <tr><th>Hora</th><td><code>closedAt</code> opcional; anterior a <code>started_at</code> o futura → <code>400</code></td></tr>
+            <tr><th>Rastro</th><td><code>closed_by</code>, <code>close_source = manual</code> y <code>dispatch_events:trip_closed</code></td></tr>
+            <tr><th>Pedidos abiertos</th><td>Se listan en la alerta <code>envios_abiertos</code>; <b>no bloquean</b> el cierre</td></tr>
+          </tbody>
+        </table>
+      </div>
+      <div class="callout" style="margin-top:12px">
+        <b>Por qué el automático no escribe bitácora</b>
+        <p><code>dispatch_events.author_id</code> es <code>NOT NULL</code>. E02 ya resolvió así el arranque por telemetría y E05 sigue la misma regla: el rastro de un acto del sistema está en la fila del viaje y en la evidencia, no en una bitácora de actos humanos.</p>
+      </div>
+    </div>
+  </div>
+
+  <h3>Evaluación por punto</h3>
+  <div class="tbl scroll">
+    <table>
+      <thead><tr><th style="width:150px">Geocerca</th><th>Cómo se mide</th><th style="width:34%">Qué produce</th></tr></thead>
+      <tbody>
+        <tr><td><b>Corralón · salida</b></td><td>Estado previo dentro y punto fuera.</td><td>Evidencia de salida y, con viaje <code>asignado</code> y salida planeada ≤ 60 min, el arranque.</td></tr>
+        <tr><td><b>Corralón · entrada</b></td><td>Distancia al centro ≤ <code>geofences.radius_m</code>, dentro 5 min con 2 puntos.</td><td>Evidencia de entrada; cierra desde <code>planned_return_at − max(30 min, 10 %)</code> y abre <code>cierre_sugerido</code> si cae antes.</td></tr>
+        <tr><td><b>Corredor</b></td><td>Distancia a la polilínea vigente ≤ ancho configurado.</td><td>Alerta de salida si se sostiene; se resuelve al volver.</td></tr>
+        <tr><td><b>Parada</b></td><td>Distancia al pin de la siguiente parada ≤ radio.</td><td>Evidencia de arribo, resuelve la demora y avanza la siguiente. <b>No cambia el pedido.</b></td></tr>
+        <tr><td><b>Demora</b></td><td><code>now &gt; eta_at + 20 min</code> sin arribo.</td><td>Alerta; el umbral es el de E02, no uno nuevo.</td></tr>
+        <tr><td><b>ETA vivo</b></td><td><code>apps/api</code>, cada 60 s o si el camión se movió &gt; 200 m.</td><td><code>trip_live</code>; el plan no se toca.</td></tr>
+      </tbody>
+    </table>
+  </div>
+  <p class="cap" style="padding-left:0">La geometría se mide en el backend con proyección local a metros y distancia punto-segmento. Con 100 km de radio no hace falta PostGIS.</p>
+</section>
+
+<!-- ================= 07 ================= -->
+<section id="alertas">
+  <h2><span class="idx">07</span>Alertas: siete condiciones, una fila cada una</h2>
+  <p class="sub">El aviso vive solo en el tablero (D-8), así que la fila con estado <b>es</b> el aviso y el registro de la decisión. Una alerta activa por condición, garantizado por índice, no por disciplina.</p>
+
+  <div class="tbl scroll">
+    <table>
+      <thead><tr><th style="width:170px">Tipo</th><th>Se abre cuando</th><th class="mono" style="width:26%">dedupe_key</th><th style="width:30%">Se resuelve</th></tr></thead>
+      <tbody>
+        <tr>
+          <td><b>arranque_sin_telemetria</b></td>
+          <td>El viaje arranca y la unidad no tiene punto válido en los 30 min previos.</td>
+          <td class="mono">arranque:&lt;tripId&gt;</td>
+          <td>Solo, si llega un punto válido en los 30 min siguientes; si no, con decisión.</td>
+        </tr>
+        <tr>
+          <td><b>demora</b></td>
+          <td>La hora pasó 20 min sobre el ETA planeado de una parada con pin y no hay arribo.</td>
+          <td class="mono">demora:&lt;tripId&gt;:&lt;stopId&gt;</td>
+          <td>Solo, con la entrada de geocerca de esa parada; o con decisión.</td>
+        </tr>
+        <tr>
+          <td><b>salida_de_corredor</b></td>
+          <td>Un punto queda fuera del ancho durante dos puntos consecutivos o 5 min.</td>
+          <td class="mono">corredor:&lt;trip&gt;:&lt;ver&gt;:&lt;epoch&gt;</td>
+          <td>Solo, al volver dentro; o con decisión. Una por excursión.</td>
+        </tr>
+        <tr>
+          <td><b>corralon_fuera_de_hora</b></td>
+          <td>Pasó el horario + tolerancia y no hay entrada al corralón ese día.</td>
+          <td class="mono">corralon:&lt;unit&gt;:&lt;fecha&gt;</td>
+          <td>Solo, con una entrada posterior el mismo día; o con decisión.</td>
+        </tr>
+        <tr>
+          <td><b>envios_abiertos</b></td>
+          <td>El viaje se cierra y alguna entrega no tiene evidencia ni estado final.</td>
+          <td class="mono">envios:&lt;tripId&gt;</td>
+          <td>Solo, cuando todos alcanzan estado final o evidencia; o con decisión.</td>
+        </tr>
+        <tr>
+          <td><b>cierre_sugerido</b></td>
+          <td>Entrada sostenida al corralón antes de <code>planned_return_at − max(30 min, 10 %)</code>.</td>
+          <td class="mono">cierre_sugerido:&lt;tripId&gt;</td>
+          <td>Solo, cuando el viaje cierra; o con decisión («sigue en ruta» no reabre hasta la próxima entrada).</td>
+        </tr>
+        <tr>
+          <td><b>viaje_sin_cerrar</b></td>
+          <td>Pasaron 2 h desde <code>planned_return_at</code>, el viaje sigue <code>en_curso</code> y no hay un <code>cierre_sugerido</code> activo.</td>
+          <td class="mono">viaje_sin_cerrar:&lt;tripId&gt;</td>
+          <td>Solo, cuando el viaje cierra; o con decisión. El detalle guarda <code>lateMinutes</code> y si sigue reportando.</td>
+        </tr>
+      </tbody>
+    </table>
+  </div>
+
+  <div class="grid g2" style="margin-top:14px">
+    <div class="callout">
+      <b>Dos avisos distintos que el ticket mezcla</b>
+      <p><b>«No salió»</b> — el viaje asignado pasa 20 min su hora de salida. Lo detecta y lo muestra <b>E02</b>. E05 no crea un chequeo paralelo.</p>
+      <p><b>«Salió y no reporta»</b> — el viaje arrancó y no hay punto. Es de <b>E05</b> y es el que exige <code>INV-3</code>: avisar y registrar la decisión con autor y hora.</p>
+    </div>
+    <div class="callout">
+      <b>Resolución: dos salidas, no una</b>
+      <p><code>atendido</code> deja la alerta <b>resuelta</b>; <code>falso_positivo</code> la deja <b>descartada</b>. Sin la segunda, el índice de alertas falsas sería incontable y el corredor se ajustaría a ciegas.</p>
+      <p>La resolución automática deja <code>resolved_by = NULL</code> y lo dice en la nota: el sistema resolvió, no una persona.</p>
+    </div>
+  </div>
+</section>
+
+<!-- ================= 08 ================= -->
+<section id="veredicto">
+  <h2><span class="idx">08</span>Veredicto de continuidad</h2>
+  <p class="sub">La métrica de <code>KR-1.2</code> no se recalcula: se lee. El juicio se guarda con el umbral y la versión de la regla con que se calculó, y se congela cuando la ventana de reconciliación se cierra.</p>
+
+  <div class="grid g2">
+    <div>
+      <div class="diagram" style="padding:16px 14px">
+        <svg viewBox="0 0 620 150" role="img" aria-label="Intervalo del viaje dividido en celdas de cinco minutos; dos celdas quedan sin puntos">
+          <defs>
+            <style>
+              .cell{fill:#D1FAE5;stroke:#FFFFFF;stroke-width:2}
+              .gap{fill:#FEE2E2;stroke:#FFFFFF;stroke-width:2}
+              .axis{font-family:Inter,system-ui,sans-serif;font-size:10px;fill:#475569}
+              .mk{font-family:ui-monospace,Menlo,Consolas,monospace;font-size:10px;fill:#475569}
+            </style>
+          </defs>
+          <text x="0" y="14" class="mk">started_at</text>
+          <text x="620" y="14" class="mk" text-anchor="end">closed_at</text>
+          <g>
+            <rect x="0"   y="26" width="48" height="34" class="cell"/>
+            <rect x="48"  y="26" width="48" height="34" class="cell"/>
+            <rect x="96"  y="26" width="48" height="34" class="cell"/>
+            <rect x="144" y="26" width="48" height="34" class="cell"/>
+            <rect x="192" y="26" width="48" height="34" class="gap"/>
+            <rect x="240" y="26" width="48" height="34" class="gap"/>
+            <rect x="288" y="26" width="48" height="34" class="cell"/>
+            <rect x="336" y="26" width="48" height="34" class="cell"/>
+            <rect x="384" y="26" width="48" height="34" class="cell"/>
+            <rect x="432" y="26" width="48" height="34" class="cell"/>
+            <rect x="480" y="26" width="48" height="34" class="cell"/>
+            <rect x="528" y="26" width="44" height="34" class="cell"/>
+            <rect x="572" y="26" width="48" height="34" class="cell"/>
+          </g>
+          <text x="216" y="80" text-anchor="middle" class="axis">silencio de 20 min = 2 celdas vacías</text>
+          <text x="0" y="104" class="axis">Cada celda son 10 min: con 300 s detenido entran dos puntos y el borde no inventa huecos.</text>
+          <text x="0" y="122" class="axis">cobertura = celdas cubiertas / celdas totales · umbral por defecto 80 %</text>
+          <text x="0" y="140" class="axis">Las barras son 140 min de viaje. Un viaje de 6 h son 36 celdas y 80 % permite ~70 min sin dato.</text>
+        </svg>
+        <div class="cap">Una cuenta que el dueño puede explicar sin conocer el sistema.</div>
+      </div>
+    </div>
+    <div>
+      <div class="callout">
+        <b>Recálculo y congelamiento</b>
+        <p>Al cerrar y en cada barrido que inserte puntos dentro del intervalo, mientras <code>frozen_at IS NULL</code> y la ventana siga abierta. Un trabajo nocturno congela lo que ya salió de la ventana.</p>
+        <p>Cambiar la regla sube <code>rule_version</code>; los veredictos viejos conservan la suya y no se recalculan.</p>
+      </div>
+      <div class="callout" style="margin-top:12px;border-left-color:var(--accent)">
+        <b>Sin ruta vigente no hay completo</b>
+        <p>Un viaje cuya ruta no se pudo calcular nunca alcanza <code>completo</code>: la cobertura se juzga contra un plan que existe, y decirlo es la consecuencia honesta de <code>INV-9</code>.</p>
+      </div>
+    </div>
+  </div>
+
+  <h3>Los tres veredictos</h3>
+  <div class="tbl">
+    <table>
+      <thead><tr><th style="width:150px">Veredicto</th><th>Cuándo</th><th style="width:26%">Rastro</th></tr></thead>
+      <tbody>
+        <tr>
+          <td><span class="pill ok" style="border:none">completo</span></td>
+          <td>Cobertura ≥ umbral <b>y</b> existen <code>started_at</code>, <code>closed_at</code> y ruta vigente.</td>
+          <td><code>coverage_ratio</code>, <code>threshold</code>, <code>rule_version</code></td>
+        </tr>
+        <tr>
+          <td><span class="pill warn" style="border:none">incompleto</span></td>
+          <td>Cualquier otro caso, incluido un viaje sin ruta planeada.</td>
+          <td><code>evidence</code> con el hueco que lo decidió</td>
+        </tr>
+        <tr>
+          <td><span class="pill danger" style="border:none">excluido</span></td>
+          <td>Viaje cancelado (razón <code>cancelado</code>, autor nulo) o exclusión del supervisor con motivo, autor y hora.</td>
+          <td><code>exclusion_reason</code> y, si es manual, <code>excluded_by</code></td>
+        </tr>
+      </tbody>
+    </table>
+  </div>
+</section>
+
+<!-- ================= 09 ================= -->
+<section id="decisiones">
+  <h2><span class="idx">09</span>Decisiones locales: AD-29 a AD-41</h2>
+  <p class="sub">Trece decisiones que continúan la numeración de la espina y de los diseños de E01 y E02. Cada una previene un error concreto de un constructor aislado y se verifica contra una banda numérica y un invariante.</p>
+
+  <div class="grid g2">
+
+    <div class="ad">
+      <div class="id">AD-29</div>
+      <h4>La ingesta tiene una sola escritura y una llave de contenido</h4>
+      <dl>
+        <dt>Binds</dt><dd>ingesta · barrido · E03</dd>
+        <dt>Previene</dt><dd>Dos llaves distintas entre push y barrido, duplicados por reintento, el <code>positionId</code> como identidad y un punto del teléfono que choca con uno del localizador.</dd>
+        <dt>Regla</dt><dd><code>packages/telemetry</code> es el único camino. Identidad: <code>device.uniqueId</code>; <code>position.id</code> y <code>position.deviceId</code> se descartan. Llave <code>sha256(source | identidad | origin_time | lat6 | lng6)</code>, <code>ON CONFLICT DO NOTHING</code>, <code>200</code> solo tras confirmar. Sin unidad → cuarentena; sobre malformado → <code>payload_invalido</code>. Nudos → km/h; <code>valid=false</code> se guarda y no se usa como posición.</dd>
+        <dt>Cumple</dt><dd>INV-1 · INV-2 · INV-6 · INV-17</dd>
+      </dl>
+    </div>
+
+    <div class="ad">
+      <div class="id">AD-30</div>
+      <h4>El push y el barrido comparten el normalizador, y el cursor vive en la base</h4>
+      <dl>
+        <dt>Binds</dt><dd>ingesta · barrido · E03</dd>
+        <dt>Previene</dt><dd>Dos implementaciones de «normalizar» que conviertan o dedupliquen distinto, y un cursor en memoria que se pierde al reiniciar.</dd>
+        <dt>Regla</dt><dd>El módulo se consume desde <code>apps/api</code> y desde <code>apps/worker</code>. El barrido corre cada 5 min bajo <code>pg_try_advisory_lock</code>, pide <code>last_origin_time − 10 min</code> (o <code>now() − 24 h</code> sin cursor) y avanza el cursor solo tras confirmar. Sin cola, sin cron externo, sin biblioteca de planificación.</dd>
+        <dt>Cumple</dt><dd>INV-6 · D-5</dd>
+      </dl>
+    </div>
+
+    <div class="ad">
+      <div class="id">AD-31</div>
+      <h4>La deduplicación de fuentes es de lectura y vive en un solo módulo</h4>
+      <dl>
+        <dt>Binds</dt><dd>ingesta · proyección · jornada · E03 · E08</dd>
+        <dt>Previene</dt><dd>Que mapa, jornada y reportes apliquen 90 s / 50 m a su manera, que alguien borre el punto del teléfono, y que una regla de distancia escrita en SQL discrepe del backend.</dd>
+        <dt>Regla</dt><dd>Los dos puntos se guardan. <code>isPreferred</code> marca el del localizador cuando caen a menos de 90 s y 50 m. El normalizador la aplica antes de mover la proyección; los lectores, sobre la ventana que traen. Presencia, corredor, corralón y distancia usan solo preferidos.</dd>
+        <dt>Cumple</dt><dd>INV-1 · INV-6 · INV-17</dd>
+      </dl>
+    </div>
+
+    <div class="ad">
+      <div class="id">AD-32</div>
+      <h4>La posición viva avanza por hora de origen y el flujo numera en orden de confirmación</h4>
+      <dl>
+        <dt>Binds</dt><dd>proyección · mapa · flujo · KR-3.1</dd>
+        <dt>Previene</dt><dd>Que un lote atrasado mueva el camión y dispare alertas falsas, y que el flujo salte un evento cuyo número se asignó antes de confirmar.</dd>
+        <dt>Regla</dt><dd><code>ON CONFLICT (unit_id) DO UPDATE ... WHERE EXCLUDED.origin_time &gt; origin_time</code>; solo esa rama usa el <code>seq</code> tomado de <code>telemetry_stream_seq</code> al inicio. Todo cambio en <code>alerts</code> o <code>trip_live</code> toma número, incluida la resolución. El estado de reporte sale de <code>unit_reporting</code> —todo punto aceptado, también el atrasado—, nunca de esta fila.</dd>
+        <dt>Cumple</dt><dd>INV-6 · KR-3.1</dd>
+      </dl>
+    </div>
+
+    <div class="ad">
+      <div class="id">AD-33</div>
+      <h4>El flujo SSE es un lector con cursor, no un bus en memoria</h4>
+      <dl>
+        <dt>Binds</dt><dd>tablero · flujo · E02</dd>
+        <dt>Previene</dt><dd>Un <i>hub</i> en memoria que se rompe con dos procesos, un contrato interno nuevo solo para empujar al <code>api</code>, un WebSocket que nadie pidió y un cursor corto que pierde la resolución de una alerta.</dd>
+        <dt>Regla</dt><dd><code>snapshot</code> al abrir y después lectura por <code>seq &gt; cursor</code> cada 2 s; <code>: ping</code> cada 15 s; sesión revalidada cada 5 min <b>sin</b> sliding. Un solo contador ordena el flujo. E05 cambia <code>/despacho</code> al mismo flujo y retira su sondeo de 30 s.</dd>
+        <dt>Cumple</dt><dd>AD-9 · AD-26 de E02</dd>
+      </dl>
+    </div>
+
+    <div class="ad">
+      <div class="id">AD-34</div>
+      <h4>El ETA vivo no reescribe el plan y lo calcula solo el <code>api</code></h4>
+      <dl>
+        <dt>Binds</dt><dd>mapa · viaje en vivo · E08</dd>
+        <dt>Previene</dt><dd>Que el mapa mueva <code>trip_stops.eta_at</code> y destruya la comparación plan-contra-real, dos demoras distintas en pantalla, y que el <code>worker</code> llame a OSRM sin cliente.</dd>
+        <dt>Regla</dt><dd><code>trip_live</code> lo escribe solo <code>apps/api</code>, al servir el viaje en vivo o al empujar un <code>trip</code>; máximo cada 60 s o si el camión se movió &gt; 200 m. El plan no se toca. La demora usa los 20 min de E02. Sin calcular, los campos viajan <code>null</code>.</dd>
+        <dt>Cumple</dt><dd>INV-10 · INV-13 · KR-1.1</dd>
+      </dl>
+    </div>
+
+    <div class="ad">
+      <div class="id">AD-35</div>
+      <h4>La geocerca es evidencia, no estado, y su geometría vive en un solo módulo</h4>
+      <dl>
+        <dt>Binds</dt><dd>geocercas · alertas · cierre · E08 · KR-3.2</dd>
+        <dt>Previene</dt><dd>Dos implementaciones de «distancia al corredor», dos radios de corralón con dueños distintos, y que una entrada de geocerca cambie el estado de un pedido.</dd>
+        <dt>Regla</dt><dd>Radio y distancia punto-polilínea en <code>packages/telemetry</code>. Corredor derivado de la ruta vigente y del ancho; parada, de su pin y radio; corralón, de su fila y <b>su único radio</b>. El cruce va a <code>geofence_events</code> con hora de origen y no escribe <code>order_status</code>. Entrada al corralón: 5 min y 2 puntos. Corredor: 2 puntos o 5 min. <code>KR-3.2</code> cuenta esas filas, no el estado de trabajo.</dd>
+        <dt>Cumple</dt><dd>INV-4 · INV-10 · KR-3.2</dd>
+      </dl>
+    </div>
+
+    <div class="ad">
+      <div class="id">AD-36</div>
+      <h4>Las alertas son filas con ciclo de vida y una llave de deduplicación</h4>
+      <dl>
+        <dt>Binds</dt><dd>tablero · alertas · INV-3 · KR-3.2</dd>
+        <dt>Previene</dt><dd>Una alerta por punto, un aviso de arranque sin dónde vivir, una decisión sin registrar y dos llaves de deduplicación inventadas para el mismo tipo.</dd>
+        <dt>Regla</dt><dd>Siete tipos con la llave y la resolución de la tabla de arriba; una activa por condición por índice parcial único; resolución con <code>atendido</code> o <code>falso_positivo</code>, autor y nota. La automática deja <code>resolved_by</code> nulo y lo dice. El aviso de viaje sin arrancar sigue en E02.</dd>
+        <dt>Cumple</dt><dd>INV-3 · INV-4 · INV-9</dd>
+      </dl>
+    </div>
+
+    <div class="ad">
+      <div class="id">AD-37</div>
+      <h4>El cierre tiene dos disparadores y un solo escritor</h4>
+      <dl>
+        <dt>Binds</dt><dd>cierre · viaje · E05 · E08</dd>
+        <dt>Previene</dt><dd>Dos cierres con horas o autores distintos, que el cierre se lleve pedidos abiertos, que el automático escriba una bitácora que exige autor, y que un viaje que nunca vuelve deje la unidad tomada en silencio.</dd>
+        <dt>Regla</dt><dd>Una sola función <code>closeTrip</code>. Automático: entrada sostenida (5 min y 2 puntos, de cualquier fuente, sin ignición) con la compuerta <code>origin_time ≥ planned_return_at − max(30 min, 10 % de la duración)</code>; por debajo solo abre <code>cierre_sugerido</code>. Deja <code>closed_by = NULL</code> y sin <code>dispatch_events</code>; su prueba son los <code>geofence_events</code>. Manual: <code>supervisor</code>, solo <code>en_curso</code>, con bitácora. <code>closed_at</code> es la hora del hecho. Ambos calculan el veredicto. El viaje cerrado sigue aceptando puntos.</dd>
+        <dt>Cumple</dt><dd>INV-2 · INV-5 · INV-6</dd>
+      </dl>
+    </div>
+
+    <div class="ad">
+      <div class="id">AD-38</div>
+      <h4>El veredicto se calcula con reglas versionadas y se congela al cerrar la ventana</h4>
+      <dl>
+        <dt>Binds</dt><dd>veredicto · E06 · E08 · KR-1.2</dd>
+        <dt>Previene</dt><dd>Tres «completos» distintos, que un cambio de umbral reescriba meses de historia y que un cuarto estado sin productor se cuele en las consultas de E06.</dd>
+        <dt>Regla</dt><dd>Celdas de 10 min con puntos preferidos válidos —con 300 s de cadencia, una celda de 5 queda en el borde e inventa huecos—; umbral configurable; tres valores y nada más: sin fila = sin juzgar. Se guarda umbral, versión, evidencia y fecha; se recalcula solo mientras <code>frozen_at IS NULL</code> y la ventana siga abierta. Toda métrica lee la tabla.</dd>
+        <dt>Cumple</dt><dd>INV-9 · AD-6 · KR-1.2</dd>
+      </dl>
+    </div>
+
+    <div class="ad">
+      <div class="id">AD-39</div>
+      <h4>Los parámetros del seguimiento viven en <code>company_settings</code>, no en constantes</h4>
+      <dl>
+        <dt>Binds</dt><dd>geocercas · veredicto · tablero · operación</dd>
+        <dt>Previene</dt><dd>Que OQ-8, OQ-10, OQ-12 y OQ-14 se vuelvan constantes enterradas y que una decisión del dueño obligue a una migración o a rebanar de nuevo.</dd>
+        <dt>Regla</dt><dd>Ancho, radio de parada, horario y tolerancia, cobertura mínima y horas de reconciliación son columnas con rango <code>CHECK</code> y valor por defecto. Cambiarlas es edición de configuración, no migración. El radio del corralón es de <code>geofences</code> y no se duplica. La retención es variable de entorno con piso de 36 meses.</dd>
+        <dt>Cumple</dt><dd>INV-15</dd>
+      </dl>
+    </div>
+
+    <div class="ad">
+      <div class="id">AD-40</div>
+      <h4>Traccar entra al compose con su propia base y sin exponer su panel</h4>
+      <dl>
+        <dt>Binds</dt><dd>infraestructura · ingesta · operación</dd>
+        <dt>Previene</dt><dd>El panel de Traccar en internet, su base compartiendo contenedor con el ruteo y las rutas internas publicadas por el proxy sin querer.</dd>
+        <dt>Regla</dt><dd><code>traccar</code> y <code>traccar-db</code> propios, volumen corto, 14 días. Se publica <b>solo</b> el puerto del protocolo; el panel queda en la red interna y se alcanza por túnel para instalar. El reenvío apunta a <code>api</code> con token interno por cabecera <b>o</b> HTTP Basic —nunca en la URL— y la captura real del primer envío se congela como fixture. Caddy bloquea <code>/api/v1/internal/*</code> y sirve el flujo sin compresión. Versión fijada a mano.</dd>
+        <dt>Cumple</dt><dd>D-4 · INV-11</dd>
+      </dl>
+    </div>
+
+    <div class="ad">
+      <div class="id">AD-41</div>
+      <h4>E05 fija el esquema mínimo de <code>devices</code>; E07 lo administra</h4>
+      <dl>
+        <dt>Binds</dt><dd>E05 · E07</dd>
+        <dt>Previene</dt><dd>Que E07 diseñe los equipos con otra forma y rompa <code>IMEI → unidad</code>, y que el alta de hardware espere un diseño que no existe.</dd>
+        <dt>Regla</dt><dd><code>devices</code> nace con <code>imei</code> único, <code>unit_id</code> nullable, <code>is_active</code>, <code>last_seen_at</code> y <code>last_point_at</code>. E07 agrega columnas y pantallas sin renombrar ni cambiar tipo o nulabilidad de esas cinco. Varios equipos por unidad; cambiar de equipo no parte la historia.</dd>
+        <dt>Cumple</dt><dd>AD-2 · KR-3.1 no depende de este esquema sino de <code>unit_reporting</code></dd>
+      </dl>
+    </div>
+  </div>
+</section>
+
+<!-- ================= 10 ================= -->
+<section id="espina">
+  <h2><span class="idx">10</span>Impacto en la espina y obligaciones</h2>
+  <p class="sub">El diseño no edita la espina: deja escritas las filas y las enmiendas que hay que registrar, como hizo E02.</p>
+
+  <div class="grid g2">
+    <div>
+      <h4 class="mini">Filas del índice de contratos</h4>
+      <div class="tbl">
+        <table>
+          <tbody>
+            <tr><td class="mono">Ingesta de telemetría</td><td>Deja de decir «se detalla en E05» y apunta aquí · <code>AD-29</code>, <code>AD-30</code></td></tr>
+            <tr><td class="mono">Veredicto por viaje</td><td>Apunta aquí · <code>AD-38</code></td></tr>
+            <tr><td class="mono">Posición viva y flujo</td><td><b>Nueva</b> · E05 produce, E02 consume</td></tr>
+            <tr><td class="mono">Geocercas</td><td><b>Nueva</b> · E05 produce, E08 lee, KR-3.2 mide</td></tr>
+            <tr><td class="mono">Cierre del viaje</td><td><b>Nueva</b> · E02 deja de ser dueño de <code>en_curso → cerrado</code></td></tr>
+            <tr><td class="mono">Equipos</td><td><b>Nueva</b> · esquema por <code>AD-41</code>, administrado por E07</td></tr>
+          </tbody>
+        </table>
+      </div>
+    </div>
+    <div>
+      <h4 class="mini">Enmiendas a decisiones heredadas</h4>
+      <div class="tbl">
+        <table>
+          <tbody>
+            <tr><td class="mono nowrap">AD-4</td><td>La proyección publica <code>seq</code>; la antigüedad se juzga contra 60/300 s y el estado del equipo contra <code>last_seen_at</code></td></tr>
+            <tr><td class="mono nowrap">AD-6</td><td>El veredicto se congela con su umbral y no tiene estado provisional</td></tr>
+            <tr><td class="mono nowrap">AD-9</td><td>Lector con cursor; sin <i>hub</i> en memoria ni WebSocket</td></tr>
+            <tr><td class="mono nowrap">AD-3</td><td>Retención por desprendimiento y archivo de particiones</td></tr>
+            <tr><td class="mono nowrap">AD-14</td><td>Un flujo abierto no extiende la sesión; la revocación surte efecto en ≤ 5 min</td></tr>
+          </tbody>
+        </table>
+      </div>
+      <div class="callout warn" style="margin-top:12px">
+        <b>Sin conflicto con AD-1 a AD-28</b>
+        <p>Ninguna decisión local debilita un invariante. La única enmienda que cambia una garantía es <code>AD-14</code>: «revocación al instante» pasa a «≤ 5 min» para un flujo abierto, y queda registrada aquí, no escondida.</p>
+      </div>
+    </div>
+  </div>
+
+  <h3>Obligaciones que este diseño crea</h3>
+  <div class="grid g3">
+    <div class="card">
+      <b style="font-size:13px">Sobre E07</b>
+      <ul style="margin:8px 0 0;padding-left:18px;font-size:12.5px;color:var(--ink-muted)">
+        <li>Construye su CRUD sobre <code>devices</code> sin cambiar las cinco columnas fijadas.</li>
+        <li>Es dueño de <code>IMEI → unidad</code>; E05 solo resuelve y cuarentena.</li>
+        <li>La hoja de instalación verifica con la jornada, no con una pantalla nueva.</li>
+        <li><code>KR-3.1</code> se muestra desde <code>last_seen_at</code>, sin recalcular.</li>
+      </ul>
+    </div>
+    <div class="card">
+      <b style="font-size:13px">Sobre E02</b>
+      <ul style="margin:8px 0 0;padding-left:18px;font-size:12.5px;color:var(--ink-muted)">
+        <li>Retira el sondeo de 30 s de <code>/despacho</code> cuando el flujo esté en producción.</li>
+        <li>El aviso de viaje sin arrancar sigue siendo suyo.</li>
+        <li>La transición a <code>cerrado</code> deja de ser suya: la escribe E05.</li>
+      </ul>
+    </div>
+    <div class="card">
+      <b style="font-size:13px">Sobre E09</b>
+      <ul style="margin:8px 0 0;padding-left:18px;font-size:12.5px;color:var(--ink-muted)">
+        <li>Edita el corralón y los seis parámetros del seguimiento sin cambiar su forma.</li>
+        <li>En v1 los valores sembrados alcanzan para operar.</li>
+      </ul>
+    </div>
+  </div>
+
+  <h3>Cambios que el ticket de E05 debe reflejar</h3>
+  <div class="tbl scroll">
+    <table>
+      <thead><tr><th style="width:190px">Tema</th><th>Qué precisar</th></tr></thead>
+      <tbody>
+        <tr><td><b>Requisitos numerados</b></td><td>No tiene <code>E05-REQ-xx</code>; cinco épicas ya citan requisitos por número. Conviene asignarlos al rebanar.</td></tr>
+        <tr><td><b>Dos avisos de arranque</b></td><td>«No salió» es de E02; «salió y no reporta» es de E05. El ticket los mezcla en una frase.</td></tr>
+        <tr><td><b>El normalizador no es un proceso</b></td><td>Dice «el worker normalizador único»: es un módulo compartido, el push entra por <code>api</code>.</td></tr>
+        <tr><td><b>Cierre manual</b></td><td>OQ-4 abierto; el diseño adopta <code>supervisor</code> únicamente. Ampliarlo es cambiar una lista de roles.</td></tr>
+      </tbody>
+    </table>
+  </div>
+</section>
+
+<!-- ================= 11 ================= -->
+<section id="abiertas">
+  <h2><span class="idx">11</span>Parámetros abiertos y riesgo asumido</h2>
+  <p class="sub">Ninguno bloquea construir. Todos se adoptan con un valor provisional y quedan como configuración, salvo la retención. El diseño dice qué cambia si el valor firmado es otro.</p>
+
+  <div class="tbl scroll">
+    <table>
+      <thead><tr><th style="width:70px">#</th><th>Pregunta</th><th style="width:200px">Valor adoptado</th><th>Qué cambia si se firma otro</th></tr></thead>
+      <tbody>
+        <tr><td class="mono">OQ-8</td><td>Ancho del corredor y tiempo por parada</td><td class="tnum">Corredor 500 m · parada 150 m</td><td>Solo configuración; ninguna migración ni historia nueva.</td></tr>
+        <tr><td class="mono">OQ-10</td><td>Plazo de reconciliación</td><td class="tnum">72 h</td><td>Alargar recalcula más historia; acortar congela antes.</td></tr>
+        <tr><td class="mono">OQ-12</td><td>Horario esperado en corralón y tolerancia</td><td class="tnum">20:00 ± 90 min</td><td>Solo configuración; la métrica se mide contra el valor vigente.</td></tr>
+        <tr><td class="mono">OQ-14</td><td>Cobertura mínima del veredicto</td><td class="tnum">80 % de celdas de 10 min</td><td>Cambia las evaluaciones nuevas; las congeladas conservan su umbral.</td></tr>
+        <tr><td class="mono">OQ-15</td><td>Retención exacta de telemetría</td><td class="tnum">36 meses</td><td>Variable de entorno y archivo de particiones; no toca el modelo.</td></tr>
+        <tr><td class="mono">OQ-5</td><td>Frecuencia del teléfono</td><td class="tnum">60 / 300 s</td><td><b>Cerrada aquí:</b> el teléfono es corroboración, su frecuencia no mueve métricas.</td></tr>
+        <tr><td class="mono">OQ-2</td><td>¿Una cadena de viajes cruza el día?</td><td class="tnum">Fecha operativa del punto</td><td>Si cruza la medianoche, el arranque por telemetría no encontraría el viaje. Decidir antes de la primera cadena nocturna.</td></tr>
+        <tr><td class="mono">OQ-4</td><td>Quién más cierra a mano</td><td class="tnum">Solo supervisor</td><td>Cambia una lista de <code>roles</code> en un endpoint.</td></tr>
+        <tr><td class="mono">A-6</td><td>Tamaño medido del VPS</td><td class="tnum">8 GB bastan · 16 GB con margen</td><td>La medición sigue pendiente y debe hacerse antes del cierre: 14 días de búfer, <code>docker stats</code> por servicio y tamaño de ambas bases.</td></tr>
+      </tbody>
+    </table>
+  </div>
+
+  <div class="callout danger" style="margin-top:14px">
+    <b>El riesgo de cerrar con valores provisionales</b>
+    <p>Un corredor de 500 m en ciudad produce salidas falsas en calles paralelas; un umbral de 80 % marca incompletos viajes que el dueño considera completos. Los dos son configurables y se ajustan sin rebanar, pero el ajuste <b>debe ocurrir antes de reportar <code>KR-1.2</code> y <code>KR-3.2</code></b>: un umbral mal puesto no rompe el sistema, ensucia la métrica.</p>
+  </div>
+
+  <h3>Lo que queda fuera de este documento</h3>
+  <div class="grid g2">
+    <div class="card">
+      <b style="font-size:13px">Diferido a la construcción</b>
+      <ul style="margin:8px 0 0;padding-left:18px;font-size:12.5px;color:var(--ink-muted)">
+        <li>Estructura interna de los módulos y nombres de archivo.</li>
+        <li>Hook del flujo en la web, decimación de la polilínea y agrupación de 40 marcadores.</li>
+        <li>Textos, severidad y color de las alertas: la paleta vive en <code>DESIGN.md</code>.</li>
+        <li>Estrategia de prueba por endpoint, siguiendo el patrón de E01 y E02.</li>
+        <li>Configuración exacta del reenvío en Traccar y puerto del protocolo, verificada contra la versión fijada.</li>
+      </ul>
+    </div>
+    <div class="card">
+      <b style="font-size:13px">Diferido a otras épicas</b>
+      <div class="tbl">
+        <table>
+          <tbody>
+            <tr><td class="mono nowrap">E03</td><td>Sincronización del teléfono y cola sin conexión; solo llama al normalizador</td></tr>
+            <tr><td class="mono nowrap">E04</td><td>Kilómetros y paradas por gasolinera desde los puntos</td></tr>
+            <tr><td class="mono nowrap">E06</td><td>Comparación entre periodos leyendo el veredicto</td></tr>
+            <tr><td class="mono nowrap">E07</td><td>Alta, salud y pantalla de los equipos</td></tr>
+            <tr><td class="mono nowrap">E08</td><td>Plan contra real y desvíos a nivel reporte</td></tr>
+            <tr><td class="mono nowrap">E09</td><td>Edición del corralón y de los seis parámetros</td></tr>
+          </tbody>
+        </table>
+      </div>
+    </div>
+  </div>
+
+  <footer>
+    <p style="margin:0 0 6px">Diseño técnico de E05 · Geokontrol · 11 dic 2026 · estado <b>final</b></p>
+    <p style="margin:0">Documento canónico: <code>arch-epic-seguimiento-en-vivo.md</code> · contrato: <code>contract.yaml</code> · espina: <code>arch-spine-geokontrol.md</code>. Las historias y su numeración son de Sofía.</p>
+  </footer>
+</section>
+
+</div><!-- /wrap -->
+</main>
+</div><!-- /shell -->
+
+<div class="copied" id="copied">Ruta copiada</div>
+
+<script>
+(function(){
+  var btn = document.getElementById('themeBtn');
+  var root = document.documentElement;
+  function setTheme(t){
+    root.setAttribute('data-theme', t);
+    btn.textContent = t === 'dark' ? 'Modo Día' : 'Modo Noche';
+    try { localStorage.setItem('gk-e05-theme', t); } catch(e) {}
+  }
+  var saved = 'light';
+  try { saved = localStorage.getItem('gk-e05-theme') || 'light'; } catch(e) {}
+  setTheme(saved);
+  btn.addEventListener('click', function(){
+    setTheme(root.getAttribute('data-theme') === 'dark' ? 'light' : 'dark');
+  });
+
+  // Copiar ruta de endpoint
+  var toast = document.getElementById('copied');
+  var tId = null;
+  document.querySelectorAll('.ep .path').forEach(function(el){
+    el.addEventListener('click', function(){
+      var text = el.getAttribute('data-path') || el.textContent.trim();
+      var done = function(){
+        toast.textContent = 'Copiado: ' + text;
+        toast.classList.add('show');
+        clearTimeout(tId);
+        tId = setTimeout(function(){ toast.classList.remove('show'); }, 1600);
+      };
+      if (navigator.clipboard && navigator.clipboard.writeText) {
+        navigator.clipboard.writeText(text).then(done, done);
+      } else { done(); }
+    });
+  });
+
+  // Filtro de endpoints
+  var search = document.getElementById('epSearch');
+  var groups = Array.prototype.slice.call(document.querySelectorAll('[data-group]'));
+  search.addEventListener('input', function(){
+    var q = search.value.trim().toLowerCase();
+    groups.forEach(function(g){
+      var eps = Array.prototype.slice.call(g.querySelectorAll('.ep'));
+      var shown = 0;
+      eps.forEach(function(ep){
+        var hit = !q || ep.textContent.toLowerCase().indexOf(q) !== -1;
+        ep.style.display = hit ? '' : 'none';
+        if (hit) shown++;
+      });
+      g.style.display = shown ? '' : 'none';
+    });
+  });
+
+  // Sección activa en la navegación
+  var links = Array.prototype.slice.call(document.querySelectorAll('.nav a'));
+  var sections = links.map(function(a){ return document.querySelector(a.getAttribute('href')); }).filter(Boolean);
+  function syncNav(){
+    var current = sections[0];
+    sections.forEach(function(s){
+      if (s.getBoundingClientRect().top <= 140) current = s;
+    });
+    links.forEach(function(a){
+      a.classList.toggle('on', current && a.getAttribute('href') === '#' + current.id);
+    });
+  }
+  if (sections.length) {
+    var ticking = false;
+    window.addEventListener('scroll', function(){
+      if (ticking) return;
+      ticking = true;
+      window.requestAnimationFrame(function(){ syncNav(); ticking = false; });
+    }, { passive: true });
+    window.addEventListener('resize', syncNav);
+    syncNav();
+  }
+})();
+</script>
+</body>
+</html>

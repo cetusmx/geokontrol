@@ -1,0 +1,154 @@
+# Desglose de E05: Seguimiento en vivo (`tickets/tickets.toml`)
+# Orden de la tabla = orden de construcción (1 -> 5). El corte sale del diseño de épica
+# `arch-epic-seguimiento-en-vivo` (AD-29 a AD-41) y su `contract.yaml`: cinco costuras, una por
+# historia. La 1 prueba el camino más riesgoso (equipo -> punto en base); el mapa (2), la
+# vigilancia (3), la lectura de la jornada (4) y el cierre con veredicto (5) cierran la épica.
+# La numeración `E05-REQ-01..60` vive en el ticket de la épica y cada entrada apunta a los suyos.
+
+[[entry]]
+id = 1
+type = "story"
+title = "Ingesta de telemetría con Traccar"
+description = "El equipo reporta a Traccar, Traccar reenvía a Geokontrol y el normalizador compartido guarda el punto con su fuente y su hora, resuelve la unidad por IMEI y pone en cuarentena visible lo que no resuelve; el supervisor ve si el puente entrega."
+verify = "Un sobre de Traccar del FMC130 aparece en la jornada de la unidad correcta con hora de origen UTC, el mismo reenvío repetido no duplica la fila, un IMEI sin unidad queda en cuarentena visible con el push en 200, y un payload que no mapea se guarda crudo y se ve en el estado de ingesta."
+covers = ["E05-REQ-01", "E05-REQ-02", "E05-REQ-03", "E05-REQ-04", "E05-REQ-05", "E05-REQ-06", "E05-REQ-07", "E05-REQ-08", "E05-REQ-09", "E05-REQ-10", "E05-REQ-11", "E05-REQ-12", "E05-REQ-13", "E05-REQ-14", "E05-REQ-15"]
+invariants = ["INV-1", "INV-2", "INV-6", "INV-15", "INV-17", "INV-20"]
+context = [
+  "_bmad-output/initiative-geokontrol/tickets/epic-seguimiento-en-vivo/arch-epic-seguimiento-en-vivo/arch-epic-seguimiento-en-vivo.md",
+  "_bmad-output/initiative-geokontrol/tickets/epic-seguimiento-en-vivo/arch-epic-seguimiento-en-vivo/contract.yaml",
+  "_bmad-output/initiative-geokontrol/tickets/epic-agrupacion-y-asignacion/arch-epic-agrupacion-y-asignacion/contract.yaml",
+  "_bmad-output/initiative-geokontrol/E07-dispositivos/hoja-de-instalacion.md",
+]
+references = [
+  "parent - _bmad-output/initiative-geokontrol/tickets/epic-seguimiento-en-vivo/epic-seguimiento-en-vivo.md, Requirements (E05-REQ-01..15)",
+  "architecture - _bmad-output/initiative-geokontrol/tickets/epic-seguimiento-en-vivo/arch-epic-seguimiento-en-vivo/arch-epic-seguimiento-en-vivo.md#story-seam-contracts (ingesta y puente de protocolo)",
+  "architecture - _bmad-output/initiative-geokontrol/tickets/epic-seguimiento-en-vivo/arch-epic-seguimiento-en-vivo/arch-epic-seguimiento-en-vivo.md#invariants-and-decisions (AD-29, AD-30, AD-40, AD-41)",
+  "architecture - _bmad-output/initiative-geokontrol/tickets/epic-seguimiento-en-vivo/arch-epic-seguimiento-en-vivo/arch-epic-seguimiento-en-vivo.md#data-schema-and-migrations (devices, telemetry_points, cuarentena, cursor y corridas)",
+  "contract - _bmad-output/initiative-geokontrol/tickets/epic-seguimiento-en-vivo/arch-epic-seguimiento-en-vivo/contract.yaml, grupos ingesta, automation y tables_created_by_this_epic",
+  "schema - _bmad-output/initiative-geokontrol/tickets/epic-seguimiento-en-vivo/arch-epic-seguimiento-en-vivo/contract.yaml, tables_created_by_this_epic (devices, telemetry_points, telemetry_quarantine, ingest_cursors, ingest_runs)",
+  "checklist - _bmad-output/initiative-geokontrol/E07-dispositivos/hoja-de-instalacion.md, section Puerta entre fases",
+]
+after = ["epic-agrupacion-y-asignacion", "epic-catalogos-operativos"]
+hitl = true
+risk = "high"
+refine = true
+
+[[entry]]
+id = 2
+type = "story"
+title = "Mapa en vivo y tablero en streaming"
+description = "El supervisor abre el tablero y ve cada unidad activa con su posición viva, su fuente y su estado de reporte, actualizada por un flujo de eventos que reemplaza el sondeo de treinta segundos del despacho; los puntos atrasados entran sin mover el camión en pantalla."
+verify = "Con dos equipos reportando, el tablero muestra su posición y su fuente, se actualiza por el flujo sin sondeo, un punto de dos días atrás entra a la historia sin mover la posición viva, y un punto del teléfono cubierto por el localizador se guarda sin moverla."
+covers = ["E05-REQ-16", "E05-REQ-17", "E05-REQ-18", "E05-REQ-19", "E05-REQ-20", "E05-REQ-21", "E05-REQ-22", "E05-REQ-23", "E05-REQ-24", "E05-REQ-25"]
+okrs = ["OKR-3"]
+invariants = ["INV-1", "INV-6", "INV-15"]
+context = [
+  "_bmad-output/initiative-geokontrol/tickets/epic-seguimiento-en-vivo/arch-epic-seguimiento-en-vivo/arch-epic-seguimiento-en-vivo.md",
+  "_bmad-output/initiative-geokontrol/tickets/epic-seguimiento-en-vivo/arch-epic-seguimiento-en-vivo/contract.yaml",
+  "_bmad-output/initiative-geokontrol/ux-system-geokontrol/DESIGN.md",
+  "_bmad-output/initiative-geokontrol/ux-system-geokontrol/EXPERIENCE.md",
+  "_bmad-output/initiative-geokontrol/tickets/epic-agrupacion-y-asignacion/ux-epic-agrupacion-y-asignacion/EXPERIENCE.md",
+]
+references = [
+  "parent - _bmad-output/initiative-geokontrol/tickets/epic-seguimiento-en-vivo/epic-seguimiento-en-vivo.md, Requirements (E05-REQ-16..25)",
+  "architecture - _bmad-output/initiative-geokontrol/tickets/epic-seguimiento-en-vivo/arch-epic-seguimiento-en-vivo/arch-epic-seguimiento-en-vivo.md#story-seam-contracts (posición viva y mapa)",
+  "architecture - _bmad-output/initiative-geokontrol/tickets/epic-seguimiento-en-vivo/arch-epic-seguimiento-en-vivo/arch-epic-seguimiento-en-vivo.md#invariants-and-decisions (AD-4, AD-31, AD-32, AD-33, AD-40)",
+  "contract - _bmad-output/initiative-geokontrol/tickets/epic-seguimiento-en-vivo/arch-epic-seguimiento-en-vivo/contract.yaml, grupos posicion_viva, stream_events y constants",
+  "design - _bmad-output/initiative-geokontrol/ux-system-geokontrol/DESIGN.md#colors y #components",
+  "design - _bmad-output/initiative-geokontrol/ux-system-geokontrol/EXPERIENCE.md#state-patterns",
+  "design - _bmad-output/initiative-geokontrol/tickets/epic-agrupacion-y-asignacion/ux-epic-agrupacion-y-asignacion/EXPERIENCE.md#component-patterns",
+  "schema - _bmad-output/initiative-geokontrol/tickets/epic-seguimiento-en-vivo/arch-epic-seguimiento-en-vivo/contract.yaml, tables_created_by_this_epic (unit_live_position, unit_reporting, unit_geofence_state, trip_live, telemetry_stream_seq, geofences, geofence_events, alerts)",
+  "architecture - _bmad-output/initiative-geokontrol/tickets/epic-agrupacion-y-asignacion/arch-epic-agrupacion-y-asignacion/arch-epic-agrupacion-y-asignacion.md#invariants-and-decisions (AD-26)",
+]
+after = [1]
+hitl = false
+risk = "medium"
+refine = true
+
+[[entry]]
+id = 3
+type = "story"
+title = "Geocercas, arranque por salida y alertas"
+description = "El ingestor evalúa cada punto que avanza la posición viva contra el corredor, las paradas y el corralón: registra los cruces como evidencia, arranca el viaje asignado cuando la unidad sale, abre las siete alertas del tablero con una sola activa por condición y deja que el supervisor las resuelva con autor y hora."
+verify = "Una unidad que sale del corralón arranca su viaje asignado; salir del corredor abre una sola alerta que se resuelve al volver; el arribo a una parada la resuelve sin mover el pedido; un viaje que arranca mudo abre su aviso; y una noche sin entrada al corralón abre la suya."
+covers = ["E05-REQ-26", "E05-REQ-27", "E05-REQ-28", "E05-REQ-29", "E05-REQ-30", "E05-REQ-31", "E05-REQ-32", "E05-REQ-33", "E05-REQ-34", "E05-REQ-35", "E05-REQ-36", "E05-REQ-37", "E05-REQ-38", "E05-REQ-39"]
+okrs = ["OKR-3"]
+invariants = ["INV-3", "INV-4", "INV-13", "INV-15"]
+context = [
+  "_bmad-output/initiative-geokontrol/tickets/epic-seguimiento-en-vivo/arch-epic-seguimiento-en-vivo/arch-epic-seguimiento-en-vivo.md",
+  "_bmad-output/initiative-geokontrol/tickets/epic-seguimiento-en-vivo/arch-epic-seguimiento-en-vivo/contract.yaml",
+  "_bmad-output/initiative-geokontrol/tickets/epic-agrupacion-y-asignacion/arch-epic-agrupacion-y-asignacion/contract.yaml",
+  "_bmad-output/initiative-geokontrol/ux-system-geokontrol/EXPERIENCE.md",
+]
+references = [
+  "parent - _bmad-output/initiative-geokontrol/tickets/epic-seguimiento-en-vivo/epic-seguimiento-en-vivo.md, Requirements (E05-REQ-26..39)",
+  "architecture - _bmad-output/initiative-geokontrol/tickets/epic-seguimiento-en-vivo/arch-epic-seguimiento-en-vivo/arch-epic-seguimiento-en-vivo.md#component-and-state-flows (evaluación por punto, cierre automático)",
+  "architecture - _bmad-output/initiative-geokontrol/tickets/epic-seguimiento-en-vivo/arch-epic-seguimiento-en-vivo/arch-epic-seguimiento-en-vivo.md#invariants-and-decisions (AD-35, AD-36, AD-39)",
+  "contract - _bmad-output/initiative-geokontrol/tickets/epic-seguimiento-en-vivo/arch-epic-seguimiento-en-vivo/contract.yaml, grupos alertas, settings y constants",
+  "architecture - _bmad-output/initiative-geokontrol/tickets/epic-agrupacion-y-asignacion/arch-epic-agrupacion-y-asignacion/arch-epic-agrupacion-y-asignacion.md#invariants-and-decisions (AD-21, AD-23, AD-27)",
+  "contract - _bmad-output/initiative-geokontrol/tickets/epic-agrupacion-y-asignacion/arch-epic-agrupacion-y-asignacion/contract.yaml, sección especial de paradas y start-by-unit",
+  "design - _bmad-output/initiative-geokontrol/ux-system-geokontrol/EXPERIENCE.md#state-patterns",
+]
+after = [2]
+hitl = false
+risk = "high"
+refine = true
+
+[[entry]]
+id = 4
+type = "story"
+title = "Jornada de la unidad y viaje en vivo"
+description = "El supervisor abre la jornada de una unidad y una fecha y recibe, ya compuesta y ordenada por hora de origen, sus viajes, sus puntos con la fuente declarada, sus cruces de geocerca, sus alertas y su bitácora; abre un viaje y ve la próxima parada, el ETA vivo y la demora sin que el plan se mueva."
+verify = "La jornada de una unidad con treinta días sembrados responde en menos de un segundo, ordenada por hora de origen y con la fuente en cada punto; el ETA vivo de un viaje aparece en su proyección y el ETA planeado de las paradas no cambia."
+covers = ["E05-REQ-40", "E05-REQ-41", "E05-REQ-42", "E05-REQ-43", "E05-REQ-44", "E05-REQ-45", "E05-REQ-46"]
+okrs = ["OKR-1"]
+invariants = ["INV-1", "INV-9", "INV-10", "INV-11", "INV-13", "INV-15"]
+context = [
+  "_bmad-output/initiative-geokontrol/tickets/epic-seguimiento-en-vivo/arch-epic-seguimiento-en-vivo/arch-epic-seguimiento-en-vivo.md",
+  "_bmad-output/initiative-geokontrol/tickets/epic-seguimiento-en-vivo/arch-epic-seguimiento-en-vivo/contract.yaml",
+  "_bmad-output/initiative-geokontrol/ux-system-geokontrol/DESIGN.md",
+  "_bmad-output/initiative-geokontrol/ux-system-geokontrol/EXPERIENCE.md",
+  "_bmad-output/initiative-geokontrol/tickets/epic-agrupacion-y-asignacion/ux-epic-agrupacion-y-asignacion/EXPERIENCE.md",
+]
+references = [
+  "parent - _bmad-output/initiative-geokontrol/tickets/epic-seguimiento-en-vivo/epic-seguimiento-en-vivo.md, Requirements (E05-REQ-40..46)",
+  "architecture - _bmad-output/initiative-geokontrol/tickets/epic-seguimiento-en-vivo/arch-epic-seguimiento-en-vivo/arch-epic-seguimiento-en-vivo.md#story-seam-contracts (jornada de la unidad)",
+  "architecture - _bmad-output/initiative-geokontrol/tickets/epic-seguimiento-en-vivo/arch-epic-seguimiento-en-vivo/arch-epic-seguimiento-en-vivo.md#invariants-and-decisions (AD-31, AD-34)",
+  "architecture - _bmad-output/initiative-geokontrol/tickets/epic-seguimiento-en-vivo/arch-epic-seguimiento-en-vivo/arch-epic-seguimiento-en-vivo.md#context-and-inherited-spine (cómo se verifica KR-1.1)",
+  "contract - _bmad-output/initiative-geokontrol/tickets/epic-seguimiento-en-vivo/arch-epic-seguimiento-en-vivo/contract.yaml, grupos jornada, dtos UnitJourney y TripLiveStatus",
+  "design - _bmad-output/initiative-geokontrol/ux-system-geokontrol/EXPERIENCE.md#key-flows",
+  "design - _bmad-output/initiative-geokontrol/tickets/epic-agrupacion-y-asignacion/ux-epic-agrupacion-y-asignacion/EXPERIENCE.md#information-architecture",
+]
+after = [2, 3]
+hitl = false
+risk = "medium"
+refine = true
+
+[[entry]]
+id = 5
+type = "story"
+title = "Cierre del viaje y veredicto de continuidad"
+description = "El viaje se cierra solo al volver al corralón dentro de la compuerta o a mano por el supervisor, con hora del hecho y sin duplicar el escritor; al cerrar guarda su veredicto de continuidad con la cobertura y el umbral vigentes, y la telemetría atrasada lo corrige mientras la ventana siga abierta y lo congela cuando vence."
+verify = "Un viaje de dos horas que vuelve cuarenta minutos antes del regreso planeado no cierra y abre su sugerencia; uno que vuelve a cincuenta minutos del regreso cierra; uno que no vuelve abre el aviso de dos horas sin duplicar la sugerencia; y un viaje del viernes con puntos que llegan el lunes cambia a completo dentro de la ventana y ya no cambia al congelarse."
+covers = ["E05-REQ-47", "E05-REQ-48", "E05-REQ-49", "E05-REQ-50", "E05-REQ-51", "E05-REQ-52", "E05-REQ-53", "E05-REQ-54", "E05-REQ-55", "E05-REQ-56", "E05-REQ-57", "E05-REQ-58", "E05-REQ-59", "E05-REQ-60"]
+okrs = ["OKR-1", "OKR-3"]
+invariants = ["INV-5", "INV-6", "INV-9", "INV-15"]
+context = [
+  "_bmad-output/initiative-geokontrol/tickets/epic-seguimiento-en-vivo/arch-epic-seguimiento-en-vivo/arch-epic-seguimiento-en-vivo.md",
+  "_bmad-output/initiative-geokontrol/tickets/epic-seguimiento-en-vivo/arch-epic-seguimiento-en-vivo/contract.yaml",
+  "_bmad-output/initiative-geokontrol/tickets/epic-agrupacion-y-asignacion/arch-epic-agrupacion-y-asignacion/arch-epic-agrupacion-y-asignacion.md",
+  "_bmad-output/initiative-geokontrol/tickets/epic-agrupacion-y-asignacion/arch-epic-agrupacion-y-asignacion/contract.yaml",
+]
+references = [
+  "parent - _bmad-output/initiative-geokontrol/tickets/epic-seguimiento-en-vivo/epic-seguimiento-en-vivo.md, Requirements (E05-REQ-47..60)",
+  "architecture - _bmad-output/initiative-geokontrol/tickets/epic-seguimiento-en-vivo/arch-epic-seguimiento-en-vivo/arch-epic-seguimiento-en-vivo.md#component-and-state-flows (estados del viaje, cierre automático, veredicto y puntos atrasados)",
+  "architecture - _bmad-output/initiative-geokontrol/tickets/epic-seguimiento-en-vivo/arch-epic-seguimiento-en-vivo/arch-epic-seguimiento-en-vivo.md#invariants-and-decisions (AD-37, AD-38, AD-39)",
+  "contract - _bmad-output/initiative-geokontrol/tickets/epic-seguimiento-en-vivo/arch-epic-seguimiento-en-vivo/contract.yaml, grupos cierre, automation.jobs y settings",
+  "architecture - _bmad-output/initiative-geokontrol/tickets/epic-agrupacion-y-asignacion/arch-epic-agrupacion-y-asignacion/arch-epic-agrupacion-y-asignacion.md#invariants-and-decisions (AD-21, AD-23, AD-27)",
+  "contract - _bmad-output/initiative-geokontrol/tickets/epic-agrupacion-y-asignacion/arch-epic-agrupacion-y-asignacion/contract.yaml, estados del viaje y delivery_alert_minutes",
+  "schema - _bmad-output/initiative-geokontrol/tickets/epic-seguimiento-en-vivo/arch-epic-seguimiento-en-vivo/contract.yaml, tables_created_by_this_epic (trip_verdicts y las alteraciones de trips y company_settings)",
+]
+after = [3]
+hitl = false
+risk = "high"
+refine = true

@@ -1,0 +1,454 @@
+contract: geokontrol-e05-telemetria
+version: 1.0.0
+epic: epic-seguimiento-en-vivo
+status: final
+design: arch-epic-seguimiento-en-vivo.md
+decisions: [AD-29, AD-30, AD-31, AD-32, AD-33, AD-34, AD-35, AD-36, AD-37, AD-38, AD-39, AD-40, AD-41]
+owners:
+  producer: E05 (apps/worker • ingesta; apps/api • consulta, flujo vivo, ETA y cierre)
+  consumers:
+    - E02 (despacho • retira el sondeo de /despacho y lee el estado del viaje)
+    - E03 (app del operador • escribe puntos del teléfono por el normalizador compartido)
+    - E04 (combustible • kilómetros y paradas)
+    - E06 (análisis • veredicto de continuidad)
+    - E07 (dispositivos • administra devices sobre el esquema de AD-41)
+    - E08 (análisis • trayectoria real contra ruta planeada)
+  required_by: []
+inherits:
+  contracts:
+    - contract: geokontrol-e01-comercial-auth
+      version: 1.1.0
+      notes: "Reutiliza el sobre de errores, la cookie gk_session, los roles y el plugin de auth con config.auth='internal'. Reutiliza la clave y la política de uso de Google Maps de AD-19."
+    - contract: geokontrol-e02-despacho
+      version: 1.0.0
+      notes: "Consume trips, trip_stops, trip_planned_routes, dispatch_events y el contrato interno start-by-unit. No redefine tipos, enums ni constantes del despacho; delivery_alert_minutes = 20 sigue siendo de E02."
+conventions:
+  id_format: uuidv7
+  timestamps: utc_iso8601
+  timezone_env: APP_TIMEZONE
+  coordinates: "NUMERIC(9,6) en base, number en JSON"
+  coordinate_order: "JSON usa { lat, lng }; la polilínea guardada es [{ lat, lng }]"
+  error_envelope:
+    code: string
+    message: string
+    fields: "Record<string, string[]> (optional)"
+  isolation: "Sin columna de empresa (AD-1). El límite es el despliegue."
+  append_only: "telemetry_points, telemetry_quarantine y geofence_events no admiten UPDATE ni DELETE (INV-17)."
+  sequence: "Un solo contador (telemetry_stream_seq) numera unit_live_position, alerts y trip_live; se toma al inicio de la transacción de escritura y crece en orden de confirmación (AD-32)."
+roles:
+  write: [supervisor]
+  read: [supervisor, dueno]
+  internal: "X-Internal-Token contra INTERNAL_API_TOKEN (Traccar y apps/worker)."
+enums:
+  telemetry_source:
+    - localizador
+    - telefono
+  geofence_kind:
+    - corredor
+    - parada
+    - corralon
+    - sitio
+  geofence_event:
+    - entrada
+    - salida
+  alert_type:
+    - arranque_sin_telemetria
+    - demora
+    - salida_de_corredor
+    - corralon_fuera_de_hora
+    - envios_abiertos
+    - cierre_sugerido
+    - viaje_sin_cerrar
+  alert_status:
+    - activa
+    - resuelta
+    - descartada
+  alert_resolution:
+    - atendido
+    - falso_positivo
+  trip_verdict:
+    - completo
+    - incompleto
+    - excluido
+  close_source:
+    - automatico
+    - manual
+  quarantine_reason:
+    - imei_sin_unidad
+    - payload_invalido
+    - fuera_de_ventana
+  device_status:
+    - reportando
+    - mudo
+    - sin_telemetria
+constants:
+  delivery_alert_minutes: 20
+  coverage_cell_minutes: 10
+  verdict_rule_version: 1
+  geofence_hysteresis_points: 2
+  geofence_hysteresis_minutes: 5
+  # El corredor usa estos dos con OR; el corralón exige ambos (close_dwell_minutes + close_evidence_points).
+  eta_recompute_seconds: 60
+  eta_recompute_distance_m: 200
+  stream_poll_ms: 2000
+  stream_heartbeat_ms: 15000
+  stream_session_recheck_ms: 300000
+  device_reporting_window_minutes: 15
+  start_telemetry_lookback_minutes: 60
+  start_no_telemetry_window_minutes: 30
+  sweep_interval_minutes: 5
+  sweep_overlap_minutes: 10
+  sweep_first_run_lookback_hours: 24
+  close_gate_min_minutes: 30
+  close_gate_ratio: 0.1
+  close_dwell_minutes: 5
+  close_evidence_points: 2
+  trip_unclosed_hours: 2
+  phone_max_accuracy_m: 100
+  notes:
+    delivery_alert_minutes: "Único umbral de demora; viene del contrato de E02 y no se redefine."
+    start_telemetry_lookback_minutes: "La salida del corralón arranca el viaje solo si ocurre hasta 60 min antes de la salida planeada."
+    coverage_cell_minutes: "La celda es de 10 y no de 5: con 300 s de cadencia detenida, una celda de 5 queda en el límite de Nyquist y un punto en el borde inventa huecos. Con 10 min entran dos puntos por celda."
+    close_gate: "compuerta = planned_return_at - max(30 min, 10 % de la duración planeada). Antes de la compuerta se abre cierre_sugerido y decide el supervisor; el plan no se mueve con el viaje en_curso."
+    phone_max_accuracy_m: "Un punto del teléfono con accuracy_m mayor que este valor se guarda con valid=false y no mueve la posición viva ni las geocercas."
+    trip_unclosed_hours: "Si planned_return_at + 2 h pasa y el viaje sigue en_curso, se abre viaje_sin_cerrar; sin esa alerta la unidad queda tomada por el índice de AD-21. El detail guarda lateMinutes y si la unidad sigue reportando."
+settings:
+  table: company_settings
+  id: 1
+  columns:
+    telemetry_corridor_width_m: 500
+    telemetry_stop_radius_m: 150
+    corralon_expected_arrival: "20:00"
+    corralon_tolerance_minutes: 90
+    verdict_min_coverage: 0.8
+    verdict_reconciliation_hours: 72
+  geofences:
+    corralon_radius_m: "200 (columna geofences.radius_m; único radio del sistema)"
+  env:
+    TELEMETRY_RETENTION_MONTHS: 36
+    TELEMETRY_STREAM_MAX_CLIENTS: 20
+    TELEMETRY_STREAM_POLL_MS: 2000
+    TRACCAR_BASE_URL: http://traccar:8082
+    TRACCAR_API_TOKEN: "(secreto, no en repositorio)"
+dtos:
+  TraccarForwardedPosition:
+    device:
+      id: "number (interno de Traccar; se descarta)"
+      uniqueId: "string (IMEI; identidad del equipo)"
+    position:
+      id: "number (interno de Traccar; se descarta)"
+      deviceId: "number (interno de Traccar; se descarta)"
+      fixTime: "YYYY-MM-DDTHH:mm:ss.SSSZ"
+      latitude: number
+      longitude: number
+      speed: "number (nudos, entrada)"
+      course: number | null
+      valid: boolean
+      attributes:
+        ignition: boolean | null
+  IngestRequest:
+    anyOf:
+      - TraccarForwardedPosition
+      - "{ positions: TraccarForwardedPosition[] (1..500) }"
+  IngestSummary:
+    accepted: number
+    duplicated: number
+    quarantined: number
+  ReportingStatus:
+    lastSeenAt: utc_iso8601 | null
+    lastValidPointAt: utc_iso8601 | null
+    lastSource: telemetry_source | null
+    status: device_status
+  LivePosition:
+    lat: number
+    lng: number
+    originTime: utc_iso8601
+    source: telemetry_source
+    speedKmh: number | null
+    headingDeg: number | null
+    ignition: boolean | null
+    ageSeconds: number
+    seq: number
+  UnitLive:
+    unitId: uuid
+    code: string
+    plate: string | null
+    position: LivePosition | null
+    reporting: ReportingStatus
+  TripLiveStatus:
+    tripId: uuid
+    tripNumber: number
+    status: trip_status
+    nextStopId: uuid | null
+    etaAt: utc_iso8601 | null
+    delayMinutes: number | null
+    distanceRemainingM: number | null
+    coverageRatio: number | null
+    verdict: trip_verdict | null
+    computedAt: utc_iso8601 | null
+    seq: number
+  TelemetryAlert:
+    id: uuid
+    type: alert_type
+    status: alert_status
+    unitId: uuid
+    unitCode: string
+    tripId: uuid | null
+    tripStopId: uuid | null
+    openedAt: utc_iso8601
+    originTime: utc_iso8601
+    detail: object
+    seq: number
+    resolvedAt: utc_iso8601 | null
+    resolvedBy: uuid | null
+    resolutionNote: string | null
+  JourneyEntry:
+    kind: "punto | geocerca | alerta | viaje | entrega | bitacora"
+    originTime: utc_iso8601
+    payload: object
+  UnitJourney:
+    unit: CatalogUnit
+    date: "YYYY-MM-DD"
+    trips:
+      - tripId: uuid
+        tripNumber: number
+        status: trip_status
+        startedAt: utc_iso8601 | null
+        closedAt: utc_iso8601 | null
+        closeSource: close_source | null
+        verdict: trip_verdict | null
+        plannedRoute: "PlannedRoute | null"
+    points:
+      - lat: number
+        lng: number
+        at: utc_iso8601
+        source: telemetry_source
+        speedKmh: number | null
+        valid: boolean
+    entries: JourneyEntry[]
+    summary:
+      pointCount: number
+      distanceMeters: number
+      firstAt: utc_iso8601 | null
+      lastAt: utc_iso8601 | null
+  IngestStatus:
+    lastSweepRun:
+      id: uuid
+      startedAt: utc_iso8601
+      finishedAt: utc_iso8601 | null
+      devices: number
+      accepted: number
+      duplicated: number
+      quarantined: number
+      error: string | null
+    devices:
+      - imei: string
+        unitCode: "string | null (null: equipo sin unidad asignada)"
+        lastSeenAt: utc_iso8601 | null
+        lastPointAt: utc_iso8601 | null
+        status: device_status
+    quarantinedLast24h: number
+    corralonConfigured: boolean
+  CloseTripRequest:
+    closedAt: "utc_iso8601 (opcional; >= started_at y <= now)"
+    reason: string | null
+  ResolveAlertRequest:
+    resolution: alert_resolution
+    note: string | null
+stream_events:
+  snapshot:
+    data: "{ units: UnitLive[], alerts: TelemetryAlert[], trips: TripLiveStatus[], serverTime: utc_iso8601, seq: number }"
+    when: "siempre al abrir, también al reanudar"
+  position:
+    data: UnitLive
+  alert:
+    data: TelemetryAlert
+  trip:
+    data: TripLiveStatus
+  session:
+    data: "{ reason: 'revoked' | 'expired' | 'password_required' }"
+  id: "cada evento lleva id igual a seq"
+  resume: "Last-Event-ID o ?since=<seq>; el snapshot inicial hace que un cursor viejo no pierda estado"
+  rules:
+    - "Un punto atrasado no emite position (INV-6)."
+    - "La resolución de una alerta consume seq y emite alert."
+    - "La sesión se revalida cada 5 min sin sliding; si se revoca, se emite session y se cierra."
+endpoints:
+  ingesta:
+    - method: POST
+      path: /api/v1/internal/telemetry/positions
+      auth: internal_token
+      header: "X-Internal-Token: ${INTERNAL_API_TOKEN} (o HTTP Basic con el mismo token como contraseña)"
+      never: "El token no viaja en la URL ni en query string."
+      request: IngestRequest
+      response_200: IngestSummary
+      errors: [401 UNAUTHORIZED, 400 VALIDATION_ERROR]
+      idempotent: true
+      notes: "Responde 200 solo tras confirmar. Un equipo sin unidad resuelta se cuarentena y no es 4xx (D-6). El IMEI sale de device.uniqueId; position.id y position.deviceId se descartan."
+    - method: GET
+      path: /api/v1/telemetry/ingest/status
+      roles: [supervisor, dueno]
+      response_200: IngestStatus
+  posicion_viva:
+    - method: GET
+      path: /api/v1/telemetry/units
+      roles: [supervisor, dueno]
+      response_200: "{ units: UnitLive[], serverTime: utc_iso8601, seq: number }"
+      notes: "Lee unit_live_position y devices.last_seen_at. Nunca la tabla histórica ni trip_stops.eta_at."
+    - method: GET
+      path: /api/v1/telemetry/stream
+      roles: [supervisor, dueno]
+      response_200: "text/event-stream"
+      errors: [401 UNAUTHORIZED, 503 STREAM_UNAVAILABLE]
+      notes: "Sin encode gzip en el proxy. Revalida la sesión cada 5 min sin sliding. Máximo TELEMETRY_STREAM_MAX_CLIENTS conexiones."
+    - method: GET
+      path: /api/v1/telemetry/trips/:id/live
+      roles: [supervisor, dueno]
+      response_200: TripLiveStatus
+      errors: [404 TRIP_NOT_FOUND]
+      notes: "ETA vivo calculado en apps/api (INV-13, AD-34); no toca trip_stops.eta_at."
+  jornada:
+    - method: GET
+      path: /api/v1/telemetry/units/:id/journey
+      roles: [supervisor, dueno]
+      query: "{ date?: 'YYYY-MM-DD' (default hoy en APP_TIMEZONE) }"
+      response_200: UnitJourney
+      errors: [404 TELEMETRY_UNIT_UNKNOWN]
+      notes: "Jornada compuesta y ordenada por hora de origen: viajes, puntos con la preferencia de fuente ya aplicada, geocercas, alertas y dispatch_events (KR-1.1)."
+    - method: GET
+      path: /api/v1/telemetry/trips/:id/track
+      roles: [supervisor, dueno]
+      response_200: "{ tripId: uuid, points: Array<{ lat: number, lng: number, at: utc_iso8601, source: telemetry_source, valid: boolean }> }"
+      errors: [404 TRIP_NOT_FOUND]
+      notes: "Trayectoria real ordenada por hora de origen, con la fuente declarada. Es la lectura que E08 comparará contra el plan."
+  alertas:
+    - method: GET
+      path: /api/v1/telemetry/alerts
+      roles: [supervisor, dueno]
+      query: "{ status?: alert_status (default activa), since?: number (seq), limit?: number (default 100, max 500) }"
+      response_200: "{ items: TelemetryAlert[], counts: { activa: number } }"
+    - method: POST
+      path: /api/v1/telemetry/alerts/:id/resolve
+      roles: [supervisor]
+      request: ResolveAlertRequest
+      response_200: TelemetryAlert
+      errors: [404 ALERT_NOT_FOUND, 409 ALERT_ALREADY_RESOLVED]
+      effects: "resolution=atendido deja status=resuelta; resolution=falso_positivo deja status=descartada; ambas guardan resolved_at, resolved_by y resolution_note (INV-3)"
+  cierre:
+    - method: POST
+      path: /api/v1/dispatch/trips/:id/close
+      roles: [supervisor]
+      request: CloseTripRequest
+      response_200: TripDetail
+      errors: [400 VALIDATION_ERROR, 404 TRIP_NOT_FOUND, 409 TRIP_NOT_CLOSABLE, 409 TRIP_ALREADY_CLOSED]
+      transactional: true
+      effects: "status=cerrado, closed_at, closed_by, close_source=manual, dispatch_events:trip_closed con { reason, openOrders }, cálculo del veredicto"
+      notes: "Solo con status=en_curso. closedAt anterior a started_at o futuro responde 400 con fields.closedAt (INV-18). El cierre automático no tiene endpoint: lo escribe el ingestor con closed_by NULL, close_source=automatico y sin fila en dispatch_events."
+automation:
+  push:
+    producer: Traccar (JSON forwarding, una posición por petición)
+    target: POST /api/v1/internal/telemetry/positions
+    auth: X-Internal-Token
+    retry: "Traccar reintenta si no recibe 2xx; el duplicado es inofensivo"
+    verify: "El mapeo de campos se confirma contra la versión fijada de Traccar; prueba de humo con la hoja de instalación de E07."
+  sweep:
+    process: apps/worker
+    interval: 5 min bajo pg_try_advisory_lock
+    source: "GET {TRACCAR_BASE_URL}/api/positions?deviceId&from&to"
+    window: "last_origin_time - 10 min; now - 24 h si el equipo no tiene cursor"
+    cursor: ingest_cursors (en base, avanza solo tras confirmar)
+    logs: ingest_runs
+    excluded: "No calcula ETA ni escribe trip_live (requiere OSRM, solo disponible en apps/api)."
+  partitions:
+    process: apps/worker
+    when: "al arrancar y una vez al día"
+    creates: "telemetry_points del mes en curso y del siguiente"
+    retention: "TELEMETRY_RETENTION_MONTHS (36) antes de desprender y archivar; nunca DELETE"
+  start_and_close:
+    start:
+      trigger: "salida del corralón con viaje asignado y origin_time >= planned_departure_at - 60 min"
+      call: "startTripByUnit (en proceso desde apps/api; por contrato interno desde apps/worker)"
+      idempotent: true
+    close:
+      trigger: "entrada sostenida al corralón: 2 puntos y 5 min de permanencia, de cualquier fuente; la ignición no participa"
+      gate: "solo cierra si origin_time >= planned_return_at - max(30 min, 10 % de la duración planeada); por debajo abre cierre_sugerido"
+      writer: "closeTrip, una sola función; closed_by NULL y sin dispatch_events"
+      closed_at: "origin_time del punto que completó la evidencia"
+      pending_alerts: "cierre_sugerido al entrar antes de la compuerta; viaje_sin_cerrar a las 2 h de planned_return_at si el viaje sigue en_curso y no hay un cierre_sugerido activo del mismo viaje"
+  jobs:
+    - name: recálculo de veredicto
+      when: "tras un barrido que insertó puntos atrasados dentro de [started_at, closed_at]"
+      guard: "trip_verdicts.frozen_at IS NULL"
+    - name: congelamiento de veredicto
+      when: "diario, fuera del horario operativo"
+      rule: "congela los viajes cerrados cuya ventana verdict_reconciliation_hours ya venció"
+    - name: aviso de corralón fuera de hora
+      when: "diario, tras corralon_expected_arrival + corralon_tolerance_minutes"
+      rule: "abre corralon_fuera_de_hora si no hay geofence_events de entrada ese día"
+tables_created_by_this_epic:
+  migrations:
+    - file: infra/migrations/202612110001_telemetry_devices.sql
+      tables: [devices]
+    - file: infra/migrations/202612110002_telemetry_points.sql
+      tables: [telemetry_points, telemetry_quarantine, ingest_cursors, ingest_runs]
+    - file: infra/migrations/202612110003_telemetry_live.sql
+      tables: [unit_live_position, unit_reporting, unit_geofence_state, trip_live, telemetry_stream_seq]
+    - file: infra/migrations/202612110004_telemetry_geofences_alerts.sql
+      tables: [geofences, geofence_events, alerts]
+    - file: infra/migrations/202612110005_trip_verdicts.sql
+      tables: [trip_verdicts]
+      alters:
+        - "trips + closed_by, close_source, trips_close_coherent"
+        - "company_settings + telemetry_corridor_width_m, telemetry_stop_radius_m, corralon_expected_arrival, corralon_tolerance_minutes, verdict_min_coverage, verdict_reconciliation_hours"
+  invariants_enforced_in_schema:
+    - "UNIQUE (origin_time, content_hash) ON telemetry_points -> idempotencia de D-5 / AD-29"
+    - "TRIGGER BEFORE UPDATE OR DELETE/TRUNCATE ON telemetry_points -> INV-17"
+    - "PRIMARY KEY (id, origin_time) + PARTITION BY RANGE (origin_time) -> retención por partición (INV-20, AD-3)"
+    - "UNIQUE (imei) ON devices -> una identidad por equipo"
+    - "UNIQUE INDEX (dedupe_key) ON alerts WHERE status='activa' -> una alerta activa por condición (AD-36)"
+    - "UNIQUE (geofence_key, unit_id, event, origin_time) ON geofence_events -> evaluación idempotente"
+    - "CHECK (status='cerrado') = (closed_at IS NOT NULL) ON trips -> cierre coherente (AD-37)"
+    - "CHECK verdict='excluido' exige exclusion_reason ON trip_verdicts -> INV-9"
+    - "CHECK (id = 1) ON telemetry_stream_seq -> un solo contador por despliegue"
+  schema_ownership:
+    rule: "E05 fija devices; E07 lo administra sin cambiar el tipo ni la nulabilidad de imei, unit_id, is_active, last_seen_at, last_point_at (AD-41)."
+    read_by_e05:
+      devices: [id, imei, unit_id, is_active, last_seen_at, last_point_at]
+      units: [id, code, plate, is_active]
+      trips: [id, trip_number, status, started_at, closed_at, close_source, operational_date]
+      trip_stops: [id, trip_id, sequence, lat, lng, eta_at]
+      trip_planned_routes: [trip_id, version, is_current, geometry]
+      company_settings: [dist_center_lat, dist_center_lng, telemetry_corridor_width_m, telemetry_stop_radius_m, corralon_expected_arrival, corralon_tolerance_minutes, verdict_min_coverage, verdict_reconciliation_hours]
+    written_by_e05:
+      trips: [status, closed_at, closed_by, close_source]
+      dispatch_events: "event_type=trip_closed, solo en el cierre manual"
+      devices: [unit_id, is_active, last_seen_at, last_point_at]
+error_codes_added:
+  - TRIP_NOT_CLOSABLE
+  - TRIP_ALREADY_CLOSED
+  - ALERT_NOT_FOUND
+  - ALERT_ALREADY_RESOLVED
+  - TELEMETRY_UNIT_UNKNOWN
+  - CORRALON_NOT_CONFIGURED
+  - STREAM_UNAVAILABLE
+reused_error_codes:
+  - TRIP_NOT_FOUND
+  - UNAUTHORIZED
+  - FORBIDDEN
+  - VALIDATION_ERROR
+  - ROUTE_UNAVAILABLE
+reserved_for_other_epics:
+  - epic: E02
+    item: "El aviso de viaje asignado sin arrancar (20 min) sigue siendo de E02; E05 solo retira el sondeo de 30 s."
+  - epic: E03
+    item: "Sincronización del teléfono y cola sin conexión: llama al normalizador compartido, no escribe por su cuenta (AD-8, AD-30). El clientId del dispositivo es la identidad del punto del teléfono en la llave de contenido."
+  - epic: E04
+    item: "Kilómetros y paradas por gasolinera a partir de telemetry_points."
+  - epic: E06
+    item: "Comparación entre periodos leyendo trip_verdicts, sin recalcular el veredicto."
+  - epic: E07
+    item: "Alta, baja, ICCID, firmware y salud de devices sobre el esquema de AD-41."
+  - epic: E08
+    item: "Comparación de trip_planned_routes contra GET /telemetry/trips/:id/track."
+  - epic: E09
+    item: "Edición del corralón (geofences) y de los seis parámetros de company_settings que fija AD-39."
