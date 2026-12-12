@@ -3,7 +3,7 @@ title: 'Mapa en vivo y tablero en streaming'
 type: feature
 ticket: '2'
 created: '2026-12-12'
-status: built
+status: done
 baseline_revision: '4a6a3b638c49ed29176de5b7005485d62f7266ba'
 route: 'full'
 route_source: 'auto'
