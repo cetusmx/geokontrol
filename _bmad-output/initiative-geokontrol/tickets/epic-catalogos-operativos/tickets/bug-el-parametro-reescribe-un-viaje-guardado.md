@@ -41,7 +41,7 @@ El recálculo de la conclusión de la cancelación congela el pin y los minutos 
 ## Acceptance Criteria
 
 - **BUG-01 — Minutos de entrega intactos:** WHEN el supervisor concluye una cancelación de un viaje guardado, el sistema shall conservar los minutos de servicio guardados de cada parada de entrega.
-- **BUG-02 — Minutos en la versión nueva:** WHEN el supervisor concluye una cancelación de un viaje guardado, el sistema shall registrar en la versión nueva de la ruta los minutos guardados de cada parada que permanece.
+- **BUG-02 — Minutos en la versión nueva:** WHEN el supervisor concluye una cancelación, el sistema shall registrar en la versión nueva los minutos guardados de cada parada que permanece.
 - **BUG-03 — Sin recálculo por el parámetro:** WHEN solo cambia el tiempo de servicio, el sistema shall no modificar ningún viaje guardado.
 - **BUG-04 — Parámetro vigente al guardar:** WHEN un viaje se guarda por primera vez, el sistema shall sumar el tiempo de servicio vigente a cada parada de entrega.
 - **BUG-05 — Regresión de la costura:** WHEN la suite corre la conclusión de una cancelación después de cambiar el parámetro, la prueba shall fallar sin el arreglo y pasar con él.
