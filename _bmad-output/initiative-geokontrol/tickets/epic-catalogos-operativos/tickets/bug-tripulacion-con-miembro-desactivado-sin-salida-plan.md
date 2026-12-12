@@ -3,7 +3,7 @@ title: 'La tripulación no se corrige con un miembro desactivado (9.5)'
 type: bugfix
 ticket: '5'
 created: '2026-12-11'
-status: built
+status: done
 baseline_revision: '974f4cb649932d3c49a1dc3d87f87f54758edffa'
 route: full
 route_source: auto
