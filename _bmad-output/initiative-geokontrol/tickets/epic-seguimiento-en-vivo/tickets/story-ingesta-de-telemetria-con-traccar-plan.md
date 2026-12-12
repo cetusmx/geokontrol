@@ -3,7 +3,7 @@ title: 'Ingesta de telemetría con Traccar'
 type: feature
 ticket: '1'
 created: '2026-12-11'
-status: built
+status: done
 baseline_revision: 'f588e6f74b431c2bfab2ce9b9bc34814a6b1edc9'
 route: 'full'
 route_source: 'auto'

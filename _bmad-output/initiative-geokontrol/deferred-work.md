@@ -42,3 +42,7 @@
 - source_plan: `_bmad-output/initiative-geokontrol/tickets/epic-seguimiento-en-vivo/tickets/story-ingesta-de-telemetria-con-traccar-plan.md`
   summary: El reenvío JSON de Traccar (reintentos ante 5xx y cabecera X-Internal-Token) no queda fijado en ningún artefacto del repositorio.
   evidence: Es configuración del panel de Traccar, no del compose (AD-40), y la tarea humana de la historia —fijar la versión, configurar el reenvío por túnel y congelar la captura— la cubre; el plan solo puede verificar el contrato de entrada, no los parámetros del panel.
+
+- source_plan: `_bmad-output/initiative-geokontrol/tickets/epic-seguimiento-en-vivo/tickets/story-ingesta-de-telemetria-con-traccar-plan.md`
+  summary: Sustituir el fixture sintético de ingesta por la captura real del primer reenvío de un FMC130 y fijar en el despliegue la `TRACCAR_VERSION` verificada.
+  evidence: `packages/telemetry/test/fixtures/traccar-forwarded-position.json` se construyó desde el DTO del contrato y su README dice que la captura real lo reemplaza; la historia se cerró en `done` el 2026-12-12 (decisión en su Notes) con esa tarea humana pendiente, y la sustitución solo puede ocurrir en la puerta Fase 1 de E07 (`hoja-de-instalacion.md`), cuando exista el equipo en sitio.
