@@ -3,7 +3,7 @@ title: 'El parámetro del despacho reescribe un viaje ya guardado (9.4)'
 type: bugfix
 ticket: '4'
 created: '2026-12-11'
-status: built
+status: done
 baseline_revision: 'f7133751b52a0d2c2ed181d88b389c0c52c8b530'
 route: oneshot
 route_source: auto
