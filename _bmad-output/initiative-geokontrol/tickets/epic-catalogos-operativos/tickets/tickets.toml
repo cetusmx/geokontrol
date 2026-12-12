@@ -107,3 +107,57 @@ after = [1]
 hitl = false
 risk = "low"
 refine = true
+
+[[entry]]
+id = 4
+type = "bug"
+title = "El parámetro del despacho reescribe un viaje ya guardado"
+description = "Al concluir una cancelación, el recálculo del viaje relee el tiempo de servicio vigente de las paradas de entrega, así que la parada restante cambia de minutos, la ruta guardada gana una versión nueva y el ETA se mueve sin que nadie edite el viaje."
+verify = "Con un viaje de dos entregas guardado a 20 minutos, subir el tiempo de servicio a 45 y concluir una cancelación deja la parada restante en 20 minutos, sin versión nueva de ruta y sin mover el ETA."
+covers = []
+invariants = []
+context = [
+  "_bmad-output/initiative-geokontrol/tickets/epic-agrupacion-y-asignacion/arch-epic-agrupacion-y-asignacion/arch-epic-agrupacion-y-asignacion.md",
+  "_bmad-output/initiative-geokontrol/tickets/epic-agrupacion-y-asignacion/arch-epic-agrupacion-y-asignacion/contract.yaml",
+  "docs/decisions/adr-congelar-pin-y-minutos-de-paradas-especiales.md",
+  "_bmad-output/initiative-geokontrol/tickets/epic-catalogos-operativos/epic-catalogos-operativos-retrospective.md",
+]
+references = [
+  "parent - _bmad-output/initiative-geokontrol/tickets/epic-catalogos-operativos/epic-catalogos-operativos.md, Requirements (E09-REQ-22)",
+  "retrospective - _bmad-output/initiative-geokontrol/tickets/epic-catalogos-operativos/epic-catalogos-operativos-retrospective.md, Findings F1 y Behavior verification",
+  "decision - docs/decisions/adr-congelar-pin-y-minutos-de-paradas-especiales.md",
+  "architecture - _bmad-output/initiative-geokontrol/tickets/epic-agrupacion-y-asignacion/arch-epic-agrupacion-y-asignacion/arch-epic-agrupacion-y-asignacion.md#invariants-and-decisions (AD-27)",
+  "contract - _bmad-output/initiative-geokontrol/tickets/epic-agrupacion-y-asignacion/arch-epic-agrupacion-y-asignacion/contract.yaml, conclusion de cancelacion del viaje",
+  "story - _bmad-output/initiative-geokontrol/tickets/epic-catalogos-operativos/tickets/story-parametros-del-despacho.md, Verification (E09-REQ-22, ruta guardada intacta)",
+]
+after = [3]
+hitl = false
+risk = "high"
+refine = true
+
+[[entry]]
+id = 5
+type = "bug"
+title = "La tripulación no se corrige con un miembro desactivado"
+description = "Al desactivar un ayudante u operador asignado a un viaje abierto, el panel no dibuja al inactivo, la corrección de tripulación de ese viaje devuelve 400 y el supervisor ya no puede cambiar ni al operador."
+verify = "Desactivar un ayudante asignado a un viaje abierto y corregir la tripulación: el panel muestra al asignado desactivado como removible, el guardado se acepta sin él y el cambio de operador queda con autor y hora."
+covers = []
+invariants = ["INV-19"]
+context = [
+  "_bmad-output/initiative-geokontrol/tickets/epic-agrupacion-y-asignacion/arch-epic-agrupacion-y-asignacion/arch-epic-agrupacion-y-asignacion.md",
+  "_bmad-output/initiative-geokontrol/tickets/epic-agrupacion-y-asignacion/arch-epic-agrupacion-y-asignacion/contract.yaml",
+  "_bmad-output/initiative-geokontrol/tickets/epic-agrupacion-y-asignacion/ux-epic-agrupacion-y-asignacion/EXPERIENCE.md",
+  "_bmad-output/initiative-geokontrol/tickets/epic-catalogos-operativos/epic-catalogos-operativos-retrospective.md",
+]
+references = [
+  "parent - _bmad-output/initiative-geokontrol/tickets/epic-catalogos-operativos/epic-catalogos-operativos.md, Requirements (E09-REQ-25)",
+  "epic - _bmad-output/initiative-geokontrol/tickets/epic-agrupacion-y-asignacion/epic-agrupacion-y-asignacion.md, Requirements (E02-REQ-23, E02-REQ-26) e Invariants (INV-19)",
+  "retrospective - _bmad-output/initiative-geokontrol/tickets/epic-catalogos-operativos/epic-catalogos-operativos-retrospective.md, Findings F2 y Behavior verification",
+  "design - _bmad-output/initiative-geokontrol/tickets/epic-agrupacion-y-asignacion/ux-epic-agrupacion-y-asignacion/EXPERIENCE.md#state-patterns",
+  "contract - _bmad-output/initiative-geokontrol/tickets/epic-agrupacion-y-asignacion/arch-epic-agrupacion-y-asignacion/contract.yaml, correccion de tripulacion del viaje",
+  "architecture - _bmad-output/initiative-geokontrol/tickets/epic-agrupacion-y-asignacion/arch-epic-agrupacion-y-asignacion/arch-epic-agrupacion-y-asignacion.md#invariants-and-decisions (AD-22)",
+]
+after = [1]
+hitl = false
+risk = "medium"
+refine = true
