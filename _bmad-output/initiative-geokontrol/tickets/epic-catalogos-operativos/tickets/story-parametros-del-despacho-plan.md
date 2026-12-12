@@ -3,7 +3,7 @@ title: 'Parámetros del despacho (E09-S3)'
 type: feature
 ticket: '3'
 created: '2026-12-11'
-status: built
+status: done
 baseline_revision: '6185a52dfb6ba76c988a4d38ce6172c4e83a7f61'
 route: full
 route_source: auto
