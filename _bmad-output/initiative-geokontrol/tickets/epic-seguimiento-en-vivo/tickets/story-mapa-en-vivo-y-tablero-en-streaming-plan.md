@@ -87,7 +87,7 @@ context:
 - [x] `apps/web/src/lib/telemetry-stream.ts` — hook sobre `EventSource` con la base de `api.ts`, `snapshot`, deltas, estado `reconectando`, mensaje `Flujo no disponible` tras reintentos y cierre en `session`.
 - [x] `apps/web/src/pages/dispatch/PlanMap.tsx` — prop nueva de unidades vivas (marcador por unidad con color y etiqueta) sin cambiar el uso actual de la ruta planeada.
 - [x] `apps/web/src/pages/MonitoreoPage.tsx`, `App.tsx`, `pages/DispatchPage.tsx` — `/monitoreo` para `supervisor` y `dueno` (tabla de unidades y mapa `40/60`), enlace entre `/despacho` y `/monitoreo`, y quitar el `setInterval` de 30 s: tablero y viajes se refrescan por eventos y al recuperar foco.
-- [ ] Pruebas: `packages/telemetry/test/*`, `apps/api/test/*`, `apps/web/test/*` — matriz completa; el flujo se prueba con `app.listen(0)` + `fetch`/`AbortController`; sumar las migraciones a `MIGRATION_FILES` y a la lista fija de `infra.test.ts`.
+- [x] Pruebas: `packages/telemetry/test/*`, `apps/api/test/*`, `apps/web/test/*` — matriz completa; el flujo se prueba con `app.listen(0)` + `fetch`/`AbortController`; sumar las migraciones a `MIGRATION_FILES` y a la lista fija de `infra.test.ts`.
 
 **Acceptance Criteria:**
 - E05-REQ-16: WHEN llega un punto anterior en hora de origen, the system shall no reemplazar `unit_live_position` ni incrementar `last_seq`.

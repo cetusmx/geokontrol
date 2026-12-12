@@ -46,3 +46,32 @@
 - source_plan: `_bmad-output/initiative-geokontrol/tickets/epic-seguimiento-en-vivo/tickets/story-ingesta-de-telemetria-con-traccar-plan.md`
   summary: Sustituir el fixture sintético de ingesta por la captura real del primer reenvío de un FMC130 y fijar en el despliegue la `TRACCAR_VERSION` verificada.
   evidence: `packages/telemetry/test/fixtures/traccar-forwarded-position.json` se construyó desde el DTO del contrato y su README dice que la captura real lo reemplaza; la historia se cerró en `done` el 2026-12-12 (decisión en su Notes) con esa tarea humana pendiente, y la sustitución solo puede ocurrir en la puerta Fase 1 de E07 (`hoja-de-instalacion.md`), cuando exista el equipo en sitio.
+
+- source_plan: `_bmad-output/initiative-geokontrol/tickets/epic-seguimiento-en-vivo/tickets/story-mapa-en-vivo-y-tablero-en-streaming-plan.md`
+  summary: El flujo no puede expresar la desaparición de una unidad o un viaje: las proyecciones solo se agregan o actualizan y el cliente no poda las listas.
+  evidence: `loadDeltas` filtra por `seq > cursor` y `useTelemetryStream` hace `upsert` por `unitId`/`id`; una unidad desactivada, un viaje que sale de `asignado`/`en_curso` o un viaje cerrado sigue en la lista del cliente hasta recargar. Hoy `/monitoreo` no pinta viajes, así que el efecto visible es solo el de la unidad desactivada; la poda y un evento de remoción pertenecen a la historia 5.4, que es la que pinta viajes.
+
+- source_plan: `_bmad-output/initiative-geokontrol/tickets/epic-seguimiento-en-vivo/tickets/story-mapa-en-vivo-y-tablero-en-streaming-plan.md`
+  summary: `alerts` no tiene `updated_at`, ni `CHECK` que ligue `status = 'resuelta'` con `resolved_at`/`resolved_by`, ni columna `resolution`; `geofences.updated_at` nunca se mantiene.
+  evidence: La migración `202612110004_telemetry_geofences_alerts.sql` crea la tabla con `seq` y los campos de resolución, pero la forma de la resolución (`atendido`/`falso_positivo` → `resuelta`/`descartada`) y la garantía de autor son de `E05-REQ-36`, historia 5.3; añadir el `CHECK` y la columna ahora inventaría la semántica antes de que exista su escritor.
+
+- source_plan: `_bmad-output/initiative-geokontrol/tickets/epic-seguimiento-en-vivo/tickets/story-mapa-en-vivo-y-tablero-en-streaming-plan.md`
+  summary: Revisar la serialización de la ingesta por la fila única de `telemetry_stream_seq` cuando se mida el host.
+  evidence: `nextSeq` toma el contador con `UPDATE ... RETURNING`, que mantiene el bloqueo hasta el commit, así que todas las transacciones de ingesta se ordenan por esa fila. `AD-32` lo acepta explícitamente para «menos de un punto por segundo»; la medición A-6 (catorce días de búfer con cuarenta equipos simulados) dirá si el supuesto se sostiene o si el número debe asignarse por unidad o al final de la transacción.
+
+- source_plan: `_bmad-output/initiative-geokontrol/tickets/epic-seguimiento-en-vivo/tickets/story-mapa-en-vivo-y-tablero-en-streaming-plan.md`
+  summary: `peekSession` duplica la regla de sesión de `authenticateAndSlideSession` y el plugin repite los checks de rol y contraseña en la rama `session_peek`.
+  evidence: `apps/api/src/auth/session.ts` reimplementa el join, la revocación y el cálculo de expiración sin *sliding*, y `auth/plugin.ts` copia el bloque de `must_change_password` y roles. Cualquier regla nueva de sesión hay que añadirla dos veces, y nada lo exige; conviene extraer `loadSession`/`validateSession` cuando cambien las reglas de autenticación, no como parte de esta historia.
+
+- source_plan: `_bmad-output/initiative-geokontrol/tickets/epic-seguimiento-en-vivo/tickets/story-mapa-en-vivo-y-tablero-en-streaming-plan.md`
+  summary: La tabla de unidades y los contadores de `/monitoreo` no tienen `caption`/`scope`, región viva ni `role` en los marcadores SVG.
+  evidence: `MonitoreoPage.tsx` pinta una tabla sin `caption` y contadores en `span` sin `aria-live`, y `PlanMap.tsx` deja `aria-label` sobre un `<g>` sin `role`; `DESIGN.md` exige que el color no sea la única señal y el estado de la flota solo se anuncia visualmente. Es pulido de accesibilidad de la pantalla, que aún no tiene diseño de épica.
+
+- source_plan: `_bmad-output/initiative-geokontrol/tickets/epic-seguimiento-en-vivo/tickets/story-mapa-en-vivo-y-tablero-en-streaming-plan.md`
+  summary: El cursor `Last-Event-ID`/`since` del flujo se valida y se descarta; conviene simplificar el contrato o darle un uso explícito.
+  evidence: El manejador rechaza un cursor que no sea entero no negativo pero siempre abre en `snapshot.seq`, porque el `snapshot` es la verdad completa y no se pierde estado (`E05-REQ-23`); el comportamiento es correcto, pero el parseo y su error 400 sugieren una reanudación que no ocurre. Se resuelve al definir si el cliente podrá pedir un rango explícito.
+
+- source_plan: `_bmad-output/initiative-geokontrol/tickets/epic-seguimiento-en-vivo/tickets/story-mapa-en-vivo-y-tablero-en-streaming-plan.md`
+  summary: Los timeouts de prueba de `apps/api` y `apps/web` quedaron globales en 30 s por la lentitud de la máquina, con `asyncUtilTimeout` de 5 s en la web.
+  evidence: `apps/api/vitest.config.ts` y `apps/web/vitest.config.ts` subieron el `testTimeout` y `apps/web/test/setup.ts` el `asyncUtilTimeout`; los fallos observados fueron timeouts del mostrador bajo carga, no aserciones. Conviene moverlos a los `describe` que los necesitan y corregir los comentarios, que aún hablan de 15 s.
+
