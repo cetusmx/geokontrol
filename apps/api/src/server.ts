@@ -28,6 +28,10 @@ async function main(): Promise<void> {
       destSnapRadiusM: config.osrmDestSnapRadiusM,
       timeoutMs: config.osrmTimeoutMs,
     },
+    telemetryStream: {
+      maxClients: config.telemetryStreamMaxClients,
+      pollMs: config.telemetryStreamPollMs,
+    },
   });
 
   const shutdown = async () => {

@@ -100,6 +100,43 @@ describe('Infrastructure, INV-15 DDL, and OSRM isolation', () => {
     expect(caddy.slice(internalAt, apiAt)).toContain('respond 404');
   });
 
+  it('serves the live stream without gzip and flushed, before /api/* (AD-33, AD-40)', async () => {
+    const caddyPath = path.join(REPO_ROOT, 'infra', 'Caddyfile');
+    const caddy = await fs.readFile(caddyPath, 'utf8');
+
+    const streamAt = caddy.indexOf('handle /api/v1/telemetry/stream*');
+    const internalAt = caddy.indexOf('handle /api/v1/internal/*');
+    const apiAt = caddy.indexOf('handle /api/*');
+    expect(streamAt).toBeGreaterThan(-1);
+    expect(streamAt).toBeLessThan(internalAt);
+    expect(internalAt).toBeLessThan(apiAt);
+
+    // El `encode gzip` global retendría los eventos: la ruta del flujo queda
+    // fuera de la compresión y entrega cada escritura con `flush_interval -1`.
+    const streamBlock = caddy.slice(streamAt, internalAt);
+    expect(streamBlock).toContain('reverse_proxy api:3000');
+    expect(streamBlock).toContain('flush_interval -1');
+    expect(streamBlock).not.toContain('encode gzip');
+
+    const apiBlock = caddy.slice(apiAt);
+    expect(apiBlock).toContain('encode gzip');
+    // La compresión ya no se declara para todo el sitio: el `encode` global
+    // retendría los eventos del flujo.
+    expect(caddy.slice(0, streamAt)).not.toMatch(/^\s*encode gzip\r?$/m);
+  });
+
+  it('passes the stream limit and poll cadence from the environment to the api (AD-33)', async () => {
+    const composePath = path.join(REPO_ROOT, 'infra', 'docker-compose.yml');
+    const content = await fs.readFile(composePath, 'utf8');
+    const env = await fs.readFile(path.join(REPO_ROOT, '.env.example'), 'utf8');
+    const api = composeSection(content, 'api');
+
+    expect(api).toContain('TELEMETRY_STREAM_MAX_CLIENTS: ${TELEMETRY_STREAM_MAX_CLIENTS:-20}');
+    expect(api).toContain('TELEMETRY_STREAM_POLL_MS: ${TELEMETRY_STREAM_POLL_MS:-2000}');
+    expect(env).toMatch(/^TELEMETRY_STREAM_MAX_CLIENTS=20\r?$/m);
+    expect(env).toMatch(/^TELEMETRY_STREAM_POLL_MS=2000\r?$/m);
+  });
+
   it('verifies the image knows the telemetry package and builds it before api and worker', async () => {
     const dockerfile = await fs.readFile(path.join(REPO_ROOT, 'infra', 'Dockerfile'), 'utf8');
 
@@ -309,6 +346,54 @@ describe('Infrastructure, INV-15 DDL, and OSRM isolation', () => {
     expect(points).toContain('DROP TABLE IF EXISTS telemetry_points');
     expect(points).toContain('DROP FUNCTION IF EXISTS telemetry_reject_mutation() CASCADE');
   });
+
+  it('verifies E05-S2 migrations 202612110003..0004 are reversible and contain zero empresa_id (INV-15)', async () => {
+    const migrationsDir = path.join(REPO_ROOT, 'infra', 'migrations');
+    const live = await fs.readFile(
+      path.join(migrationsDir, '202612110003_telemetry_live.sql'),
+      'utf8',
+    );
+    const geofences = await fs.readFile(
+      path.join(migrationsDir, '202612110004_telemetry_geofences_alerts.sql'),
+      'utf8',
+    );
+
+    for (const sql of [live, geofences]) {
+      expect(sql).toContain('-- migrate:up');
+      expect(sql).toContain('-- migrate:down');
+      // Ninguna tabla de telemetría lleva columna de empresa (INV-15, AD-1).
+      expect(sql.toLowerCase()).not.toContain('empresa_id');
+    }
+
+    // La proyección que solo avanza y su contador único (AD-4, AD-32).
+    expect(live).toContain('CREATE TABLE unit_live_position');
+    expect(live).toContain('CREATE TABLE unit_reporting');
+    expect(live).toContain('CREATE TABLE unit_geofence_state');
+    expect(live).toContain('CREATE TABLE trip_live');
+    expect(live).toContain('CREATE TABLE telemetry_stream_seq');
+    expect(live).toContain('CHECK (id = 1)');
+    expect(live).toContain('INSERT INTO telemetry_stream_seq (id, last_seq) VALUES (1, 0)');
+    expect(live).toContain('CHECK (source IN (\'localizador\', \'telefono\'))');
+    expect(live).toContain('DROP TABLE IF EXISTS unit_live_position');
+    expect(live).toContain('DROP TABLE IF EXISTS telemetry_stream_seq');
+
+    // Geocercas y alertas: el corralón es la única fila y su índice parcial
+    // deja una alerta activa por condición (AD-35, AD-36).
+    expect(geofences).toContain('CREATE TABLE geofences');
+    expect(geofences).toContain("CHECK (kind IN ('corralon', 'sitio'))");
+    expect(geofences).toContain('CREATE UNIQUE INDEX geofences_kind_name_uidx');
+    expect(geofences).toContain('CREATE TABLE geofence_events');
+    expect(geofences).toContain('CONSTRAINT geofence_events_idempotent UNIQUE');
+    expect(geofences).toContain('BEFORE UPDATE OR DELETE ON geofence_events');
+    expect(geofences).toContain('CREATE TABLE alerts');
+    expect(geofences).toContain(
+      'CREATE UNIQUE INDEX alerts_active_dedupe_uidx ON alerts (dedupe_key) WHERE status = \'activa\'',
+    );
+    expect(geofences).toContain('FROM company_settings cs');
+    expect(geofences).toContain('DROP TABLE IF EXISTS alerts');
+    expect(geofences).toContain('DROP TABLE IF EXISTS geofence_events');
+    expect(geofences).toContain('DROP TABLE IF EXISTS geofences');
+  });
 });
 
 describe('Password scrypt hashing & migration guard', () => {
@@ -367,6 +452,8 @@ describe('Password scrypt hashing & migration guard', () => {
               { version: '202612090003' },
               { version: '202612110001' },
               { version: '202612110002' },
+              { version: '202612110003' },
+              { version: '202612110004' },
             ],
           }),
         } as never,

@@ -14,6 +14,7 @@ import { AdminUsersPage } from './pages/AdminUsersPage.js';
 import { ChangePasswordPage } from './pages/ChangePasswordPage.js';
 import { DispatchPage } from './pages/DispatchPage.js';
 import { LoginPage } from './pages/LoginPage.js';
+import { MonitoreoPage } from './pages/MonitoreoPage.js';
 import { MostradorPage } from './pages/MostradorPage.js';
 
 function LoadingScreen() {
@@ -129,6 +130,14 @@ export function AppRoutes() {
         element={
           <RequireRole roles={['supervisor', 'dueno']}>
             <DispatchPage />
+          </RequireRole>
+        }
+      />
+      <Route
+        path="/monitoreo"
+        element={
+          <RequireRole roles={['supervisor', 'dueno']}>
+            <MonitoreoPage />
           </RequireRole>
         }
       />

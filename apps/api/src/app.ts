@@ -37,6 +37,13 @@ export interface BuildAppOptions {
     timeoutMs?: number;
     fetch?: typeof fetch;
   };
+  /** Tope y tiempos del flujo en vivo; las pruebas los acortan. */
+  telemetryStream?: {
+    maxClients?: number;
+    pollMs?: number;
+    heartbeatMs?: number;
+    sessionRecheckMs?: number;
+  };
 }
 
 export async function buildApp(options: BuildAppOptions): Promise<FastifyInstance> {
@@ -172,6 +179,10 @@ export async function buildApp(options: BuildAppOptions): Promise<FastifyInstanc
   await app.register(telemetryRoutes, {
     pool: options.pool,
     appTimezone: options.appTimezone || process.env.APP_TIMEZONE || 'America/Mexico_City',
+    stream: options.telemetryStream ?? {
+      maxClients: parsePositiveInt(process.env.TELEMETRY_STREAM_MAX_CLIENTS, 20),
+      pollMs: parsePositiveInt(process.env.TELEMETRY_STREAM_POLL_MS, 2000),
+    },
   });
 
   return app;

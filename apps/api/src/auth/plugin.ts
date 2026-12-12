@@ -6,6 +6,7 @@ import {
   SESSION_COOKIE_NAME,
   authenticateAndSlideSession,
   clearSessionCookie,
+  peekSession,
   setSessionCookie,
 } from './session.js';
 
@@ -14,8 +15,10 @@ declare module 'fastify' {
     /**
      * `public` no pide credenciales, `session` usa la cookie y `internal` valida
      * `X-Internal-Token` contra `INTERNAL_API_TOKEN` (costura E05 → E02).
+     * `session_peek` valida la cookie **sin** deslizarla ni reescribirla: es la
+     * ruta del flujo en vivo, que no puede mantener viva una sesión (AD-33).
      */
-    auth?: 'public' | 'session' | 'internal';
+    auth?: 'public' | 'session' | 'internal' | 'session_peek';
     allowMustChangePassword?: boolean;
     roles?: readonly Role[];
   }
@@ -23,6 +26,8 @@ declare module 'fastify' {
   interface FastifyRequest {
     authUser: AuthUser | null;
     sessionId: string | null;
+    /** Token crudo de la cookie, para revalidar el flujo sin *sliding*. */
+    sessionToken: string | null;
   }
 }
 
@@ -43,6 +48,7 @@ function sameToken(provided: string, expected: string): boolean {
 export const authPlugin = fp<AuthPluginOptions>(async (fastify, options) => {
   fastify.decorateRequest('authUser', null);
   fastify.decorateRequest('sessionId', null);
+  fastify.decorateRequest('sessionToken', null);
 
   fastify.addHook('onRequest', async (request, reply) => {
     const routeConfig = request.routeOptions.config;
@@ -66,6 +72,35 @@ export const authPlugin = fp<AuthPluginOptions>(async (fastify, options) => {
       throw new AppError(401, ERROR_CODES.UNAUTHORIZED, 'Sesión no iniciada o expirada.');
     }
 
+    // El flujo valida sin *sliding* y sin reescribir la cookie: una conexión
+    // abierta no extiende la sesión (AD-14, AD-33).
+    if (routeConfig?.auth === 'session_peek') {
+      const peeked = await peekSession(options.pool, rawToken);
+      if (!('session' in peeked)) {
+        throw new AppError(401, ERROR_CODES.UNAUTHORIZED, 'Tu sesión expiró o fue revocada.');
+      }
+      request.authUser = peeked.session.user;
+      request.sessionId = peeked.session.sessionId;
+      request.sessionToken = rawToken;
+
+      if (peeked.session.user.mustChangePassword && !routeConfig?.allowMustChangePassword) {
+        throw new AppError(
+          403,
+          ERROR_CODES.PASSWORD_CHANGE_REQUIRED,
+          'Debes cambiar tu contraseña temporal antes de continuar.',
+        );
+      }
+
+      if (routeConfig?.roles && !routeConfig.roles.includes(peeked.session.user.role)) {
+        throw new AppError(
+          403,
+          ERROR_CODES.FORBIDDEN,
+          'No tienes permiso para acceder a este recurso.',
+        );
+      }
+      return;
+    }
+
     const session = await authenticateAndSlideSession(options.pool, rawToken);
     if (!session) {
       clearSessionCookie(reply, options.cookieSecure);
@@ -75,6 +110,7 @@ export const authPlugin = fp<AuthPluginOptions>(async (fastify, options) => {
     setSessionCookie(reply, rawToken, session.expiresAt, options.cookieSecure);
     request.authUser = session.user;
     request.sessionId = session.sessionId;
+    request.sessionToken = rawToken;
 
     if (session.user.mustChangePassword && !routeConfig?.allowMustChangePassword) {
       throw new AppError(

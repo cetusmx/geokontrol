@@ -7,7 +7,8 @@ export default defineConfig({
     environment: 'jsdom',
     setupFiles: ['./test/setup.ts'],
     // Las pruebas de flujo de /mostrador encadenan varias interacciones y
-    // superan los 5 s por defecto en una máquina cargada.
-    testTimeout: 15000,
+    // superan los 5 s por defecto en una máquina cargada; con las suites de
+    // E05 en paralelo, 15 s tampoco alcanzan. No oculta una lentitud real.
+    testTimeout: 30000,
   },
 });

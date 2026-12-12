@@ -1517,3 +1517,151 @@ export const StartByUnitResponseSchema = z.object({
 });
 export type StartByUnitResponse = z.infer<typeof StartByUnitResponseSchema>;
 
+/* ------------------------------------------------------------------ *
+ * Posición viva y flujo en streaming (E05-S2)
+ * ------------------------------------------------------------------ */
+
+/** Geocerca: solo el corralón es fila; corredor y parada se derivan (AD-35). */
+export const GEOFENCE_KINDS = ['corredor', 'parada', 'corralon', 'sitio'] as const;
+export type GeofenceKind = (typeof GEOFENCE_KINDS)[number];
+export const GeofenceKindSchema = z.enum(GEOFENCE_KINDS);
+
+export const GEOFENCE_EVENTS = ['entrada', 'salida'] as const;
+export type GeofenceEventKind = (typeof GEOFENCE_EVENTS)[number];
+export const GeofenceEventKindSchema = z.enum(GEOFENCE_EVENTS);
+
+export const ALERT_TYPES = [
+  'arranque_sin_telemetria',
+  'demora',
+  'salida_de_corredor',
+  'corralon_fuera_de_hora',
+  'envios_abiertos',
+  'cierre_sugerido',
+  'viaje_sin_cerrar',
+] as const;
+export type AlertType = (typeof ALERT_TYPES)[number];
+export const AlertTypeSchema = z.enum(ALERT_TYPES);
+
+/** Una alerta activa por condición; resolver la cierra con autor y hora (INV-3). */
+export const ALERT_STATUSES = ['activa', 'resuelta', 'descartada'] as const;
+export type AlertStatus = (typeof ALERT_STATUSES)[number];
+export const AlertStatusSchema = z.enum(ALERT_STATUSES);
+
+export const ALERT_RESOLUTIONS = ['atendido', 'falso_positivo'] as const;
+export type AlertResolution = (typeof ALERT_RESOLUTIONS)[number];
+export const AlertResolutionSchema = z.enum(ALERT_RESOLUTIONS);
+
+export const TRIP_VERDICTS = ['completo', 'incompleto', 'excluido'] as const;
+export type TripVerdict = (typeof TRIP_VERDICTS)[number];
+export const TripVerdictSchema = z.enum(TRIP_VERDICTS);
+
+/** Motivos con los que el flujo cierra una conexión abierta (AD-14, AD-33). */
+export const STREAM_SESSION_REASONS = ['revoked', 'expired', 'password_required'] as const;
+export type StreamSessionReason = (typeof STREAM_SESSION_REASONS)[number];
+export const StreamSessionReasonSchema = z.enum(STREAM_SESSION_REASONS);
+
+/**
+ * Constantes del flujo (contrato `stream_*`). El proxy no comprime la ruta y el
+ * lector consulta las proyecciones por `seq`; el pulso evita que el proxy cierre
+ * la conexión y la revalidación de sesión no hace *sliding* (AD-33).
+ */
+export const STREAM_POLL_MS = 2000;
+export const STREAM_HEARTBEAT_MS = 15_000;
+export const STREAM_SESSION_RECHECK_MS = 300_000;
+export const STREAM_MAX_CLIENTS = 20;
+
+/** Posición viva de una unidad; cada punto declara su fuente (INV-1). */
+export const LivePositionSchema = z.object({
+  lat: z.number(),
+  lng: z.number(),
+  originTime: z.string(),
+  source: TelemetrySourceSchema,
+  speedKmh: z.number().nullable(),
+  headingDeg: z.number().int().nullable(),
+  ignition: z.boolean().nullable(),
+  /** Antigüedad del dato en segundos, derivada en el backend. */
+  ageSeconds: z.number().int().nonnegative(),
+  seq: z.number().int().nonnegative(),
+});
+export type LivePosition = z.infer<typeof LivePositionSchema>;
+
+/**
+ * Una unidad activa con su posición viva —o `null`— y el pulso de reporte de
+ * `unit_reporting`, que se escribe con todo punto aceptado (AD-32).
+ */
+export const UnitLiveSchema = z.object({
+  unitId: z.string().uuid(),
+  code: z.string(),
+  plate: z.string().nullable(),
+  position: LivePositionSchema.nullable(),
+  reporting: ReportingStatusSchema,
+});
+export type UnitLive = z.infer<typeof UnitLiveSchema>;
+
+export const UnitListSchema = z.object({
+  units: z.array(UnitLiveSchema),
+  serverTime: z.string(),
+  seq: z.number().int().nonnegative(),
+});
+export type UnitList = z.infer<typeof UnitListSchema>;
+
+/** Lectura viva de un viaje; el ETA vivo no reescribe el plan (AD-34). */
+export const TripLiveStatusSchema = z.object({
+  tripId: z.string().uuid(),
+  tripNumber: z.number().int(),
+  status: TripStatusSchema,
+  nextStopId: z.string().uuid().nullable(),
+  etaAt: z.string().nullable(),
+  delayMinutes: z.number().int().nullable(),
+  distanceRemainingM: z.number().int().nullable(),
+  coverageRatio: z.number().nullable(),
+  /** `null` mientras el viaje no tenga veredicto guardado. */
+  verdict: TripVerdictSchema.nullable(),
+  computedAt: z.string().nullable(),
+  seq: z.number().int().nonnegative(),
+});
+export type TripLiveStatus = z.infer<typeof TripLiveStatusSchema>;
+
+export const TelemetryAlertSchema = z.object({
+  id: z.string().uuid(),
+  type: AlertTypeSchema,
+  status: AlertStatusSchema,
+  unitId: z.string().uuid(),
+  unitCode: z.string(),
+  tripId: z.string().uuid().nullable(),
+  tripStopId: z.string().uuid().nullable(),
+  openedAt: z.string(),
+  originTime: z.string(),
+  detail: z.record(z.string(), z.unknown()),
+  seq: z.number().int().nonnegative(),
+  resolvedAt: z.string().nullable(),
+  resolvedBy: z.string().uuid().nullable(),
+  resolutionNote: z.string().nullable(),
+});
+export type TelemetryAlert = z.infer<typeof TelemetryAlertSchema>;
+
+/** Primer evento del flujo: la verdad completa, también al reanudar (AD-33). */
+export const StreamSnapshotSchema = z.object({
+  units: z.array(UnitLiveSchema),
+  alerts: z.array(TelemetryAlertSchema),
+  trips: z.array(TripLiveStatusSchema),
+  serverTime: z.string(),
+  seq: z.number().int().nonnegative(),
+});
+export type StreamSnapshot = z.infer<typeof StreamSnapshotSchema>;
+
+/** `event: session` con el motivo del cierre, nunca un evento de datos. */
+export const StreamSessionEventSchema = z.object({
+  reason: StreamSessionReasonSchema,
+});
+export type StreamSessionEvent = z.infer<typeof StreamSessionEventSchema>;
+
+/** `?since=` del flujo: entero no negativo; cualquier otra cosa es `400`. */
+export const TelemetryStreamQuerySchema = z.object({
+  since: z
+    .string()
+    .regex(/^\d+$/, 'El cursor debe ser un entero no negativo.')
+    .optional(),
+});
+export type TelemetryStreamQuery = z.infer<typeof TelemetryStreamQuerySchema>;
+

@@ -55,6 +55,8 @@ const MIGRATION_FILES = [
   { version: '202612090003', file: '202612090003_dispatch_trips.sql' },
   { version: '202612110001', file: '202612110001_telemetry_devices.sql' },
   { version: '202612110002', file: '202612110002_telemetry_points.sql' },
+  { version: '202612110003', file: '202612110003_telemetry_live.sql' },
+  { version: '202612110004', file: '202612110004_telemetry_geofences_alerts.sql' },
 ] as const;
 
 describe.skipIf(!TEST_DB_URL)('PostgreSQL 18 integration & concurrency suite', () => {
@@ -117,12 +119,14 @@ describe.skipIf(!TEST_DB_URL)('PostgreSQL 18 integration & concurrency suite', (
         fetch: (input) => osrmMockHandler(String(input)),
       },
     });
-  });
+    // Aplicar migraciones arriba y abajo dos veces tarda más que el timeout por
+    // defecto cuando la suite corre en paralelo con las demás.
+  }, 120_000);
 
   afterAll(async () => {
     await app?.close();
     await pool?.end();
-  });
+  }, 30_000);
 
   it('verifies INV-15: zero empresa_id columns in database schema', async () => {
     const res = await pool.query<{ table_name: string; column_name: string }>(
@@ -5453,7 +5457,10 @@ describe.skipIf(!TEST_DB_URL)('PostgreSQL 18 integration & concurrency suite', (
            FROM information_schema.columns
           WHERE table_schema = 'public'
             AND table_name IN ('devices', 'telemetry_points', 'telemetry_quarantine',
-                               'ingest_cursors', 'ingest_runs')`,
+                               'ingest_cursors', 'ingest_runs', 'unit_live_position',
+                               'unit_reporting', 'unit_geofence_state', 'trip_live',
+                               'telemetry_stream_seq', 'geofences', 'geofence_events',
+                               'alerts')`,
       );
       expect(columns.rows.filter((row) => /empresa/i.test(row.column_name))).toHaveLength(0);
 
@@ -5574,8 +5581,11 @@ describe.skipIf(!TEST_DB_URL)('PostgreSQL 18 integration & concurrency suite', (
       });
       expect(afterOldRow.json().quarantinedLast24h).toBe(withoutRunBody.quarantinedLast24h);
 
-      // `corralonConfigured` se deriva del centro de distribución mientras la
-      // historia 2 no cree `geofences`.
+      // `corralonConfigured` es verdadero si hay corralón administrado en
+      // `geofences` o si el centro de distribución ya está configurado: el
+      // centro es lo que hace derivable el corralón mientras no se administre
+      // la geocerca (E05-REQ-39).
+      await pool.query(`DELETE FROM geofences WHERE kind = 'corralon'`);
       await pool.query(`INSERT INTO company_settings (id) VALUES (1) ON CONFLICT (id) DO NOTHING`);
       await pool.query(
         `UPDATE company_settings SET dist_center_lat = NULL, dist_center_lng = NULL WHERE id = 1`,
@@ -5587,9 +5597,25 @@ describe.skipIf(!TEST_DB_URL)('PostgreSQL 18 integration & concurrency suite', (
       });
       expect(unconfigured.json().corralonConfigured).toBe(false);
 
+      // Solo el centro: todavía no hay geocerca, pero el corralón es derivable.
       await pool.query(
         `UPDATE company_settings SET dist_center_lat = 21.10421, dist_center_lng = -101.62184
           WHERE id = 1`,
+      );
+      const centerOnly = await app.inject({
+        method: 'GET',
+        url: '/api/v1/telemetry/ingest/status',
+        cookies: { [SESSION_COOKIE_NAME]: supervisorCookie },
+      });
+      expect(centerOnly.json().corralonConfigured).toBe(true);
+
+      // Solo la geocerca: el corralón administrado también cuenta.
+      await pool.query(
+        `UPDATE company_settings SET dist_center_lat = NULL, dist_center_lng = NULL WHERE id = 1`,
+      );
+      await pool.query(
+        `INSERT INTO geofences (kind, name, lat, lng, radius_m)
+         VALUES ('corralon', 'Corralón de pruebas', 21.10421, -101.62184, 200)`,
       );
       const configured = await app.inject({
         method: 'GET',
@@ -5597,10 +5623,8 @@ describe.skipIf(!TEST_DB_URL)('PostgreSQL 18 integration & concurrency suite', (
         cookies: { [SESSION_COOKIE_NAME]: supervisorCookie },
       });
       expect(configured.json().corralonConfigured).toBe(true);
-      // La prueba no deja el centro de distribución configurado a su gusto.
-      await pool.query(
-        `UPDATE company_settings SET dist_center_lat = NULL, dist_center_lng = NULL WHERE id = 1`,
-      );
+      // La prueba no deja el corralón configurado a su gusto.
+      await pool.query(`DELETE FROM geofences WHERE kind = 'corralon'`);
 
       // Dos corridas: la pantalla muestra la más reciente, no una cualquiera.
       await pool.query(
@@ -5647,6 +5671,417 @@ describe.skipIf(!TEST_DB_URL)('PostgreSQL 18 integration & concurrency suite', (
         url: '/api/v1/telemetry/ingest/status',
       });
       expect(anonymous.statusCode).toBe(401);
+    });
+
+    /* ---------------------------------------------------------------- *
+     * Historia 2: posición viva y flujo (E05-REQ-16..25)
+     * ---------------------------------------------------------------- */
+
+    async function createTelemetryUnit(code: string, imei: string | null) {
+      const unit = await pool.query<{ id: string }>(
+        `INSERT INTO units (code, plate) VALUES ($1, $2) RETURNING id`,
+        [code, `${code}-PL`],
+      );
+      const unitId = unit.rows[0]!.id;
+      if (imei !== null) {
+        await pool.query(`INSERT INTO devices (imei, unit_id) VALUES ($1, $2)`, [imei, unitId]);
+      }
+      return unitId;
+    }
+
+    async function liveRow(unitId: string) {
+      const res = await pool.query<{
+        lat: string;
+        lng: string;
+        origin_time: Date;
+        source: string;
+        seq: string;
+        point_id: string;
+      }>(
+        `SELECT lat, lng, origin_time, source, seq, point_id
+           FROM unit_live_position
+          WHERE unit_id = $1`,
+        [unitId],
+      );
+      return res.rows[0] ?? null;
+    }
+
+    async function currentSeq(): Promise<number> {
+      const res = await pool.query<{ last_seq: string }>(
+        `SELECT last_seq FROM telemetry_stream_seq WHERE id = 1`,
+      );
+      return Number(res.rows[0]!.last_seq);
+    }
+
+    async function alertCount(unitId: string): Promise<number> {
+      const res = await pool.query<{ total: string }>(
+        `SELECT count(*)::text AS total FROM alerts WHERE unit_id = $1`,
+        [unitId],
+      );
+      return Number(res.rows[0]!.total);
+    }
+
+    it('advances the live position only with a newer origin time (E05-REQ-16, E05-REQ-17, INV-1, INV-6)', async () => {
+      const liveUnitId = await createTelemetryUnit('TEL-LIVE-01', '356938035643820');
+      const start = new Date(Date.now() - 40 * 60_000);
+      const newer = new Date(start.getTime() + 10 * 60_000);
+
+      await push(forwarded(start.toISOString(), { latitude: 21.12, longitude: -101.62 }, '356938035643820'));
+      const first = await liveRow(liveUnitId);
+      expect(first).not.toBeNull();
+      expect(first!.source).toBe('localizador');
+      expect(new Date(first!.origin_time).toISOString()).toBe(start.toISOString());
+
+      await push(forwarded(newer.toISOString(), { latitude: 21.121, longitude: -101.621 }, '356938035643820'));
+      const second = await liveRow(liveUnitId);
+      expect(new Date(second!.origin_time).toISOString()).toBe(newer.toISOString());
+      expect(Number(second!.seq)).toBe(Number(first!.seq) + 1);
+      expect(Number(second!.lat)).toBeCloseTo(21.121, 6);
+
+      // Un lote de puntos atrasados: se inserta por su hora de origen, no mueve
+      // la posición viva, no consume `seq` y no abre alertas (INV-6).
+      const lateDay = new Date(Date.now() - 2 * 24 * 60 * 60_000);
+      const partitionClient = await pool.connect();
+      try {
+        await ensureTelemetryPartitions(partitionClient, { now: lateDay, ahead: 1 });
+      } finally {
+        partitionClient.release();
+      }
+      const seqBeforeLate = await currentSeq();
+      const alertsBefore = await alertCount(liveUnitId);
+
+      const latePush = await push({
+        positions: [
+          forwarded(new Date(lateDay.getTime()).toISOString(), { latitude: 21.2, longitude: -101.7 }, '356938035643820'),
+          forwarded(
+            new Date(lateDay.getTime() + 10 * 60_000).toISOString(),
+            { latitude: 21.21, longitude: -101.71 },
+            '356938035643820',
+          ),
+        ],
+      });
+      expect(latePush.statusCode).toBe(200);
+      expect(latePush.json().accepted).toBe(2);
+
+      const afterLate = await liveRow(liveUnitId);
+      expect(new Date(afterLate!.origin_time).toISOString()).toBe(newer.toISOString());
+      expect(Number(afterLate!.seq)).toBe(Number(second!.seq));
+      expect(await currentSeq()).toBe(seqBeforeLate);
+      expect(await alertCount(liveUnitId)).toBe(alertsBefore);
+
+      const lateRows = await pool.query<{ total: string }>(
+        `SELECT count(*)::text AS total
+           FROM telemetry_points
+          WHERE unit_id = $1 AND origin_time < $2`,
+        [liveUnitId, start.toISOString()],
+      );
+      expect(Number(lateRows.rows[0]!.total)).toBe(2);
+    });
+
+    it('stores a phone point covered by the localizer without moving the live position (E05-REQ-20, INV-1, INV-6)', async () => {
+      const coveredUnitId = await createTelemetryUnit('TEL-LIVE-02', '356938035643821');
+      const base = new Date(Date.now() - 20 * 60_000);
+      const lat = 21.1219;
+      const lng = -101.6824;
+      await push(forwarded(base.toISOString(), { latitude: lat, longitude: lng }, '356938035643821'));
+      const localizerRow = await liveRow(coveredUnitId);
+      const seqBefore = await currentSeq();
+
+      const phoneTime = new Date(base.getTime() + 40_000);
+      const client = await pool.connect();
+      try {
+        await client.query('BEGIN');
+        const outcome = await normalizeAndStore(client, {
+          source: 'telefono',
+          identity: 'telefono-operador-9',
+          imei: null,
+          unitId: coveredUnitId,
+          originTime: phoneTime,
+          // 0.00027° de latitud son ~30 m.
+          lat: lat + 0.00027,
+          lng,
+          speedKmh: 12,
+          headingDeg: 90,
+          ignition: null,
+          valid: true,
+          accuracyM: 10,
+        });
+        expect(outcome.outcome).toBe('accepted');
+        await client.query('COMMIT');
+      } finally {
+        client.release();
+      }
+
+      const afterCovered = await liveRow(coveredUnitId);
+      expect(new Date(afterCovered!.origin_time).toISOString()).toBe(base.toISOString());
+      expect(Number(afterCovered!.seq)).toBe(Number(localizerRow!.seq));
+      expect(await currentSeq()).toBe(seqBefore);
+
+      const phoneRows = await pool.query<{ total: string }>(
+        `SELECT count(*)::text AS total
+           FROM telemetry_points
+          WHERE unit_id = $1 AND source = 'telefono' AND origin_time = $2`,
+        [coveredUnitId, phoneTime.toISOString()],
+      );
+      expect(Number(phoneRows.rows[0]!.total)).toBe(1);
+
+      // El pulso sí lo registra: la unidad está reportando por teléfono
+      // (`E05-REQ-19`) aunque el pin se haya quedado en el localizador.
+      const reporting = await pool.query<{ last_source: string; last_seen_at: Date }>(
+        `SELECT last_source, last_seen_at FROM unit_reporting WHERE unit_id = $1`,
+        [coveredUnitId],
+      );
+      expect(reporting.rows[0]!.last_source).toBe('telefono');
+      expect(new Date(reporting.rows[0]!.last_seen_at).toISOString()).toBe(phoneTime.toISOString());
+
+      // Un punto del teléfono fuera de la ventana de 50 m sí mueve la posición,
+      // y la fila declara su fuente real (INV-1).
+      const farTime = new Date(base.getTime() + 80_000);
+      const farClient = await pool.connect();
+      try {
+        await farClient.query('BEGIN');
+        await normalizeAndStore(farClient, {
+          source: 'telefono',
+          identity: 'telefono-operador-9',
+          imei: null,
+          unitId: coveredUnitId,
+          originTime: farTime,
+          lat: lat + 0.009,
+          lng,
+          speedKmh: null,
+          headingDeg: null,
+          ignition: null,
+          valid: true,
+          accuracyM: 10,
+        });
+        await farClient.query('COMMIT');
+      } finally {
+        farClient.release();
+      }
+      const afterFar = await liveRow(coveredUnitId);
+      expect(new Date(afterFar!.origin_time).toISOString()).toBe(farTime.toISOString());
+      expect(afterFar!.source).toBe('telefono');
+      expect(Number(afterFar!.seq)).toBeGreaterThan(Number(localizerRow!.seq));
+    });
+
+    it('lists each active unit with its position and derives reporting from unit_reporting (E05-REQ-18, E05-REQ-19)', async () => {
+      const reportingUnitId = await createTelemetryUnit('TEL-REP-01', '356938035643830');
+      const silentUnitId = await createTelemetryUnit('TEL-REP-02', '356938035643831');
+      const emptyUnitId = await createTelemetryUnit('TEL-REP-03', null);
+
+      await pool.query(
+        `INSERT INTO unit_reporting (unit_id, last_seen_at, last_valid_point_at, last_source)
+         VALUES ($1, now() - interval '5 minutes', now() - interval '5 minutes', 'localizador')
+         ON CONFLICT (unit_id) DO UPDATE
+           SET last_seen_at = EXCLUDED.last_seen_at,
+               last_valid_point_at = EXCLUDED.last_valid_point_at,
+               last_source = EXCLUDED.last_source`,
+        [reportingUnitId],
+      );
+      await pool.query(
+        `INSERT INTO unit_reporting (unit_id, last_seen_at, last_valid_point_at, last_source)
+         VALUES ($1, now() - interval '30 minutes', now() - interval '30 minutes', 'telefono')
+         ON CONFLICT (unit_id) DO UPDATE
+           SET last_seen_at = EXCLUDED.last_seen_at,
+               last_valid_point_at = EXCLUDED.last_valid_point_at,
+               last_source = EXCLUDED.last_source`,
+        [silentUnitId],
+      );
+
+      const response = await app.inject({
+        method: 'GET',
+        url: '/api/v1/telemetry/units',
+        cookies: { [SESSION_COOKIE_NAME]: supervisorCookie },
+      });
+      expect(response.statusCode).toBe(200);
+      const body = response.json();
+      expect(body.serverTime).toBeTruthy();
+      expect(typeof body.seq).toBe('number');
+
+      const byCode = new Map(
+        (body.units as Array<Record<string, unknown>>).map((unit) => [unit.code, unit]),
+      );
+      expect(byCode.get('TEL-REP-01')).toMatchObject({
+        unitId: reportingUnitId,
+        position: null,
+        reporting: { status: 'reportando', lastSource: 'localizador' },
+      });
+      expect(byCode.get('TEL-REP-02')).toMatchObject({
+        unitId: silentUnitId,
+        position: null,
+        reporting: { status: 'mudo' },
+      });
+      expect(byCode.get('TEL-REP-03')).toMatchObject({
+        unitId: emptyUnitId,
+        position: null,
+        reporting: {
+          status: 'sin_telemetria',
+          lastSeenAt: null,
+          lastValidPointAt: null,
+          lastSource: null,
+        },
+      });
+
+      const ownerResponse = await app.inject({
+        method: 'GET',
+        url: '/api/v1/telemetry/units',
+        cookies: { [SESSION_COOKIE_NAME]: ownerCookie },
+      });
+      expect(ownerResponse.statusCode).toBe(200);
+
+      const vendorResponse = await app.inject({
+        method: 'GET',
+        url: '/api/v1/telemetry/units',
+        cookies: { [SESSION_COOKIE_NAME]: vendorCookie },
+      });
+      expect(vendorResponse.statusCode).toBe(403);
+    });
+
+    it('serves the snapshot first, emits an alert delta by seq and never slides the session (E05-REQ-21..24)', async () => {
+      const streamRole = await pool.query<{ id: string }>(
+        `INSERT INTO users (username, full_name, password_hash, role, status, must_change_password)
+         VALUES ('t.flujo', 'Supervisora del flujo', $1, 'supervisor', 'active', false)
+         RETURNING id`,
+        [await hashPassword('FlujoSupervisor123!')],
+      );
+      const streamSession = await createSession(pool, streamRole.rows[0]!.id);
+      const streamCookie = streamSession!.rawToken;
+      const expiresBefore = streamSession!.expiresAt.toISOString();
+
+      const streamApp = await buildApp({
+        pool,
+        cookieSecure: false,
+        appTimezone: 'America/Mexico_City',
+        internalApiToken: 'itest-internal-token',
+        telemetryStream: {
+          pollMs: 50,
+          heartbeatMs: 100,
+          // Sin revalidación durante esta prueba: la sesión no puede cortar el
+          // flujo antes de leer los deltas.
+          sessionRecheckMs: 60_000,
+        },
+      });
+      await streamApp.ready();
+
+      const unit = await pool.query<{ id: string }>(
+        `SELECT id FROM units WHERE code = 'TEL-LIVE-01'`,
+      );
+      const alertUnitId = unit.rows[0]!.id;
+
+      const seedAlert = async (dedupeKey: string) => {
+        const seqRes = await pool.query<{ last_seq: string }>(
+          `UPDATE telemetry_stream_seq SET last_seq = last_seq + 1 WHERE id = 1 RETURNING last_seq`,
+        );
+        const seq = Number(seqRes.rows[0]!.last_seq);
+        const alert = await pool.query<{ id: string }>(
+          `INSERT INTO alerts (type, status, unit_id, origin_time, dedupe_key, detail, seq)
+           VALUES ('demora', 'activa', $1, now(), $2, '{}'::jsonb, $3)
+           RETURNING id`,
+          [alertUnitId, dedupeKey, seq],
+        );
+        return { id: alert.rows[0]!.id, seq };
+      };
+
+      const seeded = await seedAlert(`demora:prueba:${Date.now()}`);
+
+      const base = await streamApp.listen({ port: 0, host: '127.0.0.1' });
+      const controller = new AbortController();
+      try {
+        const response = await fetch(`${base}/api/v1/telemetry/stream`, {
+          headers: {
+            cookie: `${SESSION_COOKIE_NAME}=${streamCookie}`,
+            'last-event-id': '1',
+          },
+          signal: controller.signal,
+        });
+        expect(response.status).toBe(200);
+        expect(response.headers.get('content-type')).toContain('text/event-stream');
+        const reader = response.body!.getReader();
+        const decoder = new TextDecoder();
+        let text = '';
+        const until = async (matcher: (value: string) => boolean, timeoutMs = 4000) => {
+          const deadline = Date.now() + timeoutMs;
+          while (Date.now() < deadline && !matcher(text)) {
+            const result = await Promise.race([
+              reader.read(),
+              new Promise<{ done: true; value: undefined }>((resolve) => {
+                setTimeout(
+                  () => resolve({ done: true, value: undefined }),
+                  Math.max(1, deadline - Date.now()),
+                );
+              }),
+            ]);
+            if (result.done) break;
+            text += decoder.decode(result.value, { stream: true });
+          }
+          return text;
+        };
+
+        text = await until((value) => value.includes('event: snapshot'));
+        // Siempre hay `snapshot`, aunque el cliente reconecte con un cursor.
+        expect(text.split('\n\n')[0]).toContain('event: snapshot');
+        expect(text).toContain(seeded.id);
+
+        const second = await seedAlert(`demora:prueba:${Date.now()}:b`);
+        text = await until((value) => value.includes('event: alert'));
+        expect(text).toContain('event: alert');
+        expect(text).toContain(`id: ${second.seq}`);
+
+        controller.abort();
+      } finally {
+        controller.abort();
+        await streamApp.close();
+      }
+
+      // El flujo no deslizó la sesión (AD-14, AD-33).
+      const after = await pool.query<{ expires_at: Date }>(
+        `SELECT expires_at FROM sessions WHERE token_hash = $1`,
+        [crypto.createHash('sha256').update(streamCookie, 'utf8').digest()],
+      );
+      expect(new Date(after.rows[0]!.expires_at).toISOString()).toBe(expiresBefore);
+
+      // Sesión revocada con el flujo abierto: evento `session` y cierre.
+      const revocationApp = await buildApp({
+        pool,
+        cookieSecure: false,
+        appTimezone: 'America/Mexico_City',
+        internalApiToken: 'itest-internal-token',
+        telemetryStream: { pollMs: 50, heartbeatMs: 500, sessionRecheckMs: 50 },
+      });
+      await revocationApp.ready();
+      const revocationBase = await revocationApp.listen({ port: 0, host: '127.0.0.1' });
+      const revocationController = new AbortController();
+      try {
+        const response = await fetch(`${revocationBase}/api/v1/telemetry/stream`, {
+          headers: { cookie: `${SESSION_COOKIE_NAME}=${streamCookie}` },
+          signal: revocationController.signal,
+        });
+        expect(response.status).toBe(200);
+        const reader = response.body!.getReader();
+        const decoder = new TextDecoder();
+        let text = '';
+        const deadline = Date.now() + 5000;
+        while (Date.now() < deadline && !text.includes('event: session')) {
+          const result = await Promise.race([
+            reader.read(),
+            new Promise<{ done: true; value: undefined }>((resolve) => {
+              setTimeout(() => resolve({ done: true, value: undefined }), 200);
+            }),
+          ]);
+          if (result.done) break;
+          text += decoder.decode(result.value, { stream: true });
+          if (!text.includes('event: snapshot')) continue;
+          await pool.query(
+            `UPDATE sessions SET revoked_at = now() WHERE token_hash = $1`,
+            [crypto.createHash('sha256').update(streamCookie, 'utf8').digest()],
+          );
+        }
+        expect(text).toContain('event: session');
+        expect(text).toContain('"reason":"revoked"');
+      } finally {
+        revocationController.abort();
+        await revocationApp.close();
+      }
     });
   });
 });

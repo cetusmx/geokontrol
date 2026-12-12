@@ -30,6 +30,21 @@ export interface PlanMapLeg {
   path: LatLng[];
 }
 
+/**
+ * Unidad con posición viva (`E05-REQ-18`). El marcador declara el código y su
+ * color; el mapa no infiere la posición ni la antigüedad del dato.
+ */
+export interface LiveMapUnit {
+  unitId: string;
+  code: string;
+  lat: number;
+  lng: number;
+  /** Hex resuelto: Google Maps no acepta `var()`. */
+  color: string;
+  /** Texto del globo; por defecto, el código de la unidad. */
+  label?: string;
+}
+
 export interface PlanMapProps {
   center: LatLng;
   stops: PlanMapStop[];
@@ -41,6 +56,8 @@ export interface PlanMapProps {
   googleMapsApiKey: string;
   onMapsError: () => void;
   zoom?: number;
+  /** Flota viva: se dibuja sobre la ruta planeada sin reemplazarla. */
+  liveUnits?: LiveMapUnit[];
 }
 
 function clamp(value: number, min: number, max: number): number {
@@ -153,16 +170,23 @@ export function PlanMap(props: PlanMapProps) {
   const stops = props.stops.filter(
     (stop) => Number.isFinite(stop.lat) && Number.isFinite(stop.lng),
   );
+  const liveUnits = (props.liveUnits ?? []).filter(
+    (unit) => Number.isFinite(unit.lat) && Number.isFinite(unit.lng),
+  );
   const allPoints: LatLng[] = [
     props.center,
     ...stops.map((stop) => ({ lat: stop.lat, lng: stop.lng })),
     ...props.legs.flatMap((leg) => leg.path),
     ...props.candidates.map((candidate) => ({ lat: candidate.lat, lng: candidate.lng })),
+    ...liveUnits.map((unit) => ({ lat: unit.lat, lng: unit.lng })),
   ];
   const fitKey = [
     stops.map((stop) => `${stop.clientId}:${stop.sequence}`).join('|'),
     props.legs.length,
     props.candidates.length,
+    // Solo la identidad de las unidades: un delta de posición no debe
+    // re-encuadrar el mapa y quitarle el pan/zoom al supervisor.
+    liveUnits.map((unit) => unit.unitId).join('|'),
     props.center.lat,
     props.center.lng,
   ].join('~');
@@ -235,6 +259,30 @@ export function PlanMap(props: PlanMapProps) {
                   }}
                 >
                   {stop.sequence}
+                </span>
+              </AdvancedMarker>
+            ))}
+            {liveUnits.map((unit) => (
+              <AdvancedMarker
+                key={unit.unitId}
+                position={{ lat: unit.lat, lng: unit.lng }}
+                title={unit.label ?? `Unidad ${unit.code}`}
+                zIndex={20}
+              >
+                <span
+                  style={{
+                    display: 'block',
+                    padding: '2px 6px',
+                    borderRadius: 8,
+                    backgroundColor: unit.color,
+                    color: 'var(--card)',
+                    border: '2px solid var(--card)',
+                    fontSize: 11,
+                    fontWeight: 700,
+                    whiteSpace: 'nowrap',
+                  }}
+                >
+                  {unit.code}
                 </span>
               </AdvancedMarker>
             ))}
@@ -383,6 +431,41 @@ export function PlanMap(props: PlanMapProps) {
               fontWeight="700"
             >
               {stop.sequence}
+            </text>
+          </g>
+        );
+      })}
+
+      {liveUnits.map((unit) => {
+        const xy = project({ lat: unit.lat, lng: unit.lng });
+        const width = 16 + unit.code.length * 7;
+        return (
+          <g
+            key={unit.unitId}
+            transform={`translate(${xy.x},${xy.y})`}
+            data-testid={`live-unit-${unit.code}`}
+            aria-label={unit.label ?? `Unidad ${unit.code}`}
+          >
+            <circle r="18" fill={unit.color} opacity="0.18" />
+            <rect
+              x={-width / 2}
+              y="-11"
+              width={width}
+              height={22}
+              rx="8"
+              fill={unit.color}
+              stroke="var(--card)"
+              strokeWidth="2"
+            />
+            <text
+              x="0"
+              y="4"
+              textAnchor="middle"
+              fill="var(--card)"
+              fontSize="11"
+              fontWeight="700"
+            >
+              {unit.code}
             </text>
           </g>
         );

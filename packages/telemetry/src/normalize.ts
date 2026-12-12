@@ -1,5 +1,11 @@
 import crypto from 'node:crypto';
 import type { QuarantineReason, TelemetrySource } from '@geokontrol/core';
+import {
+  advanceLivePosition,
+  nextSeq,
+  shouldAdvanceLivePosition,
+  touchReporting,
+} from './live.js';
 import { partitionNameFor } from './partitions.js';
 import { isPointValid, type TelemetryEvent } from './traccar.js';
 
@@ -203,8 +209,9 @@ async function hasMonthPartition(
  *
  * La inserción es idempotente por la llave de contenido (D-5): un reintento de
  * Traccar no duplica. Un punto atrasado se inserta por su hora de origen sin
- * tocar nada más (INV-6): aquí no hay posición viva ni alertas que mover —eso
- * son las historias 2 a 5—, así que la fila queda junto a las más nuevas.
+ * mover la posición viva ni abrir alertas (`INV-6`). La proyección se escribe
+ * solo cuando el `INSERT` devolvió fila: un duplicado no vuelve a tocar el pulso
+ * ni el contador del flujo.
  */
 export async function normalizeAndStore(
   client: TelemetryQueryable,
@@ -273,9 +280,44 @@ export async function normalizeAndStore(
   }
 
   const row = inserted.rows[0];
-  return row
-    ? { outcome: 'accepted', pointId: row.id, reason: null }
-    : { outcome: 'duplicated', pointId: null, reason: null };
+  if (!row) {
+    return { outcome: 'duplicated', pointId: null, reason: null };
+  }
+
+  // El pulso es de la unidad y de cualquier fuente (AD-32): un punto del
+  // teléfono movió `unit_reporting` en la historia 1 y un punto atrasado
+  // describe igual el conducto. Se escribe fuera del `if (deviceId !== null)`:
+  // un punto del teléfono no tiene equipo.
+  await touchReporting(client, {
+    unitId,
+    originTime: event.originTime,
+    source: event.source,
+    valid,
+  });
+
+  // La posición viva solo avanza si el punto es válido y no está cubierto por
+  // un localizador (AD-31); el `seq` se toma antes de escribir y su `WHERE`
+  // exige que la posición vaya a avanzar, así que un atrasado no consume
+  // número ni emite evento (INV-6, AD-32).
+  if (await shouldAdvanceLivePosition(client, { ...event, unitId, valid })) {
+    const seq = await nextSeq(client, { unitId, originTime: event.originTime });
+    if (seq !== null) {
+      await advanceLivePosition(client, {
+        unitId,
+        pointId: row.id,
+        seq,
+        originTime: event.originTime,
+        lat: event.lat,
+        lng: event.lng,
+        source: event.source,
+        speedKmh: sanitizeSpeed(event.speedKmh),
+        headingDeg: event.headingDeg,
+        ignition: event.ignition,
+      });
+    }
+  }
+
+  return { outcome: 'accepted', pointId: row.id, reason: null };
 }
 
 /**

@@ -5,7 +5,7 @@ import React, {
   useRef,
   useState,
 } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { Link, useNavigate } from 'react-router-dom';
 import {
   APIProvider,
   AdvancedMarker,
@@ -38,6 +38,7 @@ import { useAuth } from '../auth/AuthContext.js';
 import { ThemeToggle } from '../components/ThemeToggle.js';
 import { PALETTE_SIZE, paletteColor, resolveCssColor, resolvePaletteColor } from '../lib/colors.js';
 import { formatClock, formatDuration, wallClockToIso } from '../lib/datetime.js';
+import { useTelemetryStream } from '../lib/telemetry-stream.js';
 import { uuidv7 } from '../lib/draft-id.js';
 import { ArmadoPanel } from './dispatch/ArmadoPanel.js';
 import { BoardStrip } from './dispatch/BoardStrip.js';
@@ -1273,17 +1274,37 @@ export function DispatchPage() {
     void loadCatalogs();
   }, [loadCatalogs]);
 
-  // Sondeo de treinta segundos (AD-26): tablero, lista y detalle abierto, para
-  // que un arranque por telemetría no deje la fila mintiendo.
+  // El despacho consume el mismo flujo que el mapa vivo: sin sondeo de treinta
+  // segundos (E05-REQ-25, AD-33). Un evento de telemetría puede haber arrancado
+  // o cerrado un viaje, así que refresca el tablero y la lista de viajes.
+  const stream = useTelemetryStream({ enabled: Boolean(user) });
+  const streamSeqRef = useRef(0);
+
   useEffect(() => {
     void loadBoard();
-    const timer = setInterval(() => {
+  }, [loadBoard, boardRefreshKey]);
+
+  useEffect(() => {
+    if (stream.seq === 0 || stream.seq === streamSeqRef.current) return;
+    streamSeqRef.current = stream.seq;
+    void loadBoard();
+    void loadTrips({ silent: true });
+    setPollTick((value) => value + 1);
+  }, [stream.seq, loadBoard, loadTrips]);
+
+  // Al volver el foco se recarga aunque el flujo no haya emitido: el contrato
+  // del flujo no tiene los avisos de E02, y una cancelación solicitada se ve al
+  // recargar el tablero (notas de diseño).
+  useEffect(() => {
+    const refresh = () => {
+      if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
       void loadBoard();
       void loadTrips({ silent: true });
       setPollTick((value) => value + 1);
-    }, 30_000);
-    return () => clearInterval(timer);
-  }, [loadBoard, loadTrips, boardRefreshKey]);
+    };
+    window.addEventListener('focus', refresh);
+    return () => window.removeEventListener('focus', refresh);
+  }, [loadBoard, loadTrips]);
 
   useEffect(() => {
     if (activeTab === 'viajes') void loadTrips({ silent: true });
@@ -1712,6 +1733,12 @@ export function DispatchPage() {
         </div>
 
         <div className="flex items-center gap-3 text-[12.5px] text-[var(--ink-muted)]">
+          <Link
+            to="/monitoreo"
+            className="gk-focus rounded-[8px] border border-[var(--border)] bg-[var(--card)] px-2.5 py-1 font-semibold text-[var(--ink)]"
+          >
+            Mapa en vivo
+          </Link>
           <ThemeToggle />
           <span>
             usuario: <strong className="font-mono text-[var(--ink)]">{user?.username}</strong>
@@ -1760,6 +1787,13 @@ export function DispatchPage() {
         readOnly={!isSupervisor}
         timeZone={APP_TIMEZONE}
         error={boardError}
+        streamNotice={
+          stream.status === 'reconectando' ||
+          stream.status === 'no_disponible' ||
+          stream.status === 'finalizado'
+            ? stream.message
+            : null
+        }
         onRetry={() => void loadBoard()}
         onOpenTrip={(tripId) => {
           setActiveTab('viajes');

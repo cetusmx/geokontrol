@@ -5,6 +5,12 @@ export interface BoardStripProps {
   board: DispatchBoard | null;
   /** Un fallo de lectura no puede parecer «no hay avisos». */
   error?: string | null;
+  /**
+   * Estado del flujo en vivo (`Reconectando flujo en vivo`, `Flujo no
+   * disponible`). Es un aviso no bloqueante más de la franja: si el flujo se
+   * cae, el despacho no puede quedarse en silencio.
+   */
+  streamNotice?: string | null;
   onRetry?: () => void;
   onOpenTrip: (tripId: string) => void;
   onAttend: (tripId: string) => void;
@@ -29,7 +35,8 @@ function clock(value: string, timeZone: string): string {
 export function BoardStrip(props: BoardStripProps) {
   const pending = props.board?.pendingCancellations ?? [];
   const notStarted = props.board?.notStarted ?? [];
-  const empty = pending.length === 0 && notStarted.length === 0 && !props.error;
+  const empty =
+    pending.length === 0 && notStarted.length === 0 && !props.error && !props.streamNotice;
 
   // La región viva se monta siempre (aunque esté vacía): un contenedor que
   // aparece junto con su contenido no se anuncia (E02-REQ-43).
@@ -44,6 +51,11 @@ export function BoardStrip(props: BoardStripProps) {
           : 'flex flex-col gap-1 border-b border-[var(--border)] bg-[var(--warn-bg)] px-4 py-2 text-[12.5px] text-[var(--warn-fg)]'
       }
     >
+      {props.streamNotice && (
+        <div data-testid="dispatch-stream-notice" className="flex items-center gap-2">
+          <span className="min-w-0 flex-1">{props.streamNotice}</span>
+        </div>
+      )}
       {props.error && (
         <div className="flex items-center gap-2">
           <span className="min-w-0 flex-1">{props.error}</span>

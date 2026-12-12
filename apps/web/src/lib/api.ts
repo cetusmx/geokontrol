@@ -130,6 +130,11 @@ export function registerApiHooks(nextHooks: ApiHooks): void {
 
 const API_BASE = (import.meta.env.VITE_API_BASE_URL as string | undefined) || '/api/v1';
 
+/** Base de la API; el flujo en vivo la reutiliza para su `EventSource`. */
+export function apiUrl(path: string): string {
+  return `${API_BASE}${path}`;
+}
+
 async function requestJson<T>(
   path: string,
   init: RequestInit = {},
@@ -140,7 +145,7 @@ async function requestJson<T>(
     headers.set('Content-Type', 'application/json');
   }
 
-  const response = await fetch(`${API_BASE}${path}`, {
+  const response = await fetch(apiUrl(path), {
     ...init,
     headers,
     credentials: 'include',

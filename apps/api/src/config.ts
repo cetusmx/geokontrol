@@ -13,6 +13,8 @@ export interface ApiConfig {
   osrmDestSnapRadiusM: number;
   osrmTimeoutMs: number;
   internalApiToken: string;
+  telemetryStreamMaxClients: number;
+  telemetryStreamPollMs: number;
 }
 
 export function parsePositiveInt(raw: string | undefined, fallback: number): number {
@@ -41,5 +43,7 @@ export function loadApiConfig(env: NodeJS.ProcessEnv = process.env): ApiConfig {
     osrmDestSnapRadiusM: parsePositiveInt(env.OSRM_DEST_SNAP_RADIUS_M, 2000),
     osrmTimeoutMs: parsePositiveInt(env.OSRM_TIMEOUT_MS, 3000),
     internalApiToken: env.INTERNAL_API_TOKEN ?? '',
+    telemetryStreamMaxClients: parsePositiveInt(env.TELEMETRY_STREAM_MAX_CLIENTS, 20),
+    telemetryStreamPollMs: parsePositiveInt(env.TELEMETRY_STREAM_POLL_MS, 2000),
   };
 }

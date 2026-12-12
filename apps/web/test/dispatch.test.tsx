@@ -1,6 +1,6 @@
 import React from 'react';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { render, screen, waitFor, within } from '@testing-library/react';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { act, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { MemoryRouter } from 'react-router-dom';
 import { getTodayInTimezone, type Role } from '@geokontrol/core';
@@ -25,6 +25,7 @@ import type {
 } from '@geokontrol/core';
 import { AuthProvider } from '../src/auth/AuthContext.js';
 import { DispatchPage } from '../src/pages/DispatchPage.js';
+import { FakeEventSource, installFakeEventSource } from './fake-event-source.js';
 
 const TZ = 'America/Mexico_City';
 const TODAY = getTodayInTimezone(TZ);
@@ -2895,3 +2896,88 @@ describe('E02-S5 vida del viaje y cancelación', () => {
     expect(within(strip).getByText('No se pudieron leer los avisos del despacho.')).toBeInTheDocument();
     expect(within(strip).getByRole('button', { name: 'Reintentar' })).toBeInTheDocument();
   });});
+
+describe('E05-S2 despacho por flujo, sin sondeo', () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  it('refresca el tablero por eventos y no registra un temporizador de 30 s (E05-REQ-25)', async () => {
+    installFakeEventSource();
+    let boardCalls = 0;
+    const shipment = makeShipment({
+      id: 'ship-stream-1',
+      orders: [makeOrder({ erpFolio: 'F-4001' })],
+    });
+
+    setupFetch({
+      list: () => makeList([shipment]),
+      board: () => {
+        boardCalls += 1;
+        return {
+          status: 200,
+          body: {
+            pendingCancellations: [],
+            notStarted: [],
+            serverTime: new Date().toISOString(),
+          },
+        };
+      },
+    });
+
+    const intervalSpy = vi.spyOn(globalThis, 'setInterval');
+    renderDispatch();
+    await screen.findByTestId('dispatch-board-strip');
+    await waitFor(() => expect(boardCalls).toBeGreaterThanOrEqual(1));
+    const initialCalls = boardCalls;
+
+    const source = FakeEventSource.last();
+    expect(source.url).toContain('/telemetry/stream');
+    act(() => {
+      source.emit('snapshot', {
+        units: [],
+        alerts: [],
+        trips: [],
+        serverTime: new Date().toISOString(),
+        seq: 10,
+      });
+      source.emit('position', {
+        unitId: '01950000-0000-7000-8000-0000000000a1',
+        code: 'TEL-01',
+        plate: null,
+        position: {
+          lat: 21.12,
+          lng: -101.68,
+          originTime: new Date().toISOString(),
+          source: 'localizador',
+          speedKmh: 20,
+          headingDeg: 90,
+          ignition: true,
+          ageSeconds: 4,
+          seq: 11,
+        },
+        reporting: {
+          lastSeenAt: new Date().toISOString(),
+          lastValidPointAt: new Date().toISOString(),
+          lastSource: 'localizador',
+          status: 'reportando',
+        },
+      });
+    });
+
+    // Un evento del flujo refresca el tablero sin esperar treinta segundos.
+    await waitFor(() => expect(boardCalls).toBeGreaterThan(initialCalls));
+
+    // Si el flujo se cae, la franja de avisos lo dice: el tablero visible puede
+    // estar viejo y no puede quedarse en silencio.
+    act(() => {
+      source.emit('error', {});
+    });
+    const strip = screen.getByTestId('dispatch-board-strip');
+    const notice = await within(strip).findByTestId('dispatch-stream-notice');
+    expect(notice).toHaveTextContent('Reconectando flujo en vivo');
+
+    const delays = intervalSpy.mock.calls.map((call) => Number(call[1]));
+    expect(delays).not.toContain(30_000);
+  });
+});
