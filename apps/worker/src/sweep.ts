@@ -88,6 +88,16 @@ export async function runSweepOnce(options: SweepOptions): Promise<SweepResult> 
       return { skipped: true, runId: null, error: null, ...progress };
     }
 
+    // Una corrida que quedó abierta por un despliegue o una caída no puede
+    // seguir pareciendo «en curso» en el estado de ingesta: se cierra aquí.
+    await client.query(
+      `UPDATE ingest_runs
+          SET finished_at = now(),
+              error = coalesce(error, 'run_abandoned')
+        WHERE finished_at IS NULL
+          AND started_at < now() - interval '30 minutes'`,
+    );
+
     const startedAt = now();
     const run = await client.query<{ id: string }>(
       'INSERT INTO ingest_runs (started_at) VALUES ($1) RETURNING id',

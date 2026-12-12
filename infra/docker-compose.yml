@@ -112,6 +112,9 @@ services:
     entrypoint: ["/bin/sh", "-c"]
     command:
       - |
+        case "$${TRACCAR_HISTORY_DAYS}" in
+          ''|*[!0-9]*|0) TRACCAR_HISTORY_DAYS=14 ;;
+        esac
         while true; do
           psql -v ON_ERROR_STOP=1 -q -c "DELETE FROM tc_positions WHERE fixtime < now() - make_interval(days => $${TRACCAR_HISTORY_DAYS}) AND id NOT IN (SELECT positionid FROM tc_devices WHERE positionid IS NOT NULL)" || echo "traccar-cleanup: la limpieza falló; se reintenta en 24 h" >&2
           sleep 86400

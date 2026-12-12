@@ -89,6 +89,29 @@ describe('particiones mensuales (E05-REQ-14, INV-20)', () => {
     expect(client.calls[2]!.sql).toContain('EXECUTE FUNCTION telemetry_reject_mutation()');
   });
 
+  it('takes and releases a connection when handed a pool', async () => {
+    const client = createFakeClient();
+    let released = 0;
+    const pool = {
+      connect: async () => ({
+        ...client,
+        release: () => {
+          released += 1;
+        },
+      }),
+    };
+
+    const ensured = await ensureTelemetryPartitions(pool, {
+      now: new Date('2026-12-11T18:00:00.000Z'),
+    });
+
+    expect(ensured).toEqual(['telemetry_points_2026_12', 'telemetry_points_2027_01']);
+    expect(released).toBe(1);
+    // La transacción corre sobre el cliente tomado, no sobre el pool.
+    expect(client.calls[0]!.sql).toBe('BEGIN');
+    expect(client.calls.at(-1)!.sql).toBe('COMMIT');
+  });
+
   it('rolls back the partition if its guard cannot be installed', async () => {
     const client = createFakeClient();
     const failing = {

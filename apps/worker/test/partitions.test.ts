@@ -56,7 +56,19 @@ describe('createTraccarFromEnv', () => {
     expect(createTraccarFromEnv({})).toBeNull();
   });
 
-  it('builds a client when the base URL is configured', () => {
-    expect(createTraccarFromEnv({ TRACCAR_BASE_URL: 'http://traccar:8082' })).not.toBeNull();
+  it('is disabled with a URL but no token instead of failing every five minutes', () => {
+    expect(createTraccarFromEnv({ TRACCAR_BASE_URL: 'http://traccar:8082' })).toBeNull();
+    expect(
+      createTraccarFromEnv({ TRACCAR_BASE_URL: 'http://traccar:8082', TRACCAR_API_TOKEN: '  ' }),
+    ).toBeNull();
+  });
+
+  it('builds a client when URL and token are configured', () => {
+    expect(
+      createTraccarFromEnv({
+        TRACCAR_BASE_URL: 'http://traccar:8082',
+        TRACCAR_API_TOKEN: 'token',
+      }),
+    ).not.toBeNull();
   });
 });

@@ -71,6 +71,12 @@ CREATE TRIGGER telemetry_quarantine_no_truncate
 
 CREATE INDEX telemetry_quarantine_received_idx ON telemetry_quarantine (received_at DESC);
 
+-- La deduplicación del normalizador busca por (imei, source, origin_time, reason)
+-- y por el payload: sin este índice, cada sobre repetido escanea una tabla que
+-- no admite limpieza (INV-17).
+CREATE INDEX telemetry_quarantine_dedup_idx
+  ON telemetry_quarantine (imei, source, origin_time, reason);
+
 -- El cursor vive en la base porque `api` y `worker` son procesos distintos y
 -- cualquiera puede reiniciarse (AD-11, AD-30).
 CREATE TABLE ingest_cursors (

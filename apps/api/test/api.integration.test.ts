@@ -5102,6 +5102,7 @@ describe.skipIf(!TEST_DB_URL)('PostgreSQL 18 integration & concurrency suite', (
     let unitId: string;
     let deviceId: string;
     let supervisorCookie: string;
+    let vendorCookie: string;
 
     function forwarded(
       fixTime: string,
@@ -5159,6 +5160,15 @@ describe.skipIf(!TEST_DB_URL)('PostgreSQL 18 integration & concurrency suite', (
       );
       const session = await createSession(pool, user.rows[0]!.id);
       supervisorCookie = session!.rawToken;
+
+      const vendor = await pool.query<{ id: string }>(
+        `INSERT INTO users (username, full_name, password_hash, role, status, must_change_password)
+         VALUES ('t.vendedor', 'Vendedor de Telemetría', $1, 'vendedor', 'active', false)
+         RETURNING id`,
+        [passwordHash],
+      );
+      const vendorSession = await createSession(pool, vendor.rows[0]!.id);
+      vendorCookie = vendorSession!.rawToken;
     });
 
     it('stores the pushed point with the same shape the sweep writes (E05-REQ-01, E05-REQ-02, INV-2)', async () => {
@@ -5262,6 +5272,30 @@ describe.skipIf(!TEST_DB_URL)('PostgreSQL 18 integration & concurrency suite', (
       expect(quarantine.rows).toHaveLength(1);
       expect(quarantine.rows[0]!.reason).toBe('payload_invalido');
       expect(quarantine.rows[0]!.payload).toMatchObject({ device: { uniqueId: 'flota-norte-1' } });
+
+      // El mismo sobre repetido no vuelve a insertarse: la cuarentena no se
+      // puede limpiar (INV-17) y el barrido lo reenvía cada cinco minutos.
+      const repeated = await push({
+        device: { id: 42, uniqueId: 'flota-norte-1' },
+        position: { fixTime: 'ayer a las cinco', latitude: 21.1, longitude: -101.6 },
+      });
+      expect(repeated.statusCode).toBe(200);
+      expect(repeated.json()).toEqual({ accepted: 0, duplicated: 0, quarantined: 1 });
+      const stillOne = await pool.query<{ total: string }>(
+        `SELECT count(*)::text AS total FROM telemetry_quarantine WHERE imei = 'flota-norte-1'`,
+      );
+      expect(Number(stillOne.rows[0]!.total)).toBe(1);
+
+      // Un sobre distinto con la misma hora ilegible (origin_time nulo) sí se
+      // guarda: el payload forma parte de la clave de deduplicación.
+      await push({
+        device: { id: 42, uniqueId: 'flota-norte-1' },
+        position: { fixTime: 'otra vez sin hora', latitude: 21.1, longitude: -101.6 },
+      });
+      const distinct = await pool.query<{ total: string }>(
+        `SELECT count(*)::text AS total FROM telemetry_quarantine WHERE imei = 'flota-norte-1'`,
+      );
+      expect(Number(distinct.rows[0]!.total)).toBe(2);
     });
 
     it('quarantines an inactive device instead of failing the push (E05-REQ-04)', async () => {
@@ -5495,6 +5529,21 @@ describe.skipIf(!TEST_DB_URL)('PostgreSQL 18 integration & concurrency suite', (
         unitCode: null,
         status: 'sin_telemetria',
       });
+      // El equipo retirado por E07 no aparece en la pantalla de ingesta.
+      expect(byImei.has('356938035643899')).toBe(false);
+
+      // La cuarentena contada es la de las últimas 24 h, no la de por vida.
+      await pool.query(
+        `INSERT INTO telemetry_quarantine (imei, source, origin_time, reason, payload, received_at)
+         VALUES ('356938035643888', 'localizador', now() - interval '25 hours', 'imei_sin_unidad',
+                 '{}'::jsonb, now() - interval '25 hours')`,
+      );
+      const afterOldRow = await app.inject({
+        method: 'GET',
+        url: '/api/v1/telemetry/ingest/status',
+        cookies: { [SESSION_COOKIE_NAME]: supervisorCookie },
+      });
+      expect(afterOldRow.json().quarantinedLast24h).toBe(withoutRunBody.quarantinedLast24h);
 
       // `corralonConfigured` se deriva del centro de distribución mientras la
       // historia 2 no cree `geofences`.
@@ -5519,7 +5568,16 @@ describe.skipIf(!TEST_DB_URL)('PostgreSQL 18 integration & concurrency suite', (
         cookies: { [SESSION_COOKIE_NAME]: supervisorCookie },
       });
       expect(configured.json().corralonConfigured).toBe(true);
+      // La prueba no deja el centro de distribución configurado a su gusto.
+      await pool.query(
+        `UPDATE company_settings SET dist_center_lat = NULL, dist_center_lng = NULL WHERE id = 1`,
+      );
 
+      // Dos corridas: la pantalla muestra la más reciente, no una cualquiera.
+      await pool.query(
+        `INSERT INTO ingest_runs (started_at, finished_at, devices, accepted, duplicated, quarantined)
+         VALUES (now() - interval '10 minutes', now() - interval '9 minutes', 9, 99, 9, 9)`,
+      );
       await pool.query(
         `INSERT INTO ingest_runs (started_at, finished_at, devices, accepted, duplicated, quarantined)
          VALUES (now() - interval '1 minute', now(), 2, 3, 1, 1)`,
@@ -5537,6 +5595,16 @@ describe.skipIf(!TEST_DB_URL)('PostgreSQL 18 integration & concurrency suite', (
         error: null,
       });
       expect(withRun.json().lastSweepRun.finishedAt).not.toBeNull();
+    });
+
+    it('restricts the ingest status to supervisor and owner (E05-REQ-13)', async () => {
+      const vendor = await app.inject({
+        method: 'GET',
+        url: '/api/v1/telemetry/ingest/status',
+        cookies: { [SESSION_COOKIE_NAME]: vendorCookie },
+      });
+      expect(vendor.statusCode).toBe(403);
+      expect(vendor.json().code).toBe('FORBIDDEN');
     });
   });
 });

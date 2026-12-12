@@ -89,7 +89,8 @@ async function main(): Promise<void> {
 
   if (!traccar) {
     log('warn', 'worker_sweep_disabled', {
-      message: 'TRACCAR_BASE_URL no está configurado; el barrido no corre.',
+      message:
+        'TRACCAR_BASE_URL o TRACCAR_API_TOKEN sin configurar; el barrido no corre. Rellena ambos al desplegar.',
     });
   }
 

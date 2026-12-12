@@ -139,7 +139,9 @@ describe('normalizeAndStore — escritura única (AD-29, E05-REQ-01, E05-REQ-03)
     ]);
 
     const touch = callsFor(client, 'UPDATE devices')[0]!;
-    expect(touch.sql).toContain('last_seen_at = GREATEST(last_seen_at, $2)');
+    // Un reloj adelantado no deja `last_seen_at` en el futuro: la pantalla
+    // mostraría `reportando` a un equipo mudo.
+    expect(touch.sql).toContain('last_seen_at = LEAST(GREATEST(last_seen_at, $2), now())');
     expect(touch.sql).toContain('last_point_at');
     expect(touch.values).toEqual([DEVICE_ID, new Date('2026-12-11T14:32:10.000Z'), true]);
 
@@ -370,10 +372,14 @@ describe('storeQuarantine', () => {
     const insert = callsFor(client, 'INSERT INTO telemetry_quarantine')[0]!;
     expect(insert.sql).toContain('WHERE NOT EXISTS');
     expect(insert.sql).toContain('imei IS NOT DISTINCT FROM $1');
+    expect(insert.sql).toContain('source = $2');
     expect(insert.sql).toContain('origin_time IS NOT DISTINCT FROM $3');
     expect(insert.sql).toContain('reason = $4');
+    // El payload forma parte de la clave: dos sobres distintos que comparten
+    // `origin_time` nulo (el caso de `payload_invalido`) no se pisan.
+    expect(insert.sql).toContain('md5(payload::text) = md5($5::jsonb::text)');
     // El esquema y la inmutabilidad no cambian: la deduplicación es de la
-    // sentencia, no de un índice.
+    // sentencia, no de un índice único.
     expect(insert.sql.toUpperCase()).not.toContain('ON CONFLICT');
     expect(insert.values.slice(0, 4)).toEqual([
       '356938035643809',
@@ -381,5 +387,15 @@ describe('storeQuarantine', () => {
       originTime,
       'fuera_de_ventana',
     ]);
+  });
+
+  it('clamps a phone accuracy that would overflow SMALLINT before the insert', async () => {
+    const client = createFakeClient([acceptedPointRoute()]);
+    const event = phoneEvent({ accuracyM: 40000, unitId: UNIT_ID });
+
+    await normalizeAndStore(client, event);
+
+    const insert = callsFor(client, 'INSERT INTO telemetry_points')[0]!;
+    expect(insert.values[10]).toBe(32767);
   });
 });

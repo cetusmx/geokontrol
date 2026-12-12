@@ -88,8 +88,10 @@ export async function storeQuarantine(
         SELECT 1
           FROM telemetry_quarantine
          WHERE imei IS NOT DISTINCT FROM $1
+           AND source = $2
            AND origin_time IS NOT DISTINCT FROM $3
            AND reason = $4
+           AND md5(payload::text) = md5($5::jsonb::text)
       )`,
     [
       entry.imei,
@@ -213,7 +215,9 @@ export async function normalizeAndStore(
       event.headingDeg,
       event.ignition,
       valid,
-      event.accuracyM,
+      // `accuracy_m` es SMALLINT: una precisión absurda no debe desbordar la
+      // columna y convertir el punto en un 5xx que Traccar reintenta sin fin.
+      event.accuracyM === null ? null : Math.min(Math.max(Math.round(event.accuracyM), 0), 32767),
       contentHash,
     ],
   );
@@ -242,9 +246,9 @@ async function touchDevice(
 ): Promise<void> {
   await client.query(
     `UPDATE devices
-        SET last_seen_at = GREATEST(last_seen_at, $2),
+        SET last_seen_at = LEAST(GREATEST(last_seen_at, $2), now()),
             last_point_at = CASE
-              WHEN $3 THEN GREATEST(last_point_at, $2)
+              WHEN $3 THEN LEAST(GREATEST(last_point_at, $2), now())
               ELSE last_point_at
             END,
             updated_at = now()

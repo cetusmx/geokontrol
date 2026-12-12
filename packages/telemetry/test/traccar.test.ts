@@ -152,6 +152,16 @@ describe('unit conversions and validity rules (E05-REQ-09, E05-REQ-10)', () => {
     expect(knotsToKmh(0)).toBe(0);
   });
 
+  it('drops a speed that cannot fit speed_kmh NUMERIC(6,2)', () => {
+    // 6000 nudos son 11112 km/h: ningún vehículo, y desborda la columna.
+    const envelope = fixtureCopy();
+    envelope.position.speed = 6000;
+
+    const mapped = mapTraccarEnvelope(envelope);
+    expect(mapped.kind).toBe('event');
+    if (mapped.kind === 'event') expect(mapped.event.speedKmh).toBeNull();
+  });
+
   it('rounds the course and normalizes it modulo 360', () => {
     expect(normalizeHeading(187.5)).toBe(188);
     expect(normalizeHeading(359.6)).toBe(0);

@@ -45,17 +45,18 @@ export interface TraccarClientOptions {
 }
 
 /**
- * El barrido solo existe con `TRACCAR_BASE_URL`. Sin Traccar configurado el
- * worker mantiene particiones y latido, y lo dice en el registro: no arranca un
- * bucle que va a fallar cada cinco minutos.
+ * El barrido solo existe con Traccar configurado y con su token. Una URL sin
+ * token solo produce 401 cada cinco minutos: se apaga el barrido y se dice en
+ * el registro, en vez de dejar un bucle que falla para siempre (D-6).
  */
 export function createTraccarFromEnv(env: NodeJS.ProcessEnv = process.env): TraccarClient | null {
   const baseUrl = env.TRACCAR_BASE_URL;
-  if (!baseUrl) return null;
+  const apiToken = env.TRACCAR_API_TOKEN?.trim();
+  if (!baseUrl || !apiToken) return null;
   const parsedTimeout = Number(env.TRACCAR_TIMEOUT_MS);
   return createTraccarClient({
     baseUrl,
-    apiToken: env.TRACCAR_API_TOKEN,
+    apiToken,
     timeoutMs: Number.isInteger(parsedTimeout) && parsedTimeout > 0 ? parsedTimeout : 10_000,
   });
 }
