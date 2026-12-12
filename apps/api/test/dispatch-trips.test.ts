@@ -1236,6 +1236,7 @@ function createTripPool() {
             assistant_id: row.assistant_id,
             full_name: assistants.get(row.assistant_id)?.full_name ?? '',
             position: row.position,
+            is_active: assistants.get(row.assistant_id)?.is_active ?? true,
           })),
       );
     }
@@ -2961,8 +2962,8 @@ describe('E02-S2 armado de viaje con ruta y tiempos', () => {
       expect(withCrew.statusCode).toBe(201);
       const detail = withCrew.body as unknown as TripDetail;
       expect(detail.crew.assistants).toEqual([
-        { assistantId: jorge.id, fullName: 'Jorge Salas', position: 1 },
-        { assistantId: miriam.id, fullName: 'Miriam Cruz', position: 2 },
+        { assistantId: jorge.id, fullName: 'Jorge Salas', position: 1, isActive: true },
+        { assistantId: miriam.id, fullName: 'Miriam Cruz', position: 2, isActive: true },
       ]);
       expect(detail.trip.assistantCount).toBe(2);
       expect(

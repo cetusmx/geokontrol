@@ -2344,6 +2344,438 @@ describe('E02-S5 vida del viaje y cancelación', () => {
     ).toBeUndefined();
   });
 
+  it('muestra, quita y deja de enviar al ayudante desactivado de un viaje abierto', async () => {
+    const user = userEvent.setup();
+    const shipment = makeShipment({ id: 'ship-trip-8', orders: [makeOrder({ erpFolio: 'F-2008' })] });
+    const summary = buildSummary({ assistantCount: 1 });
+    // El catálogo solo devuelve activos, como la API: la baja sale del detalle.
+    const activeAssistant: CatalogAssistant = {
+      id: '01950000-0000-7000-c300-000000000001',
+      fullName: 'Jorge Salas',
+      isActive: true,
+    };
+    const inactiveAssistant: CatalogAssistant = {
+      id: '01950000-0000-7000-c300-000000000002',
+      fullName: 'Miriam Cruz',
+      isActive: false,
+    };
+    // Segundo operador activo del catálogo: con un miembro inactivo presente,
+    // el supervisor todavía puede cambiar al operador (BUG-06).
+    const secondOperator: CatalogOperator = {
+      id: '01950000-0000-7000-c300-000000000003',
+      fullName: 'Rosa Ibarra',
+      phone: null,
+      isActive: true,
+    };
+    const detail = buildDetail(summary, [buildEntregaStop(0, shipment.id, 'F-2008')], {
+      crew: {
+        unit: UNIT,
+        operator: OPERATOR,
+        assistants: [
+          {
+            assistantId: inactiveAssistant.id,
+            fullName: inactiveAssistant.fullName,
+            position: 1,
+            isActive: false,
+          },
+        ],
+      },
+    });
+
+    const calls = setupFetch({
+      list: () => makeList([shipment]),
+      trips: () => ({
+        status: 200,
+        body: { items: [summary], counts: { total: 1 }, nextCursor: null } satisfies TripListResponse,
+      }),
+      tripDetail: () => ({ status: 200, body: detail }),
+      catalogs: () => ({
+        ...CATALOGS,
+        operators: [OPERATOR, secondOperator],
+        assistants: [activeAssistant],
+      }),
+      crew: () => ({
+        status: 200,
+        body: {
+          ...detail,
+          crew: { ...detail.crew, operator: secondOperator, assistants: [] },
+        },
+      }),
+    });
+
+    renderDispatch();
+    await screen.findByTestId('dispatch-today-count');
+    await user.click(screen.getByRole('tab', { name: /Viajes/ }));
+    await user.click(await screen.findByTestId('trip-row-1'));
+    const drawer = await screen.findByTestId('trip-detail-drawer');
+    const inactiveTestId = `crew-inactive-assistant-${inactiveAssistant.id}`;
+    await user.click(within(drawer).getByRole('button', { name: 'Corregir tripulación' }));
+
+    // BUG-01: el asignado desactivado se dibuja atenuado con su píldora y su
+    // acción; los activos del catálogo siguen con casilla.
+    const inactiveRow = within(drawer).getByTestId(inactiveTestId);
+    expect(within(inactiveRow).getByText('Miriam Cruz')).toBeInTheDocument();
+    expect(within(inactiveRow).getByText('Inactivo')).toBeInTheDocument();
+    expect(within(drawer).getByRole('checkbox', { name: 'Jorge Salas' })).toBeInTheDocument();
+    expect(within(drawer).getByText('Ayudantes (1/5)')).toBeInTheDocument();
+
+    // Quitar y cancelar no deja el borrado hecho: al reabrir vuelve a estar.
+    await user.click(within(inactiveRow).getByRole('button', { name: 'Quitar Miriam Cruz' }));
+    expect(within(drawer).queryByTestId(inactiveTestId)).toBeNull();
+    expect(within(drawer).getByText('Ayudantes (0/5)')).toBeInTheDocument();
+    await user.click(within(drawer).getByRole('button', { name: 'Cancelar' }));
+    expect(within(drawer).queryByTestId(inactiveTestId)).toBeNull();
+
+    await user.click(within(drawer).getByRole('button', { name: 'Corregir tripulación' }));
+    expect(
+      within(await screen.findByTestId(inactiveTestId)).getByText('Miriam Cruz'),
+    ).toBeInTheDocument();
+
+    // BUG-02 y BUG-06: se cambia el operador con el inactivo todavía presente,
+    // se quita al inactivo y el payload no lleva ni su id ni la unidad.
+    await user.selectOptions(
+      within(drawer).getByRole('combobox', { name: 'Operador' }),
+      secondOperator.id,
+    );
+    await user.click(within(drawer).getByRole('button', { name: 'Quitar Miriam Cruz' }));
+    await user.click(within(drawer).getByRole('button', { name: 'Guardar corrección' }));
+
+    await waitFor(() =>
+      expect(calls.some((call) => call.method === 'PATCH' && call.url.endsWith('/crew'))).toBe(true),
+    );
+    const crewCall = calls.find((call) => call.method === 'PATCH' && call.url.endsWith('/crew'))!;
+    expect(crewCall.body).toMatchObject({ operatorId: secondOperator.id, assistantIds: [] });
+    expect((crewCall.body as { unitId?: string }).unitId).toBeUndefined();
+  });
+
+  it('marca al operador desactivado como inactivo y exige cambiarlo por uno activo', async () => {
+    const user = userEvent.setup();
+    const shipment = makeShipment({ id: 'ship-trip-9', orders: [makeOrder({ erpFolio: 'F-2009' })] });
+    const summary = buildSummary();
+    const inactiveOperator: CatalogOperator = {
+      id: '01950000-0000-7000-c400-000000000001',
+      fullName: 'Luis Ramírez',
+      phone: null,
+      isActive: false,
+    };
+    const activeOperator: CatalogOperator = {
+      id: '01950000-0000-7000-c400-000000000002',
+      fullName: 'Rosa Ibarra',
+      phone: null,
+      isActive: true,
+    };
+    const detail = buildDetail(summary, [buildEntregaStop(0, shipment.id, 'F-2009')], {
+      crew: { unit: UNIT, operator: inactiveOperator, assistants: [] },
+    });
+
+    const calls = setupFetch({
+      list: () => makeList([shipment]),
+      trips: () => ({
+        status: 200,
+        body: { items: [summary], counts: { total: 1 }, nextCursor: null } satisfies TripListResponse,
+      }),
+      tripDetail: () => ({ status: 200, body: detail }),
+      // Instantánea vieja del catálogo: todavía trae al asignado como activo.
+      // El detalle manda y el selector debe seguir marcándolo «(inactivo)».
+      catalogs: () => ({
+        ...CATALOGS,
+        operators: [{ ...inactiveOperator, isActive: true }, activeOperator],
+      }),
+      crew: () => ({
+        status: 200,
+        body: { ...detail, crew: { ...detail.crew, operator: activeOperator } },
+      }),
+    });
+
+    renderDispatch();
+    await screen.findByTestId('dispatch-today-count');
+    await user.click(screen.getByRole('tab', { name: /Viajes/ }));
+    await user.click(await screen.findByTestId('trip-row-1'));
+    const drawer = await screen.findByTestId('trip-detail-drawer');
+    await user.click(within(drawer).getByRole('button', { name: 'Corregir tripulación' }));
+
+    // BUG-01: el operador asignado está seleccionado y marcado como inactivo.
+    const select = within(drawer).getByRole('combobox', { name: 'Operador' });
+    expect(select).toHaveValue(inactiveOperator.id);
+    expect(within(select).getByRole('option', { name: 'Luis Ramírez (inactivo)' })).toBeInTheDocument();
+    expect(
+      within(drawer).getByText('El operador asignado está inactivo; elige uno activo para guardar.'),
+    ).toBeInTheDocument();
+
+    // Al cambiarlo por uno activo el aviso desaparece y el payload lo lleva.
+    await user.selectOptions(select, activeOperator.id);
+    expect(within(drawer).queryByTestId('crew-inactive-operator-note')).toBeNull();
+    await user.click(within(drawer).getByRole('button', { name: 'Guardar corrección' }));
+
+    await waitFor(() =>
+      expect(calls.some((call) => call.method === 'PATCH' && call.url.endsWith('/crew'))).toBe(true),
+    );
+    const crewCall = calls.find((call) => call.method === 'PATCH' && call.url.endsWith('/crew'))!;
+    expect(crewCall.body).toMatchObject({ operatorId: activeOperator.id, assistantIds: [] });
+    expect((crewCall.body as { unitId?: string }).unitId).toBeUndefined();
+  });
+
+  it('dibuja la tripulación del detalle aunque el catálogo no cargue y quita al inactivo', async () => {
+    const user = userEvent.setup();
+    const shipment = makeShipment({ id: 'ship-trip-10', orders: [makeOrder({ erpFolio: 'F-2010-A' })] });
+    const summary = buildSummary({ assistantCount: 3 });
+    const activeAssistantId = '01950000-0000-7000-c500-000000000001';
+    const inactiveAssistantId = '01950000-0000-7000-c500-000000000002';
+    const secondInactiveId = '01950000-0000-7000-c500-000000000003';
+    const detail = buildDetail(summary, [buildEntregaStop(0, shipment.id, 'F-2010-A')], {
+      crew: {
+        unit: UNIT,
+        operator: OPERATOR,
+        assistants: [
+          {
+            assistantId: activeAssistantId,
+            fullName: 'Jorge Salas',
+            position: 1,
+            isActive: true,
+          },
+          {
+            assistantId: inactiveAssistantId,
+            fullName: 'Miriam Cruz',
+            position: 2,
+            isActive: false,
+          },
+          {
+            assistantId: secondInactiveId,
+            fullName: 'Rubén Lara',
+            position: 3,
+            isActive: false,
+          },
+        ],
+      },
+    });
+
+    const calls = setupFetch({
+      list: () => makeList([shipment]),
+      trips: () => ({
+        status: 200,
+        body: { items: [summary], counts: { total: 1 }, nextCursor: null } satisfies TripListResponse,
+      }),
+      tripDetail: () => ({ status: 200, body: detail }),
+      // El catálogo no carga (500): la corrección no puede depender de él.
+      catalogs: () => ({
+        status: 500,
+        body: { code: 'INTERNAL_ERROR', message: 'No se pudo leer el catálogo.' },
+      }),
+      crew: () => ({
+        status: 200,
+        body: {
+          ...detail,
+          crew: {
+            ...detail.crew,
+            assistants: [detail.crew.assistants[0]!],
+          },
+        },
+      }),
+    });
+
+    renderDispatch();
+    await screen.findByTestId('dispatch-today-count');
+    await user.click(screen.getByRole('tab', { name: /Viajes/ }));
+    await user.click(await screen.findByTestId('trip-row-1'));
+    const drawer = await screen.findByTestId('trip-detail-drawer');
+    await user.click(within(drawer).getByRole('button', { name: 'Corregir tripulación' }));
+
+    // Sin catálogo, cada asignado se clasifica por el `isActive` del detalle y
+    // cada fila inactiva lleva su propio testid.
+    expect(within(drawer).getByRole('checkbox', { name: 'Jorge Salas' })).toBeChecked();
+    const miriamRow = within(drawer).getByTestId(`crew-inactive-assistant-${inactiveAssistantId}`);
+    expect(within(miriamRow).getByText('Miriam Cruz')).toBeInTheDocument();
+    expect(within(miriamRow).getByText('Inactivo')).toBeInTheDocument();
+    const rubenRow = within(drawer).getByTestId(`crew-inactive-assistant-${secondInactiveId}`);
+    expect(within(rubenRow).getByText('Rubén Lara')).toBeInTheDocument();
+    expect(within(drawer).getByText('Ayudantes (3/5)')).toBeInTheDocument();
+
+    // Quitar una de las dos filas no toca a la otra.
+    await user.click(within(miriamRow).getByRole('button', { name: 'Quitar Miriam Cruz' }));
+    expect(
+      within(drawer).queryByTestId(`crew-inactive-assistant-${inactiveAssistantId}`),
+    ).toBeNull();
+    expect(
+      within(drawer).getByTestId(`crew-inactive-assistant-${secondInactiveId}`),
+    ).toBeInTheDocument();
+    expect(within(drawer).getByText('Ayudantes (2/5)')).toBeInTheDocument();
+
+    await user.click(within(rubenRow).getByRole('button', { name: 'Quitar Rubén Lara' }));
+    await user.click(within(drawer).getByRole('button', { name: 'Guardar corrección' }));
+
+    await waitFor(() =>
+      expect(calls.some((call) => call.method === 'PATCH' && call.url.endsWith('/crew'))).toBe(true),
+    );
+    const crewCall = calls.find((call) => call.method === 'PATCH' && call.url.endsWith('/crew'))!;
+    expect(crewCall.body).toMatchObject({
+      operatorId: OPERATOR.id,
+      assistantIds: [activeAssistantId],
+    });
+    expect((crewCall.body as { unitId?: string }).unitId).toBeUndefined();
+  });
+
+  it('ofrece reintentar el catálogo cuando falta y el operador está inactivo', async () => {
+    const user = userEvent.setup();
+    const shipment = makeShipment({ id: 'ship-trip-13', orders: [makeOrder({ erpFolio: 'F-2013' })] });
+    const summary = buildSummary();
+    const inactiveOperator: CatalogOperator = {
+      id: '01950000-0000-7000-c800-000000000001',
+      fullName: 'Luis Ramírez',
+      phone: null,
+      isActive: false,
+    };
+    const detail = buildDetail(summary, [buildEntregaStop(0, shipment.id, 'F-2013')], {
+      crew: { unit: UNIT, operator: inactiveOperator, assistants: [] },
+    });
+
+    const calls = setupFetch({
+      list: () => makeList([shipment]),
+      trips: () => ({
+        status: 200,
+        body: { items: [summary], counts: { total: 1 }, nextCursor: null } satisfies TripListResponse,
+      }),
+      tripDetail: () => ({ status: 200, body: detail }),
+      // El catálogo no carga: sin él no hay operador activo que ofrecer.
+      catalogs: () => ({
+        status: 500,
+        body: { code: 'INTERNAL_ERROR', message: 'No se pudo leer el catálogo.' },
+      }),
+    });
+
+    renderDispatch();
+    await screen.findByTestId('dispatch-today-count');
+    await user.click(screen.getByRole('tab', { name: /Viajes/ }));
+    await user.click(await screen.findByTestId('trip-row-1'));
+    const drawer = await screen.findByTestId('trip-detail-drawer');
+    await user.click(within(drawer).getByRole('button', { name: 'Corregir tripulación' }));
+
+    // El aviso no deja al supervisor sin salida: el botón vuelve a pedir la lista.
+    const note = within(drawer).getByTestId('crew-inactive-operator-note');
+    expect(within(note).getByText(/El operador asignado está inactivo/)).toBeInTheDocument();
+    const catalogCallsBefore = calls.filter((call) => call.url.includes('/dispatch/catalogs')).length;
+    await user.click(within(note).getByRole('button', { name: 'Reintentar catálogo' }));
+    await waitFor(() =>
+      expect(
+        calls.filter((call) => call.url.includes('/dispatch/catalogs')).length,
+      ).toBeGreaterThan(catalogCallsBefore),
+    );
+  });
+
+  it('el detalle manda sobre el catálogo cuando la instantánea aún dice activo', async () => {
+    const user = userEvent.setup();
+    const shipment = makeShipment({ id: 'ship-trip-11', orders: [makeOrder({ erpFolio: 'F-2011-A' })] });
+    const summary = buildSummary({ assistantCount: 1 });
+    const staleAssistantId = '01950000-0000-7000-c600-000000000001';
+    const detail = buildDetail(summary, [buildEntregaStop(0, shipment.id, 'F-2011-A')], {
+      crew: {
+        unit: UNIT,
+        operator: OPERATOR,
+        assistants: [
+          {
+            assistantId: staleAssistantId,
+            fullName: 'Miriam Cruz',
+            position: 1,
+            isActive: false,
+          },
+        ],
+      },
+    });
+
+    setupFetch({
+      list: () => makeList([shipment]),
+      trips: () => ({
+        status: 200,
+        body: { items: [summary], counts: { total: 1 }, nextCursor: null } satisfies TripListResponse,
+      }),
+      tripDetail: () => ({ status: 200, body: detail }),
+      // Instantánea vieja del catálogo: el mismo ayudante todavía como activo.
+      catalogs: () => ({
+        ...CATALOGS,
+        assistants: [{ id: staleAssistantId, fullName: 'Miriam Cruz', isActive: true }],
+      }),
+    });
+
+    renderDispatch();
+    await screen.findByTestId('dispatch-today-count');
+    await user.click(screen.getByRole('tab', { name: /Viajes/ }));
+    await user.click(await screen.findByTestId('trip-row-1'));
+    const drawer = await screen.findByTestId('trip-detail-drawer');
+    await user.click(within(drawer).getByRole('button', { name: 'Corregir tripulación' }));
+
+    // La baja se lee del detalle: fila inactiva y sin casilla, y una sola fila
+    // (el id del catálogo no se duplica).
+    const inactiveRow = within(drawer).getByTestId(`crew-inactive-assistant-${staleAssistantId}`);
+    expect(within(inactiveRow).getByText('Inactivo')).toBeInTheDocument();
+    expect(within(drawer).queryByRole('checkbox', { name: 'Miriam Cruz' })).toBeNull();
+    expect(within(drawer).getAllByText('Miriam Cruz')).toHaveLength(1);
+    expect(within(drawer).getByText('Ayudantes (1/5)')).toBeInTheDocument();
+  });
+
+  it('muestra en la banda el 400 al guardar sin quitar al ayudante desactivado', async () => {
+    const user = userEvent.setup();
+    const shipment = makeShipment({ id: 'ship-trip-12', orders: [makeOrder({ erpFolio: 'F-2012' })] });
+    const summary = buildSummary({ assistantCount: 1 });
+    const inactiveAssistantId = '01950000-0000-7000-c700-000000000001';
+    const detail = buildDetail(summary, [buildEntregaStop(0, shipment.id, 'F-2012')], {
+      crew: {
+        unit: UNIT,
+        operator: OPERATOR,
+        assistants: [
+          {
+            assistantId: inactiveAssistantId,
+            fullName: 'Miriam Cruz',
+            position: 1,
+            isActive: false,
+          },
+        ],
+      },
+    });
+
+    const calls = setupFetch({
+      list: () => makeList([shipment]),
+      trips: () => ({
+        status: 200,
+        body: { items: [summary], counts: { total: 1 }, nextCursor: null } satisfies TripListResponse,
+      }),
+      tripDetail: () => ({ status: 200, body: detail }),
+      catalogs: () => ({ ...CATALOGS, assistants: [] }),
+      // La API conserva la regla: el inactivo sigue en el payload y se rechaza.
+      crew: () => ({
+        status: 400,
+        body: {
+          code: 'VALIDATION_ERROR',
+          message: 'Selecciona ayudantes activos del catálogo.',
+          fields: { assistantIds: ['Uno o más ayudantes no existen o están inactivos.'] },
+        },
+      }),
+    });
+
+    renderDispatch();
+    await screen.findByTestId('dispatch-today-count');
+    await user.click(screen.getByRole('tab', { name: /Viajes/ }));
+    await user.click(await screen.findByTestId('trip-row-1'));
+    const drawer = await screen.findByTestId('trip-detail-drawer');
+    await user.click(within(drawer).getByRole('button', { name: 'Corregir tripulación' }));
+
+    // Sin quitar al inactivo se envía tal cual: es el camino que la API rechaza.
+    await user.click(within(drawer).getByRole('button', { name: 'Guardar corrección' }));
+
+    expect(
+      await within(drawer).findByText(/Selecciona ayudantes activos del catálogo/),
+    ).toBeInTheDocument();
+    const crewCall = calls.find((call) => call.method === 'PATCH' && call.url.endsWith('/crew'))!;
+    expect((crewCall.body as { assistantIds: string[] }).assistantIds).toEqual([
+      inactiveAssistantId,
+    ]);
+    // El rechazo no borra la fila: el supervisor sigue teniendo cómo quitarla.
+    expect(
+      within(drawer).getByTestId(`crew-inactive-assistant-${inactiveAssistantId}`),
+    ).toBeInTheDocument();
+    expect(
+      within(drawer).getByRole('button', { name: 'Guardar corrección' }),
+    ).toBeInTheDocument();
+  });
+
   it('muestra el viaje cerrado en solo lectura, sin acciones', async () => {
     const user = userEvent.setup();
     const shipment = makeShipment({ id: 'ship-trip-6', orders: [makeOrder({ erpFolio: 'F-2006' })] });

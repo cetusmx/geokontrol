@@ -1148,8 +1148,9 @@ export async function loadTripDetail(client: DbClient, tripId: string): Promise<
     assistant_id: string;
     full_name: string;
     position: number | string;
+    is_active: boolean;
   }>(
-    `SELECT ta.assistant_id, a.full_name, ta.position
+    `SELECT ta.assistant_id, a.full_name, ta.position, a.is_active
      FROM trip_assistants ta
      JOIN assistants a ON a.id = ta.assistant_id
      WHERE ta.trip_id = $1
@@ -1160,6 +1161,9 @@ export async function loadTripDetail(client: DbClient, tripId: string): Promise<
     assistantId: row.assistant_id,
     fullName: row.full_name,
     position: Number(row.position),
+    // La baja del catálogo no borra la asignación: el detalle la declara para
+    // que la corrección pueda quitarla (BUG-01).
+    isActive: row.is_active,
   }));
 
   const stopsRes = await client.query<TripStopRow>(

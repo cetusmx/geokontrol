@@ -1099,6 +1099,12 @@ export const TripAssistantSchema = z.object({
   assistantId: z.string().uuid(),
   fullName: z.string(),
   position: z.number().int().min(1).max(5),
+  /**
+   * El detalle del viaje es la fuente de la inactividad: el catálogo es una
+   * instantánea y puede no traer una baja o un alta reciente. El miembro
+   * inactivo sigue asignado y se dibuja para poder quitarlo.
+   */
+  isActive: z.boolean(),
 });
 export type TripAssistant = z.infer<typeof TripAssistantSchema>;
 

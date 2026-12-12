@@ -34,3 +34,7 @@
 - source_plan: `_bmad-output/initiative-geokontrol/tickets/epic-catalogos-operativos/tickets/bug-el-parametro-reescribe-un-viaje-guardado-plan.md`
   summary: Actualizar AD-27 en la espina de E02 para registrar que el recálculo automático de una cancelación reutiliza los `service_minutes` guardados y que el alta y el replan explícito leen el valor vigente.
   evidence: `arch-epic-agrupacion-y-asignacion.md` (AD-27) sigue diciendo que los minutos se congelan al armar y «nadie lo recalcula después», sin nombrar el recálculo de una cancelación; el ADR de 9.4 dice gobernarlo.
+
+- source_plan: `_bmad-output/initiative-geokontrol/tickets/epic-catalogos-operativos/tickets/bug-tripulacion-con-miembro-desactivado-sin-salida-plan.md`
+  summary: El bloque de tripulación del armado muestra `Sin operador` y descarta los cambios de tripulación cuando el viaje tiene un miembro desactivado.
+  evidence: `CrewBlock.tsx` siembra los ids desde el detalle y dibuja solo el catálogo activo; el valor del selector no coincide con ninguna opción y el guardado de paradas usa `updateTripStops`, que no envía tripulación. Es anterior a 9.5 y queda fuera del intent (la corrección del viaje).

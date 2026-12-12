@@ -1887,6 +1887,7 @@ export function DispatchPage() {
                   selectedTripId={selectedTripId}
                   onSelect={setSelectedTripId}
                   onReload={() => void loadTrips()}
+                  onReloadCatalogs={() => void loadCatalogs()}
                   onEditStops={handleEditTripStops}
                   onChanged={() => {
                     void loadTrips({ silent: true });

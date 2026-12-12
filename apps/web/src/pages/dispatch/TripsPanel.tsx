@@ -23,6 +23,8 @@ export interface TripsPanelProps {
   onChanged: (detail: TripDetail) => void;
   /** El detalle visible manda el mapa de la pestaña (AD-23, E05 dibuja lo real). */
   onDetail?: (detail: TripDetail | null) => void;
+  /** Vuelve a pedir los catálogos: sin ellos no hay operadores activos que elegir. */
+  onReloadCatalogs?: () => void;
   readOnly: boolean;
   pendingCancellations: DispatchBoardPendingNotice[];
   catalogs: DispatchCatalogs | null;
@@ -35,6 +37,13 @@ export interface TripsPanelProps {
 }
 
 type ConfirmKind = 'cancel' | 'depart' | 'conclude' | null;
+
+/** Ayudante que la corrección de tripulación puede ofrecer (BUG-01). */
+interface CrewAssistantOption {
+  id: string;
+  fullName: string;
+  isActive: boolean;
+}
 
 function clock(value: string | null, timeZone: string): string {
   if (!value) return '—';
@@ -126,6 +135,23 @@ export function TripsPanel(props: TripsPanelProps) {
     setCrewAssistantIds(detail.crew.assistants.map((assistant) => assistant.assistantId));
   }, [detail]);
 
+  /**
+   * Abrir resiembra desde el detalle (BUG-01). Quitar a un inactivo y cancelar
+   * no debe dejar el borrado hecho en memoria: el siguiente guardado borraría
+   * al miembro sin que el supervisor lo haya pedido.
+   */
+  const openCrewEditor = () => {
+    if (crewEditing) {
+      setCrewEditing(false);
+      return;
+    }
+    if (detail) {
+      setCrewOperatorId(detail.crew.operator.id);
+      setCrewAssistantIds(detail.crew.assistants.map((assistant) => assistant.assistantId));
+    }
+    setCrewEditing(true);
+  };
+
   // El sondeo relee el detalle abierto para que un arranque por telemetría no
   // deje la fila y las acciones mintiendo. No interrumpe una corrección en curso.
   const crewEditingRef = useRef(false);
@@ -185,8 +211,51 @@ export function TripsPanel(props: TripsPanelProps) {
     );
   };
 
-  const operators: CatalogOperator[] = props.catalogs?.operators ?? [];
-  const assistants = props.catalogs?.assistants ?? [];
+  /**
+   * Quitar un miembro inactivo: sale del payload y la fila desaparece de la
+   * edición en curso; no se puede volver a agregar hasta reabrir (BUG-02).
+   */
+  const removeAssistant = (id: string) => {
+    setCrewAssistantIds((previous) => previous.filter((current) => current !== id));
+  };
+
+  /**
+   * Unión por id: los asignados del detalle (con su `isActive`) más los activos
+   * del catálogo que no estén asignados. El detalle manda porque el catálogo es
+   * una instantánea y puede no traer una baja o un alta reciente (BUG-01).
+   */
+  const assistantOptions = useMemo<CrewAssistantOption[]>(() => {
+    const assigned = detail?.crew.assistants ?? [];
+    const catalog = props.catalogs?.assistants ?? [];
+    const options: CrewAssistantOption[] = assigned.map((assistant) => ({
+      id: assistant.assistantId,
+      fullName: assistant.fullName,
+      isActive: assistant.isActive,
+    }));
+    const seen = new Set(options.map((option) => option.id));
+    for (const assistant of catalog) {
+      if (!assistant.isActive || seen.has(assistant.id)) continue;
+      seen.add(assistant.id);
+      options.push({ id: assistant.id, fullName: assistant.fullName, isActive: true });
+    }
+    return options;
+  }, [detail, props.catalogs]);
+
+  /**
+   * El operador del detalle manda siempre: la instantánea del catálogo puede
+   * decir «activo» de alguien que el viaje ya declara inactivo (STALE_CATALOG).
+   * Por eso se quita de la lista activa y se antepone con su marca real.
+   */
+  const operatorOptions = useMemo<CatalogOperator[]>(() => {
+    const assigned = detail?.crew.operator;
+    const active = (props.catalogs?.operators ?? []).filter(
+      (operator) => operator.isActive && operator.id !== assigned?.id,
+    );
+    return assigned ? [assigned, ...active] : [...active];
+  }, [detail, props.catalogs]);
+
+  const selectedOperator = operatorOptions.find((operator) => operator.id === crewOperatorId) ?? null;
+  const crewOperatorInactive = selectedOperator !== null && !selectedOperator.isActive;
   // El reloj del backend manda: un navegador adelantado o atrasado no debe
   // cambiar el estado que se muestra (E02-REQ-54).
   const nowMs = props.serverTime ? new Date(props.serverTime).getTime() : Date.now();
@@ -314,7 +383,7 @@ export function TripsPanel(props: TripsPanelProps) {
                         (detail.trip.status === 'asignado' || detail.trip.status === 'en_curso') && (
                           <button
                             type="button"
-                            onClick={() => setCrewEditing((value) => !value)}
+                            onClick={openCrewEditor}
                             className="gk-focus cursor-pointer rounded-[8px] border border-[var(--border)] bg-[var(--surface)] px-2 py-0.5 text-[11.5px] font-semibold"
                           >
                             Corregir tripulación
@@ -384,31 +453,79 @@ export function TripsPanel(props: TripsPanelProps) {
                             onChange={(event) => setCrewOperatorId(event.target.value)}
                             className="gk-focus rounded-[8px] border border-[var(--border)] bg-[var(--card)] px-2 py-1 text-[12px] font-normal"
                           >
-                            {operators.map((operator) => (
+                            {operatorOptions.map((operator) => (
                               <option key={operator.id} value={operator.id}>
-                                {operator.fullName}
+                                {operator.isActive
+                                  ? operator.fullName
+                                  : `${operator.fullName} (inactivo)`}
                               </option>
                             ))}
                           </select>
                         </label>
+                        {crewOperatorInactive && (
+                          <div
+                            data-testid="crew-inactive-operator-note"
+                            className="flex flex-wrap items-center gap-2 text-[11px] text-[var(--warn-fg)]"
+                          >
+                            <span className="min-w-0 flex-1">
+                              El operador asignado está inactivo; elige uno activo para guardar.
+                            </span>
+                            {props.catalogs === null && props.onReloadCatalogs && (
+                              <button
+                                type="button"
+                                onClick={props.onReloadCatalogs}
+                                className="gk-focus cursor-pointer rounded-[8px] border border-[var(--warn-fg)] bg-[var(--card)] px-2 py-0.5 font-semibold"
+                              >
+                                Reintentar catálogo
+                              </button>
+                            )}
+                          </div>
+                        )}
                         <fieldset className="m-0 flex flex-col gap-1 border-0 p-0">
                           <legend className="p-0 text-[11.5px] font-semibold">
                             Ayudantes ({crewAssistantIds.length}/5)
                           </legend>
-                          {assistants.map((assistant) => (
-                            <label key={assistant.id} className="flex items-center gap-2 text-[11.5px]">
-                              <input
-                                type="checkbox"
-                                checked={crewAssistantIds.includes(assistant.id)}
-                                disabled={
-                                  !crewAssistantIds.includes(assistant.id) &&
-                                  crewAssistantIds.length >= 5
-                                }
-                                onChange={() => toggleAssistant(assistant.id)}
-                              />
-                              {assistant.fullName}
-                            </label>
-                          ))}
+                          {assistantOptions.map((assistant) => {
+                            const selected = crewAssistantIds.includes(assistant.id);
+                            if (!assistant.isActive) {
+                              // La fila inactiva se queda mientras siga asignada y
+                              // desaparece al quitarla, como en el catálogo.
+                              if (!selected) return null;
+                              return (
+                                <div
+                                  key={assistant.id}
+                                  data-testid={`crew-inactive-assistant-${assistant.id}`}
+                                  className="flex flex-wrap items-center gap-2 rounded-[8px] bg-[var(--muted)] px-2 py-1 text-[11.5px] text-[var(--ink-muted)]"
+                                >
+                                  <span className="min-w-0 flex-1">{assistant.fullName}</span>
+                                  <span className="rounded-full border border-dashed border-[var(--border)] px-2 py-0.5 text-[10.5px] font-semibold text-[var(--ink)]">
+                                    Inactivo
+                                  </span>
+                                  <button
+                                    type="button"
+                                    onClick={() => removeAssistant(assistant.id)}
+                                    className="gk-focus cursor-pointer rounded-[8px] border border-[var(--border)] bg-[var(--card)] px-2 py-0.5 text-[11.5px] font-semibold text-[var(--danger-fg)]"
+                                  >
+                                    Quitar {assistant.fullName}
+                                  </button>
+                                </div>
+                              );
+                            }
+                            return (
+                              <label
+                                key={assistant.id}
+                                className="flex items-center gap-2 text-[11.5px]"
+                              >
+                                <input
+                                  type="checkbox"
+                                  checked={selected}
+                                  disabled={!selected && crewAssistantIds.length >= 5}
+                                  onChange={() => toggleAssistant(assistant.id)}
+                                />
+                                {assistant.fullName}
+                              </label>
+                            );
+                          })}
                         </fieldset>
                         <div className="flex items-center gap-2">
                           <button

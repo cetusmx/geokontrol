@@ -212,6 +212,7 @@ dtos:
     assistantId: uuid
     fullName: string
     position: number
+    isActive: "boolean (baja del catálogo; el miembro sigue asignado y la corrección debe poder quitarlo)"
   TripCrew:
     unit: CatalogUnit
     operator: CatalogOperator

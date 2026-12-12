@@ -2137,8 +2137,8 @@ describe.skipIf(!TEST_DB_URL)('PostgreSQL 18 integration & concurrency suite', (
     };
     expect(crewDetail.trip.tripNumber).toBe(3);
     expect(crewDetail.crew.assistants).toEqual([
-      { assistantId: assistantTwo, fullName: 'Miriam Cruz', position: 1 },
-      { assistantId: assistantOne, fullName: 'Jorge Salas', position: 2 },
+      { assistantId: assistantTwo, fullName: 'Miriam Cruz', position: 1, isActive: true },
+      { assistantId: assistantOne, fullName: 'Jorge Salas', position: 2, isActive: true },
     ]);
     expect(crewDetail.trip.assistantCount).toBe(2);
     const assistantRows = await pool.query<{ assistant_id: string; position: number }>(
@@ -3072,6 +3072,82 @@ describe.skipIf(!TEST_DB_URL)('PostgreSQL 18 integration & concurrency suite', (
       previous: { operatorId: operatorCrew },
       next: { operatorId: replacementOperator, assistantIds: [assistant] },
     });
+
+    // ---- BUG-01..BUG-06: un ayudante desactivado no bloquea la corrección ----
+    // El miembro inactivo sigue asignado y el detalle lo declara (BUG-01); la
+    // escritura conserva la regla del dueño y lo rechaza mientras siga en el
+    // payload (BUG-05), y acepta en cuanto el supervisor lo quita (BUG-02..04).
+    await pool.query('UPDATE assistants SET is_active = false WHERE id = $1', [assistant]);
+    const detailWithInactive = await app.inject({
+      method: 'GET',
+      url: `/api/v1/dispatch/trips/${crewTrip.trip.id}`,
+      cookies: auth,
+    });
+    expect(detailWithInactive.statusCode).toBe(200);
+    const detailWithInactiveBody = detailWithInactive.json() as {
+      crew: {
+        assistants: Array<{
+          assistantId: string;
+          fullName: string;
+          position: number;
+          isActive: boolean;
+        }>;
+      };
+    };
+    expect(detailWithInactiveBody.crew.assistants).toEqual([
+      { assistantId: assistant, fullName: 'Ayudante Vida', position: 1, isActive: false },
+    ]);
+
+    const rejectedInactive = await app.inject({
+      method: 'PATCH',
+      url: `/api/v1/dispatch/trips/${crewTrip.trip.id}/crew`,
+      cookies: auth,
+      payload: { operatorId: replacementOperator, assistantIds: [assistant] },
+    });
+    expect(rejectedInactive.statusCode).toBe(400);
+    expect(rejectedInactive.json().code).toBe('VALIDATION_ERROR');
+    expect(rejectedInactive.json().fields).toMatchObject({ assistantIds: expect.any(Array) });
+
+    const acceptedWithoutInactive = await app.inject({
+      method: 'PATCH',
+      url: `/api/v1/dispatch/trips/${crewTrip.trip.id}/crew`,
+      cookies: auth,
+      payload: { operatorId: replacementOperator, assistantIds: [] },
+    });
+    expect(acceptedWithoutInactive.statusCode, JSON.stringify(acceptedWithoutInactive.json())).toBe(
+      200,
+    );
+    const cleanedCrew = acceptedWithoutInactive.json() as {
+      trip: { unit: { id: string } };
+      crew: { operator: { id: string }; assistants: unknown[] };
+    };
+    expect(cleanedCrew.crew.operator.id).toBe(replacementOperator);
+    expect(cleanedCrew.crew.assistants).toEqual([]);
+    // La unidad del viaje no se toca al cambiar la tripulación (BUG-06, INV-19).
+    expect(cleanedCrew.trip.unit.id).toBe(unitCrew);
+
+    const cleanedEvent = (
+      await pool.query<{
+        author_id: string | null;
+        created_at: Date;
+        payload: Record<string, unknown>;
+      }>(
+        `SELECT author_id, created_at, payload FROM dispatch_events
+         WHERE entity_id = $1 AND event_type = 'crew_corrected'
+         ORDER BY created_at DESC
+         LIMIT 1`,
+        [crewTrip.trip.id],
+      )
+    ).rows[0]!;
+    expect(cleanedEvent.author_id).toBeTruthy();
+    expect(cleanedEvent.created_at).toBeInstanceOf(Date);
+    expect(cleanedEvent.payload).toMatchObject({
+      previous: { assistantIds: [assistant] },
+      next: { assistantIds: [] },
+    });
+
+    // La baja se revierte para no afectar a los casos que siguen.
+    await pool.query('UPDATE assistants SET is_active = true WHERE id = $1', [assistant]);
 
     // ---- E02-REQ-24: costura interna idempotente y unidad sin viaje ----
     const seam = await app.inject({
