@@ -51,6 +51,7 @@ import {
   type UpdateCompanyRequest,
   type UpdateDispatchSettingsRequest,
   type UpdateUserRequest,
+  type UnitList,
   type UserSummary,
   type ValidatePinRequest,
   type ValidatePinResponse,
@@ -571,6 +572,18 @@ export const api = {
     if (params.since) search.set('since', params.since);
     const qs = search.toString();
     return requestJson<DispatchBoard>(`/dispatch/board${qs ? `?${qs}` : ''}`, {
+      method: 'GET',
+      signal: options?.signal,
+    });
+  },
+
+  /**
+   * Flota con posición viva (`GET /telemetry/units`). El mapa en vivo la usa
+   * solo para reconciliar lo que el flujo no expresa —altas, bajas, el paso a
+   * `mudo` y la edad del dato—, nunca como sondeo del tablero.
+   */
+  listTelemetryUnits(options?: { signal?: AbortSignal }): Promise<UnitList> {
+    return requestJson<UnitList>('/telemetry/units', {
       method: 'GET',
       signal: options?.signal,
     });

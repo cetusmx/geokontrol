@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import type {
   StreamSessionReason,
   StreamSnapshot,
@@ -14,7 +14,8 @@ import { apiUrl } from './api.js';
  * El servidor emite `snapshot` primero y después deltas por `seq`; el cliente
  * indexa por unidad, alerta y viaje, así que un delta repetido es inofensivo y
  * una reconexión no pierde estado. El hook no sondea: `EventSource` reconecta
- * solo y la pantalla muestra `Reconectando flujo en vivo` mientras tanto.
+ * solo mientras el navegador lo considere recuperable y la pantalla muestra
+ * `Reconectando flujo en vivo` mientras tanto.
  */
 
 export type TelemetryStreamStatus =
@@ -23,6 +24,9 @@ export type TelemetryStreamStatus =
   | 'reconectando'
   | 'no_disponible'
   | 'finalizado';
+
+/** `EventSource.CLOSED`: el navegador ya no reintenta por su cuenta. */
+const EVENT_SOURCE_CLOSED = 2;
 
 export interface TelemetryStreamState {
   units: UnitLive[];
@@ -33,6 +37,11 @@ export interface TelemetryStreamState {
   serverTime: string | null;
   status: TelemetryStreamStatus;
   message: string | null;
+}
+
+export interface UseTelemetryStreamResult extends TelemetryStreamState {
+  /** Vuelve a conectar tras `no_disponible`; reinicia el tope de reintentos. */
+  retry: () => void;
 }
 
 export interface UseTelemetryStreamOptions {
@@ -70,13 +79,64 @@ function parse<T>(event: Event): T | null {
   }
 }
 
+function positionSeq(unit: UnitLive): number {
+  return unit.position?.seq ?? -1;
+}
+
+function lastSeenAt(unit: UnitLive): number {
+  if (!unit.reporting.lastSeenAt) return Number.NEGATIVE_INFINITY;
+  const parsed = Date.parse(unit.reporting.lastSeenAt);
+  return Number.isNaN(parsed) ? Number.NEGATIVE_INFINITY : parsed;
+}
+
+/**
+ * Mezcla la foto de `GET /telemetry/units` con lo que ya pintó el flujo.
+ *
+ * La foto manda en el **conjunto**: una unidad dada de baja desaparece y una de
+ * alta aparece sin recargar la pantalla. Dentro de cada fila, la posición la
+ * gana el `seq` más nuevo —una reconciliación lenta no hace retroceder un pin
+ * que el flujo ya movió— y el estado de reporte lo gana el pulso más reciente;
+ * en un empate manda la foto, que clasificó el estado en el instante de la
+ * lectura (`E05-REQ-19`).
+ *
+ * `null` significa «no hubo reconciliación» —una lectura fallida—: el flujo se
+ * queda como está y no se vacía la tabla por un error de red.
+ */
+export function reconcileUnits(
+  streamUnits: UnitLive[],
+  serverUnits: UnitLive[] | null,
+): UnitLive[] {
+  if (serverUnits === null) return streamUnits;
+  return serverUnits.map((server) => {
+    const live = streamUnits.find((unit) => unit.unitId === server.unitId);
+    if (!live) return server;
+    return {
+      ...server,
+      position: positionSeq(live) > positionSeq(server) ? live.position : server.position,
+      reporting: lastSeenAt(live) > lastSeenAt(server) ? live.reporting : server.reporting,
+    };
+  });
+}
+
 export function useTelemetryStream(
   options: UseTelemetryStreamOptions = {},
-): TelemetryStreamState {
+): UseTelemetryStreamResult {
   const { enabled = true, maxRetries = 5 } = options;
   const [state, setState] = useState<TelemetryStreamState>(INITIAL_STATE);
+  // Cada `retry()` vuelve a montar el efecto: una conexión nueva con el tope de
+  // reintentos en cero.
+  const [attempt, setAttempt] = useState(0);
   const sessionEndRef = useRef(options.onSessionEnd);
   sessionEndRef.current = options.onSessionEnd;
+
+  const retry = useCallback(() => {
+    setState((previous) => ({
+      ...previous,
+      status: 'conectando',
+      message: null,
+    }));
+    setAttempt((value) => value + 1);
+  }, []);
 
   useEffect(() => {
     if (!enabled) return undefined;
@@ -97,6 +157,10 @@ export function useTelemetryStream(
     let closedBySession = false;
     let retries = 0;
     let disposed = false;
+    // El mensaje del cierre por sesión prevalece: si el navegador emite un
+    // `error` tardío después de un `session`, la pantalla no puede decir «no
+    // disponible» y perder la razón real (`E05-REQ-24`).
+    let sessionMessage: string | null = null;
 
     const close = () => {
       if (source) {
@@ -169,17 +233,32 @@ export function useTelemetryStream(
       source.addEventListener('session', (event) => {
         const payload = parse<{ reason?: StreamSessionReason }>(event);
         closedBySession = true;
+        sessionMessage = 'La sesión terminó: vuelve a iniciar sesión.';
         close();
         setState((previous) => ({
           ...previous,
           status: 'finalizado',
-          message: 'La sesión terminó: vuelve a iniciar sesión.',
+          message: sessionMessage,
         }));
         sessionEndRef.current?.(payload?.reason ?? 'expired');
       });
 
       source.addEventListener('error', () => {
         if (closedBySession || disposed) return;
+
+        // `CLOSED`: el navegador no va a reintentar —una respuesta 401, 403 o
+        // 503, o el cierre del servidor—. Contar reintentos aquí sería esperar
+        // para siempre y dejar la pantalla «reconectando» sin fin.
+        if (!source || source.readyState === EVENT_SOURCE_CLOSED) {
+          close();
+          setState((previous) => ({
+            ...previous,
+            status: 'no_disponible',
+            message: sessionMessage ?? 'Flujo no disponible',
+          }));
+          return;
+        }
+
         retries += 1;
         if (retries > maxRetries) {
           close();
@@ -204,7 +283,7 @@ export function useTelemetryStream(
       disposed = true;
       close();
     };
-  }, [enabled, maxRetries]);
+  }, [enabled, maxRetries, attempt]);
 
-  return state;
+  return { ...state, retry };
 }

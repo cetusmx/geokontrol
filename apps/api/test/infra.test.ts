@@ -393,6 +393,24 @@ describe('Infrastructure, INV-15 DDL, and OSRM isolation', () => {
     expect(geofences).toContain('DROP TABLE IF EXISTS alerts');
     expect(geofences).toContain('DROP TABLE IF EXISTS geofence_events');
     expect(geofences).toContain('DROP TABLE IF EXISTS geofences');
+    // La migración de la 5.2 ya se aplicó: el índice del corralón va en la
+    // suya, no aquí, para que llegue a las instalaciones existentes.
+    expect(geofences).not.toContain('geofences_active_corralon_uidx');
+  });
+
+  it('guarantees a single active corralón in its own reversible migration (AD-35)', async () => {
+    const migrationsDir = path.join(REPO_ROOT, 'infra', 'migrations');
+    const sql = await fs.readFile(
+      path.join(migrationsDir, '202612110005_geofences_active_corralon.sql'),
+      'utf8',
+    );
+
+    expect(sql).toContain('-- migrate:up');
+    expect(sql).toContain('-- migrate:down');
+    expect(sql.toLowerCase()).not.toContain('empresa_id');
+    expect(sql).toContain('CREATE UNIQUE INDEX geofences_active_corralon_uidx');
+    expect(sql).toContain("WHERE kind = 'corralon' AND is_active");
+    expect(sql).toContain('DROP INDEX IF EXISTS geofences_active_corralon_uidx');
   });
 });
 
@@ -454,6 +472,7 @@ describe('Password scrypt hashing & migration guard', () => {
               { version: '202612110002' },
               { version: '202612110003' },
               { version: '202612110004' },
+              { version: '202612110005' },
             ],
           }),
         } as never,

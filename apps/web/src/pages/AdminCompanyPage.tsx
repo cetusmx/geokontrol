@@ -1,6 +1,7 @@
 import { Component, useEffect, useState, type FormEvent, type MouseEvent, type ReactNode } from 'react';
 import { APIProvider, AdvancedMarker, Map } from '@vis.gl/react-google-maps';
 import { api, formatApiError } from '../lib/api.js';
+import { getDefaultMapCenter } from '../lib/map.js';
 import { useAuth } from '../auth/AuthContext.js';
 import { AdminLayout } from '../components/AdminLayout.js';
 
@@ -28,12 +29,8 @@ class CompanyMapErrorBoundary extends Component<
 }
 
 function getDefaultCenter(): { lat: number; lng: number } {
-  const rawLat = Number(import.meta.env.VITE_DEFAULT_MAP_CENTER_LAT ?? 21.1219);
-  const rawLng = Number(import.meta.env.VITE_DEFAULT_MAP_CENTER_LNG ?? -101.6824);
-  return {
-    lat: Number.isFinite(rawLat) ? rawLat : 21.1219,
-    lng: Number.isFinite(rawLng) ? rawLng : -101.6824,
-  };
+  // Una variable vacía no puede centrar el mapa en `0,0` (E05-REQ-18).
+  return getDefaultMapCenter();
 }
 
 export function AdminCompanyPage() {

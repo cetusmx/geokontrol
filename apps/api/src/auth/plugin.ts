@@ -77,6 +77,9 @@ export const authPlugin = fp<AuthPluginOptions>(async (fastify, options) => {
     if (routeConfig?.auth === 'session_peek') {
       const peeked = await peekSession(options.pool, rawToken);
       if (!('session' in peeked)) {
+        // La cookie vencida se borra al conectar: el navegador no vuelve a
+        // reintentar el flujo con una credencial muerta (E05-REQ-24).
+        clearSessionCookie(reply, options.cookieSecure);
         throw new AppError(401, ERROR_CODES.UNAUTHORIZED, 'Tu sesión expiró o fue revocada.');
       }
       request.authUser = peeked.session.user;

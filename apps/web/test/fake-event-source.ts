@@ -8,10 +8,15 @@ type Listener = (event: MessageEvent<string>) => void;
  */
 export class FakeEventSource {
   static instances: FakeEventSource[] = [];
+  static readonly CONNECTING = 0;
+  static readonly OPEN = 1;
+  static readonly CLOSED = 2;
 
   readonly url: string;
   readonly withCredentials: boolean;
   closed = false;
+  /** 1 (`OPEN`) por defecto: un error sigue siendo recuperable. */
+  readyState = 1;
   private readonly listeners = new Map<string, Set<Listener>>();
 
   constructor(url: string, init?: EventSourceInit) {
@@ -38,6 +43,7 @@ export class FakeEventSource {
 
   close(): void {
     this.closed = true;
+    this.readyState = FakeEventSource.CLOSED;
   }
 
   emit(type: string, payload: unknown): void {

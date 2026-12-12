@@ -39,6 +39,7 @@ import { ThemeToggle } from '../components/ThemeToggle.js';
 import { PALETTE_SIZE, paletteColor, resolveCssColor, resolvePaletteColor } from '../lib/colors.js';
 import { formatClock, formatDuration, wallClockToIso } from '../lib/datetime.js';
 import { useTelemetryStream } from '../lib/telemetry-stream.js';
+import { getDefaultMapCenter } from '../lib/map.js';
 import { uuidv7 } from '../lib/draft-id.js';
 import { ArmadoPanel } from './dispatch/ArmadoPanel.js';
 import { BoardStrip } from './dispatch/BoardStrip.js';
@@ -81,13 +82,15 @@ const SPECIAL_STOP_TITLES: Record<Exclude<StopType, 'entrega'>, string> = {
 const APP_TIMEZONE =
   (import.meta.env.VITE_APP_TIMEZONE as string | undefined) || 'America/Mexico_City';
 
+/** Un ciclo de deltas produce una sola recarga del tablero (E05-REQ-25). */
+const STREAM_REFRESH_DEBOUNCE_MS = 750;
+
+/**
+ * Centro del armado: el pin del centro de distribución o el respaldo validado
+ * de `lib/map.ts` —nunca `0,0` por una variable vacía (`E05-REQ-18`)—.
+ */
 function getDefaultCenter(): LatLng {
-  const rawLat = Number(import.meta.env.VITE_DEFAULT_MAP_CENTER_LAT ?? 21.1219);
-  const rawLng = Number(import.meta.env.VITE_DEFAULT_MAP_CENTER_LNG ?? -101.6824);
-  return {
-    lat: Number.isFinite(rawLat) ? rawLat : 21.1219,
-    lng: Number.isFinite(rawLng) ? rawLng : -101.6824,
-  };
+  return getDefaultMapCenter();
 }
 
 function formatDistanceKm(meters: number | null): string {
@@ -1279,6 +1282,7 @@ export function DispatchPage() {
   // o cerrado un viaje, así que refresca el tablero y la lista de viajes.
   const stream = useTelemetryStream({ enabled: Boolean(user) });
   const streamSeqRef = useRef(0);
+  const streamRefreshRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   useEffect(() => {
     void loadBoard();
@@ -1287,10 +1291,29 @@ export function DispatchPage() {
   useEffect(() => {
     if (stream.seq === 0 || stream.seq === streamSeqRef.current) return;
     streamSeqRef.current = stream.seq;
-    void loadBoard();
-    void loadTrips({ silent: true });
-    setPollTick((value) => value + 1);
+    // Diez deltas en un ciclo son una sola recarga: el temporizador se reinicia
+    // y el tablero y la lista se releen una vez con el último estado
+    // (E05-REQ-25).
+    if (streamRefreshRef.current !== null) clearTimeout(streamRefreshRef.current);
+    streamRefreshRef.current = setTimeout(() => {
+      streamRefreshRef.current = null;
+      void loadBoard();
+      void loadTrips({ silent: true });
+      setPollTick((value) => value + 1);
+    }, STREAM_REFRESH_DEBOUNCE_MS);
   }, [stream.seq, loadBoard, loadTrips]);
+
+  // Un temporizador pendiente al desmontar no puede llamar a un componente
+  // desmontado.
+  useEffect(
+    () => () => {
+      if (streamRefreshRef.current !== null) {
+        clearTimeout(streamRefreshRef.current);
+        streamRefreshRef.current = null;
+      }
+    },
+    [],
+  );
 
   // Al volver el foco se recarga aunque el flujo no haya emitido: el contrato
   // del flujo no tiene los avisos de E02, y una cancelación solicitada se ve al
@@ -1794,6 +1817,9 @@ export function DispatchPage() {
             ? stream.message
             : null
         }
+        // Solo `no_disponible` se puede reintentar: una sesión terminada manda
+        // al login y `reconectando` se recupera solo.
+        onRetryStream={stream.status === 'no_disponible' ? stream.retry : undefined}
         onRetry={() => void loadBoard()}
         onOpenTrip={(tripId) => {
           setActiveTab('viajes');

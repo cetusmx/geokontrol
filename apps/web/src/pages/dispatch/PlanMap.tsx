@@ -58,6 +58,12 @@ export interface PlanMapProps {
   zoom?: number;
   /** Flota viva: se dibuja sobre la ruta planeada sin reemplazarla. */
   liveUnits?: LiveMapUnit[];
+  /**
+   * Petición explícita de encuadre: el mapa solo se reajusta al montar, cuando
+   * cambia el plan o cuando este número cambia (`Centrar flota`). Un delta de
+   * posición no lo mueve (`E05-REQ-18`).
+   */
+  fitToken?: number;
 }
 
 function clamp(value: number, min: number, max: number): number {
@@ -66,6 +72,29 @@ function clamp(value: number, min: number, max: number): number {
 
 function samePoint(a: LatLng, b: LatLng): boolean {
   return Math.abs(a.lat - b.lat) < 1e-9 && Math.abs(a.lng - b.lng) < 1e-9;
+}
+
+/**
+ * Clave de encuadre, pura y comprobable: solo cambia cuando cambia el plan o
+ * cuando el usuario pide reencuadrar (`fitToken`). Las coordenadas de la flota
+ * viva **no** entran; si entraran, cada delta de posición devolvería el mapa a
+ * su encuadre y el supervisor perdería el desplazamiento (`E05-REQ-18`).
+ */
+export function buildPlanFitKey(params: {
+  center: LatLng;
+  stops: Array<{ clientId: string; sequence: number }>;
+  legCount: number;
+  candidateCount: number;
+  fitToken?: number;
+}): string {
+  return [
+    params.stops.map((stop) => `${stop.clientId}:${stop.sequence}`).join('|'),
+    params.legCount,
+    params.candidateCount,
+    params.center.lat,
+    params.center.lng,
+    params.fitToken ?? 0,
+  ].join('~');
 }
 
 /** Reparte la geometría del corredor entre los tramos, sin decidir geometría. */
@@ -130,10 +159,12 @@ export function buildPlanMapLegs(params: {
 function PlanMapFitter({
   center,
   points,
+  zoom,
   fitKey,
 }: {
   center: LatLng;
   points: LatLng[];
+  zoom: number;
   fitKey: string;
 }) {
   const map = useMap();
@@ -147,7 +178,9 @@ function PlanMapFitter({
 
     if (points.length < 2) {
       map.setCenter(center);
-      map.setZoom(11);
+      // El zoom es del mapa, no una constante escondida: quien pide el encuadre
+      // decide con qué nivel se queda cuando no hay nada que encuadrar.
+      map.setZoom(zoom);
       return;
     }
     const bounds = new coreLib.LatLngBounds();
@@ -155,7 +188,7 @@ function PlanMapFitter({
       bounds.extend(point);
     }
     map.fitBounds(bounds, { top: 90, right: 48, bottom: 90, left: 48 });
-  }, [map, coreLib, center, points, fitKey]);
+  }, [map, coreLib, center, points, zoom, fitKey]);
 
   return null;
 }
@@ -180,16 +213,13 @@ export function PlanMap(props: PlanMapProps) {
     ...props.candidates.map((candidate) => ({ lat: candidate.lat, lng: candidate.lng })),
     ...liveUnits.map((unit) => ({ lat: unit.lat, lng: unit.lng })),
   ];
-  const fitKey = [
-    stops.map((stop) => `${stop.clientId}:${stop.sequence}`).join('|'),
-    props.legs.length,
-    props.candidates.length,
-    // Solo la identidad de las unidades: un delta de posición no debe
-    // re-encuadrar el mapa y quitarle el pan/zoom al supervisor.
-    liveUnits.map((unit) => unit.unitId).join('|'),
-    props.center.lat,
-    props.center.lng,
-  ].join('~');
+  const fitKey = buildPlanFitKey({
+    center: props.center,
+    stops,
+    legCount: props.legs.length,
+    candidateCount: props.candidates.length,
+    fitToken: props.fitToken,
+  });
 
   if (props.useGoogleMaps) {
     return (
@@ -286,7 +316,12 @@ export function PlanMap(props: PlanMapProps) {
                 </span>
               </AdvancedMarker>
             ))}
-            <PlanMapFitter center={props.center} points={allPoints} fitKey={fitKey} />
+            <PlanMapFitter
+              center={props.center}
+              points={allPoints}
+              zoom={props.zoom ?? 11}
+              fitKey={fitKey}
+            />
           </GoogleMap>
         </APIProvider>
       </MapErrorBoundary>

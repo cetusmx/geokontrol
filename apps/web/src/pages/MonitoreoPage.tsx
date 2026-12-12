@@ -1,13 +1,22 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { ROLE_LABELS, type DeviceStatus, type UnitLive } from '@geokontrol/core';
 import { useAuth } from '../auth/AuthContext.js';
 import { ThemeToggle } from '../components/ThemeToggle.js';
-import { useTelemetryStream } from '../lib/telemetry-stream.js';
+import { api } from '../lib/api.js';
+import { reconcileUnits, useTelemetryStream } from '../lib/telemetry-stream.js';
 import { formatClock, APP_TIMEZONE } from '../lib/datetime.js';
 import { resolveCssColor } from '../lib/colors.js';
 import { getDefaultMapCenter } from '../lib/map.js';
 import { PlanMap } from './dispatch/PlanMap.js';
+
+/**
+ * Cadencia de la reconciliación de flota (`E05-REQ-19`). El flujo SSE sigue
+ * siendo la vía principal; esta lectura lenta cubre lo que el flujo no expresa:
+ * altas, bajas, el paso a `mudo` y la edad del dato. `E05-REQ-25` prohíbe el
+ * sondeo de 30 s del despacho, no una reconciliación de un minuto del mapa.
+ */
+export const FLEET_RECONCILE_MS = 60_000;
 
 /** Etiqueta operativa del estado de reporte (`E05-REQ-19`). */
 const REPORTING_LABELS: Record<DeviceStatus, string> = {
@@ -84,11 +93,21 @@ function UnitRow({ unit }: { unit: UnitLive }) {
  * proyección visible mientras reconecta y declara la fuente de cada posición
  * (`INV-1`). El mapa reutiliza `PlanMap` y la clave de Google Maps de E01; la
  * tabla y el mapa guardan la proporción 40 % / 60 % de `DESIGN.md`.
+ *
+ * Sobre el flujo va una reconciliación lenta con `GET /telemetry/units`: es la
+ * única forma de ver un alta, una baja o el paso a `mudo`, que el contrato del
+ * flujo no tiene (`E05-REQ-19`).
  */
 export function MonitoreoPage() {
   const { user, distributionCenter, logout } = useAuth();
   const navigate = useNavigate();
   const stream = useTelemetryStream();
+
+  /** Foto de la flota; `null` hasta la primera lectura correcta. */
+  const [serverUnits, setServerUnits] = useState<UnitLive[] | null>(null);
+  /** Petición explícita de encuadre: el mapa no se mueve solo (`E05-REQ-18`). */
+  const [fitToken, setFitToken] = useState(0);
+  const fleetSeqRef = useRef(0);
 
   const googleMapsApiKey =
     (import.meta.env.VITE_GOOGLE_MAPS_API_KEY as string | undefined) || '';
@@ -110,6 +129,57 @@ export function MonitoreoPage() {
   const useGoogleMaps = Boolean(googleMapsApiKey && !mapsFailed);
   const mapCenter = distributionCenter ?? getDefaultMapCenter();
 
+  const syncFleet = useCallback(async (signal?: AbortSignal) => {
+    // Una lectura lenta no puede pisar a la siguiente: gana la última pedida.
+    const seq = fleetSeqRef.current + 1;
+    fleetSeqRef.current = seq;
+    try {
+      const fleet = await api.listTelemetryUnits({ signal });
+      if (signal?.aborted || fleetSeqRef.current !== seq) return;
+      setServerUnits(fleet.units);
+    } catch {
+      // El flujo sigue siendo la vía principal: una reconciliación fallida no
+      // vacía la tabla ni interrumpe el mapa.
+    }
+  }, []);
+
+  // Al montar, cada minuto y al recuperar el foco: el estado de reporte y las
+  // altas o bajas dejan de congelarse (E05-REQ-19).
+  useEffect(() => {
+    const controller = new AbortController();
+    void syncFleet(controller.signal);
+    const timer = setInterval(() => {
+      void syncFleet(controller.signal);
+    }, FLEET_RECONCILE_MS);
+    const onFocus = () => {
+      void syncFleet(controller.signal);
+    };
+    window.addEventListener('focus', onFocus);
+    return () => {
+      controller.abort();
+      clearInterval(timer);
+      window.removeEventListener('focus', onFocus);
+    };
+  }, [syncFleet]);
+
+  const units = useMemo(
+    () => reconcileUnits(stream.units, serverUnits),
+    [stream.units, serverUnits],
+  );
+
+  /**
+   * La flota no existe al montar: el primer encuadre ocurre una sola vez,
+   * cuando llega la primera flota con posición. Después, solo `Centrar flota`
+   * mueve el mapa; un delta de posición no lo reencuadra (`E05-REQ-18`).
+   */
+  const framedFleetRef = useRef(false);
+  const fleetWithPosition = units.some((unit) => unit.position !== null);
+  useEffect(() => {
+    if (framedFleetRef.current || !fleetWithPosition) return;
+    framedFleetRef.current = true;
+    setFitToken((value) => value + 1);
+  }, [fleetWithPosition]);
+
   const liveUnitColor = useMemo(
     () => resolveCssColor('--accent', '#0B6E6D'),
     // El color se re-resuelve al cambiar de tema: Google Maps no acepta `var()`.
@@ -118,7 +188,7 @@ export function MonitoreoPage() {
 
   const liveUnits = useMemo(
     () =>
-      stream.units.flatMap((unit) =>
+      units.flatMap((unit) =>
         unit.position
           ? [
               {
@@ -132,12 +202,10 @@ export function MonitoreoPage() {
             ]
           : [],
       ),
-    [stream.units, liveUnitColor],
+    [units, liveUnitColor],
   );
 
-  const reportingCount = stream.units.filter(
-    (unit) => unit.reporting.status === 'reportando',
-  ).length;
+  const reportingCount = units.filter((unit) => unit.reporting.status === 'reportando').length;
   const activeAlerts = stream.alerts.filter((alert) => alert.status === 'activa').length;
 
   const handleLogout = async () => {
@@ -183,26 +251,47 @@ export function MonitoreoPage() {
         <div
           role="status"
           data-testid="monitoreo-stream-status"
-          className={`border-b border-[var(--border)] px-4 py-2 text-[12.5px] ${
+          className={`flex items-center gap-3 border-b border-[var(--border)] px-4 py-2 text-[12.5px] ${
             stream.status === 'no_disponible' || stream.status === 'finalizado'
               ? 'bg-[var(--danger-bg)] text-[var(--danger-fg)]'
               : 'bg-[var(--warn-bg)] text-[var(--warn-fg)]'
           }`}
         >
-          {stream.message}
+          <span>{stream.message}</span>
+          {stream.status === 'no_disponible' && (
+            <button
+              type="button"
+              onClick={stream.retry}
+              className="gk-focus cursor-pointer rounded-[8px] border border-current bg-[var(--card)] px-2 py-0.5 text-[11.5px] font-semibold"
+            >
+              Reintentar flujo
+            </button>
+          )}
         </div>
       )}
 
       <main className="grid flex-1 grid-cols-1 lg:min-h-0 lg:grid-cols-[40fr_60fr] lg:overflow-hidden">
         <section className="flex min-w-0 flex-col gap-3 border-b border-[var(--border)] bg-[var(--surface)] p-4 lg:min-h-0 lg:overflow-y-auto lg:border-b-0 lg:border-r">
           <div className="rounded-[12px] border border-[var(--border)] bg-[var(--card)] p-4">
-            <h1 className="m-0 text-[16px] font-bold tracking-[-0.01em]">Flota en vivo</h1>
-            <p className="mt-1 text-[12.5px] text-[var(--ink-muted)]">
-              <span data-testid="monitoreo-unit-count">{stream.units.length}</span> unidades
-              activas · <span data-testid="monitoreo-reporting-count">{reportingCount}</span>{' '}
-              reportando · <span data-testid="monitoreo-alert-count">{activeAlerts}</span>{' '}
-              alertas activas
-            </p>
+            <div className="flex items-start justify-between gap-3">
+              <div>
+                <h1 className="m-0 text-[16px] font-bold tracking-[-0.01em]">Flota en vivo</h1>
+                <p className="mt-1 text-[12.5px] text-[var(--ink-muted)]">
+                  <span data-testid="monitoreo-unit-count">{units.length}</span> unidades
+                  activas · <span data-testid="monitoreo-reporting-count">{reportingCount}</span>{' '}
+                  reportando · <span data-testid="monitoreo-alert-count">{activeAlerts}</span>{' '}
+                  alertas activas
+                </p>
+              </div>
+              <button
+                type="button"
+                data-testid="monitoreo-fit-fleet"
+                onClick={() => setFitToken((value) => value + 1)}
+                className="gk-focus shrink-0 cursor-pointer rounded-[8px] border border-[var(--border)] bg-[var(--card)] px-2.5 py-1 text-[12px] font-semibold text-[var(--ink)]"
+              >
+                Centrar flota
+              </button>
+            </div>
           </div>
 
           <div className="overflow-x-auto rounded-[12px] border border-[var(--border)] bg-[var(--card)]">
@@ -220,7 +309,7 @@ export function MonitoreoPage() {
                 </tr>
               </thead>
               <tbody>
-                {stream.units.length === 0 ? (
+                {units.length === 0 ? (
                   <tr>
                     <td
                       colSpan={5}
@@ -230,7 +319,7 @@ export function MonitoreoPage() {
                     </td>
                   </tr>
                 ) : (
-                  stream.units.map((unit) => <UnitRow key={unit.unitId} unit={unit} />)
+                  units.map((unit) => <UnitRow key={unit.unitId} unit={unit} />)
                 )}
               </tbody>
             </table>
@@ -250,6 +339,7 @@ export function MonitoreoPage() {
             onMapsError={() => setMapsFailed(true)}
             liveUnits={liveUnits}
             zoom={11}
+            fitToken={fitToken}
           />
         </section>
       </main>

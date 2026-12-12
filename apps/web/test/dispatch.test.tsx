@@ -2965,7 +2965,8 @@ describe('E05-S2 despacho por flujo, sin sondeo', () => {
       });
     });
 
-    // Un evento del flujo refresca el tablero sin esperar treinta segundos.
+    // Un evento del flujo refresca el tablero sin esperar treinta segundos: el
+    // refresco se coalesce en una ventana de 750 ms.
     await waitFor(() => expect(boardCalls).toBeGreaterThan(initialCalls));
 
     // Si el flujo se cae, la franja de avisos lo dice: el tablero visible puede
@@ -2979,5 +2980,189 @@ describe('E05-S2 despacho por flujo, sin sondeo', () => {
 
     const delays = intervalSpy.mock.calls.map((call) => Number(call[1]));
     expect(delays).not.toContain(30_000);
+  });
+
+  it('ofrece reintentar el flujo cuando quedó no disponible (E05-REQ-24)', async () => {
+    installFakeEventSource();
+    setupFetch({
+      list: () => makeList([makeShipment({ id: 'ship-retry-1', orders: [makeOrder({ erpFolio: 'F-4030' })] })]),
+    });
+
+    renderDispatch();
+    await screen.findByTestId('dispatch-board-strip');
+    const source = await waitFor(() => FakeEventSource.last(), { timeout: 5000 });
+
+    // El navegador cerró la conexión: sin acción, la pantalla no vuelve sola.
+    act(() => {
+      source.readyState = FakeEventSource.CLOSED;
+      source.emit('error', {});
+    });
+
+    const strip = screen.getByTestId('dispatch-board-strip');
+    const notice = await within(strip).findByTestId('dispatch-stream-notice', {}, { timeout: 5000 });
+    expect(notice).toHaveTextContent('Flujo no disponible');
+
+    const instances = FakeEventSource.instances.length;
+    act(() => {
+      within(notice).getByRole('button', { name: 'Reintentar flujo' }).click();
+    });
+    await waitFor(
+      () => expect(FakeEventSource.instances.length).toBe(instances + 1),
+      { timeout: 5000 },
+    );
+  });
+
+  it('coalesce diez deltas en una sola recarga del tablero y de los viajes (E05-REQ-25)', async () => {
+    installFakeEventSource();
+    let boardCalls = 0;
+    const shipment = makeShipment({
+      id: 'ship-storm-1',
+      orders: [makeOrder({ erpFolio: 'F-4010' })],
+    });
+
+    const calls = setupFetch({
+      list: () => makeList([shipment]),
+      board: () => {
+        boardCalls += 1;
+        return {
+          status: 200,
+          body: {
+            pendingCancellations: [],
+            notStarted: [],
+            serverTime: new Date().toISOString(),
+          },
+        };
+      },
+    });
+
+    const { unmount } = renderDispatch();
+    await screen.findByTestId('dispatch-board-strip');
+    await waitFor(() => expect(boardCalls).toBeGreaterThanOrEqual(1), { timeout: 5000 });
+    const source = FakeEventSource.last();
+
+    // El `snapshot` abre el flujo; su refresco se deja asentar antes de contar
+    // para que la tormenta de deltas sea la única variable.
+    act(() => {
+      source.emit('snapshot', {
+        units: [],
+        alerts: [],
+        trips: [],
+        serverTime: new Date().toISOString(),
+        seq: 10,
+      });
+    });
+    await waitFor(() => expect(boardCalls).toBeGreaterThanOrEqual(2), { timeout: 5000 });
+    await new Promise((resolve) => setTimeout(resolve, 800));
+
+    const boards = boardCalls;
+    const tripsLoaded = calls.filter((call) => call.url.includes('/dispatch/trips?')).length;
+
+    // Diez deltas en tareas separadas dentro de la misma ventana de 750 ms: dos
+    // pueden fusionarse por `act`, pero nunca llegar todos en el mismo render.
+    for (let seq = 11; seq <= 20; seq += 1) {
+      await act(async () => {
+        source.emit('position', {
+          unitId: '01950000-0000-7000-8000-0000000000a1',
+          code: 'TEL-01',
+          plate: null,
+          position: {
+            lat: 21.12,
+            lng: -101.68,
+            originTime: new Date().toISOString(),
+            source: 'localizador',
+            speedKmh: 20,
+            headingDeg: 90,
+            ignition: true,
+            ageSeconds: 4,
+            seq,
+          },
+          reporting: {
+            lastSeenAt: new Date().toISOString(),
+            lastValidPointAt: new Date().toISOString(),
+            lastSource: 'localizador',
+            status: 'reportando',
+          },
+        });
+        await new Promise((resolve) => setTimeout(resolve, 20));
+      });
+    }
+
+    await waitFor(() => expect(boardCalls).toBeGreaterThan(boards), { timeout: 5000 });
+    // La ventana ya cerró: ninguno de los diez deltas dejó otro refresco
+    // pendiente.
+    await new Promise((resolve) => setTimeout(resolve, 400));
+
+    expect(boardCalls - boards).toBe(1);
+    expect(
+      calls.filter((call) => call.url.includes('/dispatch/trips?')).length - tripsLoaded,
+    ).toBe(1);
+
+    // Un temporizador pendiente al desmontar no puede disparar una recarga:
+    // se emite un delta y el desmontaje limpia la ventana en curso.
+    act(() => {
+      source.emit('position', {
+        unitId: '01950000-0000-7000-8000-0000000000a1',
+        code: 'TEL-01',
+        plate: null,
+        position: {
+          lat: 21.13,
+          lng: -101.69,
+          originTime: new Date().toISOString(),
+          source: 'localizador',
+          speedKmh: 20,
+          headingDeg: 90,
+          ignition: true,
+          ageSeconds: 1,
+          seq: 21,
+        },
+        reporting: {
+          lastSeenAt: new Date().toISOString(),
+          lastValidPointAt: new Date().toISOString(),
+          lastSource: 'localizador',
+          status: 'reportando',
+        },
+      });
+    });
+    const beforeUnmount = boardCalls;
+    unmount();
+    await new Promise((resolve) => setTimeout(resolve, 900));
+    expect(boardCalls).toBe(beforeUnmount);
+  });
+
+  it('refresca el tablero al recuperar el foco, aunque el flujo no emita (E05-REQ-25)', async () => {
+    installFakeEventSource();
+    let boardCalls = 0;
+    const shipment = makeShipment({
+      id: 'ship-focus-1',
+      orders: [makeOrder({ erpFolio: 'F-4020' })],
+    });
+
+    setupFetch({
+      list: () => makeList([shipment]),
+      board: () => {
+        boardCalls += 1;
+        return {
+          status: 200,
+          body: {
+            pendingCancellations: [],
+            notStarted: [],
+            serverTime: new Date().toISOString(),
+          },
+        };
+      },
+    });
+
+    renderDispatch();
+    await screen.findByTestId('dispatch-board-strip');
+    await waitFor(() => expect(boardCalls).toBeGreaterThanOrEqual(1), { timeout: 5000 });
+    const before = boardCalls;
+
+    // El contrato del flujo no tiene los avisos de E02: una cancelación
+    // solicitada solo se ve al volver el foco.
+    act(() => {
+      window.dispatchEvent(new Event('focus'));
+    });
+
+    await waitFor(() => expect(boardCalls).toBeGreaterThan(before), { timeout: 5000 });
   });
 });

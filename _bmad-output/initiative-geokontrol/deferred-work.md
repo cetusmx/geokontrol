@@ -71,7 +71,12 @@
   summary: El cursor `Last-Event-ID`/`since` del flujo se valida y se descarta; conviene simplificar el contrato o darle un uso explícito.
   evidence: El manejador rechaza un cursor que no sea entero no negativo pero siempre abre en `snapshot.seq`, porque el `snapshot` es la verdad completa y no se pierde estado (`E05-REQ-23`); el comportamiento es correcto, pero el parseo y su error 400 sugieren una reanudación que no ocurre. Se resuelve al definir si el cliente podrá pedir un rango explícito.
 
-- source_plan: `_bmad-output/initiative-geokontrol/tickets/epic-seguimiento-en-vivo/tickets/story-mapa-en-vivo-y-tablero-en-streaming-plan.md`
+- source_plan: `_bmad-output/initiative-geokontrol/plan-5-2-correcciones-de-revision.md`
+  summary: La historia 5.3 debe garantizar el corralón desde `company_settings.dist_center_lat/lng` antes de evaluarlo, o declararlo ausente.
+  evidence: Tras la corrección del 2026-12-12, `corralonConfigured` se lee solo de `geofences` (`kind = 'corralon' AND is_active`). La siembra de la migración `202612110004` solo cubre instalaciones cuyo centro ya existía al migrar; una instalación que configure el centro después no tiene fila y la historia 5.3 no evaluaría corralón (`E05-REQ-39`), aunque el estado lo declare correctamente como ausente.
+
+- source_plan: `_bmad-output/initiative-geokontrol/plan-5-2-correcciones-de-revision.md`
   summary: Los timeouts de prueba de `apps/api` y `apps/web` quedaron globales en 30 s por la lentitud de la máquina, con `asyncUtilTimeout` de 5 s en la web.
   evidence: `apps/api/vitest.config.ts` y `apps/web/vitest.config.ts` subieron el `testTimeout` y `apps/web/test/setup.ts` el `asyncUtilTimeout`; los fallos observados fueron timeouts del mostrador bajo carga, no aserciones. Conviene moverlos a los `describe` que los necesitan y corregir los comentarios, que aún hablan de 15 s.
+
 

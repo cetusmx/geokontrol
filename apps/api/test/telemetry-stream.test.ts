@@ -1,7 +1,11 @@
 import { afterEach, describe, expect, it } from 'vitest';
-import type { FastifyInstance } from 'fastify';
+import { EventEmitter } from 'node:events';
+import type { FastifyBaseLogger, FastifyInstance, FastifyReply } from 'fastify';
 import type { Pool } from 'pg';
+import type { Role } from '@geokontrol/core';
 import { buildApp } from '../src/app.js';
+import { openStream as openStreamResponse } from '../src/telemetry/routes.js';
+import { loadDeltas, loadSnapshot, loadTrips } from '../src/telemetry/live-queries.js';
 
 /**
  * Flujo SSE sobre un doble de base: `app.inject` no sirve para una conexión
@@ -34,6 +38,11 @@ interface FakeState {
   revoked: boolean;
   expired: boolean;
   passwordRequired: boolean;
+  /** Rol que devuelve la sesión; la revalidación lo compara con el de la ruta. */
+  role: Role;
+  /** Puerta para detener el `snapshot` y probar el corte antes de abrir. */
+  gate: Promise<void> | null;
+  onGateHit: (() => void) | null;
 }
 
 function createState(): FakeState {
@@ -45,6 +54,9 @@ function createState(): FakeState {
     revoked: false,
     expired: false,
     passwordRequired: false,
+    role: 'supervisor',
+    gate: null,
+    onGateHit: null,
   };
 }
 
@@ -89,7 +101,7 @@ function createFakePool(state: FakeState): Pool {
             user_id: 'user-1',
             username: 'a.torres',
             full_name: 'Ana Torres',
-            role: 'supervisor',
+            role: state.role,
             must_change_password: state.passwordRequired,
             user_status: 'active',
           },
@@ -99,6 +111,12 @@ function createFakePool(state: FakeState): Pool {
     }
 
     if (sql.includes('FROM telemetry_stream_seq')) {
+      if (state.gate) {
+        // Avisa que el `snapshot` ya está en curso y espera a que la prueba
+        // corte el cliente, para probar la guardia de aborto.
+        state.onGateHit?.();
+        await state.gate;
+      }
       return { rows: [{ last_seq: String(state.seq) }], rowCount: 1 };
     }
 
@@ -176,6 +194,30 @@ async function ensureAddress(app: FastifyInstance): Promise<string> {
   return app.listen({ port: 0, host: '127.0.0.1' });
 }
 
+/**
+ * Reintenta abrir el flujo hasta que el cupo liberado por la conexión anterior
+ * se note. El `close` del socket es asíncrono: una lectura inmediata todavía
+ * vería `503`.
+ */
+async function openAfterRelease(
+  address: string,
+): Promise<{ status: number; controller: AbortController }> {
+  const deadline = Date.now() + 3000;
+  while (Date.now() < deadline) {
+    const controller = new AbortController();
+    const response = await fetch(`${address}/api/v1/telemetry/stream`, {
+      headers: COOKIE,
+      signal: controller.signal,
+    });
+    if (response.status === 200) {
+      return { status: response.status, controller };
+    }
+    controller.abort();
+    await new Promise((resolve) => setTimeout(resolve, 25));
+  }
+  throw new Error('el flujo no liberó el cupo');
+}
+
 async function openStream(
   app: FastifyInstance,
   options: { headers?: Record<string, string>; since?: string } = {},
@@ -205,6 +247,77 @@ async function buildStreamApp(state: FakeState, stream: Record<string, number> =
   });
   await app.ready();
   return app;
+}
+
+/**
+ * Socket crudo mínimo: emite `close`/`error` como un `ServerResponse` y su
+ * `write` puede fallar a voluntad. Es lo que vuelve observable el cierre que no
+ * puede escribir (`CLOSE_FAILS`).
+ */
+class BreakerRaw extends EventEmitter {
+  destroyed = false;
+  writableEnded = false;
+  /** Cuando es verdadero, `write` lanza como un socket ya cerrado. */
+  failWrites = false;
+  readonly writes: string[] = [];
+  readonly headers: Record<string, string> = {};
+  ended = 0;
+
+  setHeader(name: string, value: string): void {
+    this.headers[name] = value;
+  }
+
+  writeHead(): this {
+    return this;
+  }
+
+  flushHeaders(): void {
+    // Sin búfer en la prueba.
+  }
+
+  write(chunk: string): boolean {
+    this.writes.push(chunk);
+    if (this.failWrites) {
+      const error = new Error('write after end') as NodeJS.ErrnoException;
+      error.code = 'ERR_STREAM_WRITE_AFTER_END';
+      throw error;
+    }
+    return true;
+  }
+
+  end(): this {
+    this.ended += 1;
+    return this;
+  }
+}
+
+function fakeReply(raw: BreakerRaw): FastifyReply {
+  return {
+    hijack: () => undefined,
+    getHeaders: () => ({ 'access-control-allow-origin': 'http://localhost:5173' }),
+    raw,
+  } as unknown as FastifyReply;
+}
+
+function streamParams(onClose: () => void, overrides: Record<string, unknown> = {}) {
+  return {
+    token: 'flujo-token',
+    cursor: 5,
+    snapshot: {
+      units: [],
+      alerts: [],
+      trips: [],
+      serverTime: new Date().toISOString(),
+      seq: 5,
+    },
+    roles: ['supervisor', 'dueno'] as Role[],
+    log: { warn: () => undefined } as unknown as FastifyBaseLogger,
+    onClose,
+    pollMs: 10_000,
+    heartbeatMs: 10_000,
+    sessionRecheckMs: 10_000,
+    ...overrides,
+  };
 }
 
 describe('Flujo en vivo (E05-REQ-21..E05-REQ-24)', () => {
@@ -413,6 +526,125 @@ describe('Flujo en vivo (E05-REQ-21..E05-REQ-24)', () => {
     first.controller.abort();
   });
 
+  it('rejects an unauthorized role or a pending password at connect (E05-REQ-24)', async () => {
+    const state = createState();
+    state.role = 'vendedor';
+    app = await buildStreamApp(state);
+    const address = await ensureAddress(app);
+
+    const forbidden = await fetch(`${address}/api/v1/telemetry/stream`, { headers: COOKIE });
+    expect(forbidden.status).toBe(403);
+    expect((await forbidden.json()).code).toBe('FORBIDDEN');
+
+    state.role = 'supervisor';
+    state.passwordRequired = true;
+    const password = await fetch(`${address}/api/v1/telemetry/stream`, { headers: COOKIE });
+    expect(password.status).toBe(403);
+    expect((await password.json()).code).toBe('PASSWORD_CHANGE_REQUIRED');
+  });
+
+  it('clears an expired cookie instead of letting the browser retry with it (E05-REQ-24)', async () => {
+    const state = createState();
+    state.expired = true;
+    app = await buildStreamApp(state);
+    const address = await ensureAddress(app);
+
+    const response = await fetch(`${address}/api/v1/telemetry/stream`, { headers: COOKIE });
+    expect(response.status).toBe(401);
+    const cookie = response.headers.get('set-cookie') ?? '';
+    expect(cookie).toContain('gk_session=');
+    // La cookie se vacía: no queda una credencial muerta que el navegador
+    // vuelva a presentar en cada reintento.
+    expect(cookie).toMatch(/gk_session=;/);
+  });
+
+  it('closes the stream when the owner role is demoted (E05-REQ-24)', async () => {
+    const state = createState();
+    app = await buildStreamApp(state, { sessionRecheckMs: 25 });
+
+    const { controller, collector } = await openStream(app);
+    await collector.until((buffer) => buffer.includes('event: snapshot'));
+
+    state.role = 'vendedor';
+    const text = await collector.until((buffer) => buffer.includes('event: session'), 3000);
+    expect(text).toContain('event: session');
+    expect(text).toContain('"reason":"revoked"');
+    controller.abort();
+  });
+
+  it('releases the quota when the client closes the stream (E05-REQ-24)', async () => {
+    const state = createState();
+    app = await buildApp({
+      pool: createFakePool(state),
+      cookieSecure: false,
+      telemetryStream: { maxClients: 1, pollMs: 50, heartbeatMs: 1000, sessionRecheckMs: 10_000 },
+    });
+    await app.ready();
+    const address = await ensureAddress(app);
+
+    const first = await openStream(app);
+    await first.collector.until((buffer) => buffer.includes('event: snapshot'));
+    first.controller.abort();
+
+    // El cupo se libera en cuanto el socket cierra: otra conexión entra sin
+    // esperar a que la anterior expire sola.
+    const second = await openAfterRelease(address);
+    expect(second.status).toBe(200);
+    second.controller.abort();
+  });
+
+  it('releases the quota when the client aborts before the snapshot is written (E05-REQ-24)', async () => {
+    const state = createState();
+    let releaseGate: () => void = () => undefined;
+    const gateReached = new Promise<void>((resolve) => {
+      state.onGateHit = () => resolve();
+    });
+    state.gate = new Promise<void>((resolve) => {
+      releaseGate = resolve;
+    });
+
+    app = await buildApp({
+      pool: createFakePool(state),
+      cookieSecure: false,
+      telemetryStream: { maxClients: 1, pollMs: 50, heartbeatMs: 1000, sessionRecheckMs: 10_000 },
+    });
+    await app.ready();
+    const address = await ensureAddress(app);
+
+    const controller = new AbortController();
+    const pending = fetch(`${address}/api/v1/telemetry/stream`, {
+      headers: COOKIE,
+      signal: controller.signal,
+    }).catch(() => null);
+
+    // El `snapshot` ya está en curso y el cliente corta: el socket queda
+    // destruido antes de escribir la cabecera SSE.
+    await gateReached;
+    controller.abort();
+    state.gate = null;
+    releaseGate();
+    await pending;
+
+    const second = await openAfterRelease(address);
+    expect(second.status).toBe(200);
+    second.controller.abort();
+  });
+
+  it('closes open streams on shutdown so the process can terminate (E05-REQ-21)', async () => {
+    const state = createState();
+    const instance = await buildStreamApp(state);
+    const { response, controller, collector } = await openStream(instance);
+    expect(response.status).toBe(200);
+    await collector.until((buffer) => buffer.includes('event: snapshot'));
+
+    const outcome = await Promise.race([
+      instance.close().then(() => 'closed' as const),
+      new Promise<'timeout'>((resolve) => setTimeout(() => resolve('timeout'), 5000)),
+    ]);
+    expect(outcome).toBe('closed');
+    controller.abort();
+  });
+
   it('keeps the stream open with a ping comment and requires the read roles', async () => {
     const state = createState();
     app = await buildStreamApp(state, { heartbeatMs: 20, pollMs: 1000 });
@@ -425,6 +657,87 @@ describe('Flujo en vivo (E05-REQ-21..E05-REQ-24)', () => {
     const address = await ensureAddress(app);
     const withoutSession = await fetch(`${address}/api/v1/telemetry/stream`);
     expect(withoutSession.status).toBe(401);
+  });
+});
+
+describe('Cierre del flujo (E05-REQ-24)', () => {
+  it('reports the stream inactive when the snapshot write already cleaned up (CLOSE_FAILS)', () => {
+    const raw = new BreakerRaw();
+    // El socket falla desde la primera escritura: el `snapshot` no llega.
+    raw.failWrites = true;
+    let releases = 0;
+    const handlers = openStreamResponse(
+      { pool: createFakePool(createState()), appTimezone: 'America/Mexico_City' },
+      fakeReply(raw),
+      streamParams(() => {
+        releases += 1;
+      }),
+    );
+
+    // El cupo ya se liberó y el flujo no queda registrado: un cierre muerto no
+    // puede quedarse en el conjunto de flujos abiertos.
+    expect(handlers.active).toBe(false);
+    expect(releases).toBe(1);
+    expect(raw.writes.some((chunk) => chunk.includes('event: snapshot'))).toBe(true);
+  });
+
+  it('releases the quota when the socket fails writing the heartbeat', async () => {
+    const raw = new BreakerRaw();
+    let releases = 0;
+    openStreamResponse(
+      { pool: createFakePool(createState()), appTimezone: 'America/Mexico_City' },
+      fakeReply(raw),
+      streamParams(
+        () => {
+          releases += 1;
+        },
+        { heartbeatMs: 10 },
+      ),
+    );
+
+    expect(releases).toBe(0);
+    // El pulso usa la misma escritura capturada que el cierre: si el socket ya
+    // está muerto, el cupo se libera sin esperar al `close`.
+    raw.failWrites = true;
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    expect(releases).toBe(1);
+    expect(raw.writes.some((chunk) => chunk.includes(': ping'))).toBe(true);
+  });
+
+  it('releases the quota when the socket fails writing the session close (CLOSE_FAILS)', () => {
+    const raw = new BreakerRaw();
+    let releases = 0;
+    const handlers = openStreamResponse(
+      { pool: createFakePool(createState()), appTimezone: 'America/Mexico_City' },
+      fakeReply(raw),
+      streamParams(() => {
+        releases += 1;
+      }),
+    );
+
+    expect(handlers.active).toBe(true);
+    // El `snapshot` sí se escribió: la falla es del cierre, no de la apertura.
+    expect(raw.writes.some((chunk) => chunk.includes('event: snapshot'))).toBe(true);
+    expect(releases).toBe(0);
+
+    // El socket empieza a fallar: la escritura del evento `session` lanza.
+    raw.failWrites = true;
+    expect(() => handlers.close('revoked')).not.toThrow();
+    expect(raw.writes[raw.writes.length - 1]).toContain('event: session');
+
+    // `cleanup` y la liberación del cupo ocurren igual, y el socket se termina.
+    expect(releases).toBe(1);
+    expect(raw.ended).toBe(1);
+
+    // El cierre es idempotente: repetirlo no libera dos veces ni vuelve a
+    // escribir sobre el socket muerto.
+    const writes = raw.writes.length;
+    handlers.close('revoked');
+    handlers.close();
+    handlers.writeEvent('position', { unitId: 'x' });
+    expect(releases).toBe(1);
+    expect(raw.ended).toBe(1);
+    expect(raw.writes).toHaveLength(writes);
   });
 });
 
@@ -480,5 +793,52 @@ describe('Flota con posición (E05-REQ-18, E05-REQ-19)', () => {
       position: null,
       reporting: { status: 'sin_telemetria', lastSource: null, lastSeenAt: null },
     });
+  });
+});
+
+/** Base que solo registra las sentencias: no hay PostgreSQL en esta suite. */
+function recordingDb(statements: string[]) {
+  return {
+    query: async <T>(text: string): Promise<{ rows: T[]; rowCount: number }> => {
+      statements.push(text.replace(/\s+/g, ' ').trim());
+      return { rows: [], rowCount: 0 };
+    },
+  };
+}
+
+describe('Lecturas del flujo (E05-REQ-21, E05-REQ-22)', () => {
+  it('reads the counter before the projections in snapshot and deltas', async () => {
+    const statements: string[] = [];
+    const db = recordingDb(statements);
+
+    await loadSnapshot(db, new Date('2026-12-12T10:00:00.000Z'));
+    // El contador primero: una fila confirmada después de esta lectura tiene
+    // un `seq` mayor y llega como delta; al revés se perdería.
+    expect(statements[0]).toContain('FROM telemetry_stream_seq');
+    expect(statements.slice(1).some((sql) => sql.includes('FROM units u'))).toBe(true);
+    expect(statements.slice(1).some((sql) => sql.includes('FROM alerts a'))).toBe(true);
+    expect(statements.slice(1).some((sql) => sql.includes('FROM trips t'))).toBe(true);
+
+    statements.length = 0;
+    await loadDeltas(db, 7, new Date('2026-12-12T10:00:00.000Z'));
+    expect(statements[0]).toContain('FROM telemetry_stream_seq');
+    // El cursor avanzado viaja como parámetro de las tres lecturas.
+    expect(statements.filter((sql) => sql.includes('> $1'))).toHaveLength(3);
+  });
+
+  it('filters the same active trips in the snapshot and in the deltas', async () => {
+    const statements: string[] = [];
+    const db = recordingDb(statements);
+
+    await loadTrips(db);
+    await loadTrips(db, { sinceSeq: 4 });
+
+    expect(statements).toHaveLength(2);
+    for (const sql of statements) {
+      expect(sql).toContain("t.status IN ('asignado', 'en_curso')");
+    }
+    // El delta además exige un `seq` mayor que el cursor.
+    expect(statements[1]).toContain('l.seq > $1');
+    expect(statements[0]).not.toContain('l.seq > $1');
   });
 });

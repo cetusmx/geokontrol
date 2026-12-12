@@ -34,10 +34,23 @@ async function main(): Promise<void> {
     },
   });
 
+  // El plugin de telemetría cierra los flujos SSE abiertos en su `preClose`:
+  // sin eso `app.close()` esperaría para siempre a un cliente que no se va
+  // (E05-REQ-21). El `finally` garantiza que el pool también se cierre.
+  let shuttingDown = false;
   const shutdown = async () => {
-    await app.close();
-    await pool.end();
-    process.exit(0);
+    if (shuttingDown) return;
+    shuttingDown = true;
+    let exitCode = 0;
+    try {
+      await app.close();
+    } catch (err) {
+      exitCode = 1;
+      console.error(err);
+    } finally {
+      await pool.end();
+    }
+    process.exit(exitCode);
   };
 
   process.on('SIGINT', () => void shutdown());

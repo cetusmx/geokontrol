@@ -33,6 +33,7 @@ import {
   type ValidatePinResponse,
 } from '@geokontrol/core';
 import { ApiError, api, formatApiError } from '../lib/api.js';
+import { getDefaultMapCenter } from '../lib/map.js';
 import { useAuth } from '../auth/AuthContext.js';
 import { ThemeToggle } from '../components/ThemeToggle.js';
 
@@ -52,12 +53,8 @@ const INVALID_VALIDATION_CODES = new Set<string>([
 ]);
 
 function getDefaultCenter(): LatLng {
-  const rawLat = Number(import.meta.env.VITE_DEFAULT_MAP_CENTER_LAT ?? 21.1219);
-  const rawLng = Number(import.meta.env.VITE_DEFAULT_MAP_CENTER_LNG ?? -101.6824);
-  return {
-    lat: Number.isFinite(rawLat) ? rawLat : 21.1219,
-    lng: Number.isFinite(rawLng) ? rawLng : -101.6824,
-  };
+  // Una variable vacía no puede centrar el mapa en `0,0` (E05-REQ-18).
+  return getDefaultMapCenter();
 }
 
 function formatEtaMinutes(seconds: number): string {

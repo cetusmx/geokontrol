@@ -57,6 +57,7 @@ const MIGRATION_FILES = [
   { version: '202612110002', file: '202612110002_telemetry_points.sql' },
   { version: '202612110003', file: '202612110003_telemetry_live.sql' },
   { version: '202612110004', file: '202612110004_telemetry_geofences_alerts.sql' },
+  { version: '202612110005', file: '202612110005_geofences_active_corralon.sql' },
 ] as const;
 
 describe.skipIf(!TEST_DB_URL)('PostgreSQL 18 integration & concurrency suite', () => {
@@ -5581,10 +5582,9 @@ describe.skipIf(!TEST_DB_URL)('PostgreSQL 18 integration & concurrency suite', (
       });
       expect(afterOldRow.json().quarantinedLast24h).toBe(withoutRunBody.quarantinedLast24h);
 
-      // `corralonConfigured` es verdadero si hay corralón administrado en
-      // `geofences` o si el centro de distribución ya está configurado: el
-      // centro es lo que hace derivable el corralón mientras no se administre
-      // la geocerca (E05-REQ-39).
+      // `corralonConfigured` se deriva **solo** de `geofences`: la geocerca es
+      // la única verdad del corralón y su ausencia se declara como tal
+      // (E05-REQ-39, AD-35).
       await pool.query(`DELETE FROM geofences WHERE kind = 'corralon'`);
       await pool.query(`INSERT INTO company_settings (id) VALUES (1) ON CONFLICT (id) DO NOTHING`);
       await pool.query(
@@ -5597,7 +5597,8 @@ describe.skipIf(!TEST_DB_URL)('PostgreSQL 18 integration & concurrency suite', (
       });
       expect(unconfigured.json().corralonConfigured).toBe(false);
 
-      // Solo el centro: todavía no hay geocerca, pero el corralón es derivable.
+      // Un centro configurado sin geocerca **no** es un corralón: la siembra de
+      // la migración es la que crea la fila cuando el centro ya existía.
       await pool.query(
         `UPDATE company_settings SET dist_center_lat = 21.10421, dist_center_lng = -101.62184
           WHERE id = 1`,
@@ -5607,12 +5608,9 @@ describe.skipIf(!TEST_DB_URL)('PostgreSQL 18 integration & concurrency suite', (
         url: '/api/v1/telemetry/ingest/status',
         cookies: { [SESSION_COOKIE_NAME]: supervisorCookie },
       });
-      expect(centerOnly.json().corralonConfigured).toBe(true);
+      expect(centerOnly.json().corralonConfigured).toBe(false);
 
-      // Solo la geocerca: el corralón administrado también cuenta.
-      await pool.query(
-        `UPDATE company_settings SET dist_center_lat = NULL, dist_center_lng = NULL WHERE id = 1`,
-      );
+      // La geocerca es lo que configura el corralón.
       await pool.query(
         `INSERT INTO geofences (kind, name, lat, lng, radius_m)
          VALUES ('corralon', 'Corralón de pruebas', 21.10421, -101.62184, 200)`,
@@ -5623,6 +5621,29 @@ describe.skipIf(!TEST_DB_URL)('PostgreSQL 18 integration & concurrency suite', (
         cookies: { [SESSION_COOKIE_NAME]: supervisorCookie },
       });
       expect(configured.json().corralonConfigured).toBe(true);
+
+      // Un segundo corralón activo es imposible: el índice parcial único deja
+      // una sola verdad (AD-35).
+      await expect(
+        pool.query(
+          `INSERT INTO geofences (kind, name, lat, lng, radius_m)
+           VALUES ('corralon', 'Corralón duplicado', 21.2, -101.7, 200)`,
+        ),
+      ).rejects.toMatchObject({ code: '23505' });
+
+      // Dado de baja, deja de competir con el activo.
+      await pool.query(`UPDATE geofences SET is_active = false WHERE kind = 'corralon'`);
+      await pool.query(
+        `INSERT INTO geofences (kind, name, lat, lng, radius_m)
+         VALUES ('corralon', 'Corralón nuevo', 21.2, -101.7, 200)`,
+      );
+      const replaced = await app.inject({
+        method: 'GET',
+        url: '/api/v1/telemetry/ingest/status',
+        cookies: { [SESSION_COOKIE_NAME]: supervisorCookie },
+      });
+      expect(replaced.json().corralonConfigured).toBe(true);
+
       // La prueba no deja el corralón configurado a su gusto.
       await pool.query(`DELETE FROM geofences WHERE kind = 'corralon'`);
 
@@ -5888,6 +5909,12 @@ describe.skipIf(!TEST_DB_URL)('PostgreSQL 18 integration & concurrency suite', (
         [silentUnitId],
       );
 
+      const sessionHash = crypto.createHash('sha256').update(supervisorCookie, 'utf8').digest();
+      const expiresBeforeUnits = await pool.query<{ expires_at: Date }>(
+        `SELECT expires_at FROM sessions WHERE token_hash = $1`,
+        [sessionHash],
+      );
+
       const response = await app.inject({
         method: 'GET',
         url: '/api/v1/telemetry/units',
@@ -5921,6 +5948,17 @@ describe.skipIf(!TEST_DB_URL)('PostgreSQL 18 integration & concurrency suite', (
           lastSource: null,
         },
       });
+
+      // La reconciliación del mapa no desliza la sesión: `GET /telemetry/units`
+      // es un lector periódico y una conexión abierta no mantiene viva la
+      // sesión (AD-14, E05-REQ-19).
+      const expiresAfterUnits = await pool.query<{ expires_at: Date }>(
+        `SELECT expires_at FROM sessions WHERE token_hash = $1`,
+        [sessionHash],
+      );
+      expect(new Date(expiresAfterUnits.rows[0]!.expires_at).toISOString()).toBe(
+        expiresBeforeUnits.rows[0]!.expires_at.toISOString(),
+      );
 
       const ownerResponse = await app.inject({
         method: 'GET',

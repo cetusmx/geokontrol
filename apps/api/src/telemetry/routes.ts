@@ -1,4 +1,4 @@
-import type { FastifyInstance, FastifyReply } from 'fastify';
+import type { FastifyBaseLogger, FastifyInstance, FastifyReply } from 'fastify';
 import type { ZodTypeProvider } from 'fastify-type-provider-zod';
 import type { Pool } from 'pg';
 import {
@@ -17,6 +17,7 @@ import {
   type IngestRun,
   type IngestStatus,
   type IngestSummary,
+  type Role,
   type StreamSessionReason,
 } from '@geokontrol/core';
 import { mapTraccarEnvelope, normalizeAndStore, storeQuarantine } from '@geokontrol/telemetry';
@@ -71,10 +72,10 @@ interface DeviceStatusRow {
  * primera—, cada equipo activo con su última marca, la cuarentena de 24 h y si
  * el corralón está configurado.
  *
- * `corralonConfigured` es verdadero si hay un corralón administrado en
- * `geofences` o si el centro de distribución ya está configurado: mientras no
- * se administre la geocerca, el centro es lo que hace derivable el corralón
- * (E05-REQ-39). La evaluación de la historia 3 sigue leyendo solo `geofences`.
+ * `corralonConfigured` se deriva **solo** de `geofences`: la geocerca es la
+ * única verdad del corralón y su ausencia se declara como tal (`E05-REQ-39`,
+ * `AD-35`). Un centro configurado sin geocerca no es un corralón: la siembra de
+ * la migración es la que crea la fila cuando el centro ya existía.
  */
 export async function loadIngestStatus(
   pool: Pool,
@@ -100,17 +101,8 @@ export async function loadIngestStatus(
         WHERE received_at >= now() - interval '24 hours'`,
     ),
     pool.query<{ configured: boolean }>(
-      `SELECT (
-                EXISTS (
-                  SELECT 1 FROM geofences WHERE kind = 'corralon' AND is_active
-                )
-                OR EXISTS (
-                  SELECT 1
-                    FROM company_settings
-                   WHERE id = 1
-                     AND dist_center_lat IS NOT NULL
-                     AND dist_center_lng IS NOT NULL
-                )
+      `SELECT EXISTS (
+                SELECT 1 FROM geofences WHERE kind = 'corralon' AND is_active
               ) AS configured`,
     ),
   ]);
@@ -159,6 +151,23 @@ function ingestItems(body: unknown): unknown[] {
 interface StreamHandlers {
   /** Escribe un evento con el `id` del `seq` sobre la respuesta cruda. */
   writeEvent: (event: string, data: unknown, id?: number) => void;
+  /** Termina el flujo y libera el cupo; es idempotente. */
+  close: () => void;
+  /** Falso cuando el cliente ya se había ido antes de abrir. */
+  active: boolean;
+}
+
+interface StreamParams {
+  token: string;
+  cursor: number;
+  snapshot: unknown;
+  /** La misma lista de `roles` que declara la ruta (`AD-14`, `AD-33`). */
+  roles: readonly Role[];
+  log: FastifyBaseLogger;
+  onClose: () => void;
+  pollMs: number;
+  heartbeatMs: number;
+  sessionRecheckMs: number;
 }
 
 /**
@@ -167,22 +176,24 @@ interface StreamHandlers {
  * 5 min **sin** *sliding*. El `snapshot` es la verdad completa, así que el
  * cursor arranca en `snapshot.seq`; un `Last-Event-ID` viejo no pierde estado y
  * uno adelantado —un reinicio del servidor— no deja al lector mudo.
+ *
+ * Se exporta **solo para las pruebas del flujo**: no es una ruta ni forma parte
+ * del contrato; permite observar el cierre y la liberación del cupo cuando el
+ * socket falla al escribir (`CLOSE_FAILS`, `E05-REQ-24`).
  */
-function openStream(
+export function openStream(
   options: TelemetryRoutesOptions,
   reply: FastifyReply,
-  params: {
-    token: string;
-    cursor: number;
-    snapshot: unknown;
-    onClose: () => void;
-    pollMs: number;
-    heartbeatMs: number;
-    sessionRecheckMs: number;
-  },
+  params: StreamParams,
 ): StreamHandlers {
   reply.hijack();
   const raw = reply.raw;
+  // El cliente pudo cortar entre la petición y el `snapshot`: sin socket no se
+  // escribe nada y el cupo se libera en el acto, sin fuga (`E05-REQ-24`).
+  if (raw.destroyed || raw.writableEnded) {
+    params.onClose();
+    return { writeEvent: () => undefined, close: () => undefined, active: false };
+  }
   // `hijack()` deja fuera a Fastify, incluidos los encabezados que
   // `@fastify/cors` puso en la respuesta: se copian al socket para que un
   // `VITE_API_BASE_URL` absoluto con `CORS_ORIGIN` siga funcionando.
@@ -209,17 +220,19 @@ function openStream(
     if (closed) return;
     closed = true;
     for (const timer of timers) clearInterval(timer);
+    raw.off('close', cleanup);
+    raw.off('error', cleanup);
     params.onClose();
   };
 
-  const close = (reason?: StreamSessionReason): void => {
+  const writeChunk = (chunk: string): void => {
     if (closed) return;
-    if (reason !== undefined) writeEvent('session', { reason });
-    cleanup();
     try {
-      raw.end();
+      raw.write(chunk);
     } catch {
-      // El socket ya estaba cerrado: no hay nada que terminar.
+      // Un socket muerto a media escritura no puede dejar el cupo tomado: la
+      // misma salida para el evento, el pulso y el cierre (`E05-REQ-24`).
+      cleanup();
     }
   };
 
@@ -229,7 +242,23 @@ function openStream(
     if (id !== undefined) lines.push(`id: ${id}`);
     lines.push(`event: ${event}`);
     lines.push(`data: ${JSON.stringify(data)}`);
-    raw.write(`${lines.join('\n')}\n\n`);
+    writeChunk(`${lines.join('\n')}\n\n`);
+  };
+
+  const close = (reason?: StreamSessionReason): void => {
+    if (closed) return;
+    try {
+      if (reason !== undefined) writeEvent('session', { reason });
+    } finally {
+      // `cleanup` y la liberación del cupo ocurren aunque la escritura del
+      // cierre falle (`E05-REQ-24`).
+      cleanup();
+      try {
+        raw.end();
+      } catch {
+        // El socket ya estaba cerrado: no hay nada que terminar.
+      }
+    }
   };
 
   raw.on('close', cleanup);
@@ -238,6 +267,11 @@ function openStream(
   // El `snapshot` va primero, siempre, también al reanudar: es la verdad
   // completa y fija el cursor antes de cualquier delta (`E05-REQ-21`).
   writeEvent('snapshot', params.snapshot, cursor);
+  if (closed) {
+    // La primera escritura ya falló y liberó el cupo: no se arman temporizadores
+    // para un flujo muerto ni se deja un cierre vivo en el registro.
+    return { writeEvent, close, active: false };
+  }
 
   const poll = async (): Promise<void> => {
     if (closed || polling) return;
@@ -264,9 +298,11 @@ function openStream(
       }
       // El cursor avanza solo cuando este ciclo ya escribió todo lo leído.
       cursor = deltas.seq;
-    } catch {
+    } catch (error) {
       // Una lectura fallida no cierra el flujo: el siguiente ciclo reintenta y
-      // el `snapshot`/cursor sigue siendo la verdad.
+      // el `snapshot`/cursor sigue siendo la verdad. Se registra para que el
+      // fallo no sea invisible.
+      params.log.warn({ err: error }, 'telemetry stream poll failed');
     } finally {
       polling = false;
     }
@@ -275,31 +311,53 @@ function openStream(
   const recheckSession = async (): Promise<void> => {
     if (closed) return;
     const peeked = await peekSession(options.pool, params.token);
+    if (closed) return;
     if (!('session' in peeked)) {
       close(peeked.reason);
       return;
     }
     if (peeked.session.user.mustChangePassword) {
       close('password_required');
+      return;
+    }
+    // El rol se revalida contra la misma lista de la ruta: un supervisor
+    // degradado con el flujo abierto lo pierde en el siguiente chequeo
+    // (`E05-REQ-24`, `AD-14`).
+    if (!params.roles.includes(peeked.session.user.role)) {
+      params.log.warn(
+        { username: peeked.session.user.username, role: peeked.session.user.role },
+        'telemetry stream closed: role no longer authorized',
+      );
+      close('revoked');
     }
   };
 
   timers.push(setInterval(() => void poll(), params.pollMs));
   timers.push(
     setInterval(() => {
-      if (!closed) raw.write(': ping\n\n');
+      // El pulso pasa por la escritura capturada: un socket muerto en el
+      // heartbeat libera el cupo igual que el cierre.
+      writeChunk(': ping\n\n');
     }, params.heartbeatMs),
   );
   timers.push(
     setInterval(() => {
       // Un fallo transitorio de base no puede convertirse en una promesa
       // rechazada sin manejar: el flujo sigue abierto y se reintenta.
-      void recheckSession().catch(() => undefined);
+      void recheckSession().catch((error: unknown) => {
+        params.log.warn({ err: error }, 'telemetry stream session recheck failed');
+      });
     }, params.sessionRecheckMs),
   );
 
-  return { writeEvent };
+  return { writeEvent, close, active: !closed };
 }
+
+/**
+ * Roles del flujo: una sola lista para la ruta y para la revalidación, para que
+ * el chequeo periódico compare contra lo que la ruta declara (`AD-14`).
+ */
+const STREAM_ROLES: readonly Role[] = ['supervisor', 'dueno'];
 
 /**
  * Telemetría de lectura y push (`E05-S1` y `E05-S2`).
@@ -323,6 +381,16 @@ export async function telemetryRoutes(
   // El tope es por instancia, no por pantalla: dos supervisores son dos
   // conexiones y el navegador reconecta solo (AD-33).
   let activeStreams = 0;
+  // Los flujos abiertos se registran para cerrarlos al apagar: Fastify espera a
+  // que las conexiones terminen y una SSE viva no termina sola.
+  const streamClosers = new Set<() => void>();
+  const closeOpenStreams = (): void => {
+    for (const closer of [...streamClosers]) closer();
+  };
+  // `preClose` corre antes de que el servidor deje de aceptar y espere
+  // conexiones: sin esto, un `SIGTERM` con flujos abiertos no termina.
+  app.addHook('preClose', async () => closeOpenStreams());
+  app.addHook('onClose', async () => closeOpenStreams());
 
   app.post(
     '/api/v1/internal/telemetry/positions',
@@ -376,7 +444,10 @@ export async function telemetryRoutes(
   app.get(
     '/api/v1/telemetry/units',
     {
-      config: { roles: ['supervisor', 'dueno'] },
+      // La reconciliación del mapa es una lectura periódica: si deslizara la
+      // sesión, el flujo dejaría de ser el único camino que no la extiende
+      // (`AD-14`, `AD-33`).
+      config: { auth: 'session_peek', roles: ['supervisor', 'dueno'] },
       schema: { response: { 200: UnitListSchema } },
     },
     async () => loadUnits(options.pool),
@@ -386,7 +457,7 @@ export async function telemetryRoutes(
     '/api/v1/telemetry/stream',
     {
       // `session_peek`: el flujo no desliza ni reescribe la cookie (AD-33).
-      config: { auth: 'session_peek', roles: ['supervisor', 'dueno'] },
+      config: { auth: 'session_peek', roles: STREAM_ROLES },
       schema: { querystring: TelemetryStreamQuerySchema },
     },
     async (request, reply) => {
@@ -406,6 +477,10 @@ export async function telemetryRoutes(
       }
 
       if (activeStreams >= maxClients) {
+        request.log.warn(
+          { activeStreams, maxClients },
+          'telemetry stream rejected: capacity reached',
+        );
         throw new AppError(
           503,
           ERROR_CODES.STREAM_UNAVAILABLE,
@@ -437,15 +512,27 @@ export async function telemetryRoutes(
       // El `snapshot` es la verdad completa: fija el cursor. Un
       // `Last-Event-ID` viejo reenvía un snapshot que ya lo incluye; uno
       // adelantado —un reinicio del servidor— se acota aquí.
-      openStream(options, reply, {
+      let closeStream: () => void = () => undefined;
+      const stream = openStream(options, reply, {
         token,
         cursor: snapshot.seq,
         snapshot,
-        onClose: release,
+        roles: STREAM_ROLES,
+        log: request.log,
+        // El registro se limpia cuando el flujo termina: el cupo y el conjunto
+        // de cierres no crecen con cada reconexión.
+        onClose: () => {
+          streamClosers.delete(closeStream);
+          release();
+        },
         pollMs,
         heartbeatMs,
         sessionRecheckMs,
       });
+      if (stream.active) {
+        closeStream = stream.close;
+        streamClosers.add(closeStream);
+      }
 
       return reply;
     },

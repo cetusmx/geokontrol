@@ -11,6 +11,11 @@ export interface BoardStripProps {
    * cae, el despacho no puede quedarse en silencio.
    */
   streamNotice?: string | null;
+  /**
+   * Reintento del flujo cuando el navegador dejó de reconectar solo. Sin él la
+   * pantalla quedaría en `no_disponible` para siempre.
+   */
+  onRetryStream?: () => void;
   onRetry?: () => void;
   onOpenTrip: (tripId: string) => void;
   onAttend: (tripId: string) => void;
@@ -54,6 +59,15 @@ export function BoardStrip(props: BoardStripProps) {
       {props.streamNotice && (
         <div data-testid="dispatch-stream-notice" className="flex items-center gap-2">
           <span className="min-w-0 flex-1">{props.streamNotice}</span>
+          {props.onRetryStream && (
+            <button
+              type="button"
+              onClick={props.onRetryStream}
+              className="gk-focus shrink-0 cursor-pointer rounded-[8px] border border-[var(--warn-fg)] bg-[var(--card)] px-2 py-0.5 text-[11.5px] font-semibold text-[var(--warn-fg)]"
+            >
+              Reintentar flujo
+            </button>
+          )}
         </div>
       )}
       {props.error && (

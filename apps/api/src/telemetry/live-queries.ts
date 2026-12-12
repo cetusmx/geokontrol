@@ -275,6 +275,13 @@ function toTripLive(row: TripLiveRow): TripLiveStatus {
 }
 
 /**
+ * Predicado único de viaje activo: el `snapshot` y los deltas leen el mismo
+ * conjunto, así que un viaje que se cierra deja de llegar por el flujo igual
+ * que deja de venir en la foto (`E05-REQ-21`).
+ */
+const ACTIVE_TRIP_PREDICATE = `t.status IN ('asignado', 'en_curso')`;
+
+/**
  * Viajes `asignado` y `en_curso` con su `trip_live`. La historia 4 escribe esa
  * proyección; aquí solo se lee y su `seq` viaja `0` cuando no hay fila, para no
  * romper el serializador.
@@ -286,7 +293,7 @@ export async function loadTrips(
   if (options.sinceSeq === undefined) {
     const res = await db.query<TripLiveRow>(
       `${TRIP_LIVE_SELECT}
-        WHERE t.status IN ('asignado', 'en_curso')
+        WHERE ${ACTIVE_TRIP_PREDICATE}
         ORDER BY t.trip_number ASC`,
     );
     return res.rows.map(toTripLive);
@@ -294,7 +301,8 @@ export async function loadTrips(
 
   const res = await db.query<TripLiveRow>(
     `${TRIP_LIVE_SELECT}
-      WHERE l.seq > $1
+      WHERE ${ACTIVE_TRIP_PREDICATE}
+        AND l.seq > $1
       ORDER BY l.seq ASC, t.trip_number ASC`,
     [options.sinceSeq],
   );
