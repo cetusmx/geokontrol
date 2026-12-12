@@ -47,6 +47,15 @@ El recálculo de la conclusión de la cancelación congela el pin y los minutos 
 - **BUG-05 — Regresión de la costura:** WHEN la suite corre la conclusión de una cancelación después de cambiar el parámetro, la prueba shall fallar sin el arreglo y pasar con él.
 - **BUG-06 — Prueba de no cambio:** IF la reproducción pasa con el código actual, THEN el implementador shall registrar la prueba en `Notes` y cerrar el bug sin cambio.
 
+## Verification
+
+**Commands:**
+- `pnpm --filter @geokontrol/api test` — esperado: API verde; los 15 casos de integración se omiten sin base.
+- `$env:TEST_DATABASE_URL='postgres://…'; pnpm --filter @geokontrol/api test` — esperado: el caso nuevo de la conclusión de cancelación verde contra PostgreSQL 18.
+- `pnpm typecheck` — esperado: sin errores.
+
+**Ambiente:** la reproducción necesita PostgreSQL real y un doble HTTP de OSRM, como en la retrospectiva. Sin `TEST_DATABASE_URL` el caso de integración se omite y el defecto queda sin prueba.
+
 ## References
 
 - parent — _bmad-output/initiative-geokontrol/tickets/epic-catalogos-operativos/epic-catalogos-operativos.md, Requirements (E09-REQ-22)

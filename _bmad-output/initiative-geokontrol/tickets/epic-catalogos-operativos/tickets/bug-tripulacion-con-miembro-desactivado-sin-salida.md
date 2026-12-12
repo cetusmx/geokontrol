@@ -49,6 +49,16 @@ El panel siembra los ids de tripulación desde el detalle del viaje, que incluye
 - **BUG-07 — Regresión:** WHEN la suite corre la corrección de tripulación con un miembro desactivado, la prueba shall fallar sin el arreglo y pasar con él.
 - **BUG-08 — Prueba de no cambio:** IF la reproducción pasa con el código actual, THEN el implementador shall registrar la prueba en `Notes` y cerrar el bug sin cambio.
 
+## Verification
+
+**Commands:**
+- `pnpm --filter @geokontrol/api test` — esperado: API verde; los 15 casos de integración se omiten sin base.
+- `pnpm --filter @geokontrol/web test` — esperado: el caso nuevo de la corrección con un miembro desactivado verde.
+- `$env:TEST_DATABASE_URL='postgres://…'; pnpm --filter @geokontrol/api test` — esperado: el rechazo del inactivo y la aceptación sin él verdes contra PostgreSQL 18.
+- `pnpm typecheck` — esperado: sin errores.
+
+**Ambiente:** el rechazo del servidor y la aceptación sin el inactivo necesitan PostgreSQL real; la pantalla se prueba en jsdom como el resto de las vistas del despacho.
+
 ## References
 
 - parent — _bmad-output/initiative-geokontrol/tickets/epic-catalogos-operativos/epic-catalogos-operativos.md, Requirements (E09-REQ-25)
