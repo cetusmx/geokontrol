@@ -9,12 +9,28 @@
 
 - source_plan: `_bmad-output/initiative-geokontrol/tickets/epic-catalogos-operativos/tickets/bug-el-parametro-reescribe-un-viaje-guardado-plan.md`
   summary: Al cancelar una de dos órdenes de la misma parada, el recálculo reenvía también el envío del pedido cancelado y puede mover el pin de la parada.
-  evidence: `concludeCancellation` llama `shipmentsByStop(pre.rows)` sin excluir el pedido cancelado (`apps/api/src/dispatch/trips.ts:2844`) mientras `ordersGroupedByShipment` sí lo excluye; `replaceTripStops` escribe `lat`, `lng`, `delivery_point_id` y el conteo de clientes del primer envío resuelto (`trips.ts:2093-2113`). Es anterior a 9.4 y no lo cubren las pruebas nuevas, que usan un envío por parada.
+  evidence: `concludeCancellation` llama `shipmentsByStop(pre.rows)` sin excluir el pedido cancelado, mientras `ordersGroupedByShipment` sí lo excluye; `replaceTripStops` persiste `lat`, `lng` y `delivery_point_id` del primer envío resuelto, y el envío cancelado queda en `shipmentIds` sin fila en `trip_stop_orders`. Es anterior a 9.4 y no lo cubren las pruebas nuevas; requiere un caso con dos envíos en una parada.
 
 - source_plan: `_bmad-output/initiative-geokontrol/tickets/epic-catalogos-operativos/tickets/bug-el-parametro-reescribe-un-viaje-guardado-plan.md`
-  summary: Alinear el `verify` de `tickets.toml` para 9.4 y la verificación de la historia 9.3 con el criterio corregido: la conclusión sí crea una versión nueva de ruta.
-  evidence: `tickets.toml:116` y `story-parametros-del-despacho.md:33` todavía dicen «sin versión nueva de ruta» y «no modificar la ruta ni las horas», mientras BUG-02/03 corregidos, el contrato de `conclude-cancellation` (AD-23) y las pruebas de 9.2 y 9.4 exigen insertar `v2` con los minutos guardados.
+  summary: Alinear la `description` y el `verify` de `tickets.toml` para 9.4, y la verificación de la historia 9.3, con el criterio corregido: la conclusión sí crea una versión nueva de ruta.
+  evidence: `tickets.toml` (fila 9.4) todavía dice «la ruta guardada gana una versión nueva y el ETA se mueve» y «sin versión nueva de ruta», y `story-parametros-del-despacho.md` pide «no modificar la ruta ni las horas». BUG-02/03 corregidos, el contrato de `conclude-cancellation` (AD-23) y las pruebas de 9.2 y 9.4 exigen `v2` con los minutos guardados.
 
 - source_plan: `_bmad-output/initiative-geokontrol/tickets/epic-catalogos-operativos/tickets/bug-el-parametro-reescribe-un-viaje-guardado-plan.md`
   summary: El evento `cancellation_concluded` registra `recalculation: 'v+1'` aunque el viaje se cancele sin insertar versión nueva.
-  evidence: `recalculation` solo mira `trip.status === 'asignado' && remainingStops.length > 0` (`apps/api/src/dispatch/trips.ts:3011-3012`), pero la rama `willCancelTrip` (`trips.ts:2872`, `:2934-2954`) borra las paradas y cancela el viaje sin `insertRouteVersion`. Es anterior a 9.4.
+  evidence: `recalculation` solo mira `trip.status === 'asignado' && remainingStops.length > 0` en `concludeCancellation`, pero la rama `willCancelTrip` borra las paradas y cancela el viaje sin `insertRouteVersion`. Es anterior a 9.4.
+
+- source_plan: `_bmad-output/initiative-geokontrol/tickets/epic-catalogos-operativos/tickets/bug-el-parametro-reescribe-un-viaje-guardado-plan.md`
+  summary: El recálculo automático de una cancelación sigue el centro de distribución vigente; si cambia tras guardar el viaje, la ruta nueva se compone desde el centro nuevo.
+  evidence: `preparePlan` lee `settings.center` de `loadDispatchSettings` en cada recálculo y el viaje no guarda su centro de origen. El ADR de 9.4 acota la regla al catálogo y a los dos parámetros del despacho, así que el centro queda fuera de su alcance.
+
+- source_plan: `_bmad-output/initiative-geokontrol/tickets/epic-catalogos-operativos/tickets/bug-el-parametro-reescribe-un-viaje-guardado-plan.md`
+  summary: Un viaje `en_curso` que pierde su última parada por cancelaciones repetidas queda en curso con cero paradas.
+  evidence: la rama `trip.status === 'en_curso'` de `concludeCancellation` borra la parada vacía sin chequear la forma ni cancelar el viaje; `willCancelTrip` solo se evalúa para `asignado`. Es anterior a 9.4.
+
+- source_plan: `_bmad-output/initiative-geokontrol/tickets/epic-catalogos-operativos/tickets/bug-el-parametro-reescribe-un-viaje-guardado-plan.md`
+  summary: Tras una cancelación, `plan.stops[i].clientId` conserva la secuencia vieja mientras las aristas de la ruta usan la posición nueva.
+  evidence: `planInputFromStop` deriva `stop-<sequence>` de la fila guardada y `composePlan` numera los nodos por posición. Los consumidores que unan paradas y aristas por `clientId` discrepan; `replaceTripStops` usa índices y hoy no lo nota. Es anterior a 9.4.
+
+- source_plan: `_bmad-output/initiative-geokontrol/tickets/epic-catalogos-operativos/tickets/bug-el-parametro-reescribe-un-viaje-guardado-plan.md`
+  summary: Actualizar AD-27 en la espina de E02 para registrar que el recálculo automático de una cancelación reutiliza los `service_minutes` guardados y que el alta y el replan explícito leen el valor vigente.
+  evidence: `arch-epic-agrupacion-y-asignacion.md` (AD-27) sigue diciendo que los minutos se congelan al armar y «nadie lo recalcula después», sin nombrar el recálculo de una cancelación; el ADR de 9.4 dice gobernarlo.

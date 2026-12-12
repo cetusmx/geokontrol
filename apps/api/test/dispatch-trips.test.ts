@@ -3731,6 +3731,82 @@ describe('E02-S5 vida del viaje y cancelación', () => {
     }
   });
 
+  it('congela cada parada superviviente con sus propios minutos y pin', async () => {
+    const ctx = await setupApp();
+    try {
+      const first = seedShipmentWithOrders(ctx.pool, {
+        lat: 21.1,
+        lng: -101.6,
+        orders: [{ erpFolio: 'F-9105' }],
+      });
+      const second = seedShipmentWithOrders(ctx.pool, {
+        lat: 21.2,
+        lng: -101.7,
+        orders: [{ erpFolio: 'F-9106' }],
+      });
+      const warehouse = seedWarehouse(ctx.pool, {
+        name: 'Almacén Sur',
+        lat: 21.02,
+        lng: -101.5,
+        loadingMinutes: 45,
+      });
+      const unit = seedUnit(ctx.pool, '51');
+      const operator = seedOperator(ctx.pool, 'Operador Cincuenta y Uno');
+      ctx.setOsrmPlan({ stops: 3 });
+      const draft = draftId();
+      await reserveDraft(ctx, draft, [first.shipment.id, second.shipment.id]);
+      const saved = await post(ctx, '/api/v1/dispatch/trips', ctx.supervisorCookie, {
+        draftId: draft,
+        departureAt: new Date().toISOString(),
+        orderMode: 'manual',
+        unitId: unit.id,
+        operatorId: operator.id,
+        stops: [
+          entregaStop('s-1', first.shipment.id),
+          entregaStop('s-2', second.shipment.id),
+          warehouseStop('s-wh', warehouse.id),
+        ],
+      });
+      expect(saved.statusCode).toBe(201);
+      const trip = saved.body as unknown as TripDetail;
+
+      // La parada cancelada es la primera: la superviviente del almacén
+      // conserva la secuencia 3 y delata un mapa congelado armado por índice.
+      const cancelled = first.orderIds[0]!;
+      ctx.pool.orders.get(cancelled)!.status = 'cancelacion_solicitada';
+      seedCancellationNotice(ctx.pool, ctx.pool.orders.get(cancelled)!, ctx.supervisor.id);
+      ctx.setOsrmPlan({ stops: 2 });
+
+      const res = await post(
+        ctx,
+        `/api/v1/dispatch/trips/${trip.trip.id}/conclude-cancellation`,
+        ctx.supervisorCookie,
+        { orderId: cancelled },
+      );
+      expect(res.statusCode).toBe(200);
+      const detail = res.body as unknown as TripDetail;
+      expect(detail.stops.map((stop) => stop.stopType)).toEqual(['entrega', 'almacen']);
+      expect(detail.stops.map((stop) => stop.serviceMinutes)).toEqual([15, 45]);
+      expect(detail.stops[1]!.lat).toBeCloseTo(21.02, 6);
+      expect(detail.stops[1]!.lng).toBeCloseTo(-101.5, 6);
+    } finally {
+      await ctx.app.close();
+    }
+  });
+
+  it('el alta de un viaje nuevo lee el parámetro vigente, no un valor congelado', async () => {
+    const ctx = await setupApp();
+    try {
+      ctx.pool.setCompany({ stop_service_minutes: 45 });
+      const trip = await saveTripWith(ctx, {
+        stops: [{ lat: 21.15, lng: -101.65, folio: 'F-9107' }],
+      });
+      expect(trip.detail.stops[0]!.serviceMinutes).toBe(45);
+    } finally {
+      await ctx.app.close();
+    }
+  });
+
   it('concluye la cancelación con el viaje en curso y conserva la ruta vigente', async () => {
     const ctx = await setupApp();
     try {

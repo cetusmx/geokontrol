@@ -229,9 +229,9 @@ export interface ResolvedStop extends CompositionStop {
 
 /**
  * Valores congelados de una parada ya guardada (`AD-27`, `E09-REQ-18`): el
- * recálculo de un viaje existente reutiliza sus minutos; en gasolinera y
- * almacén reutiliza además el pin y el rótulo, y nunca vuelve a leer el
- * catálogo ni los parámetros vigentes.
+ * recálculo de un viaje existente reutiliza sus minutos. `lat`, `lng` y
+ * `label` sólo los honran gasolinera y almacén; la entrega congela únicamente
+ * sus minutos y resuelve pin, rótulo y envíos desde `dispatch_shipments`.
  */
 export interface FrozenPlanStop {
   lat: number | null;
@@ -2197,9 +2197,9 @@ export interface UpdateTripStopsOptions {
  * ruta (AD-23). La edición no reserva envíos: los nuevos deben seguir
  * `capturado` y los retirados vuelven a `capturado` con auditoría.
  *
- * Es un replan intencional: resuelve otra vez el catálogo y no recibe
- * `frozenStops`, a diferencia del recálculo automático de
- * `concludeCancellation` (`E09-REQ-18`).
+ * Es un replan intencional: resuelve otra vez el catálogo y el parámetro
+ * vigente y no recibe `frozenStops`, a diferencia del recálculo automático de
+ * `concludeCancellation` (`E09-REQ-18`, `E09-REQ-22`).
  */
 export async function updateTripStops(
   pool: Pool,
@@ -2823,7 +2823,9 @@ export async function concludeCancellation(
       rows: rows
         .map((row) => `${row.order_id}:${row.trip_stop_id}:${row.status}`)
         .sort(),
-      stops: stops.map((stop) => `${stop.id}:${stop.sequence}`),
+      // Los minutos congelados son entrada del recálculo: si otra escritura los
+      // mueve entre la lectura y el bloqueo, se rechaza en vez de pisarlos.
+      stops: stops.map((stop) => `${stop.id}:${stop.sequence}:${Number(stop.service_minutes)}`),
     });
   const snapshot = fingerprint(pre.rows, pre.stops);
 
@@ -2850,7 +2852,9 @@ export async function concludeCancellation(
   );
   // El recálculo reutiliza los minutos guardados de cada parada que permanece
   // (entrega incluida) y el pin de las especiales: ni el catálogo ni el
-  // parámetro pueden mover un viaje ya guardado (AD-27, E09-REQ-18, E09-REQ-22).
+  // parámetro pueden cambiar sus minutos ni sus pines (AD-27, E09-REQ-18,
+  // E09-REQ-22). La ruta sí se recompone y versiona porque la parada cancelada
+  // desaparece (AD-23).
   const frozenStops = new Map<string, FrozenPlanStop>();
   for (const [index, stop] of remainingStops.entries()) {
     const input = remainingInputs[index]!;
