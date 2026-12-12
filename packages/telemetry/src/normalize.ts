@@ -1,0 +1,281 @@
+import crypto from 'node:crypto';
+import type { QuarantineReason, TelemetrySource } from '@geokontrol/core';
+import { partitionNameFor } from './partitions.js';
+import { isPointValid, type TelemetryEvent } from './traccar.js';
+
+/**
+ * El normalizador: único camino de escritura de telemetría (`AD-8`, `AD-29`).
+ * Corre en la transacción del llamador —el push abre una por posición y el
+ * barrido una por punto— y nunca hace `COMMIT` por su cuenta.
+ */
+
+/**
+ * Superficie mínima de base que necesita el normalizador. Es estructural para
+ * que valga un `Pool`, un `PoolClient` o el doble de las pruebas sin arrastrar
+ * los tipos de `pg` a la API pública del paquete.
+ */
+export interface TelemetryQueryable {
+  query<T = Record<string, unknown>>(
+    text: string,
+    values?: unknown[],
+  ): Promise<{ rows: T[]; rowCount: number | null }>;
+}
+
+export type StoreOutcome = 'accepted' | 'duplicated' | 'quarantined';
+
+export interface StoreResult {
+  outcome: StoreOutcome;
+  pointId: string | null;
+  reason: QuarantineReason | null;
+}
+
+export interface QuarantineEntry {
+  imei: string | null;
+  source: TelemetrySource;
+  originTime: Date | null;
+  reason: QuarantineReason;
+  payload: unknown;
+}
+
+/**
+ * Llave de contenido: `sha256(source | identidad | origin_time UTC | lat 6
+ * decimales | lng 6 decimales)`. Incluye `source` para que un punto del teléfono
+ * y uno del localizador en el mismo segundo no colisionen: se guardan los dos y
+ * la deduplicación es de lectura (`AD-31`).
+ */
+export function computeContentHash(
+  point: Pick<TelemetryEvent, 'source' | 'identity' | 'originTime' | 'lat' | 'lng'>,
+): Buffer {
+  const key = [
+    point.source,
+    point.identity,
+    point.originTime.toISOString(),
+    point.lat.toFixed(6),
+    point.lng.toFixed(6),
+  ].join('|');
+  return crypto.createHash('sha256').update(key, 'utf8').digest();
+}
+
+/** `BEGIN`/`COMMIT` sobre un cliente ya tomado (el barrido sostiene su advisory lock ahí). */
+export async function withTransactionOnClient<T>(
+  client: TelemetryQueryable,
+  fn: (client: TelemetryQueryable) => Promise<T>,
+): Promise<T> {
+  await client.query('BEGIN');
+  try {
+    const result = await fn(client);
+    await client.query('COMMIT');
+    return result;
+  } catch (error) {
+    await client.query('ROLLBACK').catch(() => undefined);
+    throw error;
+  }
+}
+
+/** Lo que no resuelve se guarda crudo y visible; nunca se descarta (D-6). */
+export async function storeQuarantine(
+  client: TelemetryQueryable,
+  entry: QuarantineEntry,
+): Promise<StoreResult> {
+  // El mismo sobre puede llegar dos veces: el solape de 10 minutos del barrido
+  // y un reintento de Traccar repiten puntos ya guardados. La cuarentena no
+  // tiene llave de idempotencia ni admite limpieza (INV-17), así que una fila
+  // idéntica no se vuelve a insertar.
+  await client.query(
+    `INSERT INTO telemetry_quarantine (imei, source, origin_time, reason, payload)
+     SELECT $1, $2, $3, $4, $5::jsonb
+      WHERE NOT EXISTS (
+        SELECT 1
+          FROM telemetry_quarantine
+         WHERE imei IS NOT DISTINCT FROM $1
+           AND origin_time IS NOT DISTINCT FROM $3
+           AND reason = $4
+      )`,
+    [
+      entry.imei,
+      entry.source,
+      entry.originTime,
+      entry.reason,
+      JSON.stringify(entry.payload ?? null),
+    ],
+  );
+  return { outcome: 'quarantined', pointId: null, reason: entry.reason };
+}
+
+/** Un evento que no se puede guardar como punto se cuarentena con su sobre original. */
+export async function quarantineEvent(
+  client: TelemetryQueryable,
+  event: TelemetryEvent,
+  reason: QuarantineReason,
+): Promise<StoreResult> {
+  return storeQuarantine(client, {
+    imei: event.imei,
+    source: event.source,
+    originTime: event.originTime,
+    reason,
+    payload: serializablePayload(event),
+  });
+}
+
+function serializablePayload(event: TelemetryEvent): unknown {
+  if (event.raw !== undefined) return event.raw;
+  const { raw: _raw, ...rest } = event;
+  return { ...rest, originTime: event.originTime.toISOString() };
+}
+
+interface DeviceRow {
+  id: string;
+  unit_id: string | null;
+}
+
+async function loadDevice(
+  client: TelemetryQueryable,
+  imei: string,
+): Promise<DeviceRow | null> {
+  const res = await client.query<DeviceRow>(
+    'SELECT id, unit_id FROM devices WHERE imei = $1 AND is_active',
+    [imei],
+  );
+  return res.rows[0] ?? null;
+}
+
+/**
+ * ¿Existe la partición mensual del punto? Un `fixTime` fuera del rango sembrado
+ * —un equipo con la hora muy corrida, o un mes que la migración todavía no
+ * cubre— haría fallar el `INSERT` y el push respondería 5xx, así que Traccar
+ * reintentaría el mismo sobre para siempre. El punto se cuarentena en vez de
+ * romper la ingesta entera.
+ */
+async function hasMonthPartition(
+  client: TelemetryQueryable,
+  originTime: Date,
+): Promise<boolean> {
+  const res = await client.query<{ name: string | null }>(
+    'SELECT to_regclass($1)::text AS name',
+    [partitionNameFor(originTime)],
+  );
+  return res.rows[0]?.name != null;
+}
+
+/**
+ * Guarda el punto, o lo repite sin efecto si ya existe.
+ *
+ * La inserción es idempotente por la llave de contenido (D-5): un reintento de
+ * Traccar no duplica. Un punto atrasado se inserta por su hora de origen sin
+ * tocar nada más (INV-6): aquí no hay posición viva ni alertas que mover —eso
+ * son las historias 2 a 5—, así que la fila queda junto a las más nuevas.
+ */
+export async function normalizeAndStore(
+  client: TelemetryQueryable,
+  event: TelemetryEvent,
+): Promise<StoreResult> {
+  let unitId = event.unitId ?? null;
+  let deviceId = event.deviceId ?? null;
+
+  if (event.source === 'localizador') {
+    const device = event.imei === null ? null : await loadDevice(client, event.imei);
+    if (!device || device.unit_id === null) {
+      // IMEI sin fila, inactivo o sin unidad: nunca es 4xx (D-6).
+      return await quarantineEvent(client, event, 'imei_sin_unidad');
+    }
+    deviceId = device.id;
+    unitId = device.unit_id;
+  }
+
+  if (unitId === null) {
+    // Un punto del teléfono llega con su unidad resuelta por E03.
+    return await quarantineEvent(client, event, 'imei_sin_unidad');
+  }
+
+  if (!(await hasMonthPartition(client, event.originTime))) {
+    return await quarantineEvent(client, event, 'fuera_de_ventana');
+  }
+
+  const valid = isPointValid(event);
+  const contentHash = computeContentHash(event);
+
+  const inserted = await client.query<{ id: string }>(
+    `INSERT INTO telemetry_points (
+       unit_id, device_id, source, origin_time, lat, lng,
+       speed_kmh, heading_deg, ignition, valid, accuracy_m, content_hash
+     )
+     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)
+     ON CONFLICT ON CONSTRAINT telemetry_points_content_key DO NOTHING
+     RETURNING id`,
+    [
+      unitId,
+      deviceId,
+      event.source,
+      event.originTime,
+      event.lat,
+      event.lng,
+      event.speedKmh,
+      event.headingDeg,
+      event.ignition,
+      valid,
+      event.accuracyM,
+      contentHash,
+    ],
+  );
+
+  if (deviceId !== null) {
+    await touchDevice(client, deviceId, event.originTime, valid);
+    await upsertCursor(client, deviceId, event.originTime);
+  }
+
+  const row = inserted.rows[0];
+  return row
+    ? { outcome: 'accepted', pointId: row.id, reason: null }
+    : { outcome: 'duplicated', pointId: null, reason: null };
+}
+
+/**
+ * `last_seen_at` es la última posición aceptada —con o sin fix— y
+ * `last_point_at` la última con `valid = true`. `KR-3.1` no se mide aquí: se
+ * mide en `unit_reporting`, que llega con la historia 2 (`AD-32`).
+ */
+async function touchDevice(
+  client: TelemetryQueryable,
+  deviceId: string,
+  originTime: Date,
+  valid: boolean,
+): Promise<void> {
+  await client.query(
+    `UPDATE devices
+        SET last_seen_at = GREATEST(last_seen_at, $2),
+            last_point_at = CASE
+              WHEN $3 THEN GREATEST(last_point_at, $2)
+              ELSE last_point_at
+            END,
+            updated_at = now()
+      WHERE id = $1`,
+    [deviceId, originTime, valid],
+  );
+}
+
+/**
+ * El cursor vive en la base y lo comparten push y barrido (`AD-11`, `AD-30`).
+ * El push solo crea la fila con su primer punto y la empuja hacia adelante; la
+ * marca de barrido la escribe el worker.
+ *
+ * Un `origin_time` futuro —un equipo con la hora adelantada— dejaría el cursor
+ * por delante de `now()`, y el barrido pediría `from > to`: el equipo se quedaría
+ * sin barrido. Por eso el valor se limita a `now()`.
+ */
+async function upsertCursor(
+  client: TelemetryQueryable,
+  deviceId: string,
+  originTime: Date,
+): Promise<void> {
+  await client.query(
+    `INSERT INTO ingest_cursors (device_id, last_origin_time, last_swept_at)
+     VALUES ($1, LEAST($2, now()), now())
+     ON CONFLICT (device_id) DO UPDATE
+       SET last_origin_time = LEAST(
+             GREATEST(ingest_cursors.last_origin_time, EXCLUDED.last_origin_time),
+             now()
+           ),
+           updated_at = now()`,
+    [deviceId, originTime],
+  );
+}

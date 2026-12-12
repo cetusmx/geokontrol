@@ -38,3 +38,7 @@
 - source_plan: `_bmad-output/initiative-geokontrol/tickets/epic-catalogos-operativos/tickets/bug-tripulacion-con-miembro-desactivado-sin-salida-plan.md`
   summary: El bloque de tripulación del armado muestra `Sin operador` y descarta los cambios de tripulación cuando el viaje tiene un miembro desactivado.
   evidence: `CrewBlock.tsx` siembra los ids desde el detalle y dibuja solo el catálogo activo; el valor del selector no coincide con ninguna opción y el guardado de paradas usa `updateTripStops`, que no envía tripulación. Es anterior a 9.5 y queda fuera del intent (la corrección del viaje).
+
+- source_plan: `_bmad-output/initiative-geokontrol/tickets/epic-seguimiento-en-vivo/tickets/story-ingesta-de-telemetria-con-traccar-plan.md`
+  summary: El reenvío JSON de Traccar (reintentos ante 5xx y cabecera X-Internal-Token) no queda fijado en ningún artefacto del repositorio.
+  evidence: Es configuración del panel de Traccar, no del compose (AD-40), y la tarea humana de la historia —fijar la versión, configurar el reenvío por túnel y congelar la captura— la cubre; el plan solo puede verificar el contrato de entrada, no los parámetros del panel.

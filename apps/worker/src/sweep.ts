@@ -1,0 +1,273 @@
+import {
+  computeSweepWindow,
+  mapTraccarEnvelope,
+  normalizeAndStore,
+  storeQuarantine,
+  withTransactionOnClient,
+} from '@geokontrol/telemetry';
+import type { TraccarClient, TraccarPositionDto } from './traccar.js';
+
+/**
+ * Barrido de recuperación: completa lo que el push perdió y comparte el
+ * normalizador con él (`AD-30`). Corre cada cinco minutos bajo
+ * `pg_try_advisory_lock`, pide `cursor - 10 min` por equipo —`now() - 24 h` si
+ * no hay cursor— y avanza el cursor solo después de confirmar cada equipo.
+ */
+
+/** Clave del advisory lock del barrido: un solo barrido a la vez por despliegue. */
+export const SWEEP_ADVISORY_LOCK_KEY = 20_261_211;
+
+export interface SweepQueryable {
+  query<T = Record<string, unknown>>(
+    text: string,
+    values?: unknown[],
+  ): Promise<{ rows: T[]; rowCount: number | null }>;
+}
+
+export interface SweepClient extends SweepQueryable {
+  release(): void;
+}
+
+export interface SweepPool {
+  connect(): Promise<SweepClient>;
+}
+
+export interface SweepProgress {
+  devices: number;
+  accepted: number;
+  duplicated: number;
+  quarantined: number;
+}
+
+export interface SweepResult extends SweepProgress {
+  /** `true` cuando otro proceso tiene el advisory lock. */
+  skipped: boolean;
+  runId: string | null;
+  error: string | null;
+}
+
+export interface SweepOptions {
+  pool: SweepPool;
+  traccar: TraccarClient;
+  now?: () => Date;
+  log?: (event: Record<string, unknown>) => void;
+}
+
+interface DeviceRow {
+  id: string;
+  imei: string;
+}
+
+interface CursorRow {
+  last_origin_time: Date | string;
+}
+
+function errorMessage(error: unknown): string {
+  return error instanceof Error ? error.message : String(error);
+}
+
+export async function runSweepOnce(options: SweepOptions): Promise<SweepResult> {
+  const now = options.now ?? (() => new Date());
+  const log = options.log ?? (() => undefined);
+  const progress: SweepProgress = { devices: 0, accepted: 0, duplicated: 0, quarantined: 0 };
+
+  const client = await options.pool.connect();
+  let locked = false;
+  let runId: string | null = null;
+
+  try {
+    const lock = await client.query<{ locked: boolean }>(
+      'SELECT pg_try_advisory_lock($1) AS locked',
+      [SWEEP_ADVISORY_LOCK_KEY],
+    );
+    locked = lock.rows[0]?.locked === true;
+    if (!locked) {
+      // Otro proceso ya barre: esta corrida se salta sin dejar rastro en
+      // `ingest_runs`, que solo registra corridas que de verdad corrieron.
+      log({ event: 'telemetry_sweep_skipped', reason: 'advisory_lock_busy' });
+      return { skipped: true, runId: null, error: null, ...progress };
+    }
+
+    const startedAt = now();
+    const run = await client.query<{ id: string }>(
+      'INSERT INTO ingest_runs (started_at) VALUES ($1) RETURNING id',
+      [startedAt],
+    );
+    runId = run.rows[0]?.id ?? null;
+
+    try {
+      const errors = await sweepDevices(client, options.traccar, startedAt, progress);
+      // Un equipo que falla no aborta a los que ordenan después: la corrida
+      // cierra con su `error` escrito y el cursor del equipo fallido quieto.
+      const errorText = errors.length > 0 ? errors.join('; ') : null;
+      await client.query(
+        `UPDATE ingest_runs
+            SET finished_at = $2, devices = $3, accepted = $4, duplicated = $5,
+                quarantined = $6, error = $7
+          WHERE id = $1`,
+        [
+          runId,
+          now(),
+          progress.devices,
+          progress.accepted,
+          progress.duplicated,
+          progress.quarantined,
+          errorText,
+        ],
+      );
+      log({ event: 'telemetry_sweep_finished', error: errorText, ...progress });
+      return { skipped: false, runId, error: errorText, ...progress };
+    } catch (error) {
+      const message = errorMessage(error);
+      // El cursor del equipo en curso no se toca: el siguiente intento vuelve a
+      // pedir la misma ventana (E05-REQ-12).
+      await client
+        .query(
+          `UPDATE ingest_runs
+              SET finished_at = $2, devices = $3, accepted = $4, duplicated = $5,
+                  quarantined = $6, error = $7
+            WHERE id = $1`,
+          [
+            runId,
+            now(),
+            progress.devices,
+            progress.accepted,
+            progress.duplicated,
+            progress.quarantined,
+            message,
+          ],
+        )
+        .catch(() => undefined);
+      log({ event: 'telemetry_sweep_failed', message, ...progress });
+      return { skipped: false, runId, error: message, ...progress };
+    }
+  } finally {
+    if (locked) {
+      await client
+        .query('SELECT pg_advisory_unlock($1)', [SWEEP_ADVISORY_LOCK_KEY])
+        .catch(() => undefined);
+    }
+    client.release();
+  }
+}
+
+/**
+ * Recorre los equipos uno por uno. El fallo de un equipo se aísla: se anota, se
+ * sigue con los demás y su cursor queda quieto, así que el siguiente intento
+ * vuelve a pedir la misma ventana para él (E05-REQ-12). Solo un fallo de la
+ * propia corrida —listar equipos, abrir el `ingest_runs`— la aborta.
+ */
+async function sweepDevices(
+  client: SweepQueryable,
+  traccar: TraccarClient,
+  now: Date,
+  progress: SweepProgress,
+): Promise<string[]> {
+  // Solo equipos con fila en `devices`: un IMEI que Traccar conoce y Geokontrol
+  // no es un alta pendiente de E07 y no produce punto.
+  const devices = await client.query<DeviceRow>(
+    'SELECT id, imei FROM devices WHERE is_active ORDER BY imei',
+  );
+  // `uniqueId -> id` se resuelve en cada corrida: el id numérico de Traccar es
+  // interno y no se guarda.
+  const traccarDevices = await traccar.listDevices();
+  const idByUniqueId = new Map<string, number>();
+  for (const device of traccarDevices) {
+    idByUniqueId.set(device.uniqueId, device.id);
+  }
+
+  const errors: string[] = [];
+
+  for (const device of devices.rows) {
+    progress.devices += 1;
+    const traccarId = idByUniqueId.get(device.imei);
+    if (traccarId === undefined) continue;
+
+    try {
+      await sweepDevice(client, traccar, device, traccarId, now, progress);
+    } catch (error) {
+      errors.push(`${device.imei}: ${errorMessage(error)}`);
+    }
+  }
+
+  return errors;
+}
+
+async function sweepDevice(
+  client: SweepQueryable,
+  traccar: TraccarClient,
+  device: DeviceRow,
+  traccarId: number,
+  now: Date,
+  progress: SweepProgress,
+): Promise<void> {
+  const cursor = await client.query<CursorRow>(
+    'SELECT last_origin_time FROM ingest_cursors WHERE device_id = $1',
+    [device.id],
+  );
+  const window = computeSweepWindow(cursor.rows[0]?.last_origin_time ?? null, now);
+
+  const positions = await traccar.listPositions({
+    deviceId: traccarId,
+    from: window.from,
+    to: window.to,
+  });
+
+  let lastConfirmed: Date | null = null;
+  for (const position of positions) {
+    const outcome = await storePosition(client, device.imei, traccarId, position);
+    progress[outcome] += 1;
+    // La cuarentena también se confirma: el cursor avanza para no volver a
+    // guardar el mismo sobre cada cinco minutos.
+    const originTime = originTimeOf(position);
+    if (originTime !== null && (lastConfirmed === null || originTime > lastConfirmed)) {
+      lastConfirmed = originTime;
+    }
+  }
+
+  if (lastConfirmed !== null) {
+    // `LEAST(..., now())`: un punto con la hora adelantada no deja el cursor por
+    // delante del reloj, que es lo que vaciaría la ventana del barrido.
+    await client.query(
+      `INSERT INTO ingest_cursors (device_id, last_origin_time, last_swept_at)
+       VALUES ($1, LEAST($2, now()), now())
+       ON CONFLICT (device_id) DO UPDATE
+         SET last_origin_time = LEAST(
+               GREATEST(ingest_cursors.last_origin_time, EXCLUDED.last_origin_time),
+               now()
+             ),
+             last_swept_at = now(),
+             updated_at = now()`,
+      [device.id, lastConfirmed],
+    );
+  }
+}
+
+async function storePosition(
+  client: SweepQueryable,
+  imei: string,
+  traccarId: number,
+  position: TraccarPositionDto,
+): Promise<'accepted' | 'duplicated' | 'quarantined'> {
+  const mapped = mapTraccarEnvelope({ device: { id: traccarId, uniqueId: imei }, position });
+  return withTransactionOnClient(client, async (tx) => {
+    if (mapped.kind === 'event') {
+      const stored = await normalizeAndStore(tx, mapped.event);
+      return stored.outcome;
+    }
+    const stored = await storeQuarantine(tx, {
+      imei: mapped.imei,
+      source: mapped.source,
+      originTime: mapped.originTime,
+      reason: mapped.reason,
+      payload: mapped.raw,
+    });
+    return stored.outcome;
+  });
+}
+
+function originTimeOf(position: TraccarPositionDto): Date | null {
+  if (typeof position.fixTime !== 'string') return null;
+  const parsed = new Date(position.fixTime);
+  return Number.isNaN(parsed.getTime()) ? null : parsed;
+}

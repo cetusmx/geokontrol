@@ -1,6 +1,12 @@
 {$SITE_ADDRESS::80} {
   encode gzip
 
+  # La costura interna no se publica: Traccar y el worker la alcanzan por la red
+  # del compose, no por el proxy (AD-40). Va antes de `/api/*` a propósito.
+  handle /api/v1/internal/* {
+    respond 404
+  }
+
   handle /api/* {
     reverse_proxy api:3000
   }

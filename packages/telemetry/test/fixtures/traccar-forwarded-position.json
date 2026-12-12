@@ -1,0 +1,19 @@
+{
+  "device": {
+    "id": 42,
+    "uniqueId": "356938035643809"
+  },
+  "position": {
+    "id": 918273,
+    "deviceId": 42,
+    "fixTime": "2026-12-11T14:32:10.000+00:00",
+    "latitude": 21.1219,
+    "longitude": -101.6824,
+    "speed": 24.7,
+    "course": 187.5,
+    "valid": true,
+    "attributes": {
+      "ignition": true
+    }
+  }
+}

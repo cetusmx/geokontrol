@@ -6,14 +6,26 @@ import { hashPassword, verifyDummyPassword, verifyPassword } from '../src/auth/p
 
 const REPO_ROOT = path.resolve(import.meta.dirname, '../../..');
 
+/**
+ * Extrae la sección de un servicio del compose. El nombre admite guiones
+ * (`traccar-db`), que es justo lo que el patrón anterior no contemplaba.
+ */
+function composeSection(content: string, service: string): string {
+  const escaped = service.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  const match = new RegExp(
+    `^  ${escaped}:\\r?\\n([\\s\\S]*?)(?=^  [a-z][a-z0-9-]*:|(?![\\s\\S]))`,
+    'm',
+  ).exec(content);
+  if (match === null) throw new Error(`Service '${service}' not found in docker-compose.yml`);
+  return match[1]!;
+}
+
 describe('Infrastructure, INV-15 DDL, and OSRM isolation', () => {
   it('verifies docker-compose.yml exposes no ports on osrm', async () => {
     const composePath = path.join(REPO_ROOT, 'infra', 'docker-compose.yml');
     const content = await fs.readFile(composePath, 'utf8');
 
-    const osrmSectionMatch = content.match(/^  osrm:\r?\n([\s\S]*?)(?=^  [a-z]+:|(?![\s\S]))/m);
-    expect(osrmSectionMatch).not.toBeNull();
-    const osrmSection = osrmSectionMatch![1]!;
+    const osrmSection = composeSection(content, 'osrm');
     expect(osrmSection).toContain('osrm-routed');
     expect(osrmSection).not.toMatch(/^\s+ports:/m);
     expect(osrmSection).toMatch(/expose:/);
@@ -21,6 +33,87 @@ describe('Infrastructure, INV-15 DDL, and OSRM isolation', () => {
     expect(content).toMatch(/^  api:/m);
     expect(content).toMatch(/^  worker:/m);
     expect(content).toMatch(/^  proxy:/m);
+  });
+
+  it('verifies Traccar has its own database and publishes only the protocol port (AD-40)', async () => {
+    const composePath = path.join(REPO_ROOT, 'infra', 'docker-compose.yml');
+    const content = await fs.readFile(composePath, 'utf8');
+
+    const traccar = composeSection(content, 'traccar');
+    const traccarDb = composeSection(content, 'traccar-db');
+    const worker = composeSection(content, 'worker');
+
+    expect(traccar).toContain('traccar/traccar:${TRACCAR_VERSION');
+    expect(traccar).toContain('jdbc:postgresql://traccar-db:5432/');
+    // Solo el puerto del protocolo Teltonika queda accesible desde el host.
+    expect(traccar).toContain('- "${TRACCAR_TELTONIKA_PORT:-5027}:5027"');
+    // El panel se administra por túnel: publicado en loopback, nunca abierto.
+    expect(traccar).toContain('- "127.0.0.1:${TRACCAR_PANEL_PORT:-8082}:8082"');
+    const portsBlock = /^ {4}ports:\r?\n((?: {6}.*\r?\n)+)/m.exec(traccar)?.[1] ?? '';
+    const portEntries = portsBlock
+      .split(/\r?\n/)
+      .map((line) => line.trim())
+      .filter((line) => line.startsWith('- '));
+    expect(portEntries).toHaveLength(2);
+    expect(portEntries[0]).toBe('- "${TRACCAR_TELTONIKA_PORT:-5027}:5027"');
+    expect(portEntries[1]).toBe('- "127.0.0.1:${TRACCAR_PANEL_PORT:-8082}:8082"');
+    expect(traccar).not.toMatch(/^\s+expose:/m);
+
+    expect(traccarDb).not.toMatch(/^\s+ports:/m);
+    expect(traccarDb).toContain('traccar_db_data:/var/lib/postgresql');
+    expect(traccarDb).toContain('networks:');
+
+    expect(worker).toContain('TRACCAR_BASE_URL:');
+    expect(worker).toContain('TRACCAR_API_TOKEN:');
+    expect(content).toContain('traccar_db_data:');
+  });
+
+  it('keeps a 14-day position history for Traccar and leaves the sweep opt-in (AD-40)', async () => {
+    const composePath = path.join(REPO_ROOT, 'infra', 'docker-compose.yml');
+    const content = await fs.readFile(composePath, 'utf8');
+    const env = await fs.readFile(path.join(REPO_ROOT, '.env.example'), 'utf8');
+
+    // La versión fijada de Traccar ya no tiene clave de retención: la limpieza
+    // del histórico corre por fuera y respeta la última posición de cada equipo.
+    const cleanup = composeSection(content, 'traccar-cleanup');
+    expect(cleanup).toContain('TRACCAR_HISTORY_DAYS: ${TRACCAR_HISTORY_DAYS:-14}');
+    expect(cleanup).toContain('DELETE FROM tc_positions');
+    expect(cleanup).toContain('fixtime < now() - make_interval(days => $${TRACCAR_HISTORY_DAYS})');
+    expect(cleanup).toContain('id NOT IN (SELECT positionid FROM tc_devices');
+    expect(cleanup).toContain('PGHOST: traccar-db');
+    expect(cleanup).not.toMatch(/^\s+ports:/m);
+
+    expect(env).toContain('TRACCAR_HISTORY_DAYS=14');
+    // El barrido es opt-in: sin URL configurada el worker no barre.
+    expect(env).toMatch(/^TRACCAR_BASE_URL=\r?$/m);
+  });
+
+  it('verifies the proxy closes the internal seam before publishing /api/* (AD-40)', async () => {
+    const caddyPath = path.join(REPO_ROOT, 'infra', 'Caddyfile');
+    const caddy = await fs.readFile(caddyPath, 'utf8');
+
+    const internalAt = caddy.indexOf('handle /api/v1/internal/*');
+    const apiAt = caddy.indexOf('handle /api/*');
+    expect(internalAt).toBeGreaterThan(-1);
+    expect(apiAt).toBeGreaterThan(-1);
+    expect(internalAt).toBeLessThan(apiAt);
+    expect(caddy.slice(internalAt, apiAt)).toContain('respond 404');
+  });
+
+  it('verifies the image knows the telemetry package and builds it before api and worker', async () => {
+    const dockerfile = await fs.readFile(path.join(REPO_ROOT, 'infra', 'Dockerfile'), 'utf8');
+
+    expect(dockerfile).toContain('COPY packages/telemetry/package.json packages/telemetry/tsconfig.json');
+    expect(dockerfile).toContain('COPY packages/telemetry/src ./packages/telemetry/src');
+    expect(dockerfile).toContain('pnpm --filter @geokontrol/telemetry build');
+    expect(dockerfile.indexOf('@geokontrol/core build')).toBeLessThan(
+      dockerfile.indexOf('@geokontrol/telemetry build'),
+    );
+    expect(dockerfile.indexOf('@geokontrol/telemetry build')).toBeLessThan(
+      dockerfile.indexOf('@geokontrol/api build'),
+    );
+    expect(dockerfile).toContain('COPY --from=build /app/packages/telemetry/dist');
+    expect(dockerfile).toContain('COPY --from=build /app/packages/telemetry/node_modules');
   });
 
   it('verifies migration 202612070001 is reversible and contains zero empresa_id (INV-15)', async () => {
@@ -168,6 +261,54 @@ describe('Infrastructure, INV-15 DDL, and OSRM isolation', () => {
     expect(trips).toContain('DROP TABLE IF EXISTS trip_assistants');
     expect(trips).toContain('DROP TABLE IF EXISTS trips');
   });
+
+  it('verifies E05-S1 migrations 202612110001..0002 are reversible and contain zero empresa_id (INV-15)', async () => {
+    const migrationsDir = path.join(REPO_ROOT, 'infra', 'migrations');
+    const devices = await fs.readFile(
+      path.join(migrationsDir, '202612110001_telemetry_devices.sql'),
+      'utf8',
+    );
+    const points = await fs.readFile(
+      path.join(migrationsDir, '202612110002_telemetry_points.sql'),
+      'utf8',
+    );
+
+    for (const sql of [devices, points]) {
+      expect(sql).toContain('-- migrate:up');
+      expect(sql).toContain('-- migrate:down');
+      // Ninguna tabla de telemetría lleva columna de empresa (INV-15, AD-1).
+      expect(sql.toLowerCase()).not.toContain('empresa_id');
+    }
+
+    expect(devices).toContain('CREATE TABLE devices');
+    expect(devices).toContain('unit_id UUID REFERENCES units(id)');
+    expect(devices).toContain('CREATE UNIQUE INDEX devices_imei_uidx ON devices (imei)');
+    expect(devices).toContain('DROP TABLE IF EXISTS devices');
+
+    expect(points).toContain('CREATE TABLE telemetry_points');
+    expect(points).toContain('PARTITION BY RANGE (origin_time)');
+    expect(points).toContain('PRIMARY KEY (id, origin_time)');
+    expect(points).toContain(
+      'CONSTRAINT telemetry_points_content_key UNIQUE (origin_time, content_hash)',
+    );
+    expect(points).toContain("CHECK (source IN ('localizador', 'telefono'))");
+    expect(points).toContain('CREATE TABLE telemetry_quarantine');
+    expect(points).toContain(
+      "CHECK (reason IN ('imei_sin_unidad', 'payload_invalido', 'fuera_de_ventana'))",
+    );
+    expect(points).toContain('CREATE TABLE ingest_cursors');
+    expect(points).toContain('CREATE TABLE ingest_runs');
+    expect(points).toContain('CREATE FUNCTION telemetry_reject_mutation()');
+    expect(points).toContain('BEFORE UPDATE OR DELETE ON telemetry_points');
+    expect(points).toContain('BEFORE TRUNCATE ON telemetry_points');
+    // El guardia de truncado se instala en cada partición: un truncado directo a
+    // la hija no pasa por el disparador del padre.
+    expect(points).toContain('BEFORE TRUNCATE ON telemetry_points_2026_12');
+    expect(points).toContain('BEFORE TRUNCATE ON telemetry_points_2027_03');
+    expect(points).toContain('CREATE TABLE telemetry_points_2027_03 PARTITION OF telemetry_points');
+    expect(points).toContain('DROP TABLE IF EXISTS telemetry_points');
+    expect(points).toContain('DROP FUNCTION IF EXISTS telemetry_reject_mutation() CASCADE');
+  });
 });
 
 describe('Password scrypt hashing & migration guard', () => {
@@ -224,6 +365,8 @@ describe('Password scrypt hashing & migration guard', () => {
               { version: '202612090001' },
               { version: '202612090002' },
               { version: '202612090003' },
+              { version: '202612110001' },
+              { version: '202612110002' },
             ],
           }),
         } as never,

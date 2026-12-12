@@ -1,8 +1,17 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { Pool } from 'pg';
+import { SWEEP_INTERVAL_MINUTES } from '@geokontrol/telemetry';
+import { runPartitionMaintenance } from './partitions.js';
+import { runSweepOnce } from './sweep.js';
+import { createTraccarFromEnv } from './traccar.js';
 
 const HEARTBEAT_INTERVAL_MS = 60_000;
+const PARTITION_INTERVAL_MS = 24 * 60 * 60 * 1000;
+
+function log(level: 'info' | 'debug' | 'warn' | 'error', event: string, extra = {}): void {
+  console.log(JSON.stringify({ level, event, timestamp: new Date().toISOString(), ...extra }));
+}
 
 async function verifyMigrationsApplied(pool: Pool, migrationsDir: string): Promise<void> {
   const entries = await fs.readdir(migrationsDir);
@@ -38,32 +47,64 @@ async function main(): Promise<void> {
     await verifyMigrationsApplied(pool, migrationsDir);
   } catch (err) {
     const message = err instanceof Error ? err.message : String(err);
-    console.error(JSON.stringify({ level: 'fatal', event: 'worker_migration_guard_failed', message }));
+    log('error', 'worker_migration_guard_failed', { message });
     await pool.end();
     process.exit(1);
   }
 
-  console.log(
-    JSON.stringify({
-      level: 'info',
-      event: 'worker_started',
-      note: 'Worker skeleton online; background ingestion jobs reserved for E05.',
-      timestamp: new Date().toISOString(),
-    }),
-  );
+  const traccar = createTraccarFromEnv();
 
-  const timer = setInterval(() => {
-    console.log(
-      JSON.stringify({
-        level: 'debug',
-        event: 'worker_heartbeat',
-        timestamp: new Date().toISOString(),
-      }),
-    );
+  const ensurePartitions = async (): Promise<void> => {
+    try {
+      const ensured = await runPartitionMaintenance(pool);
+      log('debug', 'telemetry_partitions_ensured', { partitions: ensured });
+    } catch (err) {
+      // Una partición que falta no tumba el worker: el siguiente intento lo
+      // vuelve a pedir y mientras tanto el push sigue escribiendo.
+      log('error', 'telemetry_partitions_failed', {
+        message: err instanceof Error ? err.message : String(err),
+      });
+    }
+  };
+
+  await ensurePartitions();
+
+  const sweep = async (): Promise<void> => {
+    if (!traccar) return;
+    try {
+      await runSweepOnce({ pool, traccar, log: (extra) => log('info', 'telemetry_sweep', extra) });
+    } catch (err) {
+      // `runSweepOnce` ya deja la corrida con `error` escrito; esto solo cubre
+      // un fallo al abrir conexión, que tampoco debe tumbar el proceso.
+      log('error', 'telemetry_sweep_crashed', {
+        message: err instanceof Error ? err.message : String(err),
+      });
+    }
+  };
+
+  log('info', 'worker_started', {
+    sweepEnabled: traccar !== null,
+    sweepIntervalMinutes: SWEEP_INTERVAL_MINUTES,
+  });
+
+  if (!traccar) {
+    log('warn', 'worker_sweep_disabled', {
+      message: 'TRACCAR_BASE_URL no está configurado; el barrido no corre.',
+    });
+  }
+
+  void sweep();
+  const sweepTimer = setInterval(() => void sweep(), SWEEP_INTERVAL_MINUTES * 60_000);
+  const partitionTimer = setInterval(() => void ensurePartitions(), PARTITION_INTERVAL_MS);
+
+  const heartbeatTimer = setInterval(() => {
+    log('debug', 'worker_heartbeat');
   }, HEARTBEAT_INTERVAL_MS);
 
   const shutdown = async () => {
-    clearInterval(timer);
+    clearInterval(sweepTimer);
+    clearInterval(partitionTimer);
+    clearInterval(heartbeatTimer);
     await pool.end();
     process.exit(0);
   };

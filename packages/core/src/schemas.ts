@@ -1371,6 +1371,146 @@ export const StartByUnitRequestSchema = z.object({
 });
 export type StartByUnitRequest = z.infer<typeof StartByUnitRequestSchema>;
 
+/* ------------------------------------------------------------------ *
+ * Ingesta de telemetría (E05-S1)
+ * ------------------------------------------------------------------ */
+
+/** Fuente declarada de cada punto (INV-1). Plan y real no se mezclan. */
+export const TELEMETRY_SOURCES = ['localizador', 'telefono'] as const;
+export type TelemetrySource = (typeof TELEMETRY_SOURCES)[number];
+export const TelemetrySourceSchema = z.enum(TELEMETRY_SOURCES);
+
+/**
+ * Lo que no resuelve se guarda crudo y visible: un sobre inválido se distingue
+ * de un equipo sin alta, para que una flota entera en cuarentena se lea como
+ * un error de contrato y no como equipos sin unidad (D-6).
+ */
+export const QUARANTINE_REASONS = [
+  'imei_sin_unidad',
+  'payload_invalido',
+  'fuera_de_ventana',
+] as const;
+export type QuarantineReason = (typeof QUARANTINE_REASONS)[number];
+export const QuarantineReasonSchema = z.enum(QUARANTINE_REASONS);
+
+/** Estado de reporte de un equipo, derivado de su última posición aceptada. */
+export const DEVICE_STATUSES = ['reportando', 'mudo', 'sin_telemetria'] as const;
+export type DeviceStatus = (typeof DEVICE_STATUSES)[number];
+export const DeviceStatusSchema = z.enum(DEVICE_STATUSES);
+
+/** Dentro de estos minutos el equipo está `reportando`; después, `mudo`. */
+export const DEVICE_REPORTING_WINDOW_MINUTES = 15;
+
+/**
+ * Sobre de reenvío JSON de Traccar (contrato de entrada, no una invención
+ * nuestra). `device.id`, `position.id` y `position.deviceId` son identificadores
+ * internos de Traccar: se aceptan y se descartan, nunca se guardan.
+ */
+export const TraccarForwardedPositionSchema = z
+  .object({
+    device: z
+      .object({
+        id: z.number().optional(),
+        uniqueId: z.string(),
+      })
+      .loose(),
+    position: z
+      .object({
+        id: z.number().optional(),
+        deviceId: z.number().optional(),
+        fixTime: z.string(),
+        latitude: z.number(),
+        longitude: z.number(),
+        /** Nudos; el backend convierte a km/h antes de guardar. */
+        speed: z.number().nullable().optional(),
+        course: z.number().nullable().optional(),
+        valid: z.boolean().optional(),
+        attributes: z
+          .object({ ignition: z.boolean().nullable().optional() })
+          .loose()
+          .nullable()
+          .optional(),
+      })
+      .loose(),
+  })
+  .loose();
+export type TraccarForwardedPosition = z.infer<typeof TraccarForwardedPositionSchema>;
+
+/**
+ * Una posición por petición —lo que envía Traccar— o un lote de 1 a 500 para
+ * reenvíos manuales y pruebas. El cuerpo se valida a la ligera a propósito: un
+ * sobre ilegible no es un `400`, se cuarentena y responde `200` (E05-REQ-05).
+ */
+export const IngestBatchRequestSchema = z.object({
+  positions: z
+    .array(z.unknown())
+    .min(1, 'Envía al menos una posición.')
+    .max(500, 'Un lote admite como máximo 500 posiciones.'),
+});
+export type IngestBatchRequest = z.infer<typeof IngestBatchRequestSchema>;
+
+export const IngestRequestSchema = z.union([
+  IngestBatchRequestSchema,
+  // Un sobre suelto de Traccar. Se excluye cualquier cuerpo con `positions`
+  // para que un lote fuera de 1..500 no se cuele por esta rama y responda 400.
+  z
+    .record(z.string(), z.unknown())
+    .refine((value) => !('positions' in value), 'Lote de posiciones inválido.'),
+]);
+export type IngestRequest = z.infer<typeof IngestRequestSchema>;
+
+export const IngestSummarySchema = z.object({
+  accepted: z.number().int().nonnegative(),
+  duplicated: z.number().int().nonnegative(),
+  quarantined: z.number().int().nonnegative(),
+});
+export type IngestSummary = z.infer<typeof IngestSummarySchema>;
+
+/**
+ * Pulso de reporte de una unidad, de cualquier fuente (`AD-32`). El estado de
+ * ingesta de esta historia lo deriva de `devices.last_seen_at`; el mapa vivo lo
+ * leerá de `unit_reporting`.
+ */
+export const ReportingStatusSchema = z.object({
+  lastSeenAt: z.string().nullable(),
+  lastValidPointAt: z.string().nullable(),
+  lastSource: TelemetrySourceSchema.nullable(),
+  status: DeviceStatusSchema,
+});
+export type ReportingStatus = z.infer<typeof ReportingStatusSchema>;
+
+/** Una corrida del barrido; `error` no nulo es una corrida que no confirmó. */
+export const IngestRunSchema = z.object({
+  id: z.string().uuid(),
+  startedAt: z.string(),
+  finishedAt: z.string().nullable(),
+  devices: z.number().int().nonnegative(),
+  accepted: z.number().int().nonnegative(),
+  duplicated: z.number().int().nonnegative(),
+  quarantined: z.number().int().nonnegative(),
+  error: z.string().nullable(),
+});
+export type IngestRun = z.infer<typeof IngestRunSchema>;
+
+/** Un equipo activo con su última marca y su estado de reporte. */
+export const IngestDeviceStatusSchema = z.object({
+  imei: z.string(),
+  /** Nulo mientras E07 no le asigne unidad: sus puntos van a cuarentena. */
+  unitCode: z.string().nullable(),
+  lastSeenAt: z.string().nullable(),
+  lastPointAt: z.string().nullable(),
+  status: DeviceStatusSchema,
+});
+export type IngestDeviceStatus = z.infer<typeof IngestDeviceStatusSchema>;
+
+export const IngestStatusSchema = z.object({
+  lastSweepRun: IngestRunSchema.nullable(),
+  devices: z.array(IngestDeviceStatusSchema),
+  quarantinedLast24h: z.number().int().nonnegative(),
+  corralonConfigured: z.boolean(),
+});
+export type IngestStatus = z.infer<typeof IngestStatusSchema>;
+
 export const StartByUnitResponseSchema = z.object({
   trip: DispatchTripSummaryRefSchema.nullable(),
   started: z.boolean(),

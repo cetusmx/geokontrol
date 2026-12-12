@@ -10,6 +10,7 @@ import { createSession, SESSION_COOKIE_NAME } from '../src/auth/session.js';
 import { hashPassword } from '../src/auth/password.js';
 import { seedInitialAdmin } from '../src/admin/seed.js';
 import { getTodayInTimezone } from '@geokontrol/core';
+import { ensureTelemetryPartitions, normalizeAndStore } from '@geokontrol/telemetry';
 
 const REPO_ROOT = path.resolve(import.meta.dirname, '../../..');
 const MIGRATIONS_DIR = path.join(REPO_ROOT, 'infra', 'migrations');
@@ -52,6 +53,8 @@ const MIGRATION_FILES = [
   { version: '202612090001', file: '202612090001_dispatch_catalogs.sql' },
   { version: '202612090002', file: '202612090002_dispatch_shipments.sql' },
   { version: '202612090003', file: '202612090003_dispatch_trips.sql' },
+  { version: '202612110001', file: '202612110001_telemetry_devices.sql' },
+  { version: '202612110002', file: '202612110002_telemetry_points.sql' },
 ] as const;
 
 describe.skipIf(!TEST_DB_URL)('PostgreSQL 18 integration & concurrency suite', () => {
@@ -5080,4 +5083,460 @@ describe.skipIf(!TEST_DB_URL)('PostgreSQL 18 integration & concurrency suite', (
       await restoreCompany();
     }
   }, 120_000);
+
+  /* ------------------------------------------------------------------ *
+   * E05-S1 — Ingesta de telemetría con Traccar (AD-29, AD-30, AD-40)
+   * ------------------------------------------------------------------ */
+
+  describe('Telemetría: push de Traccar, cuarentena y estado de ingesta', () => {
+    const INTERNAL_TOKEN = 'itest-internal-token';
+    const IMEI = '356938035643809';
+    // Horas relativas: la hora de origen es del equipo y la de recepción del
+    // servidor, así que el orden entre ambas no puede depender del reloj del
+    // entorno de pruebas.
+    const baseTime = new Date(Date.now() - 60 * 60_000);
+    const lateTime = new Date(Date.now() - 3 * 60 * 60_000);
+    const partitionFor = (date: Date): string =>
+      `telemetry_points_${date.getUTCFullYear()}_${String(date.getUTCMonth() + 1).padStart(2, '0')}`;
+
+    let unitId: string;
+    let deviceId: string;
+    let supervisorCookie: string;
+
+    function forwarded(
+      fixTime: string,
+      positionOverrides: Record<string, unknown> = {},
+      imei: string = IMEI,
+    ) {
+      return {
+        device: { id: 42, uniqueId: imei },
+        position: {
+          id: 918273,
+          deviceId: 42,
+          fixTime,
+          latitude: 21.1219,
+          longitude: -101.6824,
+          speed: 24.7,
+          course: 187.5,
+          valid: true,
+          attributes: { ignition: true },
+          ...positionOverrides,
+        },
+      };
+    }
+
+    async function push(payload: unknown, token: string | null = INTERNAL_TOKEN) {
+      return app.inject({
+        method: 'POST',
+        url: '/api/v1/internal/telemetry/positions',
+        headers: token === null ? {} : { 'x-internal-token': token },
+        payload: payload as never,
+      });
+    }
+
+    beforeAll(async () => {
+      // Las particiones del mes del punto y las siguientes, por si la suite
+      // corre lejos de la fecha con la que se escribió la migración.
+      await ensureTelemetryPartitions(pool, { now: baseTime, ahead: 2 });
+
+      const unit = await pool.query<{ id: string }>(
+        `INSERT INTO units (code, plate) VALUES ('TEL-01', 'TEL-123-A') RETURNING id`,
+      );
+      unitId = unit.rows[0]!.id;
+
+      const device = await pool.query<{ id: string }>(
+        `INSERT INTO devices (imei, unit_id) VALUES ($1, $2) RETURNING id`,
+        [IMEI, unitId],
+      );
+      deviceId = device.rows[0]!.id;
+
+      const passwordHash = await hashPassword('TelemetriaSupervisor123!');
+      const user = await pool.query<{ id: string }>(
+        `INSERT INTO users (username, full_name, password_hash, role, status, must_change_password)
+         VALUES ('t.supervisor', 'Supervisora de Telemetría', $1, 'supervisor', 'active', false)
+         RETURNING id`,
+        [passwordHash],
+      );
+      const session = await createSession(pool, user.rows[0]!.id);
+      supervisorCookie = session!.rawToken;
+    });
+
+    it('stores the pushed point with the same shape the sweep writes (E05-REQ-01, E05-REQ-02, INV-2)', async () => {
+      const response = await push(forwarded(baseTime.toISOString()));
+      expect(response.statusCode).toBe(200);
+      expect(response.json()).toEqual({ accepted: 1, duplicated: 0, quarantined: 0 });
+
+      const result = await pool.query<Record<string, unknown>>(
+        `SELECT unit_id, device_id, source, origin_time, received_at, lat, lng,
+                speed_kmh, heading_deg, ignition, valid, accuracy_m, content_hash
+           FROM telemetry_points
+          WHERE unit_id = $1 AND origin_time = $2`,
+        [unitId, baseTime.toISOString()],
+      );
+      expect(result.rows).toHaveLength(1);
+      const row = result.rows[0]!;
+
+      expect(row.device_id).toBe(deviceId);
+      expect(row.source).toBe('localizador');
+      expect(Number(row.lat)).toBeCloseTo(21.1219, 6);
+      expect(Number(row.lng)).toBeCloseTo(-101.6824, 6);
+      expect(String(row.speed_kmh)).toBe('45.74');
+      expect(row.heading_deg).toBe(188);
+      expect(row.ignition).toBe(true);
+      expect(row.valid).toBe(true);
+      expect(row.accuracy_m).toBeNull();
+      expect(Buffer.from(row.content_hash as Buffer)).toHaveLength(32);
+
+      expect(new Date(row.origin_time as Date).toISOString()).toBe(baseTime.toISOString());
+      expect(new Date(row.received_at as Date).getTime()).toBeGreaterThan(
+        new Date(row.origin_time as Date).getTime(),
+      );
+
+      const device = await pool.query<{ last_seen_at: Date; last_point_at: Date }>(
+        `SELECT last_seen_at, last_point_at FROM devices WHERE id = $1`,
+        [deviceId],
+      );
+      expect(new Date(device.rows[0]!.last_seen_at).toISOString()).toBe(baseTime.toISOString());
+      expect(new Date(device.rows[0]!.last_point_at).toISOString()).toBe(baseTime.toISOString());
+
+      // El push crea el cursor con su primer punto (AD-30).
+      const cursor = await pool.query<{ last_origin_time: Date; last_swept_at: Date }>(
+        `SELECT last_origin_time, last_swept_at FROM ingest_cursors WHERE device_id = $1`,
+        [deviceId],
+      );
+      expect(cursor.rows).toHaveLength(1);
+      expect(new Date(cursor.rows[0]!.last_origin_time).toISOString()).toBe(
+        baseTime.toISOString(),
+      );
+      expect(cursor.rows[0]!.last_swept_at).not.toBeNull();
+    });
+
+    it('counts the same envelope twice as a duplicate and keeps one row (E05-REQ-07)', async () => {
+      const before = await pool.query<{ total: string }>(
+        `SELECT count(*)::text AS total FROM telemetry_points WHERE unit_id = $1`,
+        [unitId],
+      );
+
+      const response = await push(forwarded(baseTime.toISOString()));
+      expect(response.statusCode).toBe(200);
+      expect(response.json()).toEqual({ accepted: 0, duplicated: 1, quarantined: 0 });
+
+      const after = await pool.query<{ total: string }>(
+        `SELECT count(*)::text AS total FROM telemetry_points WHERE unit_id = $1`,
+        [unitId],
+      );
+      expect(Number(after.rows[0]!.total)).toBe(Number(before.rows[0]!.total));
+    });
+
+    it('answers a mixed batch with accepted, duplicated and quarantined (E05-REQ-06)', async () => {
+      const response = await push({
+        positions: [
+          forwarded(new Date(baseTime.getTime() + 5 * 60_000).toISOString()),
+          forwarded(baseTime.toISOString()),
+          forwarded(new Date(baseTime.getTime() + 6 * 60_000).toISOString(), {}, '356938035643810'),
+        ],
+      });
+
+      expect(response.statusCode).toBe(200);
+      expect(response.json()).toEqual({ accepted: 1, duplicated: 1, quarantined: 1 });
+
+      const quarantine = await pool.query<{ imei: string; reason: string; source: string }>(
+        `SELECT imei, reason, source FROM telemetry_quarantine WHERE imei = '356938035643810'`,
+      );
+      expect(quarantine.rows).toHaveLength(1);
+      expect(quarantine.rows[0]!.reason).toBe('imei_sin_unidad');
+      expect(quarantine.rows[0]!.source).toBe('localizador');
+    });
+
+    it('quarantines a malformed envelope and still answers 200 (E05-REQ-05)', async () => {
+      const response = await push({
+        device: { id: 42, uniqueId: 'flota-norte-1' },
+        position: { fixTime: 'ayer a las cinco', latitude: 21.1, longitude: -101.6 },
+      });
+      expect(response.statusCode).toBe(200);
+      expect(response.json()).toEqual({ accepted: 0, duplicated: 0, quarantined: 1 });
+
+      const quarantine = await pool.query<{ reason: string; payload: unknown }>(
+        `SELECT reason, payload FROM telemetry_quarantine WHERE imei = 'flota-norte-1'`,
+      );
+      expect(quarantine.rows).toHaveLength(1);
+      expect(quarantine.rows[0]!.reason).toBe('payload_invalido');
+      expect(quarantine.rows[0]!.payload).toMatchObject({ device: { uniqueId: 'flota-norte-1' } });
+    });
+
+    it('quarantines an inactive device instead of failing the push (E05-REQ-04)', async () => {
+      const inactiveImei = '356938035643899';
+      await pool.query(
+        `INSERT INTO devices (imei, unit_id, is_active) VALUES ($1, $2, false)`,
+        [inactiveImei, unitId],
+      );
+
+      const response = await push(
+        forwarded(new Date(baseTime.getTime() + 7 * 60_000).toISOString(), {}, inactiveImei),
+      );
+      expect(response.statusCode).toBe(200);
+      expect(response.json()).toEqual({ accepted: 0, duplicated: 0, quarantined: 1 });
+
+      const quarantine = await pool.query<{ reason: string }>(
+        `SELECT reason FROM telemetry_quarantine WHERE imei = $1`,
+        [inactiveImei],
+      );
+      expect(quarantine.rows).toHaveLength(1);
+      expect(quarantine.rows[0]!.reason).toBe('imei_sin_unidad');
+    });
+
+    it('requires X-Internal-Token and no session (AD-40, E01 plugin untouched)', async () => {
+      const withoutToken = await push(forwarded(baseTime.toISOString()), null);
+      expect(withoutToken.statusCode).toBe(401);
+      expect(withoutToken.json().code).toBe('UNAUTHORIZED');
+
+      const wrongToken = await push(forwarded(baseTime.toISOString()), 'otro-token');
+      expect(wrongToken.statusCode).toBe(401);
+
+      const statusWithoutSession = await app.inject({
+        method: 'GET',
+        url: '/api/v1/telemetry/ingest/status',
+      });
+      expect(statusWithoutSession.statusCode).toBe(401);
+    });
+
+    it('rejects a batch over 500 positions instead of silently accepting it', async () => {
+      const oversized = {
+        positions: Array.from({ length: 501 }, () => forwarded(baseTime.toISOString())),
+      };
+      const response = await push(oversized);
+      expect(response.statusCode).toBe(400);
+      expect(response.json().code).toBe('VALIDATION_ERROR');
+    });
+
+    it('keeps a late point next to the newer ones (INV-6)', async () => {
+      const response = await push(
+        forwarded(lateTime.toISOString(), { latitude: 21.2, longitude: -101.7 }),
+      );
+      expect(response.statusCode).toBe(200);
+      expect(response.json()).toEqual({ accepted: 1, duplicated: 0, quarantined: 0 });
+
+      const rows = await pool.query<{ origin_time: Date }>(
+        `SELECT origin_time FROM telemetry_points
+          WHERE unit_id = $1 AND origin_time >= $2
+          ORDER BY origin_time`,
+        [unitId, lateTime.toISOString()],
+      );
+      // El atrasado y el más nuevo conviven: se inserta por su hora de origen.
+      expect(rows.rows.map((row) => new Date(row.origin_time).toISOString())).toContain(
+        lateTime.toISOString(),
+      );
+      expect(rows.rows.length).toBeGreaterThan(1);
+    });
+
+    it('writes a phone point through the same normalizer (E05-REQ-08, E05-REQ-10)', async () => {
+      const phoneTime = new Date(baseTime.getTime() + 10 * 60_000);
+      const client = await pool.connect();
+      try {
+        await client.query('BEGIN');
+        const outcome = await normalizeAndStore(client, {
+          source: 'telefono',
+          identity: 'telefono-operador-7',
+          imei: null,
+          unitId,
+          originTime: phoneTime,
+          lat: 21.13,
+          lng: -101.69,
+          speedKmh: 12.5,
+          headingDeg: 90,
+          ignition: null,
+          valid: true,
+          accuracyM: 800,
+        });
+        expect(outcome.outcome).toBe('accepted');
+        await client.query('COMMIT');
+      } finally {
+        client.release();
+      }
+
+      const rows = await pool.query<Record<string, unknown>>(
+        `SELECT source, device_id, valid, accuracy_m, received_at FROM telemetry_points
+          WHERE unit_id = $1 AND origin_time = $2 AND source = 'telefono'`,
+        [unitId, phoneTime.toISOString()],
+      );
+      expect(rows.rows).toHaveLength(1);
+      const row = rows.rows[0]!;
+      expect(row.device_id).toBeNull();
+      // Ochenta por ciento de precisión perdida: se guarda sin validez.
+      expect(row.valid).toBe(false);
+      expect(row.accuracy_m).toBe(800);
+      expect(new Date(row.received_at as Date).getTime()).toBeGreaterThan(phoneTime.getTime());
+    });
+
+    it('refuses to update, delete or truncate telemetry (INV-17)', async () => {
+      const partition = partitionFor(baseTime);
+      const immutable = /append-only/i;
+
+      await expect(
+        pool.query(`UPDATE telemetry_points SET valid = true WHERE unit_id = $1`, [unitId]),
+      ).rejects.toThrow(immutable);
+      await expect(
+        pool.query(`DELETE FROM telemetry_points WHERE unit_id = $1`, [unitId]),
+      ).rejects.toThrow(immutable);
+      // Directo a la partición hija: el disparador de fila viaja con ella.
+      await expect(
+        pool.query(`UPDATE ${partition} SET valid = true`),
+      ).rejects.toThrow(immutable);
+      await expect(pool.query(`DELETE FROM ${partition}`)).rejects.toThrow(immutable);
+      // El truncado de la hija no pasa por el disparador del padre.
+      await expect(pool.query(`TRUNCATE ${partition}`)).rejects.toThrow(immutable);
+      await expect(pool.query(`TRUNCATE telemetry_points`)).rejects.toThrow(immutable);
+
+      await expect(
+        pool.query(`UPDATE telemetry_quarantine SET reason = reason`),
+      ).rejects.toThrow(immutable);
+      await expect(pool.query(`DELETE FROM telemetry_quarantine`)).rejects.toThrow(immutable);
+      await expect(pool.query(`TRUNCATE telemetry_quarantine`)).rejects.toThrow(immutable);
+    });
+
+    it('has no company column and fixes the devices schema E07 administers (INV-15, AD-41)', async () => {
+      const columns = await pool.query<{
+        table_name: string;
+        column_name: string;
+        is_nullable: string;
+      }>(
+        `SELECT table_name, column_name, is_nullable
+           FROM information_schema.columns
+          WHERE table_schema = 'public'
+            AND table_name IN ('devices', 'telemetry_points', 'telemetry_quarantine',
+                               'ingest_cursors', 'ingest_runs')`,
+      );
+      expect(columns.rows.filter((row) => /empresa/i.test(row.column_name))).toHaveLength(0);
+
+      const deviceColumns = new Map(
+        columns.rows
+          .filter((row) => row.table_name === 'devices')
+          .map((row) => [row.column_name, row.is_nullable]),
+      );
+      for (const name of ['imei', 'unit_id', 'is_active', 'last_seen_at', 'last_point_at']) {
+        expect(deviceColumns.has(name)).toBe(true);
+      }
+      expect(deviceColumns.get('imei')).toBe('NO');
+      expect(deviceColumns.get('unit_id')).toBe('YES');
+    });
+
+    it('recreates a dropped month partition without deleting any (E05-REQ-14, INV-20)', async () => {
+      const nextMonth = new Date(Date.UTC(baseTime.getUTCFullYear(), baseTime.getUTCMonth() + 1, 1));
+      const nextPartition = partitionFor(nextMonth);
+
+      const countPartitions = async (): Promise<number> => {
+        const result = await pool.query<{ total: number }>(
+          `SELECT count(*)::int AS total
+             FROM pg_class
+            WHERE relname LIKE 'telemetry_points_20%' AND relkind = 'r'`,
+        );
+        return result.rows[0]!.total;
+      };
+
+      const before = await countPartitions();
+      await pool.query(`DROP TABLE ${nextPartition}`);
+
+      const missing = await pool.query<{ name: string | null }>(
+        `SELECT to_regclass($1)::text AS name`,
+        [nextPartition],
+      );
+      expect(missing.rows[0]!.name).toBeNull();
+
+      const ensured = await ensureTelemetryPartitions(pool, { now: baseTime });
+      expect(ensured).toContain(nextPartition);
+
+      const recreated = await pool.query<{ name: string | null }>(
+        `SELECT to_regclass($1)::text AS name`,
+        [nextPartition],
+      );
+      expect(recreated.rows[0]!.name).toBe(nextPartition);
+
+      const triggers = await pool.query<{ tgname: string }>(
+        `SELECT tgname FROM pg_trigger WHERE tgrelid = $1::regclass`,
+        [nextPartition],
+      );
+      expect(triggers.rows.map((row) => row.tgname)).toContain(`${nextPartition}_no_truncate`);
+
+      expect(await countPartitions()).toBe(before);
+    });
+
+    it('reports the last sweep run, each active device and the 24 h quarantine (E05-REQ-13)', async () => {
+      // Un equipo reportando, uno mudo y uno sin telemetría.
+      await pool.query(
+        `UPDATE devices
+            SET last_seen_at = now() - interval '2 minutes',
+                last_point_at = now() - interval '2 minutes'
+          WHERE id = $1`,
+        [deviceId],
+      );
+      await pool.query(
+        `INSERT INTO devices (imei, unit_id, last_seen_at)
+         VALUES ('356938035643811', $1, now() - interval '2 hours')`,
+        [unitId],
+      );
+      await pool.query(`INSERT INTO devices (imei) VALUES ('356938035643812')`);
+
+      const withoutRun = await app.inject({
+        method: 'GET',
+        url: '/api/v1/telemetry/ingest/status',
+        cookies: { [SESSION_COOKIE_NAME]: supervisorCookie },
+      });
+      expect(withoutRun.statusCode).toBe(200);
+      const withoutRunBody = withoutRun.json();
+      // `null` antes de la primera corrida del barrido.
+      expect(withoutRunBody.lastSweepRun).toBeNull();
+      expect(withoutRunBody.quarantinedLast24h).toBeGreaterThanOrEqual(1);
+
+      const devices = withoutRunBody.devices as Array<Record<string, unknown>>;
+      const byImei = new Map(devices.map((device) => [String(device.imei), device]));
+      expect(byImei.get(IMEI)).toMatchObject({ unitCode: 'TEL-01', status: 'reportando' });
+      expect(byImei.get('356938035643811')).toMatchObject({ unitCode: 'TEL-01', status: 'mudo' });
+      expect(byImei.get('356938035643812')).toMatchObject({
+        unitCode: null,
+        status: 'sin_telemetria',
+      });
+
+      // `corralonConfigured` se deriva del centro de distribución mientras la
+      // historia 2 no cree `geofences`.
+      await pool.query(`INSERT INTO company_settings (id) VALUES (1) ON CONFLICT (id) DO NOTHING`);
+      await pool.query(
+        `UPDATE company_settings SET dist_center_lat = NULL, dist_center_lng = NULL WHERE id = 1`,
+      );
+      const unconfigured = await app.inject({
+        method: 'GET',
+        url: '/api/v1/telemetry/ingest/status',
+        cookies: { [SESSION_COOKIE_NAME]: supervisorCookie },
+      });
+      expect(unconfigured.json().corralonConfigured).toBe(false);
+
+      await pool.query(
+        `UPDATE company_settings SET dist_center_lat = 21.10421, dist_center_lng = -101.62184
+          WHERE id = 1`,
+      );
+      const configured = await app.inject({
+        method: 'GET',
+        url: '/api/v1/telemetry/ingest/status',
+        cookies: { [SESSION_COOKIE_NAME]: supervisorCookie },
+      });
+      expect(configured.json().corralonConfigured).toBe(true);
+
+      await pool.query(
+        `INSERT INTO ingest_runs (started_at, finished_at, devices, accepted, duplicated, quarantined)
+         VALUES (now() - interval '1 minute', now(), 2, 3, 1, 1)`,
+      );
+      const withRun = await app.inject({
+        method: 'GET',
+        url: '/api/v1/telemetry/ingest/status',
+        cookies: { [SESSION_COOKIE_NAME]: supervisorCookie },
+      });
+      expect(withRun.json().lastSweepRun).toMatchObject({
+        devices: 2,
+        accepted: 3,
+        duplicated: 1,
+        quarantined: 1,
+        error: null,
+      });
+      expect(withRun.json().lastSweepRun.finishedAt).not.toBeNull();
+    });
+  });
 });

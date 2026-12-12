@@ -49,6 +49,76 @@ services:
     networks:
       - internal
 
+  # Traccar entra con base propia y sin panel publicado (AD-40, D-4). La versión
+  # se fija a mano al desplegar: el valor de `.env.example` es un candidato que
+  # el despliegue reemplaza por el verificado contra el reenvío real.
+  traccar:
+    image: traccar/traccar:${TRACCAR_VERSION:-6.18.1}
+    restart: unless-stopped
+    depends_on:
+      traccar-db:
+        condition: service_healthy
+    environment:
+      CONFIG_USE_ENVIRONMENT_VARIABLES: "true"
+      DATABASE_DRIVER: org.postgresql.Driver
+      DATABASE_URL: jdbc:postgresql://traccar-db:5432/${TRACCAR_DB_NAME:-traccar}
+      DATABASE_USER: ${TRACCAR_DB_USER:-traccar}
+      DATABASE_PASSWORD: ${TRACCAR_DB_PASSWORD:-change_me_traccar_db_password}
+    ports:
+      # Solo el puerto del protocolo Teltonika sale al host: por ahí reportan
+      # los equipos.
+      - "${TRACCAR_TELTONIKA_PORT:-5027}:5027"
+      # El panel administra equipos, así que es superficie de administración: se
+      # queda en loopback y se alcanza por túnel para instalar.
+      - "127.0.0.1:${TRACCAR_PANEL_PORT:-8082}:8082"
+    networks:
+      - internal
+
+  traccar-db:
+    image: postgres:18-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${TRACCAR_DB_USER:-traccar}
+      POSTGRES_PASSWORD: ${TRACCAR_DB_PASSWORD:-change_me_traccar_db_password}
+      POSTGRES_DB: ${TRACCAR_DB_NAME:-traccar}
+    volumes:
+      - traccar_db_data:/var/lib/postgresql
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${TRACCAR_DB_USER:-traccar} -d ${TRACCAR_DB_NAME:-traccar}"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+    networks:
+      - internal
+
+  # Retención de 14 días del histórico de posiciones de Traccar (AD-40). La
+  # versión fijada ya no tiene clave de retención propia (`database.historyDays`
+  # se retiró); el proyecto documenta limpiar por fuera, en lotes, y nunca borrar
+  # la última posición conocida de un equipo. Se verifica con la versión fijada
+  # al desplegar.
+  traccar-cleanup:
+    image: postgres:18-alpine
+    restart: unless-stopped
+    depends_on:
+      traccar-db:
+        condition: service_healthy
+    environment:
+      PGHOST: traccar-db
+      PGPORT: 5432
+      PGDATABASE: ${TRACCAR_DB_NAME:-traccar}
+      PGUSER: ${TRACCAR_DB_USER:-traccar}
+      PGPASSWORD: ${TRACCAR_DB_PASSWORD:-change_me_traccar_db_password}
+      TRACCAR_HISTORY_DAYS: ${TRACCAR_HISTORY_DAYS:-14}
+    entrypoint: ["/bin/sh", "-c"]
+    command:
+      - |
+        while true; do
+          psql -v ON_ERROR_STOP=1 -q -c "DELETE FROM tc_positions WHERE fixtime < now() - make_interval(days => $${TRACCAR_HISTORY_DAYS}) AND id NOT IN (SELECT positionid FROM tc_devices WHERE positionid IS NOT NULL)" || echo "traccar-cleanup: la limpieza falló; se reintenta en 24 h" >&2
+          sleep 86400
+        done
+    networks:
+      - internal
+
   api:
     build:
       context: ..
@@ -65,7 +135,8 @@ services:
       DATABASE_URL: postgres://${POSTGRES_USER:-geokontrol}:${POSTGRES_PASSWORD:-change_me_local_dev_password}@postgres:5432/${POSTGRES_DB:-geokontrol}?sslmode=disable
       COOKIE_SECURE: ${COOKIE_SECURE:-true}
       APP_TIMEZONE: ${APP_TIMEZONE:-America/Mexico_City}
-      # Costura interna E05 → E02: sin este valor la ruta interna responde 401.
+      # Costura interna E05 -> E02 y push de Traccar: sin este valor la ruta
+      # interna responde 401.
       INTERNAL_API_TOKEN: ${INTERNAL_API_TOKEN:-}
       OSRM_BASE_URL: http://osrm:5000
       OSRM_ORIGIN_SNAP_RADIUS_M: ${OSRM_ORIGIN_SNAP_RADIUS_M:-500}
@@ -91,6 +162,10 @@ services:
       DATABASE_URL: postgres://${POSTGRES_USER:-geokontrol}:${POSTGRES_PASSWORD:-change_me_local_dev_password}@postgres:5432/${POSTGRES_DB:-geokontrol}?sslmode=disable
       APP_TIMEZONE: ${APP_TIMEZONE:-America/Mexico_City}
       MIGRATIONS_DIR: /app/infra/migrations
+      # Barrido de recuperación: sin URL configurada el worker mantiene
+      # particiones y latido, y no arranca un bucle que fallaría cada 5 min.
+      TRACCAR_BASE_URL: ${TRACCAR_BASE_URL:-}
+      TRACCAR_API_TOKEN: ${TRACCAR_API_TOKEN:-}
     networks:
       - internal
 
@@ -119,6 +194,7 @@ services:
 
 volumes:
   postgres_data:
+  traccar_db_data:
   caddy_data:
   caddy_config:
 
