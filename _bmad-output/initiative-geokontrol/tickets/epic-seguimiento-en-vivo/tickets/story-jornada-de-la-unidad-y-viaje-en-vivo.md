@@ -64,4 +64,5 @@ Verify: La jornada de una unidad con treinta días sembrados responde en menos d
 ## Notes
 
 - Decision: 2026-12-11 — la jornada se sirve compuesta por el backend y el cliente no une fuentes; es la única forma de alcanzar el tramo Good de KR-1.1 sin consultas ad hoc en la pantalla.
-- Decision: 2026-12-11 — la tolerancia de milisegundos del «menos de un segundo» se mide en el servidor sobre treinta días sembrados, no en el navegador.
+- Decision: 2026-12-11 - la tolerancia de milisegundos del «menos de un segundo» se mide en el servidor sobre treinta días sembrados, no en el navegador.
+- Decision: 2026-12-13 — cerrada en `done` por el dueño. Verificación de esta corrida sobre `925e78d` a las 11:25 locales: `@geokontrol/core` 23/23, `@geokontrol/telemetry` 96/96, `@geokontrol/worker` 42/42, `@geokontrol/web` 181/181 y `@geokontrol/api` 235/236 contra PostgreSQL 18 desechable, con `pnpm -r typecheck` limpio. El único rojo es la prueba de E02 que depende de la hora (falla antes de ~12:20 locales), ya documentada en las historias 5.1, 5.3 y 5.4. De la revisión quedan 9 hallazgos corregidos y 1 diferido a propósito: calcular el ETA al empujar un `trip` por el flujo, anotado en `deferred-work.md`.

@@ -3,7 +3,7 @@ title: 'Jornada de la unidad y viaje en vivo'
 type: feature
 ticket: '4'
 created: '2026-12-13'
-status: built
+status: done
 baseline_revision: '698b69e118b7d51637c587edbc5a0db609bf3dc2'
 route: 'full'
 route_source: 'auto'
