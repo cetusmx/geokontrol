@@ -178,6 +178,8 @@ export async function buildApp(options: BuildAppOptions): Promise<FastifyInstanc
 
   await app.register(telemetryRoutes, {
     pool: options.pool,
+    // El ETA vivo necesita OSRM, y solo este proceso lo tiene (AD-11, AD-34).
+    osrm: osrmClient,
     appTimezone: options.appTimezone || process.env.APP_TIMEZONE || 'America/Mexico_City',
     stream: options.telemetryStream ?? {
       maxClients: parsePositiveInt(process.env.TELEMETRY_STREAM_MAX_CLIENTS, 20),

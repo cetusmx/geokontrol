@@ -32,6 +32,7 @@ import {
   ValidatePinResponseSchema,
   getPostLoginRedirect,
   getTodayInTimezone,
+  dayRangeInTimezone,
   isPastDateInTimezone,
   isValidCalendarDate,
   normalizeCustomerName,
@@ -228,6 +229,27 @@ describe('E01-S2 order capture schemas, phone digits, and timezone date checks',
     expect(normalizeCustomerName('  Constructora   del   Bajío  S.A. ')).toBe(
       'constructora del bajio s.a.',
     );
+  });
+
+  it('computes the UTC half-open range of a calendar day in APP_TIMEZONE (E05-REQ-40)', () => {
+    // America/Mexico_City es UTC−6: el día local va de las 06:00 UTC a las
+    // 06:00 UTC del día siguiente, con el borde superior exclusivo.
+    expect(dayRangeInTimezone('America/Mexico_City', '2026-12-11')).toEqual({
+      from: '2026-12-11T06:00:00.000Z',
+      to: '2026-12-12T06:00:00.000Z',
+    });
+    // El fin de mes rueda al mes siguiente sin depender del calendario del host.
+    expect(dayRangeInTimezone('America/Mexico_City', '2026-12-31')).toEqual({
+      from: '2026-12-31T06:00:00.000Z',
+      to: '2027-01-01T06:00:00.000Z',
+    });
+    // Una zona con horario de verano resuelve el día del cambio con su desfase
+    // real, no con el del día anterior.
+    expect(dayRangeInTimezone('America/New_York', '2026-03-08')).toEqual({
+      from: '2026-03-08T05:00:00.000Z',
+      to: '2026-03-09T04:00:00.000Z',
+    });
+    expect(() => dayRangeInTimezone('America/Mexico_City', '2026-02-31')).toThrow();
   });
 });
 

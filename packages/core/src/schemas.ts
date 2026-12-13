@@ -280,6 +280,80 @@ export function isPastDateInTimezone(
   return dateStr < getTodayInTimezone(timeZone, now);
 }
 
+/**
+ * Desfase de la zona respecto de UTC en el instante dado, en milisegundos.
+ * Se deriva del reloj de pared que `Intl` devuelve para esa zona: es la única
+ * forma de que un cambio de horario quede del lado correcto del rango.
+ */
+function timeZoneOffsetMs(instant: Date, timeZone: string): number {
+  const parts = new Intl.DateTimeFormat('en-US', {
+    timeZone,
+    hourCycle: 'h23',
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+    hour: '2-digit',
+    minute: '2-digit',
+    second: '2-digit',
+  }).formatToParts(instant);
+  const value = (type: Intl.DateTimeFormatPartTypes): number => {
+    const part = parts.find((entry) => entry.type === type);
+    return part ? Number(part.value) : Number.NaN;
+  };
+  const wallClockAsUtc = Date.UTC(
+    value('year'),
+    value('month') - 1,
+    value('day'),
+    value('hour'),
+    value('minute'),
+    value('second'),
+  );
+  // El instante se trunca a segundos: `formatToParts` no devuelve milisegundos
+  // y compararlos haría que el desfase arrastrara la fracción.
+  return wallClockAsUtc - Math.floor(instant.getTime() / 1000) * 1000;
+}
+
+/** Medianoche local de `date` en `timeZone`, expresada como instante UTC. */
+function zonedMidnightUtc(timeZone: string, date: string): Date {
+  const [year, month, day] = date.split('-').map(Number);
+  const wallClock = Date.UTC(year!, month! - 1, day!);
+  // Dos pasadas: la primera usa el desfase del instante supuesto y la segunda
+  // corrige con el desfase del instante real, que es el que cruza el horario de
+  // verano. Sin la segunda, el día del cambio se correría una hora.
+  const firstGuess = wallClock - timeZoneOffsetMs(new Date(wallClock), timeZone);
+  const corrected = wallClock - timeZoneOffsetMs(new Date(firstGuess), timeZone);
+  return new Date(corrected);
+}
+
+/**
+ * Rango **UTC semiabierto** `[from, to)` del día calendario `date` en la zona
+ * de la aplicación (`INV-2`, `E05-REQ-40`).
+ *
+ * La jornada se consulta por rango y no por `date_trunc` en la base: es lo que
+ * el índice `(unit_id, origin_time DESC)` de `telemetry_points` puede servir
+ * (`E05-REQ-41`). El borde superior es exclusivo, así que un punto de las
+ * 23:59:59.999 del día entra y uno de la medianoche siguiente no.
+ */
+export function dayRangeInTimezone(
+  timeZone: string,
+  date: string,
+): { from: string; to: string } {
+  if (!isValidCalendarDate(date)) {
+    throw new RangeError(`La fecha no es válida para la zona ${timeZone}: ${date}`);
+  }
+  const [year, month, day] = date.split('-').map(Number);
+  const nextDay = new Date(Date.UTC(year!, month! - 1, day! + 1));
+  const nextDate = [
+    String(nextDay.getUTCFullYear()).padStart(4, '0'),
+    String(nextDay.getUTCMonth() + 1).padStart(2, '0'),
+    String(nextDay.getUTCDate()).padStart(2, '0'),
+  ].join('-');
+  return {
+    from: zonedMidnightUtc(timeZone, date).toISOString(),
+    to: zonedMidnightUtc(timeZone, nextDate).toISOString(),
+  };
+}
+
 export function normalizeCustomerName(name: string): string {
   return name
     .normalize('NFD')
@@ -1555,6 +1629,15 @@ export const TRIP_VERDICTS = ['completo', 'incompleto', 'excluido'] as const;
 export type TripVerdict = (typeof TRIP_VERDICTS)[number];
 export const TripVerdictSchema = z.enum(TRIP_VERDICTS);
 
+/**
+ * Quién cerró el viaje (`AD-37`). La columna llega con la historia del cierre;
+ * la jornada de esta historia la lee nula y no la inventa.
+ */
+export const CLOSE_SOURCES = ['automatico', 'manual'] as const;
+export type CloseSource = (typeof CLOSE_SOURCES)[number];
+export const CloseSourceSchema = z.enum(CLOSE_SOURCES);
+
+
 /** Motivos con los que el flujo cierra una conexión abierta (AD-14, AD-33). */
 export const STREAM_SESSION_REASONS = ['revoked', 'expired', 'password_required'] as const;
 export type StreamSessionReason = (typeof STREAM_SESSION_REASONS)[number];
@@ -1708,4 +1791,126 @@ export const AlertIdParamsSchema = z.object({
   id: z.string().uuid('id inválido.'),
 });
 export type AlertIdParams = z.infer<typeof AlertIdParamsSchema>;
+
+/* ------------------------------------------------------------------ *
+ * Jornada de la unidad y viaje en vivo (E05-S5)
+ * ------------------------------------------------------------------ */
+
+/**
+ * Acotación del recálculo del ETA vivo (`AD-34`, `E05-REQ-45`): como máximo
+ * una vez cada 60 s por viaje, o antes si la unidad se movió más de 200 m desde
+ * el punto con el que se calculó. Los dos valores vienen del contrato de E05.
+ */
+export const ETA_RECOMPUTE_SECONDS = 60;
+export const ETA_RECOMPUTE_DISTANCE_M = 200;
+
+/**
+ * Umbral de demora de E02 (`delivery_alert_minutes`), el único del sistema: la
+ * alerta de `demora` abre al superarlo y la pantalla lo usa para señalar solo el
+ * exceso, no el atraso que aún está dentro del plazo (`E05-REQ-46`).
+ */
+export const DELIVERY_ALERT_MINUTES = 20;
+
+/**
+ * `?date=` de la jornada. Sin fecha, el día de hoy en `APP_TIMEZONE`; la fecha
+ * explícita usa el mismo validador de día calendario que el resto de la API.
+ */
+export const JourneyQuerySchema = z.object({
+  date: DispatchShipmentDateSchema,
+});
+export type JourneyQuery = z.input<typeof JourneyQuerySchema>;
+
+export const TelemetryUnitIdParamsSchema = z.object({
+  id: z.string().uuid('ID de unidad inválido.'),
+});
+export type TelemetryUnitIdParams = z.infer<typeof TelemetryUnitIdParamsSchema>;
+
+/** Qué fue cada entrada de la línea de tiempo (`JourneyEntry` del contrato). */
+export const JOURNEY_ENTRY_KINDS = [
+  'punto',
+  'geocerca',
+  'alerta',
+  'viaje',
+  'entrega',
+  'bitacora',
+] as const;
+export type JourneyEntryKind = (typeof JOURNEY_ENTRY_KINDS)[number];
+export const JourneyEntryKindSchema = z.enum(JOURNEY_ENTRY_KINDS);
+
+/**
+ * Punto efectivo de la jornada: presencia y trazo. Solo preferidos (la misma
+ * `isPreferred` que aplicó el ingestor) y con fix, que es lo que `D-3` llama
+ * punto efectivo; el cubierto y el que no tiene fix siguen en `entries`.
+ */
+export const JourneyPointSchema = z.object({
+  lat: z.number(),
+  lng: z.number(),
+  at: z.string(),
+  source: TelemetrySourceSchema,
+  speedKmh: z.number().nullable(),
+  valid: z.boolean(),
+});
+export type JourneyPoint = z.infer<typeof JourneyPointSchema>;
+
+/**
+ * Una entrada de la línea de tiempo, ya ordenada por hora de origen. El
+ * `payload` de un punto lleva `preferred` para que la pantalla declare qué
+ * punto aportó la presencia y cuál solo corroboró (`AD-31`, `INV-1`).
+ */
+export const JourneyEntrySchema = z.object({
+  kind: JourneyEntryKindSchema,
+  originTime: z.string(),
+  payload: z.record(z.string(), z.unknown()),
+});
+export type JourneyEntry = z.infer<typeof JourneyEntrySchema>;
+
+/**
+ * Viaje del día operativo dentro de la jornada. `closeSource` y `verdict`
+ * viajan nulos mientras el cierre y el veredicto no existan: un viaje sin
+ * veredicto todavía no está juzgado (`AD-38`).
+ */
+export const JourneyTripSchema = z.object({
+  tripId: z.string().uuid(),
+  tripNumber: z.number().int(),
+  status: TripStatusSchema,
+  startedAt: z.string().nullable(),
+  closedAt: z.string().nullable(),
+  closeSource: CloseSourceSchema.nullable(),
+  verdict: TripVerdictSchema.nullable(),
+  plannedRoute: PlannedRouteSchema.nullable(),
+});
+export type JourneyTrip = z.infer<typeof JourneyTripSchema>;
+
+/**
+ * La jornada compuesta por el backend (`E05-REQ-40`, `KR-1.1`): el cliente
+ * pinta y no une fuentes.
+ */
+export const UnitJourneySchema = z.object({
+  unit: CatalogUnitSchema,
+  date: z.string(),
+  trips: z.array(JourneyTripSchema),
+  points: z.array(JourneyPointSchema),
+  entries: z.array(JourneyEntrySchema),
+  summary: z.object({
+    pointCount: z.number().int().nonnegative(),
+    distanceMeters: z.number().int().nonnegative(),
+    firstAt: z.string().nullable(),
+    lastAt: z.string().nullable(),
+  }),
+});
+export type UnitJourney = z.infer<typeof UnitJourneySchema>;
+
+/**
+ * Trayectoria real de un viaje (`E05-REQ-42`): solo los cuatro datos que el
+ * contrato declara más la fuente. Es la lectura que `E08` comparará contra el
+ * plan; E05 solo la sirve (`INV-10`).
+ */
+export const TripTrackPointSchema = JourneyPointSchema.omit({ speedKmh: true });
+export type TripTrackPoint = z.infer<typeof TripTrackPointSchema>;
+
+export const TripTrackSchema = z.object({
+  tripId: z.string().uuid(),
+  points: z.array(TripTrackPointSchema),
+});
+export type TripTrack = z.infer<typeof TripTrackSchema>;
 

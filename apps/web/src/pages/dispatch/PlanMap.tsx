@@ -31,6 +31,16 @@ export interface PlanMapLeg {
 }
 
 /**
+ * Pierna de trayectoria real (`E05-REQ-40`). Se dibuja encima del plan y **no**
+ * entra en la clave de encuadre: un punto nuevo no devuelve el mapa a su
+ * posición inicial.
+ */
+export interface PlanMapTrack {
+  color: string;
+  path: LatLng[];
+}
+
+/**
  * Unidad con posición viva (`E05-REQ-18`). El marcador declara el código y su
  * color; el mapa no infiere la posición ni la antigüedad del dato.
  */
@@ -58,6 +68,12 @@ export interface PlanMapProps {
   zoom?: number;
   /** Flota viva: se dibuja sobre la ruta planeada sin reemplazarla. */
   liveUnits?: LiveMapUnit[];
+  /**
+   * Trayectoria real (jornada de la unidad): se dibuja sobre el plan y queda
+   * fuera de `buildPlanFitKey`, así que un punto nuevo no reencuadra el mapa
+   * (`E05-REQ-40`).
+   */
+  tracks?: PlanMapTrack[];
   /**
    * Petición explícita de encuadre: el mapa solo se reajusta al montar, cuando
    * cambia el plan o cuando este número cambia (`Centrar flota`). Un delta de
@@ -206,13 +222,17 @@ export function PlanMap(props: PlanMapProps) {
   const liveUnits = (props.liveUnits ?? []).filter(
     (unit) => Number.isFinite(unit.lat) && Number.isFinite(unit.lng),
   );
+  const tracks = (props.tracks ?? []).filter((track) => track.path.length > 0);
   const allPoints: LatLng[] = [
     props.center,
     ...stops.map((stop) => ({ lat: stop.lat, lng: stop.lng })),
     ...props.legs.flatMap((leg) => leg.path),
+    ...tracks.flatMap((track) => track.path),
     ...props.candidates.map((candidate) => ({ lat: candidate.lat, lng: candidate.lng })),
     ...liveUnits.map((unit) => ({ lat: unit.lat, lng: unit.lng })),
   ];
+  // La trayectoria real no entra en la clave: el encuadre cambia al elegir la
+  // unidad o la fecha, no cada vez que llega un punto (`E05-REQ-40`).
   const fitKey = buildPlanFitKey({
     center: props.center,
     stops,
@@ -264,6 +284,15 @@ export function PlanMap(props: PlanMapProps) {
                 strokeColor={leg.color}
                 strokeOpacity={0.92}
                 strokeWeight={4}
+              />
+            ))}
+            {tracks.map((track, index) => (
+              <Polyline
+                key={`track-${index}`}
+                path={track.path}
+                strokeColor={track.color}
+                strokeOpacity={0.9}
+                strokeWeight={3}
               />
             ))}
             {stops.map((stop) => (
@@ -393,6 +422,28 @@ export function PlanMap(props: PlanMapProps) {
             fill="none"
             stroke={leg.color}
             strokeWidth="4"
+            strokeLinecap="round"
+            strokeLinejoin="round"
+          />
+        );
+      })}
+
+      {tracks.map((track, index) => {
+        if (track.path.length < 2) return null;
+        const points = track.path
+          .map((point) => {
+            const xy = project(point);
+            return `${xy.x.toFixed(1)},${xy.y.toFixed(1)}`;
+          })
+          .join(' ');
+        return (
+          <polyline
+            key={`track-${index}`}
+            data-testid="journey-track"
+            points={points}
+            fill="none"
+            stroke={track.color}
+            strokeWidth="3"
             strokeLinecap="round"
             strokeLinejoin="round"
           />

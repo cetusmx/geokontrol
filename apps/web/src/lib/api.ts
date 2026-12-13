@@ -44,8 +44,11 @@ import {
   type TelemetryAlert,
   type TripDetail,
   type TripListResponse,
+  type TripLiveStatus,
   type TripPlan,
   type TripSummary,
+  type TripTrack,
+  type UnitJourney,
   type UpdateCatalogAssistantRequest,
   type UpdateCatalogFuelStationRequest,
   type UpdateCatalogOperatorRequest,
@@ -617,6 +620,47 @@ export const api = {
     return requestJson<TelemetryAlert>(`/telemetry/alerts/${id}/resolve`, {
       method: 'POST',
       body: JSON.stringify(body),
+    });
+  },
+
+  /**
+   * Jornada compuesta de la unidad (`GET /telemetry/units/:id/journey`). El
+   * backend la devuelve ordenada por hora de origen; la pantalla solo pinta
+   * (`E05-REQ-40`, `KR-1.1`). Sin fecha, el día de hoy en `APP_TIMEZONE`.
+   */
+  getUnitJourney(
+    unitId: string,
+    params: { date?: string } = {},
+    options?: { signal?: AbortSignal },
+  ): Promise<UnitJourney> {
+    const search = new URLSearchParams();
+    if (params.date) search.set('date', params.date);
+    const qs = search.toString();
+    return requestJson<UnitJourney>(
+      `/telemetry/units/${unitId}/journey${qs ? `?${qs}` : ''}`,
+      { method: 'GET', signal: options?.signal },
+    );
+  },
+
+  /** Trayectoria real del viaje (`GET /telemetry/trips/:id/track`). */
+  getTripTrack(
+    id: string,
+    options?: { signal?: AbortSignal },
+  ): Promise<TripTrack> {
+    return requestJson<TripTrack>(`/telemetry/trips/${id}/track`, {
+      method: 'GET',
+      signal: options?.signal,
+    });
+  },
+
+  /** Viaje en vivo: ETA, demora y distancia calculados por el backend (AD-34). */
+  getTripLive(
+    id: string,
+    options?: { signal?: AbortSignal },
+  ): Promise<TripLiveStatus> {
+    return requestJson<TripLiveStatus>(`/telemetry/trips/${id}/live`, {
+      method: 'GET',
+      signal: options?.signal,
     });
   },
 };

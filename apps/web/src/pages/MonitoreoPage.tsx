@@ -1,10 +1,17 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import {
+  DELIVERY_ALERT_MINUTES,
   ROLE_LABELS,
+  formatTripFolio,
   type AlertType,
   type DeviceStatus,
+  type JourneyEntry,
+  type JourneyEntryKind,
   type TelemetryAlert,
+  type TripDetail,
+  type TripLiveStatus,
+  type UnitJourney,
   type UnitLive,
 } from '@geokontrol/core';
 import { useAuth } from '../auth/AuthContext.js';
@@ -15,7 +22,7 @@ import {
   reconcileUnits,
   useTelemetryStream,
 } from '../lib/telemetry-stream.js';
-import { formatClock, APP_TIMEZONE } from '../lib/datetime.js';
+import { formatClock, todayInTimezone, APP_TIMEZONE } from '../lib/datetime.js';
 import { resolveCssColor } from '../lib/colors.js';
 import { getDefaultMapCenter } from '../lib/map.js';
 import { PlanMap } from './dispatch/PlanMap.js';
@@ -27,6 +34,13 @@ import { PlanMap } from './dispatch/PlanMap.js';
  * sondeo de 30 s del despacho, no una reconciliación de un minuto del mapa.
  */
 export const FLEET_RECONCILE_MS = 60_000;
+
+/**
+ * Cadencia de la tarjeta del viaje en vivo (`E05-REQ-45`). El backend acota el
+ * recálculo del ETA a sesenta segundos; releer más seguido solo repetiría la
+ * misma foto.
+ */
+export const LIVE_REFRESH_MS = 60_000;
 
 /** Etiqueta operativa del estado de reporte (`E05-REQ-19`). */
 const REPORTING_LABELS: Record<DeviceStatus, string> = {
@@ -160,12 +174,32 @@ export function alertDetail(alert: TelemetryAlert): string | null {
   return null;
 }
 
-function UnitRow({ unit }: { unit: UnitLive }) {
+function UnitRow({
+  unit,
+  selected,
+  onSelect,
+}: {
+  unit: UnitLive;
+  selected: boolean;
+  onSelect: () => void;
+}) {
   const position = unit.position;
   return (
     <tr
       data-testid={`unit-row-${unit.code}`}
-      className="border-b border-[var(--border)] last:border-b-0"
+      aria-selected={selected}
+      tabIndex={0}
+      onClick={onSelect}
+      onKeyDown={(event) => {
+        // La fila se abre con clic o con Enter/Espacio (`EXPERIENCE.md`).
+        if (event.key === 'Enter' || event.key === ' ') {
+          event.preventDefault();
+          onSelect();
+        }
+      }}
+      className={`gk-focus cursor-pointer border-b border-[var(--border)] last:border-b-0 ${
+        selected ? 'bg-[var(--muted)] outline outline-1 outline-[var(--primary)]' : ''
+      }`}
     >
       <td className="px-3 py-2 font-mono text-[13px] font-semibold text-[var(--ink)]">
         {unit.code}
@@ -198,6 +232,308 @@ function UnitRow({ unit }: { unit: UnitLive }) {
     </tr>
   );
 }
+
+/** Etiquetas de la línea de tiempo de la jornada (`JourneyEntry.kind`). */
+const JOURNEY_KIND_LABELS: Record<JourneyEntryKind, string> = {
+  punto: 'Punto',
+  geocerca: 'Geocerca',
+  alerta: 'Alerta',
+  viaje: 'Viaje',
+  entrega: 'Entrega',
+  bitacora: 'Bitácora',
+};
+
+/** Rótulo de la bitácora de despacho; un tipo nuevo se pinta crudo, no se omite. */
+const DISPATCH_EVENT_LABELS: Record<string, string> = {
+  trip_created: 'viaje creado',
+  stops_updated: 'paradas corregidas',
+  reordered: 'reordenado',
+  shipment_added: 'envío agregado',
+  shipment_removed: 'envío retirado',
+  special_stop_added: 'parada especial',
+  crew_corrected: 'tripulación corregida',
+  trip_started: 'salida',
+  trip_closed: 'cierre',
+  trip_cancelled: 'anulación',
+  cancellation_concluded: 'cancelación concluida',
+  shipment_merged: 'envíos unidos',
+};
+
+function payloadText(payload: Record<string, unknown>, key: string): string | null {
+  const value = payload[key];
+  if (typeof value === 'string' && value.trim() !== '') return value;
+  if (typeof value === 'number' && Number.isFinite(value)) return String(value);
+  return null;
+}
+
+/**
+ * Segunda línea de una entrada de la jornada. Se compone con lo que el backend
+ * ya decidió: la fuente y la preferencia del punto (`INV-1`, `AD-31`), el tipo
+ * de cruce, el estado de la alerta o el evento de bitácora. `entrega` no tiene
+ * forma propia porque E05 no produce entregas.
+ */
+export function journeyEntryDetail(entry: JourneyEntry): string | null {
+  const payload = entry.payload;
+  if (entry.kind === 'punto') {
+    const source = payloadText(payload, 'source') ?? '—';
+    // El punto del teléfono cubierto no se oculta: declara que solo corrobora.
+    const role = payload.preferred === true ? 'presencia' : 'corroboración';
+    const parts = [source, role];
+    if (payload.valid === false) parts.push('sin fix');
+    return parts.join(' · ');
+  }
+
+  if (entry.kind === 'geocerca') {
+    const kind = payloadText(payload, 'geofenceKind');
+    const event = payloadText(payload, 'event');
+    return kind === null || event === null ? null : `${kind} · ${event}`;
+  }
+
+  if (entry.kind === 'alerta') {
+    const type = payloadText(payload, 'type');
+    const status = payloadText(payload, 'status');
+    if (type === null) return null;
+    const label = type in ALERT_LABELS ? ALERT_LABELS[type as AlertType] : type;
+    return status === null ? label : `${label} · ${status}`;
+  }
+
+  if (entry.kind === 'viaje') {
+    const tripNumber = payload.tripNumber;
+    if (typeof tripNumber !== 'number') return null;
+    const event = payload.event === 'arranque' ? 'arranque' : 'cierre';
+    return `${formatTripFolio(tripNumber)} · ${event}`;
+  }
+
+  if (entry.kind === 'bitacora') {
+    const eventType = payloadText(payload, 'eventType');
+    if (eventType === null) return null;
+    return DISPATCH_EVENT_LABELS[eventType] ?? eventType;
+  }
+
+  return null;
+}
+
+/** Una jornada sin hechos no es un error: es un día sin actividad. */
+function JourneyTimeline({ journey }: { journey: UnitJourney }) {
+  return (
+    <ol
+      data-testid="journey-timeline"
+      className="m-0 flex list-none flex-col gap-1.5 p-0 text-[12.5px]"
+    >
+      {journey.entries.map((entry, index) => {
+        const detail = journeyEntryDetail(entry);
+        return (
+          <li
+            key={`${entry.kind}-${entry.originTime}-${index}`}
+            data-testid={`journey-entry-${index}`}
+            className="flex flex-wrap items-baseline gap-2 border-b border-[var(--border)] pb-1.5 last:border-b-0"
+          >
+            <span className="tabular-nums font-mono text-[12px] text-[var(--ink-muted)]">
+              {formatClock(entry.originTime, APP_TIMEZONE)}
+            </span>
+            <span className="text-[11px] font-bold uppercase tracking-[0.04em] text-[var(--ink-muted)]">
+              {JOURNEY_KIND_LABELS[entry.kind]}
+            </span>
+            {detail !== null && <span className="text-[var(--ink)]">{detail}</span>}
+          </li>
+        );
+      })}
+    </ol>
+  );
+}
+
+/** Metros del backend a kilómetros de pantalla: no es un cálculo de distancia. */
+function kilometers(meters: number): string {
+  return `${(meters / 1000).toFixed(1)} km`;
+}
+
+/** Etiqueta y tono del estado del viaje; el estado sale de `/live` (AD-34). */
+const TRIP_STATUS_LABELS: Record<string, string> = {
+  asignado: 'asignado',
+  en_curso: 'en curso',
+  cerrado: 'cerrado',
+  cancelado: 'cancelado',
+};
+
+function tripStatusClass(status: string): string {
+  return status === 'en_curso'
+    ? 'bg-[var(--ok-bg)] text-[var(--ok-fg)]'
+    : 'bg-[var(--muted)] text-[var(--ink)]';
+}
+
+/**
+ * Tarjeta del viaje en vivo (`E05-REQ-44`..`46`).
+ *
+ * Pinta lo que el backend calculó y guardó: próxima parada, ETA vivo, demora y
+ * distancia restante. El estado se lee de la respuesta viva —no del viaje que
+ * trajo la jornada— y las métricas solo se muestran mientras el viaje está `en
+ * curso`: después del cierre, el ETA guardado ya no es una proyección vigente.
+ * La hora de cálculo viaja con la tarjeta para que un ETA conservado tras un
+ * fallo de ruteo se lea como lo que es (`INV-9`), la cobertura nula se marca
+ * incompleta y la demora se pinta contra el umbral de E02, señalando solo el
+ * exceso (`E05-REQ-46`).
+ */
+function TripLiveCard({
+  trip,
+  status,
+  detail,
+  error,
+}: {
+  trip: { tripId: string; tripNumber: number; status: string };
+  status: TripLiveStatus | null;
+  detail: TripDetail | null;
+  error: string | null;
+}) {
+  const effectiveStatus = status?.status ?? trip.status;
+  const live = effectiveStatus === 'en_curso';
+  const nextStop =
+    status?.nextStopId != null
+      ? (detail?.stops.find((stop) => stop.id === status.nextStopId) ?? null)
+      : null;
+  const coverage =
+    status?.coverageRatio === null || status?.coverageRatio === undefined
+      ? null
+      : Math.round(status.coverageRatio * 100);
+  const delayExcess =
+    status?.delayMinutes !== null &&
+    status?.delayMinutes !== undefined &&
+    status.delayMinutes > DELIVERY_ALERT_MINUTES
+      ? status.delayMinutes - DELIVERY_ALERT_MINUTES
+      : 0;
+
+  return (
+    <section
+      data-testid="monitoreo-trip-live"
+      aria-label={`Viaje ${formatTripFolio(trip.tripNumber)} en vivo`}
+      className="rounded-[12px] border border-[var(--border)] bg-[var(--card)] p-3"
+    >
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <h3 className="m-0 text-[14px] font-bold tracking-[-0.01em]">
+          Viaje {formatTripFolio(trip.tripNumber)} en vivo
+        </h3>
+        <span
+          data-testid="trip-live-status"
+          className={`inline-flex items-center rounded-full px-2.5 py-0.5 text-[11px] font-bold ${tripStatusClass(
+            effectiveStatus,
+          )}`}
+        >
+          {TRIP_STATUS_LABELS[effectiveStatus] ?? effectiveStatus}
+        </span>
+      </div>
+
+      {error !== null && (
+        <p role="alert" className="m-0 mt-2 text-[12.5px] text-[var(--danger-fg)]">
+          {error}
+        </p>
+      )}
+
+      {status !== null && !live ? (
+        <p
+          data-testid="trip-live-closed"
+          className="m-0 mt-2 text-[12.5px] text-[var(--ink-muted)]"
+        >
+          El viaje no está en curso: el ETA vivo no se calcula.
+        </p>
+      ) : status === null ? (
+        <p data-testid="trip-live-loading" className="m-0 mt-2 text-[12.5px] text-[var(--ink-muted)]">
+          Calculando el ETA vivo…
+        </p>
+      ) : (
+        <dl className="mt-2 grid grid-cols-2 gap-x-4 gap-y-1.5 text-[12.5px]">
+          <div>
+            <dt className="text-[11px] font-bold uppercase tracking-[0.04em] text-[var(--ink-muted)]">
+              Próxima parada
+            </dt>
+            <dd data-testid="trip-live-stop" className="m-0 tabular-nums text-[var(--ink)]">
+              {nextStop
+                ? `Parada ${nextStop.sequence}${nextStop.label ? ` · ${nextStop.label}` : ''}`
+                : status.nextStopId === null
+                  ? 'Sin parada pendiente'
+                  : `Parada ${status.nextStopId.slice(0, 8)}`}
+            </dd>
+          </div>
+          <div>
+            <dt className="text-[11px] font-bold uppercase tracking-[0.04em] text-[var(--ink-muted)]">
+              ETA vivo
+            </dt>
+            <dd data-testid="trip-live-eta" className="m-0 tabular-nums text-[var(--ink)]">
+              {status.etaAt === null ? 'Sin cálculo' : formatClock(status.etaAt, APP_TIMEZONE)}
+              {nextStop?.etaAt ? (
+                <span className="ml-1 text-[var(--ink-muted)]">
+                  · plan {formatClock(nextStop.etaAt, APP_TIMEZONE)}
+                </span>
+              ) : null}
+            </dd>
+          </div>
+          <div>
+            <dt className="text-[11px] font-bold uppercase tracking-[0.04em] text-[var(--ink-muted)]">
+              Demora
+            </dt>
+            <dd data-testid="trip-live-delay" className="m-0 tabular-nums text-[var(--ink)]">
+              {status.delayMinutes === null ? (
+                '—'
+              ) : (
+                <>
+                  <span>{status.delayMinutes} min</span>
+                  <span className="ml-1 text-[var(--ink-muted)]">
+                    · umbral {DELIVERY_ALERT_MINUTES} min
+                  </span>
+                  {delayExcess > 0 && (
+                    // Solo el exceso se destaca: el atraso dentro del umbral no
+                    // es una alerta (`E05-REQ-46`).
+                    <span
+                      data-testid="trip-live-delay-excess"
+                      className="ml-1 font-semibold text-[var(--warn-fg)]"
+                    >
+                      · {delayExcess} min sobre el umbral
+                    </span>
+                  )}
+                </>
+              )}
+            </dd>
+          </div>
+          <div>
+            <dt className="text-[11px] font-bold uppercase tracking-[0.04em] text-[var(--ink-muted)]">
+              Distancia restante
+            </dt>
+            <dd data-testid="trip-live-distance" className="m-0 tabular-nums text-[var(--ink)]">
+              {status.distanceRemainingM === null ? '—' : kilometers(status.distanceRemainingM)}
+            </dd>
+          </div>
+          <div>
+            <dt className="text-[11px] font-bold uppercase tracking-[0.04em] text-[var(--ink-muted)]">
+              Cobertura
+            </dt>
+            <dd className="m-0">
+              {coverage === null ? (
+                // Una métrica sin evidencia se marca incompleta, nunca completa.
+                <span
+                  data-testid="trip-live-coverage"
+                  className="inline-flex items-center rounded-full bg-[var(--warn-bg)] px-2 py-0.5 text-[11px] font-bold text-[var(--warn-fg)]"
+                >
+                  incompleta
+                </span>
+              ) : (
+                <span data-testid="trip-live-coverage" className="tabular-nums text-[var(--ink)]">
+                  {coverage} %
+                </span>
+              )}
+            </dd>
+          </div>
+          <div>
+            <dt className="text-[11px] font-bold uppercase tracking-[0.04em] text-[var(--ink-muted)]">
+              Calculado
+            </dt>
+            <dd data-testid="trip-live-computed" className="m-0 tabular-nums text-[var(--ink)]">
+              {status.computedAt === null ? '—' : formatClock(status.computedAt, APP_TIMEZONE)}
+            </dd>
+          </div>
+        </dl>
+      )}
+    </section>
+  );
+}
+
 
 /**
  * Mapa en vivo (`E05-REQ-18`..`E05-REQ-25`).
@@ -298,6 +634,166 @@ export function MonitoreoPage() {
     // El color se re-resuelve al cambiar de tema: Google Maps no acepta `var()`.
     [themeVersion],
   );
+
+  /**
+   * Jornada de la unidad (`E05-REQ-40`..`43`). Seleccionar una fila abre su
+   * día, con hoy como fecha inicial en la zona de la empresa. El backend la
+   * devuelve compuesta y ordenada: la pantalla no une puntos, geocercas ni
+   * alertas.
+   */
+  const [selectedUnit, setSelectedUnit] = useState<{ unitId: string; code: string } | null>(null);
+  const [journeyDate, setJourneyDate] = useState(() => todayInTimezone());
+  const [journey, setJourney] = useState<UnitJourney | null>(null);
+  const [journeyLoading, setJourneyLoading] = useState(false);
+  const [journeyError, setJourneyError] = useState<string | null>(null);
+  /**
+   * Se incrementa cuando el flujo cambia el estado de un viaje de la unidad
+   * seleccionada: el estado no viaja en la jornada y, sin releerla, el panel
+   * seguiría diciendo «en curso» después del cierre.
+   */
+  const [journeyVersion, setJourneyVersion] = useState(0);
+  /** Último estado que el flujo publicó para cada viaje ya visto. */
+  const observedTripStatus = useRef(new Map<string, string>());
+
+  const selectUnit = useCallback((unit: { unitId: string; code: string }) => {
+    setSelectedUnit({ unitId: unit.unitId, code: unit.code });
+    // El encuadre solo cambia al elegir unidad o fecha, nunca con un punto.
+    setFitToken((value) => value + 1);
+  }, []);
+
+  useEffect(() => {
+    if (!selectedUnit) {
+      setJourney(null);
+      setJourneyError(null);
+      setJourneyLoading(false);
+      return undefined;
+    }
+    const controller = new AbortController();
+    // La jornada anterior es de otra fecha u otra unidad: se deja de mostrar
+    // mientras llega la nueva, en vez de rotularla con el día equivocado.
+    setJourney(null);
+    setJourneyLoading(true);
+    setJourneyError(null);
+    api
+      .getUnitJourney(selectedUnit.unitId, { date: journeyDate }, { signal: controller.signal })
+      .then((result) => {
+        if (controller.signal.aborted) return;
+        setJourney(result);
+        setJourneyLoading(false);
+        // El encuadre se pide cuando la trayectoria ya existe: pedirlo al
+        // seleccionar, sin datos, dejaba fuera del marco a una unidad que no
+        // tiene ruta planeada y solo aporta trazo.
+        if (result.points.length > 1) setFitToken((value) => value + 1);
+      })
+      .catch((error: unknown) => {
+        if (controller.signal.aborted) return;
+        setJourney(null);
+        setJourneyError(formatApiError(error, 'No se pudo abrir la jornada de la unidad.'));
+        setJourneyLoading(false);
+      });
+    return () => controller.abort();
+  }, [selectedUnit, journeyDate, journeyVersion]);
+
+  // El flujo trae el estado de los viajes: cuando cambia el de un viaje de la
+  // jornada (cierre, arranque, anulación) se relee, una sola vez por cambio.
+  useEffect(() => {
+    if (!journey) return;
+    let changed = false;
+    for (const trip of journey.trips) {
+      const live = stream.trips.find((candidate) => candidate.tripId === trip.tripId);
+      if (!live) continue;
+      const previous = observedTripStatus.current.get(trip.tripId);
+      if (previous !== undefined && previous !== live.status) changed = true;
+      observedTripStatus.current.set(trip.tripId, live.status);
+    }
+    if (changed) setJourneyVersion((value) => value + 1);
+  }, [journey, stream.trips]);
+
+  const liveTrip = journey?.trips.find((trip) => trip.status === 'en_curso') ?? null;
+
+  /**
+   * La parada viva la mueve el ingestor. La tarjeta se relee cuando esa parada
+   * cambia o cada minuto; el `seq` de su propia respuesta no la dispara, porque
+   * lo mueve cada cálculo y la relectura entraría en bucle.
+   */
+  const liveStopKey =
+    liveTrip === null
+      ? null
+      : (stream.trips.find((candidate) => candidate.tripId === liveTrip.tripId)?.nextStopId ??
+        null);
+
+  const [liveStatus, setLiveStatus] = useState<TripLiveStatus | null>(null);
+  const [liveError, setLiveError] = useState<string | null>(null);
+  const [liveDetail, setLiveDetail] = useState<TripDetail | null>(null);
+
+  useEffect(() => {
+    setLiveStatus(null);
+    setLiveError(null);
+    if (!liveTrip) return undefined;
+    const tripId = liveTrip.tripId;
+    const controller = new AbortController();
+
+    const load = async () => {
+      try {
+        const result = await api.getTripLive(tripId, { signal: controller.signal });
+        if (!controller.signal.aborted) setLiveStatus(result);
+      } catch (error) {
+        if (!controller.signal.aborted) {
+          setLiveError(formatApiError(error, 'No se pudo leer el viaje en vivo.'));
+        }
+      }
+    };
+    void load();
+    const timer = setInterval(() => void load(), LIVE_REFRESH_MS);
+    return () => {
+      controller.abort();
+      clearInterval(timer);
+    };
+    // `liveTrip?.tripId` y la parada viva bastan: el resto de la foto no mueve
+    // la relectura.
+  }, [liveTrip?.tripId, liveStopKey]);
+
+  // La parada viva es un uuid: su nombre y su ETA planeado salen del detalle de
+  // E02, que se lee una vez por viaje y no en cada recálculo.
+  useEffect(() => {
+    setLiveDetail(null);
+    if (!liveTrip) return undefined;
+    const tripId = liveTrip.tripId;
+    const controller = new AbortController();
+    api
+      .getTrip(tripId, { signal: controller.signal })
+      .then((detail) => {
+        if (!controller.signal.aborted) setLiveDetail(detail);
+      })
+      .catch(() => {
+        // Sin detalle la tarjeta sigue mostrando ETA y demora.
+      });
+    return () => controller.abort();
+  }, [liveTrip?.tripId]);
+
+  const plannedColor = useMemo(
+    () => resolveCssColor('--primary', '#0B4F8A'),
+    [themeVersion],
+  );
+
+  /** Ruta planeada del día: una pierna por viaje con plan vigente. */
+  const journeyLegs = useMemo(
+    () =>
+      (journey?.trips ?? []).flatMap((trip) =>
+        trip.plannedRoute && trip.plannedRoute.geometry.length > 1
+          ? [{ color: plannedColor, path: trip.plannedRoute.geometry }]
+          : [],
+      ),
+    [journey, plannedColor],
+  );
+
+  /** Trayectoria preferida: los puntos efectivos que compuso el backend. */
+  const journeyTracks = useMemo(() => {
+    const points = journey?.points ?? [];
+    return points.length > 1
+      ? [{ color: liveUnitColor, path: points.map((point) => ({ lat: point.lat, lng: point.lng })) }]
+      : [];
+  }, [journey, liveUnitColor]);
 
   const liveUnits = useMemo(
     () =>
@@ -589,11 +1085,108 @@ export function MonitoreoPage() {
                     </td>
                   </tr>
                 ) : (
-                  units.map((unit) => <UnitRow key={unit.unitId} unit={unit} />)
+                  units.map((unit) => (
+                    <UnitRow
+                      key={unit.unitId}
+                      unit={unit}
+                      selected={selectedUnit?.unitId === unit.unitId}
+                      onSelect={() => selectUnit(unit)}
+                    />
+                  ))
                 )}
               </tbody>
             </table>
           </div>
+
+          <p className="m-0 text-[12px] text-[var(--ink-muted)]">
+            Selecciona una unidad para abrir su jornada.
+          </p>
+
+          {selectedUnit && (
+            <section
+              data-testid="monitoreo-journey"
+              aria-label={`Jornada de ${selectedUnit.code}`}
+              className="rounded-[12px] border border-[var(--border)] border-l-4 border-l-[var(--primary)] bg-[var(--surface)] p-4"
+            >
+              <div className="flex flex-wrap items-end justify-between gap-3">
+                <div>
+                  <h2 className="m-0 text-[16px] font-bold tracking-[-0.01em]">
+                    Jornada de {selectedUnit.code}
+                  </h2>
+                  <p className="mt-1 text-[12.5px] text-[var(--ink-muted)]">
+                    {journey === null
+                      ? 'Sin lectura todavía.'
+                      : `${journey.trips.length} viajes · ${journey.summary.pointCount} puntos · ${kilometers(
+                          journey.summary.distanceMeters,
+                        )}`}
+                  </p>
+                </div>
+                <label className="flex items-center gap-2 text-[12px] font-semibold text-[var(--ink-muted)]">
+                  Fecha
+                  <input
+                    type="date"
+                    data-testid="journey-date"
+                    value={journeyDate}
+                    onChange={(event) => {
+                      setJourneyDate(event.target.value);
+                      setFitToken((value) => value + 1);
+                    }}
+                    className="gk-focus h-8 rounded-[8px] border border-[var(--border)] bg-[var(--card)] px-2 text-[12.5px] text-[var(--ink)]"
+                  />
+                </label>
+              </div>
+
+              {journeyLoading && (
+                <p
+                  data-testid="journey-loading"
+                  className="m-0 mt-3 text-[12.5px] text-[var(--ink-muted)]"
+                >
+                  Cargando la jornada…
+                </p>
+              )}
+
+              {journeyError !== null && (
+                <p
+                  role="alert"
+                  data-testid="journey-error"
+                  className="m-0 mt-3 rounded-[8px] bg-[var(--danger-bg)] px-3 py-2 text-[12.5px] text-[var(--danger-fg)]"
+                >
+                  {journeyError}
+                </p>
+              )}
+
+              {!journeyLoading && journeyError === null && journey !== null && (
+                <div className="mt-3 flex flex-col gap-3">
+                  {liveTrip === null ? (
+                    <p
+                      data-testid="trip-live-none"
+                      className="m-0 text-[12.5px] text-[var(--ink-muted)]"
+                    >
+                      Sin viaje en curso en la jornada.
+                    </p>
+                  ) : (
+                    <TripLiveCard
+                      trip={liveTrip}
+                      status={liveStatus}
+                      detail={liveDetail}
+                      error={liveError}
+                    />
+                  )}
+
+                  {journey.entries.length === 0 ? (
+                    <p
+                      data-testid="journey-empty"
+                      className="m-0 text-[12.5px] text-[var(--ink-muted)]"
+                    >
+                      Sin actividad registrada ese día.
+                    </p>
+                  ) : (
+                    <JourneyTimeline journey={journey} />
+                  )}
+                </div>
+              )}
+            </section>
+          )}
 
           <section
             data-testid="monitoreo-alerts"
@@ -709,7 +1302,8 @@ export function MonitoreoPage() {
           <PlanMap
             center={mapCenter}
             stops={[]}
-            legs={[]}
+            legs={journeyLegs}
+            tracks={journeyTracks}
             candidates={[]}
             selectedClientId={null}
             onSelectStop={() => undefined}

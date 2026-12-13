@@ -1,4 +1,4 @@
-import { getTodayInTimezone } from '@geokontrol/core';
+import { DELIVERY_ALERT_MINUTES, getTodayInTimezone } from '@geokontrol/core';
 import {
   openAlert,
   resolveAlertAutomatically,
@@ -32,11 +32,12 @@ export const START_TELEMETRY_LOOKBACK_MINUTES = 60;
 export const START_NO_TELEMETRY_WINDOW_MINUTES = 30;
 
 /**
- * Umbral de demora de E02. No se redefine aquí: se lee tal cual el contrato de
- * despacho (`delivery_alert_minutes = 20`) para que no existan dos verdades
- * sobre el mismo atraso.
+ * Umbral de demora de E02. Vive en `@geokontrol/core` porque lo comparten la
+ * ingesta, el servidor y la pantalla: el contrato de despacho lo fija en
+ * `delivery_alert_minutes = 20` y redefinirlo aquí sería una segunda verdad
+ * sobre el mismo atraso. Se re-exporta para no cambiar los consumidores.
  */
-export const DELIVERY_ALERT_MINUTES = 20;
+export { DELIVERY_ALERT_MINUTES };
 
 export interface EvaluateGeofencePoint {
   unitId: string;

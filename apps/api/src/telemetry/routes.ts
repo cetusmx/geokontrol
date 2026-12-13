@@ -10,6 +10,7 @@ import {
   IngestRequestSchema,
   IngestStatusSchema,
   IngestSummarySchema,
+  JourneyQuerySchema,
   ResolveAlertRequestSchema,
   STREAM_HEARTBEAT_MS,
   STREAM_MAX_CLIENTS,
@@ -18,6 +19,11 @@ import {
   StreamCursorSchema,
   TelemetryAlertSchema,
   TelemetryStreamQuerySchema,
+  TelemetryUnitIdParamsSchema,
+  TripIdParamsSchema,
+  TripLiveStatusSchema,
+  TripTrackSchema,
+  UnitJourneySchema,
   UnitListSchema,
   type IngestDeviceStatus,
   type IngestRun,
@@ -35,6 +41,8 @@ import {
 import { withTransaction } from '../db.js';
 import { peekSession } from '../auth/session.js';
 import { startTripAndWarn } from '../dispatch/start-trip.js';
+import type { OsrmClient } from '../routing/osrm-client.js';
+import { loadUnitJourney } from './journey.js';
 import {
   deriveDeviceStatus,
   loadAlertById,
@@ -43,6 +51,8 @@ import {
   loadSnapshot,
   loadUnits,
 } from './live-queries.js';
+import { loadTripLive } from './trip-live.js';
+import { loadTripTrack } from './trip-track.js';
 
 export interface TelemetryStreamOptions {
   /** Tope de conexiones simultáneas por instancia (`AD-33`). */
@@ -55,6 +65,11 @@ export interface TelemetryStreamOptions {
 export interface TelemetryRoutesOptions {
   pool: Pool;
   appTimezone: string;
+  /**
+   * Cliente de OSRM. El ETA vivo lo calcula solo este proceso, que es el único
+   * que lo tiene (`AD-11`, `AD-34`).
+   */
+  osrm: OsrmClient;
   /** Tiempos inyectables para que las pruebas no esperen dos segundos. */
   stream?: TelemetryStreamOptions;
 }
@@ -543,6 +558,61 @@ export async function telemetryRoutes(
       schema: { response: { 200: UnitListSchema } },
     },
     async () => loadUnits(options.pool),
+  );
+
+  // Jornada compuesta (`E05-REQ-40`..`43`): viajes del día operativo, puntos
+  // con la preferencia de fuente aplicada, geocercas, alertas y bitácora, todo
+  // ordenado por hora de origen. El cliente pinta; no une fuentes (`KR-1.1`).
+  app.get(
+    '/api/v1/telemetry/units/:id/journey',
+    {
+      config: { roles: ['supervisor', 'dueno'] },
+      schema: {
+        params: TelemetryUnitIdParamsSchema,
+        querystring: JourneyQuerySchema,
+        response: { 200: UnitJourneySchema },
+      },
+    },
+    async (request) =>
+      loadUnitJourney(options.pool, {
+        unitId: request.params.id.toLowerCase(),
+        date: request.query.date,
+        appTimezone: options.appTimezone,
+      }),
+  );
+
+  // Trayectoria real del viaje (`E05-REQ-42`): ordenada por hora de origen y
+  // con la fuente declarada. E08 la comparará contra el plan (`INV-10`).
+  app.get(
+    '/api/v1/telemetry/trips/:id/track',
+    {
+      config: { roles: ['supervisor', 'dueno'] },
+      schema: {
+        params: TripIdParamsSchema,
+        response: { 200: TripTrackSchema },
+      },
+    },
+    async (request) =>
+      loadTripTrack(options.pool, { tripId: request.params.id.toLowerCase() }),
+  );
+
+  // Viaje en vivo (`E05-REQ-44`..`46`): el ETA y la demora los calcula el
+  // backend con OSRM y se guardan en su proyección; el plan no se toca
+  // (`INV-10`, `INV-13`, `AD-34`). La tarjeta la relee cada minuto, así que
+  // valida sin deslizar la sesión, igual que la flota (`AD-14`, `AD-33`).
+  app.get(
+    '/api/v1/telemetry/trips/:id/live',
+    {
+      config: { auth: 'session_peek', roles: ['supervisor', 'dueno'] },
+      schema: {
+        params: TripIdParamsSchema,
+        response: { 200: TripLiveStatusSchema },
+      },
+    },
+    async (request) =>
+      loadTripLive(options.pool, options.osrm, {
+        tripId: request.params.id.toLowerCase(),
+      }),
   );
 
   app.get(

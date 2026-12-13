@@ -9,7 +9,7 @@ import { createPool, verifyMigrationsApplied } from '../src/db.js';
 import { createSession, SESSION_COOKIE_NAME } from '../src/auth/session.js';
 import { hashPassword } from '../src/auth/password.js';
 import { seedInitialAdmin } from '../src/admin/seed.js';
-import { getTodayInTimezone } from '@geokontrol/core';
+import { getTodayInTimezone, dayRangeInTimezone } from '@geokontrol/core';
 import { ensureTelemetryPartitions, normalizeAndStore } from '@geokontrol/telemetry';
 import {
   runCorralonCheck,
@@ -6150,6 +6150,28 @@ describe.skipIf(!TEST_DB_URL)('PostgreSQL 18 integration & concurrency suite', (
       const nearby = (base: Date, seconds: number, lat = CENTER.lat, lng = CENTER.lng) =>
         new Date(base.getTime() + seconds * 1000);
 
+      /**
+       * 10:00 local de un día completo, en UTC. Los casos del arranque por
+       * telemetría se anclan a una hora fija del día operativo en vez de
+       * `now - X`: así la salida, su llegada y la salida planeada caen siempre
+       * en el mismo día operativo y el guardián no rechaza el arranque cuando la
+       * suite corre cerca de la medianoche.
+       *
+       * Si la corrida ocurre antes de esa hora se usa el mismo bloque del día
+       * anterior: un punto con hora futura se cuarentena como
+       * `fuera_de_ventana` y el caso dejaría de probar lo que dice probar.
+       */
+      function localMorningAnchor(now: Date = new Date()): Date {
+        const atTen = (date: string): Date =>
+          new Date(new Date(dayRangeInTimezone(TZ, date).from).getTime() + 10 * 3_600_000);
+        const today = getTodayInTimezone(TZ, now);
+        const anchor = atTen(today);
+        if (anchor.getTime() <= now.getTime()) return anchor;
+        // Una hora antes de la medianoche local cae en el día anterior.
+        const dayStart = new Date(dayRangeInTimezone(TZ, today).from);
+        return atTen(getTodayInTimezone(TZ, new Date(dayStart.getTime() - 3_600_000)));
+      }
+
       async function createUnitWithDevice(code: string, imei: string): Promise<string> {
         const unit = await pool.query<{ id: string }>(
           `INSERT INTO units (code, plate) VALUES ($1, $2) RETURNING id`,
@@ -6342,7 +6364,8 @@ describe.skipIf(!TEST_DB_URL)('PostgreSQL 18 integration & concurrency suite', (
 
       it('arranca el viaje asignado al salir del corralón y deja la evidencia sin bitácora (E05-REQ-38, INV-3)', async () => {
         const unitId = await createUnitWithDevice('TEL-GEO-01', '356938035643840');
-        const base = new Date(Date.now() - 50 * 60_000);
+        // Salida, llegada y salida planeada en el mismo día operativo.
+        const base = localMorningAnchor();
         const inside = nearby(base, 0);
         const exit = nearby(base, 5 * 60);
         const tripId = await createTrip({
@@ -6397,7 +6420,9 @@ describe.skipIf(!TEST_DB_URL)('PostgreSQL 18 integration & concurrency suite', (
 
       it('no arranca cuando la salida ocurre tres horas antes de la salida planeada (E05-REQ-38)', async () => {
         const unitId = await createUnitWithDevice('TEL-GEO-02', '356938035643841');
-        const base = new Date(Date.now() - 5 * 3600_000);
+        // Mismo día operativo que la salida planeada: lo que decide es la
+        // ventana de sesenta minutos, no la fecha del viaje.
+        const base = localMorningAnchor();
         const inside = nearby(base, 0);
         const exit = nearby(base, 5 * 60);
         const tripId = await createTrip({
@@ -7342,7 +7367,10 @@ describe.skipIf(!TEST_DB_URL)('PostgreSQL 18 integration & concurrency suite', (
         expect(status.json().corralonConfigured).toBe(false);
 
         const unitId = await createUnitWithDevice('TEL-GEO-07', '356938035643846');
-        const base = new Date(Date.now() - 20 * 60_000);
+        // El viaje habría arrancado con corralón: sin geocerca, la salida y su
+        // salida planeada siguen en el mismo día operativo y lo único que
+        // impide el arranque es la ausencia de la geocerca.
+        const base = localMorningAnchor();
         const tripId = await createTrip({
           unitId,
           status: 'asignado',
@@ -7359,5 +7387,716 @@ describe.skipIf(!TEST_DB_URL)('PostgreSQL 18 integration & concurrency suite', (
         expect(Number(events.rows[0]!.total)).toBe(0);
       });
     });
+
+  describe('Telemetría: jornada de la unidad y viaje en vivo (E05-REQ-40..46)', () => {
+    const TZ = 'America/Mexico_City';
+    const CENTER = { lat: 21.1219, lng: -101.6824 };
+
+    /** Respuesta de `/route` que usa el doble salvo en las pruebas de fallo. */
+    const defaultRouteResponse = () =>
+      new Response(
+        JSON.stringify({
+          code: 'Ok',
+          routes: [{ duration: 1800, distance: 15200 }],
+          waypoints: [{ distance: 8 }, { distance: 35 }],
+        }),
+        { status: 200 },
+      );
+
+    let supervisorCookie: string;
+    let ownerCookie: string;
+    let vendorCookie: string;
+    let userId: string;
+    let unitId: string;
+    let assignedUnitId: string;
+    let operatorId: string;
+    let closedTripId: string;
+    let closedTripNumber: number;
+    let liveTripId: string;
+    let assignedTripId: string;
+    let stop1: string;
+    let stop2: string;
+    let day: string;
+    let dayFrom: Date;
+    let dayTo: Date;
+    let plannedStopEta: Date;
+    let plannedRouteSnapshot: Record<string, unknown>;
+
+    async function createJourneyUnit(code: string): Promise<string> {
+      const res = await pool.query<{ id: string }>(
+        `INSERT INTO units (code, plate) VALUES ($1, $2) RETURNING id`,
+        [code, `${code}-PL`],
+      );
+      return res.rows[0]!.id;
+    }
+
+    /**
+     * Consecutivo libre de la fecha operativa. Otras suites de la misma corrida
+     * ya crearon viajes hoy sobre una base compartida, así que el número se
+     * toma del máximo en vez de fijarse a mano.
+     */
+    async function nextTripNumber(date: string): Promise<number> {
+      const res = await pool.query<{ next: number | string }>(
+        `SELECT COALESCE(MAX(trip_number), 0) + 1 AS next
+           FROM trips
+          WHERE operational_date = $1::date`,
+        [date],
+      );
+      return Number(res.rows[0]!.next);
+    }
+
+    async function insertPoint(options: {
+      unitId: string;
+      at: Date;
+      lat?: number;
+      lng?: number;
+      source?: 'localizador' | 'telefono';
+      valid?: boolean;
+    }): Promise<string> {
+      const lat = options.lat ?? CENTER.lat;
+      const lng = options.lng ?? CENTER.lng;
+      const source = options.source ?? 'localizador';
+      const res = await pool.query<{ id: string }>(
+        `INSERT INTO telemetry_points (
+           unit_id, source, origin_time, lat, lng, speed_kmh, valid, content_hash
+         )
+         VALUES ($1, $2, $3, $4, $5, 30, $6, sha256(convert_to($7, 'UTF8')))
+         RETURNING id`,
+        [
+          options.unitId,
+          source,
+          options.at,
+          lat,
+          lng,
+          options.valid ?? true,
+          `${options.unitId}:${source}:${options.at.toISOString()}:${lat}:${lng}`,
+        ],
+      );
+      return res.rows[0]!.id;
+    }
+
+    function cookieFor(token: string): Record<string, string> {
+      return { [SESSION_COOKIE_NAME]: token };
+    }
+
+    beforeAll(async () => {
+      // El doble de OSRM es compartido con las suites anteriores: esta historia
+      // fija el suyo (ruta de treinta minutos y quince kilómetros).
+      osrmMockHandler = async () => defaultRouteResponse();
+
+      const passwordHash = await hashPassword('JornadaSupervisor123!');
+      const supervisor = await pool.query<{ id: string }>(
+        `INSERT INTO users (username, full_name, password_hash, role, status, must_change_password)
+         VALUES ('j.supervisor', 'Supervisora de Jornada', $1, 'supervisor', 'active', false)
+         RETURNING id`,
+        [passwordHash],
+      );
+      userId = supervisor.rows[0]!.id;
+      supervisorCookie = (await createSession(pool, userId))!.rawToken;
+
+      const owner = await pool.query<{ id: string }>(
+        `INSERT INTO users (username, full_name, password_hash, role, status, must_change_password)
+         VALUES ('j.dueno', 'Dueño de Jornada', $1, 'dueno', 'active', false)
+         RETURNING id`,
+        [passwordHash],
+      );
+      ownerCookie = (await createSession(pool, owner.rows[0]!.id))!.rawToken;
+
+      const vendor = await pool.query<{ id: string }>(
+        `INSERT INTO users (username, full_name, password_hash, role, status, must_change_password)
+         VALUES ('j.vendedor', 'Vendedor de Jornada', $1, 'vendedor', 'active', false)
+         RETURNING id`,
+        [passwordHash],
+      );
+      vendorCookie = (await createSession(pool, vendor.rows[0]!.id))!.rawToken;
+
+      unitId = await createJourneyUnit('TEL-JRN-01');
+      assignedUnitId = await createJourneyUnit('TEL-JRN-02');
+      const operator = await pool.query<{ id: string }>(
+        `INSERT INTO operators (full_name) VALUES ('Operador de Jornada') RETURNING id`,
+      );
+      operatorId = operator.rows[0]!.id;
+
+      day = getTodayInTimezone(TZ);
+      const range = dayRangeInTimezone(TZ, day);
+      dayFrom = new Date(range.from);
+      dayTo = new Date(range.to);
+      const at = (hoursFrom: number, extraMinutes = 0) =>
+        new Date(dayFrom.getTime() + hoursFrom * 3_600_000 + extraMinutes * 60_000);
+
+      // Viaje cerrado del día, con su plan vigente.
+      const baseTripNumber = await nextTripNumber(day);
+      const closed = await pool.query<{ id: string }>(
+        `INSERT INTO trips (
+           operational_date, trip_number, unit_id, operator_id, status,
+           planned_departure_at, planned_return_at, started_at, closed_at, created_by
+         )
+         VALUES ($1::date, $6, $2, $3, 'cerrado', $4, $5, $4, $5, $7)
+         RETURNING id`,
+        [day, unitId, operatorId, at(8), at(12), baseTripNumber, userId],
+      );
+      closedTripId = closed.rows[0]!.id;
+      closedTripNumber = baseTripNumber;
+
+      const routeGeometry = [
+        { lat: CENTER.lat, lng: CENTER.lng },
+        { lat: CENTER.lat + 0.01, lng: CENTER.lng + 0.01 },
+      ];
+      const routeLegs = [
+        { fromSequence: null, toSequence: 1, durationSeconds: 600, distanceMeters: 4200 },
+        { fromSequence: 1, toSequence: null, durationSeconds: 700, distanceMeters: 4300 },
+      ];
+      await pool.query(
+        `INSERT INTO trip_planned_routes (
+           trip_id, version, is_current, order_mode, osrm_service, geometry, legs,
+           total_duration_seconds, total_distance_meters, service_seconds, computed_at
+         )
+         VALUES ($1, 1, true, 'propuesto', 'trip', $2::jsonb, $3::jsonb, 1300, 8500, 900, $4)`,
+        [closedTripId, JSON.stringify(routeGeometry), JSON.stringify(routeLegs), at(7)],
+      );
+
+      // Viaje en curso con dos paradas con pin y una ruta vigente.
+      const live = await pool.query<{ id: string }>(
+        `INSERT INTO trips (
+           operational_date, trip_number, unit_id, operator_id, status,
+           planned_departure_at, planned_return_at, started_at, created_by
+         )
+         VALUES ($1::date, $6, $2, $3, 'en_curso', $4, $5, $4, $7)
+         RETURNING id`,
+        [
+          day,
+          unitId,
+          operatorId,
+          new Date(Date.now() - 60 * 60_000),
+          new Date(Date.now() + 3 * 60 * 60_000),
+          baseTripNumber + 1,
+          userId,
+        ],
+      );
+      liveTripId = live.rows[0]!.id;
+
+      plannedStopEta = new Date(Date.now() + 5 * 60_000);
+      const stops = await pool.query<{ id: string; sequence: number }>(
+        `INSERT INTO trip_stops (trip_id, sequence, stop_type, lat, lng, service_minutes, eta_at)
+         VALUES ($1, 1, 'entrega', $2, $3, 15, $4),
+                ($1, 2, 'entrega', $5, $6, 15, $7)
+         RETURNING id, sequence`,
+        [
+          liveTripId,
+          CENTER.lat + 0.01,
+          CENTER.lng + 0.01,
+          plannedStopEta,
+          CENTER.lat + 0.02,
+          CENTER.lng + 0.02,
+          new Date(Date.now() + 60 * 60_000),
+        ],
+      );
+      const bySequence = new Map(
+        stops.rows.map((row) => [Number(row.sequence), row.id] as const),
+      );
+      stop1 = bySequence.get(1)!;
+      stop2 = bySequence.get(2)!;
+
+      plannedRouteSnapshot = {
+        version: 1,
+        geometry: JSON.stringify(routeGeometry),
+      };
+      await pool.query(
+        `INSERT INTO trip_planned_routes (
+           trip_id, version, is_current, order_mode, osrm_service, geometry, legs,
+           total_duration_seconds, total_distance_meters, service_seconds, computed_at
+         )
+         VALUES ($1, 1, true, 'propuesto', 'trip', $2::jsonb, $3::jsonb, 1800, 15200, 900, $4)`,
+        [liveTripId, JSON.stringify(routeGeometry), JSON.stringify(routeLegs), at(6)],
+      );
+
+      // Viaje asignado de otra unidad: no ha salido, su trayectoria va vacía.
+      const assigned = await pool.query<{ id: string }>(
+        `INSERT INTO trips (
+           operational_date, trip_number, unit_id, operator_id, status,
+           planned_departure_at, created_by
+         )
+         VALUES ($1::date, $6, $2, $3, 'asignado', $4, $5)
+         RETURNING id`,
+        [day, assignedUnitId, operatorId, at(16), userId, baseTripNumber + 2],
+      );
+      assignedTripId = assigned.rows[0]!.id;
+      await pool.query(
+        `INSERT INTO trip_stops (trip_id, sequence, stop_type, lat, lng, service_minutes, eta_at)
+         VALUES ($1, 1, 'entrega', $2, $3, 15, $4)`,
+        [assignedTripId, CENTER.lat + 0.01, CENTER.lng + 0.01, at(17)],
+      );
+
+      // Hechos del día: dos puntos del localizador, un cruce de geocerca, una
+      // alerta y una entrada de bitácora.
+      const pointA = await insertPoint({ unitId, at: at(8, 2) });
+      await insertPoint({ unitId, at: at(8, 3), lat: CENTER.lat + 0.001 });
+      await pool.query(
+        `INSERT INTO geofence_events (
+           unit_id, trip_id, geofence_kind, geofence_key, event, origin_time, point_id
+         )
+         VALUES ($1, $2, 'corredor', $3, 'entrada', $4, $5)`,
+        [unitId, closedTripId, `corredor:${closedTripId}:1`, at(8, 4), pointA],
+      );
+      const seq = await pool.query<{ last_seq: string }>(
+        `UPDATE telemetry_stream_seq SET last_seq = last_seq + 1 WHERE id = 1 RETURNING last_seq`,
+      );
+      await pool.query(
+        `INSERT INTO alerts (
+           type, status, unit_id, trip_id, trip_stop_id, opened_at, origin_time, dedupe_key, detail, seq
+         )
+         VALUES ('demora', 'activa', $1, $2, $3, $4, $4, $5, '{}'::jsonb, $6)`,
+        [
+          unitId,
+          closedTripId,
+          stop1,
+          at(8, 5),
+          `demora:${closedTripId}:${stop1}`,
+          Number(seq.rows[0]!.last_seq),
+        ],
+      );
+      await pool.query(
+        `INSERT INTO dispatch_events (entity_type, entity_id, event_type, payload, author_id, created_at)
+         VALUES ('trip', $1, 'trip_started', '{"source":"manual"}'::jsonb, $2, $3)`,
+        [closedTripId, userId, at(8, 1)],
+      );
+
+      // Puntos del viaje en curso y la posición viva de la unidad.
+      const trackFrom = new Date(Date.now() - 60 * 60_000);
+      await insertPoint({ unitId, at: new Date(trackFrom.getTime() + 5 * 60_000) });
+      await insertPoint({
+        unitId,
+        at: new Date(trackFrom.getTime() + 10 * 60_000),
+        lat: CENTER.lat + 0.002,
+      });
+      const liveAt = new Date(Date.now() - 2 * 60_000);
+      const livePoint = await insertPoint({
+        unitId,
+        at: liveAt,
+        lat: CENTER.lat + 0.01,
+        lng: CENTER.lng + 0.01,
+      });
+      await pool.query(
+        `INSERT INTO unit_live_position (
+           unit_id, lat, lng, origin_time, source, speed_kmh, point_id, seq
+         )
+         VALUES ($1, $2, $3, $4, 'localizador', 30, $5, 1)`,
+        [unitId, CENTER.lat + 0.01, CENTER.lng + 0.01, liveAt, livePoint],
+      );
+    });
+
+    it('compone la jornada del día y la ordena por hora de origen (E05-REQ-40)', async () => {
+      const response = await app.inject({
+        method: 'GET',
+        url: `/api/v1/telemetry/units/${unitId}/journey?date=${day}`,
+        cookies: cookieFor(ownerCookie),
+      });
+
+      expect(response.statusCode).toBe(200);
+      const body = response.json();
+      expect(body.date).toBe(day);
+      expect(body.unit).toMatchObject({ id: unitId, code: 'TEL-JRN-01' });
+
+      // Los dos viajes del día operativo, con su plan y sin cierre ni veredicto
+      // inventados: la columna y la tabla llegan con la historia del cierre.
+      expect(body.trips).toHaveLength(2);
+      const closed = body.trips.find((trip: { tripId: string }) => trip.tripId === closedTripId);
+      expect(closed).toMatchObject({
+        tripNumber: closedTripNumber,
+        status: 'cerrado',
+        closeSource: null,
+        verdict: null,
+      });
+      expect(closed.plannedRoute).toMatchObject({
+        totalDistanceMeters: 8500,
+        geometry: expect.any(Array),
+      });
+
+      // Los hechos del día, en el orden que compuso el backend.
+      const stamps = body.entries.map((entry: { originTime: string }) =>
+        Date.parse(entry.originTime),
+      );
+      expect(stamps).toEqual([...stamps].sort((left, right) => left - right));
+      const kinds = body.entries.map((entry: { kind: string }) => entry.kind);
+      expect(kinds).toEqual(
+        expect.arrayContaining(['viaje', 'bitacora', 'punto', 'geocerca', 'alerta']),
+      );
+      const bitacora = body.entries.find((entry: { kind: string }) => entry.kind === 'bitacora');
+      expect(bitacora.payload).toMatchObject({ eventType: 'trip_started', tripId: closedTripId });
+      const geofence = body.entries.find((entry: { kind: string }) => entry.kind === 'geocerca');
+      expect(geofence.payload).toMatchObject({ geofenceKind: 'corredor', event: 'entrada' });
+      const alert = body.entries.find((entry: { kind: string }) => entry.kind === 'alerta');
+      expect(alert.payload).toMatchObject({
+        type: 'demora',
+        status: 'activa',
+        unitCode: 'TEL-JRN-01',
+      });
+
+      // Presencia y trazo: cada punto declara su fuente (INV-1).
+      expect(body.points.length).toBeGreaterThanOrEqual(2);
+      for (const point of body.points) {
+        expect(point.source).toBe('localizador');
+        expect(point.valid).toBe(true);
+      }
+      expect(body.summary.pointCount).toBe(body.points.length);
+      expect(body.summary.distanceMeters).toBeGreaterThan(0);
+      expect(Date.parse(body.summary.firstAt)).toBeLessThanOrEqual(
+        Date.parse(body.summary.lastAt),
+      );
+    });
+
+    it('responde la jornada de treinta días sembrados en menos de un segundo (E05-REQ-41)', async () => {
+      const perfUnit = await createJourneyUnit('TEL-JRN-30');
+      const partitionClient = await pool.connect();
+      try {
+        await ensureTelemetryPartitions(partitionClient, {
+          now: new Date(dayFrom.getTime() - 35 * 24 * 3_600_000),
+          ahead: 2,
+        });
+      } finally {
+        partitionClient.release();
+      }
+
+      const from = new Date(dayFrom.getTime() - 29 * 24 * 3_600_000);
+      // Treinta días con las dos fuentes: un localizador por minuto y un
+      // teléfono cada dos minutos, 40 s después y ~30 m al norte del localizador
+      // (el par que la deduplicación de lectura tiene que resolver).
+      const inserted = await pool.query<{ localizador: string; telefono: string }>(
+        `WITH localizador AS (
+           INSERT INTO telemetry_points (
+             unit_id, source, origin_time, lat, lng, speed_kmh, valid, content_hash
+           )
+           SELECT $1, 'localizador', ts, $4, $5, 30, true,
+                  sha256(convert_to(ts::text || ':jornada-30d-localizador', 'UTF8'))
+             FROM generate_series(
+                    $2::timestamptz, $3::timestamptz - interval '1 minute', interval '1 minute'
+                  ) ts
+           RETURNING 1
+         ), telefono AS (
+           INSERT INTO telemetry_points (
+             unit_id, source, origin_time, lat, lng, speed_kmh, valid, content_hash
+           )
+           SELECT $1, 'telefono', ts + interval '40 seconds', $4::numeric + 0.00027, $5, 0, true,
+                  sha256(convert_to(ts::text || ':jornada-30d-telefono', 'UTF8'))
+             FROM generate_series(
+                    $2::timestamptz, $3::timestamptz - interval '1 minute', interval '2 minutes'
+                  ) ts
+           RETURNING 1
+         )
+         SELECT (SELECT count(*) FROM localizador)::text AS localizador,
+                (SELECT count(*) FROM telefono)::text AS telefono`,
+        [perfUnit, from, dayTo, CENTER.lat, CENTER.lng],
+      );
+      // Un punto por minuto y su corroboración cada dos minutos.
+      expect(Number(inserted.rows[0]!.localizador)).toBe(30 * 1440);
+      expect(Number(inserted.rows[0]!.telefono)).toBe(30 * 720);
+
+      // Dos alertas del día, para que la jornada también componga esa fuente.
+      const alertSeq = await pool.query<{ last_seq: string }>(
+        `UPDATE telemetry_stream_seq SET last_seq = last_seq + 2 WHERE id = 1 RETURNING last_seq`,
+      );
+      const firstAlertSeq = Number(alertSeq.rows[0]!.last_seq) - 1;
+      for (const [index, offsetMinutes] of [60, 600].entries()) {
+        await pool.query(
+          `INSERT INTO alerts (
+             type, status, unit_id, opened_at, origin_time, dedupe_key, detail, seq
+           )
+           VALUES ('demora', 'activa', $1, $2, $2, $3, '{}'::jsonb, $4)`,
+          [
+            perfUnit,
+            new Date(dayFrom.getTime() + offsetMinutes * 60_000),
+            `demora:perf:${day}:${index}`,
+            firstAlertSeq + index,
+          ],
+        );
+      }
+
+      const url = `/api/v1/telemetry/units/${perfUnit}/journey?date=${day}`;
+      // Calentamiento: la primera lectura paga la preparación de la consulta.
+      const warm = await app.inject({
+        method: 'GET',
+        url,
+        cookies: cookieFor(supervisorCookie),
+      });
+      expect(warm.statusCode).toBe(200);
+
+      const started = performance.now();
+      const response = await app.inject({
+        method: 'GET',
+        url,
+        cookies: cookieFor(supervisorCookie),
+      });
+      const elapsedMs = performance.now() - started;
+
+      expect(response.statusCode).toBe(200);
+      // El día consultado tiene sus 1 440 puntos y la lectura queda por debajo
+      // del segundo, medida en el servidor.
+      expect(response.json().summary.pointCount).toBe(1440);
+      expect(elapsedMs, `jornada de 30 días en ${Math.round(elapsedMs)} ms`).toBeLessThan(1000);
+
+      // La deduplicación se aplicó también en el volumen: los teléfonos quedan
+      // como corroboración y solo los localizadores aportan presencia.
+      const body = response.json();
+      const phones = body.entries.filter(
+        (entry: { kind: string; payload: Record<string, unknown> }) =>
+          entry.kind === 'punto' && entry.payload.source === 'telefono',
+      );
+      expect(phones).toHaveLength(720);
+      expect(phones.every((entry: { payload: Record<string, unknown> }) => entry.payload.preferred === false)).toBe(true);
+      expect(
+        body.points.every((point: { source: string }) => point.source === 'localizador'),
+      ).toBe(true);
+      // Y la jornada compone la fuente de alertas del día.
+      expect(body.entries.filter((entry: { kind: string }) => entry.kind === 'alerta')).toHaveLength(2);
+    });
+
+    it('muestra el punto del teléfono cubierto como corroboración, cruzando el borde del día (E05-REQ-43)', async () => {
+      const edgeUnit = await createJourneyUnit('TEL-JRN-EDGE');
+      const phoneAt = new Date(dayTo.getTime() - 30_000); // 23:59:30 local
+      const localizerAt = new Date(dayTo.getTime() + 10_000); // 00:00:10 local del día siguiente
+      await insertPoint({ unitId: edgeUnit, at: phoneAt, source: 'telefono' });
+      await insertPoint({
+        unitId: edgeUnit,
+        at: localizerAt,
+        lat: CENTER.lat + 0.00027, // ~30 m al norte
+      });
+
+      const today = await app.inject({
+        method: 'GET',
+        url: `/api/v1/telemetry/units/${edgeUnit}/journey?date=${day}`,
+        cookies: cookieFor(supervisorCookie),
+      });
+      expect(today.statusCode).toBe(200);
+      const todayBody = today.json();
+      // El localizador que cubre el punto está fuera del día: no entra como
+      // presencia, pero el punto del teléfono no desaparece (AD-31).
+      expect(todayBody.points).toHaveLength(0);
+      expect(todayBody.summary.pointCount).toBe(0);
+      const puntos = todayBody.entries.filter(
+        (entry: { kind: string }) => entry.kind === 'punto',
+      );
+      expect(puntos).toHaveLength(1);
+      expect(puntos[0].payload).toMatchObject({ source: 'telefono', preferred: false });
+
+      const nextDay = getTodayInTimezone(TZ, new Date(dayTo.getTime() + 3_600_000));
+      const tomorrow = await app.inject({
+        method: 'GET',
+        url: `/api/v1/telemetry/units/${edgeUnit}/journey?date=${nextDay}`,
+        cookies: cookieFor(supervisorCookie),
+      });
+      expect(tomorrow.statusCode).toBe(200);
+      expect(tomorrow.json().points).toHaveLength(1);
+      expect(tomorrow.json().points[0].source).toBe('localizador');
+    });
+
+    it('devuelve la trayectoria del viaje por hora de origen y vacía la de un asignado (E05-REQ-42)', async () => {
+      const track = await app.inject({
+        method: 'GET',
+        url: `/api/v1/telemetry/trips/${liveTripId}/track`,
+        cookies: cookieFor(supervisorCookie),
+      });
+      expect(track.statusCode).toBe(200);
+      const points = track.json().points as Array<{ at: string; source: string }>;
+      expect(points.length).toBeGreaterThanOrEqual(2);
+      const stamps = points.map((point) => Date.parse(point.at));
+      expect(stamps).toEqual([...stamps].sort((left, right) => left - right));
+      expect(points.every((point) => point.source === 'localizador')).toBe(true);
+
+      const assigned = await app.inject({
+        method: 'GET',
+        url: `/api/v1/telemetry/trips/${assignedTripId}/track`,
+        cookies: cookieFor(supervisorCookie),
+      });
+      expect(assigned.statusCode).toBe(200);
+      expect(assigned.json().points).toEqual([]);
+    });
+
+    it('escribe el ETA vivo en su proyección sin tocar el plan ni pisar la parada (E05-REQ-44, E05-REQ-46)', async () => {
+      // Sin fila previa: la parada viva se deriva de la evidencia.
+      await pool.query(`DELETE FROM trip_live WHERE trip_id = $1`, [liveTripId]);
+
+      const response = await app.inject({
+        method: 'GET',
+        url: `/api/v1/telemetry/trips/${liveTripId}/live`,
+        cookies: cookieFor(supervisorCookie),
+      });
+      expect(response.statusCode).toBe(200);
+      const body = response.json();
+      expect(body.nextStopId).toBe(stop1);
+      expect(body.distanceRemainingM).toBe(15200);
+      expect(body.etaAt).toBeTruthy();
+      expect(body.computedAt).toBeTruthy();
+      expect(body.coverageRatio).toBeNull();
+      expect(body.verdict).toBeNull();
+      // Llegada proyectada treinta minutos después, plan a cinco: 25 de demora
+      // contra el umbral de veinte de E02.
+      expect(body.delayMinutes).toBeGreaterThanOrEqual(24);
+      expect(body.delayMinutes).toBeLessThanOrEqual(26);
+
+      const live = await pool.query<{
+        next_stop_id: string;
+        eta_at: Date;
+        computed_at: Date;
+        seq: string;
+      }>(`SELECT next_stop_id, eta_at, computed_at, seq FROM trip_live WHERE trip_id = $1`, [
+        liveTripId,
+      ]);
+      expect(live.rows).toHaveLength(1);
+      expect(live.rows[0]!.next_stop_id).toBe(stop1);
+      expect(Number(live.rows[0]!.seq)).toBeGreaterThan(0);
+
+      // El plan no se movió (INV-10).
+      const stop = await pool.query<{ eta_at: Date }>(
+        `SELECT eta_at FROM trip_stops WHERE id = $1`,
+        [stop1],
+      );
+      expect(new Date(stop.rows[0]!.eta_at).getTime()).toBe(plannedStopEta.getTime());
+      const route = await pool.query<{ version: number; geometry: unknown }>(
+        `SELECT version, geometry FROM trip_planned_routes WHERE trip_id = $1`,
+        [liveTripId],
+      );
+      expect(route.rows).toHaveLength(1);
+      expect(Number(route.rows[0]!.version)).toBe(plannedRouteSnapshot.version);
+      expect(JSON.stringify(route.rows[0]!.geometry)).toBe(plannedRouteSnapshot.geometry);
+
+      // La 5.3 avanzó la parada: la lectura la conserva y recalcula sobre ella
+      // en vez de retroceder a la anterior.
+      await pool.query(
+        `UPDATE trip_live
+            SET next_stop_id = $2,
+                computed_at = now() - interval '2 minutes'
+          WHERE trip_id = $1`,
+        [liveTripId, stop2],
+      );
+      const advanced = await app.inject({
+        method: 'GET',
+        url: `/api/v1/telemetry/trips/${liveTripId}/live`,
+        cookies: cookieFor(supervisorCookie),
+      });
+      expect(advanced.statusCode).toBe(200);
+      expect(advanced.json().nextStopId).toBe(stop2);
+      const kept = await pool.query<{ next_stop_id: string }>(
+        `SELECT next_stop_id FROM trip_live WHERE trip_id = $1`,
+        [liveTripId],
+      );
+      expect(kept.rows[0]!.next_stop_id).toBe(stop2);
+    });
+
+    it('no recalcula dentro de sesenta segundos sin movimiento y sí tras doscientos metros (E05-REQ-45)', async () => {
+      const original = osrmMockHandler;
+      let calls = 0;
+      osrmMockHandler = async () => {
+        calls += 1;
+        return defaultRouteResponse();
+      };
+      try {
+        // Vuelve a la parada 1 y a un cálculo limpio.
+        await pool.query(
+          `UPDATE trip_live SET next_stop_id = $2, computed_at = NULL WHERE trip_id = $1`,
+          [liveTripId, stop1],
+        );
+        const first = await app.inject({
+          method: 'GET',
+          url: `/api/v1/telemetry/trips/${liveTripId}/live`,
+          cookies: cookieFor(supervisorCookie),
+        });
+        expect(first.statusCode).toBe(200);
+        expect(calls).toBe(1);
+        const firstComputedAt = first.json().computedAt;
+        const firstSeq = first.json().seq;
+
+        // Dos consultas sin movimiento: no hay ruta nueva ni escritura nueva.
+        const second = await app.inject({
+          method: 'GET',
+          url: `/api/v1/telemetry/trips/${liveTripId}/live`,
+          cookies: cookieFor(supervisorCookie),
+        });
+        expect(second.statusCode).toBe(200);
+        expect(calls).toBe(1);
+        expect(second.json().computedAt).toBe(firstComputedAt);
+        expect(second.json().seq).toBe(firstSeq);
+
+        // La unidad se movió ~250 m: el cálculo se rehace desde la posición nueva.
+        await pool.query(
+          `UPDATE unit_live_position
+              SET lat = lat + 0.00225,
+                  origin_time = $2
+            WHERE unit_id = $1`,
+          [unitId, new Date(Date.now() - 60_000)],
+        );
+        const third = await app.inject({
+          method: 'GET',
+          url: `/api/v1/telemetry/trips/${liveTripId}/live`,
+          cookies: cookieFor(supervisorCookie),
+        });
+        expect(third.statusCode).toBe(200);
+        expect(calls).toBe(2);
+        expect(Date.parse(third.json().computedAt)).toBeGreaterThan(
+          Date.parse(firstComputedAt),
+        );
+        expect(third.json().seq).toBeGreaterThan(firstSeq);
+      } finally {
+        osrmMockHandler = original;
+      }
+    });
+
+    it('conserva el último ETA guardado cuando OSRM no responde (INV-9)', async () => {
+      const original = osrmMockHandler;
+      osrmMockHandler = async () =>
+        new Response(JSON.stringify({ code: 'NoRoute' }), { status: 400 });
+      try {
+        const before = await pool.query<{ eta_at: Date; distance_remaining_m: number }>(
+          `SELECT eta_at, distance_remaining_m FROM trip_live WHERE trip_id = $1`,
+          [liveTripId],
+        );
+        const storedEta = new Date(before.rows[0]!.eta_at);
+
+        // Se mueve otra vez para forzar el recálculo, que ahora falla.
+        await pool.query(
+          `UPDATE unit_live_position
+              SET lat = lat + 0.00225,
+                  origin_time = $2
+            WHERE unit_id = $1`,
+          [unitId, new Date(Date.now() - 30_000)],
+        );
+
+        const response = await app.inject({
+          method: 'GET',
+          url: `/api/v1/telemetry/trips/${liveTripId}/live`,
+          cookies: cookieFor(supervisorCookie),
+        });
+        expect(response.statusCode).toBe(200);
+        // La foto guardada se devuelve intacta, con su hora de cálculo.
+        expect(new Date(response.json().etaAt).getTime()).toBe(storedEta.getTime());
+        expect(response.json().distanceRemainingM).toBe(15200);
+        expect(response.json().computedAt).toBeTruthy();
+
+        const after = await pool.query<{ eta_at: Date }>(
+          `SELECT eta_at FROM trip_live WHERE trip_id = $1`,
+          [liveTripId],
+        );
+        expect(new Date(after.rows[0]!.eta_at).getTime()).toBe(storedEta.getTime());
+      } finally {
+        osrmMockHandler = original;
+      }
+    });
+
+    it('niega la jornada, la trayectoria y el viaje en vivo al vendedor (INV-15)', async () => {
+      const requests = [
+        `/api/v1/telemetry/units/${unitId}/journey?date=${day}`,
+        `/api/v1/telemetry/trips/${liveTripId}/track`,
+        `/api/v1/telemetry/trips/${liveTripId}/live`,
+      ];
+      for (const url of requests) {
+        const response = await app.inject({
+          method: 'GET',
+          url,
+          cookies: cookieFor(vendorCookie),
+        });
+        expect(response.statusCode).toBe(403);
+        expect(response.json().code).toBe('FORBIDDEN');
+      }
+    });
+  });
   });
 });

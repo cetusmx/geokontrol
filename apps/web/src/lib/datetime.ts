@@ -60,6 +60,25 @@ export function formatDuration(seconds: number | null | undefined): string {
   return `${hours} h ${String(minutes).padStart(2, '0')} min`;
 }
 
+/**
+ * Día `YYYY-MM-DD` de hoy en la zona de la empresa, que es el que la API usa
+ * por defecto para la jornada (`E05-REQ-40`). Es solo la fecha inicial del
+ * selector: el rango del día lo calcula el backend.
+ */
+export function todayInTimezone(
+  timeZone: string = APP_TIMEZONE,
+  now: Date = new Date(),
+): string {
+  const parts = new Intl.DateTimeFormat('en-US', {
+    timeZone,
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+  }).formatToParts(now);
+  const value = (type: string) => parts.find((part) => part.type === type)?.value ?? '';
+  return `${value('year')}-${value('month')}-${value('day')}`;
+}
+
 /** Cuenta regresiva `mm:ss` del contador de reserva. */
 export function formatCountdown(milliseconds: number): string {
   const clamped = Math.max(0, milliseconds);
