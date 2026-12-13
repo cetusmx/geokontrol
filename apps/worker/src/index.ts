@@ -2,7 +2,15 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import { Pool } from 'pg';
 import { DEFAULT_APP_TIMEZONE, SWEEP_INTERVAL_MINUTES } from '@geokontrol/telemetry';
-import { runCorralonCheck, runMuteStartCheck, runOpenShipmentsCheck, runPendingCloseCheck, runPendingStartCheck, runUnclosedTripCheck, runVerdictFreezeCheck } from './daily.js';
+import {
+  runCorralonCheck,
+  runMuteStartCheck,
+  runOpenShipmentsCheck,
+  runPendingCloseCheck,
+  runPendingStartCheck,
+  runUnclosedTripCheck,
+  runVerdictFreezeCheck,
+} from './daily.js';
 import { runPartitionMaintenance } from './partitions.js';
 import { runSweepOnce } from './sweep.js';
 import { createStartTripNotifierFromEnv } from './start-trip-client.js';
@@ -10,14 +18,13 @@ import { createTraccarFromEnv } from './traccar.js';
 
 const HEARTBEAT_INTERVAL_MS = 60_000;
 const PARTITION_INTERVAL_MS = 24 * 60 * 60 * 1000;
-/** El aviso de corralón es idempotente, así que se reintenta cada hora. */
-const CORRALON_CHECK_INTERVAL_MS = 60 * 60 * 1000;
 /**
- * Los trabajos del cierre también son idempotentes y baratos: cada hora
- * reintentan lo que falló —un cierre automático perdido, el aviso de un viaje
- * que no volvió, la resolución de envíos abiertos— sin esperar al día siguiente.
+ * Los chequeos del seguimiento son idempotentes y baratos: cada hora reintentan
+ * lo que falló —el aviso del corralón, el arranque perdido, el cierre automático,
+ * el viaje sin cerrar, la resolución de envíos abiertos— sin esperar al día
+ * siguiente.
  */
-const HOURLY_INTERVAL_MS = 60 * 60 * 1000;
+const HOURLY_CHECK_INTERVAL_MS = 60 * 60 * 1000;
 /** El congelamiento del veredicto es diario, fuera del horario operativo. */
 const VERDICT_FREEZE_INTERVAL_MS = 24 * 60 * 60 * 1000;
 
@@ -246,12 +253,12 @@ async function main(): Promise<void> {
   void freezeVerdicts();
   const sweepTimer = setInterval(() => void sweep(), SWEEP_INTERVAL_MINUTES * 60_000);
   const partitionTimer = setInterval(() => void ensurePartitions(), PARTITION_INTERVAL_MS);
-  const corralonTimer = setInterval(() => void corralonCheck(), CORRALON_CHECK_INTERVAL_MS);
-  const pendingStartTimer = setInterval(() => void pendingStarts(), CORRALON_CHECK_INTERVAL_MS);
-  const muteStartTimer = setInterval(() => void muteStarts(), CORRALON_CHECK_INTERVAL_MS);
-  const pendingCloseTimer = setInterval(() => void pendingCloses(), HOURLY_INTERVAL_MS);
-  const unclosedTripTimer = setInterval(() => void unclosedTrips(), HOURLY_INTERVAL_MS);
-  const openShipmentsTimer = setInterval(() => void openShipments(), HOURLY_INTERVAL_MS);
+  const corralonTimer = setInterval(() => void corralonCheck(), HOURLY_CHECK_INTERVAL_MS);
+  const pendingStartTimer = setInterval(() => void pendingStarts(), HOURLY_CHECK_INTERVAL_MS);
+  const muteStartTimer = setInterval(() => void muteStarts(), HOURLY_CHECK_INTERVAL_MS);
+  const pendingCloseTimer = setInterval(() => void pendingCloses(), HOURLY_CHECK_INTERVAL_MS);
+  const unclosedTripTimer = setInterval(() => void unclosedTrips(), HOURLY_CHECK_INTERVAL_MS);
+  const openShipmentsTimer = setInterval(() => void openShipments(), HOURLY_CHECK_INTERVAL_MS);
   const verdictFreezeTimer = setInterval(() => void freezeVerdicts(), VERDICT_FREEZE_INTERVAL_MS);
 
   const heartbeatTimer = setInterval(() => {

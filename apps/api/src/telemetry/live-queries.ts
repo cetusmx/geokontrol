@@ -309,10 +309,9 @@ interface TripLiveRow {
   eta_at: Date | null;
   delay_minutes: number | null;
   distance_remaining_m: number | null;
+  coverage_ratio: string | number | null;
   computed_at: Date | null;
   seq: string | number | null;
-  verdict: string | null;
-  verdict_coverage_ratio: string | number | null;
 }
 
 const TRIP_LIVE_SELECT = `SELECT t.id AS trip_id,
@@ -322,13 +321,11 @@ const TRIP_LIVE_SELECT = `SELECT t.id AS trip_id,
         l.eta_at,
         l.delay_minutes,
         l.distance_remaining_m,
+        l.coverage_ratio,
         l.computed_at,
-        l.seq,
-        v.verdict,
-        v.coverage_ratio AS verdict_coverage_ratio
+        l.seq
    FROM trips t
-   LEFT JOIN trip_live l ON l.trip_id = t.id
-   LEFT JOIN trip_verdicts v ON v.trip_id = t.id`;
+   LEFT JOIN trip_live l ON l.trip_id = t.id`;
 
 function toTripLive(row: TripLiveRow): TripLiveStatus {
   // Una foto sin métricas vivas no fecha un cálculo: mismo criterio que
@@ -343,13 +340,11 @@ function toTripLive(row: TripLiveRow): TripLiveStatus {
     etaAt: iso(row.eta_at),
     delayMinutes: row.delay_minutes,
     distanceRemainingM: row.distance_remaining_m,
-    // La cobertura es solo la del juicio guardado: `trip_live.coverage_ratio`
-    // no se lee porque nadie la escribe y publicaría una métrica que un
-    // veredicto `excluido` no respalda (AD-38).
-    coverageRatio: toNumber(row.verdict_coverage_ratio ?? null),
-    // Sin fila en `trip_verdicts` el viaje no está juzgado: `null`, no un
-    // estado `pendiente` que no existe (`AD-6`).
-    verdict: (row.verdict as TripLiveStatus['verdict']) ?? null,
+    coverageRatio: toNumber(row.coverage_ratio),
+    // El flujo solo proyecta viajes `asignado` y `en_curso`, que no tienen
+    // veredicto guardado: un `LEFT JOIN` a `trip_verdicts` sería coste puro y el
+    // juicio se lee en la jornada y en `/live` (`AD-38`).
+    verdict: null,
     computedAt: hasMetrics ? iso(row.computed_at) : null,
     seq: row.seq === null ? 0 : Number(row.seq),
   };

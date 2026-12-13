@@ -31,7 +31,7 @@ export interface OpenDeliveryStop {
   orders: OpenDeliveryOrder[];
 }
 
-export type CloseSkipReason = 'already_closed' | 'not_in_progress' | 'before_start';
+export type CloseSkipReason = 'already_closed' | 'not_in_progress' | 'before_start' | 'future_point';
 
 export interface CloseTripResult {
   tripId: string;
@@ -261,10 +261,23 @@ export async function closeTrip(
     if (closedAt.getTime() > now.getTime()) {
       throw validationError('closedAt', 'La hora del cierre no puede estar en el futuro.');
     }
-  } else if (closedAt.getTime() < startedAt.getTime()) {
-    // La entrada al corralón es anterior al arranque: no es el regreso de este
-    // viaje y el cierre no se inventa.
-    return skipped('before_start');
+    if ((options.closedBy ?? null) === null) {
+      // La bitácora del cierre manual lleva autor y `dispatch_events.author_id`
+      // es `NOT NULL`: sin autor no hay acto humano que registrar.
+      throw validationError('closedBy', 'El cierre manual necesita el autor de la sesión.');
+    }
+  } else {
+    if (closedAt.getTime() > now.getTime()) {
+      // Un punto con el reloj adelantado no fecha hechos que todavía no
+      // ocurrieron: el cierre espera a que su hora sea pasada y la recuperación
+      // horaria lo cierra entonces.
+      return skipped('future_point');
+    }
+    if (closedAt.getTime() < startedAt.getTime()) {
+      // La entrada al corralón es anterior al arranque: no es el regreso de este
+      // viaje y el cierre no se inventa.
+      return skipped('before_start');
+    }
   }
 
   const closedBy = manual ? (options.closedBy ?? null) : null;

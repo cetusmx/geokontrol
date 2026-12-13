@@ -382,6 +382,20 @@ describe('closeTrip — cierre manual (E05-REQ-48)', () => {
       closeTrip(fake, { tripId: UNIT, closeSource: 'manual', closedBy: USER }),
     ).rejects.toMatchObject({ statusCode: 404, code: 'TRIP_NOT_FOUND' });
   });
+
+  it('exige autor en el cierre manual: sin él no hay bitácora posible (INV-5)', async () => {
+    const fake = createFake();
+
+    await expect(
+      closeTrip(fake, { tripId: TRIP, closeSource: 'manual', now: at(130) }),
+    ).rejects.toMatchObject({
+      statusCode: 400,
+      code: 'VALIDATION_ERROR',
+      fields: { closedBy: expect.any(Array) },
+    });
+    expect(fake.trip.status).toBe('en_curso');
+    expect(fake.events).toHaveLength(0);
+  });
 });
 
 describe('closeTrip — cierre automático (E05-REQ-51, E05-REQ-52, INV-5)', () => {
@@ -418,6 +432,22 @@ describe('closeTrip — cierre automático (E05-REQ-51, E05-REQ-52, INV-5)', () 
 
     expect(result).toMatchObject({ closed: false, skippedReason: 'already_closed' });
     expect(fake.trip.closed_at).toEqual(at(100));
+  });
+
+  it('no fecha con la hora de un punto futuro y espera a que pase (E05-REQ-52)', async () => {
+    const fake = createFake();
+
+    const result = await closeTrip(fake, {
+      tripId: TRIP,
+      closeSource: 'automatico',
+      // El normalizador tolera un reloj adelantado: el cierre no inventa un
+      // hecho que todavía no ocurrió.
+      closedAt: at(200),
+      now: at(130),
+    });
+
+    expect(result).toMatchObject({ closed: false, skippedReason: 'future_point' });
+    expect(fake.trip.status).toBe('en_curso');
   });
 
   it('no cierra un viaje que no está en curso ni una entrada anterior al arranque', async () => {

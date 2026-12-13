@@ -61,6 +61,7 @@ interface TripRow {
   closed_at: Date | string | null;
   close_source: string | null;
   verdict: string | null;
+  coverage_ratio: string | number | null;
 }
 
 interface PlannedRouteRow {
@@ -273,7 +274,7 @@ export async function loadUnitJourney(
   const [tripRes, pointRes, geofenceRes, alertRes] = await Promise.all([
     db.query<TripRow>(
       `SELECT t.id, t.trip_number, t.status, t.started_at, t.closed_at,
-              t.close_source, v.verdict
+              t.close_source, v.verdict, v.coverage_ratio
          FROM trips t
          LEFT JOIN trip_verdicts v ON v.trip_id = t.id
         WHERE t.unit_id = $1
@@ -363,8 +364,10 @@ export async function loadUnitJourney(
     // `close_source` distingue el disparador del cierre (`AD-37`); un viaje sin
     // cierre no declara fuente.
     closeSource: (row.close_source as JourneyTrip['closeSource']) ?? null,
-    // Un viaje sin fila en `trip_verdicts` todavía no está juzgado (`AD-38`).
+    // Un viaje sin fila en `trip_verdicts` todavía no está juzgado (`AD-38`): su
+    // veredicto y su cobertura viajan nulos, sin inventar una métrica (`INV-9`).
     verdict: (row.verdict as JourneyTrip['verdict']) ?? null,
+    coverageRatio: toNumber(row.coverage_ratio ?? null),
     plannedRoute: routes.get(row.id) ?? null,
   }));
 

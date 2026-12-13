@@ -394,6 +394,9 @@ function JourneyTripList({ journey }: { journey: UnitJourney }) {
             )}`}
           >
             {verdictLabel(trip.verdict)}
+            {trip.coverageRatio !== null
+              ? ` · ${Math.round(trip.coverageRatio * 100)} %`
+              : null}
           </span>
           {trip.closeSource !== null && (
             <span
@@ -535,12 +538,16 @@ function TripLiveCard({
       )}
 
       {status !== null && !live ? (
-        <p
-          data-testid="trip-live-closed"
-          className="m-0 mt-2 text-[12.5px] text-[var(--ink-muted)]"
-        >
-          El viaje no está en curso: el ETA vivo no se calcula.
-        </p>
+        <div className="mt-2 flex flex-wrap items-center gap-2 text-[12.5px] text-[var(--ink-muted)]">
+          <span data-testid="trip-live-closed">El viaje no está en curso: el ETA vivo no se calcula.</span>
+          {coverage !== null && (
+            // La cobertura sí existe después del cierre: es la del juicio
+            // guardado, no una métrica viva.
+            <span data-testid="trip-live-closed-coverage" className="tabular-nums text-[var(--ink)]">
+              Cobertura {coverage} %
+            </span>
+          )}
+        </div>
       ) : status === null ? (
         <p data-testid="trip-live-loading" className="m-0 mt-2 text-[12.5px] text-[var(--ink-muted)]">
           Calculando el ETA vivo…

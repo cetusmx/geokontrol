@@ -74,7 +74,9 @@ function createFake(options: FakeOptions = {}) {
           trip_number: 7,
           unit_id: UNIT,
           status: 'en_curso',
-          started_at: new Date('2026-12-14T06:00:00.000Z'),
+          // Relativo al reloj real: el cierre compara la hora del hecho con el
+          // reloj del proceso, no con el `now` del trabajo.
+          started_at: new Date(Date.now() - 2 * 3_600_000),
           closed_at: null,
         } as TripState,
       ]),
@@ -125,11 +127,16 @@ function createFake(options: FakeOptions = {}) {
     }
 
     /* ---------------- envíos abiertos ---------------- */
-    if (flat.startsWith('SELECT id, trip_id, unit_id FROM alerts')) {
+    if (flat.startsWith('SELECT id, trip_id, unit_id, dedupe_key FROM alerts')) {
       return done(
         state.alerts
           .filter((row) => row.type === 'envios_abiertos' && row.status === 'activa' && row.trip_id !== null)
-          .map((row) => ({ id: row.id, trip_id: row.trip_id, unit_id: row.unit_id })),
+          .map((row) => ({
+            id: row.id,
+            trip_id: row.trip_id,
+            unit_id: row.unit_id,
+            dedupe_key: row.dedupe_key,
+          })),
       );
     }
     if (flat.startsWith('SELECT s.id, s.sequence, s.label, o.id AS order_id')) {
@@ -185,7 +192,8 @@ function createFake(options: FakeOptions = {}) {
       const trip = state.trips.find((row) => row.id === String(params[0]));
       if (!trip) return done([], 0);
       trip.status = 'cerrado';
-      trip.closed_at = new Date(String(params[1]));
+      trip.closed_at =
+        params[1] instanceof Date ? params[1] : new Date(String(params[1]));
       trip.closed_by = null;
       trip.close_source = String(params[3]);
       state.writes.push('close');
@@ -302,7 +310,7 @@ function unclosedAlert(): AlertRecord {
 
 describe('runPendingCloseCheck — cierre automático perdido (E05-REQ-51)', () => {
   it('cierra el viaje con la hora de la entrada y sin bitácora', async () => {
-    const entered = new Date('2026-12-14T11:40:00.000Z');
+    const entered = new Date(Date.now() - 20 * 60_000);
     const fake = createFake({ pendingClose: { originTime: entered } });
 
     const result = await runPendingCloseCheck({ pool: poolOf(fake), now: NOW });
@@ -403,7 +411,7 @@ describe('runOpenShipmentsCheck — la evidencia tardía (E05-REQ-55)', () => {
 
     const result = await runOpenShipmentsCheck({ pool: poolOf(fake), now: NOW });
 
-    expect(result).toMatchObject({ candidates: 1, resolved: 1 });
+    expect(result).toMatchObject({ candidates: 1, resolved: 1, failed: 0 });
     expect(fake.alerts[0]!.status).toBe('resuelta');
   });
 

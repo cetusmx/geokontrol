@@ -1059,6 +1059,7 @@ function journeyFixture(overrides: Partial<UnitJourney> = {}): UnitJourney {
         closedAt: null,
         closeSource: null,
         verdict: null,
+        coverageRatio: null,
         plannedRoute: {
           orderMode: 'propuesto',
           osrmService: 'trip',
@@ -1082,6 +1083,7 @@ function journeyFixture(overrides: Partial<UnitJourney> = {}): UnitJourney {
         closedAt: '2026-12-11T12:00:00.000Z',
         closeSource: null,
         verdict: null,
+        coverageRatio: null,
         plannedRoute: null,
       },
     ],
@@ -1289,6 +1291,7 @@ describe('E05-S5 jornada de la unidad y viaje en vivo', () => {
       ...journey.trips[1]!,
       closeSource: 'manual',
       verdict: 'completo',
+      coverageRatio: 0.82,
     };
     const state = mockMe('supervisor', journeyFleet(), {
       journey,
@@ -1300,7 +1303,9 @@ describe('E05-S5 jornada de la unidad y viaje en vivo', () => {
 
     // El viaje cerrado declara su veredicto, su disparador y su cobertura.
     const closedRow = await screen.findByTestId('journey-trip-1', {}, { timeout: 5000 });
-    expect(within(closedRow).getByTestId('journey-trip-verdict-1')).toHaveTextContent('completo');
+    expect(within(closedRow).getByTestId('journey-trip-verdict-1')).toHaveTextContent(
+      'completo · 82 %',
+    );
     expect(within(closedRow).getByTestId('journey-trip-close-source-1')).toHaveTextContent(
       'cierre manual',
     );
@@ -1354,6 +1359,23 @@ describe('E05-S5 jornada de la unidad y viaje en vivo', () => {
     expect(screen.queryByTestId('trip-live-eta')).toBeNull();
     expect(screen.queryByTestId('trip-live-delay')).toBeNull();
     expect(screen.queryByTestId('trip-live-distance')).toBeNull();
+  });
+
+  it('publica la cobertura del juicio fuera de curso (E05-REQ-56, E05-REQ-60)', async () => {
+    const state = mockMe('supervisor', journeyFleet(), {
+      journey: journeyFixture(),
+      // La cobertura solo existe después del cierre: es la del veredicto guardado.
+      live: liveFixture({ status: 'cerrado', verdict: 'incompleto', coverageRatio: 0.5 }),
+      tripDetail: tripDetailFixture(),
+    });
+    renderMonitoreo();
+    await openJourney(state);
+
+    const coverage = await screen.findByTestId('trip-live-closed-coverage', {}, {
+      timeout: 5000,
+    });
+    expect(coverage).toHaveTextContent('Cobertura 50 %');
+    expect(screen.getByTestId('trip-live-verdict')).toHaveTextContent('incompleto');
   });
 
   it('relee la jornada cuando /live deja de estar en curso (E05-REQ-40)', async () => {

@@ -14,6 +14,7 @@ import { ensureTelemetryPartitions, normalizeAndStore } from '@geokontrol/teleme
 import {
   runCorralonCheck,
   runMuteStartCheck,
+  runPendingCloseCheck,
   runPendingStartCheck,
   runUnclosedTripCheck,
   runVerdictFreezeCheck,
@@ -8438,6 +8439,31 @@ describe.skipIf(!TEST_DB_URL)('PostgreSQL 18 integration & concurrency suite', (
       );
     }
 
+    /**
+     * Salida del corralón: la evidencia de que la unidad se fue. Sin ella la
+     * compuerta no juzga un regreso (E05-REQ-53).
+     */
+    async function addCorralonExit(unitId: string, tripId: string, at: Date) {
+      await pool.query(
+        `INSERT INTO geofence_events (
+           unit_id, trip_id, geofence_kind, geofence_key, event, origin_time, point_id
+         )
+         VALUES ($1, $2, 'corralon', $3, 'salida', $4, $5)`,
+        [unitId, tripId, `corralon:${corralonId}`, at, crypto.randomUUID()],
+      );
+    }
+
+    /** Entrada al corralón ya registrada: la permanencia que dispara el cierre. */
+    async function addCorralonEntry(unitId: string, tripId: string, at: Date) {
+      await pool.query(
+        `INSERT INTO geofence_events (
+           unit_id, trip_id, geofence_kind, geofence_key, event, origin_time, point_id
+         )
+         VALUES ($1, $2, 'corralon', $3, 'entrada', $4, $5)`,
+        [unitId, tripId, `corralon:${corralonId}`, at, crypto.randomUUID()],
+      );
+    }
+
     async function insertPoint(options: {
       unitId: string;
       at: Date;
@@ -8686,6 +8712,8 @@ describe.skipIf(!TEST_DB_URL)('PostgreSQL 18 integration & concurrency suite', (
 
       const first = new Date(Date.now() - 8 * 60_000);
       const second = new Date(Date.now() - 1 * 60_000);
+      // La unidad salió del patio al arrancar: hay regreso que juzgar.
+      await addCorralonExit(unitId, tripId, new Date(startedAt.getTime() + 60_000));
       expect((await push(forwarded(first.toISOString(), imei))).statusCode).toBe(200);
       // Con un punto no hay permanencia: el viaje sigue en curso.
       expect((await tripRow(tripId)).status).toBe('en_curso');
@@ -8738,6 +8766,8 @@ describe.skipIf(!TEST_DB_URL)('PostgreSQL 18 integration & concurrency suite', (
       try {
         const first = new Date(Date.now() - 8 * 60_000);
         second = new Date(Date.now() - 1 * 60_000);
+        // La unidad salió del patio: la entrada de ahora es un regreso real.
+        await addCorralonExit(unitId, tripId, new Date(startedAt.getTime() + 60_000));
         expect((await push(forwarded(first.toISOString(), imei))).statusCode).toBe(200);
         const response = await push(forwarded(second.toISOString(), imei));
         expect(response.statusCode).toBe(200);
@@ -8754,6 +8784,15 @@ describe.skipIf(!TEST_DB_URL)('PostgreSQL 18 integration & concurrency suite', (
         [unitId, second],
       );
       expect(stored.rows).toHaveLength(1);
+
+      // Se cierra aquí: su entrada al corralón quedó dentro de la compuerta y no
+      // debe convertirse en candidato permanente de la recuperación de otra
+      // prueba.
+      await pool.query(
+        `UPDATE trips SET status = 'cerrado', closed_at = now(), close_source = 'automatico'
+          WHERE id = $1`,
+        [tripId],
+      );
     });
 
     it('sugiere el cierre antes de la compuerta y cierra en ella (E05-REQ-53)', async () => {
@@ -8767,6 +8806,7 @@ describe.skipIf(!TEST_DB_URL)('PostgreSQL 18 integration & concurrency suite', (
         startedAt: earlyStart,
       });
 
+      await addCorralonExit(early.unitId, earlyTrip, new Date(earlyStart.getTime() + 60_000));
       await push(forwarded(new Date(Date.now() - 6 * 60_000).toISOString(), early.imei));
       await push(forwarded(new Date(Date.now() - 1 * 60_000).toISOString(), early.imei));
 
@@ -8789,6 +8829,7 @@ describe.skipIf(!TEST_DB_URL)('PostgreSQL 18 integration & concurrency suite', (
         plannedReturnAt: new Date(Date.now() - HOUR),
         startedAt: start,
       });
+      await addCorralonExit(unit.unitId, tripId, new Date(start.getTime() + 60_000));
       await push(forwarded(new Date(Date.now() - 9 * 60_000).toISOString(), unit.imei));
       await push(forwarded(new Date(Date.now() - 2 * 60_000).toISOString(), unit.imei));
 
@@ -9097,6 +9138,124 @@ describe.skipIf(!TEST_DB_URL)('PostgreSQL 18 integration & concurrency suite', (
         [suggestedTrip],
       );
       expect(skipped.rows).toHaveLength(0);
+    });
+
+    it('recupera el cierre pendiente solo si la entrada cae en la compuerta (E05-REQ-51)', async () => {
+      const inside = await createUnitWithDevice('CIE-20');
+      const insideStart = new Date(Date.now() - 4 * HOUR);
+      const insideTrip = await createTrip({
+        unitId: inside.unitId,
+        plannedDepartureAt: insideStart,
+        // El regreso planeado quedó hace una hora: la compuerta, hace 1 h 30.
+        plannedReturnAt: new Date(Date.now() - HOUR),
+        startedAt: insideStart,
+      });
+      const outside = await createUnitWithDevice('CIE-21');
+      const outsideStart = new Date(Date.now() - 2 * HOUR);
+      const outsideTrip = await createTrip({
+        unitId: outside.unitId,
+        plannedDepartureAt: outsideStart,
+        // Dos horas de viaje con el regreso en este momento: compuerta a −30 min.
+        plannedReturnAt: new Date(outsideStart.getTime() + 2 * HOUR),
+        startedAt: outsideStart,
+      });
+
+      await addCorralonExit(inside.unitId, insideTrip, new Date(insideStart.getTime() + 60_000));
+      await addCorralonEntry(inside.unitId, insideTrip, new Date(Date.now() - 20 * 60_000));
+      await addCorralonExit(outside.unitId, outsideTrip, new Date(outsideStart.getTime() + 60_000));
+      await addCorralonEntry(outside.unitId, outsideTrip, new Date(Date.now() - 40 * 60_000));
+
+      const result = await runPendingCloseCheck({ pool });
+
+      expect(result.skipped).toBe(false);
+      expect(result.failed).toBe(0);
+      // Solo el viaje con la entrada dentro de la compuerta es candidato.
+      expect(result.candidates).toBe(1);
+      expect(result.closed).toBe(1);
+      expect(await tripRow(insideTrip)).toMatchObject({
+        status: 'cerrado',
+        close_source: 'automatico',
+        closed_by: null,
+      });
+      expect((await tripRow(outsideTrip)).status).toBe('en_curso');
+    });
+
+    it('excluye el veredicto al concluir una cancelación que deja el viaje sin paradas (E05-REQ-57)', async () => {
+      const { unitId } = await createUnitWithDevice('CIE-22');
+      const tripId = await createTrip({
+        unitId,
+        status: 'asignado',
+        plannedDepartureAt: new Date(Date.now() + HOUR),
+      });
+      const stop = await addDeliveryStop(tripId, 1, { withOrder: true });
+      await pool.query(`UPDATE orders SET status = 'cancelacion_solicitada' WHERE id = $1`, [
+        stop.orderId,
+      ]);
+
+      const response = await app.inject({
+        method: 'POST',
+        url: `/api/v1/dispatch/trips/${tripId}/conclude-cancellation`,
+        cookies: cookieFor(supervisorCookie),
+        payload: { orderId: stop.orderId },
+      });
+      expect(response.statusCode).toBe(200);
+      expect(response.json().trip.status).toBe('cancelado');
+
+      const verdict = await verdictOf(tripId);
+      expect(verdict).toMatchObject({
+        verdict: 'excluido',
+        excluded_by: null,
+        exclusion_reason: 'cancelado',
+      });
+      expect(verdict!.frozen_at).not.toBeNull();
+    });
+
+    it('conserva el autor humano de la última edición al cerrarse solo (E05-REQ-52)', async () => {
+      const { unitId, imei } = await createUnitWithDevice('CIE-23');
+      const startedAt = new Date(Date.now() - 4 * HOUR);
+      const tripId = await createTrip({
+        unitId,
+        plannedDepartureAt: startedAt,
+        plannedReturnAt: new Date(Date.now() - HOUR),
+        startedAt,
+      });
+      await pool.query(`UPDATE trips SET updated_by = $2 WHERE id = $1`, [tripId, userId]);
+      await addCorralonExit(unitId, tripId, new Date(startedAt.getTime() + 60_000));
+
+      await push(forwarded(new Date(Date.now() - 8 * 60_000).toISOString(), imei));
+      await push(forwarded(new Date(Date.now() - 1 * 60_000).toISOString(), imei));
+
+      const trip = await tripRow(tripId);
+      expect(trip).toMatchObject({ status: 'cerrado', close_source: 'automatico', closed_by: null });
+      const updated = await pool.query<{ updated_by: string | null }>(
+        `SELECT updated_by FROM trips WHERE id = $1`,
+        [tripId],
+      );
+      // El cierre del sistema no borra al supervisor que editó antes.
+      expect(updated.rows[0]!.updated_by).toBe(userId);
+    });
+
+    it('niega la exclusión al dueño y deja el veredicto intacto (INV-15)', async () => {
+      const { unitId } = await createUnitWithDevice('CIE-24');
+      const startedAt = new Date(Date.now() - 2 * HOUR);
+      const tripId = await createTrip({
+        unitId,
+        plannedDepartureAt: startedAt,
+        plannedReturnAt: new Date(startedAt.getTime() + HOUR),
+        startedAt,
+      });
+      expect((await close(tripId, {})).statusCode).toBe(200);
+      const before = await verdictOf(tripId);
+
+      const response = await app.inject({
+        method: 'POST',
+        url: `/api/v1/dispatch/trips/${tripId}/exclude`,
+        cookies: cookieFor(ownerCookie),
+        payload: { reason: 'No debería poder' },
+      });
+
+      expect(response.statusCode).toBe(403);
+      expect(await verdictOf(tripId)).toEqual(before);
     });
 
     it('lee el cierre y el veredicto en la jornada y en el viaje en vivo (E05-REQ-56, E05-REQ-60)', async () => {

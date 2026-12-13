@@ -456,6 +456,11 @@ interface ReturnGateOptions {
  * cierre con la hora del punto. Sin `planned_return_at` no hay compuerta y
  * decide el supervisor.
  *
+ * Sin una `salida` del corralón registrada entre el arranque y el punto no hay
+ * regreso que juzgar: una unidad que nunca se fue —un viaje que arrancó tarde
+ * con el camión todavía en el patio— no cierra ni sugiere cinco minutos después
+ * de arrancar. La salida es la evidencia de `INV-4`.
+ *
  * La sugerencia no se reabre tras un `falso_positivo` dentro de la misma
  * estancia —la fila resuelta conserva su hora de origen— y una entrada nueva sí
  * puede abrirla otra vez.
@@ -466,6 +471,24 @@ async function evaluateReturnGate(
 ): Promise<CloseTripSignal | null> {
   const { point, trip, dwellFrom } = options;
   if (trip === null || trip.status !== 'en_curso') return null;
+
+  const startedAt = toDate(trip.started_at);
+  if (startedAt === null) return null;
+
+  // El regreso exige haber salido: una `salida` del corralón de esta unidad
+  // posterior al arranque y anterior a este punto.
+  const exit = await client.query<{ id: string }>(
+    `SELECT id
+       FROM geofence_events
+      WHERE unit_id = $1
+        AND geofence_kind = 'corralon'
+        AND event = 'salida'
+        AND origin_time >= $2
+        AND origin_time <= $3
+      LIMIT 1`,
+    [point.unitId, startedAt, point.originTime],
+  );
+  if (exit.rows.length === 0) return null;
 
   const gateAt = closeGateAt(trip.planned_departure_at, trip.planned_return_at);
   if (gateAt !== null && point.originTime.getTime() >= gateAt.getTime()) {

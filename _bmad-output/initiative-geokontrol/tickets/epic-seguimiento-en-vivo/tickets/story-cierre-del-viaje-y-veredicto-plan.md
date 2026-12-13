@@ -137,6 +137,42 @@ context:
 | 8 | `schemas.ts` — comentario obsoleto en `CLOSE_SOURCES` y línea en blanco doble | low | patch | Corregido el comentario (la jornada ya lee `close_source`) y el espaciado. |
 | 9 | `dispatch-trips.test.ts:1444`, `telemetry-journey.test.ts:791,1415` — sentencias pegadas a la línea del `if`/`it` | low | patch | Formato restaurado; sin cambio de comportamiento. |
 
+### Segunda revisión (`bmad-review`, lentes adversarial / edge-case / verification-gap)
+
+| # | Finding (lente) | Verdict | Route | Evidence / resolution |
+|---|---|---|---|---|
+| 10 | `verdict.ts:235` — `hasRoute` sin `is_current` contaba una ruta sustituida (adv 1, edge claim 6) | medium | patch | `trip_planned_routes` tiene `is_current` y su índice único marca la vigente; el `EXISTS` ahora exige `AND is_current`. |
+| 11 | `journey.ts` / `JourneyTripSchema` — la jornada no publicaba la cobertura que la tarea promete (adv 4) | medium | patch | Se selecciona `v.coverage_ratio`, el esquema gana `coverageRatio` y la píldora pinta el porcentaje. |
+| 12 | `MonitoreoPage.tsx` — la cobertura solo se pintaba en la rama viva, donde nunca existe (adv 2) | medium | patch | La rama `!live` publica `trip-live-closed-coverage` con la cobertura del juicio guardado. |
+| 13 | `live-queries.ts` — el join a `trip_verdicts` del flujo SSE era coste puro (adv 3, edge claim 8) | low | patch | El flujo solo proyecta viajes activos: se revirtió el join y sus campos. |
+| 14 | `trips.ts:2711` — la exclusión descartaba `written: false` y respondía `200` (adv 5) | medium | patch | Se comprueba el estado devuelto y se responde `409 TRIP_NOT_EXCLUDABLE`. |
+| 15 | `trips.ts:2847` — la anulación escribe autor nulo (adv 6) | false | — | La matriz de la historia exige `excluido` con razón `cancelado` y autor nulo: la decisión es del hecho, no de la persona. |
+| 16 | `trips.ts:3060` — `concludeCancellation` excluye el viaje entero (adv 7) | false | — | La exclusión solo corre en la rama `willCancelTrip` (`asignado`); la rama `en_curso` borra la parada y no toca el veredicto. |
+| 17 | `daily.ts:861` — `runOpenShipmentsCheck` contaba resueltos sin mirar el resultado (adv 8) | low | patch | Resuelve por `dedupe_key` de la fila, cuenta lo devuelto y aísla cada alerta con `failed`. |
+| 18 | `daily.ts:626` — la recuperación de cierres no exigía entrada posterior al arranque (adv 9) | low | patch | `AND e.origin_time >= t.started_at`. |
+| 19 | `daily.ts:756` — una sugerencia vieja silencia `viaje_sin_cerrar` (adv 10) | false | — | La matriz exige suprimir el aviso con sugerencia activa: la unidad volvió y espera decisión. |
+| 20 | `normalize.ts:366` — un punto atrasado que es el regreso no produce la evidencia de entrada (adv 11) | medium | defer | Herencia de 5.3 (`if (advanced)`), no de este diff; registrado en `deferred-work.md` con el escenario offline. |
+| 21 | `routes.ts:519` — el recálculo por punto relee el intervalo completo (adv 12) | low | defer | Amplía la entrada ya registrada en `deferred-work.md` con la relectura y la latencia del push. |
+| 22 | `010.sql:67` / `verdict.ts:444` — el índice de `closed_at` no era sargable (adv 13) | low | patch | El plazo se resta del reloj: `t.closed_at <= $2 - $1 * interval '1 hour'`. |
+| 23 | `closing.ts:197` — la hora manual no se contrasta con la evidencia (adv 14) | low | false | La matriz solo exige rechazar antes de la salida o en el futuro; exigir más inventaría política de cierre. |
+| 24 | `TripsPanel.tsx` — el cajón no muestra veredicto ni cobertura (adv 15) | low | false | El plan pone las píldoras en jornada y tarjeta viva y prohíbe redefinir el DTO de E02; el 409 se muestra al reintentar. |
+| 25 | `trips.ts:2679` — cierre y exclusión no devuelven veredicto ni envíos abiertos (adv 16) | low | false | Mismo motivo: `TripDetail` es de E02 y el plan pide no redefinirlo. |
+| 26 | `verdict.ts:98` vs `journey.ts:253` — ventanas de clasificación distintas (adv 17, edge 4) | medium | patch | La consulta trae ±`PHONE_MATCH_SECONDS` y se clasifica el lote completo; celdas y conteos solo del intervalo. |
+| 27 | `verdict.ts:405` — `current!` lanzaba `TypeError` (adv 18) | low | patch | Guarda con `409 TRIP_NOT_EXCLUDABLE` si la fila desapareció. |
+| 28 | Suite de integración sin limpieza de `company_settings`/corralón (adv 19) | false | — | Cada corrida reaplica las migraciones `down/up`, que recrean el esquema. |
+| 29 | `worker/src/index.ts` — import en una línea y constante duplicada (adv 20) | low | patch | Import multilínea y una sola `HOURLY_CHECK_INTERVAL_MS`. |
+| 30 | `deferred-work.md` sin los dos huecos funcionales (adv 21) | low | patch | Añadidas las entradas del punto atrasado y del recálculo con relectura. |
+| 31 | `schemas.ts:1958` — comentario obsoleto de `JourneyTripSchema` (adv 22) | low | patch | Describe la semántica real del veredicto y la cobertura nulos. |
+| 32 | `geofences.ts:377` — un viaje arrancado tarde se cerraba cinco minutos después con la unidad aún en el patio (edge 1) | medium | patch | El cierre exige una `salida` del corralón entre `started_at` y el punto; sin ella no hay regreso. |
+| 33 | `closing.ts:258` — un punto con reloj adelantado fechaba el cierre en el futuro (edge 2) | low | patch | `skipped('future_point')`; la recuperación horaria lo cierra cuando la hora ya pasó. |
+| 34 | `010.sql:71` — `verdict_min_coverage = 0` declaraba completo un viaje sin puntos (edge 3) | low | patch | `loadVerdictSettings` cae al valor del contrato si el umbral o la ventana no son mayores que cero. |
+| 35 | `closing.ts:270` — el cierre manual sin autor reventaba contra `author_id NOT NULL` (edge 5) | low | patch | `400 VALIDATION_ERROR` con `fields.closedBy`. |
+| 36 | `trip-live.ts` — `trip_live.coverage_ratio` quedó huérfana en la lectura (edge deletion) | low | patch | Se quitó de `LIVE_SELECT`, del `RETURNING` y de `LiveRow`; la cobertura sale del veredicto. |
+| 37 | `daily.ts:608` — la consulta de `runPendingCloseCheck` no se probaba contra PostgreSQL real (gap) | medium | patch | Prueba de integración: dos entradas, una dentro y otra antes de la compuerta; un candidato y un cierre. |
+| 38 | `trips.ts:3058` — `concludeCancellation` sin prueba del veredicto (gap) | low | patch | Se afirma `excluido` con razón `cancelado` y autor nulo. |
+| 39 | `closing.ts:274` — `updated_by` del cierre automático sin prueba (gap) | low | patch | Se fija un editor humano y se afirma que se conserva tras el cierre automático. |
+| 40 | `trip-routes.ts:329` — `/exclude` sin prueba de rol (gap) | low | patch | `403` con rol `dueno` y veredicto intacto. |
+
 ## Design Notes
 
 - **Un escritor, dos disparadores, sin perder el punto.** `closeTrip` en el paquete compartido: el manual llega con autor y motivo y escribe `dispatch_events`; el automático llega por una señal del evaluador **después del commit**, con autor nulo y sin bitácora. Si el cierre falla, el punto ya está confirmado y la recuperación horaria lo reintenta.

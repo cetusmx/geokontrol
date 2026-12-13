@@ -9,6 +9,7 @@ import {
   type TripVerdict,
 } from '@geokontrol/core';
 import { classifyPreferred } from './preference.js';
+import { PHONE_MATCH_SECONDS } from './geo.js';
 import type { TelemetryQueryable } from './normalize.js';
 
 /**
@@ -64,6 +65,10 @@ function round4(value: number): number {
  * exactamente a los diez minutos no vacía la vecina. Solo los puntos preferidos
  * (`AD-31`) y con fix cubren: el del teléfono cubierto por el localizador
  * corrobora, no aporta presencia.
+ *
+ * `points` puede traer más que el intervalo —el llamador añade los vecinos de la
+ * ventana de deduplicación—: se clasifican todos y solo se cuentan los de
+ * dentro.
  */
 export function computeCoverage(
   points: readonly CoveragePoint[],
@@ -85,21 +90,25 @@ export function computeCoverage(
   // de las que la última dura cinco.
   const cells = Math.ceil(span / cellMs);
 
-  const inside = points.filter((point) => {
-    const at = point.originTime.getTime();
-    return (
-      Number.isFinite(at) && point.valid && at >= fromMs && at <= toMs
-    );
-  });
-  if (inside.length === 0) {
-    return { cells, coveredCells: 0, ratio: 0, from, to, pointCount: 0, preferredCount: 0 };
-  }
+  // La preferencia se clasifica sobre **todo** el lote que recibe la función,
+  // no solo sobre lo que cae dentro: el llamador trae los puntos del intervalo
+  // más `PHONE_MATCH_SECONDS` a cada lado para que un teléfono del borde se
+  // compare con el localizador que lo cubre aunque ese localizador sea de antes
+  // del viaje. Celdas y conteos, en cambio, solo cuentan lo que cae dentro.
+  const batch = points.filter((point) => Number.isFinite(point.originTime.getTime()));
+  const preferred = classifyPreferred(batch);
 
-  const preferred = classifyPreferred(inside);
   const covered = new Set<number>();
-  for (const [index, point] of inside.entries()) {
+  let pointCount = 0;
+  let preferredCount = 0;
+  for (const [index, point] of batch.entries()) {
+    const at = point.originTime.getTime();
+    if (at < fromMs || at > toMs) continue;
+    if (!point.valid) continue;
+    pointCount += 1;
     if (!preferred[index]) continue;
-    const cell = Math.floor((point.originTime.getTime() - fromMs) / cellMs);
+    preferredCount += 1;
+    const cell = Math.floor((at - fromMs) / cellMs);
     if (cell >= 0 && cell < cells) covered.add(cell);
   }
 
@@ -109,8 +118,8 @@ export function computeCoverage(
     ratio: round4(covered.size / cells),
     from,
     to,
-    pointCount: inside.length,
-    preferredCount: preferred.filter(Boolean).length,
+    pointCount,
+    preferredCount,
   };
 }
 
@@ -148,7 +157,13 @@ export interface VerdictSettings {
   reconciliationHours: number;
 }
 
-/** Los dos parámetros del veredicto (`AD-39`), con los valores del contrato. */
+/**
+ * Los dos parámetros del veredicto (`AD-39`), con los valores del contrato.
+ *
+ * Un valor que no sea mayor que cero no describe la regla —un umbral de 0
+ * declararía `completo` un viaje sin un solo punto, y una ventana de 0 congelaría
+ * al instante— y cae al valor del contrato.
+ */
 export async function loadVerdictSettings(client: TelemetryQueryable): Promise<VerdictSettings> {
   const res = await client.query<VerdictSettingsRow>(
     `SELECT verdict_min_coverage, verdict_reconciliation_hours
@@ -159,8 +174,12 @@ export async function loadVerdictSettings(client: TelemetryQueryable): Promise<V
   const minCoverage = Number(row?.verdict_min_coverage ?? VERDICT_MIN_COVERAGE_DEFAULT);
   const hours = Number(row?.verdict_reconciliation_hours ?? VERDICT_RECONCILIATION_HOURS_DEFAULT);
   return {
-    minCoverage: Number.isFinite(minCoverage) ? minCoverage : VERDICT_MIN_COVERAGE_DEFAULT,
-    reconciliationHours: Number.isFinite(hours) ? hours : VERDICT_RECONCILIATION_HOURS_DEFAULT,
+    minCoverage:
+      Number.isFinite(minCoverage) && minCoverage > 0
+        ? minCoverage
+        : VERDICT_MIN_COVERAGE_DEFAULT,
+    reconciliationHours:
+      Number.isFinite(hours) && hours > 0 ? hours : VERDICT_RECONCILIATION_HOURS_DEFAULT,
   };
 }
 
@@ -232,7 +251,8 @@ export async function evaluateTripVerdict(
 
   const settings = await loadVerdictSettings(client);
   const routeRes = await client.query<{ has_route: boolean }>(
-    `SELECT EXISTS (SELECT 1 FROM trip_planned_routes WHERE trip_id = $1) AS has_route`,
+    `SELECT EXISTS (SELECT 1 FROM trip_planned_routes
+                     WHERE trip_id = $1 AND is_current) AS has_route`,
     [options.tripId],
   );
   const hasRoute = routeRes.rows[0]?.has_route === true;
@@ -242,6 +262,10 @@ export async function evaluateTripVerdict(
 
   let points: PointRow[] = [];
   if (startedAt !== null) {
+    // La consulta trae la ventana de deduplicación a cada lado: un teléfono a
+    // treinta segundos del arranque lo cubre un localizador que quedó antes del
+    // viaje, y sin ese vecino la cobertura lo contaría como preferido.
+    const matchMs = PHONE_MATCH_SECONDS * 1000;
     const pointsRes = await client.query<PointRow>(
       `SELECT source, origin_time, lat, lng, valid
          FROM telemetry_points
@@ -249,7 +273,11 @@ export async function evaluateTripVerdict(
           AND origin_time >= $2
           AND origin_time <= $3
         ORDER BY origin_time ASC, source ASC`,
-      [trip.unit_id, startedAt, closedAt],
+      [
+        trip.unit_id,
+        new Date(startedAt.getTime() - matchMs),
+        new Date(closedAt.getTime() + matchMs),
+      ],
     );
     points = pointsRes.rows;
   }
@@ -403,7 +431,16 @@ export async function excludeTripVerdict(
   const row = written.rows[0];
   if (row) return toState(row, true);
   const current = await loadVerdictRow(client, options.tripId);
-  return toState(current!, false);
+  if (current === null) {
+    // La fila desapareció entre la lectura y la escritura: no hay nada que
+    // excluir y un `TypeError` no describe el conflicto.
+    throw new AppError(
+      409,
+      ERROR_CODES.TRIP_NOT_EXCLUDABLE,
+      'El veredicto del viaje ya no existe: no se puede excluir.',
+    );
+  }
+  return toState(current, false);
 }
 
 /**
@@ -441,7 +478,9 @@ export async function freezeDueVerdicts(
         AND v.frozen_at IS NULL
         AND v.verdict <> 'excluido'
         AND t.closed_at IS NOT NULL
-        AND t.closed_at + ($1::int * interval '1 hour') <= $2::timestamptz
+        -- La columna queda sola a la izquierda para que el planificador use
+        -- el índice parcial de cierre; el plazo se resta del reloj.
+        AND t.closed_at <= $2::timestamptz - ($1::int * interval '1 hour')
       RETURNING v.trip_id`,
     [hours, now],
   );

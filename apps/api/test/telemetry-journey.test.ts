@@ -426,6 +426,8 @@ function createFakePool(fixture: Fixture) {
           closed_at: trip.closed_at,
           close_source: trip.close_source ?? null,
           verdict: fixture.verdicts.find((verdict) => verdict.trip_id === trip.id)?.verdict ?? null,
+          coverage_ratio:
+            fixture.verdicts.find((verdict) => verdict.trip_id === trip.id)?.coverage_ratio ?? null,
         }));
       return done(rows);
     }
@@ -780,9 +782,15 @@ describe('GET /api/v1/telemetry/units/:id/journey (E05-REQ-40, E05-REQ-43)', () 
       const body = response.json();
 
       expect(body.trips[0]).toMatchObject({ closeSource: 'manual', verdict: 'completo' });
+      // La cobertura es la del juicio guardado, no una métrica recalculada.
+      expect(body.trips[0].coverageRatio).toBe(0.9);
       // Un viaje sin fila en `trip_verdicts` todavía no está juzgado: viaja
       // `null`, no hay estado `pendiente` (AD-38, E05-REQ-60).
-      expect(body.trips[1]).toMatchObject({ closeSource: null, verdict: null });
+      expect(body.trips[1]).toMatchObject({
+        closeSource: null,
+        verdict: null,
+        coverageRatio: null,
+      });
     } finally {
       await app.close();
     }

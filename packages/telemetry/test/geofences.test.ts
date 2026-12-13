@@ -232,6 +232,24 @@ function createFake(options: FakeOptions = {}) {
       );
     }
     if (flat.startsWith('SELECT id FROM geofence_events')) {
+      // La compuerta del regreso pregunta por una `salida` de la unidad entre el
+      // arranque y el punto; la entrada de la estancia, por su llave y `since`.
+      if (flat.includes("event = 'salida'")) {
+        const unitId = String(params[0]);
+        const from = new Date(String(params[1])).getTime();
+        const to = new Date(String(params[2])).getTime();
+        return done(
+          state.events
+            .filter(
+              (event) =>
+                event.unit_id === unitId &&
+                event.event === 'salida' &&
+                event.origin_time.getTime() >= from &&
+                event.origin_time.getTime() <= to,
+            )
+            .map((event) => ({ id: event.point_id })),
+        );
+      }
       const unitId = String(params[0]);
       const key = String(params[1]);
       const since = new Date(String(params[2])).getTime();
@@ -696,6 +714,19 @@ describe('evaluateGeofences — compuerta del regreso (E05-REQ-51..53)', () => {
     });
   }
 
+  /** Salida del corralón ya registrada: la prueba de que la unidad se fue. */
+  function corralonExit(at: Date): EventRecord {
+    return {
+      unit_id: UNIT,
+      trip_id: TRIP,
+      geofence_kind: 'corralon',
+      geofence_key: `corralon:${CORRALON}`,
+      event: 'salida',
+      origin_time: at,
+      point_id: `exit-${at.toISOString()}`,
+    };
+  }
+
   it('calcula la compuerta como planned_return − max(30 min, 10 % de la duración)', () => {
     // Dos horas: el 10 % son doce minutos y manda el piso de treinta.
     expect(closeGateAt(departed, returning)).toEqual(new Date('2026-12-11T21:30:00.000Z'));
@@ -710,6 +741,8 @@ describe('evaluateGeofences — compuerta del regreso (E05-REQ-51..53)', () => {
   it('abre cierre_sugerido y no cierra cuando la entrada es anterior a la compuerta', async () => {
     const fake = createFake({
       trip: twoHourTrip(),
+      // La unidad salió del patio al arrancar y volvió: hay regreso que juzgar.
+      events: [corralonExit(new Date('2026-12-11T20:05:00.000Z'))],
       states: [
         {
           key: `corralon:${CORRALON}`,
@@ -743,6 +776,7 @@ describe('evaluateGeofences — compuerta del regreso (E05-REQ-51..53)', () => {
   it('cierra con la hora del punto cuando la entrada cae en la compuerta', async () => {
     const fake = createFake({
       trip: twoHourTrip(),
+      events: [corralonExit(new Date('2026-12-11T20:05:00.000Z'))],
       states: [
         {
           key: `corralon:${CORRALON}`,
@@ -763,6 +797,7 @@ describe('evaluateGeofences — compuerta del regreso (E05-REQ-51..53)', () => {
   it('no abre una segunda sugerencia en la misma estancia tras un falso positivo', async () => {
     const fake = createFake({
       trip: twoHourTrip(),
+      events: [corralonExit(new Date('2026-12-11T20:05:00.000Z'))],
       states: [
         {
           key: `corralon:${CORRALON}`,
@@ -829,6 +864,7 @@ describe('evaluateGeofences — compuerta del regreso (E05-REQ-51..53)', () => {
         planned_return_at: null,
         started_at: departed,
       }),
+      events: [corralonExit(new Date('2026-12-11T20:05:00.000Z'))],
       states: [
         {
           key: `corralon:${CORRALON}`,
@@ -871,6 +907,30 @@ describe('evaluateGeofences — compuerta del regreso (E05-REQ-51..53)', () => {
     const result = await evaluateGeofences(
       fake,
       pointAt(new Date('2026-12-11T21:35:00.000Z')),
+      { appTimezone: TZ },
+    );
+
+    expect(result.closeTrip).toBeNull();
+    expect(fake.activeAlerts()).toHaveLength(0);
+  });
+
+  it('no cierra ni sugiere si la unidad nunca salió del corralón', async () => {
+    // El viaje arrancó tarde con el camión todavía en el patio: no hay regreso.
+    const fake = createFake({
+      trip: twoHourTrip(),
+      states: [
+        {
+          key: `corralon:${CORRALON}`,
+          inside: true,
+          since: new Date('2026-12-11T19:00:00.000Z'),
+          evidence_count: 3,
+        },
+      ],
+    });
+
+    const result = await evaluateGeofences(
+      fake,
+      pointAt(new Date('2026-12-11T21:40:00.000Z')),
       { appTimezone: TZ },
     );
 

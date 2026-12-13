@@ -1956,9 +1956,10 @@ export const JourneyEntrySchema = z.object({
 export type JourneyEntry = z.infer<typeof JourneyEntrySchema>;
 
 /**
- * Viaje del día operativo dentro de la jornada. `closeSource` y `verdict`
- * viajan nulos mientras el cierre y el veredicto no existan: un viaje sin
- * veredicto todavía no está juzgado (`AD-38`).
+ * Viaje del día operativo dentro de la jornada. `closeSource`, `verdict` y
+ * `coverageRatio` viajan nulos mientras no haya cierre ni veredicto guardado: un
+ * viaje sin fila en `trip_verdicts` todavía no está juzgado (`AD-38`), y la
+ * cobertura es la que ese juicio guardó, no una métrica recalculada al leer.
  */
 export const JourneyTripSchema = z.object({
   tripId: z.string().uuid(),
@@ -1968,6 +1969,7 @@ export const JourneyTripSchema = z.object({
   closedAt: z.string().nullable(),
   closeSource: CloseSourceSchema.nullable(),
   verdict: TripVerdictSchema.nullable(),
+  coverageRatio: z.number().nullable(),
   plannedRoute: PlannedRouteSchema.nullable(),
 });
 export type JourneyTrip = z.infer<typeof JourneyTripSchema>;

@@ -623,6 +623,7 @@ export async function runPendingCloseCheck(
         WHERE t.status IN ('asignado', 'en_curso')
           AND t.started_at IS NOT NULL
           AND t.planned_return_at IS NOT NULL
+          AND e.origin_time >= t.started_at
           AND e.origin_time >= t.planned_return_at
               - GREATEST(
                   ($2::int * interval '1 minute'),
@@ -821,12 +822,15 @@ export interface OpenShipmentsResult {
   /** Alertas `envios_abiertos` activas revisadas. */
   candidates: number;
   resolved: number;
+  /** Alertas cuyo intento falló; el siguiente chequeo vuelve a intentarlo. */
+  failed: number;
 }
 
 interface OpenShipmentsRow {
   id: string;
   trip_id: string;
   unit_id: string;
+  dedupe_key: string;
 }
 
 /**
@@ -842,7 +846,7 @@ export async function runOpenShipmentsCheck(
   options: OpenShipmentsOptions,
 ): Promise<OpenShipmentsResult> {
   const log = options.log ?? (() => undefined);
-  const result: OpenShipmentsResult = { skipped: false, candidates: 0, resolved: 0 };
+  const result: OpenShipmentsResult = { skipped: false, candidates: 0, resolved: 0, failed: 0 };
 
   const client = await options.pool.connect();
   let locked = false;
@@ -858,7 +862,7 @@ export async function runOpenShipmentsCheck(
     }
 
     const alerts = await client.query<OpenShipmentsRow>(
-      `SELECT id, trip_id, unit_id
+      `SELECT id, trip_id, unit_id, dedupe_key
          FROM alerts
         WHERE type = 'envios_abiertos'
           AND status = 'activa'
@@ -868,18 +872,31 @@ export async function runOpenShipmentsCheck(
     result.candidates = alerts.rows.length;
 
     for (const alert of alerts.rows) {
-      const open = await loadOpenDeliveryStops(client, {
-        tripId: alert.trip_id,
-        unitId: alert.unit_id,
-      });
-      if (open.length > 0) continue;
-      await withTransactionOnClient(client, (tx) =>
-        resolveAlertAutomatically(tx, {
-          dedupeKey: `envios:${alert.trip_id}`,
-          note: 'Todas las paradas de entrega tienen evidencia: los envíos se cerraron.',
-        }),
-      );
-      result.resolved += 1;
+      // Cada alerta es su propia transacción: una que falla se registra y no
+      // aborta la resolución de las demás.
+      try {
+        const open = await loadOpenDeliveryStops(client, {
+          tripId: alert.trip_id,
+          unitId: alert.unit_id,
+        });
+        if (open.length > 0) continue;
+        const resolved = await withTransactionOnClient(client, (tx) =>
+          resolveAlertAutomatically(tx, {
+            // La llave se resuelve por la fila, no reconstruida desde el viaje.
+            dedupeKey: alert.dedupe_key,
+            note: 'Todas las paradas de entrega tienen evidencia: los envíos se cerraron.',
+          }),
+        );
+        result.resolved += resolved.length;
+      } catch (error) {
+        result.failed += 1;
+        log({
+          event: 'telemetry_open_shipments_resolve_failed',
+          alertId: alert.id,
+          tripId: alert.trip_id,
+          message: errorMessage(error),
+        });
+      }
     }
 
     if (result.candidates > 0) {
@@ -887,6 +904,7 @@ export async function runOpenShipmentsCheck(
         event: 'telemetry_open_shipments_check_finished',
         candidates: result.candidates,
         resolved: result.resolved,
+        failed: result.failed,
       });
     }
     return result;

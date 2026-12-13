@@ -2729,11 +2729,21 @@ export async function excludeTripFromVerdict(
         'El veredicto del viaje ya está congelado: no se puede excluir.',
       );
     }
-    await excludeTripVerdict(client, {
+    const state = await excludeTripVerdict(client, {
       tripId: options.tripId,
       reason: options.reason,
       excludedBy: options.actorId,
     });
+    // El `ON CONFLICT` vuelve a exigir que la fila no esté congelada: si otra
+    // transacción la congeló en medio, la escritura no ocurrió y la respuesta no
+    // puede decir que sí.
+    if (state.verdict !== 'excluido') {
+      throw new AppError(
+        409,
+        ERROR_CODES.TRIP_NOT_EXCLUDABLE,
+        'El veredicto del viaje ya está congelado: no se puede excluir.',
+      );
+    }
   });
   return withTransaction(pool, (client) => loadTripDetail(client, options.tripId));
 }

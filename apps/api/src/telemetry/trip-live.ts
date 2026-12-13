@@ -36,7 +36,6 @@ interface LiveRow {
   eta_at: Date | string | null;
   delay_minutes: number | null;
   distance_remaining_m: number | null;
-  coverage_ratio: string | number | null;
   point_origin_time: Date | string | null;
   computed_at: Date | string | null;
   seq: string | number | null;
@@ -72,7 +71,6 @@ const LIVE_SELECT = `SELECT next_stop_id,
         eta_at,
         delay_minutes,
         distance_remaining_m,
-        coverage_ratio,
         point_origin_time,
         computed_at,
         seq
@@ -309,7 +307,6 @@ async function writeTripLive(pool: Pool, write: TripLiveWrite): Promise<LiveRow 
                  eta_at,
                  delay_minutes,
                  distance_remaining_m,
-                 coverage_ratio,
                  point_origin_time,
                  computed_at,
                  seq`,

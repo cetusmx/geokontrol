@@ -107,6 +107,27 @@ describe('computeCoverage — celdas de diez minutos (E05-REQ-56)', () => {
     expect(coverage.coveredCells).toBe(1);
   });
 
+  it('clasifica la preferencia con los vecinos de fuera del intervalo', () => {
+    // El localizador queda treinta segundos antes del arranque y cubre al
+    // teléfono del primer segundo del viaje: el teléfono corrobora, no cubre.
+    const coverage = computeCoverage(
+      [
+        point(0, {
+          source: 'localizador',
+          originTime: new Date(START.getTime() - 30_000),
+        }),
+        point(0, { source: 'telefono' }),
+      ],
+      START,
+      at(20),
+    );
+
+    expect(coverage.pointCount).toBe(1);
+    expect(coverage.preferredCount).toBe(0);
+    expect(coverage.coveredCells).toBe(0);
+    expect(coverage.ratio).toBe(0);
+  });
+
   it('cuenta una celda corta al final de una duración que no es múltiplo', () => {
     const coverage = computeCoverage([point(21)], START, at(25));
 
@@ -198,8 +219,7 @@ function createFake(options: FakeOptions = {}) {
     }
     if (flat.startsWith('SELECT EXISTS (SELECT 1 FROM trip_planned_routes')) {
       return done([{ has_route: state.hasRoute }]);
-    }
-    if (flat.startsWith('SELECT source, origin_time, lat, lng, valid FROM telemetry_points')) {
+    }    if (flat.startsWith('SELECT source, origin_time, lat, lng, valid FROM telemetry_points')) {
       const [unitId, from, to] = params as [string, Date, Date];
       const trip = state.trip;
       if (!trip || trip.unit_id !== unitId) return done([]);
@@ -335,6 +355,16 @@ describe('evaluateTripVerdict — el juicio guardado (E05-REQ-56, AD-38)', () =>
 
     expect(state!.verdict).toBe('incompleto');
     expect(state!.threshold).toBe(0.9);
+  });
+
+  it('cae al umbral del contrato cuando el configurado no es mayor que cero', async () => {
+    // Un umbral 0 declararía completo un viaje sin un solo punto.
+    const fake = createFake({ minCoverage: 0 });
+
+    const state = await evaluateTripVerdict(fake, { tripId: TRIP });
+
+    expect(state!.threshold).toBe(0.8);
+    expect(state!.verdict).toBe('incompleto');
   });
 
   it('no juzga un viaje que no está cerrado', async () => {
