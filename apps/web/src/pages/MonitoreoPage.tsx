@@ -361,6 +361,62 @@ function kilometers(meters: number): string {
   return `${(meters / 1000).toFixed(1)} km`;
 }
 
+/**
+ * Viajes del día con su veredicto (`E05-REQ-56`, `E05-REQ-60`).
+ *
+ * La jornada trae el juicio guardado de cada viaje; la pantalla lo pinta junto
+ * al estado y al disparador del cierre. Un viaje sin fila en `trip_verdicts` se
+ * muestra **sin juzgar**, que es distinto de un `incompleto`.
+ */
+function JourneyTripList({ journey }: { journey: UnitJourney }) {
+  if (journey.trips.length === 0) return null;
+  return (
+    <ul
+      data-testid="journey-trips"
+      className="m-0 flex list-none flex-col gap-1 p-0 text-[12px]"
+    >
+      {journey.trips.map((trip) => (
+        <li
+          key={trip.tripId}
+          data-testid={`journey-trip-${trip.tripNumber}`}
+          className="flex flex-wrap items-center gap-2 rounded-[8px] border border-[var(--border)] bg-[var(--card)] px-2 py-1"
+        >
+          <span className="font-mono text-[12px] font-bold text-[var(--ink)]">
+            {formatTripFolio(trip.tripNumber)}
+          </span>
+          <span className="rounded-full bg-[var(--muted)] px-2 py-0.5 text-[10.5px] font-semibold text-[var(--ink)]">
+            {TRIP_STATUS_LABELS[trip.status] ?? trip.status}
+          </span>
+          <span
+            data-testid={`journey-trip-verdict-${trip.tripNumber}`}
+            className={`rounded-full px-2 py-0.5 text-[10.5px] font-semibold ${verdictClass(
+              trip.verdict,
+            )}`}
+          >
+            {verdictLabel(trip.verdict)}
+          </span>
+          {trip.closeSource !== null && (
+            <span
+              data-testid={`journey-trip-close-source-${trip.tripNumber}`}
+              className="text-[10.5px] text-[var(--ink-muted)]"
+            >
+              {CLOSE_SOURCE_LABELS[trip.closeSource] ?? trip.closeSource}
+            </span>
+          )}
+          <span className="tnum ml-auto text-[10.5px] text-[var(--ink-muted)]">
+            {trip.startedAt === null
+              ? 'sin salida'
+              : `salida ${formatClock(trip.startedAt, APP_TIMEZONE)}`}
+            {trip.closedAt === null
+              ? ''
+              : ` · cierre ${formatClock(trip.closedAt, APP_TIMEZONE)}`}
+          </span>
+        </li>
+      ))}
+    </ul>
+  );
+}
+
 /** Etiqueta y tono del estado del viaje; el estado sale de `/live` (AD-34). */
 const TRIP_STATUS_LABELS: Record<string, string> = {
   asignado: 'asignado',
@@ -374,6 +430,33 @@ function tripStatusClass(status: string): string {
     ? 'bg-[var(--ok-bg)] text-[var(--ok-fg)]'
     : 'bg-[var(--muted)] text-[var(--ink)]';
 }
+
+/**
+ * Veredicto de continuidad (`AD-38`, `AD-6`). Un viaje sin fila no está juzgado
+ * y lo dice: no existe el estado `pendiente` (`E05-REQ-60`).
+ */
+const VERDICT_LABELS: Record<string, string> = {
+  completo: 'completo',
+  incompleto: 'incompleto',
+  excluido: 'excluido',
+};
+
+function verdictLabel(verdict: string | null | undefined): string {
+  if (verdict === null || verdict === undefined) return 'sin juzgar';
+  return VERDICT_LABELS[verdict] ?? verdict;
+}
+
+function verdictClass(verdict: string | null | undefined): string {
+  if (verdict === 'completo') return 'bg-[var(--ok-bg)] text-[var(--ok-fg)]';
+  if (verdict === 'incompleto') return 'bg-[var(--warn-bg)] text-[var(--warn-fg)]';
+  return 'bg-[var(--muted)] text-[var(--ink-muted)]';
+}
+
+/** Cómo se cerró el viaje: el disparador es parte del juicio (`AD-37`). */
+const CLOSE_SOURCE_LABELS: Record<string, string> = {
+  manual: 'cierre manual',
+  automatico: 'cierre automático',
+};
 
 /**
  * Tarjeta del viaje en vivo (`E05-REQ-44`..`46`).
@@ -425,14 +508,24 @@ function TripLiveCard({
         <h3 className="m-0 text-[14px] font-bold tracking-[-0.01em]">
           Viaje {formatTripFolio(trip.tripNumber)} en vivo
         </h3>
-        <span
-          data-testid="trip-live-status"
-          className={`inline-flex items-center rounded-full px-2.5 py-0.5 text-[11px] font-bold ${tripStatusClass(
-            effectiveStatus,
-          )}`}
-        >
-          {TRIP_STATUS_LABELS[effectiveStatus] ?? effectiveStatus}
-        </span>
+        <div className="flex flex-wrap items-center gap-1.5">
+          <span
+            data-testid="trip-live-verdict"
+            className={`inline-flex items-center rounded-full px-2.5 py-0.5 text-[11px] font-bold ${verdictClass(
+              status?.verdict,
+            )}`}
+          >
+            {verdictLabel(status?.verdict)}
+          </span>
+          <span
+            data-testid="trip-live-status"
+            className={`inline-flex items-center rounded-full px-2.5 py-0.5 text-[11px] font-bold ${tripStatusClass(
+              effectiveStatus,
+            )}`}
+          >
+            {TRIP_STATUS_LABELS[effectiveStatus] ?? effectiveStatus}
+          </span>
+        </div>
       </div>
 
       {error !== null && (
@@ -1310,6 +1403,8 @@ export function MonitoreoPage() {
                       error={liveError}
                     />
                   )}
+
+                  <JourneyTripList journey={journey} />
 
                   {journey.entries.length === 0 ? (
                     <p

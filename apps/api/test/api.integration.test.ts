@@ -15,6 +15,8 @@ import {
   runCorralonCheck,
   runMuteStartCheck,
   runPendingStartCheck,
+  runUnclosedTripCheck,
+  runVerdictFreezeCheck,
 } from '../../worker/src/daily.js';
 
 const REPO_ROOT = path.resolve(import.meta.dirname, '../../..');
@@ -67,6 +69,7 @@ const MIGRATION_FILES = [
   { version: '202612110007', file: '202612110007_trip_live_next_stop_fk.sql' },
   { version: '202612110008', file: '202612110008_soft_refs_deploy_safety.sql' },
   { version: '202612110009', file: '202612110009_alerts_unit_time.sql' },
+  { version: '202612110010', file: '202612110010_trip_verdicts.sql' },
 ] as const;
 
 describe.skipIf(!TEST_DB_URL)('PostgreSQL 18 integration & concurrency suite', () => {
@@ -5069,8 +5072,9 @@ describe.skipIf(!TEST_DB_URL)('PostgreSQL 18 integration & concurrency suite', (
       expect(remainingStops.rows.map((row) => row.service_minutes)).toEqual([20]);
 
       // INV-15: `company_settings` conserva exactamente sus columnas, sin
-      // `empresa_id` ni ninguna otra llave de empresa. Las cuatro del
-      // seguimiento llegan con la historia 5.3 (`AD-39`).
+      // `empresa_id` ni ninguna otra llave de empresa. Los seis parámetros del
+      // seguimiento llegan con E05 (`AD-39`): cuatro en la 5.3 y los del
+      // veredicto en la 5.5.
       const companyColumns = await pool.query<{ column_name: string }>(
         `SELECT column_name
          FROM information_schema.columns
@@ -5097,6 +5101,8 @@ describe.skipIf(!TEST_DB_URL)('PostgreSQL 18 integration & concurrency suite', (
         'trade_name',
         'updated_at',
         'updated_by',
+        'verdict_min_coverage',
+        'verdict_reconciliation_hours',
       ]);
     } finally {
       await restoreCompany();
@@ -8224,5 +8230,930 @@ describe.skipIf(!TEST_DB_URL)('PostgreSQL 18 integration & concurrency suite', (
       }
     });
   });
+  });
+
+  /* ------------------------------------------------------------------ *
+   * E05-S5 — Cierre del viaje y veredicto de continuidad (E05-REQ-47..60)
+   * ------------------------------------------------------------------ */
+
+  describe('Cierre del viaje y veredicto (E05-REQ-47..60)', () => {
+    const TZ = 'America/Mexico_City';
+    const INTERNAL_TOKEN = 'itest-internal-token';
+    const CENTER = { lat: 21.10421, lng: -101.62184 };
+    const HOUR = 3_600_000;
+
+    let supervisorCookie: string;
+    let ownerCookie: string;
+    let userId: string;
+    let operatorId: string;
+    let corralonId: string;
+    let imeiSeq = 0;
+
+    const cookieFor = (token: string): Record<string, string> => ({
+      [SESSION_COOKIE_NAME]: token,
+    });
+
+    function forwarded(fixTime: string, imei: string, position: Record<string, unknown> = {}) {
+      return {
+        device: { id: 42, uniqueId: imei },
+        position: {
+          id: 918273,
+          deviceId: 42,
+          fixTime,
+          latitude: CENTER.lat,
+          longitude: CENTER.lng,
+          speed: 0,
+          course: 0,
+          valid: true,
+          ...position,
+        },
+      };
+    }
+
+    async function push(payload: unknown) {
+      return app.inject({
+        method: 'POST',
+        url: '/api/v1/internal/telemetry/positions',
+        headers: { 'x-internal-token': INTERNAL_TOKEN },
+        payload: payload as never,
+      });
+    }
+
+    async function createUnitWithDevice(code: string): Promise<{ unitId: string; imei: string }> {
+      imeiSeq += 1;
+      const imei = `3569380399${String(imeiSeq).padStart(5, '0')}`;
+      const unit = await pool.query<{ id: string }>(
+        `INSERT INTO units (code, plate) VALUES ($1, $2) RETURNING id`,
+        [code, `${code}-PL`],
+      );
+      const unitId = unit.rows[0]!.id;
+      await pool.query(`INSERT INTO devices (imei, unit_id) VALUES ($1, $2)`, [imei, unitId]);
+      return { unitId, imei };
+    }
+
+    async function nextTripNumber(date: string): Promise<number> {
+      const res = await pool.query<{ next: string | number }>(
+        `SELECT COALESCE(MAX(trip_number), 0) + 1 AS next
+           FROM trips
+          WHERE operational_date = $1::date`,
+        [date],
+      );
+      return Number(res.rows[0]!.next);
+    }
+
+    async function createTrip(options: {
+      unitId: string;
+      status?: 'asignado' | 'en_curso' | 'cerrado' | 'cancelado';
+      plannedDepartureAt: Date;
+      plannedReturnAt?: Date | null;
+      startedAt?: Date | null;
+      withRoute?: boolean;
+    }): Promise<string> {
+      const operationalDate = getTodayInTimezone(TZ, options.plannedDepartureAt);
+      const trip = await pool.query<{ id: string }>(
+        `INSERT INTO trips (
+           operational_date, trip_number, unit_id, operator_id, status,
+           planned_departure_at, planned_return_at, started_at, started_by,
+           start_source, created_by
+         )
+         VALUES ($1::date, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)
+         RETURNING id`,
+        [
+          operationalDate,
+          await nextTripNumber(operationalDate),
+          options.unitId,
+          operatorId,
+          options.status ?? 'en_curso',
+          options.plannedDepartureAt,
+          options.plannedReturnAt ?? null,
+          options.startedAt ?? null,
+          options.startedAt === undefined || options.startedAt === null ? null : userId,
+          options.startedAt === undefined || options.startedAt === null ? null : 'manual',
+          userId,
+        ],
+      );
+      const tripId = trip.rows[0]!.id;
+      if (options.withRoute !== false) {
+        await pool.query(
+          `INSERT INTO trip_planned_routes (
+             trip_id, version, is_current, order_mode, osrm_service, geometry, legs,
+             total_duration_seconds, total_distance_meters, service_seconds, computed_at
+           )
+           VALUES ($1, 1, true, 'propuesto', 'trip', $2::jsonb, '[]'::jsonb, 7200, 60000, 0, now())`,
+          [
+            tripId,
+            JSON.stringify([
+              { lat: CENTER.lat, lng: CENTER.lng },
+              { lat: CENTER.lat + 0.05, lng: CENTER.lng },
+            ]),
+          ],
+        );
+      }
+      return tripId;
+    }
+
+    /** Parada de entrega, con su pedido cuando se pide uno. */
+    async function addDeliveryStop(
+      tripId: string,
+      sequence: number,
+      options: { withOrder?: boolean; etaAt?: Date | null } = {},
+    ): Promise<{ stopId: string; orderId: string | null }> {
+      const stop = await pool.query<{ id: string }>(
+        `INSERT INTO trip_stops (
+           trip_id, sequence, stop_type, label, lat, lng, service_minutes, eta_at
+         )
+         VALUES ($1, $2, 'entrega', $3, $4, $5, 15, $6)
+         RETURNING id`,
+        [
+          tripId,
+          sequence,
+          `Parada ${sequence}`,
+          CENTER.lat + sequence * 0.01,
+          CENTER.lng + sequence * 0.01,
+          options.etaAt ?? null,
+        ],
+      );
+      const stopId = stop.rows[0]!.id;
+      if (!options.withOrder) return { stopId, orderId: null };
+
+      const customer = await pool.query<{ id: string }>(
+        `INSERT INTO customers (name, normalized_name, phone, created_by)
+         VALUES ('Cliente cierre', 'cliente cierre', '5550000000', $1) RETURNING id`,
+        [userId],
+      );
+      const point = await pool.query<{ id: string }>(
+        `INSERT INTO delivery_points (
+           customer_id, address_text, lat, lng, last_verified_at, created_by, updated_by
+         )
+         VALUES ($1, 'Calle de prueba', $2, $3, now(), $4, $4) RETURNING id`,
+        [customer.rows[0]!.id, CENTER.lat + sequence * 0.01, CENTER.lng + sequence * 0.01, userId],
+      );
+      const validation = await pool.query<{ id: string }>(
+        `INSERT INTO osrm_validations (
+           requested_by, origin_lat, origin_lng, dest_lat, dest_lng, outcome
+         )
+         VALUES ($1, $2, $3, $4, $5, 'ruta_disponible') RETURNING id`,
+        [userId, CENTER.lat, CENTER.lng, CENTER.lat + sequence * 0.01, CENTER.lng],
+      );
+      const order = await pool.query<{ id: string }>(
+        `INSERT INTO orders (
+           erp_folio, probable_delivery_date, customer_id, customer_name_snapshot,
+           delivery_point_id, delivery_address_snapshot, delivery_lat, delivery_lng,
+           contact_phone, delivery_window_text, dist_center_lat, dist_center_lng,
+           initial_eta_seconds, initial_distance_meters, osrm_snap_distance_meters,
+           osrm_validation_id, status, created_by
+         )
+         VALUES (
+           $1, CURRENT_DATE, $2, 'Cliente cierre', $3, 'Calle de prueba',
+           $4, $5, '5550000000', '09:00-18:00', $6, $7, 900, 5000, 10, $8, 'asignado', $9
+         )
+         RETURNING id`,
+        [
+          `CIERRE-${stopId.slice(0, 8)}`,
+          customer.rows[0]!.id,
+          point.rows[0]!.id,
+          CENTER.lat + sequence * 0.01,
+          CENTER.lng + sequence * 0.01,
+          CENTER.lat,
+          CENTER.lng,
+          validation.rows[0]!.id,
+          userId,
+        ],
+      );
+      const orderId = order.rows[0]!.id;
+      await pool.query(`INSERT INTO trip_stop_orders (trip_stop_id, order_id) VALUES ($1, $2)`, [
+        stopId,
+        orderId,
+      ]);
+      return { stopId, orderId };
+    }
+
+    async function addStopEntry(unitId: string, tripId: string, stopId: string, at: Date) {
+      await pool.query(
+        `INSERT INTO geofence_events (
+           unit_id, trip_id, geofence_kind, geofence_key, event, origin_time, point_id
+         )
+         VALUES ($1, $2, 'parada', $3, 'entrada', $4, $5)`,
+        [unitId, tripId, `parada:${stopId}`, at, crypto.randomUUID()],
+      );
+    }
+
+    async function insertPoint(options: {
+      unitId: string;
+      at: Date;
+      lat?: number;
+      lng?: number;
+      source?: 'localizador' | 'telefono';
+      valid?: boolean;
+    }) {
+      await pool.query(
+        `INSERT INTO telemetry_points (
+           unit_id, source, origin_time, lat, lng, speed_kmh, valid, content_hash
+         )
+         VALUES ($1, $2, $3, $4, $5, 20, $6, sha256(convert_to($7, 'UTF8')))`,
+        [
+          options.unitId,
+          options.source ?? 'localizador',
+          options.at,
+          options.lat ?? CENTER.lat,
+          options.lng ?? CENTER.lng,
+          options.valid ?? true,
+          `${options.unitId}:${options.source ?? 'localizador'}:${options.at.toISOString()}:${Math.random()}`,
+        ],
+      );
+    }
+
+    async function verdictOf(tripId: string) {
+      const res = await pool.query<{
+        verdict: string;
+        coverage_ratio: string | null;
+        threshold: string;
+        rule_version: number;
+        frozen_at: Date | null;
+        excluded_by: string | null;
+        exclusion_reason: string | null;
+        evidence: Record<string, unknown>;
+      }>(
+        `SELECT verdict, coverage_ratio, threshold, rule_version, frozen_at,
+                excluded_by, exclusion_reason, evidence
+           FROM trip_verdicts
+          WHERE trip_id = $1`,
+        [tripId],
+      );
+      return res.rows[0] ?? null;
+    }
+
+    async function tripRow(tripId: string) {
+      const res = await pool.query<{
+        status: string;
+        closed_at: Date | null;
+        closed_by: string | null;
+        close_source: string | null;
+      }>(`SELECT status, closed_at, closed_by, close_source FROM trips WHERE id = $1`, [tripId]);
+      return res.rows[0]!;
+    }
+
+    function close(tripId: string, body: Record<string, unknown> = {}) {
+      return app.inject({
+        method: 'POST',
+        url: `/api/v1/dispatch/trips/${tripId}/close`,
+        cookies: cookieFor(supervisorCookie),
+        payload: body as never,
+      });
+    }
+
+    function exclude(tripId: string, body: Record<string, unknown>) {
+      return app.inject({
+        method: 'POST',
+        url: `/api/v1/dispatch/trips/${tripId}/exclude`,
+        cookies: cookieFor(supervisorCookie),
+        payload: body as never,
+      });
+    }
+
+    beforeAll(async () => {
+      const partitionClient = await pool.connect();
+      try {
+        await ensureTelemetryPartitions(partitionClient, { now: new Date(), ahead: 2 });
+      } finally {
+        partitionClient.release();
+      }
+
+      const passwordHash = await hashPassword('CierreSupervisor123!');
+      const supervisor = await pool.query<{ id: string }>(
+        `INSERT INTO users (username, full_name, password_hash, role, status, must_change_password)
+         VALUES ('c.supervisor', 'Supervisora de Cierre', $1, 'supervisor', 'active', false)
+         RETURNING id`,
+        [passwordHash],
+      );
+      userId = supervisor.rows[0]!.id;
+      supervisorCookie = (await createSession(pool, userId))!.rawToken;
+
+      const owner = await pool.query<{ id: string }>(
+        `INSERT INTO users (username, full_name, password_hash, role, status, must_change_password)
+         VALUES ('c.dueno', 'Dueño de Cierre', $1, 'dueno', 'active', false)
+         RETURNING id`,
+        [passwordHash],
+      );
+      ownerCookie = (await createSession(pool, owner.rows[0]!.id))!.rawToken;
+
+      const operator = await pool.query<{ id: string }>(
+        `INSERT INTO operators (full_name) VALUES ('Operador de Cierre') RETURNING id`,
+      );
+      operatorId = operator.rows[0]!.id;
+
+      // El corralón de esta suite, en el centro de distribución de la prueba.
+      const corralon = await pool.query<{ id: string }>(
+        `INSERT INTO geofences (kind, name, lat, lng, radius_m)
+         VALUES ('corralon', 'Corralón de cierre', $1, $2, 200)
+         RETURNING id`,
+        [CENTER.lat, CENTER.lng],
+      );
+      corralonId = corralon.rows[0]!.id;
+      const center = await pool.query(`SELECT 1 FROM company_settings WHERE id = 1`);
+      if (center.rows.length === 0) {
+        await pool.query(`INSERT INTO company_settings (id) VALUES (1)`);
+      }
+      await pool.query(
+        `UPDATE company_settings
+            SET dist_center_lat = $1, dist_center_lng = $2
+          WHERE id = 1`,
+        [CENTER.lat, CENTER.lng],
+      );
+    });
+
+    it('cierra a mano con autor, hora, fuente y bitácora (E05-REQ-48)', async () => {
+      const { unitId } = await createUnitWithDevice('CIE-01');
+      const startedAt = new Date(Date.now() - 3 * HOUR);
+      const tripId = await createTrip({
+        unitId,
+        plannedDepartureAt: startedAt,
+        plannedReturnAt: new Date(startedAt.getTime() + 2 * HOUR),
+        startedAt,
+      });
+
+      const response = await close(tripId, { reason: 'Volvió antes' });
+      expect(response.statusCode).toBe(200);
+
+      const trip = await tripRow(tripId);
+      expect(trip.status).toBe('cerrado');
+      expect(trip.close_source).toBe('manual');
+      expect(trip.closed_by).toBe(userId);
+      expect(trip.closed_at).not.toBeNull();
+
+      const events = await pool.query<{ payload: Record<string, unknown> }>(
+        `SELECT payload FROM dispatch_events
+          WHERE entity_type = 'trip' AND entity_id = $1 AND event_type = 'trip_closed'`,
+        [tripId],
+      );
+      expect(events.rows).toHaveLength(1);
+      expect(events.rows[0]!.payload.reason).toBe('Volvió antes');
+
+      // El juicio se guarda en la misma transacción del cierre.
+      const verdict = await verdictOf(tripId);
+      expect(verdict).not.toBeNull();
+      expect(verdict!.rule_version).toBe(1);
+      expect(Number(verdict!.threshold)).toBeCloseTo(0.8, 4);
+    });
+
+    it('rechaza el cierre fuera de curso y el segundo cierre (E05-REQ-49)', async () => {
+      const { unitId } = await createUnitWithDevice('CIE-02');
+      const assigned = await createTrip({
+        unitId,
+        status: 'asignado',
+        plannedDepartureAt: new Date(Date.now() + HOUR),
+      });
+
+      const notClosable = await close(assigned, {});
+      expect(notClosable.statusCode).toBe(409);
+      expect(notClosable.json().code).toBe('TRIP_NOT_CLOSABLE');
+      expect((await tripRow(assigned)).status).toBe('asignado');
+
+      const another = await createUnitWithDevice('CIE-02B');
+      const notClosableTrip = assigned;
+      const startedAt = new Date(Date.now() - 2 * HOUR);
+      const tripId = await createTrip({
+        unitId: another.unitId,
+        plannedDepartureAt: startedAt,
+        plannedReturnAt: new Date(startedAt.getTime() + HOUR),
+        startedAt,
+      });
+      expect((await close(tripId, {})).statusCode).toBe(200);
+
+      const again = await close(tripId, {});
+      expect(again.statusCode).toBe(409);
+      expect(again.json().code).toBe('TRIP_ALREADY_CLOSED');
+      expect(notClosableTrip).toBe(assigned);
+    });
+
+    it('valida la hora del cierre declarada (E05-REQ-50)', async () => {
+      const { unitId } = await createUnitWithDevice('CIE-03');
+      const startedAt = new Date(Date.now() - 2 * HOUR);
+      const tripId = await createTrip({
+        unitId,
+        plannedDepartureAt: startedAt,
+        plannedReturnAt: new Date(startedAt.getTime() + HOUR),
+        startedAt,
+      });
+
+      const before = await close(tripId, {
+        closedAt: new Date(startedAt.getTime() - 60_000).toISOString(),
+      });
+      expect(before.statusCode).toBe(400);
+      expect(before.json().code).toBe('VALIDATION_ERROR');
+      expect(before.json().fields.closedAt).toBeTruthy();
+
+      const future = await close(tripId, {
+        closedAt: new Date(Date.now() + HOUR).toISOString(),
+      });
+      expect(future.statusCode).toBe(400);
+      expect(future.json().fields.closedAt).toBeTruthy();
+
+      // El viaje sigue intacto después de los dos rechazos.
+      expect((await tripRow(tripId)).status).toBe('en_curso');
+    });
+
+    it('solo el supervisor cierra y opera la exclusión (AD-14)', async () => {
+      const { unitId } = await createUnitWithDevice('CIE-04');
+      const startedAt = new Date(Date.now() - 2 * HOUR);
+      const tripId = await createTrip({
+        unitId,
+        plannedDepartureAt: startedAt,
+        plannedReturnAt: new Date(startedAt.getTime() + HOUR),
+        startedAt,
+      });
+
+      const ownerClose = await app.inject({
+        method: 'POST',
+        url: `/api/v1/dispatch/trips/${tripId}/close`,
+        cookies: cookieFor(ownerCookie),
+        payload: {},
+      });
+      expect(ownerClose.statusCode).toBe(403);
+      expect((await tripRow(tripId)).status).toBe('en_curso');
+    });
+
+    it('cierra solo al volver al corralón con la hora del punto y sin bitácora (E05-REQ-51, E05-REQ-52, INV-5)', async () => {
+      const { unitId, imei } = await createUnitWithDevice('CIE-05');
+      const startedAt = new Date(Date.now() - 4 * HOUR);
+      const tripId = await createTrip({
+        unitId,
+        plannedDepartureAt: startedAt,
+        // Regreso hace una hora: la entrada de ahora cae dentro de la compuerta.
+        plannedReturnAt: new Date(Date.now() - HOUR),
+        startedAt,
+      });
+
+      const first = new Date(Date.now() - 8 * 60_000);
+      const second = new Date(Date.now() - 1 * 60_000);
+      expect((await push(forwarded(first.toISOString(), imei))).statusCode).toBe(200);
+      // Con un punto no hay permanencia: el viaje sigue en curso.
+      expect((await tripRow(tripId)).status).toBe('en_curso');
+
+      expect((await push(forwarded(second.toISOString(), imei))).statusCode).toBe(200);
+
+      const trip = await tripRow(tripId);
+      expect(trip.status).toBe('cerrado');
+      expect(trip.close_source).toBe('automatico');
+      expect(trip.closed_by).toBeNull();
+      // La hora del hecho es la del punto que completó la evidencia.
+      expect(trip.closed_at!.toISOString()).toBe(second.toISOString());
+
+      const events = await pool.query(
+        `SELECT 1 FROM dispatch_events
+          WHERE entity_type = 'trip' AND entity_id = $1`,
+        [tripId],
+      );
+      expect(events.rows).toHaveLength(0);
+      expect(await verdictOf(tripId)).not.toBeNull();
+    });
+
+    it('confirma el punto aunque el cierre automático falle (E05-REQ-51)', async () => {
+      const { unitId, imei } = await createUnitWithDevice('CIE-05B');
+      const startedAt = new Date(Date.now() - 4 * HOUR);
+      const tripId = await createTrip({
+        unitId,
+        plannedDepartureAt: startedAt,
+        plannedReturnAt: new Date(Date.now() - HOUR),
+        startedAt,
+      });
+
+      // El cierre se fuerza a fallar con un disparador: la señal llega después
+      // del commit y su excepción no puede revertir el punto que la produjo
+      // (`INV-6`, `E05-REQ-51`). La recuperación horaria lo reintenta luego.
+      await pool.query(
+        `CREATE FUNCTION itest_fail_close() RETURNS trigger AS $$
+         BEGIN
+           RAISE EXCEPTION 'simulated automatic close failure';
+         END $$ LANGUAGE plpgsql`,
+      );
+      await pool.query(
+        `CREATE TRIGGER itest_fail_close BEFORE UPDATE ON trips
+           FOR EACH ROW
+           WHEN (OLD.id = '${tripId}'::uuid AND NEW.status = 'cerrado')
+         EXECUTE FUNCTION itest_fail_close()`,
+      );
+
+      let second: Date;
+      try {
+        const first = new Date(Date.now() - 8 * 60_000);
+        second = new Date(Date.now() - 1 * 60_000);
+        expect((await push(forwarded(first.toISOString(), imei))).statusCode).toBe(200);
+        const response = await push(forwarded(second.toISOString(), imei));
+        expect(response.statusCode).toBe(200);
+        expect(response.json().accepted).toBe(1);
+      } finally {
+        await pool.query('DROP TRIGGER IF EXISTS itest_fail_close ON trips');
+        await pool.query('DROP FUNCTION IF EXISTS itest_fail_close()');
+      }
+
+      // El viaje sigue abierto —el cierre no ocurrió— pero el punto es historia.
+      expect((await tripRow(tripId)).status).toBe('en_curso');
+      const stored = await pool.query(
+        `SELECT 1 FROM telemetry_points WHERE unit_id = $1 AND origin_time = $2`,
+        [unitId, second],
+      );
+      expect(stored.rows).toHaveLength(1);
+    });
+
+    it('sugiere el cierre antes de la compuerta y cierra en ella (E05-REQ-53)', async () => {
+      const early = await createUnitWithDevice('CIE-06');
+      const earlyStart = new Date(Date.now() - 60 * 60_000);
+      const earlyTrip = await createTrip({
+        unitId: early.unitId,
+        plannedDepartureAt: earlyStart,
+        // Dos horas de viaje que regresa en una hora: la compuerta es a +30 min.
+        plannedReturnAt: new Date(earlyStart.getTime() + 2 * HOUR),
+        startedAt: earlyStart,
+      });
+
+      await push(forwarded(new Date(Date.now() - 6 * 60_000).toISOString(), early.imei));
+      await push(forwarded(new Date(Date.now() - 1 * 60_000).toISOString(), early.imei));
+
+      expect((await tripRow(earlyTrip)).status).toBe('en_curso');
+      const suggestion = await pool.query<{ detail: Record<string, unknown> }>(
+        `SELECT detail FROM alerts
+          WHERE type = 'cierre_sugerido' AND status = 'activa' AND trip_id = $1`,
+        [earlyTrip],
+      );
+      expect(suggestion.rows).toHaveLength(1);
+      expect(suggestion.rows[0]!.detail.gateAt).toBeTruthy();
+
+      // La misma unidad registra otra entrada después de la compuerta: un viaje
+      // nuevo con el regreso hace una hora cierra al completar la permanencia.
+      const unit = await createUnitWithDevice('CIE-07');
+      const start = new Date(Date.now() - 4 * HOUR);
+      const tripId = await createTrip({
+        unitId: unit.unitId,
+        plannedDepartureAt: start,
+        plannedReturnAt: new Date(Date.now() - HOUR),
+        startedAt: start,
+      });
+      await push(forwarded(new Date(Date.now() - 9 * 60_000).toISOString(), unit.imei));
+      await push(forwarded(new Date(Date.now() - 2 * 60_000).toISOString(), unit.imei));
+
+      expect((await tripRow(tripId)).status).toBe('cerrado');
+    });
+
+    it('abre envíos abiertos con paradas y pedidos sin impedir el cierre (E05-REQ-55)', async () => {
+      const { unitId } = await createUnitWithDevice('CIE-08');
+      const startedAt = new Date(Date.now() - 3 * HOUR);
+      const tripId = await createTrip({
+        unitId,
+        plannedDepartureAt: startedAt,
+        plannedReturnAt: new Date(startedAt.getTime() + 2 * HOUR),
+        startedAt,
+      });
+      const visited = await addDeliveryStop(tripId, 1, { withOrder: true });
+      const missed = await addDeliveryStop(tripId, 2, { withOrder: true });
+      await addStopEntry(unitId, tripId, visited.stopId, new Date(Date.now() - 2 * HOUR));
+
+      const response = await close(tripId, { reason: 'Fin del turno' });
+      expect(response.statusCode).toBe(200);
+
+      const alert = await pool.query<{ detail: Record<string, unknown> }>(
+        `SELECT detail FROM alerts
+          WHERE type = 'envios_abiertos' AND status = 'activa' AND trip_id = $1`,
+        [tripId],
+      );
+      expect(alert.rows).toHaveLength(1);
+      const detail = alert.rows[0]!.detail as {
+        stopCount: number;
+        stops: Array<{ stopId: string; orderIds: string[] }>;
+      };
+      expect(detail.stopCount).toBe(1);
+      expect(detail.stops[0]!.stopId).toBe(missed.stopId);
+      expect(detail.stops[0]!.orderIds).toEqual([missed.orderId]);
+    });
+
+    it('guarda el veredicto con cobertura, umbral y versión (E05-REQ-56)', async () => {
+      const { unitId } = await createUnitWithDevice('CIE-09');
+      const startedAt = new Date(Date.now() - 4 * HOUR);
+      const closedAt = new Date(Date.now() - 2 * HOUR);
+      const tripId = await createTrip({
+        unitId,
+        plannedDepartureAt: startedAt,
+        plannedReturnAt: closedAt,
+        startedAt,
+      });
+      // Una hora y cincuenta minutos de puntos cada cinco minutos: > 80 % de las
+      // doce celdas de la ventana de dos horas.
+      for (let minute = 0; minute < 110; minute += 5) {
+        await insertPoint({ unitId, at: new Date(startedAt.getTime() + minute * 60_000) });
+      }
+
+      expect((await close(tripId, { closedAt: closedAt.toISOString() })).statusCode).toBe(200);
+
+      const verdict = await verdictOf(tripId);
+      expect(verdict!.verdict).toBe('completo');
+      expect(Number(verdict!.coverage_ratio)).toBeGreaterThanOrEqual(0.8);
+      expect(Number(verdict!.threshold)).toBeCloseTo(0.8, 4);
+      expect(verdict!.rule_version).toBe(1);
+      expect(verdict!.evidence).toMatchObject({ rule: 'coverage-cells', cells: 12 });
+    });
+
+    it('nunca declara completo un viaje cuya ruta dejó de existir (E05-REQ-56)', async () => {
+      const { unitId, imei } = await createUnitWithDevice('CIE-10');
+      const startedAt = new Date(Date.now() - 4 * HOUR);
+      const closedAt = new Date(Date.now() - 2 * HOUR);
+      const tripId = await createTrip({
+        unitId,
+        plannedDepartureAt: startedAt,
+        plannedReturnAt: closedAt,
+        startedAt,
+      });
+      for (let minute = 0; minute < 110; minute += 5) {
+        await insertPoint({ unitId, at: new Date(startedAt.getTime() + minute * 60_000) });
+      }
+      expect((await close(tripId, { closedAt: closedAt.toISOString() })).statusCode).toBe(200);
+      expect((await verdictOf(tripId))!.verdict).toBe('completo');
+
+      // Sin ruta vigente el juicio se corrige: nunca se declara completo.
+      await pool.query(`DELETE FROM trip_planned_routes WHERE trip_id = $1`, [tripId]);
+      const late = new Date(startedAt.getTime() + 100 * 60_000);
+      expect((await push(forwarded(late.toISOString(), imei))).statusCode).toBe(200);
+
+      const verdict = await verdictOf(tripId);
+      expect(verdict!.verdict).toBe('incompleto');
+      expect(verdict!.evidence).toMatchObject({ hasRoute: false });
+    });
+
+    it('excluye el viaje cancelado y el que decide el supervisor (E05-REQ-57)', async () => {
+      const { unitId } = await createUnitWithDevice('CIE-11');
+      const cancelled = await createTrip({
+        unitId,
+        status: 'asignado',
+        plannedDepartureAt: new Date(Date.now() + HOUR),
+      });
+      const cancelResponse = await app.inject({
+        method: 'POST',
+        url: `/api/v1/dispatch/trips/${cancelled}/cancel`,
+        cookies: cookieFor(supervisorCookie),
+        payload: { reason: 'Cliente cerró' },
+      });
+      expect(cancelResponse.statusCode).toBe(200);
+
+      const cancelledVerdict = await verdictOf(cancelled);
+      expect(cancelledVerdict).toMatchObject({
+        verdict: 'excluido',
+        excluded_by: null,
+        exclusion_reason: 'cancelado',
+      });
+      expect(cancelledVerdict!.frozen_at).not.toBeNull();
+
+      const startedAt = new Date(Date.now() - 2 * HOUR);
+      const closedUnit = await createUnitWithDevice('CIE-11B');
+      const closedTrip = await createTrip({
+        unitId: closedUnit.unitId,
+        plannedDepartureAt: startedAt,
+        plannedReturnAt: new Date(startedAt.getTime() + HOUR),
+        startedAt,
+      });
+      expect((await close(closedTrip, {})).statusCode).toBe(200);
+
+      const excluded = await exclude(closedTrip, { reason: 'Equipo de prueba' });
+      expect(excluded.statusCode).toBe(200);
+      const manual = await verdictOf(closedTrip);
+      expect(manual).toMatchObject({
+        verdict: 'excluido',
+        excluded_by: userId,
+        exclusion_reason: 'Equipo de prueba',
+      });
+      expect(manual!.frozen_at).not.toBeNull();
+
+      // Solo un viaje cerrado se excluye, y el motivo es obligatorio.
+      const open = await createTrip({
+        unitId: await createUnitWithDevice('CIE-12').then((unit) => unit.unitId),
+        status: 'asignado',
+        plannedDepartureAt: new Date(Date.now() + HOUR),
+      });
+      const notExcludable = await exclude(open, { reason: 'Sin cerrar' });
+      expect(notExcludable.statusCode).toBe(409);
+      expect(notExcludable.json().code).toBe('TRIP_NOT_EXCLUDABLE');
+
+      const noReason = await exclude(closedTrip, { reason: '   ' });
+      expect(noReason.statusCode).toBe(400);
+      expect(noReason.json().fields.reason).toBeTruthy();
+    });
+
+    it('no reescribe un veredicto congelado al excluirlo (E05-REQ-57, E05-REQ-59)', async () => {
+      const { unitId } = await createUnitWithDevice('CIE-11C');
+      const startedAt = new Date(Date.now() - 2 * HOUR);
+      const tripId = await createTrip({
+        unitId,
+        plannedDepartureAt: startedAt,
+        plannedReturnAt: new Date(startedAt.getTime() + HOUR),
+        startedAt,
+      });
+      expect((await close(tripId, {})).statusCode).toBe(200);
+
+      // La ventana de reconciliación venció: el juicio guardado es historia.
+      await pool.query(`UPDATE trip_verdicts SET frozen_at = now() WHERE trip_id = $1`, [tripId]);
+      const before = await verdictOf(tripId);
+
+      const rejected = await exclude(tripId, { reason: 'Fuera de plazo' });
+      expect(rejected.statusCode).toBe(409);
+      expect(rejected.json().code).toBe('TRIP_NOT_EXCLUDABLE');
+
+      const after = await verdictOf(tripId);
+      expect(after).toMatchObject({
+        verdict: before!.verdict,
+        excluded_by: null,
+        exclusion_reason: null,
+      });
+      expect(after!.frozen_at!.toISOString()).toBe(before!.frozen_at!.toISOString());
+    });
+
+    it('cierra una sola vez con dos cierres en carrera (E05-REQ-47, E05-REQ-49)', async () => {
+      const { unitId } = await createUnitWithDevice('CIE-19');
+      const startedAt = new Date(Date.now() - 2 * HOUR);
+      const tripId = await createTrip({
+        unitId,
+        plannedDepartureAt: startedAt,
+        plannedReturnAt: new Date(startedAt.getTime() + HOUR),
+        startedAt,
+      });
+
+      const responses = await Promise.all([close(tripId, {}), close(tripId, {})]);
+      const statuses = responses.map((response) => response.statusCode).sort();
+      expect(statuses).toEqual([200, 409]);
+      const rejected = responses.find((response) => response.statusCode === 409)!;
+      expect(rejected.json().code).toBe('TRIP_ALREADY_CLOSED');
+
+      // El viaje quedó cerrado una sola vez: una hora de cierre, un autor y una
+      // sola fila de bitácora y de veredicto.
+      const trip = await tripRow(tripId);
+      expect(trip.status).toBe('cerrado');
+      expect(trip.close_source).toBe('manual');
+      expect(trip.closed_by).toBe(userId);
+
+      const events = await pool.query(
+        `SELECT 1 FROM dispatch_events
+          WHERE entity_type = 'trip' AND entity_id = $1 AND event_type = 'trip_closed'`,
+        [tripId],
+      );
+      expect(events.rows).toHaveLength(1);
+      const verdicts = await pool.query(`SELECT 1 FROM trip_verdicts WHERE trip_id = $1`, [tripId]);
+      expect(verdicts.rows).toHaveLength(1);
+    });
+
+    it('recalcula el veredicto con telemetría atrasada (E05-REQ-58)', async () => {
+      const { unitId, imei } = await createUnitWithDevice('CIE-13');
+      const startedAt = new Date(Date.now() - 4 * HOUR);
+      const closedAt = new Date(startedAt.getTime() + 2 * HOUR);
+      const tripId = await createTrip({
+        unitId,
+        plannedDepartureAt: startedAt,
+        plannedReturnAt: closedAt,
+        startedAt,
+      });
+      // Solo la primera mitad del viaje: seis de doce celdas.
+      for (let minute = 0; minute < 55; minute += 5) {
+        await insertPoint({ unitId, at: new Date(startedAt.getTime() + minute * 60_000) });
+      }
+      expect((await close(tripId, { closedAt: closedAt.toISOString() })).statusCode).toBe(200);
+      expect((await verdictOf(tripId))!.verdict).toBe('incompleto');
+
+      // Los puntos que faltaban llegan atrasados por el push.
+      for (let minute = 60; minute < 115; minute += 5) {
+        const at = new Date(startedAt.getTime() + minute * 60_000);
+        expect((await push(forwarded(at.toISOString(), imei))).statusCode).toBe(200);
+      }
+
+      const verdict = await verdictOf(tripId);
+      expect(verdict!.verdict).toBe('completo');
+      expect(verdict!.frozen_at).toBeNull();
+      // El viaje no se reabrió: sigue cerrado con su hora original.
+      const trip = await tripRow(tripId);
+      expect(trip.status).toBe('cerrado');
+      expect(trip.closed_at!.toISOString()).toBe(closedAt.toISOString());
+    });
+
+    it('congela el veredicto al vencer la ventana y deja de recalcularlo (E05-REQ-59)', async () => {
+      const { unitId, imei } = await createUnitWithDevice('CIE-14');
+      const startedAt = new Date(Date.now() - 82 * HOUR);
+      const closedAt = new Date(Date.now() - 80 * HOUR);
+      const tripId = await createTrip({
+        unitId,
+        plannedDepartureAt: startedAt,
+        plannedReturnAt: closedAt,
+        startedAt,
+      });
+      for (let minute = 0; minute < 55; minute += 5) {
+        await insertPoint({ unitId, at: new Date(startedAt.getTime() + minute * 60_000) });
+      }
+      expect((await close(tripId, { closedAt: closedAt.toISOString() })).statusCode).toBe(200);
+      expect((await verdictOf(tripId))!.verdict).toBe('incompleto');
+
+      const frozen = await runVerdictFreezeCheck({ pool });
+      expect(frozen.frozen).toBeGreaterThanOrEqual(1);
+      const afterFreeze = await verdictOf(tripId);
+      expect(afterFreeze!.frozen_at).not.toBeNull();
+
+      // Un punto atrasado entra a la historia pero ya no mueve el juicio.
+      const late = new Date(startedAt.getTime() + 70 * 60_000);
+      expect((await push(forwarded(late.toISOString(), imei))).statusCode).toBe(200);
+      expect((await verdictOf(tripId))!.verdict).toBe('incompleto');
+    });
+
+    it('abre viaje_sin_cerrar a las dos horas y lo omite con sugerencia activa (E05-REQ-54)', async () => {
+      const withoutSuggestion = await createUnitWithDevice('CIE-15');
+      const start = new Date(Date.now() - 5 * HOUR);
+      const tripId = await createTrip({
+        unitId: withoutSuggestion.unitId,
+        plannedDepartureAt: start,
+        plannedReturnAt: new Date(Date.now() - 3 * HOUR),
+        startedAt: start,
+      });
+
+      const withSuggestion = await createUnitWithDevice('CIE-16');
+      const suggestedStart = new Date(Date.now() - 5 * HOUR);
+      const suggestedTrip = await createTrip({
+        unitId: withSuggestion.unitId,
+        plannedDepartureAt: suggestedStart,
+        plannedReturnAt: new Date(Date.now() - 3 * HOUR),
+        startedAt: suggestedStart,
+      });
+      await pool.query(
+        `INSERT INTO alerts (type, status, unit_id, trip_id, origin_time, dedupe_key, detail, seq)
+         SELECT 'cierre_sugerido', 'activa', $1, $2, now(), $3, '{}'::jsonb, last_seq
+           FROM (SELECT last_seq FROM telemetry_stream_seq WHERE id = 1) AS counter`,
+        [withSuggestion.unitId, suggestedTrip, `cierre_sugerido:${suggestedTrip}`],
+      );
+
+      await runUnclosedTripCheck({ pool });
+
+      const opened = await pool.query(
+        `SELECT 1 FROM alerts
+          WHERE type = 'viaje_sin_cerrar' AND status = 'activa' AND trip_id = $1`,
+        [tripId],
+      );
+      expect(opened.rows).toHaveLength(1);
+      expect(await verdictOf(tripId)).toBeNull();
+
+      const skipped = await pool.query(
+        `SELECT 1 FROM alerts
+          WHERE type = 'viaje_sin_cerrar' AND trip_id = $1`,
+        [suggestedTrip],
+      );
+      expect(skipped.rows).toHaveLength(0);
+    });
+
+    it('lee el cierre y el veredicto en la jornada y en el viaje en vivo (E05-REQ-56, E05-REQ-60)', async () => {
+      const { unitId } = await createUnitWithDevice('CIE-17');
+      const startedAt = new Date(Date.now() - 2 * HOUR);
+      const tripId = await createTrip({
+        unitId,
+        plannedDepartureAt: startedAt,
+        plannedReturnAt: new Date(startedAt.getTime() + HOUR),
+        startedAt,
+      });
+      expect((await close(tripId, {})).statusCode).toBe(200);
+
+      // Un segundo viaje sin fila en `trip_verdicts`: la jornada lo muestra sin
+      // juzgar, que es distinto de un incompleto (E05-REQ-60).
+      const unjudgedUnit = await createUnitWithDevice('CIE-18');
+      const unjudged = await createTrip({
+        unitId: unjudgedUnit.unitId,
+        plannedDepartureAt: new Date(Date.now() + HOUR),
+        withRoute: false,
+        status: 'asignado',
+      });
+
+      const date = getTodayInTimezone(TZ);
+      const journey = await app.inject({
+        method: 'GET',
+        url: `/api/v1/telemetry/units/${unitId}/journey?date=${date}`,
+        cookies: cookieFor(ownerCookie),
+      });
+      expect(journey.statusCode).toBe(200);
+      const trip = journey
+        .json()
+        .trips.find((candidate: { tripId: string }) => candidate.tripId === tripId);
+      expect(trip).toMatchObject({
+        status: 'cerrado',
+        closeSource: 'manual',
+        verdict: 'incompleto',
+      });
+
+      const unjudgedJourney = await app.inject({
+        method: 'GET',
+        url: `/api/v1/telemetry/units/${unjudgedUnit.unitId}/journey?date=${date}`,
+        cookies: cookieFor(ownerCookie),
+      });
+      const unjudgedTrip = unjudgedJourney
+        .json()
+        .trips.find((candidate: { tripId: string }) => candidate.tripId === unjudged);
+      expect(unjudgedTrip).toMatchObject({ verdict: null, closeSource: null });
+
+      const live = await app.inject({
+        method: 'GET',
+        url: `/api/v1/telemetry/trips/${tripId}/live`,
+        cookies: cookieFor(ownerCookie),
+      });
+      expect(live.statusCode).toBe(200);
+      expect(live.json()).toMatchObject({ status: 'cerrado', verdict: 'incompleto' });
+      expect(typeof live.json().coverageRatio).toBe('number');
+    });
   });
 });

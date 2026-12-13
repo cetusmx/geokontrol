@@ -2,7 +2,7 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import { Pool } from 'pg';
 import { DEFAULT_APP_TIMEZONE, SWEEP_INTERVAL_MINUTES } from '@geokontrol/telemetry';
-import { runCorralonCheck, runMuteStartCheck, runPendingStartCheck } from './daily.js';
+import { runCorralonCheck, runMuteStartCheck, runOpenShipmentsCheck, runPendingCloseCheck, runPendingStartCheck, runUnclosedTripCheck, runVerdictFreezeCheck } from './daily.js';
 import { runPartitionMaintenance } from './partitions.js';
 import { runSweepOnce } from './sweep.js';
 import { createStartTripNotifierFromEnv } from './start-trip-client.js';
@@ -12,6 +12,14 @@ const HEARTBEAT_INTERVAL_MS = 60_000;
 const PARTITION_INTERVAL_MS = 24 * 60 * 60 * 1000;
 /** El aviso de corralón es idempotente, así que se reintenta cada hora. */
 const CORRALON_CHECK_INTERVAL_MS = 60 * 60 * 1000;
+/**
+ * Los trabajos del cierre también son idempotentes y baratos: cada hora
+ * reintentan lo que falló —un cierre automático perdido, el aviso de un viaje
+ * que no volvió, la resolución de envíos abiertos— sin esperar al día siguiente.
+ */
+const HOURLY_INTERVAL_MS = 60 * 60 * 1000;
+/** El congelamiento del veredicto es diario, fuera del horario operativo. */
+const VERDICT_FREEZE_INTERVAL_MS = 24 * 60 * 60 * 1000;
 
 function log(level: 'info' | 'debug' | 'warn' | 'error', event: string, extra = {}): void {
   console.log(JSON.stringify({ level, event, timestamp: new Date().toISOString(), ...extra }));
@@ -152,6 +160,62 @@ async function main(): Promise<void> {
     }
   };
 
+  /** Cierres automáticos que se perdieron después de registrar la entrada. */
+  const pendingCloses = async (): Promise<void> => {
+    try {
+      await runPendingCloseCheck({
+        pool,
+        log: (extra) => log('info', 'telemetry_pending_close', extra),
+      });
+    } catch (err) {
+      log('error', 'telemetry_pending_close_crashed', {
+        message: err instanceof Error ? err.message : String(err),
+      });
+    }
+  };
+
+  /** Viajes que pasaron dos horas de su regreso sin cerrar (`E05-REQ-54`). */
+  const unclosedTrips = async (): Promise<void> => {
+    try {
+      await runUnclosedTripCheck({
+        pool,
+        log: (extra) => log('info', 'telemetry_unclosed_trip', extra),
+      });
+    } catch (err) {
+      log('error', 'telemetry_unclosed_trip_crashed', {
+        message: err instanceof Error ? err.message : String(err),
+      });
+    }
+  };
+
+  /** Envíos abiertos que la evidencia tardía ya cerró (`E05-REQ-55`). */
+  const openShipments = async (): Promise<void> => {
+    try {
+      await runOpenShipmentsCheck({
+        pool,
+        log: (extra) => log('info', 'telemetry_open_shipments', extra),
+      });
+    } catch (err) {
+      log('error', 'telemetry_open_shipments_crashed', {
+        message: err instanceof Error ? err.message : String(err),
+      });
+    }
+  };
+
+  /** Congelamiento diario del veredicto (`E05-REQ-59`). */
+  const freezeVerdicts = async (): Promise<void> => {
+    try {
+      await runVerdictFreezeCheck({
+        pool,
+        log: (extra) => log('info', 'telemetry_verdict_freeze', extra),
+      });
+    } catch (err) {
+      log('error', 'telemetry_verdict_freeze_crashed', {
+        message: err instanceof Error ? err.message : String(err),
+      });
+    }
+  };
+
   log('info', 'worker_started', {
     sweepEnabled: traccar !== null,
     sweepIntervalMinutes: SWEEP_INTERVAL_MINUTES,
@@ -176,11 +240,19 @@ async function main(): Promise<void> {
   void corralonCheck();
   void pendingStarts();
   void muteStarts();
+  void pendingCloses();
+  void unclosedTrips();
+  void openShipments();
+  void freezeVerdicts();
   const sweepTimer = setInterval(() => void sweep(), SWEEP_INTERVAL_MINUTES * 60_000);
   const partitionTimer = setInterval(() => void ensurePartitions(), PARTITION_INTERVAL_MS);
   const corralonTimer = setInterval(() => void corralonCheck(), CORRALON_CHECK_INTERVAL_MS);
   const pendingStartTimer = setInterval(() => void pendingStarts(), CORRALON_CHECK_INTERVAL_MS);
   const muteStartTimer = setInterval(() => void muteStarts(), CORRALON_CHECK_INTERVAL_MS);
+  const pendingCloseTimer = setInterval(() => void pendingCloses(), HOURLY_INTERVAL_MS);
+  const unclosedTripTimer = setInterval(() => void unclosedTrips(), HOURLY_INTERVAL_MS);
+  const openShipmentsTimer = setInterval(() => void openShipments(), HOURLY_INTERVAL_MS);
+  const verdictFreezeTimer = setInterval(() => void freezeVerdicts(), VERDICT_FREEZE_INTERVAL_MS);
 
   const heartbeatTimer = setInterval(() => {
     log('debug', 'worker_heartbeat');
@@ -192,6 +264,10 @@ async function main(): Promise<void> {
     clearInterval(corralonTimer);
     clearInterval(pendingStartTimer);
     clearInterval(muteStartTimer);
+    clearInterval(pendingCloseTimer);
+    clearInterval(unclosedTripTimer);
+    clearInterval(openShipmentsTimer);
+    clearInterval(verdictFreezeTimer);
     clearInterval(heartbeatTimer);
     await pool.end();
     process.exit(0);

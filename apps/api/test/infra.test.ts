@@ -501,6 +501,35 @@ describe('Infrastructure, INV-15 DDL, and OSRM isolation', () => {
     // La migración no reescribe la tabla ni la semántica de las alertas.
     expect(sql).not.toContain('ALTER TABLE');
   });
+
+  it('crea el veredicto del viaje con su exclusión coherente y el cierre (AD-37, AD-38)', async () => {
+    const migrationsDir = path.join(REPO_ROOT, 'infra', 'migrations');
+    const sql = await fs.readFile(
+      path.join(migrationsDir, '202612110010_trip_verdicts.sql'),
+      'utf8',
+    );
+
+    expect(sql).toContain('-- migrate:up');
+    expect(sql).toContain('-- migrate:down');
+    expect(sql.toLowerCase()).not.toContain('empresa_id');
+    // La tabla del juicio, con sus llaves y el CHECK de exclusión coherente.
+    expect(sql).toContain('CREATE TABLE trip_verdicts');
+    expect(sql).toContain('CONSTRAINT trip_verdicts_exclusion_coherent CHECK');
+    expect(sql).toContain("verdict <> 'excluido' AND exclusion_reason IS NULL AND excluded_by IS NULL");
+    // El cierre del viaje: autor, disparador y la coherencia con `closed_at`.
+    expect(sql).toContain('ADD COLUMN closed_by UUID REFERENCES users(id)');
+    expect(sql).toContain("ADD COLUMN close_source TEXT");
+    expect(sql).toContain('ADD CONSTRAINT trips_close_coherent CHECK');
+    expect(sql).toContain('RAISE EXCEPTION');
+    // Los dos parámetros del veredicto, con su rango.
+    expect(sql).toContain('verdict_min_coverage NUMERIC(5, 4) NOT NULL DEFAULT 0.8000');
+    expect(sql).toContain('verdict_reconciliation_hours INTEGER NOT NULL DEFAULT 72');
+    expect(sql).toContain('CREATE INDEX trips_unit_started_idx ON trips (unit_id, started_at)');
+    // El `down` revierte todo lo que el `up` creó.
+    expect(sql).toContain('DROP TABLE IF EXISTS trip_verdicts');
+    expect(sql).toContain('DROP CONSTRAINT IF EXISTS trips_close_coherent');
+    expect(sql).toContain('DROP COLUMN IF EXISTS verdict_min_coverage');
+  });
 });
 
 describe('Password scrypt hashing & migration guard', () => {
@@ -566,6 +595,7 @@ describe('Password scrypt hashing & migration guard', () => {
               { version: '202612110007' },
               { version: '202612110008' },
               { version: '202612110009' },
+              { version: '202612110010' },
             ],
           }),
         } as never,

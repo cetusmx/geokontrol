@@ -142,6 +142,9 @@ interface TripRecord {
   cancelled_by: string | null;
   cancel_reason: string | null;
   created_by: string;
+  /** Disparador del cierre (`AD-37`); nulo en un viaje que no se cerró. */
+  close_source?: string | null;
+  closed_by?: string | null;
 }
 
 interface NoticeRecord {
@@ -246,6 +249,17 @@ function createTripPool() {
     seq: number;
   }> = [];
   const telemetryPoints: Array<{ unit_id: string; origin_time: Date; valid: boolean }> = [];
+  /** Juicio guardado del viaje (`trip_verdicts`), que el cierre y la anulación escriben. */
+  const verdicts = new Map<
+    string,
+    {
+      verdict: string;
+      coverage_ratio: number | null;
+      threshold: number;
+      rule_version: number;
+      frozen_at: Date | null;
+    }
+  >();
   const incidents: Array<{
     incident_type: string;
     severity: string;
@@ -904,19 +918,111 @@ function createTripPool() {
         'INSERT INTO dispatch_events (entity_type, entity_id, event_type, payload, author_id)',
       )
     ) {
+      // El cierre del paquete (`E05`) fija `event_type` en la sentencia; el
+      // despacho lo manda como parámetro. Ambos llegan a la misma bitácora.
+      const literalClose = normalized.includes("'trip_closed'");
       dispatchEvents.push({
         id: crypto.randomUUID(),
         entity_type: 'trip',
         entity_id: String(params[0]),
-        event_type: String(params[1]),
-        payload: JSON.parse(String(params[2])) as Record<string, unknown>,
-        author_id: String(params[3]),
+        event_type: literalClose ? 'trip_closed' : String(params[1]),
+        payload: JSON.parse(String(literalClose ? params[1] : params[2])) as Record<
+          string,
+          unknown
+        >,
+        author_id: String(literalClose ? params[2] : params[3]),
         created_at: new Date(),
       });
       return emptyResult();
     }
 
     /* ---------------------- vida del viaje (E02-S5) --------------------- */
+    // Cierre del paquete compartido (`E05`, AD-37): lee el viaje bloqueado y lo
+    // escribe con autor, hora y disparador. Los parámetros son posicionales.
+    if (normalized.startsWith('SELECT id, trip_number, unit_id, status, started_at, closed_at FROM trips')) {
+      const trip = trips.get(String(params[0]));
+      return emptyResult(
+        trip
+          ? [
+              {
+                id: trip.id,
+                trip_number: trip.trip_number,
+                unit_id: trip.unit_id,
+                status: trip.status,
+                started_at: trip.started_at,
+                closed_at: trip.closed_at,
+              },
+            ]
+          : [],
+      );
+    }
+    if (normalized.startsWith("UPDATE trips SET status = 'cerrado'")) {
+      const trip = trips.get(String(params[0]));
+      if (!trip) return { rows: [], rowCount: 0 };
+      trip.status = 'cerrado';
+      trip.closed_at = new Date(String(params[1]));
+      trip.closed_by = params[2] === null ? null : String(params[2]);
+      trip.close_source = params[3] === null ? null : String(params[3]);
+      return { rows: [], rowCount: 1 };
+    }
+    if (normalized.startsWith('SELECT s.id, s.sequence, s.label, o.id AS order_id')) {
+      const tripId = String(params[0]);
+      const rows: Array<Record<string, unknown>> = [];
+      for (const stop of [...tripStops.values()].filter((row) => row.trip_id === tripId)) {
+        if (stop.stop_type !== 'entrega') continue;
+        const orderIds = tripStopOrders
+          .filter((link) => link.trip_stop_id === stop.id)
+          .map((link) => link.order_id);
+        if (orderIds.length === 0) {
+          rows.push({
+            id: stop.id,
+            sequence: stop.sequence,
+            label: stop.label,
+            order_id: null,
+            erp_folio: null,
+            status: null,
+          });
+          continue;
+        }
+        for (const orderId of orderIds) {
+          const order = orders.get(orderId);
+          rows.push({
+            id: stop.id,
+            sequence: stop.sequence,
+            label: stop.label,
+            order_id: orderId,
+            erp_folio: order?.erp_folio ?? '',
+            status: order?.status ?? '',
+          });
+        }
+      }
+      return emptyResult(rows.sort((left, right) => Number(left.sequence) - Number(right.sequence)));
+    }
+    if (normalized.startsWith('SELECT EXISTS (SELECT 1 FROM trip_planned_routes')) {
+      const tripId = String(params[0]);
+      return emptyResult([{ has_route: plannedRoutes.some((route) => route.trip_id === tripId) }]);
+    }
+    if (normalized.startsWith('SELECT source, origin_time, lat, lng, valid FROM telemetry_points')) {
+      const unitId = String(params[0]);
+      const from = params[1] === null ? Number.NEGATIVE_INFINITY : new Date(String(params[1])).getTime();
+      const to = params[2] === null ? Number.POSITIVE_INFINITY : new Date(String(params[2])).getTime();
+      return emptyResult(
+        telemetryPoints
+          .filter(
+            (row) =>
+              row.unit_id === unitId &&
+              row.origin_time.getTime() >= from &&
+              row.origin_time.getTime() <= to,
+          )
+          .map((row) => ({
+            source: 'localizador',
+            origin_time: row.origin_time,
+            lat: 21.10421,
+            lng: -101.62184,
+            valid: row.valid,
+          })),
+      );
+    }
     if (normalized.startsWith('SELECT o.id FROM orders o')) {
       const tripId = String(params[0]);
       const ids = new Set(
@@ -1355,7 +1461,54 @@ function createTripPool() {
     if (normalized.startsWith('UPDATE telemetry_stream_seq')) {
       return emptyResult([{ last_seq: 1 }]);
     }
-    if (normalized.startsWith("SELECT id FROM alerts WHERE status = 'activa'")) {
+
+    /* ---------------- veredicto del viaje (E05-S5) ---------------- */
+    // La anulación escribe `excluido` y el cierre calcula el juicio: el doble
+    // guarda la fila para que la relectura dentro de la misma transacción la vea.
+    if (normalized.startsWith('SELECT id, unit_id, status, started_at, closed_at FROM trips')) {
+      const trip = trips.get(String(params[0]));
+      return emptyResult(
+        trip
+          ? [
+              {
+                id: trip.id,
+                unit_id: trip.unit_id,
+                status: trip.status,
+                started_at: trip.started_at,
+                closed_at: trip.closed_at,
+              },
+            ]
+          : [],
+      );
+    }
+    if (normalized.startsWith('SELECT verdict, coverage_ratio, threshold, rule_version, frozen_at')) {
+      const row = verdicts.get(String(params[0]));
+      return emptyResult(row ? [{ ...row }] : []);
+    }
+    if (normalized.startsWith('SELECT verdict_min_coverage, verdict_reconciliation_hours')) {
+      return emptyResult([{ verdict_min_coverage: 0.8, verdict_reconciliation_hours: 72 }]);
+    }
+    if (normalized.startsWith('INSERT INTO trip_verdicts')) {
+      const isExclusion = normalized.includes('excluded_by, exclusion_reason');
+      const row = isExclusion
+        ? {
+            verdict: 'excluido',
+            coverage_ratio: null,
+            threshold: Number(params[1]),
+            rule_version: Number(params[2]),
+            frozen_at: new Date(String(params[4])),
+          }
+        : {
+            verdict: String(params[1]),
+            coverage_ratio: params[2] === null ? null : Number(params[2]),
+            threshold: Number(params[3]),
+            rule_version: Number(params[4]),
+            frozen_at: null,
+          };
+      verdicts.set(String(params[0]), row);
+      return emptyResult([{ ...row }]);
+    }
+    if (normalized.startsWith('SELECT id FROM alerts WHERE status = \'activa\'')) {
       const dedupeKey = String(params[0]);
       const active = alerts.find(
         (row) => row.dedupe_key === dedupeKey && row.status === 'activa',
@@ -1407,6 +1560,7 @@ function createTripPool() {
     notices,
     alerts,
     telemetryPoints,
+    verdicts,
     setCompany(patch: Partial<typeof company>) {
       company = { ...company, ...patch };
     },
@@ -4002,6 +4156,113 @@ describe('E02-S5 vida del viaje y cancelación', () => {
       const afterBoard = after.body as unknown as import('@geokontrol/core').DispatchBoard;
       expect(afterBoard.notStarted).toHaveLength(0);
       expect(ctx.pool.dispatchEvents.filter((event) => event.event_type === 'trip_closed')).toHaveLength(0);
+    } finally {
+      await ctx.app.close();
+    }
+  });
+
+  /* ---------------- E05: cierre y exclusión del veredicto ---------------- */
+
+  it('cierra el viaje en curso con autor, hora y bitácora (E05-REQ-48)', async () => {
+    const ctx = await setupApp();
+    try {
+      const trip = await saveTripWith(ctx, {
+        stops: [{ lat: 21.15, lng: -101.65, folio: 'F-9001' }],
+      });
+      const tripId = trip.detail.trip.id;
+      await post(ctx, `/api/v1/dispatch/trips/${tripId}/depart`, ctx.supervisorCookie, {});
+
+      const res = await post(ctx, `/api/v1/dispatch/trips/${tripId}/close`, ctx.supervisorCookie, {
+        reason: 'Regresó antes',
+      });
+      expect(res.statusCode).toBe(200);
+      const detail = res.body as unknown as TripDetail;
+      expect(detail.trip.status).toBe('cerrado');
+      expect(detail.trip.closedAt).not.toBeNull();
+
+      const stored = ctx.pool.trips.get(tripId)!;
+      expect(stored.close_source).toBe('manual');
+      expect(stored.closed_by).toBe(ctx.supervisor.id);
+      const event = ctx.pool.dispatchEvents.find((row) => row.event_type === 'trip_closed');
+      expect(event).toBeDefined();
+      expect(event!.payload).toMatchObject({ reason: 'Regresó antes' });
+      expect(event!.author_id).toBe(ctx.supervisor.id);
+    } finally {
+      await ctx.app.close();
+    }
+  });
+
+  it('rechaza el cierre fuera de curso, el segundo cierre y la hora imposible (E05-REQ-49, E05-REQ-50)', async () => {
+    const ctx = await setupApp();
+    try {
+      const trip = await saveTripWith(ctx, {
+        stops: [{ lat: 21.15, lng: -101.65, folio: 'F-9001' }],
+      });
+      const tripId = trip.detail.trip.id;
+
+      const assigned = await post(ctx, `/api/v1/dispatch/trips/${tripId}/close`, ctx.supervisorCookie, {});
+      expect(assigned.statusCode).toBe(409);
+      expect(assigned.body.code).toBe('TRIP_NOT_CLOSABLE');
+      expect(ctx.pool.trips.get(tripId)!.status).toBe('asignado');
+
+      await post(ctx, `/api/v1/dispatch/trips/${tripId}/depart`, ctx.supervisorCookie, {});
+
+      const before = await post(ctx, `/api/v1/dispatch/trips/${tripId}/close`, ctx.supervisorCookie, {
+        closedAt: new Date(Date.now() - 48 * 3_600_000).toISOString(),
+      });
+      expect(before.statusCode).toBe(400);
+      expect(before.body.code).toBe('VALIDATION_ERROR');
+      expect((before.body.fields as Record<string, string[]>).closedAt).toBeTruthy();
+
+      const future = await post(ctx, `/api/v1/dispatch/trips/${tripId}/close`, ctx.supervisorCookie, {
+        closedAt: new Date(Date.now() + 3_600_000).toISOString(),
+      });
+      expect(future.statusCode).toBe(400);
+      expect((future.body.fields as Record<string, string[]>).closedAt).toBeTruthy();
+
+      expect(
+        (await post(ctx, `/api/v1/dispatch/trips/${tripId}/close`, ctx.supervisorCookie, {})).statusCode,
+      ).toBe(200);
+
+      const again = await post(ctx, `/api/v1/dispatch/trips/${tripId}/close`, ctx.supervisorCookie, {});
+      expect(again.statusCode).toBe(409);
+      expect(again.body.code).toBe('TRIP_ALREADY_CLOSED');
+    } finally {
+      await ctx.app.close();
+    }
+  });
+
+  it('excluye el veredicto de un viaje cerrado y rechaza el no excluible (E05-REQ-57)', async () => {
+    const ctx = await setupApp();
+    try {
+      const trip = await saveTripWith(ctx, {
+        stops: [{ lat: 21.15, lng: -101.65, folio: 'F-9001' }],
+      });
+      const tripId = trip.detail.trip.id;
+
+      const open = await post(ctx, `/api/v1/dispatch/trips/${tripId}/exclude`, ctx.supervisorCookie, {
+        reason: 'Ruta de prueba',
+      });
+      expect(open.statusCode).toBe(409);
+      expect(open.body.code).toBe('TRIP_NOT_EXCLUDABLE');
+
+      await post(ctx, `/api/v1/dispatch/trips/${tripId}/depart`, ctx.supervisorCookie, {});
+      await post(ctx, `/api/v1/dispatch/trips/${tripId}/close`, ctx.supervisorCookie, {});
+
+      const noReason = await post(ctx, `/api/v1/dispatch/trips/${tripId}/exclude`, ctx.supervisorCookie, {
+        reason: '   ',
+      });
+      expect(noReason.statusCode).toBe(400);
+      expect((noReason.body.fields as Record<string, string[]>).reason).toBeTruthy();
+
+      const excluded = await post(ctx, `/api/v1/dispatch/trips/${tripId}/exclude`, ctx.supervisorCookie, {
+        reason: 'Ruta de prueba',
+      });
+      expect(excluded.statusCode).toBe(200);
+      const detail = excluded.body as unknown as TripDetail;
+      // Excluir no cambia el estado del viaje.
+      expect(detail.trip.status).toBe('cerrado');
+      expect(ctx.pool.verdicts.get(tripId)).toMatchObject({ verdict: 'excluido' });
     } finally {
       await ctx.app.close();
     }

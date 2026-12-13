@@ -31,6 +31,7 @@ import {
 } from '@geokontrol/core';
 import { withTransaction, type DbClient } from '../db.js';
 import type { OsrmClient } from '../routing/osrm-client.js';
+import { closeTrip, excludeTripVerdict, loadStoredVerdict } from '@geokontrol/telemetry';
 import {
   composePlan,
   isRoutableStop,
@@ -2656,6 +2657,88 @@ export async function startTripByUnit(
 }
 
 /* ------------------------------------------------------------------ *
+ * Cierre del viaje y exclusión del veredicto (E05-REQ-47..50, E05-REQ-57)
+ * ------------------------------------------------------------------ */
+
+export interface CloseTripManuallyOptions {
+  tripId: string;
+  actorId: string;
+  /** Sin hora, el cierre es el del reloj del backend. */
+  closedAt?: Date;
+  reason?: string | null;
+}
+
+/**
+ * Cierre manual del viaje (`E05-REQ-48`).
+ *
+ * Delegado en `closeTrip` del paquete compartido: el cierre tiene **un solo
+ * escritor** (`AD-37`) y aquí solo se aporta el autor y la validación de la
+ * hora con la fila bloqueada. El viaje tiene que estar `en_curso`; el cierre
+ * escribe la bitácora porque es un acto con persona detrás (`INV-5`).
+ */
+export async function closeTripManually(
+  pool: Pool,
+  options: CloseTripManuallyOptions,
+): Promise<TripDetail> {
+  await withTransaction(pool, async (client) => {
+    await closeTrip(client, {
+      tripId: options.tripId,
+      closeSource: 'manual',
+      closedAt: options.closedAt,
+      closedBy: options.actorId,
+      reason: options.reason ?? null,
+    });
+  });
+  return withTransaction(pool, (client) => loadTripDetail(client, options.tripId));
+}
+
+export interface ExcludeTripOptions {
+  tripId: string;
+  actorId: string;
+  reason: string;
+}
+
+/**
+ * Exclusión manual del veredicto (`E05-REQ-57`).
+ *
+ * Solo un viaje `cerrado` se excluye: el que nunca terminó no tiene juicio que
+ * excluir y el que se anuló ya se excluyó con razón `cancelado`. Un veredicto
+ * **congelado** tampoco: su ventana de reconciliación venció y el juicio
+ * guardado es historia (`INV-9`), así que la decisión responde `409` sin tocar
+ * la fila. No cambia el estado del viaje —excluir no es cancelar— y la decisión
+ * queda con autor, motivo y hora.
+ */
+export async function excludeTripFromVerdict(
+  pool: Pool,
+  options: ExcludeTripOptions,
+): Promise<TripDetail> {
+  await withTransaction(pool, async (client) => {
+    const trip = await loadTripRow(client, options.tripId, true);
+    if (trip.status !== 'cerrado') {
+      throw new AppError(
+        409,
+        ERROR_CODES.TRIP_NOT_EXCLUDABLE,
+        'Solo un viaje cerrado se excluye del veredicto.',
+      );
+    }
+    const stored = await loadStoredVerdict(client, options.tripId);
+    if (stored !== null && stored.verdict !== 'excluido' && stored.frozenAt !== null) {
+      throw new AppError(
+        409,
+        ERROR_CODES.TRIP_NOT_EXCLUDABLE,
+        'El veredicto del viaje ya está congelado: no se puede excluir.',
+      );
+    }
+    await excludeTripVerdict(client, {
+      tripId: options.tripId,
+      reason: options.reason,
+      excludedBy: options.actorId,
+    });
+  });
+  return withTransaction(pool, (client) => loadTripDetail(client, options.tripId));
+}
+
+/* ------------------------------------------------------------------ *
  * Anulación antes del arranque (E02-REQ-29, E02-REQ-30)
  * ------------------------------------------------------------------ */
 
@@ -2757,6 +2840,15 @@ export async function cancelTrip(pool: Pool, options: CancelTripOptions): Promis
        WHERE id = $1`,
       [options.tripId, options.actorId, options.reason ?? null],
     );
+
+    // Un viaje anulado no se juzga: su veredicto es `excluido` con razón
+    // `cancelado` y autor nulo, porque la decisión no es de una persona sobre la
+    // cobertura sino del hecho de que el viaje no ocurrió (`E05-REQ-57`).
+    await excludeTripVerdict(client, {
+      tripId: options.tripId,
+      reason: 'cancelado',
+      excludedBy: null,
+    });
 
     await insertDispatchEvent(client, {
       tripId: options.tripId,
@@ -2963,6 +3055,13 @@ export async function concludeCancellation(
       );
       tripCancelled = true;
       stopRemoved = true;
+      // Mismo criterio que la anulación explícita: un viaje que se queda sin
+      // paradas no ocurrió y su veredicto es `excluido` con razón `cancelado`.
+      await excludeTripVerdict(client, {
+        tripId: options.tripId,
+        reason: 'cancelado',
+        excludedBy: null,
+      });
       await insertDispatchEvent(client, {
         tripId: options.tripId,
         eventType: 'trip_cancelled',

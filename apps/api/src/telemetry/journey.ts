@@ -15,9 +15,8 @@ import {
 } from '@geokontrol/core';
 import {
   PHONE_MATCH_SECONDS,
+  classifyPreferred,
   distanceMeters,
-  isPreferred,
-  type PreferredPoint,
 } from '@geokontrol/telemetry';
 
 /**
@@ -60,6 +59,8 @@ interface TripRow {
   status: string;
   started_at: Date | string | null;
   closed_at: Date | string | null;
+  close_source: string | null;
+  verdict: string | null;
 }
 
 interface PlannedRouteRow {
@@ -203,12 +204,10 @@ interface ClassifiedPoint {
  *
  * La ventana trae noventa segundos de vecinos a cada lado para que el par
  * teléfono/localizador no se corte en el borde del día; la regla de los 50 m la
- * decide la misma `isPreferred` que aplicó el ingestor, no una copia en SQL.
- * Solo cubre un localizador **con fix**, igual que `loadCoveringLocalizer`, y el
- * barrido es una ventana deslizante sobre la lista ordenada por hora: comparar
- * cada teléfono contra todos los localizadores del día crecería al cuadrado.
- * Después se emite solo lo que cae dentro del día: el vecino que sirvió para
- * decidir no se pinta como si fuera de la jornada.
+ * decide la misma `classifyPreferred` que usa la cobertura del veredicto y la
+ * misma `isPreferred` que aplicó el ingestor, no una copia en SQL. Después se
+ * emite solo lo que cae dentro del día: el vecino que sirvió para decidir no se
+ * pinta como si fuera de la jornada.
  */
 function classifyPoints(
   rows: PointRow[],
@@ -224,44 +223,18 @@ function classifyPoints(
     insideDay: false,
   }));
 
-  const asPreferred = (point: ClassifiedPoint): PreferredPoint => ({
-    source: point.source,
-    originTime: point.at,
-    lat: point.lat,
-    lng: point.lng,
-  });
+  const preferred = classifyPreferred(
+    classified.map((point) => ({
+      source: point.source,
+      originTime: point.at,
+      lat: point.lat,
+      lng: point.lng,
+      valid: point.row.valid,
+    })),
+  );
 
-  // Solo un localizador con fix puede cubrir a un teléfono. Se ordena por hora
-  // para que la ventana de cada teléfono sea un tramo contiguo.
-  const covering = classified
-    .filter((point) => point.source === 'localizador' && point.row.valid)
-    .map((point) => ({ at: point.at.getTime(), point: asPreferred(point) }))
-    .sort((left, right) => left.at - right.at);
-
-  const neighborMs = PHONE_MATCH_SECONDS * 1000;
-  // La hora avanza en este recorrido, así que los dos punteros solo avanzan:
-  // cada teléfono compara contra los localizadores de su ventana de ±90 s, no
-  // contra todos los del día.
-  let low = 0;
-  let high = 0;
-  for (const point of [...classified].sort((left, right) => left.at.getTime() - right.at.getTime())) {
-    const candidate = asPreferred(point);
-    if (point.source === 'localizador') {
-      // `isPreferred` declara preferido a todo localizador; no gasta ventana.
-      point.preferred = isPreferred(candidate);
-      continue;
-    }
-    const at = point.at.getTime();
-    while (low < covering.length && covering[low]!.at < at - neighborMs) low += 1;
-    if (high < low) high = low;
-    while (high < covering.length && covering[high]!.at <= at + neighborMs) high += 1;
-    point.preferred = isPreferred(
-      candidate,
-      covering.slice(low, high).map((neighbor) => neighbor.point),
-    );
-  }
-
-  for (const point of classified) {
+  for (const [index, point] of classified.entries()) {
+    point.preferred = preferred[index] === true;
     const at = point.at.getTime();
     point.insideDay = at >= range.from && at < range.to;
   }
@@ -299,8 +272,10 @@ export async function loadUnitJourney(
 
   const [tripRes, pointRes, geofenceRes, alertRes] = await Promise.all([
     db.query<TripRow>(
-      `SELECT t.id, t.trip_number, t.status, t.started_at, t.closed_at
+      `SELECT t.id, t.trip_number, t.status, t.started_at, t.closed_at,
+              t.close_source, v.verdict
          FROM trips t
+         LEFT JOIN trip_verdicts v ON v.trip_id = t.id
         WHERE t.unit_id = $1
           AND t.operational_date = $2::date
         ORDER BY t.started_at ASC NULLS LAST, t.trip_number ASC`,
@@ -385,11 +360,11 @@ export async function loadUnitJourney(
     status: row.status as JourneyTrip['status'],
     startedAt: iso(row.started_at),
     closedAt: iso(row.closed_at),
-    // La columna llega con la historia del cierre; hasta entonces no hay valor
-    // que declarar y la jornada no lo inventa (`AD-37`).
-    closeSource: null,
+    // `close_source` distingue el disparador del cierre (`AD-37`); un viaje sin
+    // cierre no declara fuente.
+    closeSource: (row.close_source as JourneyTrip['closeSource']) ?? null,
     // Un viaje sin fila en `trip_verdicts` todavía no está juzgado (`AD-38`).
-    verdict: null,
+    verdict: (row.verdict as JourneyTrip['verdict']) ?? null,
     plannedRoute: routes.get(row.id) ?? null,
   }));
 

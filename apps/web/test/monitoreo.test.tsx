@@ -1283,6 +1283,40 @@ describe('E05-S5 jornada de la unidad y viaje en vivo', () => {
     expect(within(card).getByText('Viaje V-02 en vivo')).toBeInTheDocument();
   });
 
+  it('pinta el veredicto de cada viaje y el de la tarjeta viva (E05-REQ-56, E05-REQ-60)', async () => {
+    const journey = journeyFixture();
+    journey.trips[1] = {
+      ...journey.trips[1]!,
+      closeSource: 'manual',
+      verdict: 'completo',
+    };
+    const state = mockMe('supervisor', journeyFleet(), {
+      journey,
+      live: liveFixture({ verdict: 'incompleto', coverageRatio: 0.5 }),
+      tripDetail: tripDetailFixture(),
+    });
+    renderMonitoreo();
+    await openJourney(state);
+
+    // El viaje cerrado declara su veredicto, su disparador y su cobertura.
+    const closedRow = await screen.findByTestId('journey-trip-1', {}, { timeout: 5000 });
+    expect(within(closedRow).getByTestId('journey-trip-verdict-1')).toHaveTextContent('completo');
+    expect(within(closedRow).getByTestId('journey-trip-close-source-1')).toHaveTextContent(
+      'cierre manual',
+    );
+
+    // Un viaje sin fila en `trip_verdicts` se muestra sin juzgar, no incompleto.
+    const liveRow = screen.getByTestId('journey-trip-2');
+    expect(within(liveRow).getByTestId('journey-trip-verdict-2')).toHaveTextContent('sin juzgar');
+
+    // La tarjeta viva publica el veredicto guardado y su cobertura (AD-38).
+    await waitFor(
+      () => expect(screen.getByTestId('trip-live-verdict')).toHaveTextContent('incompleto'),
+      { timeout: 5000 },
+    );
+    expect(screen.getByTestId('trip-live-coverage')).toHaveTextContent('50 %');
+  });
+
   it('pinta la demora contra el umbral de E02 y no destaca la que está dentro (E05-REQ-46)', async () => {
     const state = mockMe('supervisor', journeyFleet(), {
       journey: journeyFixture(),

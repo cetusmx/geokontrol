@@ -38,6 +38,15 @@ interface TripRecord {
   operational_date: string;
   started_at: Date | null;
   closed_at: Date | null;
+  /** Disparador del cierre (`AD-37`); nulo mientras el viaje no se cerró. */
+  close_source?: string | null;
+}
+
+/** Fila de `trip_verdicts`: el juicio guardado del viaje (`AD-38`). */
+interface VerdictRecord {
+  trip_id: string;
+  verdict: string;
+  coverage_ratio: number | null;
 }
 
 interface RouteRecord {
@@ -195,6 +204,7 @@ interface Fixture {
   stops: StopRecord[];
   tripLive: TripLiveRecord[];
   livePositions: LivePositionRecord[];
+  verdicts: VerdictRecord[];
   seq: number;
   /** Escrituras de `trip_live` que la foto aceptó (una consulta, una escritura). */
   tripLiveWrites: number;
@@ -331,6 +341,7 @@ function baseFixture(): Fixture {
     ],
     tripLive: [],
     livePositions: [],
+    verdicts: [],
     seq: 10,
     tripLiveWrites: 0,
   };
@@ -413,8 +424,15 @@ function createFakePool(fixture: Fixture) {
           status: trip.status,
           started_at: trip.started_at,
           closed_at: trip.closed_at,
+          close_source: trip.close_source ?? null,
+          verdict: fixture.verdicts.find((verdict) => verdict.trip_id === trip.id)?.verdict ?? null,
         }));
       return done(rows);
+    }
+
+    if (flat.startsWith('SELECT verdict, coverage_ratio FROM trip_verdicts')) {
+      const row = fixture.verdicts.find((verdict) => verdict.trip_id === String(params[0]));
+      return done(row ? [{ verdict: row.verdict, coverage_ratio: row.coverage_ratio }] : []);
     }
 
     if (flat.includes('FROM trip_planned_routes pr')) {
@@ -742,6 +760,29 @@ describe('GET /api/v1/telemetry/units/:id/journey (E05-REQ-40, E05-REQ-43)', () 
       // ~1.11 km entre 21.1219 y 21.1319 de latitud, separados por un minuto.
       expect(body.summary.distanceMeters).toBeGreaterThan(1000);
       expect(body.summary.distanceMeters).toBeLessThan(1200);
+    } finally {
+      await app.close();
+    }
+  });
+
+  it('declara el disparador del cierre y el veredicto guardado (E05-REQ-56, E05-REQ-60)', async () => {
+    const fixture = baseFixture();
+    fixture.trips[0]!.close_source = 'manual';
+    fixture.verdicts.push({ trip_id: TRIP_A, verdict: 'completo', coverage_ratio: 0.9 });
+    const { app } = await setup(fixture);
+    try {
+      const response = await app.inject({
+        method: 'GET',
+        url: journeyUrl(UNIT_A, DAY),
+        cookies: cookieFor('supervisor'),
+      });
+      expect(response.statusCode).toBe(200);
+      const body = response.json();
+
+      expect(body.trips[0]).toMatchObject({ closeSource: 'manual', verdict: 'completo' });
+      // Un viaje sin fila en `trip_verdicts` todavía no está juzgado: viaja
+      // `null`, no hay estado `pendiente` (AD-38, E05-REQ-60).
+      expect(body.trips[1]).toMatchObject({ closeSource: null, verdict: null });
     } finally {
       await app.close();
     }
@@ -1346,6 +1387,27 @@ describe('GET /api/v1/telemetry/trips/:id/live (E05-REQ-44..46, INV-9)', () => {
       );
       // El ETA vivo es la salida de OSRM contada desde el cálculo.
       expect(Date.parse(body.etaAt) - Date.parse(body.computedAt)).toBe(20 * 60_000);
+    } finally {
+      await app.close();
+    }
+  });
+
+  it('publica el veredicto guardado con su cobertura (E05-REQ-56)', async () => {
+    const fixture = liveFixture();
+    fixture.verdicts.push({ trip_id: TRIP_B, verdict: 'incompleto', coverage_ratio: 0.5 });
+    const { app } = await setup(fixture);
+    try {
+      const response = await app.inject({
+        method: 'GET',
+        url: `/api/v1/telemetry/trips/${TRIP_B}/live`,
+        cookies: cookieFor('supervisor'),
+      });
+
+      expect(response.statusCode).toBe(200);
+      expect(response.json()).toMatchObject({
+        verdict: 'incompleto',
+        coverageRatio: 0.5,
+      });
     } finally {
       await app.close();
     }

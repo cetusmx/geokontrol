@@ -28,6 +28,39 @@ export const GEOFENCE_HYSTERESIS_POINTS = 2;
 /** La salida del corralón arranca el viaje solo dentro de esta ventana. */
 export const START_TELEMETRY_LOOKBACK_MINUTES = 60;
 
+/**
+ * Compuerta del regreso: `planned_return_at − max(30 min, 10 % de la duración
+ * planeada)`. Antes de la compuerta la entrada al corralón es una vuelta a
+ * cargar a media ruta y solo abre `cierre_sugerido`; en la compuerta o después
+ * es el final del turno y cierra (`E05-REQ-51`..`53`, `AD-37`).
+ */
+export const CLOSE_GATE_MIN_MINUTES = 30;
+export const CLOSE_GATE_RATIO = 0.1;
+
+/** Ventana del aviso de viaje sin cerrar tras el regreso planeado. */
+export const TRIP_UNCLOSED_HOURS = 2;
+
+/**
+ * Instante de la compuerta. Sin `planned_return_at` no hay compuerta —el viaje
+ * no declaró cuándo vuelve— y el cierre automático se abstiene: la entrada
+ * abre la sugerencia y decide el supervisor.
+ */
+export function closeGateAt(
+  plannedDepartureAt: Date | string | null,
+  plannedReturnAt: Date | string | null,
+): Date | null {
+  if (plannedReturnAt === null || plannedReturnAt === undefined) return null;
+  const returnMs = new Date(plannedReturnAt).getTime();
+  if (!Number.isFinite(returnMs)) return null;
+  const departureMs =
+    plannedDepartureAt === null || plannedDepartureAt === undefined
+      ? returnMs
+      : new Date(plannedDepartureAt).getTime();
+  const durationMs = Number.isFinite(departureMs) ? Math.max(0, returnMs - departureMs) : 0;
+  const marginMs = Math.max(CLOSE_GATE_MIN_MINUTES * 60_000, durationMs * CLOSE_GATE_RATIO);
+  return new Date(returnMs - marginMs);
+}
+
 /** Ventana del aviso de arranque mudo, en los dos sentidos. */
 export const START_NO_TELEMETRY_WINDOW_MINUTES = 30;
 
@@ -57,8 +90,21 @@ export interface StartTripSignal {
   occurredAt: Date;
 }
 
+/**
+ * Señal de cierre automático. Se dispara **después** del commit del punto: el
+ * cierre abre su propia transacción y un fallo no revierte la evidencia
+ * (`E05-REQ-51`). La hora es la del punto que completó la permanencia, nunca la
+ * del servidor (`E05-REQ-52`).
+ */
+export interface CloseTripSignal {
+  unitId: string;
+  tripId: string;
+  closedAt: Date;
+}
+
 export interface GeofenceEvaluation {
   startTrip: StartTripSignal | null;
+  closeTrip: CloseTripSignal | null;
 }
 
 interface SettingsRow {
@@ -77,6 +123,7 @@ interface TripRow {
   id: string;
   status: string;
   planned_departure_at: Date;
+  planned_return_at: Date | null;
   started_at: Date | null;
   operational_date: string;
 }
@@ -157,7 +204,7 @@ async function loadOpenTrip(
   unitId: string,
 ): Promise<TripRow | null> {
   const res = await client.query<TripRow>(
-    `SELECT id, status, planned_departure_at, started_at,
+    `SELECT id, status, planned_departure_at, planned_return_at, started_at,
             operational_date::text AS operational_date
        FROM trips
       WHERE unit_id = $1
@@ -252,15 +299,25 @@ interface CorralonEvaluationOptions {
   appTimezone: string;
 }
 
+interface CorralonResult {
+  startTrip: StartTripSignal | null;
+  closeTrip: CloseTripSignal | null;
+}
+
 /**
  * Corralón: se evalúa siempre, con o sin viaje, porque de su salida depende el
  * arranque. La entrada exige permanencia real (cinco minutos y dos puntos) y la
  * salida es el paso de dentro a fuera.
+ *
+ * La permanencia que decide el **cierre** se ancla en `started_at`: un viaje que
+ * salió del patio a mano no puede cerrarse con la estancia anterior a su salida.
+ * El hecho de la estancia —para `KR-3.2`— se sigue midiendo desde que la unidad
+ * entró.
  */
 async function evaluateCorralon(
   client: TelemetryQueryable,
   options: CorralonEvaluationOptions,
-): Promise<StartTripSignal | null> {
+): Promise<CorralonResult> {
   const { point, corralon, trip, localDate, appTimezone } = options;
   const key = `corralon:${corralon.id}`;
   const center: Coordinates = {
@@ -276,6 +333,10 @@ async function evaluateCorralon(
     const evidenceCount = capEvidence(newEpisode ? 1 : state.evidence_count + 1);
     await saveState(client, point, key, { inside: true, since, evidence_count: evidenceCount });
 
+    // La evidencia de la estancia —la fila `entrada`, el aviso del día y
+    // `KR-3.2`— se mide desde que la unidad entró, como siempre: una unidad que
+    // arrancó el viaje estando dentro y sale antes de cinco minutos igual deja
+    // su entrada. La compuerta del cierre sí se ancla en `started_at`.
     const dwelled =
       evidenceCount >= GEOFENCE_HYSTERESIS_POINTS &&
       minutesBetween(since, point.originTime) >= GEOFENCE_HYSTERESIS_MINUTES;
@@ -312,7 +373,28 @@ async function evaluateCorralon(
         note: 'Entrada al corralón registrada: el aviso del día se cierra solo.',
       });
     }
-    return null;
+
+    // La permanencia que decide el **cierre** empieza en la salida real del
+    // viaje, no en la entrada al patio: si el viaje arrancó estando dentro, los
+    // minutos previos son carga en el centro, no viaje (`E05-REQ-51`). Con el
+    // ancla en `started_at` la permanencia nunca es menor que la evidencia, así
+    // que esto solo puede retrasar —nunca adelantar— el cierre.
+    const startedAt = trip === null ? null : toDate(trip.started_at);
+    const closeDwellFrom =
+      trip !== null && trip.status === 'en_curso' && startedAt !== null
+        ? new Date(Math.max(since.getTime(), startedAt.getTime()))
+        : since;
+    const closeDwelled =
+      evidenceCount >= GEOFENCE_HYSTERESIS_POINTS &&
+      minutesBetween(closeDwellFrom, point.originTime) >= GEOFENCE_HYSTERESIS_MINUTES;
+    if (!closeDwelled) return { startTrip: null, closeTrip: null };
+
+    const closeTrip = await evaluateReturnGate(client, {
+      point,
+      trip,
+      dwellFrom: closeDwellFrom,
+    });
+    return { startTrip: null, closeTrip };
   }
 
   const wasInside = state !== null && state.inside;
@@ -325,7 +407,7 @@ async function evaluateCorralon(
   if (!wasInside) {
     // Sin estado previo no hay cruce: la unidad pudo salir antes de que el
     // sistema la viera. Se registra el estado, no un hecho inventado.
-    return null;
+    return { startTrip: null, closeTrip: null };
   }
 
   await insertEvent(client, {
@@ -337,17 +419,91 @@ async function evaluateCorralon(
     originTime: point.originTime,
   });
 
-  if (trip === null || trip.status !== 'asignado') return null;
+  if (trip === null || trip.status !== 'asignado') return { startTrip: null, closeTrip: null };
 
   // Compuerta del arranque: misma fecha operativa que `startTripByUnit` y
   // salida hasta sesenta minutos antes de la salida planeada. Una salida más
   // temprana no arranca (`E05-REQ-38`).
-  if (trip.operational_date !== localDate) return null;
+  if (trip.operational_date !== localDate) return { startTrip: null, closeTrip: null };
   const lookbackMs = START_TELEMETRY_LOOKBACK_MINUTES * 60_000;
   const departureMs = new Date(trip.planned_departure_at).getTime();
-  if (point.originTime.getTime() < departureMs - lookbackMs) return null;
+  if (point.originTime.getTime() < departureMs - lookbackMs) {
+    return { startTrip: null, closeTrip: null };
+  }
 
-  return { unitId: point.unitId, occurredAt: point.originTime };
+  return { startTrip: { unitId: point.unitId, occurredAt: point.originTime }, closeTrip: null };
+}
+
+function toDate(value: Date | string | null): Date | null {
+  if (value === null || value === undefined) return null;
+  const parsed = value instanceof Date ? value : new Date(value);
+  return Number.isNaN(parsed.getTime()) ? null : parsed;
+}
+
+interface ReturnGateOptions {
+  point: EvaluateGeofencePoint;
+  trip: TripRow | null;
+  /** Inicio de la permanencia que cuenta para el cierre. */
+  dwellFrom: Date;
+}
+
+/**
+ * Compuerta del regreso (`E05-REQ-53`).
+ *
+ * Con el viaje `en_curso` y la permanencia completa, la entrada al corralón
+ * antes de la compuerta es una vuelta a cargar: abre `cierre_sugerido` una vez
+ * por estancia y **no** cierra. En la compuerta o después devuelve la señal de
+ * cierre con la hora del punto. Sin `planned_return_at` no hay compuerta y
+ * decide el supervisor.
+ *
+ * La sugerencia no se reabre tras un `falso_positivo` dentro de la misma
+ * estancia —la fila resuelta conserva su hora de origen— y una entrada nueva sí
+ * puede abrirla otra vez.
+ */
+async function evaluateReturnGate(
+  client: TelemetryQueryable,
+  options: ReturnGateOptions,
+): Promise<CloseTripSignal | null> {
+  const { point, trip, dwellFrom } = options;
+  if (trip === null || trip.status !== 'en_curso') return null;
+
+  const gateAt = closeGateAt(trip.planned_departure_at, trip.planned_return_at);
+  if (gateAt !== null && point.originTime.getTime() >= gateAt.getTime()) {
+    return { unitId: point.unitId, tripId: trip.id, closedAt: point.originTime };
+  }
+
+  const dedupeKey = `cierre_sugerido:${trip.id}`;
+  const alreadySuggested = await client.query<{ id: string }>(
+    `SELECT id
+       FROM alerts
+      WHERE dedupe_key = $1
+        AND origin_time >= $2
+      LIMIT 1`,
+    [dedupeKey, dwellFrom],
+  );
+  if (alreadySuggested.rows.length > 0) return null;
+
+  const plannedReturnAt = toDate(trip.planned_return_at);
+  await openAlert(client, {
+    type: 'cierre_sugerido',
+    unitId: point.unitId,
+    tripId: trip.id,
+    originTime: point.originTime,
+    dedupeKey,
+    detail: {
+      // La compuerta viaja en el detalle para que el supervisor vea cuánto
+      // falta y decida: antes de esa hora el viaje no se cierra solo.
+      plannedReturnAt: plannedReturnAt === null ? null : plannedReturnAt.toISOString(),
+      gateAt: gateAt === null ? null : gateAt.toISOString(),
+      enteredAt: point.originTime.toISOString(),
+      startedAt: toDate(trip.started_at)?.toISOString() ?? null,
+      minutesBeforeGate:
+        gateAt === null
+          ? null
+          : Math.round((gateAt.getTime() - point.originTime.getTime()) / 60_000),
+    },
+  });
+  return null;
 }
 
 function parseGeometry(raw: unknown): Coordinates[] {
@@ -785,9 +941,10 @@ async function resolveStartAlert(
 
 /**
  * Evalúa el punto contra el corralón, el corredor, la siguiente parada y la
- * demora del viaje abierto. Devuelve la señal de arranque para que el llamador
- * la dispare después del commit: la transición del viaje vive en E02 y no se
- * reimplementa aquí (`INV-3`, `AD-37`).
+ * demora del viaje abierto. Devuelve la señal de arranque y la de cierre para
+ * que el llamador las dispare después del commit: la transición del viaje vive
+ * en E02 y en el cierre compartido, y no se reimplementa aquí (`INV-3`,
+ * `AD-37`).
  */
 export async function evaluateGeofences(
   client: TelemetryQueryable,
@@ -803,14 +960,17 @@ export async function evaluateGeofences(
   const trip = await loadOpenTrip(client, point.unitId);
 
   let startTrip: StartTripSignal | null = null;
+  let closeTrip: CloseTripSignal | null = null;
   if (corralon !== null) {
-    startTrip = await evaluateCorralon(client, {
+    const corralonEvaluation = await evaluateCorralon(client, {
       point,
       corralon,
       trip,
       localDate,
       appTimezone: options.appTimezone,
     });
+    startTrip = corralonEvaluation.startTrip;
+    closeTrip = corralonEvaluation.closeTrip;
   }
 
   // Corredor, parada y demora solo con el viaje en curso: un viaje `asignado`
@@ -822,5 +982,5 @@ export async function evaluateGeofences(
     await evaluateDelays(client, { point, trip });
   }
 
-  return { startTrip };
+  return { startTrip, closeTrip };
 }

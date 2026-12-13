@@ -1,0 +1,448 @@
+import { describe, expect, it } from 'vitest';
+import {
+  runOpenShipmentsCheck,
+  runPendingCloseCheck,
+  runUnclosedTripCheck,
+  runVerdictFreezeCheck,
+} from '../src/daily.js';
+
+/**
+ * Trabajos del cierre (`E05-REQ-51`, `E05-REQ-54`, `E05-REQ-55`, `E05-REQ-59`).
+ *
+ * El doble de base emula las respuestas y los índices que sostienen cada regla:
+ * el cierre automático de un viaje `en_curso`, la alerta única por llave y la
+ * ventana de reconciliación. La sentencia real se verifica en la suite de
+ * PostgreSQL.
+ */
+
+const UNIT = '0193a5d0-0000-7000-8000-000000000001';
+const TRIP = '0193a5d0-0000-7000-8000-000000000002';
+const USER = '0193a5d0-0000-7000-8000-000000000003';
+const CORRALON = '0193a5d0-0000-7000-8000-000000000004';
+const NOW = new Date('2026-12-14T12:00:00.000Z');
+
+interface AlertRecord {
+  id: string;
+  type: string;
+  status: 'activa' | 'resuelta' | 'descartada';
+  unit_id: string;
+  trip_id: string | null;
+  origin_time: Date;
+  dedupe_key: string;
+  detail: Record<string, unknown>;
+  seq: number;
+}
+
+interface TripState {
+  id: string;
+  trip_number: number;
+  unit_id: string;
+  status: string;
+  started_at: Date | null;
+  closed_at: Date | null;
+  close_source?: string | null;
+  closed_by?: string | null;
+}
+
+interface FakeOptions {
+  locked?: boolean;
+  /** Entrada al corralón dentro de la compuerta: cierre pendiente. */
+  pendingClose?: { originTime: Date } | null;
+  trips?: TripState[];
+  unclosed?: Array<{
+    trip_id: string;
+    unit_id: string;
+    planned_return_at: Date;
+    late_minutes: number;
+    reporting: boolean;
+  }>;
+  openShipmentAlerts?: AlertRecord[];
+  /** Paradas de entrega sin evidencia: la alerta no se resuelve. */
+  openStops?: number;
+  verdicts?: Array<{ trip_id: string; verdict: string; closed_at: Date }>;
+  alerts?: AlertRecord[];
+}
+
+function createFake(options: FakeOptions = {}) {
+  const state = {
+    locked: options.locked ?? true,
+    pending: options.pendingClose === undefined ? null : options.pendingClose,
+    trips: [
+      ...(options.trips ?? [
+        {
+          id: TRIP,
+          trip_number: 7,
+          unit_id: UNIT,
+          status: 'en_curso',
+          started_at: new Date('2026-12-14T06:00:00.000Z'),
+          closed_at: null,
+        } as TripState,
+      ]),
+    ],
+    unclosed: [...(options.unclosed ?? [])],
+    alerts: [...(options.alerts ?? []), ...(options.openShipmentAlerts ?? [])],
+    openStops: options.openStops ?? 0,
+    verdicts: [...(options.verdicts ?? [])],
+    seq: 0,
+    writes: [] as string[],
+    events: [] as unknown[][],
+    transactions: 0,
+  };
+
+  const active = (key: string) =>
+    state.alerts.some((row) => row.status === 'activa' && row.dedupe_key === key);
+
+  const query = async <T = Record<string, unknown>>(
+    sql: string,
+    params: unknown[] = [],
+  ): Promise<{ rows: T[]; rowCount: number | null }> => {
+    const flat = sql.replace(/\s+/g, ' ').trim();
+    const done = (rows: unknown[], rowCount = rows.length) => ({
+      rows: rows as T[],
+      rowCount,
+    });
+
+    if (flat === 'BEGIN' || flat === 'COMMIT' || flat === 'ROLLBACK') {
+      if (flat === 'BEGIN') state.transactions += 1;
+      return done([]);
+    }
+    if (flat.startsWith('SELECT pg_try_advisory_lock')) return done([{ locked: state.locked }]);
+    if (flat.startsWith('SELECT pg_advisory_unlock')) {
+      state.writes.push('unlock');
+      return done([{ pg_advisory_unlock: true }]);
+    }
+
+    /* ---------------- cierre pendiente ---------------- */
+    if (flat.startsWith('SELECT t.id AS trip_id, t.unit_id, e.origin_time')) {
+      return state.pending === null
+        ? done([])
+        : done([{ trip_id: TRIP, unit_id: UNIT, origin_time: state.pending.originTime }]);
+    }
+
+    /* ---------------- viaje sin cerrar ---------------- */
+    if (flat.startsWith('SELECT t.id AS trip_id, t.unit_id, t.planned_return_at')) {
+      return done(state.unclosed);
+    }
+
+    /* ---------------- envíos abiertos ---------------- */
+    if (flat.startsWith('SELECT id, trip_id, unit_id FROM alerts')) {
+      return done(
+        state.alerts
+          .filter((row) => row.type === 'envios_abiertos' && row.status === 'activa' && row.trip_id !== null)
+          .map((row) => ({ id: row.id, trip_id: row.trip_id, unit_id: row.unit_id })),
+      );
+    }
+    if (flat.startsWith('SELECT s.id, s.sequence, s.label, o.id AS order_id')) {
+      return done(
+        Array.from({ length: state.openStops }, (_, index) => ({
+          id: `stop-${index + 1}`,
+          sequence: index + 1,
+          label: `Parada ${index + 1}`,
+          order_id: null,
+          erp_folio: null,
+          status: null,
+        })),
+      );
+    }
+
+    /* ---------------- congelamiento ---------------- */
+    if (flat.startsWith('UPDATE trip_verdicts v SET frozen_at = $2 FROM trips t')) {
+      const [hours, now] = params as [number, Date];
+      const due = state.verdicts.filter(
+        (row) =>
+          new Date(row.closed_at).getTime() + Number(hours) * 3_600_000 <=
+          new Date(now).getTime(),
+      );
+      state.writes.push(`freeze:${hours}`);
+      return done(due.map((row) => ({ trip_id: row.trip_id })));
+    }
+    if (flat.startsWith('SELECT verdict_min_coverage, verdict_reconciliation_hours')) {
+      return done([{ verdict_min_coverage: 0.8, verdict_reconciliation_hours: 72 }]);
+    }
+
+    /* ---------------- el cierre compartido (closeTrip) ---------------- */
+    if (flat.startsWith('SELECT id, trip_number, unit_id, status, started_at, closed_at FROM trips')) {
+      const trip = state.trips.find((row) => row.id === String(params[0]));
+      return done(trip ? [{ ...trip }] : []);
+    }
+    if (flat.startsWith('SELECT id, unit_id, status, started_at, closed_at FROM trips')) {
+      const trip = state.trips.find((row) => row.id === String(params[0]));
+      return done(
+        trip
+          ? [
+              {
+                id: trip.id,
+                unit_id: trip.unit_id,
+                status: trip.status,
+                started_at: trip.started_at,
+                closed_at: trip.closed_at,
+              },
+            ]
+          : [],
+      );
+    }
+    if (flat.startsWith("UPDATE trips SET status = 'cerrado'")) {
+      const trip = state.trips.find((row) => row.id === String(params[0]));
+      if (!trip) return done([], 0);
+      trip.status = 'cerrado';
+      trip.closed_at = new Date(String(params[1]));
+      trip.closed_by = null;
+      trip.close_source = String(params[3]);
+      state.writes.push('close');
+      return done([], 1);
+    }
+    if (flat.startsWith('INSERT INTO dispatch_events')) {
+      state.events.push(params);
+      return done([]);
+    }
+    if (flat.startsWith('SELECT verdict, coverage_ratio, threshold, rule_version, frozen_at')) {
+      return done([]);
+    }
+    if (flat.startsWith('SELECT EXISTS (SELECT 1 FROM trip_planned_routes')) {
+      return done([{ has_route: true }]);
+    }
+    if (flat.startsWith('SELECT source, origin_time, lat, lng, valid FROM telemetry_points')) {
+      return done([]);
+    }
+    if (flat.startsWith('INSERT INTO trip_verdicts')) {
+      state.writes.push('verdict');
+      return done([
+        {
+          verdict: String(params[1]),
+          coverage_ratio: params[2],
+          threshold: Number(params[3]),
+          rule_version: Number(params[4]),
+          frozen_at: null,
+        },
+      ]);
+    }
+
+    /* ---------------- alertas ---------------- */
+    if (flat.startsWith("SELECT id FROM alerts WHERE status = 'activa'")) {
+      const exact = flat.includes('dedupe_key = $1') ? String(params[0]) : null;
+      const prefix = flat.includes('dedupe_key LIKE $1')
+        ? String(params[0]).replace(/%$/, '')
+        : null;
+      return done(
+        state.alerts
+          .filter((row) => {
+            if (row.status !== 'activa') return false;
+            if (exact !== null && row.dedupe_key === exact) return true;
+            return prefix !== null && row.dedupe_key.startsWith(prefix);
+          })
+          .map((row) => ({ id: row.id })),
+      );
+    }
+    if (flat.startsWith("UPDATE alerts SET status = 'resuelta'")) {
+      const ids = new Set((params[0] as string[]).map((id) => String(id)));
+      const resolved: Array<{ id: string }> = [];
+      for (const row of state.alerts) {
+        if (row.status !== 'activa' || !ids.has(row.id)) continue;
+        row.status = 'resuelta';
+        resolved.push({ id: row.id });
+      }
+      state.writes.push('resolve-alert');
+      return done(resolved);
+    }
+    if (flat.startsWith('INSERT INTO alerts')) {
+      const record: AlertRecord = {
+        id: `alert-${state.alerts.length + 1}`,
+        type: String(params[0]),
+        status: 'activa',
+        unit_id: String(params[1]),
+        trip_id: params[2] === null ? null : String(params[2]),
+        origin_time: new Date(String(params[4])),
+        dedupe_key: String(params[5]),
+        detail: JSON.parse(String(params[6])) as Record<string, unknown>,
+        seq: Number(params[7] ?? 0),
+      };
+      if (active(record.dedupe_key)) return done([], 0);
+      state.alerts.push(record);
+      state.writes.push('open-alert');
+      return done([{ id: record.id }]);
+    }
+    if (flat.startsWith('UPDATE telemetry_stream_seq')) {
+      state.seq += 1;
+      return done([{ last_seq: state.seq }]);
+    }
+    if (flat.startsWith('SELECT last_seq FROM telemetry_stream_seq')) {
+      return done([{ last_seq: state.seq }]);
+    }
+
+    throw new Error(`Unhandled closing job query: ${flat}`);
+  };
+
+  return Object.assign(state, {
+    query,
+    release() {
+      // sin recursos que liberar
+    },
+  });
+}
+
+type Pool = { connect(): Promise<ReturnType<typeof createFake>> };
+
+function poolOf(fake: ReturnType<typeof createFake>): Pool {
+  return { connect: async () => fake };
+}
+
+function unclosedAlert(): AlertRecord {
+  return {
+    id: 'alert-viaje',
+    type: 'viaje_sin_cerrar',
+    status: 'activa',
+    unit_id: UNIT,
+    trip_id: TRIP,
+    origin_time: NOW,
+    dedupe_key: `viaje_sin_cerrar:${TRIP}`,
+    detail: { lateMinutes: 130, reporting: false },
+    seq: 1,
+  };
+}
+
+describe('runPendingCloseCheck — cierre automático perdido (E05-REQ-51)', () => {
+  it('cierra el viaje con la hora de la entrada y sin bitácora', async () => {
+    const entered = new Date('2026-12-14T11:40:00.000Z');
+    const fake = createFake({ pendingClose: { originTime: entered } });
+
+    const result = await runPendingCloseCheck({ pool: poolOf(fake), now: NOW });
+
+    expect(result).toMatchObject({ candidates: 1, closed: 1, failed: 0, skipped: false });
+    expect(fake.trips[0]).toMatchObject({
+      status: 'cerrado',
+      closed_at: entered,
+      closed_by: null,
+      close_source: 'automatico',
+    });
+    expect(fake.events).toHaveLength(0);
+    expect(fake.writes).toContain('verdict');
+    expect(fake.writes).toContain('unlock');
+  });
+
+  it('no hace nada sin candidatos', async () => {
+    const fake = createFake();
+
+    const result = await runPendingCloseCheck({ pool: poolOf(fake), now: NOW });
+
+    expect(result).toMatchObject({ candidates: 0, closed: 0 });
+    expect(fake.writes).not.toContain('close');
+  });
+
+  it('se retira cuando otro proceso tiene el advisory lock', async () => {
+    const fake = createFake({ locked: false, pendingClose: { originTime: NOW } });
+
+    const result = await runPendingCloseCheck({ pool: poolOf(fake), now: NOW });
+
+    expect(result.skipped).toBe(true);
+    expect(fake.writes).toHaveLength(0);
+  });
+});
+
+describe('runUnclosedTripCheck — el viaje que no vuelve (E05-REQ-54)', () => {
+  it('abre viaje_sin_cerrar con los minutos de retraso y si sigue reportando', async () => {
+    const plannedReturnAt = new Date('2026-12-14T09:00:00.000Z');
+    const fake = createFake({
+      unclosed: [
+        {
+          trip_id: TRIP,
+          unit_id: UNIT,
+          planned_return_at: plannedReturnAt,
+          late_minutes: 60,
+          reporting: false,
+        },
+      ],
+    });
+
+    const result = await runUnclosedTripCheck({ pool: poolOf(fake), now: NOW });
+
+    expect(result).toMatchObject({ candidates: 1, opened: 1 });
+    const alert = fake.alerts.find((row) => row.type === 'viaje_sin_cerrar')!;
+    expect(alert).toMatchObject({
+      status: 'activa',
+      trip_id: TRIP,
+      dedupe_key: `viaje_sin_cerrar:${TRIP}`,
+      // La hora del hecho es el vencimiento del plazo, no el reloj del chequeo.
+      origin_time: new Date(plannedReturnAt.getTime() + 2 * 3_600_000),
+    });
+    expect(alert.detail).toMatchObject({ lateMinutes: 60, reporting: false });
+  });
+
+  it('no duplica el aviso si ya existe para el viaje', async () => {
+    const fake = createFake({
+      unclosed: [
+        {
+          trip_id: TRIP,
+          unit_id: UNIT,
+          planned_return_at: new Date('2026-12-14T09:00:00.000Z'),
+          late_minutes: 60,
+          reporting: true,
+        },
+      ],
+      alerts: [unclosedAlert()],
+    });
+
+    const result = await runUnclosedTripCheck({ pool: poolOf(fake), now: NOW });
+
+    expect(result.opened).toBe(0);
+    expect(fake.alerts.filter((row) => row.type === 'viaje_sin_cerrar')).toHaveLength(1);
+  });
+});
+
+describe('runOpenShipmentsCheck — la evidencia tardía (E05-REQ-55)', () => {
+  it('resuelve el aviso cuando todas las paradas de entrega tienen evidencia', async () => {
+    const fake = createFake({
+      openShipmentAlerts: [
+        {
+          ...unclosedAlert(),
+          id: 'alert-envios',
+          type: 'envios_abiertos',
+          dedupe_key: `envios:${TRIP}`,
+        },
+      ],
+    });
+
+    const result = await runOpenShipmentsCheck({ pool: poolOf(fake), now: NOW });
+
+    expect(result).toMatchObject({ candidates: 1, resolved: 1 });
+    expect(fake.alerts[0]!.status).toBe('resuelta');
+  });
+
+  it('conserva el aviso mientras quede una parada sin evidencia', async () => {
+    const fake = createFake({
+      openStops: 2,
+      openShipmentAlerts: [
+        {
+          ...unclosedAlert(),
+          id: 'alert-envios',
+          type: 'envios_abiertos',
+          dedupe_key: `envios:${TRIP}`,
+        },
+      ],
+    });
+
+    const result = await runOpenShipmentsCheck({ pool: poolOf(fake), now: NOW });
+
+    expect(result.resolved).toBe(0);
+    expect(fake.alerts[0]!.status).toBe('activa');
+  });
+});
+
+describe('runVerdictFreezeCheck — la ventana de reconciliación (E05-REQ-59)', () => {
+  it('congela solo los veredictos cuya ventana venció', async () => {
+    const fake = createFake({
+      verdicts: [
+        { trip_id: TRIP, verdict: 'completo', closed_at: new Date('2026-12-10T12:00:00.000Z') },
+        {
+          trip_id: UNIT,
+          verdict: 'incompleto',
+          closed_at: new Date('2026-12-13T12:00:00.000Z'),
+        },
+      ],
+    });
+
+    const result = await runVerdictFreezeCheck({ pool: poolOf(fake), now: NOW });
+
+    expect(result.frozen).toBe(1);
+    expect(fake.writes).toContain('freeze:72');
+  });
+});

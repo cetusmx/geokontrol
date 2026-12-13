@@ -1,6 +1,6 @@
 import crypto from 'node:crypto';
 import type { QuarantineReason, TelemetrySource } from '@geokontrol/core';
-import { evaluateGeofences, type StartTripSignal } from './geofences.js';
+import { evaluateGeofences, type CloseTripSignal, type StartTripSignal } from './geofences.js';
 import {
   advanceLivePosition,
   nextSeq,
@@ -57,12 +57,20 @@ export interface StoreResult {
   outcome: StoreOutcome;
   pointId: string | null;
   reason: QuarantineReason | null;
+  /** Unidad resuelta del punto ya guardado; `null` en cuarentena o duplicado. */
+  unitId: string | null;
   /**
    * Señal de arranque de la unidad cuando el punto probó la salida del
    * corralón. Se dispara **después** del commit: la transición del viaje vive
    * en E02 y abre su propia transacción (`INV-3`, `AD-37`).
    */
   startTrip: StartTripSignal | null;
+  /**
+   * Señal de cierre cuando el punto completó la permanencia en el corralón
+   * dentro de la compuerta del regreso. Se dispara **después** del commit: un
+   * fallo del cierre no puede revertir el punto que lo probó (`E05-REQ-51`).
+   */
+  closeTrip: CloseTripSignal | null;
 }
 
 export interface NormalizeOptions {
@@ -160,8 +168,22 @@ export async function storeQuarantine(
     ],
   );
   return inserted.rows[0]
-    ? { outcome: 'quarantined', pointId: null, reason: entry.reason, startTrip: null }
-    : { outcome: 'duplicated', pointId: null, reason: null, startTrip: null };
+    ? {
+        outcome: 'quarantined',
+        pointId: null,
+        reason: entry.reason,
+        unitId: null,
+        startTrip: null,
+        closeTrip: null,
+      }
+    : {
+        outcome: 'duplicated',
+        pointId: null,
+        reason: null,
+        unitId: null,
+        startTrip: null,
+        closeTrip: null,
+      };
 }
 
 /** Un evento que no se puede guardar como punto se cuarentena con su sobre original. */
@@ -297,7 +319,14 @@ export async function normalizeAndStore(
 
   const row = inserted.rows[0];
   if (!row) {
-    return { outcome: 'duplicated', pointId: null, reason: null, startTrip: null };
+    return {
+      outcome: 'duplicated',
+      pointId: null,
+      reason: null,
+      unitId: null,
+      startTrip: null,
+      closeTrip: null,
+    };
   }
 
   // El pulso es de la unidad y de cualquier fuente (AD-32): un punto del
@@ -337,8 +366,9 @@ export async function normalizeAndStore(
   // Solo el punto que de verdad movió la posición viva se evalúa contra las
   // geocercas: los atrasados y los cubiertos por el localizador no abren
   // evidencia ni alertas (INV-6). La evaluación corre en esta misma
-  // transacción; el arranque se dispara después del commit.
+  // transacción; el arranque y el cierre se disparan después del commit.
   let startTrip: StartTripSignal | null = null;
+  let closeTrip: CloseTripSignal | null = null;
   if (advanced) {
     const evaluation = await evaluateGeofences(
       client,
@@ -352,9 +382,17 @@ export async function normalizeAndStore(
       { appTimezone: options.appTimezone ?? DEFAULT_APP_TIMEZONE },
     );
     startTrip = evaluation.startTrip;
+    closeTrip = evaluation.closeTrip;
   }
 
-  return { outcome: 'accepted', pointId: row.id, reason: null, startTrip };
+  return {
+    outcome: 'accepted',
+    pointId: row.id,
+    reason: null,
+    unitId,
+    startTrip,
+    closeTrip,
+  };
 }
 
 /**

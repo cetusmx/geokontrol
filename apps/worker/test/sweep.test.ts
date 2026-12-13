@@ -56,6 +56,7 @@ interface SweepGeofenceScenario {
     id: string;
     status: string;
     planned_departure_at: Date;
+    planned_return_at?: Date | null;
     started_at: Date | null;
     operational_date: string;
   };
@@ -138,8 +139,13 @@ function createFakePool(
       if (flat.startsWith('SELECT id, lat, lng, radius_m FROM geofences')) {
         return done([geofence.corralon], 1);
       }
-      if (flat.startsWith('SELECT id, status, planned_departure_at, started_at')) {
-        return done([geofence.trip], 1);
+      if (flat.startsWith('SELECT id, status, planned_departure_at, planned_return_at')) {
+        return done([
+          {
+            ...geofence.trip,
+            planned_return_at: geofence.trip.planned_return_at ?? null,
+          },
+        ], 1);
       }
       if (flat.startsWith('SELECT inside, since, evidence_count FROM unit_geofence_state')) {
         return done(
@@ -157,6 +163,11 @@ function createFakePool(
       }
       if (flat.startsWith('SELECT geofence_key FROM unit_geofence_state')) {
         return done([], 1);
+      }
+      // Recálculo del veredicto tras un punto aceptado: ningún viaje cerrado de
+      // la unidad contiene la hora del punto en este escenario.
+      if (flat.startsWith('SELECT t.id FROM trips t LEFT JOIN trip_verdicts')) {
+        return done([], 0);
       }
     }
 

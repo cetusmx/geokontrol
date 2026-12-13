@@ -36,7 +36,7 @@ export interface TripsPanelProps {
   serverTime?: string | null;
 }
 
-type ConfirmKind = 'cancel' | 'depart' | 'conclude' | null;
+type ConfirmKind = 'cancel' | 'depart' | 'conclude' | 'close' | 'exclude' | null;
 
 /** Ayudante que la corrección de tripulación puede ofrecer (BUG-01). */
 interface CrewAssistantOption {
@@ -82,6 +82,10 @@ export function TripsPanel(props: TripsPanelProps) {
   const [detailError, setDetailError] = useState<string | null>(null);
   const [confirming, setConfirming] = useState<ConfirmKind>(null);
   const [cancelReason, setCancelReason] = useState('');
+  /** Motivo del cierre manual: opcional, pero queda en la bitácora. */
+  const [closeReason, setCloseReason] = useState('');
+  /** Motivo de la exclusión del veredicto: obligatorio (E05-REQ-57). */
+  const [excludeReason, setExcludeReason] = useState('');
   const [concludeOrderId, setConcludeOrderId] = useState<string | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
   const detailSeqRef = useRef(0);
@@ -178,6 +182,8 @@ export function TripsPanel(props: TripsPanelProps) {
       setConfirming(null);
       setCrewEditing(false);
       setCancelReason('');
+      setCloseReason('');
+      setExcludeReason('');
       setConcludeOrderId(null);
       props.onChanged(res);
     } catch (err) {
@@ -193,6 +199,24 @@ export function TripsPanel(props: TripsPanelProps) {
     run(() => api.cancelTrip(props.selectedTripId!, { reason: cancelReason.trim() }));
 
   const handleDepart = () => run(() => api.departTrip(props.selectedTripId!));
+
+  /**
+   * Cierre manual (`E05-REQ-48`). Sin hora explícita el backend fecha con su
+   * reloj y valida que no sea anterior a la salida; el viaje solo cierra
+   * `en_curso` y el rechazo deja el cajón leyendo la verdad.
+   */
+  const handleClose = () =>
+    run(() =>
+      api.closeTrip(props.selectedTripId!, {
+        reason: closeReason.trim().length > 0 ? closeReason.trim() : null,
+      }),
+    );
+
+  /** Exclusión del veredicto de un viaje `cerrado`, con motivo obligatorio. */
+  const handleExclude = () =>
+    run(() =>
+      api.excludeTrip(props.selectedTripId!, { reason: excludeReason.trim() }),
+    );
 
   const handleConclude = (orderId: string) =>
     run(() => api.concludeCancellation(props.selectedTripId!, { orderId, reason: null }));
@@ -398,6 +422,29 @@ export function TripsPanel(props: TripsPanelProps) {
                           Anular viaje
                         </button>
                       )}
+                      {!props.readOnly && detail.trip.status === 'en_curso' && (
+                        // El cierre manual existe aunque el regreso automático
+                        // no llegue: la unidad volvió fuera del radio o el
+                        // supervisor cierra el turno a mano (E05-REQ-48).
+                        <button
+                          type="button"
+                          data-testid="trip-close-open"
+                          onClick={() => setConfirming('close')}
+                          className="gk-focus cursor-pointer rounded-[8px] border border-[var(--border)] bg-[var(--surface)] px-2 py-0.5 text-[11.5px] font-semibold"
+                        >
+                          Cerrar viaje
+                        </button>
+                      )}
+                      {!props.readOnly && detail.trip.status === 'cerrado' && (
+                        <button
+                          type="button"
+                          data-testid="trip-exclude-open"
+                          onClick={() => setConfirming('exclude')}
+                          className="gk-focus cursor-pointer rounded-[8px] border border-[var(--danger-fg)] bg-[var(--card)] px-2 py-0.5 text-[11.5px] font-semibold text-[var(--danger-fg)]"
+                        >
+                          Excluir del veredicto
+                        </button>
+                      )}
                       {detail.trip.status === 'en_curso' && (
                         <span className="text-[11px] text-[var(--ink-muted)]">
                           Editable hasta que la unidad arranque; después solo se corrige la
@@ -440,7 +487,8 @@ export function TripsPanel(props: TripsPanelProps) {
 
                     {detail.trip.status === 'en_curso' && (
                       <p className="m-0 text-[11.5px] text-[var(--ink-muted)]">
-                        El viaje ya arrancó: se cierra al regreso.
+                        El viaje ya arrancó: se cierra solo al volver al corralón dentro de la
+                        compuerta del regreso, o a mano con <em>Cerrar viaje</em>.
                       </p>
                     )}
 
@@ -638,6 +686,82 @@ export function TripsPanel(props: TripsPanelProps) {
                         >
                           Cancelar
                         </button>
+                      </div>
+                    )}
+
+                    {confirming === 'close' && (
+                      <div
+                        data-testid="trip-close-confirm"
+                        className="flex flex-col gap-2 rounded-[8px] border border-[var(--border)] bg-[var(--surface)] p-2 text-[11.5px]"
+                      >
+                        <span>
+                          Se cierra el viaje con tu autor y la hora del backend; queda en la
+                          bitácora y su veredicto se calcula al cerrar. El motivo es opcional.
+                        </span>
+                        <label className="flex flex-col gap-1 font-semibold">
+                          Motivo
+                          <input
+                            value={closeReason}
+                            data-testid="trip-close-reason"
+                            onChange={(event) => setCloseReason(event.target.value)}
+                            className="gk-focus rounded-[8px] border border-[var(--border)] bg-[var(--card)] px-2 py-1 text-[12px] font-normal text-[var(--ink)]"
+                          />
+                        </label>
+                        <div className="flex items-center gap-2">
+                          <button
+                            type="button"
+                            disabled={busy}
+                            onClick={() => void handleClose()}
+                            className="gk-focus cursor-pointer rounded-[8px] bg-[var(--primary)] px-2 py-0.5 font-semibold text-[var(--primary-fg)] disabled:opacity-60"
+                          >
+                            Cerrar viaje
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setConfirming(null)}
+                            className="gk-focus cursor-pointer rounded-[8px] border border-[var(--border)] bg-[var(--card)] px-2 py-0.5 font-semibold"
+                          >
+                            Cancelar
+                          </button>
+                        </div>
+                      </div>
+                    )}
+
+                    {confirming === 'exclude' && (
+                      <div
+                        data-testid="trip-exclude-confirm"
+                        className="flex flex-col gap-2 rounded-[8px] border border-[var(--danger-fg)] bg-[var(--danger-bg)] p-2 text-[11.5px] text-[var(--danger-fg)]"
+                      >
+                        <span>
+                          El viaje sale del juicio de continuidad, con tu autor y el motivo. No
+                          cambia el estado del viaje ni reabre nada; la decisión es definitiva.
+                        </span>
+                        <label className="flex flex-col gap-1 font-semibold">
+                          Motivo
+                          <input
+                            value={excludeReason}
+                            data-testid="trip-exclude-reason"
+                            onChange={(event) => setExcludeReason(event.target.value)}
+                            className="gk-focus rounded-[8px] border border-[var(--border)] bg-[var(--card)] px-2 py-1 text-[12px] font-normal text-[var(--ink)]"
+                          />
+                        </label>
+                        <div className="flex items-center gap-2">
+                          <button
+                            type="button"
+                            disabled={busy || excludeReason.trim().length === 0}
+                            onClick={() => void handleExclude()}
+                            className="gk-focus cursor-pointer rounded-[8px] border border-[var(--danger-fg)] bg-[var(--card)] px-2 py-0.5 font-semibold disabled:opacity-60"
+                          >
+                            Excluir del veredicto
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setConfirming(null)}
+                            className="gk-focus cursor-pointer rounded-[8px] border border-[var(--border)] bg-[var(--card)] px-2 py-0.5 font-semibold text-[var(--ink)]"
+                          >
+                            Cancelar
+                          </button>
+                        </div>
                       </div>
                     )}
 

@@ -3,6 +3,7 @@ import type { ZodTypeProvider } from 'fastify-type-provider-zod';
 import type { Pool } from 'pg';
 import {
   CancelTripRequestSchema,
+  CloseTripRequestSchema,
   ConcludeCancellationRequestSchema,
   CrewAvailabilityQuerySchema,
   CrewAvailabilitySchema,
@@ -10,6 +11,7 @@ import {
   DispatchBoardQuerySchema,
   DispatchBoardSchema,
   DraftIdParamsSchema,
+  ExcludeTripRequestSchema,
   PlanDraftRequestSchema,
   ReserveShipmentsRequestSchema,
   ReserveShipmentsResponseSchema,
@@ -31,9 +33,11 @@ import { releaseDraftReservations } from './reservations.js';
 import { startTripAndWarn, warnIfStartWasMute } from './start-trip.js';
 import {
   cancelTrip,
+  closeTripManually,
   computeTripPlan,
   concludeCancellation,
   departTrip,
+  excludeTripFromVerdict,
   listTrips,
   loadCrewAvailability,
   loadTripDetail,
@@ -296,6 +300,51 @@ export async function tripRoutes(
         }
       }
       return detail;
+    },
+  );
+
+  app.post(
+    '/api/v1/dispatch/trips/:id/close',
+    {
+      // Solo el supervisor cierra: es una decisión con autor y hora (AD-14).
+      config: { roles: ['supervisor'] },
+      schema: {
+        params: TripIdParamsSchema,
+        body: CloseTripRequestSchema,
+        response: { 200: TripDetailSchema },
+      },
+    },
+    async (request) => {
+      const actor = request.authUser!;
+      const closedAt = request.body?.closedAt ? new Date(request.body.closedAt) : undefined;
+      return closeTripManually(options.pool, {
+        tripId: request.params.id.toLowerCase(),
+        actorId: actor.id,
+        closedAt,
+        reason: request.body?.reason ?? null,
+      });
+    },
+  );
+
+  app.post(
+    '/api/v1/dispatch/trips/:id/exclude',
+    {
+      // La exclusión del veredicto es una decisión, no un borrado: supervisor,
+      // solo sobre un viaje cerrado y con motivo obligatorio (E05-REQ-57).
+      config: { roles: ['supervisor'] },
+      schema: {
+        params: TripIdParamsSchema,
+        body: ExcludeTripRequestSchema,
+        response: { 200: TripDetailSchema },
+      },
+    },
+    async (request) => {
+      const actor = request.authUser!;
+      return excludeTripFromVerdict(options.pool, {
+        tripId: request.params.id.toLowerCase(),
+        actorId: actor.id,
+        reason: request.body.reason,
+      });
     },
   );
 

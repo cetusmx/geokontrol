@@ -144,3 +144,24 @@
   evidence: `inFlightByTrip` es un `Map` en memoria de `apps/api` y `AD-11` admite varios procesos sobre la misma base; la escritura condicional sigue evitando pisar la foto, pero no el cálculo duplicado. Si se necesita una sola llamada a OSRM con varias réplicas, el candado tendría que vivir en base (`pg_try_advisory_lock` por viaje) o en un presupuesto de cálculo compartido.
 
 
+
+
+- source_plan: `_bmad-output/initiative-geokontrol/tickets/epic-seguimiento-en-vivo/tickets/story-cierre-del-viaje-y-veredicto-plan.md`
+  summary: Registrar en el contrato de E05 el endpoint `POST /api/v1/dispatch/trips/:id/exclude` y el efecto `excluido` de la cancelación de E02.
+  evidence: El contrato (`contract.yaml`, grupo `cierre`) solo declara `POST /dispatch/trips/:id/close`; la exclusión manual del veredicto (`E05-REQ-57`) se implementó como `POST /api/v1/dispatch/trips/:id/exclude` (supervisor, solo `cerrado`, motivo obligatorio, `409 TRIP_NOT_EXCLUDABLE`) y `cancelTrip`/`concludeCancellation` de E02 escriben `excluido` con razón `cancelado` y autor nulo. El desvío lo autoriza el plan de la historia; el contrato debe reflejarlo para que E06 no lo lea como una ruta inventada.
+
+- source_plan: `_bmad-output/initiative-geokontrol/tickets/epic-seguimiento-en-vivo/tickets/story-cierre-del-viaje-y-veredicto-plan.md`
+  summary: La migración del veredicto es `202612110010_trip_verdicts.sql`; el contrato sigue diciendo `202612110005`.
+  evidence: `202612110005` es el índice del corralón y los parámetros del seguimiento se adelantaron a `202612110006` (ya registrado para la 5.3). La historia 5.5 añadió `trip_verdicts`, `trips.closed_by/close_source/trips_close_coherent` y las dos columnas del veredicto en la `010`, aplicada y verificada sobre PostgreSQL 18. El índice `trips (unit_id, started_at)` y el parcial `trips (closed_at)` son adiciones de esta historia al esquema del contrato.
+
+- source_plan: `_bmad-output/initiative-geokontrol/tickets/epic-seguimiento-en-vivo/tickets/story-cierre-del-viaje-y-veredicto-plan.md`
+  summary: La limpieza de `unit_geofence_state` de paradas y corredores de un viaje cerrado sigue pendiente; la 5.5 no la incluyó.
+  evidence: La 5.3 difirió al cierre el borrado de las filas `parada:<id>` y `corredor:<trip>:<v>` de viajes cerrados y el registro de la `salida` de una parada cuando el viaje se cierra con la unidad dentro. El plan de la 5.5 no la lista entre sus tareas y la historia se implementó tal cual: `closeTrip` no toca `unit_geofence_state`, así que esas filas se conservan (es estado de trabajo, no evidencia) y una parada del viaje cerrado nunca recibe su `salida`.
+
+- source_plan: `_bmad-output/initiative-geokontrol/tickets/epic-seguimiento-en-vivo/tickets/story-cierre-del-viaje-y-veredicto-plan.md`
+  summary: El cierre resuelve `cierre_sugerido` y `viaje_sin_cerrar` pero deja activas las alertas de `demora` y `salida_de_corredor` del viaje.
+  evidence: `closeTrip` resuelve solo las llaves de la compuerta del regreso y abre `envios_abiertos`; una `demora` de una parada que nunca se visitó queda `activa` después del cierre y solo se cierra a mano. El diseño no pide resolverla al cerrar, pero deja el tablero con avisos de un viaje que ya terminó.
+
+- source_plan: `_bmad-output/initiative-geokontrol/tickets/epic-seguimiento-en-vivo/tickets/story-cierre-del-viaje-y-veredicto-plan.md`
+  summary: El recálculo del veredicto tras un punto atrasado corre una vez por punto aceptado, también para puntos que no caen en ningún viaje cerrado.
+  evidence: El push de `apps/api` y el barrido del `worker` llaman `recalculateVerdictsForPoint` después de confirmar **cualquier** punto aceptado, y la consulta recorre los viajes cerrados de la unidad en su ventana. En una unidad con muchos viajes cerrados sin congelar (hasta 72 h) eso es una consulta por punto; el índice `trips (unit_id, started_at)` la sostiene, pero conviene acotarla al punto atrasado cuando se mida la ingesta real.

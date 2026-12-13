@@ -1424,6 +1424,34 @@ export const ConcludeCancellationRequestSchema = z.object({
 export type ConcludeCancellationRequest = z.infer<typeof ConcludeCancellationRequestSchema>;
 
 /**
+ * Cierre manual del viaje (`E05-REQ-48`, `E05-REQ-50`).
+ *
+ * Sin `closedAt` la hora del cierre es el reloj del backend. El esquema solo
+ * valida el formato: que la hora no sea anterior a la salida ni futura lo decide
+ * el servicio con la fila bloqueada, porque depende de `started_at`.
+ */
+export const CloseTripRequestSchema = z
+  .object({
+    closedAt: IsoDateTimeSchema.optional(),
+    reason: z.string().trim().max(500).nullable().optional(),
+  })
+  .optional();
+export type CloseTripRequest = z.infer<typeof CloseTripRequestSchema>;
+
+/**
+ * Exclusión manual del veredicto (`E05-REQ-57`). El motivo es obligatorio: la
+ * exclusión es una decisión con autor y razón, no un borrado.
+ */
+export const ExcludeTripRequestSchema = z.object({
+  reason: z
+    .string()
+    .trim()
+    .min(1, 'Escribe el motivo de la exclusión.')
+    .max(500, 'El motivo no puede pasar de 500 caracteres.'),
+});
+export type ExcludeTripRequest = z.infer<typeof ExcludeTripRequestSchema>;
+
+/**
  * Aviso `pending` del tablero enriquecido con su viaje: la franja ofrece
  * `Atender` sobre el pedido y el viaje implicados (E02-REQ-43).
  */
@@ -1652,13 +1680,34 @@ export type TripVerdict = (typeof TRIP_VERDICTS)[number];
 export const TripVerdictSchema = z.enum(TRIP_VERDICTS);
 
 /**
- * Quién cerró el viaje (`AD-37`). La columna llega con la historia del cierre;
- * la jornada de esta historia la lee nula y no la inventa.
+ * Regla versionada del veredicto (`AD-38`). Cambiar la regla sube la versión;
+ * los veredictos guardados conservan la suya y no se recalculan (`INV-9`).
+ */
+export const VERDICT_RULE_VERSION = 1;
+
+/**
+ * Tamaño de la celda de cobertura. Diez minutos y no cinco por la cadencia: con
+ * 300 s detenido una celda de 5 minutos queda en el límite y un punto en el
+ * borde deja la vecina vacía sin que falte telemetría. Con 10 minutos entran dos
+ * puntos por celda y el hueco que se ve es un hueco real.
+ */
+export const COVERAGE_CELL_MINUTES = 10;
+
+/** Ventana de reconciliación del veredicto antes de congelarlo (`E05-REQ-59`). */
+export const VERDICT_RECONCILIATION_HOURS_DEFAULT = 72;
+
+/** Cobertura mínima provisional del dueño hasta que firme otro valor. */
+export const VERDICT_MIN_COVERAGE_DEFAULT = 0.8;
+
+/**
+ * Quién cerró el viaje (`AD-37`): `manual` es el acto del supervisor con autor y
+ * bitácora; `automatico`, la entrada sostenida al corralón, sin autor. La
+ * jornada y el viaje en vivo la leen y la declaran; un viaje sin cierre la
+ * lleva nula.
  */
 export const CLOSE_SOURCES = ['automatico', 'manual'] as const;
 export type CloseSource = (typeof CLOSE_SOURCES)[number];
 export const CloseSourceSchema = z.enum(CLOSE_SOURCES);
-
 
 /** Motivos con los que el flujo cierra una conexión abierta (AD-14, AD-33). */
 export const STREAM_SESSION_REASONS = ['revoked', 'expired', 'password_required'] as const;

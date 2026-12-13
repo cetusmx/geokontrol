@@ -400,6 +400,8 @@ interface FetchOptions {
   updateStops?: (tripId: string, body: unknown) => { status: number; body: unknown };
   crew?: (tripId: string, body: unknown) => { status: number; body: unknown };
   depart?: (tripId: string) => { status: number; body: unknown };
+  close?: (tripId: string, body: unknown) => { status: number; body: unknown };
+  exclude?: (tripId: string, body: unknown) => { status: number; body: unknown };
   cancel?: (tripId: string, body: unknown) => { status: number; body: unknown };
   conclude?: (tripId: string, body: unknown) => { status: number; body: unknown };
 }
@@ -544,6 +546,16 @@ function setupFetch(options: FetchOptions) {
       }
       if (action === 'depart' && method === 'POST') {
         const result = options.depart?.(tripId);
+        if (result) return jsonResponse(result.body, result.status);
+        return jsonResponse({}, 404);
+      }
+      if (action === 'close' && method === 'POST') {
+        const result = options.close?.(tripId, parsedBody);
+        if (result) return jsonResponse(result.body, result.status);
+        return jsonResponse({}, 404);
+      }
+      if (action === 'exclude' && method === 'POST') {
+        const result = options.exclude?.(tripId, parsedBody);
         if (result) return jsonResponse(result.body, result.status);
         return jsonResponse({}, 404);
       }
@@ -2832,8 +2844,100 @@ describe('E02-S5 vida del viaje y cancelación', () => {
     expect(within(drawer).queryByRole('button', { name: 'Editar paradas' })).toBeNull();
     expect(within(drawer).queryByRole('button', { name: 'Registrar salida' })).toBeNull();
     expect(
-      within(drawer).getByText('El viaje ya arrancó: se cierra al regreso.'),
+      within(drawer).getByText(/El viaje ya arrancó: se cierra solo al volver al corralón/),
     ).toBeInTheDocument();
+  });
+
+  it('cierra el viaje en curso con motivo desde el cajón (E05-REQ-48)', async () => {
+    const user = userEvent.setup();
+    const shipment = makeShipment({ id: 'ship-trip-20', orders: [makeOrder({ erpFolio: 'F-2020' })] });
+    const summary = buildSummary({
+      status: 'en_curso',
+      startedAt: new Date().toISOString(),
+      startSource: 'manual',
+    });
+    const detail = buildDetail(summary, [buildEntregaStop(0, shipment.id, 'F-2020')]);
+    const closedDetail: TripDetail = {
+      ...detail,
+      trip: { ...summary, status: 'cerrado', closedAt: new Date().toISOString() },
+    };
+
+    const calls = setupFetch({
+      list: () => makeList([shipment]),
+      trips: () => ({
+        status: 200,
+        body: { items: [summary], counts: { total: 1 }, nextCursor: null } satisfies TripListResponse,
+      }),
+      tripDetail: () => ({ status: 200, body: detail }),
+      close: () => ({ status: 200, body: closedDetail }),
+    });
+
+    renderDispatch();
+    await screen.findByTestId('dispatch-today-count');
+    await user.click(screen.getByRole('tab', { name: /Viajes/ }));
+    await user.click(await screen.findByTestId('trip-row-1'));
+    const drawer = await screen.findByTestId('trip-detail-drawer');
+
+    await user.click(within(drawer).getByTestId('trip-close-open'));
+    await user.type(within(drawer).getByTestId('trip-close-reason'), 'Volvió antes');
+    await user.click(
+      within(within(drawer).getByTestId('trip-close-confirm')).getByRole('button', {
+        name: 'Cerrar viaje',
+      }),
+    );
+
+    expect(
+      calls.some(
+        (call) =>
+          call.method === 'POST' &&
+          call.url.endsWith('/close') &&
+          (call.body as { reason?: string }).reason === 'Volvió antes',
+      ),
+    ).toBe(true);
+    // El cajón ya lee el viaje cerrado: la acción de excluir aparece y la de
+    // cerrar desaparece (AD-37).
+    expect(within(drawer).getByTestId('trip-exclude-open')).toBeInTheDocument();
+    expect(within(drawer).queryByTestId('trip-close-open')).toBeNull();
+  });
+
+  it('excluye del veredicto con motivo obligatorio (E05-REQ-57)', async () => {
+    const user = userEvent.setup();
+    const shipment = makeShipment({ id: 'ship-trip-21', orders: [makeOrder({ erpFolio: 'F-2021' })] });
+    const summary = buildSummary({ status: 'cerrado', closedAt: new Date().toISOString() });
+    const detail = buildDetail(summary, [buildEntregaStop(0, shipment.id, 'F-2021')]);
+
+    const calls = setupFetch({
+      list: () => makeList([shipment]),
+      trips: () => ({
+        status: 200,
+        body: { items: [summary], counts: { total: 1 }, nextCursor: null } satisfies TripListResponse,
+      }),
+      tripDetail: () => ({ status: 200, body: detail }),
+      exclude: () => ({ status: 200, body: detail }),
+    });
+
+    renderDispatch();
+    await screen.findByTestId('dispatch-today-count');
+    await user.click(screen.getByRole('tab', { name: /Viajes/ }));
+    await user.click(await screen.findByTestId('trip-row-1'));
+    const drawer = await screen.findByTestId('trip-detail-drawer');
+
+    await user.click(within(drawer).getByTestId('trip-exclude-open'));
+    const band = within(drawer).getByTestId('trip-exclude-confirm');
+    // Sin motivo el botón no deja enviar la decisión.
+    expect(within(band).getByRole('button', { name: 'Excluir del veredicto' })).toBeDisabled();
+
+    await user.type(within(drawer).getByTestId('trip-exclude-reason'), 'Equipo de prueba');
+    await user.click(within(band).getByRole('button', { name: 'Excluir del veredicto' }));
+
+    expect(
+      calls.some(
+        (call) =>
+          call.method === 'POST' &&
+          call.url.endsWith('/exclude') &&
+          (call.body as { reason?: string }).reason === 'Equipo de prueba',
+      ),
+    ).toBe(true);
   });
   it('abre con Atender un viaje que no está en la página cargada', async () => {
     const user = userEvent.setup();

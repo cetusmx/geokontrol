@@ -33,8 +33,10 @@ import {
   type StreamSessionReason,
 } from '@geokontrol/core';
 import {
+  closeTrip,
   mapTraccarEnvelope,
   normalizeAndStore,
+  recalculateVerdictsForPoint,
   resolveAlertManually,
   storeQuarantine,
 } from '@geokontrol/telemetry';
@@ -478,6 +480,54 @@ export async function telemetryRoutes(
             request.log.error(
               { err: error, unitId: stored.startTrip.unitId },
               'telemetry start trip failed',
+            );
+          }
+        }
+
+        // El cierre automático también va después del commit y en su propia
+        // transacción: el punto que lo probó está confirmado y un fallo del
+        // cierre no puede perderlo. La recuperación horaria del worker vuelve a
+        // intentarlo con la misma evidencia (`E05-REQ-51`, `INV-5`).
+        if (stored.closeTrip !== null) {
+          const signal = stored.closeTrip;
+          try {
+            const closed = await withTransaction(options.pool, (client) =>
+              closeTrip(client, {
+                tripId: signal.tripId,
+                closedAt: signal.closedAt,
+                closeSource: 'automatico',
+              }),
+            );
+            if (!closed.closed) {
+              request.log.info(
+                { tripId: signal.tripId, reason: closed.skippedReason },
+                'telemetry automatic close skipped',
+              );
+            }
+          } catch (error) {
+            request.log.error(
+              { err: error, tripId: signal.tripId, unitId: signal.unitId },
+              'telemetry automatic close failed',
+            );
+          }
+        }
+
+        // Historia atrasada (`E05-REQ-58`, `INV-6`): un punto aceptado que cae
+        // dentro de un viaje cerrado y todavía no congelado recalcula su
+        // veredicto, sin reabrir el viaje y sin cortar la ingesta. Su fallo se
+        // registra y no cambia la respuesta del push.
+        if (stored.outcome === 'accepted' && stored.unitId !== null && mapped.kind === 'event') {
+          try {
+            await withTransaction(options.pool, (client) =>
+              recalculateVerdictsForPoint(client, {
+                unitId: stored.unitId!,
+                originTime: mapped.event.originTime,
+              }),
+            );
+          } catch (error) {
+            request.log.warn(
+              { err: error, unitId: stored.unitId },
+              'telemetry verdict recalculation failed',
             );
           }
         }

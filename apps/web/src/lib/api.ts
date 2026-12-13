@@ -559,6 +559,28 @@ export const api = {
     });
   },
 
+  /**
+   * Cierre manual del viaje (`E05-REQ-48`). Sin `closedAt` la hora es la del
+   * backend; el supervisor puede declarar el motivo, que va a la bitácora.
+   */
+  closeTrip(
+    id: string,
+    body: { closedAt?: string; reason?: string | null } = {},
+  ): Promise<TripDetail> {
+    return requestJson<TripDetail>(`/dispatch/trips/${id}/close`, {
+      method: 'POST',
+      body: JSON.stringify(body),
+    });
+  },
+
+  /** Exclusión del veredicto: solo un viaje cerrado y con motivo (`E05-REQ-57`). */
+  excludeTrip(id: string, body: { reason: string }): Promise<TripDetail> {
+    return requestJson<TripDetail>(`/dispatch/trips/${id}/exclude`, {
+      method: 'POST',
+      body: JSON.stringify(body),
+    });
+  },
+
   concludeCancellation(
     id: string,
     body: { orderId: string; reason?: string | null },

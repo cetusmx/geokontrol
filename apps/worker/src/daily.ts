@@ -1,8 +1,15 @@
-import { getTodayInTimezone } from '@geokontrol/core';
+import { DEVICE_REPORTING_WINDOW_MINUTES, getTodayInTimezone } from '@geokontrol/core';
 import {
+  CLOSE_GATE_MIN_MINUTES,
+  CLOSE_GATE_RATIO,
   START_NO_TELEMETRY_WINDOW_MINUTES,
   START_TELEMETRY_LOOKBACK_MINUTES,
+  TRIP_UNCLOSED_HOURS,
+  closeTrip,
+  freezeDueVerdicts,
+  loadOpenDeliveryStops,
   openAlert,
+  resolveAlertAutomatically,
   withTransactionOnClient,
 } from '@geokontrol/telemetry';
 import type { StartTripNotifier } from './start-trip-client.js';
@@ -32,6 +39,18 @@ export const PENDING_START_ADVISORY_LOCK_KEY = 20_261_213;
 
 /** Clave del trabajo del aviso mudo: una sola corrida a la vez. */
 export const MUTE_START_ADVISORY_LOCK_KEY = 20_261_214;
+
+/** Clave del trabajo de cierres pendientes: una sola corrida a la vez. */
+export const PENDING_CLOSE_ADVISORY_LOCK_KEY = 20_261_215;
+
+/** Clave del aviso de viaje sin cerrar: una sola corrida a la vez. */
+export const UNCLOSED_TRIP_ADVISORY_LOCK_KEY = 20_261_216;
+
+/** Clave de la resolución de envíos abiertos: una sola corrida a la vez. */
+export const OPEN_SHIPMENTS_ADVISORY_LOCK_KEY = 20_261_217;
+
+/** Clave del congelamiento de veredictos: una sola corrida a la vez. */
+export const VERDICT_FREEZE_ADVISORY_LOCK_KEY = 20_261_218;
 
 /**
  * Ventana de recuperación de los arranques pendientes. El trabajo mira cada
@@ -511,6 +530,424 @@ export async function runMuteStartCheck(
     if (locked) {
       await client
         .query('SELECT pg_advisory_unlock($1)', [MUTE_START_ADVISORY_LOCK_KEY])
+        .catch(() => undefined);
+    }
+    client.release();
+  }
+}
+
+
+/* ------------------------------------------------------------------ *
+ * Cierre del viaje y veredicto (E05-REQ-51..55, E05-REQ-59)
+ * ------------------------------------------------------------------ */
+
+export interface PendingCloseOptions {
+  pool: DailyPool;
+  now?: Date;
+  log?: (event: Record<string, unknown>) => void;
+}
+
+export interface PendingCloseResult {
+  /** `true` cuando otro proceso tiene el advisory lock. */
+  skipped: boolean;
+  /** Viajes con entrada al corralón en la compuerta y sin cierre. */
+  candidates: number;
+  closed: number;
+  /** Viajes que no eran cerrables —`asignado` o una entrada anterior al arranque. */
+  skippedTrips: number;
+  failed: number;
+}
+
+interface PendingCloseRow {
+  trip_id: string;
+  unit_id: string;
+  origin_time: Date;
+}
+
+/**
+ * Cierra los viajes cuyo cierre automático se perdió (`E05-REQ-51`).
+ *
+ * La evidencia ya está en la base: la fila `entrada` del corralón solo existe
+ * después de la permanencia de cinco minutos con dos puntos. Si el cierre falló
+ * —la API estaba caída, la transacción se cortó—, el viaje sigue `en_curso` y
+ * ningún punto posterior repite la señal, porque la estancia ya está registrada.
+ * Este trabajo la usa como intención pendiente: viaje abierto de esa unidad con
+ * la entrada en la compuerta del regreso o después.
+ *
+ * La compuerta se recalcula con la misma fórmula que el ingestor
+ * (`planned_return_at − max(30 min, 10 %)`) en la base, para que la zona horaria
+ * y los intervalos los resuelva PostgreSQL. `closeTrip` decide si el viaje era
+ * cerrable: uno `asignado` se cuenta como salto, no se cierra.
+ */
+export async function runPendingCloseCheck(
+  options: PendingCloseOptions,
+): Promise<PendingCloseResult> {
+  const now = options.now ?? new Date();
+  const log = options.log ?? (() => undefined);
+  const result: PendingCloseResult = {
+    skipped: false,
+    candidates: 0,
+    closed: 0,
+    skippedTrips: 0,
+    failed: 0,
+  };
+
+  const client = await options.pool.connect();
+  let locked = false;
+  try {
+    const lock = await client.query<{ locked: boolean }>(
+      'SELECT pg_try_advisory_lock($1) AS locked',
+      [PENDING_CLOSE_ADVISORY_LOCK_KEY],
+    );
+    locked = lock.rows[0]?.locked === true;
+    if (!locked) {
+      log({ event: 'telemetry_pending_close_check_skipped', reason: 'advisory_lock_busy' });
+      return { ...result, skipped: true };
+    }
+
+    const pending = await client.query<PendingCloseRow>(
+      `SELECT t.id AS trip_id,
+              t.unit_id,
+              e.origin_time
+         FROM trips t
+         JOIN LATERAL (
+               SELECT g.origin_time
+                 FROM geofence_events g
+                WHERE g.trip_id = t.id
+                  AND g.geofence_kind = 'corralon'
+                  AND g.event = 'entrada'
+                  AND g.origin_time <= $1::timestamptz
+                ORDER BY g.origin_time DESC
+                LIMIT 1
+              ) e ON true
+        WHERE t.status IN ('asignado', 'en_curso')
+          AND t.started_at IS NOT NULL
+          AND t.planned_return_at IS NOT NULL
+          AND e.origin_time >= t.planned_return_at
+              - GREATEST(
+                  ($2::int * interval '1 minute'),
+                  (t.planned_return_at - t.planned_departure_at) * $3::float8
+                )
+        ORDER BY e.origin_time ASC`,
+      [now, CLOSE_GATE_MIN_MINUTES, CLOSE_GATE_RATIO],
+    );
+    result.candidates = pending.rows.length;
+
+    for (const row of pending.rows) {
+      try {
+        const closed = await withTransactionOnClient(client, (tx) =>
+          closeTrip(tx, {
+            tripId: row.trip_id,
+            closedAt: new Date(row.origin_time),
+            closeSource: 'automatico',
+          }),
+        );
+        if (closed.closed) {
+          result.closed += 1;
+        } else {
+          result.skippedTrips += 1;
+          log({
+            event: 'telemetry_pending_close_skipped',
+            tripId: row.trip_id,
+            reason: closed.skippedReason,
+          });
+        }
+      } catch (error) {
+        result.failed += 1;
+        log({
+          event: 'telemetry_pending_close_failed',
+          tripId: row.trip_id,
+          unitId: row.unit_id,
+          message: errorMessage(error),
+        });
+      }
+    }
+
+    if (result.candidates > 0) {
+      log({
+        event: 'telemetry_pending_close_finished',
+        candidates: result.candidates,
+        closed: result.closed,
+        skipped: result.skippedTrips,
+        failed: result.failed,
+      });
+    }
+    return result;
+  } finally {
+    if (locked) {
+      await client
+        .query('SELECT pg_advisory_unlock($1)', [PENDING_CLOSE_ADVISORY_LOCK_KEY])
+        .catch(() => undefined);
+    }
+    client.release();
+  }
+}
+
+export interface UnclosedTripOptions {
+  pool: DailyPool;
+  now?: Date;
+  log?: (event: Record<string, unknown>) => void;
+}
+
+export interface UnclosedTripResult {
+  skipped: boolean;
+  /** Viajes `en_curso` con el regreso vencido hace más de dos horas. */
+  candidates: number;
+  opened: number;
+}
+
+interface UnclosedTripRow {
+  trip_id: string;
+  unit_id: string;
+  planned_return_at: Date;
+  late_minutes: string | number;
+  reporting: boolean;
+}
+
+/**
+ * Avisa el viaje que no vuelve (`E05-REQ-54`).
+ *
+ * Pasan dos horas del regreso planeado y el viaje sigue `en_curso`: el camión no
+ * volvió o volvió fuera del radio del corralón. No se abre si hay un
+ * `cierre_sugerido` activo del mismo viaje —la unidad sí volvió y espera la
+ * decisión del supervisor— ni si ya hay un `viaje_sin_cerrar` de este viaje.
+ * Sin `planned_return_at` no se evalúa: el viaje no declaró cuándo vuelve.
+ *
+ * El detalle guarda los minutos de retraso y si la unidad sigue reportando,
+ * porque «sigue en ruta» y «sin reporte» son problemas distintos.
+ */
+export async function runUnclosedTripCheck(
+  options: UnclosedTripOptions,
+): Promise<UnclosedTripResult> {
+  const now = options.now ?? new Date();
+  const log = options.log ?? (() => undefined);
+  const result: UnclosedTripResult = { skipped: false, candidates: 0, opened: 0 };
+
+  const client = await options.pool.connect();
+  let locked = false;
+  try {
+    const lock = await client.query<{ locked: boolean }>(
+      'SELECT pg_try_advisory_lock($1) AS locked',
+      [UNCLOSED_TRIP_ADVISORY_LOCK_KEY],
+    );
+    locked = lock.rows[0]?.locked === true;
+    if (!locked) {
+      log({ event: 'telemetry_unclosed_trip_check_skipped', reason: 'advisory_lock_busy' });
+      return { ...result, skipped: true };
+    }
+
+    const candidates = await client.query<UnclosedTripRow>(
+      `SELECT t.id AS trip_id,
+              t.unit_id,
+              t.planned_return_at,
+              -- El atraso se cuenta desde el regreso planeado, no desde el
+              -- vencimiento del aviso: un viaje que volvió 5 h tarde declara
+              -- 300 minutos, no los 180 que pasaron desde las dos horas.
+              (extract(epoch FROM ($1::timestamptz - t.planned_return_at)) / 60)::int
+                AS late_minutes,
+              EXISTS (
+                SELECT 1
+                  FROM unit_reporting r
+                 WHERE r.unit_id = t.unit_id
+                   AND r.last_seen_at >= $1::timestamptz
+                       - ($3::int * interval '1 minute')
+              ) AS reporting
+         FROM trips t
+        WHERE t.status = 'en_curso'
+          AND t.planned_return_at IS NOT NULL
+          AND t.planned_return_at + ($2::int * interval '1 hour') <= $1::timestamptz
+          AND NOT EXISTS (
+                SELECT 1
+                  FROM alerts a
+                 WHERE a.dedupe_key = 'cierre_sugerido:' || t.id::text
+                   AND a.status = 'activa'
+              )
+          AND NOT EXISTS (
+                SELECT 1
+                  FROM alerts a
+                 WHERE a.dedupe_key = 'viaje_sin_cerrar:' || t.id::text
+              )
+        ORDER BY t.planned_return_at ASC`,
+      [now, TRIP_UNCLOSED_HOURS, DEVICE_REPORTING_WINDOW_MINUTES],
+    );
+    result.candidates = candidates.rows.length;
+    if (candidates.rows.length === 0) return result;
+
+    await withTransactionOnClient(client, async (tx) => {
+      for (const row of candidates.rows) {
+        const id = await openAlert(tx, {
+          type: 'viaje_sin_cerrar',
+          unitId: row.unit_id,
+          tripId: row.trip_id,
+          // La hora del hecho es el vencimiento del plazo, no la del chequeo.
+          originTime: new Date(
+            new Date(row.planned_return_at).getTime() + TRIP_UNCLOSED_HOURS * 3_600_000,
+          ),
+          dedupeKey: `viaje_sin_cerrar:${row.trip_id}`,
+          detail: {
+            plannedReturnAt: new Date(row.planned_return_at).toISOString(),
+            lateMinutes: Number(row.late_minutes),
+            reporting: row.reporting === true,
+          },
+        });
+        if (id !== null) result.opened += 1;
+      }
+    });
+
+    log({
+      event: 'telemetry_unclosed_trip_check_finished',
+      candidates: result.candidates,
+      opened: result.opened,
+    });
+    return result;
+  } finally {
+    if (locked) {
+      await client
+        .query('SELECT pg_advisory_unlock($1)', [UNCLOSED_TRIP_ADVISORY_LOCK_KEY])
+        .catch(() => undefined);
+    }
+    client.release();
+  }
+}
+
+export interface OpenShipmentsOptions {
+  pool: DailyPool;
+  now?: Date;
+  log?: (event: Record<string, unknown>) => void;
+}
+
+export interface OpenShipmentsResult {
+  skipped: boolean;
+  /** Alertas `envios_abiertos` activas revisadas. */
+  candidates: number;
+  resolved: number;
+}
+
+interface OpenShipmentsRow {
+  id: string;
+  trip_id: string;
+  unit_id: string;
+}
+
+/**
+ * Resuelve el aviso de envíos abiertos cuando la evidencia llega después del
+ * cierre (`E05-REQ-55`).
+ *
+ * El cierre abre la alerta con las paradas de entrega sin visita; una entrega
+ * que la unidad hizo y el ingestor registró más tarde deja la alerta abierta sin
+ * motivo. La regla es la misma que la del cierre: todas las paradas de entrega
+ * del viaje tienen su fila `entrada`.
+ */
+export async function runOpenShipmentsCheck(
+  options: OpenShipmentsOptions,
+): Promise<OpenShipmentsResult> {
+  const log = options.log ?? (() => undefined);
+  const result: OpenShipmentsResult = { skipped: false, candidates: 0, resolved: 0 };
+
+  const client = await options.pool.connect();
+  let locked = false;
+  try {
+    const lock = await client.query<{ locked: boolean }>(
+      'SELECT pg_try_advisory_lock($1) AS locked',
+      [OPEN_SHIPMENTS_ADVISORY_LOCK_KEY],
+    );
+    locked = lock.rows[0]?.locked === true;
+    if (!locked) {
+      log({ event: 'telemetry_open_shipments_check_skipped', reason: 'advisory_lock_busy' });
+      return { ...result, skipped: true };
+    }
+
+    const alerts = await client.query<OpenShipmentsRow>(
+      `SELECT id, trip_id, unit_id
+         FROM alerts
+        WHERE type = 'envios_abiertos'
+          AND status = 'activa'
+          AND trip_id IS NOT NULL
+        ORDER BY opened_at ASC`,
+    );
+    result.candidates = alerts.rows.length;
+
+    for (const alert of alerts.rows) {
+      const open = await loadOpenDeliveryStops(client, {
+        tripId: alert.trip_id,
+        unitId: alert.unit_id,
+      });
+      if (open.length > 0) continue;
+      await withTransactionOnClient(client, (tx) =>
+        resolveAlertAutomatically(tx, {
+          dedupeKey: `envios:${alert.trip_id}`,
+          note: 'Todas las paradas de entrega tienen evidencia: los envíos se cerraron.',
+        }),
+      );
+      result.resolved += 1;
+    }
+
+    if (result.candidates > 0) {
+      log({
+        event: 'telemetry_open_shipments_check_finished',
+        candidates: result.candidates,
+        resolved: result.resolved,
+      });
+    }
+    return result;
+  } finally {
+    if (locked) {
+      await client
+        .query('SELECT pg_advisory_unlock($1)', [OPEN_SHIPMENTS_ADVISORY_LOCK_KEY])
+        .catch(() => undefined);
+    }
+    client.release();
+  }
+}
+
+export interface VerdictFreezeOptions {
+  pool: DailyPool;
+  now?: Date;
+  log?: (event: Record<string, unknown>) => void;
+}
+
+export interface VerdictFreezeResult {
+  skipped: boolean;
+  frozen: number;
+}
+
+/**
+ * Congela los veredictos cuya ventana de reconciliación venció (`E05-REQ-59`).
+ *
+ * Es el único camino que cierra la ventana: después de congelar, un punto
+ * atrasado entra a la historia pero el juicio ya no cambia, porque el juicio
+ * guardado con su umbral es el que se compara en los reportes (`INV-9`).
+ */
+export async function runVerdictFreezeCheck(
+  options: VerdictFreezeOptions,
+): Promise<VerdictFreezeResult> {
+  const now = options.now ?? new Date();
+  const log = options.log ?? (() => undefined);
+  const result: VerdictFreezeResult = { skipped: false, frozen: 0 };
+
+  const client = await options.pool.connect();
+  let locked = false;
+  try {
+    const lock = await client.query<{ locked: boolean }>(
+      'SELECT pg_try_advisory_lock($1) AS locked',
+      [VERDICT_FREEZE_ADVISORY_LOCK_KEY],
+    );
+    locked = lock.rows[0]?.locked === true;
+    if (!locked) {
+      log({ event: 'telemetry_verdict_freeze_skipped', reason: 'advisory_lock_busy' });
+      return { ...result, skipped: true };
+    }
+
+    const frozen = await withTransactionOnClient(client, (tx) =>
+      freezeDueVerdicts(tx, { now }),
+    );
+    result.frozen = frozen.length;
+    log({ event: 'telemetry_verdict_freeze_finished', frozen: result.frozen });
+    return result;
+  } finally {
+    if (locked) {
+      await client
+        .query('SELECT pg_advisory_unlock($1)', [VERDICT_FREEZE_ADVISORY_LOCK_KEY])
         .catch(() => undefined);
     }
     client.release();

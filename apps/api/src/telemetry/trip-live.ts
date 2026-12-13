@@ -56,6 +56,12 @@ interface PositionRow {
   origin_time: Date | string;
 }
 
+/** Juicio guardado del viaje; `null` mientras no exista fila (`AD-38`). */
+interface VerdictRow {
+  verdict: string;
+  coverage_ratio: string | number | null;
+}
+
 export interface LoadTripLiveOptions {
   tripId: string;
   /** Reloj inyectable: la prueba del recálculo no espera sesenta segundos. */
@@ -82,15 +88,24 @@ function toNumber(value: string | number | null): number | null {
 }
 
 /**
- * Foto devuelta al lector. `coverageRatio` sigue nulo: la cobertura la calcula
- * el veredicto, y mientras no exista la métrica viaja incompleta, nunca
- * inventada (`INV-9`).
+ * Foto devuelta al lector.
+ *
+ * La cobertura y el veredicto salen **solo** de `trip_verdicts`, que es el
+ * juicio guardado (`AD-6`, `AD-38`): mientras no exista la fila, la métrica
+ * viaja incompleta (`coverageRatio` nulo) y el veredicto `null`, nunca
+ * inventados (`INV-9`). `trip_live.coverage_ratio` no se lee: nadie la escribe
+ * y publicarla dejaría una cobertura que un veredicto `excluido` no respalda.
+ * El umbral y el congelamiento tampoco viajan: son de E06.
  *
  * `computedAt` fecha un cálculo, así que solo viaja cuando hay métricas vivas
  * que fechar: una foto que solo conserva la parada observada —una limpieza o la
  * parada sin pin— no declara una hora que no corresponde a ningún ETA.
  */
-function buildStatus(trip: TripRow, live: LiveRow | null): TripLiveStatus {
+function buildStatus(
+  trip: TripRow,
+  live: LiveRow | null,
+  verdict: VerdictRow | null = null,
+): TripLiveStatus {
   return {
     tripId: trip.id,
     tripNumber: Number(trip.trip_number),
@@ -99,12 +114,19 @@ function buildStatus(trip: TripRow, live: LiveRow | null): TripLiveStatus {
     etaAt: iso(live?.eta_at ?? null),
     delayMinutes: live?.delay_minutes ?? null,
     distanceRemainingM: live?.distance_remaining_m ?? null,
-    coverageRatio: toNumber(live?.coverage_ratio ?? null),
-    // El veredicto es de `trip_verdicts`, que llega con la historia del cierre.
-    verdict: null,
+    coverageRatio: toNumber(verdict?.coverage_ratio ?? null),
+    verdict: (verdict?.verdict as TripLiveStatus['verdict']) ?? null,
     computedAt: hasLiveValue(live) ? iso(live?.computed_at ?? null) : null,
     seq: live?.seq === null || live?.seq === undefined ? 0 : Number(live.seq),
   };
+}
+
+async function readVerdict(db: JourneyDb, tripId: string): Promise<VerdictRow | null> {
+  const res = await db.query<VerdictRow>(
+    `SELECT verdict, coverage_ratio FROM trip_verdicts WHERE trip_id = $1`,
+    [tripId],
+  );
+  return res.rows[0] ?? null;
 }
 
 async function readLiveRow(db: JourneyDb, tripId: string): Promise<LiveRow | null> {
@@ -121,9 +143,10 @@ function maskLiveFields(
   trip: TripRow,
   live: LiveRow | null,
   stopId: string | null,
+  verdict: VerdictRow | null = null,
 ): TripLiveStatus {
   return {
-    ...buildStatus(trip, live),
+    ...buildStatus(trip, live, verdict),
     nextStopId: stopId,
     etaAt: null,
     delayMinutes: null,
@@ -343,10 +366,11 @@ async function finishStoredPhoto(
   trip: TripRow,
   stored: LiveRow | null,
   now: Date,
+  verdict: VerdictRow | null,
 ): Promise<TripLiveStatus> {
-  if (stored === null) return buildStatus(trip, null);
+  if (stored === null) return buildStatus(trip, null, verdict);
   const cleared = await clearStoredPhoto(pool, trip, stored, now);
-  return maskLiveFields(trip, cleared ?? stored, stored.next_stop_id);
+  return maskLiveFields(trip, cleared ?? stored, stored.next_stop_id, verdict);
 }
 
 /**
@@ -405,13 +429,14 @@ async function computeTripLive(
   }
 
   const stored = await readLiveRow(pool, trip.id);
+  const verdict = await readVerdict(pool, trip.id);
 
   // Solo un viaje en curso tiene ETA vivo: uno `asignado` no ha salido y uno
   // cerrado —o cancelado— ya terminó. Devolver la foto guardada no inventa nada,
   // pero dejarla con su ETA sí anunciaría una llegada que no va a ocurrir, así
   // que se limpia y se publica enmascarada.
   if (trip.status !== 'en_curso') {
-    return finishStoredPhoto(pool, trip, stored, now);
+    return finishStoredPhoto(pool, trip, stored, now, verdict);
   }
 
   const resolved = await resolveLiveStop(pool, trip, stored);
@@ -421,7 +446,7 @@ async function computeTripLive(
     // la escritura condicional no puede cambiar la parada. Se publica la parada
     // guardada con los campos vivos nulos, en vez de emparejar el ETA de la
     // parada anterior con una parada que ya no es la próxima.
-    return maskLiveFields(trip, stored, resolved.stopId);
+    return maskLiveFields(trip, stored, resolved.stopId, verdict);
   }
 
   if (resolved.outcome === 'none') {
@@ -432,9 +457,9 @@ async function computeTripLive(
     // misma parada que la foto y con `null` nunca aplicaría (`E05-REQ-44`).
     if (stored !== null && hasLiveValue(stored)) {
       const cleared = await clearStoredPhoto(pool, trip, stored, now);
-      return buildStatus(trip, cleared ?? (await readLiveRow(pool, trip.id)) ?? stored);
+      return buildStatus(trip, cleared ?? (await readLiveRow(pool, trip.id)) ?? stored, verdict);
     }
-    return buildStatus(trip, stored);
+    return buildStatus(trip, stored, verdict);
   }
 
   const stop = resolved.stop;
@@ -443,7 +468,7 @@ async function computeTripLive(
   if (position === null) {
     // Sin posición viva no hay desde dónde rutear: campos nulos o el último
     // cálculo, nunca una estimación a ojo (`INV-9`, `INV-13`).
-    return buildStatus(trip, stored);
+    return buildStatus(trip, stored, verdict);
   }
 
   // Una posición de hace más de quince minutos no describe dónde está la unidad:
@@ -451,12 +476,12 @@ async function computeTripLive(
   // guardada —la pantalla la declara con su hora— y no se recalcula.
   const positionAgeMs = now.getTime() - new Date(position.origin_time).getTime();
   if (positionAgeMs > DEVICE_REPORTING_WINDOW_MINUTES * 60_000) {
-    return buildStatus(trip, stored);
+    return buildStatus(trip, stored, verdict);
   }
 
   const recompute = await shouldRecompute(pool, trip, stored, position, now);
   if (!recompute) {
-    return buildStatus(trip, stored);
+    return buildStatus(trip, stored, verdict);
   }
 
   const route = await osrm.route({
@@ -467,7 +492,7 @@ async function computeTripLive(
   });
 
   if (route.outcome !== 'ruta_disponible' || route.etaSeconds === null) {
-    return buildStatus(trip, stored);
+    return buildStatus(trip, stored, verdict);
   }
 
   const etaAt = new Date(now.getTime() + route.etaSeconds * 1000);
@@ -493,12 +518,12 @@ async function computeTripLive(
   });
 
   if (written !== null) {
-    return buildStatus(trip, written);
+    return buildStatus(trip, written, verdict);
   }
 
   // Otra consulta escribió con una foto más nueva o con otra parada: se
   // conserva lo guardado, que es la verdad confirmada.
-  return buildStatus(trip, (await readLiveRow(pool, trip.id)) ?? stored);
+  return buildStatus(trip, (await readLiveRow(pool, trip.id)) ?? stored, verdict);
 }
 
 /** Recálculo acotado: sin cálculo, con sesenta segundos, o tras doscientos metros. */

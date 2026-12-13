@@ -1,8 +1,10 @@
 import {
   DEFAULT_APP_TIMEZONE,
+  closeTrip,
   computeSweepWindow,
   mapTraccarEnvelope,
   normalizeAndStore,
+  recalculateVerdictsForPoint,
   storeQuarantine,
   withTransactionOnClient,
   type StoreResult,
@@ -266,9 +268,59 @@ async function sweepDevice(
       }
     }
 
+    const originTime = originTimeOf(position);
+
+    // El cierre corre en su propia transacción sobre el mismo cliente, después
+    // del commit del punto: un fallo se registra y el trabajo horario lo
+    // reintenta con la misma evidencia (`E05-REQ-51`, `INV-5`).
+    if (stored.closeTrip !== null) {
+      const signal = stored.closeTrip;
+      try {
+        const closed = await withTransactionOnClient(client, (tx) =>
+          closeTrip(tx, {
+            tripId: signal.tripId,
+            closedAt: signal.closedAt,
+            closeSource: 'automatico',
+          }),
+        );
+        if (!closed.closed) {
+          options.log({
+            event: 'telemetry_sweep_close_skipped',
+            tripId: signal.tripId,
+            reason: closed.skippedReason,
+          });
+        }
+      } catch (error) {
+        options.log({
+          event: 'telemetry_sweep_close_failed',
+          message: errorMessage(error),
+          tripId: signal.tripId,
+        });
+      }
+    }
+
+    // Historia atrasada (`E05-REQ-58`): el punto aceptado recalcula el veredicto
+    // de un viaje cerrado no congelado, en su propia transacción y sin cortar
+    // el barrido si falla.
+    if (stored.outcome === 'accepted' && stored.unitId !== null && originTime !== null) {
+      try {
+        await withTransactionOnClient(client, (tx) =>
+          recalculateVerdictsForPoint(tx, {
+            unitId: stored.unitId!,
+            originTime: originTime,
+          }),
+        );
+      } catch (error) {
+        options.log({
+          event: 'telemetry_sweep_verdict_failed',
+          message: errorMessage(error),
+          unitId: stored.unitId,
+        });
+      }
+    }
+
     // La cuarentena también se confirma: el cursor avanza para no volver a
     // guardar el mismo sobre cada cinco minutos.
-    const originTime = originTimeOf(position);
     if (originTime !== null && (lastConfirmed === null || originTime > lastConfirmed)) {
       lastConfirmed = originTime;
     }

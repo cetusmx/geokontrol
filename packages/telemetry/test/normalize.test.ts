@@ -125,7 +125,9 @@ describe('normalizeAndStore — escritura única (AD-29, E05-REQ-01, E05-REQ-03)
       outcome: 'accepted',
       pointId: POINT_ID,
       reason: null,
+      unitId: UNIT_ID,
       startTrip: null,
+      closeTrip: null,
     });
 
     const deviceLookup = callsFor(client, 'FROM devices WHERE imei')[0]!;
@@ -346,13 +348,15 @@ describe('normalizeAndStore — evaluación de geocercas tras avanzar (INV-6, E0
           }),
         },
         {
-          contains: 'SELECT id, status, planned_departure_at, started_at',
+          contains:
+            'SELECT id, status, planned_departure_at, planned_return_at, started_at',
           result: () => ({
             rows: [
               {
                 id: TRIP,
                 status: 'asignado',
                 planned_departure_at: new Date('2026-12-11T14:40:00.000Z'),
+                planned_return_at: null,
                 started_at: null,
                 operational_date: '2026-12-11',
               },
@@ -471,7 +475,9 @@ describe('storeQuarantine', () => {
       outcome: 'quarantined',
       pointId: null,
       reason: 'payload_invalido',
+      unitId: null,
       startTrip: null,
+      closeTrip: null,
     });
     const insert = callsFor(client, 'INSERT INTO telemetry_quarantine')[0]!;
     expect(insert.sql).toContain('$5::jsonb');
