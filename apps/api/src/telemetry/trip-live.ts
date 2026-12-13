@@ -1,6 +1,7 @@
 import type { Pool } from 'pg';
 import {
   AppError,
+  DEVICE_REPORTING_WINDOW_MINUTES,
   ERROR_CODES,
   ETA_RECOMPUTE_DISTANCE_M,
   ETA_RECOMPUTE_SECONDS,
@@ -84,6 +85,10 @@ function toNumber(value: string | number | null): number | null {
  * Foto devuelta al lector. `coverageRatio` sigue nulo: la cobertura la calcula
  * el veredicto, y mientras no exista la métrica viaja incompleta, nunca
  * inventada (`INV-9`).
+ *
+ * `computedAt` fecha un cálculo, así que solo viaja cuando hay métricas vivas
+ * que fechar: una foto que solo conserva la parada observada —una limpieza o la
+ * parada sin pin— no declara una hora que no corresponde a ningún ETA.
  */
 function buildStatus(trip: TripRow, live: LiveRow | null): TripLiveStatus {
   return {
@@ -97,7 +102,7 @@ function buildStatus(trip: TripRow, live: LiveRow | null): TripLiveStatus {
     coverageRatio: toNumber(live?.coverage_ratio ?? null),
     // El veredicto es de `trip_verdicts`, que llega con la historia del cierre.
     verdict: null,
-    computedAt: iso(live?.computed_at ?? null),
+    computedAt: hasLiveValue(live) ? iso(live?.computed_at ?? null) : null,
     seq: live?.seq === null || live?.seq === undefined ? 0 : Number(live.seq),
   };
 }
@@ -115,7 +120,7 @@ async function readLiveRow(db: JourneyDb, tripId: string): Promise<LiveRow | nul
 function maskLiveFields(
   trip: TripRow,
   live: LiveRow | null,
-  stopId: string,
+  stopId: string | null,
 ): TripLiveStatus {
   return {
     ...buildStatus(trip, live),
@@ -230,12 +235,13 @@ async function loadReferencePoint(
   return row ? { lat: Number(row.lat), lng: Number(row.lng) } : null;
 }
 
-function hasLiveValue(row: LiveRow): boolean {
+function hasLiveValue(row: LiveRow | null): boolean {
   return (
-    row.eta_at !== null ||
-    row.delay_minutes !== null ||
-    row.distance_remaining_m !== null ||
-    row.point_origin_time !== null
+    row !== null &&
+    (row.eta_at !== null ||
+      row.delay_minutes !== null ||
+      row.distance_remaining_m !== null ||
+      row.point_origin_time !== null)
   );
 }
 
@@ -300,14 +306,87 @@ async function writeTripLive(pool: Pool, write: TripLiveWrite): Promise<LiveRow 
 }
 
 /**
+ * Limpieza de una foto que ya no describe una parada viva: escribe las métricas
+ * en `NULL` con el id observado —la escritura condicional exige la misma parada
+ * que la foto y con `null` nunca aplicaría— y devuelve la fila escrita, o `null`
+ * si otra consulta ganó la carrera. El `seq` se toma, así que la limpieza viaja
+ * por el flujo (`E05-REQ-44`).
+ */
+async function clearStoredPhoto(
+  pool: Pool,
+  trip: TripRow,
+  stored: LiveRow,
+  now: Date,
+): Promise<LiveRow | null> {
+  if (!hasLiveValue(stored)) return null;
+  return writeTripLive(pool, {
+    tripId: trip.id,
+    nextStopId: stored.next_stop_id,
+    etaAt: null,
+    delayMinutes: null,
+    distanceRemainingM: null,
+    pointOriginTime: null,
+    now,
+  });
+}
+
+/**
+ * Foto de un viaje que no está en curso.
+ *
+ * Un viaje `asignado` no ha salido y uno `cerrado` o `cancelado` ya terminó: su
+ * ETA guardado no es una proyección vigente. Se limpia una sola vez con el id
+ * observado y se publica enmascarada, para no seguir anunciando una hora de
+ * llegada de una parada que la unidad ya no va a visitar (`E05-REQ-44`).
+ */
+async function finishStoredPhoto(
+  pool: Pool,
+  trip: TripRow,
+  stored: LiveRow | null,
+  now: Date,
+): Promise<TripLiveStatus> {
+  if (stored === null) return buildStatus(trip, null);
+  const cleared = await clearStoredPhoto(pool, trip, stored, now);
+  return maskLiveFields(trip, cleared ?? stored, stored.next_stop_id);
+}
+
+/**
+ * Cálculos en vuelo por viaje (`E05-REQ-45`). Es estado de esta instancia, no un
+ * candado distribuido: entre procesos decide la escritura condicional.
+ */
+const inFlightByTrip = new Map<string, Promise<TripLiveStatus>>();
+
+/**
  * Viaje en vivo: próxima parada, ETA, demora y distancia restante.
  *
  * Devuelve siempre una foto; nunca un error salvo que el viaje no exista. Si
  * OSRM no responde, se conserva lo último guardado y la pantalla lo declara con
  * su `computedAt` (`INV-9`): un fallo de ruteo no puede borrar el ETA que ya se
  * conocía.
+ *
+ * Una guarda en proceso por viaje comparte el cálculo entre dos consultas
+ * simultáneas: la segunda espera la foto de la primera en vez de abrir otro
+ * cálculo y otra escritura.
  */
 export async function loadTripLive(
+  pool: Pool,
+  osrm: OsrmClient,
+  options: LoadTripLiveOptions,
+): Promise<TripLiveStatus> {
+  const pending = inFlightByTrip.get(options.tripId);
+  if (pending !== undefined) return pending;
+
+  const started = computeTripLive(pool, osrm, options);
+  inFlightByTrip.set(options.tripId, started);
+  try {
+    return await started;
+  } finally {
+    if (inFlightByTrip.get(options.tripId) === started) {
+      inFlightByTrip.delete(options.tripId);
+    }
+  }
+}
+
+async function computeTripLive(
   pool: Pool,
   osrm: OsrmClient,
   options: LoadTripLiveOptions,
@@ -328,10 +407,11 @@ export async function loadTripLive(
   const stored = await readLiveRow(pool, trip.id);
 
   // Solo un viaje en curso tiene ETA vivo: uno `asignado` no ha salido y uno
-  // cerrado ya terminó. Devolver la foto guardada no inventa nada; calcularla
-  // sí sería inventar una trayectoria que no está ocurriendo.
+  // cerrado —o cancelado— ya terminó. Devolver la foto guardada no inventa nada,
+  // pero dejarla con su ETA sí anunciaría una llegada que no va a ocurrir, así
+  // que se limpia y se publica enmascarada.
   if (trip.status !== 'en_curso') {
-    return buildStatus(trip, stored);
+    return finishStoredPhoto(pool, trip, stored, now);
   }
 
   const resolved = await resolveLiveStop(pool, trip, stored);
@@ -345,19 +425,13 @@ export async function loadTripLive(
   }
 
   if (resolved.outcome === 'none') {
-    // No hay próxima parada: el viaje terminó su secuencia. Si la foto conserva
-    // un ETA de la parada anterior, se limpia una sola vez —no en cada
-    // consulta— para no publicar una demora que ya no existe.
+    // No hay próxima parada: el viaje terminó su secuencia, o la parada guardada
+    // ya no existe. Si la foto conserva un ETA de la parada anterior, se limpia
+    // una sola vez —no en cada consulta— para no publicar una demora que ya no
+    // existe. La limpieza usa el id observado, no `null`: la escritura exige la
+    // misma parada que la foto y con `null` nunca aplicaría (`E05-REQ-44`).
     if (stored !== null && hasLiveValue(stored)) {
-      const cleared = await writeTripLive(pool, {
-        tripId: trip.id,
-        nextStopId: null,
-        etaAt: null,
-        delayMinutes: null,
-        distanceRemainingM: null,
-        pointOriginTime: null,
-        now,
-      });
+      const cleared = await clearStoredPhoto(pool, trip, stored, now);
       return buildStatus(trip, cleared ?? (await readLiveRow(pool, trip.id)) ?? stored);
     }
     return buildStatus(trip, stored);
@@ -369,6 +443,14 @@ export async function loadTripLive(
   if (position === null) {
     // Sin posición viva no hay desde dónde rutear: campos nulos o el último
     // cálculo, nunca una estimación a ojo (`INV-9`, `INV-13`).
+    return buildStatus(trip, stored);
+  }
+
+  // Una posición de hace más de quince minutos no describe dónde está la unidad:
+  // proyectar desde ella inventaría un ETA (`E05-REQ-45`). Se devuelve la foto
+  // guardada —la pantalla la declara con su hora— y no se recalcula.
+  const positionAgeMs = now.getTime() - new Date(position.origin_time).getTime();
+  if (positionAgeMs > DEVICE_REPORTING_WINDOW_MINUTES * 60_000) {
     return buildStatus(trip, stored);
   }
 

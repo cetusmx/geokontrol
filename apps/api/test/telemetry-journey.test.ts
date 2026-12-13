@@ -196,6 +196,13 @@ interface Fixture {
   tripLive: TripLiveRecord[];
   livePositions: LivePositionRecord[];
   seq: number;
+  /** Escrituras de `trip_live` que la foto aceptó (una consulta, una escritura). */
+  tripLiveWrites: number;
+  /**
+   * Simula otra consulta que avanzó la parada entre la lectura y la escritura:
+   * el `INSERT` la aplica antes de comprobar la condición.
+   */
+  racedNextStopId?: string | null;
 }
 
 function baseFixture(): Fixture {
@@ -269,7 +276,7 @@ function baseFixture(): Fixture {
       {
         id: '01960000-0000-7000-8000-000000000d02',
         unit_id: UNIT_A,
-        origin_time: new Date('2026-12-11T15:30:00.000Z'),
+        origin_time: new Date('2026-12-11T14:31:00.000Z'),
         lat: 21.1319,
         lng: -101.6824,
         source: 'localizador',
@@ -285,7 +292,7 @@ function baseFixture(): Fixture {
         geofence_kind: 'parada',
         geofence_key: `parada:${STOP_1}`,
         event: 'entrada',
-        origin_time: new Date('2026-12-11T15:05:00.000Z'),
+        origin_time: new Date('2026-12-11T14:31:00.000Z'),
         point_id: '01960000-0000-7000-8000-000000000d02',
       },
     ],
@@ -325,6 +332,7 @@ function baseFixture(): Fixture {
     tripLive: [],
     livePositions: [],
     seq: 10,
+    tripLiveWrites: 0,
   };
 }
 
@@ -588,7 +596,13 @@ function createFakePool(fixture: Fixture) {
           seq,
         };
         fixture.tripLive.push(created);
+        fixture.tripLiveWrites += 1;
         return done([created]);
+      }
+      // Otra consulta pudo avanzar la parada entre la lectura y la escritura.
+      if (fixture.racedNextStopId !== undefined) {
+        existing.next_stop_id = fixture.racedNextStopId;
+        fixture.racedNextStopId = undefined;
       }
       const newer =
         existing.computed_at === null ||
@@ -601,6 +615,7 @@ function createFakePool(fixture: Fixture) {
       existing.point_origin_time = pointOrigin;
       existing.computed_at = computedAt;
       existing.seq = seq;
+      fixture.tripLiveWrites += 1;
       return done([existing]);
     }
 
@@ -709,8 +724,8 @@ describe('GET /api/v1/telemetry/units/:id/journey (E05-REQ-40, E05-REQ-43)', () 
         ['viaje', '2026-12-11T14:00:00.000Z'],
         ['bitacora', '2026-12-11T14:05:00.000Z'],
         ['punto', '2026-12-11T14:30:00.000Z'],
-        ['geocerca', '2026-12-11T15:05:00.000Z'],
-        ['punto', '2026-12-11T15:30:00.000Z'],
+        ['punto', '2026-12-11T14:31:00.000Z'],
+        ['geocerca', '2026-12-11T14:31:00.000Z'],
         ['alerta', '2026-12-11T16:00:00.000Z'],
         ['viaje', '2026-12-11T20:00:00.000Z'],
         ['viaje', '2026-12-11T22:00:00.000Z'],
@@ -723,8 +738,8 @@ describe('GET /api/v1/telemetry/units/:id/journey (E05-REQ-40, E05-REQ-43)', () 
       // El resumen se calcula sobre los preferidos y declara la distancia.
       expect(body.summary.pointCount).toBe(2);
       expect(body.summary.firstAt).toBe('2026-12-11T14:30:00.000Z');
-      expect(body.summary.lastAt).toBe('2026-12-11T15:30:00.000Z');
-      // ~1.11 km entre 21.1219 y 21.1319 de latitud.
+      expect(body.summary.lastAt).toBe('2026-12-11T14:31:00.000Z');
+      // ~1.11 km entre 21.1219 y 21.1319 de latitud, separados por un minuto.
       expect(body.summary.distanceMeters).toBeGreaterThan(1000);
       expect(body.summary.distanceMeters).toBeLessThan(1200);
     } finally {
@@ -794,6 +809,150 @@ describe('GET /api/v1/telemetry/units/:id/journey (E05-REQ-40, E05-REQ-43)', () 
       expect(nextDay.statusCode).toBe(200);
       expect(nextDay.json().points).toHaveLength(1);
       expect(nextDay.json().points[0].source).toBe('localizador');
+    } finally {
+      await app.close();
+    }
+  });
+
+  it('no da presencia a un punto sin fix ni deja que un localizador sin fix cubra al teléfono (E05-REQ-43, INV-9)', async () => {
+    const fixture = baseFixture();
+    fixture.trips = [];
+    fixture.routes = [];
+    fixture.geofences = [];
+    fixture.alerts = [];
+    fixture.dispatchEvents = [];
+    fixture.points = [
+      // Localizador sin fix en la misma ventana que el teléfono: no puede
+      // cubrirlo, porque la deduplicación solo compara contra un localizador
+      // con fix —la misma regla que aplicó el ingestor—.
+      {
+        id: '01960000-0000-7000-8000-000000000d51',
+        unit_id: UNIT_A,
+        origin_time: new Date('2026-12-11T14:30:00.000Z'),
+        lat: 21.1219,
+        lng: -101.6824,
+        source: 'localizador',
+        speed_kmh: null,
+        valid: false,
+      },
+      {
+        id: '01960000-0000-7000-8000-000000000d52',
+        unit_id: UNIT_A,
+        origin_time: new Date('2026-12-11T14:30:20.000Z'),
+        lat: 21.1219,
+        lng: -101.6824,
+        source: 'telefono',
+        speed_kmh: 12,
+        valid: true,
+      },
+      // Teléfono sin fix: preferido —ningún localizador lo cubre— pero no es
+      // presencia, porque un punto sin fix no describe dónde está la unidad.
+      {
+        id: '01960000-0000-7000-8000-000000000d53',
+        unit_id: UNIT_A,
+        origin_time: new Date('2026-12-11T14:40:00.000Z'),
+        lat: 21.13,
+        lng: -101.6824,
+        source: 'telefono',
+        speed_kmh: null,
+        valid: false,
+      },
+    ];
+
+    const { app } = await setup(fixture);
+    try {
+      const response = await app.inject({
+        method: 'GET',
+        url: journeyUrl(UNIT_A, DAY),
+        cookies: cookieFor('supervisor'),
+      });
+      expect(response.statusCode).toBe(200);
+      const body = response.json();
+
+      // La presencia es `preferred && valid`: solo el teléfono con fix.
+      expect(body.points).toHaveLength(1);
+      expect(body.points[0]).toMatchObject({ source: 'telefono', valid: true });
+      expect(body.summary.pointCount).toBe(1);
+
+      const puntos = body.entries.filter((entry: { kind: string }) => entry.kind === 'punto');
+      expect(puntos).toHaveLength(3);
+      // El teléfono no quedó cubierto por el localizador sin fix.
+      expect(puntos[0].payload).toMatchObject({
+        source: 'localizador',
+        preferred: true,
+        valid: false,
+      });
+      expect(puntos[1].payload).toMatchObject({
+        source: 'telefono',
+        preferred: true,
+        valid: true,
+      });
+      // El sin fix no desaparece: queda como corroboración (AD-31).
+      expect(puntos[2].payload).toMatchObject({
+        source: 'telefono',
+        preferred: true,
+        valid: false,
+      });
+    } finally {
+      await app.close();
+    }
+  });
+
+  it('no suma el salto entre dos puntos separados por horas (INV-9)', async () => {
+    const fixture = baseFixture();
+    fixture.trips = [];
+    fixture.routes = [];
+    fixture.geofences = [];
+    fixture.alerts = [];
+    fixture.dispatchEvents = [];
+    fixture.points = [
+      {
+        id: '01960000-0000-7000-8000-000000000d61',
+        unit_id: UNIT_A,
+        origin_time: new Date('2026-12-11T14:00:00.000Z'),
+        lat: 21.1219,
+        lng: -101.6824,
+        source: 'localizador',
+        speed_kmh: 30,
+        valid: true,
+      },
+      {
+        id: '01960000-0000-7000-8000-000000000d62',
+        unit_id: UNIT_A,
+        origin_time: new Date('2026-12-11T14:05:00.000Z'),
+        lat: 21.1319,
+        lng: -101.6824,
+        source: 'localizador',
+        speed_kmh: 30,
+        valid: true,
+      },
+      // Cuatro horas después, a treinta kilómetros: es un hueco sin telemetría,
+      // no un recorrido.
+      {
+        id: '01960000-0000-7000-8000-000000000d63',
+        unit_id: UNIT_A,
+        origin_time: new Date('2026-12-11T18:05:00.000Z'),
+        lat: 21.4019,
+        lng: -101.6824,
+        source: 'localizador',
+        speed_kmh: 30,
+        valid: true,
+      },
+    ];
+
+    const { app } = await setup(fixture);
+    try {
+      const response = await app.inject({
+        method: 'GET',
+        url: journeyUrl(UNIT_A, DAY),
+        cookies: cookieFor('supervisor'),
+      });
+      expect(response.statusCode).toBe(200);
+      const body = response.json();
+      expect(body.points).toHaveLength(3);
+      // Solo el segmento contiguo de cinco minutos suma; el salto de horas no.
+      expect(body.summary.distanceMeters).toBeGreaterThan(1000);
+      expect(body.summary.distanceMeters).toBeLessThan(1200);
     } finally {
       await app.close();
     }
@@ -878,7 +1037,7 @@ describe('GET /api/v1/telemetry/units/:id/journey (E05-REQ-40, E05-REQ-43)', () 
     }
   });
 
-  it('rechaza una fecha imposible y una unidad desconocida o inactiva', async () => {
+  it('rechaza una fecha imposible y una unidad desconocida, y sirve la unidad inactiva (E05-REQ-40)', async () => {
     const { app } = await setup();
     try {
       const badDate = await app.inject({
@@ -897,13 +1056,22 @@ describe('GET /api/v1/telemetry/units/:id/journey (E05-REQ-40, E05-REQ-43)', () 
       expect(unknown.statusCode).toBe(404);
       expect(unknown.json().code).toBe('TELEMETRY_UNIT_UNKNOWN');
 
+      // Una unidad dada de baja conserva su historia: la jornada se sirve y el
+      // catálogo declara que ya no está activa. El 404 es solo para la que no
+      // existe.
       const inactive = await app.inject({
         method: 'GET',
         url: journeyUrl(UNIT_INACTIVE, DAY),
         cookies: cookieFor('supervisor'),
       });
-      expect(inactive.statusCode).toBe(404);
-      expect(inactive.json().code).toBe('TELEMETRY_UNIT_UNKNOWN');
+      expect(inactive.statusCode).toBe(200);
+      expect(inactive.json().unit).toEqual({
+        id: UNIT_INACTIVE,
+        code: 'M-02',
+        plate: null,
+        isActive: false,
+      });
+      expect(inactive.json().date).toBe(DAY);
     } finally {
       await app.close();
     }
@@ -1010,6 +1178,71 @@ describe('GET /api/v1/telemetry/trips/:id/track (E05-REQ-42)', () => {
     }
   });
 
+  it('corta la trayectoria de un viaje cerrado en su hora de cierre (E05-REQ-42)', async () => {
+    const fixture = baseFixture();
+    // El viaje 1 ya cerró: los puntos posteriores pertenecen a la unidad, no a
+    // su trayectoria, y sumarlos inventaría recorrido después del cierre.
+    fixture.points = [
+      {
+        id: '01960000-0000-7000-8000-000000000d71',
+        unit_id: UNIT_A,
+        origin_time: new Date('2026-12-11T14:10:00.000Z'),
+        lat: 21.13,
+        lng: -101.68,
+        source: 'localizador',
+        speed_kmh: 30,
+        valid: true,
+      },
+      {
+        id: '01960000-0000-7000-8000-000000000d72',
+        unit_id: UNIT_A,
+        origin_time: new Date('2026-12-11T19:59:59.000Z'),
+        lat: 21.14,
+        lng: -101.69,
+        source: 'localizador',
+        speed_kmh: 30,
+        valid: true,
+      },
+      // Justo en el borde del cierre: el rango es semiabierto, como el del día.
+      {
+        id: '01960000-0000-7000-8000-000000000d73',
+        unit_id: UNIT_A,
+        origin_time: new Date('2026-12-11T20:00:00.000Z'),
+        lat: 21.15,
+        lng: -101.7,
+        source: 'localizador',
+        speed_kmh: 30,
+        valid: true,
+      },
+      {
+        id: '01960000-0000-7000-8000-000000000d74',
+        unit_id: UNIT_A,
+        origin_time: new Date('2026-12-11T21:30:00.000Z'),
+        lat: 21.16,
+        lng: -101.71,
+        source: 'localizador',
+        speed_kmh: 30,
+        valid: true,
+      },
+    ];
+
+    const { app } = await setup(fixture);
+    try {
+      const response = await app.inject({
+        method: 'GET',
+        url: `/api/v1/telemetry/trips/${TRIP_A}/track`,
+        cookies: cookieFor('supervisor'),
+      });
+      expect(response.statusCode).toBe(200);
+      expect(response.json().points.map((point: { at: string }) => point.at)).toEqual([
+        '2026-12-11T14:10:00.000Z',
+        '2026-12-11T19:59:59.000Z',
+      ]);
+    } finally {
+      await app.close();
+    }
+  });
+
   it('niega la trayectoria al vendedor (INV-15)', async () => {
     const { app } = await setup();
     try {
@@ -1026,8 +1259,17 @@ describe('GET /api/v1/telemetry/trips/:id/track (E05-REQ-42)', () => {
 });
 
 describe('GET /api/v1/telemetry/trips/:id/live (E05-REQ-44..46, INV-9)', () => {
+  /**
+   * Foto viva del viaje 2 con posición reciente.
+   *
+   * La posición se ancla al reloj: el ETA vivo no se calcula desde un punto de
+   * hace horas (`E05-REQ-45`), así que una hora fija dejaría todas estas
+   * pruebas sin cálculo. El punto de referencia existe en `telemetry_points`
+   * para medir el movimiento entre dos cálculos.
+   */
   function liveFixture(): Fixture {
     const fixture = baseFixture();
+    const liveAt = new Date(Date.now() - 2 * 60_000);
     // La evidencia de geocerca del viaje 1 marcaría la primera parada del viaje
     // 2 como visitada; el viaje en vivo arranca sin entradas previas.
     fixture.geofences = [];
@@ -1036,15 +1278,13 @@ describe('GET /api/v1/telemetry/trips/:id/live (E05-REQ-44..46, INV-9)', () => {
         unit_id: UNIT_A,
         lat: 21.1305,
         lng: -101.6824,
-        origin_time: new Date('2026-12-11T22:10:00.000Z'),
+        origin_time: liveAt,
       },
     ];
-    // La posición viva sale de un punto: es la referencia para medir el
-    // movimiento entre dos cálculos.
     fixture.points.push({
       id: '01960000-0000-7000-8000-000000000d31',
       unit_id: UNIT_A,
-      origin_time: new Date('2026-12-11T22:10:00.000Z'),
+      origin_time: liveAt,
       lat: 21.1305,
       lng: -101.6824,
       source: 'localizador',
@@ -1052,6 +1292,21 @@ describe('GET /api/v1/telemetry/trips/:id/live (E05-REQ-44..46, INV-9)', () => {
       valid: true,
     });
     return fixture;
+  }
+
+  /** Punto en movimiento: la posición viva y su referencia se mueven juntas. */
+  function movePosition(fixture: Fixture, lat: number, originTime: Date): void {
+    fixture.livePositions[0] = { ...fixture.livePositions[0]!, lat, origin_time: originTime };
+    fixture.points.push({
+      id: `01960000-0000-7000-8000-${originTime.getTime().toString(16).padStart(12, '0')}`,
+      unit_id: UNIT_A,
+      origin_time: originTime,
+      lat,
+      lng: -101.6824,
+      source: 'localizador',
+      speed_kmh: 40,
+      valid: true,
+    });
   }
 
   it('deriva la parada de la evidencia, escribe el ETA y no toca el plan (E05-REQ-44)', async () => {
@@ -1173,11 +1428,7 @@ describe('GET /api/v1/telemetry/trips/:id/live (E05-REQ-44..46, INV-9)', () => {
       // 250 m al norte: la posición viva se movió y el cálculo se rehace.
       const moved = 0.00225; // ~250 m de latitud
       const movedLat = 21.1305 + moved;
-      fixture.livePositions[0] = {
-        ...fixture.livePositions[0]!,
-        lat: movedLat,
-        origin_time: new Date('2026-12-11T22:12:00.000Z'),
-      };
+      movePosition(fixture, movedLat, new Date());
       const third = await app.inject({
         method: 'GET',
         url: `/api/v1/telemetry/trips/${TRIP_B}/live`,
@@ -1210,11 +1461,7 @@ describe('GET /api/v1/telemetry/trips/:id/live (E05-REQ-44..46, INV-9)', () => {
       // recálculo falla y lo guardado no se borra.
       osrm.handler = async () =>
         new Response(JSON.stringify({ code: 'NoRoute' }), { status: 400 });
-      fixture.livePositions[0] = {
-        ...fixture.livePositions[0]!,
-        lat: 21.14,
-        origin_time: new Date('2026-12-11T22:20:00.000Z'),
-      };
+      movePosition(fixture, 21.14, new Date());
 
       const second = await app.inject({
         method: 'GET',
@@ -1478,6 +1725,322 @@ describe('GET /api/v1/telemetry/trips/:id/live (E05-REQ-44..46, INV-9)', () => {
       // El ancla es el localizador: la unidad no se movió y no hay recálculo.
       expect(osrm.calls).toHaveLength(0);
       expect(response.json().seq).toBe(20);
+    } finally {
+      await app.close();
+    }
+  });
+
+  it('calcula el ETA vivo y deja la demora nula cuando la parada no tiene ETA planeado (E05-REQ-46)', async () => {
+    const fixture = liveFixture();
+    fixture.stops[0]!.eta_at = null;
+    const { app, pool } = await setup(fixture);
+    try {
+      const response = await app.inject({
+        method: 'GET',
+        url: `/api/v1/telemetry/trips/${TRIP_B}/live`,
+        cookies: cookieFor('supervisor'),
+      });
+      expect(response.statusCode).toBe(200);
+      const body = response.json();
+      expect(body.nextStopId).toBe(STOP_1);
+      expect(body.etaAt).toBeTruthy();
+      expect(body.distanceRemainingM).toBe(12_000);
+      // Sin ETA planeado no hay contra qué comparar: nulo, no un cero que se
+      // leería como «a tiempo».
+      expect(body.delayMinutes).toBeNull();
+      expect(pool.fixture.tripLive[0]).toMatchObject({ delay_minutes: null });
+    } finally {
+      await app.close();
+    }
+  });
+
+  it('no recalcula desde una posición viva de hace horas (E05-REQ-45)', async () => {
+    const fixture = liveFixture();
+    const storedEta = new Date('2026-12-11T22:30:00.000Z');
+    const staleAt = new Date(Date.now() - 3 * 60 * 60_000);
+    // La foto guardada es válida; la posición viva quedó vieja hace tres horas.
+    fixture.livePositions = [
+      {
+        unit_id: UNIT_A,
+        lat: 21.1305,
+        lng: -101.6824,
+        origin_time: staleAt,
+      },
+    ];
+    fixture.tripLive = [
+      {
+        trip_id: TRIP_B,
+        next_stop_id: STOP_1,
+        eta_at: storedEta,
+        delay_minutes: 4,
+        distance_remaining_m: 2400,
+        coverage_ratio: null,
+        point_origin_time: staleAt,
+        computed_at: staleAt,
+        seq: 18,
+      },
+    ];
+
+    const { app, osrm, pool } = await setup(fixture);
+    try {
+      const response = await app.inject({
+        method: 'GET',
+        url: `/api/v1/telemetry/trips/${TRIP_B}/live`,
+        cookies: cookieFor('supervisor'),
+      });
+      expect(response.statusCode).toBe(200);
+      // Ni ruta ni escritura: se devuelve la última foto, que la pantalla
+      // declara con su hora.
+      expect(osrm.calls).toHaveLength(0);
+      expect(pool.fixture.tripLiveWrites).toBe(0);
+      expect(response.json()).toMatchObject({
+        nextStopId: STOP_1,
+        etaAt: storedEta.toISOString(),
+        delayMinutes: 4,
+        distanceRemainingM: 2400,
+        computedAt: staleAt.toISOString(),
+        seq: 18,
+      });
+    } finally {
+      await app.close();
+    }
+  });
+
+  it('comparte un solo cálculo entre dos consultas simultáneas (E05-REQ-45)', async () => {
+    const fixture = liveFixture();
+    const { app, osrm, pool } = await setup(fixture);
+    // La ruta tarda: la primera consulta sigue en vuelo cuando llega la segunda.
+    let calls = 0;
+    osrm.handler = async () => {
+      calls += 1;
+      await new Promise((resolve) => setTimeout(resolve, 50));
+      return new Response(
+        JSON.stringify({
+          code: 'Ok',
+          routes: [{ duration: 1200, distance: 12_000 }],
+          waypoints: [{ distance: 8 }, { distance: 35 }],
+        }),
+        { status: 200 },
+      );
+    };
+    try {
+      const [first, second] = await Promise.all([
+        app.inject({
+          method: 'GET',
+          url: `/api/v1/telemetry/trips/${TRIP_B}/live`,
+          cookies: cookieFor('supervisor'),
+        }),
+        app.inject({
+          method: 'GET',
+          url: `/api/v1/telemetry/trips/${TRIP_B}/live`,
+          cookies: cookieFor('dueno'),
+        }),
+      ]);
+      expect(first.statusCode).toBe(200);
+      expect(second.statusCode).toBe(200);
+      // Una sola llamada a OSRM y una sola escritura para las dos consultas.
+      expect(calls).toBe(1);
+      expect(pool.fixture.tripLiveWrites).toBe(1);
+      expect(pool.fixture.tripLive).toHaveLength(1);
+      expect(first.json().etaAt).toBe(second.json().etaAt);
+    } finally {
+      await app.close();
+    }
+  });
+
+  it('conserva lo guardado cuando la escritura la rechaza una foto más nueva (E05-REQ-45)', async () => {
+    const fixture = liveFixture();
+    const storedEta = new Date('2026-12-11T22:30:00.000Z');
+    // Otra consulta calculó con un reloj posterior y su foto es la verdad
+    // confirmada; sin punto de referencia hay que recalcular, y la escritura
+    // pierde la carrera.
+    fixture.tripLive = [
+      {
+        trip_id: TRIP_B,
+        next_stop_id: STOP_1,
+        eta_at: storedEta,
+        delay_minutes: 2,
+        distance_remaining_m: 1100,
+        coverage_ratio: null,
+        point_origin_time: null,
+        computed_at: new Date(Date.now() + 60_000),
+        seq: 25,
+      },
+    ];
+
+    const { app, osrm, pool } = await setup(fixture);
+    try {
+      const response = await app.inject({
+        method: 'GET',
+        url: `/api/v1/telemetry/trips/${TRIP_B}/live`,
+        cookies: cookieFor('supervisor'),
+      });
+      expect(response.statusCode).toBe(200);
+      expect(osrm.calls).toHaveLength(1);
+      // La escritura no aplicó: se publica la foto guardada, no la calculada.
+      expect(pool.fixture.tripLiveWrites).toBe(0);
+      expect(response.json()).toMatchObject({
+        nextStopId: STOP_1,
+        etaAt: storedEta.toISOString(),
+        distanceRemainingM: 1100,
+        seq: 25,
+      });
+    } finally {
+      await app.close();
+    }
+  });
+
+  it('no publica un ETA cuando la parada cambió entre la lectura y la escritura (E05-REQ-45)', async () => {
+    const fixture = liveFixture();
+    const { app, pool } = await setup(fixture);
+    try {
+      const first = await app.inject({
+        method: 'GET',
+        url: `/api/v1/telemetry/trips/${TRIP_B}/live`,
+        cookies: cookieFor('supervisor'),
+      });
+      expect(first.statusCode).toBe(200);
+      const firstEta = first.json().etaAt;
+      expect(pool.fixture.tripLiveWrites).toBe(1);
+
+      // El ingestor avanzó la parada mientras esta consulta calculaba: la
+      // escritura exige la misma parada y no publica un ETA ajeno.
+      pool.fixture.tripLive[0]!.computed_at = new Date(Date.now() - 5 * 60_000);
+      pool.fixture.racedNextStopId = STOP_2;
+      const second = await app.inject({
+        method: 'GET',
+        url: `/api/v1/telemetry/trips/${TRIP_B}/live`,
+        cookies: cookieFor('supervisor'),
+      });
+      expect(second.statusCode).toBe(200);
+      expect(pool.fixture.tripLiveWrites).toBe(1);
+      // La verdad confirmada es la de la fila: la parada nueva, sin el ETA que
+      // esta consulta calculó para la anterior.
+      expect(second.json().nextStopId).toBe(STOP_2);
+      expect(second.json().etaAt).toBe(firstEta);
+    } finally {
+      await app.close();
+    }
+  });
+
+  it('devuelve el id observado con campos nulos cuando la parada guardada ya no existe (E05-REQ-44)', async () => {
+    const fixture = liveFixture();
+    // La parada se retiró del plan con una cancelación: la fila queda apuntando
+    // a un id que ya no existe y su ETA no pertenece a ninguna parada viva.
+    const missingStopId = '01960000-0000-7000-8000-000000000cff';
+    fixture.tripLive = [
+      {
+        trip_id: TRIP_B,
+        next_stop_id: missingStopId,
+        eta_at: new Date('2026-12-11T22:30:00.000Z'),
+        delay_minutes: 9,
+        distance_remaining_m: 5100,
+        coverage_ratio: null,
+        point_origin_time: new Date('2026-12-11T22:10:00.000Z'),
+        computed_at: new Date('2026-12-11T22:10:00.000Z'),
+        seq: 15,
+      },
+    ];
+
+    const { app, osrm, pool } = await setup(fixture);
+    try {
+      const response = await app.inject({
+        method: 'GET',
+        url: `/api/v1/telemetry/trips/${TRIP_B}/live`,
+        cookies: cookieFor('supervisor'),
+      });
+      expect(response.statusCode).toBe(200);
+      // El id observado viaja con los campos vivos nulos: la pantalla ve a qué
+      // parada se refería la foto sin recibir el ETA de otra.
+      expect(response.json()).toMatchObject({
+        nextStopId: missingStopId,
+        etaAt: null,
+        delayMinutes: null,
+        distanceRemainingM: null,
+        computedAt: null,
+      });
+      expect(osrm.calls).toHaveLength(0);
+      // La limpieza usa el id observado y aplica una sola vez.
+      expect(pool.fixture.tripLiveWrites).toBe(1);
+      expect(pool.fixture.tripLive[0]).toMatchObject({
+        next_stop_id: missingStopId,
+        eta_at: null,
+        delay_minutes: null,
+        distance_remaining_m: null,
+        point_origin_time: null,
+      });
+
+      const second = await app.inject({
+        method: 'GET',
+        url: `/api/v1/telemetry/trips/${TRIP_B}/live`,
+        cookies: cookieFor('supervisor'),
+      });
+      expect(second.statusCode).toBe(200);
+      expect(pool.fixture.tripLiveWrites).toBe(1);
+    } finally {
+      await app.close();
+    }
+  });
+
+  it('limpia la foto de un viaje cerrado o cancelado y la publica enmascarada (E05-REQ-44)', async () => {
+    const fixture = liveFixture();
+    const cancelledTripId = '01960000-0000-7000-8000-000000000b04';
+    fixture.trips.push({
+      id: cancelledTripId,
+      trip_number: 4,
+      status: 'cancelado',
+      unit_id: UNIT_A,
+      operational_date: DAY,
+      started_at: new Date('2026-12-11T21:00:00.000Z'),
+      closed_at: null,
+    });
+    const photo = (tripId: string): TripLiveRecord => ({
+      trip_id: tripId,
+      next_stop_id: STOP_2,
+      eta_at: new Date('2026-12-11T23:30:00.000Z'),
+      delay_minutes: 7,
+      distance_remaining_m: 4200,
+      coverage_ratio: null,
+      point_origin_time: new Date('2026-12-11T22:10:00.000Z'),
+      computed_at: new Date('2026-12-11T22:10:00.000Z'),
+      seq: 22,
+    });
+    fixture.tripLive = [photo(TRIP_A), photo(cancelledTripId)];
+
+    const { app, osrm, pool } = await setup(fixture);
+    try {
+      for (const [tripId, status] of [
+        [TRIP_A, 'cerrado'],
+        [cancelledTripId, 'cancelado'],
+      ] as const) {
+        const response = await app.inject({
+          method: 'GET',
+          url: `/api/v1/telemetry/trips/${tripId}/live`,
+          cookies: cookieFor('supervisor'),
+        });
+        expect(response.statusCode).toBe(200);
+        // La foto de una parada no vale fuera de curso: se limpia y se publica
+        // sin ETA, demora ni distancia.
+        expect(response.json()).toMatchObject({
+          status,
+          nextStopId: STOP_2,
+          etaAt: null,
+          delayMinutes: null,
+          distanceRemainingM: null,
+          computedAt: null,
+        });
+      }
+      expect(osrm.calls).toHaveLength(0);
+      expect(pool.fixture.tripLiveWrites).toBe(2);
+      expect(pool.fixture.tripLive.every((row) => row.eta_at === null)).toBe(true);
+
+      // La segunda lectura ya no escribe: se limpia una sola vez.
+      await app.inject({
+        method: 'GET',
+        url: `/api/v1/telemetry/trips/${TRIP_A}/live`,
+        cookies: cookieFor('dueno'),
+      });
+      expect(pool.fixture.tripLiveWrites).toBe(2);
     } finally {
       await app.close();
     }

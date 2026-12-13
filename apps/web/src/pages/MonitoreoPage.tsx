@@ -2,8 +2,10 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Link, useNavigate } from 'react-router-dom';
 import {
   DELIVERY_ALERT_MINUTES,
+  DEVICE_REPORTING_WINDOW_MINUTES,
   ROLE_LABELS,
   formatTripFolio,
+  getTodayInTimezone,
   type AlertType,
   type DeviceStatus,
   type JourneyEntry,
@@ -22,7 +24,7 @@ import {
   reconcileUnits,
   useTelemetryStream,
 } from '../lib/telemetry-stream.js';
-import { formatClock, todayInTimezone, APP_TIMEZONE } from '../lib/datetime.js';
+import { formatClock, APP_TIMEZONE } from '../lib/datetime.js';
 import { resolveCssColor } from '../lib/colors.js';
 import { getDefaultMapCenter } from '../lib/map.js';
 import { PlanMap } from './dispatch/PlanMap.js';
@@ -41,6 +43,13 @@ export const FLEET_RECONCILE_MS = 60_000;
  * misma foto.
  */
 export const LIVE_REFRESH_MS = 60_000;
+
+/**
+ * Tope del retardo duplicado tras una lectura fallida del vivo. Un backend caído
+ * no puede convertir la tarjeta en un sondeo agresivo; al volver, la primera
+ * respuesta buena restaura la cadencia base y limpia el error (`E05-REQ-45`).
+ */
+export const LIVE_MAX_REFRESH_MS = 5 * 60_000;
 
 /** Etiqueta operativa del estado de reporte (`E05-REQ-19`). */
 const REPORTING_LABELS: Record<DeviceStatus, string> = {
@@ -271,13 +280,18 @@ function payloadText(payload: Record<string, unknown>, key: string): string | nu
  * ya decidió: la fuente y la preferencia del punto (`INV-1`, `AD-31`), el tipo
  * de cruce, el estado de la alerta o el evento de bitácora. `entrega` no tiene
  * forma propia porque E05 no produce entregas.
+ *
+ * Presencia es `preferred && valid`: un punto sin fix no define dónde está la
+ * unidad aunque ninguna otra fuente lo cubra, y la línea lo declara como
+ * corroboración (`INV-1`, `INV-9`).
  */
 export function journeyEntryDetail(entry: JourneyEntry): string | null {
   const payload = entry.payload;
   if (entry.kind === 'punto') {
     const source = payloadText(payload, 'source') ?? '—';
     // El punto del teléfono cubierto no se oculta: declara que solo corrobora.
-    const role = payload.preferred === true ? 'presencia' : 'corroboración';
+    const role =
+      payload.preferred === true && payload.valid !== false ? 'presencia' : 'corroboración';
     const parts = [source, role];
     if (payload.valid === false) parts.push('sin fix');
     return parts.join(' · ');
@@ -642,7 +656,18 @@ export function MonitoreoPage() {
    * alertas.
    */
   const [selectedUnit, setSelectedUnit] = useState<{ unitId: string; code: string } | null>(null);
-  const [journeyDate, setJourneyDate] = useState(() => todayInTimezone());
+  /**
+   * El día consultado arranca en hoy, en la zona de la empresa. El mismo valor
+   * acota el selector: una fecha futura no tiene jornada que leer. Se recalcula
+   * al volver a la pestaña y al elegir fecha, para que una pantalla abierta toda
+   * la noche pueda seleccionar el día que empieza.
+   */
+  const [todayDate, setTodayDate] = useState(() => getTodayInTimezone(APP_TIMEZONE));
+  const refreshToday = useCallback(() => {
+    const today = getTodayInTimezone(APP_TIMEZONE);
+    setTodayDate((previous) => (previous === today ? previous : today));
+  }, []);
+  const [journeyDate, setJourneyDate] = useState(() => todayDate);
   const [journey, setJourney] = useState<UnitJourney | null>(null);
   const [journeyLoading, setJourneyLoading] = useState(false);
   const [journeyError, setJourneyError] = useState<string | null>(null);
@@ -660,6 +685,17 @@ export function MonitoreoPage() {
     // El encuadre solo cambia al elegir unidad o fecha, nunca con un punto.
     setFitToken((value) => value + 1);
   }, []);
+
+  // Tras la medianoche la fecha de hoy cambia: al volver a la pestaña se
+  // recalcula, así el selector puede ofrecer el día en curso.
+  useEffect(() => {
+    if (typeof document === 'undefined') return undefined;
+    const onVisibility = () => {
+      if (!document.hidden) refreshToday();
+    };
+    document.addEventListener('visibilitychange', onVisibility);
+    return () => document.removeEventListener('visibilitychange', onVisibility);
+  }, [refreshToday]);
 
   useEffect(() => {
     if (!selectedUnit) {
@@ -695,7 +731,9 @@ export function MonitoreoPage() {
   }, [selectedUnit, journeyDate, journeyVersion]);
 
   // El flujo trae el estado de los viajes: cuando cambia el de un viaje de la
-  // jornada (cierre, arranque, anulación) se relee, una sola vez por cambio.
+  // jornada (arranque, anulación) se relee, una sola vez por cambio. El cierre
+  // no viaja por aquí —el flujo solo publica viajes activos—, así que la
+  // transición real la da `/live` y se atiende en su efecto.
   useEffect(() => {
     if (!journey) return;
     let changed = false;
@@ -722,9 +760,22 @@ export function MonitoreoPage() {
       : (stream.trips.find((candidate) => candidate.tripId === liveTrip.tripId)?.nextStopId ??
         null);
 
+  /**
+   * Relectura del viaje vivo (`E05-REQ-45`).
+   *
+   * Arranca al abrir la tarjeta y cuando cambia la parada viva; el `seq` de su
+   * propia respuesta no la dispara, porque lo mueve cada cálculo y la relectura
+   * entraría en bucle. El sondeo se detiene cuando `/live` deja de decir
+   * `en_curso` —el backend ya lo cerró o lo canceló y su ETA no es una
+   * proyección vigente—, se pausa con la pestaña oculta y duplica el retardo tras
+   * un fallo, con tope. El error se limpia en cuanto una lectura buena vuelve: el
+   * panel no sigue diciendo que falla cuando ya leyó.
+   */
   const [liveStatus, setLiveStatus] = useState<TripLiveStatus | null>(null);
   const [liveError, setLiveError] = useState<string | null>(null);
   const [liveDetail, setLiveDetail] = useState<TripDetail | null>(null);
+  /** Viajes cuyo fin ya obligó a releer la jornada: una relectura por viaje. */
+  const endedTrips = useRef(new Set<string>());
 
   useEffect(() => {
     setLiveStatus(null);
@@ -732,22 +783,75 @@ export function MonitoreoPage() {
     if (!liveTrip) return undefined;
     const tripId = liveTrip.tripId;
     const controller = new AbortController();
+    let disposed = false;
+    let timer: ReturnType<typeof setTimeout> | null = null;
+    // El estado de `/live` manda: un viaje fuera de curso no se sigue sondeando.
+    let polling = true;
+    // Una sola cadena de sondeo: la vuelta a la vista no puede abrir otra.
+    let inFlight = false;
+    let delay = LIVE_REFRESH_MS;
 
-    const load = async () => {
+    function schedule(): void {
+      if (disposed || !polling) return;
+      if (timer !== null) clearTimeout(timer);
+      timer = setTimeout(() => {
+        timer = null;
+        void load();
+      }, delay);
+    }
+
+    async function load(): Promise<void> {
+      if (disposed || !polling || inFlight) return;
+      // Con la pestaña oculta no se sondea; la vuelta a la vista lee en el acto.
+      if (typeof document !== 'undefined' && document.hidden) return;
+      inFlight = true;
       try {
         const result = await api.getTripLive(tripId, { signal: controller.signal });
-        if (!controller.signal.aborted) setLiveStatus(result);
-      } catch (error) {
-        if (!controller.signal.aborted) {
-          setLiveError(formatApiError(error, 'No se pudo leer el viaje en vivo.'));
+        if (disposed) return;
+        setLiveStatus(result);
+        setLiveError(null);
+        delay = LIVE_REFRESH_MS;
+        if (result.status !== 'en_curso') {
+          polling = false;
+          // El flujo solo publica viajes activos, así que el cierre no llega por
+          // ahí: la foto viva es la que avisa y la jornada se relee una vez para
+          // dejar de mostrar «en curso».
+          if (!endedTrips.current.has(tripId)) {
+            endedTrips.current.add(tripId);
+            setJourneyVersion((value) => value + 1);
+          }
         }
+      } catch (error) {
+        if (disposed) return;
+        setLiveError(formatApiError(error, 'No se pudo leer el viaje en vivo.'));
+        delay = Math.min(delay * 2, LIVE_MAX_REFRESH_MS);
+      } finally {
+        inFlight = false;
       }
-    };
+      schedule();
+    }
+
+    function onVisibilityChange(): void {
+      if (typeof document === 'undefined' || document.hidden || disposed) return;
+      if (!polling) return;
+      if (timer !== null) {
+        clearTimeout(timer);
+        timer = null;
+      }
+      void load();
+    }
+
     void load();
-    const timer = setInterval(() => void load(), LIVE_REFRESH_MS);
+    if (typeof document !== 'undefined') {
+      document.addEventListener('visibilitychange', onVisibilityChange);
+    }
     return () => {
+      disposed = true;
       controller.abort();
-      clearInterval(timer);
+      if (timer !== null) clearTimeout(timer);
+      if (typeof document !== 'undefined') {
+        document.removeEventListener('visibilitychange', onVisibilityChange);
+      }
     };
     // `liveTrip?.tripId` y la parada viva bastan: el resto de la foto no mueve
     // la relectura.
@@ -787,12 +891,28 @@ export function MonitoreoPage() {
     [journey, plannedColor],
   );
 
-  /** Trayectoria preferida: los puntos efectivos que compuso el backend. */
+  /**
+   * Trayectoria preferida: los puntos efectivos que compuso el backend, cortada
+   * donde la distancia de la jornada también corta —un salto de más de quince
+   * minutos no es recorrido—. Unir esos puntos dibujaría una línea recta que la
+   * unidad no hizo (`INV-9`).
+   */
   const journeyTracks = useMemo(() => {
     const points = journey?.points ?? [];
-    return points.length > 1
-      ? [{ color: liveUnitColor, path: points.map((point) => ({ lat: point.lat, lng: point.lng })) }]
-      : [];
+    const gapLimitMs = DEVICE_REPORTING_WINDOW_MINUTES * 60_000;
+    const segments: Array<{ color: string; path: Array<{ lat: number; lng: number }> }> = [];
+    let current: Array<{ lat: number; lng: number }> = [];
+    for (let index = 0; index < points.length; index += 1) {
+      const point = points[index]!;
+      const previous = index > 0 ? points[index - 1]! : null;
+      if (previous !== null && Date.parse(point.at) - Date.parse(previous.at) > gapLimitMs) {
+        if (current.length > 1) segments.push({ color: liveUnitColor, path: current });
+        current = [];
+      }
+      current.push({ lat: point.lat, lng: point.lng });
+    }
+    if (current.length > 1) segments.push({ color: liveUnitColor, path: current });
+    return segments;
   }, [journey, liveUnitColor]);
 
   const liveUnits = useMemo(
@@ -1118,8 +1238,16 @@ export function MonitoreoPage() {
                       ? 'Sin lectura todavía.'
                       : `${journey.trips.length} viajes · ${journey.summary.pointCount} puntos · ${kilometers(
                           journey.summary.distanceMeters,
-                        )}`}
+                        )} en línea recta`}
                   </p>
+                  {journey?.unit.isActive === false && (
+                    <p
+                      data-testid="journey-inactive-unit"
+                      className="mt-1 text-[12px] font-semibold text-[var(--warn-fg)]"
+                    >
+                      Unidad dada de baja: la jornada se conserva como historia.
+                    </p>
+                  )}
                 </div>
                 <label className="flex items-center gap-2 text-[12px] font-semibold text-[var(--ink-muted)]">
                   Fecha
@@ -1127,8 +1255,18 @@ export function MonitoreoPage() {
                     type="date"
                     data-testid="journey-date"
                     value={journeyDate}
+                    max={todayDate}
                     onChange={(event) => {
-                      setJourneyDate(event.target.value);
+                      const nextDate = event.target.value;
+                      // El día de hoy puede haber cambiado con la pantalla
+                      // abierta: la comparación usa el reloj del momento.
+                      const today = getTodayInTimezone(APP_TIMEZONE);
+                      refreshToday();
+                      // Un campo vacío o una fecha futura no son un día
+                      // consultable: se conserva la última fecha válida en vez
+                      // de pedir una jornada que no existe.
+                      if (nextDate === '' || nextDate > today) return;
+                      setJourneyDate(nextDate);
                       setFitToken((value) => value + 1);
                     }}
                     className="gk-focus h-8 rounded-[8px] border border-[var(--border)] bg-[var(--card)] px-2 text-[12.5px] text-[var(--ink)]"
@@ -1313,6 +1451,7 @@ export function MonitoreoPage() {
             liveUnits={liveUnits}
             zoom={11}
             fitToken={fitToken}
+            fitMode="intent"
           />
         </section>
       </main>

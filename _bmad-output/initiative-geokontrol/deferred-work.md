@@ -131,4 +131,16 @@
   summary: Los timeouts de prueba de `apps/api` y `apps/web` quedaron globales en 30 s por la lentitud de la máquina, con `asyncUtilTimeout` de 5 s en la web.
   evidence: `apps/api/vitest.config.ts` y `apps/web/vitest.config.ts` subieron el `testTimeout` y `apps/web/test/setup.ts` el `asyncUtilTimeout`; los fallos observados fueron timeouts del mostrador bajo carga, no aserciones. Conviene moverlos a los `describe` que los necesitan y corregir los comentarios, que aún hablan de 15 s.
 
+- source_plan: `_bmad-output/initiative-geokontrol/plan-5-4-correcciones-de-revision.md`
+  summary: El flujo SSE sigue sin poder expresar la desaparición de un viaje o de una unidad; el panel ya reacciona, pero la lista del cliente no se poda.
+  evidence: La 5.4 corrigió el lado del panel: `/monitoreo` relee la jornada cuando el flujo deja de publicar un viaje observado, la tarjeta toma el estado de `/live` y oculta las métricas fuera de curso. `useTelemetryStream` sigue haciendo `upsert` por `unitId`/`id` y el `snapshot` reemplaza la lista, así que un viaje cerrado que el servidor deja de publicar solo desaparece por la relectura de la jornada, y una unidad dada de baja espera a la reconciliación de un minuto. Un evento de remoción con `seq` y la poda explícita siguen pendientes.
+
+- source_plan: `_bmad-output/initiative-geokontrol/plan-5-4-correcciones-de-revision.md`
+  summary: Una parada saltada congela `next_stop_id` y su demora nunca se resuelve; la 5.4 no incluyó «saltar parada».
+  evidence: La evaluación de geocercas solo mira la parada viva de `trip_live.next_stop_id`; si la unidad nunca entra a su radio y sigue, las paradas posteriores no se evalúan y la demora de la saltada queda activa. La entrada de la 5.3 lo difería a la jornada y el viaje en vivo o al cierre; esta pasada no añadió el salto, así que la decisión y el camino automático pertenecen a la 5.5.
+
+- source_plan: `_bmad-output/initiative-geokontrol/plan-5-4-correcciones-de-revision.md`
+  summary: La guarda de concurrencia del ETA vivo es por instancia; dos procesos de `api` con el mismo viaje todavía pueden llamar a OSRM dos veces.
+  evidence: `inFlightByTrip` es un `Map` en memoria de `apps/api` y `AD-11` admite varios procesos sobre la misma base; la escritura condicional sigue evitando pisar la foto, pero no el cálculo duplicado. Si se necesita una sola llamada a OSRM con varias réplicas, el candado tendría que vivir en base (`pg_try_advisory_lock` por viaje) o en un presupuesto de cálculo compartido.
+
 

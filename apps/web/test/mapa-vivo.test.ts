@@ -88,6 +88,21 @@ describe('Encuadre del mapa (E05-REQ-18)', () => {
       buildPlanFitKey({ ...base, center: { lat: 21.2, lng: -101.7 } }),
     ).not.toBe(buildPlanFitKey(base));
   });
+
+  it('frames by intent when the consumer asks for it (E05-REQ-40)', () => {
+    const intent = { ...base, fitMode: 'intent' as const };
+    // La geometría no mueve el encuadre: la jornada que llega con otra ruta no
+    // devuelve el mapa a su posición inicial.
+    expect(buildPlanFitKey({ ...intent, legCount: 5 })).toBe(buildPlanFitKey(intent));
+    expect(
+      buildPlanFitKey({ ...intent, stops: [...base.stops, { clientId: 'c', sequence: 3 }] }),
+    ).toBe(buildPlanFitKey(intent));
+    // La petición explícita sí, y el centro también.
+    expect(buildPlanFitKey({ ...intent, fitToken: 1 })).not.toBe(buildPlanFitKey(intent));
+    expect(
+      buildPlanFitKey({ ...intent, center: { lat: 21.2, lng: -101.7 } }),
+    ).not.toBe(buildPlanFitKey(intent));
+  });
 });
 
 describe('Reconciliación de flota (E05-REQ-19)', () => {

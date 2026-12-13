@@ -33,6 +33,8 @@ import {
   getPostLoginRedirect,
   getTodayInTimezone,
   dayRangeInTimezone,
+  JourneyQuerySchema,
+  JOURNEY_ENTRY_KINDS,
   isPastDateInTimezone,
   isValidCalendarDate,
   normalizeCustomerName,
@@ -250,6 +252,20 @@ describe('E01-S2 order capture schemas, phone digits, and timezone date checks',
       to: '2026-03-09T04:00:00.000Z',
     });
     expect(() => dayRangeInTimezone('America/Mexico_City', '2026-02-31')).toThrow();
+    // El rango siempre avanza: una zona inválida es un error de configuración,
+    // no una jornada vacía.
+    expect(() => dayRangeInTimezone('Zona/Inventada', '2026-12-11')).toThrow();
+  });
+
+  it('valida la fecha de la jornada con su propio esquema (E05-REQ-40)', () => {
+    // La fecha de la jornada no hereda la semántica de día operativo del
+    // despacho: es un día calendario de la zona de la aplicación.
+    expect(JourneyQuerySchema.parse({})).toEqual({});
+    expect(JourneyQuerySchema.parse({ date: '2026-12-11' })).toEqual({ date: '2026-12-11' });
+    expect(() => JourneyQuerySchema.parse({ date: '2026-02-31' })).toThrow();
+    expect(() => JourneyQuerySchema.parse({ date: '11/12/2026' })).toThrow();
+    // `entrega` sigue en el vocabulario de la línea de tiempo como reservada.
+    expect(JOURNEY_ENTRY_KINDS).toContain('entrega');
   });
 });
 

@@ -484,6 +484,23 @@ describe('Infrastructure, INV-15 DDL, and OSRM isolation', () => {
     expect(safeDown).toContain('VALIDATE CONSTRAINT trip_live_next_stop_id_fkey');
     expect(safeDown).toContain('VALIDATE CONSTRAINT alerts_trip_stop_id_fkey');
   });
+
+  it('indexa las alertas por unidad y hora de origen para la jornada (E05-REQ-41)', async () => {
+    const migrationsDir = path.join(REPO_ROOT, 'infra', 'migrations');
+    const sql = await fs.readFile(
+      path.join(migrationsDir, '202612110009_alerts_unit_time.sql'),
+      'utf8',
+    );
+
+    expect(sql).toContain('-- migrate:up');
+    expect(sql).toContain('-- migrate:down');
+    expect(sql.toLowerCase()).not.toContain('empresa_id');
+    // El índice compone con el de los puntos: mismo patrón, misma ventana.
+    expect(sql).toContain('CREATE INDEX alerts_unit_time_idx ON alerts (unit_id, origin_time DESC)');
+    expect(sql).toContain('DROP INDEX IF EXISTS alerts_unit_time_idx');
+    // La migración no reescribe la tabla ni la semántica de las alertas.
+    expect(sql).not.toContain('ALTER TABLE');
+  });
 });
 
 describe('Password scrypt hashing & migration guard', () => {
@@ -548,6 +565,7 @@ describe('Password scrypt hashing & migration guard', () => {
               { version: '202612110006' },
               { version: '202612110007' },
               { version: '202612110008' },
+              { version: '202612110009' },
             ],
           }),
         } as never,

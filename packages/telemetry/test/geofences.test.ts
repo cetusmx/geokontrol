@@ -71,11 +71,25 @@ interface FakeOptions {
   route?: { version: number; geometry: Array<{ lat: number; lng: number }> } | null;
   stops?: StopRecord[];
   liveNextStopId?: string | null;
+  /** Métricas vivas que la 5.4 guardó para la parada actual. */
+  liveMetrics?: LiveMetrics | null;
   states?: Array<{ key: string; inside: boolean; since: Date; evidence_count: number }>;
   events?: EventRecord[];
   alerts?: AlertRecord[];
   corridorWidthM?: number;
   stopRadiusM?: number;
+}
+
+/**
+ * Columnas de `trip_live` que describen una parada. El doble las guarda para
+ * comprobar que el avance de parada las limpia (`E05-REQ-44`).
+ */
+interface LiveMetrics {
+  eta_at: Date | null;
+  delay_minutes: number | null;
+  distance_remaining_m: number | null;
+  point_origin_time: Date | null;
+  coverage_ratio: number | null;
 }
 
 function alert(overrides: Partial<AlertRecord> = {}): AlertRecord {
@@ -118,6 +132,8 @@ function createFake(options: FakeOptions = {}) {
     route: options.route === undefined ? null : options.route,
     stops: options.stops ?? [],
     live: new Map<string, string | null>(),
+    liveMetrics: new Map<string, LiveMetrics>(),
+    liveSeq: new Map<string, number>(),
     states: new Map<string, { inside: boolean; since: Date; evidence_count: number }>(),
     events: [...(options.events ?? [])],
     alerts: [...(options.alerts ?? [])],
@@ -126,6 +142,9 @@ function createFake(options: FakeOptions = {}) {
   };
   if (options.liveNextStopId !== undefined) {
     state.live.set(TRIP, options.liveNextStopId);
+  }
+  if (options.liveMetrics) {
+    state.liveMetrics.set(TRIP, { ...options.liveMetrics });
   }
   for (const entry of options.states ?? []) {
     state.states.set(entry.key, {
@@ -266,7 +285,23 @@ function createFake(options: FakeOptions = {}) {
       );
     }
     if (flat.startsWith('INSERT INTO trip_live')) {
-      state.live.set(String(params[0]), params[1] === null ? null : String(params[1]));
+      const tripId = String(params[0]);
+      state.live.set(tripId, params[1] === null ? null : String(params[1]));
+      state.liveSeq.set(tripId, Number(params[2]));
+      // Cada columna se limpia solo si la sentencia la pone en `NULL`: omitir
+      // una no puede pasar como si se hubiera limpiado.
+      const metrics = state.liveMetrics.get(tripId);
+      if (metrics !== undefined) {
+        for (const column of [
+          'eta_at',
+          'delay_minutes',
+          'distance_remaining_m',
+          'point_origin_time',
+          'coverage_ratio',
+        ] as const) {
+          if (new RegExp(`\\b${column} = NULL\\b`).test(flat)) metrics[column] = null;
+        }
+      }
       return done([]);
     }
     if (flat.startsWith('SELECT s.id, s.eta_at FROM trip_stops s')) {
@@ -805,6 +840,40 @@ describe('evaluateGeofences — parada y demora (E05-REQ-26, E05-REQ-30, E05-REQ
     expect(fake.entries(`parada:${STOP_1}`)).toHaveLength(1);
     expect(fake.activeAlerts()).toHaveLength(0);
     expect(fake.live.get(TRIP)).toBe(STOP_2);
+  });
+
+  it('limpia las métricas de la parada anterior al avanzar la siguiente (E05-REQ-44)', async () => {
+    // La 5.4 ya había calculado el ETA de la parada 1: al entrar a ella y
+    // avanzar a la 2, esa foto no puede sobrevivir con el id nuevo.
+    const fake = createFake({
+      trip: corridorTrip(),
+      route: straightRoute(),
+      stops: [stopOne, stopTwo],
+      liveNextStopId: STOP_1,
+      liveMetrics: {
+        eta_at: new Date('2026-12-11T21:20:00.000Z'),
+        delay_minutes: 12,
+        distance_remaining_m: 3400,
+        point_origin_time: new Date('2026-12-11T20:58:00.000Z'),
+        coverage_ratio: 0.9,
+      },
+    });
+
+    await evaluateGeofences(fake, pointAt(new Date('2026-12-11T21:00:00.000Z'), 21.1201, -101.6801), {
+      appTimezone: TZ,
+    });
+
+    expect(fake.live.get(TRIP)).toBe(STOP_2);
+    // Una métrica pertenece a una parada y no sobrevive al avance.
+    expect(fake.liveMetrics.get(TRIP)).toEqual({
+      eta_at: null,
+      delay_minutes: null,
+      distance_remaining_m: null,
+      point_origin_time: null,
+      coverage_ratio: null,
+    });
+    // El `seq` sí se consume: el cambio de parada viaja por el flujo (AD-32).
+    expect(fake.liveSeq.get(TRIP)).toBe(fake.seq);
   });
 
   it('records the exit when the unit leaves the radius of the visited stop', async () => {

@@ -47,7 +47,6 @@ import {
   type TripLiveStatus,
   type TripPlan,
   type TripSummary,
-  type TripTrack,
   type UnitJourney,
   type UpdateCatalogAssistantRequest,
   type UpdateCatalogFuelStationRequest,
@@ -640,17 +639,6 @@ export const api = {
       `/telemetry/units/${unitId}/journey${qs ? `?${qs}` : ''}`,
       { method: 'GET', signal: options?.signal },
     );
-  },
-
-  /** Trayectoria real del viaje (`GET /telemetry/trips/:id/track`). */
-  getTripTrack(
-    id: string,
-    options?: { signal?: AbortSignal },
-  ): Promise<TripTrack> {
-    return requestJson<TripTrack>(`/telemetry/trips/${id}/track`, {
-      method: 'GET',
-      signal: options?.signal,
-    });
   },
 
   /** Viaje en vivo: ETA, demora y distancia calculados por el backend (AD-34). */

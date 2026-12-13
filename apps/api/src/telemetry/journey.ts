@@ -1,5 +1,6 @@
 import {
   AppError,
+  DEVICE_REPORTING_WINDOW_MINUTES,
   ERROR_CODES,
   dayRangeInTimezone,
   getTodayInTimezone,
@@ -289,12 +290,11 @@ export async function loadUnitJourney(
     [options.unitId],
   );
   const unitRow = unitRes.rows[0];
-  if (!unitRow || !unitRow.is_active) {
-    throw new AppError(
-      404,
-      ERROR_CODES.TELEMETRY_UNIT_UNKNOWN,
-      'Unidad no encontrada o inactiva.',
-    );
+  // Una unidad dada de baja conserva su historia y la jornada se sigue sirviendo
+  // (`E05-REQ-40`): el 404 es solo para la unidad que no existe, no para la que
+  // ya no opera. El catálogo viaja con `isActive: false` y la pantalla lo dice.
+  if (!unitRow) {
+    throw new AppError(404, ERROR_CODES.TELEMETRY_UNIT_UNKNOWN, 'Unidad no encontrada.');
   }
 
   const [tripRes, pointRes, geofenceRes, alertRes] = await Promise.all([
@@ -497,9 +497,22 @@ export async function loadUnitJourney(
   // orden en que se compusieron y la jornada no cambia entre dos lecturas.
   entries.sort((left, right) => Date.parse(left.originTime) - Date.parse(right.originTime));
 
+  /**
+   * Distancia de la jornada: suma de segmentos entre puntos preferidos.
+   *
+   * Un salto de más de quince minutos entre dos puntos no es trayectoria —es un
+   * hueco sin telemetría— y sumarlo inventaría kilómetros que la unidad no
+   * recorrió (`INV-9`). Además la suma es en línea recta entre puntos, no el
+   * kilometraje ruteado del plan, y la pantalla lo rotula así para que nadie las
+   * compare como si fueran lo mismo.
+   */
+  const gapLimitMs = DEVICE_REPORTING_WINDOW_MINUTES * 60_000;
   let distanceMetersTotal = 0;
   for (let index = 1; index < points.length; index += 1) {
-    distanceMetersTotal += distanceMeters(points[index - 1]!, points[index]!);
+    const previous = points[index - 1]!;
+    const current = points[index]!;
+    if (Date.parse(current.at) - Date.parse(previous.at) > gapLimitMs) continue;
+    distanceMetersTotal += distanceMeters(previous, current);
   }
 
   return {

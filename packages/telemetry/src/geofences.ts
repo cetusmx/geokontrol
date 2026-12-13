@@ -478,9 +478,17 @@ interface NextStopRow {
 }
 
 /**
- * Avanza `trip_live.next_stop_id` y su `seq`. Es lo único que el ingestor
- * escribe de la proyección del viaje: el ETA vivo, la demora y la cobertura
- * siguen siendo de `apps/api` (`AD-34`, desvío registrado en `deferred-work.md`).
+ * Avanza `trip_live.next_stop_id` y su `seq`.
+ *
+ * El ingestor también escribe la proyección del viaje, pero **solo** la parada y
+ * este borrado: el ETA vivo, la demora y la cobertura los calcula y escribe
+ * `apps/api` (`AD-34`, desvío registrado en `deferred-work.md`). Una métrica
+ * pertenece a una parada y no sobrevive al avance: al cambiar de parada se
+ * limpian el ETA, la demora, la distancia, el punto de referencia y la
+ * cobertura, para que el lector no publique el ETA de la parada anterior con el
+ * id nuevo (`E05-REQ-44`). El `seq` sí se toma: el cambio de parada viaja por el
+ * flujo. La próxima lectura de `apps/api` recalcula desde cero, porque sin
+ * `point_origin_time` no hay foto que conservar.
  */
 async function advanceNextStop(
   client: TelemetryQueryable,
@@ -494,6 +502,11 @@ async function advanceNextStop(
      VALUES ($1, $2, $3)
      ON CONFLICT (trip_id) DO UPDATE
        SET next_stop_id = EXCLUDED.next_stop_id,
+           eta_at = NULL,
+           delay_minutes = NULL,
+           distance_remaining_m = NULL,
+           point_origin_time = NULL,
+           coverage_ratio = NULL,
            seq = EXCLUDED.seq`,
     [tripId, nextStopId, seq],
   );

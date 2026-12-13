@@ -328,6 +328,10 @@ const TRIP_LIVE_SELECT = `SELECT t.id AS trip_id,
    LEFT JOIN trip_live l ON l.trip_id = t.id`;
 
 function toTripLive(row: TripLiveRow): TripLiveStatus {
+  // Una foto sin métricas vivas no fecha un cálculo: mismo criterio que
+  // `/live`, para que el flujo y la tarjeta no discrepen sobre una foto limpia.
+  const hasMetrics =
+    row.eta_at !== null || row.delay_minutes !== null || row.distance_remaining_m !== null;
   return {
     tripId: row.trip_id,
     tripNumber: Number(row.trip_number),
@@ -340,7 +344,7 @@ function toTripLive(row: TripLiveRow): TripLiveStatus {
     // El veredicto es de `trip_verdicts`, que llega con la historia 5: mientras
     // no exista la fila, un viaje no está juzgado (AD-6).
     verdict: null,
-    computedAt: iso(row.computed_at),
+    computedAt: hasMetrics ? iso(row.computed_at) : null,
     seq: row.seq === null ? 0 : Number(row.seq),
   };
 }

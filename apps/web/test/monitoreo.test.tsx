@@ -10,10 +10,10 @@ import type {
   UnitJourney,
   UnitLive,
 } from '@geokontrol/core';
+import { getTodayInTimezone } from '@geokontrol/core';
 import { AuthProvider } from '../src/auth/AuthContext.js';
 import { AppRoutes } from '../src/App.js';
-import { MonitoreoPage } from '../src/pages/MonitoreoPage.js';
-import { todayInTimezone } from '../src/lib/datetime.js';
+import { MonitoreoPage, LIVE_REFRESH_MS } from '../src/pages/MonitoreoPage.js';
 import { FakeEventSource, installFakeEventSource } from './fake-event-source.js';
 
 /**
@@ -1223,7 +1223,7 @@ describe('E05-S5 jornada de la unidad y viaje en vivo', () => {
     await openJourney(state);
 
     // La fecha inicial es hoy en la zona de la empresa y viaja como consulta.
-    expect(state.journeyDates).toEqual([todayInTimezone()]);
+    expect(state.journeyDates).toEqual([getTodayInTimezone('America/Mexico_City')]);
 
     const timeline = await screen.findByTestId('journey-timeline', {}, { timeout: 5000 });
     const rows = within(timeline).getAllByTestId(/^journey-entry-/);
@@ -1243,7 +1243,9 @@ describe('E05-S5 jornada de la unidad y viaje en vivo', () => {
     expect(within(timeline).getByText('parada · entrada')).toBeInTheDocument();
 
     // El resumen y el mapa: trayectoria preferida sobre la ruta planeada.
-    expect(screen.getByTestId('monitoreo-journey')).toHaveTextContent('2 viajes · 2 puntos · 1.2 km');
+    expect(screen.getByTestId('monitoreo-journey')).toHaveTextContent(
+      '2 viajes · 2 puntos · 1.2 km en línea recta',
+    );
     expect(screen.getByTestId('journey-track')).toBeInTheDocument();
     expect(screen.getByTestId('trip-plan-polyline')).toBeInTheDocument();
   });
@@ -1320,7 +1322,7 @@ describe('E05-S5 jornada de la unidad y viaje en vivo', () => {
     expect(screen.queryByTestId('trip-live-distance')).toBeNull();
   });
 
-  it('relee la jornada cuando el flujo cambia el estado del viaje (E05-REQ-40)', async () => {
+  it('relee la jornada cuando /live deja de estar en curso (E05-REQ-40)', async () => {
     const state = mockMe('supervisor', journeyFleet(), {
       journey: journeyFixture(),
       live: liveFixture(),
@@ -1331,7 +1333,7 @@ describe('E05-S5 jornada de la unidad y viaje en vivo', () => {
     await waitFor(() => expect(state.liveCalls).toBe(1), { timeout: 5000 });
     expect(state.journeyCalls).toBe(1);
 
-    // El primer delta solo registra el estado: no hay cambio todavía.
+    // Un delta del flujo con la misma parada y el mismo estado no relee nada.
     act(() => {
       source.emit('trip', liveFixture({ seq: 32 }));
     });
@@ -1340,15 +1342,17 @@ describe('E05-S5 jornada de la unidad y viaje en vivo', () => {
     });
     expect(state.journeyCalls).toBe(1);
 
-    // El viaje cierra: la jornada se relee y deja de haber viaje en curso.
+    // El flujo no emite cierres: es `/live` el que deja de decir `en_curso`
+    // cuando la parada viva avanza y la tarjeta se relee.
     const closedTrips = journeyFixture().trips.map((trip) =>
       trip.tripId === JOURNEY_TRIP_ID
         ? { ...trip, status: 'cerrado' as const, closedAt: new Date().toISOString() }
         : trip,
     );
     state.journey = journeyFixture({ trips: closedTrips });
+    state.live = liveFixture({ status: 'cerrado', seq: 41 });
     act(() => {
-      source.emit('trip', liveFixture({ status: 'cerrado', seq: 40 }));
+      source.emit('trip', liveFixture({ nextStopId: JOURNEY_STOP_2, seq: 40 }));
     });
 
     await waitFor(() => expect(state.journeyCalls).toBe(2), { timeout: 5000 });
@@ -1421,8 +1425,49 @@ describe('E05-S5 jornada de la unidad y viaje en vivo', () => {
     expect(state.journeyDates[1]).toBe('2026-12-10');
   });
 
-  it('muestra el vacío y el error de la jornada sin romper el tablero', async () => {
-    const empty = mockMe('supervisor', journeyFleet(), {
+  it('parte la trayectoria donde hay un hueco de más de quince minutos (INV-9)', async () => {
+    const journey = journeyFixture({
+      trips: [],
+      points: [
+        { lat: 21.1, lng: -101.6, at: '2026-12-11T14:00:00.000Z', source: 'localizador', speedKmh: 30, valid: true },
+        { lat: 21.11, lng: -101.6, at: '2026-12-11T14:05:00.000Z', source: 'localizador', speedKmh: 30, valid: true },
+        // Cuatro horas después: no es recorrido, es un hueco sin telemetría.
+        { lat: 21.4, lng: -101.6, at: '2026-12-11T18:05:00.000Z', source: 'localizador', speedKmh: 30, valid: true },
+        { lat: 21.41, lng: -101.6, at: '2026-12-11T18:10:00.000Z', source: 'localizador', speedKmh: 30, valid: true },
+      ],
+      entries: [],
+      summary: {
+        pointCount: 4,
+        distanceMeters: 2200,
+        firstAt: '2026-12-11T14:00:00.000Z',
+        lastAt: '2026-12-11T18:10:00.000Z',
+      },
+    });
+    const state = mockMe('supervisor', journeyFleet(), { journey });
+    renderMonitoreo();
+    await openJourney(state);
+
+    // Dos tramos dibujados en vez de una línea que une los extremos del hueco.
+    await waitFor(
+      () => expect(screen.getAllByTestId('journey-track')).toHaveLength(2),
+      { timeout: 5000 },
+    );
+  });
+
+  it('declara una unidad dada de baja en el panel (E05-REQ-40)', async () => {
+    const journey = journeyFixture({
+      unit: { id: JOURNEY_UNIT_ID, code: 'TEL-01', plate: 'TEL-01-PL', isActive: false },
+    });
+    const state = mockMe('supervisor', journeyFleet(), { journey });
+    renderMonitoreo();
+    await openJourney(state);
+
+    expect(await screen.findByTestId('journey-inactive-unit', {}, { timeout: 5000 })).toHaveTextContent(
+      'Unidad dada de baja: la jornada se conserva como historia.',
+    );
+  });
+
+  it('muestra el vacío y el error de la jornada sin romper el tablero', async () => {    const empty = mockMe('supervisor', journeyFleet(), {
       journey: journeyFixture({ trips: [], points: [], entries: [], summary: { pointCount: 0, distanceMeters: 0, firstAt: null, lastAt: null } }),
     });
     renderMonitoreo();
@@ -1458,5 +1503,157 @@ describe('E05-S5 jornada de la unidad y viaje en vivo', () => {
     expect(await screen.findByTestId('journey-timeline', {}, { timeout: 5000 })).toBeInTheDocument();
     // El dueño ve la tarjeta; no hay acciones de despacho en la jornada.
     expect(await screen.findByTestId('monitoreo-trip-live', {}, { timeout: 5000 })).toBeInTheDocument();
+  });
+
+  it('rotula la presencia solo con preferencia y fix (INV-1, INV-9)', async () => {
+    const journey = journeyFixture({
+      trips: [],
+      points: [],
+      summary: { pointCount: 0, distanceMeters: 0, firstAt: null, lastAt: null },
+      entries: [
+        // Un localizador sin fix no define presencia aunque sea preferido.
+        journeyEntry('punto', '2026-12-11T14:10:00.000Z', {
+          source: 'localizador',
+          preferred: true,
+          valid: false,
+        }),
+        journeyEntry('punto', '2026-12-11T14:11:00.000Z', {
+          source: 'telefono',
+          preferred: true,
+          valid: true,
+        }),
+      ],
+    });
+    const state = mockMe('supervisor', journeyFleet(), { journey });
+    renderMonitoreo();
+    await openJourney(state);
+
+    const timeline = await screen.findByTestId('journey-timeline', {}, { timeout: 5000 });
+    expect(within(timeline).getByText('localizador · corroboración · sin fix')).toBeInTheDocument();
+    expect(within(timeline).getByText('telefono · presencia')).toBeInTheDocument();
+  });
+
+  it('conserva la última fecha cuando el selector queda vacío o pide el futuro (E05-REQ-40)', async () => {
+    const state = mockMe('supervisor', journeyFleet(), { journey: journeyFixture() });
+    renderMonitoreo();
+    await openJourney(state);
+    await screen.findByTestId('journey-timeline', {}, { timeout: 5000 });
+
+    const today = getTodayInTimezone('America/Mexico_City');
+    const input = screen.getByTestId('journey-date') as HTMLInputElement;
+    expect(input.value).toBe(today);
+    // El selector no ofrece días que todavía no ocurrieron.
+    expect(input.max).toBe(today);
+
+    fireEvent.change(input, { target: { value: '' } });
+    fireEvent.change(input, { target: { value: '2999-01-01' } });
+    await act(async () => {
+      await Promise.resolve();
+    });
+
+    // Ninguna de las dos es una jornada consultable: no se pidió otra fecha.
+    expect(state.journeyDates).toEqual([today]);
+    expect(input.value).toBe(today);
+
+    fireEvent.change(input, { target: { value: '2026-12-10' } });
+    await waitFor(() => expect(state.journeyDates).toHaveLength(2), { timeout: 5000 });
+    expect(state.journeyDates[1]).toBe('2026-12-10');
+  });
+
+  it('dispara el sondeo del vivo a su cadencia, lo pausa oculto y lo detiene fuera de curso (E05-REQ-45)', async () => {
+    const state = mockMe('supervisor', journeyFleet(), {
+      journey: journeyFixture(),
+      live: liveFixture(),
+      tripDetail: tripDetailFixture(),
+    });
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      renderMonitoreo();
+      await openJourney(state);
+      await waitFor(() => expect(state.liveCalls).toBe(1), { timeout: 5000 });
+
+      // La cadencia base dispara la relectura sin que nadie toque la pantalla.
+      await act(async () => {
+        vi.advanceTimersByTime(LIVE_REFRESH_MS);
+      });
+      await waitFor(() => expect(state.liveCalls).toBe(2), { timeout: 5000 });
+
+      // Con la pestaña oculta no se sondea.
+      Object.defineProperty(document, 'hidden', { configurable: true, value: true });
+      await act(async () => {
+        vi.advanceTimersByTime(LIVE_REFRESH_MS * 2);
+      });
+      expect(state.liveCalls).toBe(2);
+
+      // Al volver, la lectura es inmediata en vez de esperar otra cadencia.
+      Object.defineProperty(document, 'hidden', { configurable: true, value: false });
+      act(() => {
+        document.dispatchEvent(new Event('visibilitychange'));
+      });
+      await waitFor(() => expect(state.liveCalls).toBe(3), { timeout: 5000 });
+
+      // El backend ya lo cerró: la siguiente lectura detiene el sondeo y relee
+      // la jornada, que deja de traer el viaje en curso.
+      const closedTrips = journeyFixture().trips.map((trip) =>
+        trip.tripId === JOURNEY_TRIP_ID
+          ? { ...trip, status: 'cerrado' as const, closedAt: new Date().toISOString() }
+          : trip,
+      );
+      state.journey = journeyFixture({ trips: closedTrips });
+      state.live = liveFixture({ status: 'cerrado', seq: 41 });
+      await act(async () => {
+        vi.advanceTimersByTime(LIVE_REFRESH_MS);
+      });
+      await waitFor(() => expect(state.liveCalls).toBe(4), { timeout: 5000 });
+      await waitFor(
+        () => expect(screen.queryByTestId('monitoreo-trip-live')).toBeNull(),
+        { timeout: 5000 },
+      );
+      await act(async () => {
+        vi.advanceTimersByTime(LIVE_REFRESH_MS * 4);
+      });
+      expect(state.liveCalls).toBe(4);
+    } finally {
+      delete (document as unknown as { hidden?: boolean }).hidden;
+      vi.useRealTimers();
+    }
+  });
+
+  it('duplica el retardo tras un fallo y limpia el error cuando la lectura vuelve (E05-REQ-45)', async () => {
+    const state = mockMe('supervisor', journeyFleet(), {
+      journey: journeyFixture(),
+      tripDetail: tripDetailFixture(),
+    });
+    // La primera lectura falla: el backend no tiene el viaje.
+    state.live = undefined;
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      renderMonitoreo();
+      await openJourney(state);
+      await waitFor(() => expect(state.liveCalls).toBe(1), { timeout: 5000 });
+      expect(await screen.findByText('sin viaje', {}, { timeout: 5000 })).toBeInTheDocument();
+
+      // El retardo se duplicó: la cadencia base todavía no reintenta.
+      await act(async () => {
+        vi.advanceTimersByTime(LIVE_REFRESH_MS);
+      });
+      expect(state.liveCalls).toBe(1);
+
+      state.live = liveFixture();
+      await act(async () => {
+        vi.advanceTimersByTime(LIVE_REFRESH_MS);
+      });
+      await waitFor(() => expect(state.liveCalls).toBe(2), { timeout: 5000 });
+      // La lectura buena limpia el error: el panel no sigue diciendo que falla.
+      await waitFor(
+        () => expect(screen.queryByText('sin viaje')).toBeNull(),
+        { timeout: 5000 },
+      );
+      expect(await screen.findByTestId('trip-live-eta', {}, { timeout: 5000 })).toHaveTextContent(
+        '14:30',
+      );
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });

@@ -66,6 +66,7 @@ const MIGRATION_FILES = [
   { version: '202612110006', file: '202612110006_telemetry_settings.sql' },
   { version: '202612110007', file: '202612110007_trip_live_next_stop_fk.sql' },
   { version: '202612110008', file: '202612110008_soft_refs_deploy_safety.sql' },
+  { version: '202612110009', file: '202612110009_alerts_unit_time.sql' },
 ] as const;
 
 describe.skipIf(!TEST_DB_URL)('PostgreSQL 18 integration & concurrency suite', () => {
@@ -8078,6 +8079,131 @@ describe.skipIf(!TEST_DB_URL)('PostgreSQL 18 integration & concurrency suite', (
         expect(new Date(after.rows[0]!.eta_at).getTime()).toBe(storedEta.getTime());
       } finally {
         osrmMockHandler = original;
+      }
+    });
+
+    it('no desliza la sesión al leer el viaje en vivo (AD-14, AD-33)', async () => {
+      const sessionRow = async () => {
+        const res = await pool.query<{ last_activity_at: Date; expires_at: Date }>(
+          `SELECT last_activity_at, expires_at
+             FROM sessions
+            WHERE user_id = $1 AND revoked_at IS NULL
+            ORDER BY created_at DESC
+            LIMIT 1`,
+          [userId],
+        );
+        return res.rows[0]!;
+      };
+
+      const before = await sessionRow();
+      const response = await app.inject({
+        method: 'GET',
+        url: `/api/v1/telemetry/trips/${liveTripId}/live`,
+        cookies: cookieFor(supervisorCookie),
+      });
+      expect(response.statusCode).toBe(200);
+      const after = await sessionRow();
+      // La tarjeta relee cada minuto: `session_peek` valida sin extender la
+      // sesión ni tocar su última actividad.
+      expect(after.expires_at).toEqual(before.expires_at);
+      expect(after.last_activity_at).toEqual(before.last_activity_at);
+    });
+
+    it('corta la trayectoria de un viaje cerrado en su hora de cierre (E05-REQ-42)', async () => {
+      // Viaje cerrado propio, anclado a la mañana local del día consultado: la
+      // salida y el cierre quedan dentro del día aunque la corrida empiece de
+      // madrugada.
+      const trackUnit = await createJourneyUnit('TEL-JRN-CLOSED');
+      const trackTripNumber = await nextTripNumber(day);
+      const startedAt = new Date(dayFrom.getTime() + 9 * 3_600_000);
+      const closedAt = new Date(dayFrom.getTime() + 11 * 3_600_000);
+      const closed = await pool.query<{ id: string }>(
+        `INSERT INTO trips (
+           operational_date, trip_number, unit_id, operator_id, status,
+           planned_departure_at, planned_return_at, started_at, closed_at, created_by
+         )
+         VALUES ($1::date, $6, $2, $3, 'cerrado', $4, $5, $4, $5, $7)
+         RETURNING id`,
+        [day, trackUnit, operatorId, startedAt, closedAt, trackTripNumber, userId],
+      );
+      const trackTripId = closed.rows[0]!.id;
+
+      await insertPoint({ unitId: trackUnit, at: new Date(startedAt.getTime() + 10 * 60_000) });
+      await insertPoint({ unitId: trackUnit, at: new Date(closedAt.getTime() - 1_000) });
+      // Los dos puntos siguientes son de la unidad, no de su trayectoria.
+      await insertPoint({ unitId: trackUnit, at: closedAt });
+      await insertPoint({ unitId: trackUnit, at: new Date(closedAt.getTime() + 90 * 60_000) });
+
+      const track = await app.inject({
+        method: 'GET',
+        url: `/api/v1/telemetry/trips/${trackTripId}/track`,
+        cookies: cookieFor(supervisorCookie),
+      });
+      expect(track.statusCode).toBe(200);
+      expect(track.json().points.map((point: { at: string }) => point.at)).toEqual([
+        new Date(startedAt.getTime() + 10 * 60_000).toISOString(),
+        new Date(closedAt.getTime() - 1_000).toISOString(),
+      ]);
+    });
+
+    it('sirve la jornada de una unidad dada de baja y solo da 404 si no existe (E05-REQ-40)', async () => {
+      const retiredUnit = await createJourneyUnit('TEL-JRN-BAJA');
+      await insertPoint({
+        unitId: retiredUnit,
+        at: new Date(dayFrom.getTime() + 10 * 3_600_000),
+      });
+      await pool.query(`UPDATE units SET is_active = false WHERE id = $1`, [retiredUnit]);
+
+      const response = await app.inject({
+        method: 'GET',
+        url: `/api/v1/telemetry/units/${retiredUnit}/journey?date=${day}`,
+        cookies: cookieFor(ownerCookie),
+      });
+      expect(response.statusCode).toBe(200);
+      const body = response.json();
+      // La historia se conserva: la unidad sale del catálogo con `isActive`
+      // falso, no como si no existiera.
+      expect(body.unit).toMatchObject({ id: retiredUnit, code: 'TEL-JRN-BAJA', isActive: false });
+      expect(body.points).toHaveLength(1);
+
+      const missing = await app.inject({
+        method: 'GET',
+        url: '/api/v1/telemetry/units/01960000-0000-7000-8000-0000000000ff/journey',
+        cookies: cookieFor(ownerCookie),
+      });
+      expect(missing.statusCode).toBe(404);
+      expect(missing.json().code).toBe('TELEMETRY_UNIT_UNKNOWN');
+    });
+
+    it('usa el índice de alertas por unidad y hora de origen en la jornada (E05-REQ-41)', async () => {
+      const index = await pool.query<{ indexdef: string }>(
+        `SELECT indexdef FROM pg_indexes
+          WHERE schemaname = 'public'
+            AND tablename = 'alerts'
+            AND indexname = 'alerts_unit_time_idx'`,
+      );
+      expect(index.rows).toHaveLength(1);
+      expect(index.rows[0]!.indexdef).toContain('(unit_id, origin_time DESC)');
+
+      // El planificador puede servir la ventana de la jornada con ese índice.
+      const client = await pool.connect();
+      try {
+        await client.query('BEGIN');
+        await client.query('SET LOCAL enable_seqscan = off');
+        const plan = await client.query<{ 'QUERY PLAN': string }>(
+          `EXPLAIN SELECT id
+             FROM alerts
+            WHERE unit_id = $1
+              AND origin_time >= $2
+              AND origin_time < $3`,
+          [unitId, dayFrom, dayTo],
+        );
+        expect(plan.rows.map((row) => row['QUERY PLAN']).join('\n')).toContain(
+          'alerts_unit_time_idx',
+        );
+      } finally {
+        await client.query('ROLLBACK');
+        client.release();
       }
     });
 

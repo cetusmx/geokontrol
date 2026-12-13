@@ -80,7 +80,20 @@ export interface PlanMapProps {
    * posición no lo mueve (`E05-REQ-18`).
    */
   fitToken?: number;
+  /**
+   * Qué mueve el encuadre (`E05-REQ-40`). Por defecto manda la geometría —el
+   * comportamiento del despacho: guardar un viaje reencuadra—. Con `intent` el
+   * encuadre es solo el centro más `fitToken`: la jornada lo pide cuando ya
+   * tiene los datos y una relectura que trae otra ruta no lo mueve.
+   */
+  fitMode?: PlanMapFitMode;
 }
+
+/**
+ * `geometry`: el encuadre sigue al plan (despacho). `intent`: solo lo mueve la
+ * petición explícita del consumidor (mapa en vivo).
+ */
+export type PlanMapFitMode = 'geometry' | 'intent';
 
 function clamp(value: number, min: number, max: number): number {
   return Math.min(max, Math.max(min, value));
@@ -91,10 +104,13 @@ function samePoint(a: LatLng, b: LatLng): boolean {
 }
 
 /**
- * Clave de encuadre, pura y comprobable: solo cambia cuando cambia el plan o
- * cuando el usuario pide reencuadrar (`fitToken`). Las coordenadas de la flota
- * viva **no** entran; si entraran, cada delta de posición devolvería el mapa a
- * su encuadre y el supervisor perdería el desplazamiento (`E05-REQ-18`).
+ * Clave de encuadre, pura y comprobable: con `geometry` solo cambia cuando
+ * cambia el plan o cuando el usuario pide reencuadrar (`fitToken`); con `intent`
+ * manda la petición —centro y `fitToken`— y la geometría no la mueve, porque el
+ * consumidor ya decidió cuándo pedir el encuadre. Las coordenadas de la flota
+ * viva **no** entran en ningún modo; si entraran, cada delta de posición
+ * devolvería el mapa a su encuadre y el supervisor perdería el desplazamiento
+ * (`E05-REQ-18`).
  */
 export function buildPlanFitKey(params: {
   center: LatLng;
@@ -102,7 +118,11 @@ export function buildPlanFitKey(params: {
   legCount: number;
   candidateCount: number;
   fitToken?: number;
+  fitMode?: PlanMapFitMode;
 }): string {
+  if (params.fitMode === 'intent') {
+    return ['intent', params.center.lat, params.center.lng, params.fitToken ?? 0].join('~');
+  }
   return [
     params.stops.map((stop) => `${stop.clientId}:${stop.sequence}`).join('|'),
     params.legCount,
@@ -231,14 +251,15 @@ export function PlanMap(props: PlanMapProps) {
     ...props.candidates.map((candidate) => ({ lat: candidate.lat, lng: candidate.lng })),
     ...liveUnits.map((unit) => ({ lat: unit.lat, lng: unit.lng })),
   ];
-  // La trayectoria real no entra en la clave: el encuadre cambia al elegir la
-  // unidad o la fecha, no cada vez que llega un punto (`E05-REQ-40`).
+  // La trayectoria real no entra en la clave: el encuadre cambia cuando el
+  // consumidor lo pide, no cada vez que llega un punto (`E05-REQ-40`).
   const fitKey = buildPlanFitKey({
     center: props.center,
     stops,
     legCount: props.legs.length,
     candidateCount: props.candidates.length,
     fitToken: props.fitToken,
+    fitMode: props.fitMode,
   });
 
   if (props.useGoogleMaps) {

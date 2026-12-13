@@ -313,16 +313,28 @@ function timeZoneOffsetMs(instant: Date, timeZone: string): number {
   return wallClockAsUtc - Math.floor(instant.getTime() / 1000) * 1000;
 }
 
-/** Medianoche local de `date` en `timeZone`, expresada como instante UTC. */
+/** Pasadas máximas al resolver la medianoche: acota el lazo, no lo adivina. */
+const MIDNIGHT_MAX_PASSES = 4;
+
+/**
+ * Medianoche local de `date` en `timeZone`, expresada como instante UTC.
+ *
+ * Se resuelve a punto fijo: cada pasada corrige el desfase con el del instante
+ * candidato y el lazo se detiene cuando el candidato ya no se mueve. En un día
+ * normal la primera corrección basta; el lazo acota el caso del cambio de
+ * horario —una medianoche que se repite o que no existe— en vez de devolver un
+ * instante que dependa de cuántas pasadas se escribieron a mano.
+ */
 function zonedMidnightUtc(timeZone: string, date: string): Date {
   const [year, month, day] = date.split('-').map(Number);
   const wallClock = Date.UTC(year!, month! - 1, day!);
-  // Dos pasadas: la primera usa el desfase del instante supuesto y la segunda
-  // corrige con el desfase del instante real, que es el que cruza el horario de
-  // verano. Sin la segunda, el día del cambio se correría una hora.
-  const firstGuess = wallClock - timeZoneOffsetMs(new Date(wallClock), timeZone);
-  const corrected = wallClock - timeZoneOffsetMs(new Date(firstGuess), timeZone);
-  return new Date(corrected);
+  let candidate = wallClock - timeZoneOffsetMs(new Date(wallClock), timeZone);
+  for (let pass = 0; pass < MIDNIGHT_MAX_PASSES; pass += 1) {
+    const corrected = wallClock - timeZoneOffsetMs(new Date(candidate), timeZone);
+    if (corrected === candidate) break;
+    candidate = corrected;
+  }
+  return new Date(candidate);
 }
 
 /**
@@ -333,6 +345,11 @@ function zonedMidnightUtc(timeZone: string, date: string): Date {
  * el índice `(unit_id, origin_time DESC)` de `telemetry_points` puede servir
  * (`E05-REQ-41`). El borde superior es exclusivo, así que un punto de las
  * 23:59:59.999 del día entra y uno de la medianoche siguiente no.
+ *
+ * El rango tiene que avanzar: si la zona no devolviera dos instantes
+ * distintos —una zona inválida o un desfase que se come el día—, el lector
+ * pediría una ventana vacía en vez de enterarse. Un `to <= from` es un error de
+ * configuración, no una jornada sin actividad.
  */
 export function dayRangeInTimezone(
   timeZone: string,
@@ -348,9 +365,14 @@ export function dayRangeInTimezone(
     String(nextDay.getUTCMonth() + 1).padStart(2, '0'),
     String(nextDay.getUTCDate()).padStart(2, '0'),
   ].join('-');
+  const from = zonedMidnightUtc(timeZone, date);
+  const to = zonedMidnightUtc(timeZone, nextDate);
+  if (!(to.getTime() > from.getTime())) {
+    throw new RangeError(`El día no tiene rango en la zona ${timeZone}: ${date}`);
+  }
   return {
-    from: zonedMidnightUtc(timeZone, date).toISOString(),
-    to: zonedMidnightUtc(timeZone, nextDate).toISOString(),
+    from: from.toISOString(),
+    to: to.toISOString(),
   };
 }
 
@@ -1812,11 +1834,24 @@ export const ETA_RECOMPUTE_DISTANCE_M = 200;
 export const DELIVERY_ALERT_MINUTES = 20;
 
 /**
- * `?date=` de la jornada. Sin fecha, el día de hoy en `APP_TIMEZONE`; la fecha
- * explícita usa el mismo validador de día calendario que el resto de la API.
+ * `?date=` de la jornada de la unidad (`E05-REQ-40`).
+ *
+ * Tiene su propio validador y no hereda el de despacho: la fecha de la jornada
+ * es un día calendario de `APP_TIMEZONE` que el backend resuelve a su rango UTC,
+ * no un día operativo de E02 con su semántica de salida y cierre.
+ */
+export const JourneyDateSchema = z
+  .string()
+  .trim()
+  .regex(/^\d{4}-\d{2}-\d{2}$/, 'La fecha debe tener formato YYYY-MM-DD.')
+  .refine(isValidCalendarDate, 'La fecha no es válida.')
+  .optional();
+
+/**
+ * `?date=` de la jornada. Sin fecha, el día de hoy en `APP_TIMEZONE`.
  */
 export const JourneyQuerySchema = z.object({
-  date: DispatchShipmentDateSchema,
+  date: JourneyDateSchema,
 });
 export type JourneyQuery = z.input<typeof JourneyQuerySchema>;
 
@@ -1825,7 +1860,14 @@ export const TelemetryUnitIdParamsSchema = z.object({
 });
 export type TelemetryUnitIdParams = z.infer<typeof TelemetryUnitIdParamsSchema>;
 
-/** Qué fue cada entrada de la línea de tiempo (`JourneyEntry` del contrato). */
+/**
+ * Qué fue cada entrada de la línea de tiempo (`JourneyEntry` del contrato).
+ *
+ * `entrega` queda **reservada**: la jornada de E05 no produce entregas (son de
+ * la app del operador) y la pantalla la pinta cruda en vez de inventar un
+ * detalle. Existe para que el contrato de la línea de tiempo no cambie cuando
+ * otra épica la emita.
+ */
 export const JOURNEY_ENTRY_KINDS = [
   'punto',
   'geocerca',
