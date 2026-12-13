@@ -1665,3 +1665,40 @@ export const TelemetryStreamQuerySchema = z.object({
 });
 export type TelemetryStreamQuery = z.infer<typeof TelemetryStreamQuerySchema>;
 
+/* ------------------------------------------------------------------ *
+ * Alertas del tablero (E05-S3)
+ * ------------------------------------------------------------------ */
+
+/**
+ * Listado de alertas (`E05-REQ-35`). Por defecto solo las activas, ordenadas
+ * por hora de origen; `since` es el cursor del flujo —la misma fila que lee el
+ * tablero— y `limit` acota la página sin cambiar el conteo.
+ */
+export const AlertListQuerySchema = z.object({
+  status: AlertStatusSchema.optional(),
+  since: z
+    .string()
+    .regex(/^\d+$/, 'El cursor debe ser un entero no negativo.')
+    .optional(),
+  limit: z.coerce.number().int().min(1).max(500).optional().default(100),
+});
+export type AlertListQuery = z.input<typeof AlertListQuerySchema>;
+
+export const AlertListSchema = z.object({
+  items: z.array(TelemetryAlertSchema),
+  counts: z.object({ activa: z.number().int().nonnegative() }),
+});
+export type AlertList = z.infer<typeof AlertListSchema>;
+
+/** `atendido` resuelve; `falso_positivo` descarta. La nota es opcional. */
+export const ResolveAlertRequestSchema = z.object({
+  resolution: AlertResolutionSchema,
+  note: z.string().trim().max(500).nullable().optional(),
+});
+export type ResolveAlertRequest = z.infer<typeof ResolveAlertRequestSchema>;
+
+export const AlertIdParamsSchema = z.object({
+  id: z.string().uuid('id inválido.'),
+});
+export type AlertIdParams = z.infer<typeof AlertIdParamsSchema>;
+

@@ -1,5 +1,7 @@
 import {
   DEVICE_REPORTING_WINDOW_MINUTES,
+  type AlertList,
+  type AlertStatus,
   type DeviceStatus,
   type LivePosition,
   type ReportingStatus,
@@ -228,6 +230,75 @@ export async function loadAlerts(
     [options.sinceSeq],
   );
   return res.rows.map(toAlert);
+}
+
+export interface AlertListOptions {
+  /** Estado por defecto `activa`: el tablero muestra lo que hay que atender. */
+  status?: AlertStatus;
+  /** Cursor del flujo: solo lo confirmado después de ese `seq`. */
+  sinceSeq?: number;
+  limit?: number;
+}
+
+/**
+ * Lista de alertas del tablero (`E05-REQ-35`).
+ *
+ * Es una lectura **separada** de `loadAlerts` del flujo a propósito: si el
+ * cursor del flujo avanzara con una fila que la lista filtró, el tablero
+ * perdería una resolución. El flujo lee todo lo cambiado por `seq`; la lista
+ * filtra por estado y acota la página. El conteo se calcula sobre todas las
+ * activas, no sobre la página.
+ */
+export async function loadAlertList(
+  db: LiveQueryable,
+  options: AlertListOptions = {},
+): Promise<AlertList> {
+  const status = options.status ?? 'activa';
+  const limit = options.limit ?? 100;
+
+  const values: unknown[] = [status];
+  let where = 'a.status = $1';
+  if (options.sinceSeq !== undefined) {
+    values.push(options.sinceSeq);
+    where += ` AND a.seq > $${values.length}`;
+  }
+  values.push(limit);
+
+  // Con cursor, el orden tiene que ser el del cursor (`seq`): ordenar por hora
+  // de origen una página truncada por `limit` perdería filas. Sin cursor, el
+  // tablero las quiere por hora de origen.
+  const order =
+    options.sinceSeq !== undefined
+      ? 'a.seq ASC, a.id ASC'
+      : 'a.origin_time ASC, a.id ASC';
+
+  const [itemsRes, countsRes] = await Promise.all([
+    db.query<AlertRow>(
+      `${ALERT_SELECT}
+        WHERE ${where}
+        ORDER BY ${order}
+        LIMIT $${values.length}`,
+      values,
+    ),
+    db.query<{ activa: string | number }>(
+      `SELECT count(*)::text AS activa FROM alerts WHERE status = 'activa'`,
+    ),
+  ]);
+
+  return {
+    items: itemsRes.rows.map(toAlert),
+    counts: { activa: Number(countsRes.rows[0]?.activa ?? 0) },
+  };
+}
+
+/** Relee una alerta por su `id` dentro de la transacción de la resolución. */
+export async function loadAlertById(
+  db: LiveQueryable,
+  alertId: string,
+): Promise<TelemetryAlert | null> {
+  const res = await db.query<AlertRow>(`${ALERT_SELECT} WHERE a.id = $1`, [alertId]);
+  const row = res.rows[0];
+  return row ? toAlert(row) : null;
 }
 
 interface TripLiveRow {

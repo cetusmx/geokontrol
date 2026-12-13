@@ -121,7 +121,12 @@ describe('normalizeAndStore — escritura única (AD-29, E05-REQ-01, E05-REQ-03)
 
     const result = await normalizeAndStore(client, localizadorEvent());
 
-    expect(result).toEqual({ outcome: 'accepted', pointId: POINT_ID, reason: null });
+    expect(result).toEqual({
+      outcome: 'accepted',
+      pointId: POINT_ID,
+      reason: null,
+      startTrip: null,
+    });
 
     const deviceLookup = callsFor(client, 'FROM devices WHERE imei')[0]!;
     expect(deviceLookup.sql).toContain('is_active');
@@ -303,7 +308,116 @@ describe('normalizeAndStore — puntos del teléfono (E05-REQ-08, E05-REQ-10)', 
   });
 });
 
-describe('computeContentHash — una sola llave de idempotencia (AD-29)', () => {
+describe('normalizeAndStore — evaluación de geocercas tras avanzar (INV-6, E05-REQ-38)', () => {
+  const CORRALON = '0193a5d0-0000-7000-8000-0000000000c1';
+  const TRIP = '0193a5d0-0000-7000-8000-0000000000c2';
+
+  function advancingRoutes(overrides: Route[] = []): Route[] {
+    return [
+      ...overrides,
+      {
+        contains: 'INSERT INTO unit_live_position',
+        result: () => ({ rows: [{ unit_id: UNIT_ID }], rowCount: 1 }),
+      },
+      {
+        contains: 'UPDATE telemetry_stream_seq',
+        result: () => ({ rows: [{ last_seq: 7 }], rowCount: 1 }),
+      },
+      {
+        contains: 'SELECT telemetry_corridor_width_m, telemetry_stop_radius_m',
+        result: () => ({
+          rows: [{ telemetry_corridor_width_m: 500, telemetry_stop_radius_m: 150 }],
+          rowCount: 1,
+        }),
+      },
+    ];
+  }
+
+  it('propagates the start signal when the point leaves the corralón of an assigned trip', async () => {
+    const client = createFakeClient([
+      activeDeviceRoute(),
+      acceptedPointRoute(),
+      ...advancingRoutes([
+        {
+          contains: 'SELECT id, lat, lng, radius_m FROM geofences',
+          result: () => ({
+            rows: [{ id: CORRALON, lat: '21.000000', lng: '-101.000000', radius_m: 200 }],
+            rowCount: 1,
+          }),
+        },
+        {
+          contains: 'SELECT id, status, planned_departure_at, started_at',
+          result: () => ({
+            rows: [
+              {
+                id: TRIP,
+                status: 'asignado',
+                planned_departure_at: new Date('2026-12-11T14:40:00.000Z'),
+                started_at: null,
+                operational_date: '2026-12-11',
+              },
+            ],
+            rowCount: 1,
+          }),
+        },
+        {
+          contains: 'SELECT inside, since, evidence_count FROM unit_geofence_state',
+          result: () => ({
+            rows: [
+              {
+                inside: true,
+                since: new Date('2026-12-11T14:00:00.000Z'),
+                evidence_count: 3,
+              },
+            ],
+            rowCount: 1,
+          }),
+        },
+        {
+          contains: 'INSERT INTO geofence_events',
+          result: () => ({ rows: [], rowCount: 0 }),
+        },
+        {
+          contains: 'INSERT INTO unit_geofence_state',
+          result: () => ({ rows: [], rowCount: 0 }),
+        },
+      ]),
+    ]);
+
+    const result = await normalizeAndStore(client, localizadorEvent());
+
+    expect(result.startTrip).toEqual({
+      unitId: UNIT_ID,
+      occurredAt: new Date('2026-12-11T14:32:10.000Z'),
+    });
+    expect(callsFor(client, 'INSERT INTO geofence_events')).toHaveLength(1);
+  });
+
+  it('does not evaluate a late point that did not move the live position (INV-6)', async () => {
+    const client = createFakeClient([
+      activeDeviceRoute(),
+      acceptedPointRoute(),
+      // El `WHERE` de la proyección rechazó el punto atrasado.
+      {
+        contains: 'INSERT INTO unit_live_position',
+        result: () => ({ rows: [], rowCount: 0 }),
+      },
+      {
+        contains: 'UPDATE telemetry_stream_seq',
+        result: () => ({ rows: [{ last_seq: 7 }], rowCount: 1 }),
+      },
+    ]);
+
+    const result = await normalizeAndStore(client, localizadorEvent());
+
+    expect(result.outcome).toBe('accepted');
+    expect(result.startTrip).toBeNull();
+    expect(callsFor(client, 'FROM geofences')).toHaveLength(0);
+    expect(callsFor(client, 'INSERT INTO geofence_events')).toHaveLength(0);
+  });
+});
+
+describe('computeContentHash - una sola llave de idempotencia (AD-29)', () => {
   const base = {
     source: 'localizador' as const,
     identity: '356938035643809',
@@ -357,6 +471,7 @@ describe('storeQuarantine', () => {
       outcome: 'quarantined',
       pointId: null,
       reason: 'payload_invalido',
+      startTrip: null,
     });
     const insert = callsFor(client, 'INSERT INTO telemetry_quarantine')[0]!;
     expect(insert.sql).toContain('$5::jsonb');

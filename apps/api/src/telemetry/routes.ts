@@ -2,15 +2,20 @@ import type { FastifyBaseLogger, FastifyInstance, FastifyReply } from 'fastify';
 import type { ZodTypeProvider } from 'fastify-type-provider-zod';
 import type { Pool } from 'pg';
 import {
+  AlertIdParamsSchema,
+  AlertListQuerySchema,
+  AlertListSchema,
   AppError,
   ERROR_CODES,
   IngestRequestSchema,
   IngestStatusSchema,
   IngestSummarySchema,
+  ResolveAlertRequestSchema,
   STREAM_HEARTBEAT_MS,
   STREAM_MAX_CLIENTS,
   STREAM_POLL_MS,
   STREAM_SESSION_RECHECK_MS,
+  TelemetryAlertSchema,
   TelemetryStreamQuerySchema,
   UnitListSchema,
   type IngestDeviceStatus,
@@ -20,11 +25,19 @@ import {
   type Role,
   type StreamSessionReason,
 } from '@geokontrol/core';
-import { mapTraccarEnvelope, normalizeAndStore, storeQuarantine } from '@geokontrol/telemetry';
+import {
+  mapTraccarEnvelope,
+  normalizeAndStore,
+  resolveAlertManually,
+  storeQuarantine,
+} from '@geokontrol/telemetry';
 import { withTransaction } from '../db.js';
 import { peekSession } from '../auth/session.js';
+import { startTripAndWarn } from '../dispatch/start-trip.js';
 import {
   deriveDeviceStatus,
+  loadAlertById,
+  loadAlertList,
   loadDeltas,
   loadSnapshot,
   loadUnits,
@@ -408,24 +421,43 @@ export async function telemetryRoutes(
         const mapped = mapTraccarEnvelope(item);
         // Una transacción por posición: si no confirma no hay 200 y Traccar
         // reintenta el lote, que es idempotente por la llave de contenido.
-        const outcome = await withTransaction(options.pool, async (client) => {
+        const stored = await withTransaction(options.pool, async (client) => {
           if (mapped.kind === 'event') {
-            const stored = await normalizeAndStore(client, mapped.event);
-            return stored.outcome;
+            return normalizeAndStore(client, mapped.event, {
+              appTimezone: options.appTimezone,
+            });
           }
-          const stored = await storeQuarantine(client, {
+          return storeQuarantine(client, {
             imei: mapped.imei,
             source: mapped.source,
             originTime: mapped.originTime,
             reason: mapped.reason,
             payload: mapped.raw,
           });
-          return stored.outcome;
         });
 
-        if (outcome === 'accepted') summary.accepted += 1;
-        else if (outcome === 'duplicated') summary.duplicated += 1;
+        if (stored.outcome === 'accepted') summary.accepted += 1;
+        else if (stored.outcome === 'duplicated') summary.duplicated += 1;
         else summary.quarantined += 1;
+
+        // El arranque se dispara **después** del commit: el punto ya está
+        // guardado y la transición del viaje abre la suya. Un fallo al
+        // arrancar no puede deshacer un punto confirmado; queda en el log y el
+        // siguiente punto de la unidad vuelve a intentarlo (`INV-3`).
+        if (stored.startTrip !== null) {
+          try {
+            await startTripAndWarn(options.pool, {
+              unitId: stored.startTrip.unitId,
+              occurredAt: stored.startTrip.occurredAt,
+              appTimezone: options.appTimezone,
+            });
+          } catch (error) {
+            request.log.error(
+              { err: error, unitId: stored.startTrip.unitId },
+              'telemetry start trip failed',
+            );
+          }
+        }
       }
 
       return summary;
@@ -439,6 +471,58 @@ export async function telemetryRoutes(
       schema: { response: { 200: IngestStatusSchema } },
     },
     async () => loadIngestStatus(options.pool),
+  );
+
+  // Alertas del tablero (E05-REQ-35..37). La lista y el flujo leen la misma
+  // fila; resolver guarda decisión, autor y hora (INV-3).
+  app.get(
+    '/api/v1/telemetry/alerts',
+    {
+      config: { roles: ['supervisor', 'dueno'] },
+      schema: {
+        querystring: AlertListQuerySchema,
+        response: { 200: AlertListSchema },
+      },
+    },
+    async (request) => {
+      const since = request.query.since;
+      return loadAlertList(options.pool, {
+        status: request.query.status,
+        sinceSeq: since === undefined ? undefined : Number(since),
+        limit: request.query.limit,
+      });
+    },
+  );
+
+  app.post(
+    '/api/v1/telemetry/alerts/:id/resolve',
+    {
+      // Solo el supervisor decide: el dueño lee el tablero (AD-14).
+      config: { roles: ['supervisor'] },
+      schema: {
+        params: AlertIdParamsSchema,
+        body: ResolveAlertRequestSchema,
+        response: { 200: TelemetryAlertSchema },
+      },
+    },
+    async (request) => {
+      const user = request.authUser!;
+      const alertId = request.params.id.toLowerCase();
+      return withTransaction(options.pool, async (client) => {
+        await resolveAlertManually(client, {
+          alertId,
+          userId: user.id,
+          resolution: request.body.resolution,
+          note: request.body.note ?? null,
+        });
+        // La misma transacción devuelve la fila ya resuelta, con su `seq`.
+        const alert = await loadAlertById(client, alertId);
+        if (alert === null) {
+          throw new AppError(404, ERROR_CODES.ALERT_NOT_FOUND, 'La alerta no existe.');
+        }
+        return alert;
+      });
+    },
   );
 
   app.get(

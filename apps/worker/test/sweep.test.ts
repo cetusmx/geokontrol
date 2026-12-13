@@ -23,6 +23,8 @@ interface FakeState {
   runUpdates: unknown[][];
   unlockCalled: boolean;
   released: number;
+  seq: number;
+  geofenceEvents: unknown[][];
 }
 
 function createState(overrides: Partial<FakeState> = {}): FakeState {
@@ -37,12 +39,33 @@ function createState(overrides: Partial<FakeState> = {}): FakeState {
     runUpdates: [],
     unlockCalled: false,
     released: 0,
+    seq: 0,
+    geofenceEvents: [],
     ...overrides,
   };
 }
 
+/**
+ * Escenario de geocerca del barrido: un viaje `asignado` y una unidad que el
+ * estado previo deja dentro del corralón. El punto la saca y prueba el
+ * arranque, que el `worker` pide por la costura interna después del commit.
+ */
+interface SweepGeofenceScenario {
+  corralon: { id: string; lat: string; lng: string; radius_m: number };
+  trip: {
+    id: string;
+    status: string;
+    planned_departure_at: Date;
+    started_at: Date | null;
+    operational_date: string;
+  };
+}
+
 /** Doble de `Pool` en memoria por coincidencia de SQL, como las suites de E02. */
-function createFakePool(state: FakeState, options: { unitId?: string | null } = {}) {
+function createFakePool(
+  state: FakeState,
+  options: { unitId?: string | null; geofence?: SweepGeofenceScenario } = {},
+) {
   const log: QueryRecord[] = [];
   const unitId = options.unitId === undefined ? UNIT_ID : options.unitId;
 
@@ -99,6 +122,44 @@ function createFakePool(state: FakeState, options: { unitId?: string | null } = 
       });
       return done([], 1);
     }
+
+    const geofence = options.geofence;
+    if (geofence) {
+      if (flat.startsWith('UPDATE telemetry_stream_seq')) {
+        state.seq += 1;
+        return done([{ last_seq: state.seq }], 1);
+      }
+      if (flat.startsWith('INSERT INTO unit_live_position')) {
+        return done([{ unit_id: unitId }], 1);
+      }
+      if (flat.startsWith('SELECT telemetry_corridor_width_m, telemetry_stop_radius_m')) {
+        return done([{ telemetry_corridor_width_m: 500, telemetry_stop_radius_m: 150 }], 1);
+      }
+      if (flat.startsWith('SELECT id, lat, lng, radius_m FROM geofences')) {
+        return done([geofence.corralon], 1);
+      }
+      if (flat.startsWith('SELECT id, status, planned_departure_at, started_at')) {
+        return done([geofence.trip], 1);
+      }
+      if (flat.startsWith('SELECT inside, since, evidence_count FROM unit_geofence_state')) {
+        return done(
+          [{ inside: true, since: new Date('2026-12-11T16:00:00.000Z'), evidence_count: 3 }],
+          1,
+        );
+      }
+      if (flat.startsWith('INSERT INTO unit_geofence_state')) return done([], 1);
+      if (flat.startsWith('INSERT INTO geofence_events')) {
+        state.geofenceEvents.push(values);
+        return done([], 1);
+      }
+      if (flat.startsWith('SELECT version, geometry FROM trip_planned_routes')) {
+        return done([], 1);
+      }
+      if (flat.startsWith('SELECT geofence_key FROM unit_geofence_state')) {
+        return done([], 1);
+      }
+    }
+
     return done([]);
   };
 
@@ -316,5 +377,77 @@ describe('runSweepOnce — equipos (E05-REQ-04)', () => {
     // El cursor avanza igual: el sobre ya está guardado en cuarentena y no hay
     // que volver a guardarlo cada cinco minutos.
     expect(state.cursorUpserts).toHaveLength(1);
+  });
+});
+
+describe('runSweepOnce — arranque desde el barrido (E05-REQ-38, INV-3)', () => {
+  const TRIP_ID = '0193a5d0-0000-7000-8000-0000000000d1';
+
+  function scenario(): SweepGeofenceScenario {
+    return {
+      corralon: {
+        id: '0193a5d0-0000-7000-8000-0000000000d2',
+        lat: '20.000000',
+        lng: '-100.000000',
+        radius_m: 200,
+      },
+      trip: {
+        id: TRIP_ID,
+        status: 'asignado',
+        planned_departure_at: new Date('2026-12-11T17:30:00.000Z'),
+        started_at: null,
+        operational_date: '2026-12-11',
+      },
+    };
+  }
+
+  it('notifies the start of the trip after the point commits', async () => {
+    const state = createState();
+    const pool = createFakePool(state, { geofence: scenario() });
+    const traccar = createTraccar({ positions: [position('2026-12-11T17:00:00.000Z')] });
+    const signals: Array<{ unitId: string; occurredAt: Date }> = [];
+
+    const result = await runSweepOnce({
+      pool,
+      traccar: traccar.client,
+      now: () => NOW,
+      appTimezone: 'America/Mexico_City',
+      onStartTrip: async (signal) => {
+        signals.push(signal);
+      },
+    });
+
+    expect(result.error).toBeNull();
+    expect(result.accepted).toBe(1);
+    expect(signals).toHaveLength(1);
+    expect(signals[0]!.unitId).toBe(UNIT_ID);
+    expect(signals[0]!.occurredAt.toISOString()).toBe('2026-12-11T17:00:00.000Z');
+    // La evidencia de la salida se escribió en la transacción del punto.
+    expect(state.geofenceEvents).toHaveLength(1);
+  });
+
+  it('keeps the point when the internal call fails', async () => {
+    const state = createState();
+    const pool = createFakePool(state, { geofence: scenario() });
+    const traccar = createTraccar({ positions: [position('2026-12-11T17:00:00.000Z')] });
+    const logged: Array<Record<string, unknown>> = [];
+
+    const result = await runSweepOnce({
+      pool,
+      traccar: traccar.client,
+      now: () => NOW,
+      appTimezone: 'America/Mexico_City',
+      log: (event) => logged.push(event),
+      onStartTrip: async () => {
+        throw new Error('start-by-unit respondió 401');
+      },
+    });
+
+    expect(result.error).toBeNull();
+    expect(result.accepted).toBe(1);
+    expect(result.quarantined).toBe(0);
+    expect(state.points).toHaveLength(1);
+    expect(state.runUpdates[0]![6]).toBeNull();
+    expect(logged.some((event) => event.event === 'telemetry_sweep_start_trip_failed')).toBe(true);
   });
 });

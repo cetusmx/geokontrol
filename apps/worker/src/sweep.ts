@@ -1,9 +1,12 @@
 import {
+  DEFAULT_APP_TIMEZONE,
   computeSweepWindow,
   mapTraccarEnvelope,
   normalizeAndStore,
   storeQuarantine,
   withTransactionOnClient,
+  type StartTripSignal,
+  type StoreResult,
 } from '@geokontrol/telemetry';
 import type { TraccarClient, TraccarPositionDto } from './traccar.js';
 
@@ -51,6 +54,14 @@ export interface SweepOptions {
   traccar: TraccarClient;
   now?: () => Date;
   log?: (event: Record<string, unknown>) => void;
+  /** Zona de la instalación para la fecha operativa del arranque. */
+  appTimezone?: string;
+  /**
+   * Dispara el arranque del viaje del punto que probó la salida del corralón.
+   * El `worker` no puede abrir esa transacción: la pide por el contrato interno
+   * de E02 después del commit (AD-30, INV-3).
+   */
+  onStartTrip?: (signal: StartTripSignal) => Promise<void>;
 }
 
 interface DeviceRow {
@@ -99,7 +110,11 @@ export async function runSweepOnce(options: SweepOptions): Promise<SweepResult> 
     runId = run.rows[0]?.id ?? null;
 
     try {
-      const errors = await sweepDevices(client, options.traccar, startedAt, progress);
+      const errors = await sweepDevices(client, options.traccar, startedAt, progress, {
+        log,
+        appTimezone: options.appTimezone ?? DEFAULT_APP_TIMEZONE,
+        onStartTrip: options.onStartTrip,
+      });
       // Un equipo que falla no aborta a los que ordenan después: la corrida
       // cierra con su `error` escrito y el cursor del equipo fallido quieto.
       const errorText = errors.length > 0 ? errors.join('; ') : null;
@@ -165,6 +180,11 @@ async function sweepDevices(
   traccar: TraccarClient,
   now: Date,
   progress: SweepProgress,
+  options: {
+    log: (event: Record<string, unknown>) => void;
+    appTimezone: string;
+    onStartTrip?: (signal: StartTripSignal) => Promise<void>;
+  },
 ): Promise<string[]> {
   // Solo equipos con fila en `devices`: un IMEI que Traccar conoce y Geokontrol
   // no es un alta pendiente de E07 y no produce punto.
@@ -187,7 +207,7 @@ async function sweepDevices(
     if (traccarId === undefined) continue;
 
     try {
-      await sweepDevice(client, traccar, device, traccarId, now, progress);
+      await sweepDevice(client, traccar, device, traccarId, now, progress, options);
     } catch (error) {
       errors.push(`${device.imei}: ${errorMessage(error)}`);
     }
@@ -203,6 +223,11 @@ async function sweepDevice(
   traccarId: number,
   now: Date,
   progress: SweepProgress,
+  options: {
+    log: (event: Record<string, unknown>) => void;
+    appTimezone: string;
+    onStartTrip?: (signal: StartTripSignal) => Promise<void>;
+  },
 ): Promise<void> {
   const cursor = await client.query<CursorRow>(
     'SELECT last_origin_time FROM ingest_cursors WHERE device_id = $1',
@@ -218,8 +243,29 @@ async function sweepDevice(
 
   let lastConfirmed: Date | null = null;
   for (const position of positions) {
-    const outcome = await storePosition(client, device.imei, traccarId, position);
-    progress[outcome] += 1;
+    const stored = await storePosition(
+      client,
+      device.imei,
+      traccarId,
+      position,
+      options.appTimezone,
+    );
+    progress[stored.outcome] += 1;
+
+    // El punto ya está confirmado: el arranque se pide al `api` y un fallo de
+    // la llamada no revierte la telemetría, solo se registra.
+    if (stored.startTrip !== null && options.onStartTrip !== undefined) {
+      try {
+        await options.onStartTrip(stored.startTrip);
+      } catch (error) {
+        options.log({
+          event: 'telemetry_sweep_start_trip_failed',
+          message: errorMessage(error),
+          unitId: stored.startTrip.unitId,
+        });
+      }
+    }
+
     // La cuarentena también se confirma: el cursor avanza para no volver a
     // guardar el mismo sobre cada cinco minutos.
     const originTime = originTimeOf(position);
@@ -251,21 +297,20 @@ async function storePosition(
   imei: string,
   traccarId: number,
   position: TraccarPositionDto,
-): Promise<'accepted' | 'duplicated' | 'quarantined'> {
+  appTimezone: string,
+): Promise<StoreResult> {
   const mapped = mapTraccarEnvelope({ device: { id: traccarId, uniqueId: imei }, position });
   return withTransactionOnClient(client, async (tx) => {
     if (mapped.kind === 'event') {
-      const stored = await normalizeAndStore(tx, mapped.event);
-      return stored.outcome;
+      return normalizeAndStore(tx, mapped.event, { appTimezone });
     }
-    const stored = await storeQuarantine(tx, {
+    return storeQuarantine(tx, {
       imei: mapped.imei,
       source: mapped.source,
       originTime: mapped.originTime,
       reason: mapped.reason,
       payload: mapped.raw,
     });
-    return stored.outcome;
   });
 }
 

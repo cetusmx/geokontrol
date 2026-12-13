@@ -1,13 +1,17 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { Pool } from 'pg';
-import { SWEEP_INTERVAL_MINUTES } from '@geokontrol/telemetry';
+import { DEFAULT_APP_TIMEZONE, SWEEP_INTERVAL_MINUTES } from '@geokontrol/telemetry';
+import { runCorralonCheck } from './daily.js';
 import { runPartitionMaintenance } from './partitions.js';
 import { runSweepOnce } from './sweep.js';
+import { createStartTripNotifierFromEnv } from './start-trip-client.js';
 import { createTraccarFromEnv } from './traccar.js';
 
 const HEARTBEAT_INTERVAL_MS = 60_000;
 const PARTITION_INTERVAL_MS = 24 * 60 * 60 * 1000;
+/** El aviso de corralón es idempotente, así que se reintenta cada hora. */
+const CORRALON_CHECK_INTERVAL_MS = 60 * 60 * 1000;
 
 function log(level: 'info' | 'debug' | 'warn' | 'error', event: string, extra = {}): void {
   console.log(JSON.stringify({ level, event, timestamp: new Date().toISOString(), ...extra }));
@@ -53,6 +57,8 @@ async function main(): Promise<void> {
   }
 
   const traccar = createTraccarFromEnv();
+  const appTimezone = process.env.APP_TIMEZONE || DEFAULT_APP_TIMEZONE;
+  const startTripNotifier = createStartTripNotifierFromEnv();
 
   const ensurePartitions = async (): Promise<void> => {
     try {
@@ -72,7 +78,15 @@ async function main(): Promise<void> {
   const sweep = async (): Promise<void> => {
     if (!traccar) return;
     try {
-      await runSweepOnce({ pool, traccar, log: (extra) => log('info', 'telemetry_sweep', extra) });
+      await runSweepOnce({
+        pool,
+        traccar,
+        appTimezone,
+        // El barrido no abre la transacción del viaje: pide el arranque por el
+        // contrato interno y un fallo no revierte el punto (INV-3, AD-30).
+        onStartTrip: startTripNotifier ?? undefined,
+        log: (extra) => log('info', 'telemetry_sweep', extra),
+      });
     } catch (err) {
       // `runSweepOnce` ya deja la corrida con `error` escrito; esto solo cubre
       // un fallo al abrir conexión, que tampoco debe tumbar el proceso.
@@ -82,9 +96,26 @@ async function main(): Promise<void> {
     }
   };
 
+  const corralonCheck = async (): Promise<void> => {
+    try {
+      await runCorralonCheck({
+        pool,
+        appTimezone,
+        log: (extra) => log('info', 'telemetry_corralon_check', extra),
+      });
+    } catch (err) {
+      // El siguiente chequeo horario reintenta; la llave de deduplicación de la
+      // alerta evita duplicar lo ya abierto.
+      log('error', 'telemetry_corralon_check_crashed', {
+        message: err instanceof Error ? err.message : String(err),
+      });
+    }
+  };
+
   log('info', 'worker_started', {
     sweepEnabled: traccar !== null,
     sweepIntervalMinutes: SWEEP_INTERVAL_MINUTES,
+    startTripSeamEnabled: startTripNotifier !== null,
   });
 
   if (!traccar) {
@@ -94,9 +125,18 @@ async function main(): Promise<void> {
     });
   }
 
+  if (!startTripNotifier) {
+    log('warn', 'worker_start_trip_seam_disabled', {
+      message:
+        'API_BASE_URL o INTERNAL_API_TOKEN sin configurar; el barrido guarda puntos pero no arranca viajes.',
+    });
+  }
+
   void sweep();
+  void corralonCheck();
   const sweepTimer = setInterval(() => void sweep(), SWEEP_INTERVAL_MINUTES * 60_000);
   const partitionTimer = setInterval(() => void ensurePartitions(), PARTITION_INTERVAL_MS);
+  const corralonTimer = setInterval(() => void corralonCheck(), CORRALON_CHECK_INTERVAL_MS);
 
   const heartbeatTimer = setInterval(() => {
     log('debug', 'worker_heartbeat');
@@ -105,6 +145,7 @@ async function main(): Promise<void> {
   const shutdown = async () => {
     clearInterval(sweepTimer);
     clearInterval(partitionTimer);
+    clearInterval(corralonTimer);
     clearInterval(heartbeatTimer);
     await pool.end();
     process.exit(0);

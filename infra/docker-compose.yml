@@ -172,6 +172,11 @@ services:
       # particiones y latido, y no arranca un bucle que fallaría cada 5 min.
       TRACCAR_BASE_URL: ${TRACCAR_BASE_URL:-}
       TRACCAR_API_TOKEN: ${TRACCAR_API_TOKEN:-}
+      # Costura E05 -> E02 del barrido: el worker no abre la transacción del
+      # viaje, la pide por el contrato interno. Sin token la costura queda
+      # cerrada y el barrido solo guarda puntos (INV-3, AD-30).
+      API_BASE_URL: ${API_BASE_URL:-http://api:3000}
+      INTERNAL_API_TOKEN: ${INTERNAL_API_TOKEN:-}
     networks:
       - internal
 

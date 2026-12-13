@@ -1,8 +1,8 @@
 import React from 'react';
-import { act, render, screen, waitFor, within } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { MemoryRouter } from 'react-router-dom';
-import type { StreamSnapshot, UnitLive } from '@geokontrol/core';
+import type { StreamSnapshot, TelemetryAlert, UnitLive } from '@geokontrol/core';
 import { AuthProvider } from '../src/auth/AuthContext.js';
 import { AppRoutes } from '../src/App.js';
 import { MonitoreoPage } from '../src/pages/MonitoreoPage.js';
@@ -85,12 +85,32 @@ function snapshot(units: UnitLive[], seq = 10): StreamSnapshot {
   };
 }
 
+function alertRecord(overrides: Partial<TelemetryAlert> & { id: string }): TelemetryAlert {
+  return {
+    id: overrides.id,
+    type: overrides.type ?? 'demora',
+    status: overrides.status ?? 'activa',
+    unitId: overrides.unitId ?? '01950000-0000-7000-8000-0000000000a1',
+    unitCode: overrides.unitCode ?? 'M-01',
+    tripId: overrides.tripId ?? null,
+    tripStopId: overrides.tripStopId ?? null,
+    openedAt: overrides.openedAt ?? new Date().toISOString(),
+    originTime: overrides.originTime ?? new Date().toISOString(),
+    detail: overrides.detail ?? {},
+    seq: overrides.seq ?? 11,
+    resolvedAt: overrides.resolvedAt ?? null,
+    resolvedBy: overrides.resolvedBy ?? null,
+    resolutionNote: overrides.resolutionNote ?? null,
+  };
+}
+
 function mockMe(
   role: 'supervisor' | 'dueno' | 'vendedor' = 'supervisor',
   fleet: UnitLive[] | null = null,
+  options: { onResolve?: (id: string, body: unknown) => Response } = {},
 ): { fleet: UnitLive[] | null; calls: number } {
   const state: { fleet: UnitLive[] | null; calls: number } = { fleet, calls: 0 };
-  vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
+  vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
     const url = String(input);
     if (url.endsWith('/auth/me')) {
       return jsonResponse({
@@ -117,6 +137,10 @@ function mockMe(
         serverTime: new Date().toISOString(),
         seq: 9,
       });
+    }
+    if (url.includes('/telemetry/alerts/') && url.endsWith('/resolve') && options.onResolve) {
+      const id = url.split('/telemetry/alerts/')[1]!.split('/')[0]!;
+      return options.onResolve(id, init?.body ? JSON.parse(String(init.body)) : null);
     }
     return jsonResponse({}, 404);
   });
@@ -493,6 +517,116 @@ describe('E05-S2 mapa en vivo', () => {
     await waitFor(() => expect(mapMocks.map.fitBounds).toHaveBeenCalledTimes(2), {
       timeout: 5000,
     });
+  });
+
+  it('lista las alertas activas, resuelve con decisión y nota, y descuenta el conteo una sola vez (E05-REQ-35..37)', async () => {
+    const resolvedCalls: Array<{ id: string; body: unknown }> = [];
+    mockMe('supervisor', [], {
+      onResolve: (id, body) => {
+        resolvedCalls.push({ id, body });
+        const payload = body as { resolution: 'atendido' | 'falso_positivo'; note: string | null };
+        return jsonResponse({
+          ...alertRecord({ id }),
+          status: payload.resolution === 'atendido' ? 'resuelta' : 'descartada',
+          resolvedAt: new Date().toISOString(),
+          resolvedBy: '01950000-0000-7000-8000-000000000001',
+          resolutionNote: payload.note,
+          seq: 30,
+        });
+      },
+    });
+    renderMonitoreo();
+    const source = await waitFor(() => FakeEventSource.last(), { timeout: 5000 });
+
+    const corridor = alertRecord({
+      id: 'alert-1',
+      type: 'salida_de_corredor',
+      unitCode: 'M-01',
+      originTime: '2026-12-11T20:00:00.000Z',
+      seq: 11,
+    });
+    const delayed = alertRecord({
+      id: 'alert-2',
+      type: 'demora',
+      unitCode: 'M-02',
+      originTime: '2026-12-11T20:30:00.000Z',
+      seq: 12,
+    });
+
+    act(() => {
+      source.emit('snapshot', { ...snapshot([], 12), alerts: [delayed, corridor] });
+    });
+
+    // La lista se ordena por hora de origen, como la sirve el backend.
+    await waitFor(() => expect(screen.getByTestId('monitoreo-alert-count')).toHaveTextContent('2'));
+    const rows = within(screen.getByTestId('monitoreo-alerts-list')).getAllByTestId(/^alert-row-/);
+    expect(rows.map((row) => row.getAttribute('data-testid'))).toEqual([
+      'alert-row-alert-1',
+      'alert-row-alert-2',
+    ]);
+
+    const firstRow = screen.getByTestId('alert-row-alert-1');
+    fireEvent.change(within(firstRow).getByTestId('alert-note-alert-1'), {
+      target: { value: 'Pasó por la lateral' },
+    });
+    act(() => {
+      within(firstRow).getByTestId('alert-atendido-alert-1').click();
+    });
+
+    await waitFor(() => expect(screen.queryByTestId('alert-row-alert-1')).toBeNull());
+    expect(screen.getByTestId('monitoreo-alert-count')).toHaveTextContent('1');
+    expect(screen.getByTestId('monitoreo-alerts-count')).toHaveTextContent('1');
+    expect(resolvedCalls).toEqual([
+      { id: 'alert-1', body: { resolution: 'atendido', note: 'Pasó por la lateral' } },
+    ]);
+
+    // El flujo repite la resolución: la alerta ya no está y el conteo no baja
+    // dos veces.
+    act(() => {
+      source.emit('alert', {
+        ...corridor,
+        status: 'resuelta',
+        seq: 31,
+        resolvedAt: new Date().toISOString(),
+      });
+    });
+    await waitFor(() => expect(screen.getByTestId('monitoreo-alert-count')).toHaveTextContent('1'));
+
+    const secondRow = screen.getByTestId('alert-row-alert-2');
+    act(() => {
+      within(secondRow).getByTestId('alert-falso-alert-2').click();
+    });
+    await waitFor(() => expect(screen.getByTestId('monitoreo-alert-count')).toHaveTextContent('0'));
+    expect(resolvedCalls[1]).toEqual({
+      id: 'alert-2',
+      body: { resolution: 'falso_positivo', note: null },
+    });
+    expect(screen.getByText('Sin alertas activas.')).toBeInTheDocument();
+  });
+
+  it('muestra la lista de alertas al dueño sin acciones de resolución (E05-REQ-35)', async () => {
+    mockMe('dueno', []);
+    renderMonitoreo();
+    const source = await waitFor(() => FakeEventSource.last(), { timeout: 5000 });
+
+    const only = alertRecord({
+      id: 'alert-owner-1',
+      type: 'demora',
+      unitCode: 'M-01',
+      originTime: '2026-12-11T20:00:00.000Z',
+      seq: 11,
+    });
+
+    act(() => {
+      source.emit('snapshot', { ...snapshot([], 11), alerts: [only] });
+    });
+
+    await waitFor(() => expect(screen.getByTestId('alert-row-alert-owner-1')).toBeInTheDocument());
+    expect(screen.getByTestId('monitoreo-alert-count')).toHaveTextContent('1');
+    expect(screen.queryByTestId('alert-atendido-alert-owner-1')).toBeNull();
+    expect(screen.queryByTestId('alert-falso-alert-owner-1')).toBeNull();
+    expect(screen.queryByTestId('alert-note-alert-owner-1')).toBeNull();
+    expect(screen.getByText('Solo el supervisor resuelve las alertas.')).toBeInTheDocument();
   });
 
   it('declara el flujo no disponible sin reintentar para siempre y deja reintentar (E05-REQ-24)', async () => {

@@ -1,5 +1,6 @@
 import crypto from 'node:crypto';
 import type { QuarantineReason, TelemetrySource } from '@geokontrol/core';
+import { evaluateGeofences, type StartTripSignal } from './geofences.js';
 import {
   advanceLivePosition,
   nextSeq,
@@ -56,7 +57,21 @@ export interface StoreResult {
   outcome: StoreOutcome;
   pointId: string | null;
   reason: QuarantineReason | null;
+  /**
+   * Señal de arranque de la unidad cuando el punto probó la salida del
+   * corralón. Se dispara **después** del commit: la transición del viaje vive
+   * en E02 y abre su propia transacción (`INV-3`, `AD-37`).
+   */
+  startTrip: StartTripSignal | null;
 }
+
+export interface NormalizeOptions {
+  /** Zona de la instalación para la fecha operativa y el aviso del corralón. */
+  appTimezone?: string;
+}
+
+/** La zona por defecto del despliegue; el llamador pasa `APP_TIMEZONE`. */
+export const DEFAULT_APP_TIMEZONE = 'America/Mexico_City';
 
 export interface QuarantineEntry {
   imei: string | null;
@@ -145,8 +160,8 @@ export async function storeQuarantine(
     ],
   );
   return inserted.rows[0]
-    ? { outcome: 'quarantined', pointId: null, reason: entry.reason }
-    : { outcome: 'duplicated', pointId: null, reason: null };
+    ? { outcome: 'quarantined', pointId: null, reason: entry.reason, startTrip: null }
+    : { outcome: 'duplicated', pointId: null, reason: null, startTrip: null };
 }
 
 /** Un evento que no se puede guardar como punto se cuarentena con su sobre original. */
@@ -216,6 +231,7 @@ async function hasMonthPartition(
 export async function normalizeAndStore(
   client: TelemetryQueryable,
   event: TelemetryEvent,
+  options: NormalizeOptions = {},
 ): Promise<StoreResult> {
   let unitId = event.unitId ?? null;
   let deviceId = event.deviceId ?? null;
@@ -281,7 +297,7 @@ export async function normalizeAndStore(
 
   const row = inserted.rows[0];
   if (!row) {
-    return { outcome: 'duplicated', pointId: null, reason: null };
+    return { outcome: 'duplicated', pointId: null, reason: null, startTrip: null };
   }
 
   // El pulso es de la unidad y de cualquier fuente (AD-32): un punto del
@@ -299,10 +315,11 @@ export async function normalizeAndStore(
   // un localizador (AD-31); el `seq` se toma antes de escribir y su `WHERE`
   // exige que la posición vaya a avanzar, así que un atrasado no consume
   // número ni emite evento (INV-6, AD-32).
+  let advanced = false;
   if (await shouldAdvanceLivePosition(client, { ...event, unitId, valid })) {
     const seq = await nextSeq(client, { unitId, originTime: event.originTime });
     if (seq !== null) {
-      await advanceLivePosition(client, {
+      advanced = await advanceLivePosition(client, {
         unitId,
         pointId: row.id,
         seq,
@@ -317,7 +334,27 @@ export async function normalizeAndStore(
     }
   }
 
-  return { outcome: 'accepted', pointId: row.id, reason: null };
+  // Solo el punto que de verdad movió la posición viva se evalúa contra las
+  // geocercas: los atrasados y los cubiertos por el localizador no abren
+  // evidencia ni alertas (INV-6). La evaluación corre en esta misma
+  // transacción; el arranque se dispara después del commit.
+  let startTrip: StartTripSignal | null = null;
+  if (advanced) {
+    const evaluation = await evaluateGeofences(
+      client,
+      {
+        unitId,
+        pointId: row.id,
+        originTime: event.originTime,
+        lat: event.lat,
+        lng: event.lng,
+      },
+      { appTimezone: options.appTimezone ?? DEFAULT_APP_TIMEZONE },
+    );
+    startTrip = evaluation.startTrip;
+  }
+
+  return { outcome: 'accepted', pointId: row.id, reason: null, startTrip };
 }
 
 /**

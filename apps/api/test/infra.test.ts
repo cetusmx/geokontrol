@@ -65,6 +65,10 @@ describe('Infrastructure, INV-15 DDL, and OSRM isolation', () => {
 
     expect(worker).toContain('TRACCAR_BASE_URL:');
     expect(worker).toContain('TRACCAR_API_TOKEN:');
+    // La costura E05 -> E02 del barrido: URL y token del contrato interno, sin
+    // cerrar la ruta cuando faltan (INV-3, AD-30).
+    expect(worker).toContain('API_BASE_URL: ${API_BASE_URL:-http://api:3000}');
+    expect(worker).toContain('INTERNAL_API_TOKEN: ${INTERNAL_API_TOKEN:-}');
     expect(content).toContain('traccar_db_data:');
   });
 
@@ -412,6 +416,27 @@ describe('Infrastructure, INV-15 DDL, and OSRM isolation', () => {
     expect(sql).toContain("WHERE kind = 'corralon' AND is_active");
     expect(sql).toContain('DROP INDEX IF EXISTS geofences_active_corralon_uidx');
   });
+
+  it('keeps the four telemetry parameters in company_settings with bounds and a down (AD-39)', async () => {
+    const migrationsDir = path.join(REPO_ROOT, 'infra', 'migrations');
+    const sql = await fs.readFile(
+      path.join(migrationsDir, '202612110006_telemetry_settings.sql'),
+      'utf8',
+    );
+
+    expect(sql).toContain('-- migrate:up');
+    expect(sql).toContain('-- migrate:down');
+    expect(sql.toLowerCase()).not.toContain('empresa_id');
+    expect(sql).toContain('ADD COLUMN telemetry_corridor_width_m INTEGER NOT NULL DEFAULT 500');
+    expect(sql).toContain('CHECK (telemetry_corridor_width_m BETWEEN 100 AND 5000)');
+    expect(sql).toContain('ADD COLUMN telemetry_stop_radius_m INTEGER NOT NULL DEFAULT 150');
+    expect(sql).toContain('CHECK (telemetry_stop_radius_m BETWEEN 20 AND 1000)');
+    expect(sql).toContain("ADD COLUMN corralon_expected_arrival TIME NOT NULL DEFAULT '20:00'");
+    expect(sql).toContain('ADD COLUMN corralon_tolerance_minutes INTEGER NOT NULL DEFAULT 90');
+    expect(sql).toContain('CHECK (corralon_tolerance_minutes BETWEEN 0 AND 720)');
+    expect(sql).toContain('DROP COLUMN IF EXISTS corralon_tolerance_minutes');
+    expect(sql).toContain('DROP COLUMN IF EXISTS telemetry_corridor_width_m');
+  });
 });
 
 describe('Password scrypt hashing & migration guard', () => {
@@ -473,6 +498,7 @@ describe('Password scrypt hashing & migration guard', () => {
               { version: '202612110003' },
               { version: '202612110004' },
               { version: '202612110005' },
+              { version: '202612110006' },
             ],
           }),
         } as never,

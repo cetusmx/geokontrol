@@ -1317,6 +1317,23 @@ function createTripPool() {
       );
     }
 
+    /* ------------------- telemetría: aviso de arranque ------------------- */
+    // `startTripAndWarn` lee la hora real del arranque, comprueba si hubo un
+    // punto válido en la ventana y abre `arranque_sin_telemetria` (INV-3).
+    if (normalized.startsWith('SELECT started_at FROM trips WHERE id = $1')) {
+      const trip = trips.get(String(params[0]));
+      return emptyResult(trip ? [{ started_at: trip.started_at }] : []);
+    }
+    if (normalized.startsWith('SELECT 1 FROM telemetry_points')) {
+      return emptyResult([]);
+    }
+    if (normalized.startsWith('UPDATE telemetry_stream_seq')) {
+      return emptyResult([{ last_seq: 1 }]);
+    }
+    if (normalized.startsWith('INSERT INTO alerts')) {
+      return emptyResult([{ id: crypto.randomUUID() }]);
+    }
+
     throw new Error(`Unhandled query in trips fake pool: ${normalized}`);
   };
 

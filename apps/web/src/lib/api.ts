@@ -7,6 +7,7 @@ import {
   type AdminOperator,
   type AdminUnit,
   type AdminWarehouse,
+  type AlertList,
   type AuthMeResponse,
   type CancelOrderResponse,
   type CompanySettings,
@@ -38,7 +39,9 @@ import {
   type PlanStopInput,
   type ReserveShipmentsResponse,
   type ResetPasswordRequest,
+  type ResolveAlertRequest,
   type SaveTripRequest,
+  type TelemetryAlert,
   type TripDetail,
   type TripListResponse,
   type TripPlan,
@@ -586,6 +589,33 @@ export const api = {
     return requestJson<UnitList>('/telemetry/units', {
       method: 'GET',
       signal: options?.signal,
+    });
+  },
+
+  /**
+   * Alertas del tablero (`GET /telemetry/alerts`). El flujo ya trae las activas
+   * al abrir; esta lectura sirve para reconciliar el conteo y la lista.
+   */
+  listTelemetryAlerts(
+    params: { status?: 'activa' | 'resuelta' | 'descartada'; since?: number; limit?: number } = {},
+    options?: { signal?: AbortSignal },
+  ): Promise<AlertList> {
+    const search = new URLSearchParams();
+    if (params.status) search.set('status', params.status);
+    if (params.since !== undefined) search.set('since', String(params.since));
+    if (params.limit !== undefined) search.set('limit', String(params.limit));
+    const qs = search.toString();
+    return requestJson<AlertList>(`/telemetry/alerts${qs ? `?${qs}` : ''}`, {
+      method: 'GET',
+      signal: options?.signal,
+    });
+  },
+
+  /** Resolver una alerta guarda decisión, autor y hora en el backend (INV-3). */
+  resolveTelemetryAlert(id: string, body: ResolveAlertRequest): Promise<TelemetryAlert> {
+    return requestJson<TelemetryAlert>(`/telemetry/alerts/${id}/resolve`, {
+      method: 'POST',
+      body: JSON.stringify(body),
     });
   },
 };

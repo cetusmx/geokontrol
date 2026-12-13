@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import {
   haversineMeters,
   distanceMeters,
+  distanceToPolylineMeters,
   isPreferred,
   PHONE_MATCH_METERS,
   PHONE_MATCH_SECONDS,
@@ -68,5 +69,38 @@ describe('isPreferred — deduplicación de fuentes (AD-31, E05-REQ-20)', () => 
     const phone = point({ source: 'telefono' });
     expect(isPreferred(phone, [point({ source: 'telefono' })])).toBe(true);
     expect(isPreferred(phone, [])).toBe(true);
+  });
+});
+
+describe('distanceToPolylineMeters — corredor (AD-35, E05-REQ-28)', () => {
+  // Un segmento de ~1,11 km por meridiano (0,01° de latitud) y el punto al
+  // este del segmento: la distancia se mide contra el segmento, no contra el
+  // vértice más cercano.
+  const south: { lat: number; lng: number } = { lat: 21.11, lng: -101.68 };
+  const north: { lat: number; lng: number } = { lat: 21.12, lng: -101.68 };
+
+  it('returns Infinity when the path is not a corridor', () => {
+    expect(distanceToPolylineMeters(BASE, [])).toBe(Number.POSITIVE_INFINITY);
+    expect(distanceToPolylineMeters(BASE, [south])).toBe(Number.POSITIVE_INFINITY);
+  });
+
+  it('is zero on the segment and grows to the side', () => {
+    expect(distanceToPolylineMeters({ lat: 21.115, lng: -101.68 }, [south, north])).toBeLessThan(1);
+
+    const east = distanceToPolylineMeters({ lat: 21.115, lng: -101.675 }, [south, north]);
+    // 0,005° de longitud a 21° de latitud son ~519 m.
+    expect(east).toBeGreaterThan(480);
+    expect(east).toBeLessThan(560);
+  });
+
+  it('measures against the nearest segment of a bent path', () => {
+    const bend = [
+      { lat: 21.11, lng: -101.68 },
+      { lat: 21.12, lng: -101.68 },
+      { lat: 21.12, lng: -101.67 },
+    ];
+    // Cerca del segundo tramo, lejos del primero.
+    const near = distanceToPolylineMeters({ lat: 21.1201, lng: -101.672 }, bend);
+    expect(near).toBeLessThan(120);
   });
 });

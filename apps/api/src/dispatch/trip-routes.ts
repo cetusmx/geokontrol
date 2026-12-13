@@ -28,6 +28,7 @@ import { withTransaction } from '../db.js';
 import type { OsrmClient } from '../routing/osrm-client.js';
 import { loadDispatchBoard } from './board.js';
 import { releaseDraftReservations } from './reservations.js';
+import { startTripAndWarn, warnIfStartWasMute } from './start-trip.js';
 import {
   cancelTrip,
   computeTripPlan,
@@ -38,7 +39,6 @@ import {
   loadTripDetail,
   reserveDraftShipments,
   saveTrip,
-  startTripByUnit,
   updateTripCrew,
   updateTripStops,
 } from './trips.js';
@@ -272,11 +272,30 @@ export async function tripRoutes(
     async (request) => {
       const actor = request.authUser!;
       const occurredAt = request.body?.occurredAt ? new Date(request.body.occurredAt) : undefined;
-      return departTrip(options.pool, {
+      const detail = await departTrip(options.pool, {
         tripId: request.params.id.toLowerCase(),
         actorId: actor.id,
         occurredAt,
       });
+
+      // El arranque manual también puede ocurrir con la unidad muda: el aviso
+      // es de E05 y se evalúa después del commit de E02 (INV-3). Se usa el
+      // viaje que E02 acaba de arrancar, no una búsqueda por fecha operativa,
+      // para no perderlo cuando la salida cruza la medianoche. Un fallo al
+      // abrir el aviso no puede convertir en error una salida que ya ocurrió.
+      const startedAt = detail.trip.startedAt;
+      if (startedAt !== null) {
+        try {
+          await warnIfStartWasMute(options.pool, {
+            tripId: detail.trip.id,
+            unitId: detail.crew.unit.id,
+            occurredAt: new Date(startedAt),
+          });
+        } catch (error) {
+          request.log.error({ err: error, tripId: detail.trip.id }, 'start trip warning failed');
+        }
+      }
+      return detail;
     },
   );
 
@@ -352,7 +371,7 @@ export async function tripRoutes(
       },
     },
     async (request) => {
-      return startTripByUnit(options.pool, {
+      return startTripAndWarn(options.pool, {
         unitId: request.body.unitId.toLowerCase(),
         occurredAt: new Date(request.body.occurredAt),
         appTimezone: options.appTimezone,

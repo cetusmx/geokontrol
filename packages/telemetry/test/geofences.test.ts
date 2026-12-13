@@ -1,0 +1,876 @@
+import { describe, expect, it } from 'vitest';
+import { getTodayInTimezone } from '@geokontrol/core';
+import { evaluateGeofences } from '../src/geofences.js';
+
+/**
+ * Evaluación de geocercas contra un doble de base (`AD-35`, historia 5.3).
+ *
+ * El doble emula las respuestas y los índices que sostienen la regla —la
+ * evidencia idempotente de `geofence_events` y la alerta activa única por
+ * `dedupe_key`—; la sentencia real se verifica en la suite de PostgreSQL.
+ */
+
+const UNIT = '01960000-0000-7000-8000-000000000001';
+const TRIP = '01960000-0000-7000-8000-000000000002';
+const CORRALON = '01960000-0000-7000-8000-000000000003';
+const STOP_1 = '01960000-0000-7000-8000-000000000004';
+const STOP_2 = '01960000-0000-7000-8000-000000000005';
+const TZ = 'America/Mexico_City';
+
+const CENTER = { lat: 21.1219, lng: -101.6824 };
+
+interface TripRecord {
+  id: string;
+  unit_id: string;
+  status: string;
+  planned_departure_at: Date;
+  started_at: Date | null;
+  operational_date: string;
+}
+
+interface StopRecord {
+  id: string;
+  sequence: number;
+  trip_id: string;
+  lat: number | null;
+  lng: number | null;
+  eta_at: Date | null;
+}
+
+interface EventRecord {
+  unit_id: string;
+  trip_id: string | null;
+  geofence_kind: string;
+  geofence_key: string;
+  event: 'entrada' | 'salida';
+  origin_time: Date;
+  point_id: string;
+}
+
+interface AlertRecord {
+  id: string;
+  type: string;
+  status: 'activa' | 'resuelta' | 'descartada';
+  unit_id: string;
+  trip_id: string | null;
+  trip_stop_id: string | null;
+  origin_time: Date;
+  dedupe_key: string;
+  detail: Record<string, unknown>;
+  seq: number;
+  resolved_at: Date | null;
+  resolved_by: string | null;
+  resolution_note: string | null;
+}
+
+interface FakeOptions {
+  corralon?: { id: string; lat: number; lng: number; radius_m: number } | null;
+  trip?: TripRecord | null;
+  route?: { version: number; geometry: Array<{ lat: number; lng: number }> } | null;
+  stops?: StopRecord[];
+  liveNextStopId?: string | null;
+  states?: Array<{ key: string; inside: boolean; since: Date; evidence_count: number }>;
+  events?: EventRecord[];
+  alerts?: AlertRecord[];
+  corridorWidthM?: number;
+  stopRadiusM?: number;
+}
+
+function alert(overrides: Partial<AlertRecord> = {}): AlertRecord {
+  return {
+    id: crypto.randomUUID(),
+    type: 'demora',
+    status: 'activa',
+    unit_id: UNIT,
+    trip_id: TRIP,
+    trip_stop_id: null,
+    origin_time: new Date('2026-12-11T18:00:00.000Z'),
+    dedupe_key: 'llave',
+    detail: {},
+    seq: 1,
+    resolved_at: null,
+    resolved_by: null,
+    resolution_note: null,
+    ...overrides,
+  };
+}
+
+function createFake(options: FakeOptions = {}) {
+  const state = {
+    seq: 0,
+    corralon:
+      options.corralon === undefined
+        ? { id: CORRALON, lat: CENTER.lat, lng: CENTER.lng, radius_m: 200 }
+        : options.corralon,
+    trip:
+      options.trip === undefined
+        ? {
+            id: TRIP,
+            unit_id: UNIT,
+            status: 'en_curso',
+            planned_departure_at: new Date('2026-12-11T20:00:00.000Z'),
+            started_at: new Date('2026-12-11T20:00:00.000Z'),
+            operational_date: getTodayInTimezone(TZ, new Date('2026-12-11T20:00:00.000Z')),
+          }
+        : options.trip,
+    route: options.route === undefined ? null : options.route,
+    stops: options.stops ?? [],
+    live: new Map<string, string | null>(),
+    states: new Map<string, { inside: boolean; since: Date; evidence_count: number }>(),
+    events: [...(options.events ?? [])],
+    alerts: [...(options.alerts ?? [])],
+    corridorWidthM: options.corridorWidthM ?? 500,
+    stopRadiusM: options.stopRadiusM ?? 150,
+  };
+  if (options.liveNextStopId !== undefined) {
+    state.live.set(TRIP, options.liveNextStopId);
+  }
+  for (const entry of options.states ?? []) {
+    state.states.set(entry.key, {
+      inside: entry.inside,
+      since: entry.since,
+      evidence_count: entry.evidence_count,
+    });
+  }
+
+  const eventKey = (event: EventRecord) =>
+    `${event.geofence_key}|${event.unit_id}|${event.event}|${event.origin_time.toISOString()}`;
+
+  const activeByPrefix = (prefix: string) =>
+    state.alerts.filter(
+      (row) => row.status === 'activa' && row.dedupe_key.startsWith(prefix),
+    );
+
+  const query = async <T = Record<string, unknown>>(
+    sql: string,
+    params: unknown[] = [],
+  ): Promise<{ rows: T[]; rowCount: number | null }> => {
+    const flat = sql.replace(/\s+/g, ' ').trim();
+    const done = (rows: unknown[]) => ({ rows: rows as T[], rowCount: rows.length });
+
+    if (flat.startsWith('SELECT telemetry_corridor_width_m, telemetry_stop_radius_m')) {
+      return done([
+        {
+          telemetry_corridor_width_m: state.corridorWidthM,
+          telemetry_stop_radius_m: state.stopRadiusM,
+        },
+      ]);
+    }
+    if (flat.startsWith('SELECT id, lat, lng, radius_m FROM geofences')) {
+      return done(state.corralon ? [state.corralon] : []);
+    }
+    if (flat.startsWith('SELECT id, status, planned_departure_at, started_at')) {
+      const unitId = String(params[0]);
+      const trip = state.trip;
+      return done(
+        trip && trip.unit_id === unitId
+          ? [
+              {
+                id: trip.id,
+                status: trip.status,
+                planned_departure_at: trip.planned_departure_at,
+                started_at: trip.started_at,
+                operational_date: trip.operational_date,
+              },
+            ]
+          : [],
+      );
+    }
+    if (flat.startsWith('SELECT inside, since, evidence_count FROM unit_geofence_state')) {
+      const key = String(params[1]);
+      const row = state.states.get(key);
+      return done(row ? [{ ...row }] : []);
+    }
+    if (flat.startsWith('INSERT INTO unit_geofence_state')) {
+      state.states.set(String(params[1]), {
+        inside: Boolean(params[2]),
+        since: new Date(String(params[3])),
+        evidence_count: Number(params[4]),
+      });
+      return done([]);
+    }
+    if (flat.startsWith('SELECT id FROM geofence_events')) {
+      const unitId = String(params[0]);
+      const key = String(params[1]);
+      const since = new Date(String(params[2])).getTime();
+      return done(
+        state.events
+          .filter(
+            (event) =>
+              event.unit_id === unitId &&
+              event.geofence_key === key &&
+              event.event === 'entrada' &&
+              event.origin_time.getTime() >= since,
+          )
+          .map(() => ({ id: 'existing-entry' })),
+      );
+    }
+    if (flat.startsWith('INSERT INTO geofence_events')) {
+      const event: EventRecord = {
+        unit_id: String(params[0]),
+        trip_id: params[1] === null ? null : String(params[1]),
+        geofence_kind: String(params[2]),
+        geofence_key: String(params[3]),
+        event: params[4] as 'entrada' | 'salida',
+        origin_time: new Date(String(params[5])),
+        point_id: String(params[6]),
+      };
+      const key = eventKey(event);
+      if (!state.events.some((row) => eventKey(row) === key)) {
+        state.events.push(event);
+      }
+      return done([]);
+    }
+    if (flat.startsWith('SELECT geofence_key FROM unit_geofence_state')) {
+      const keys = new Set((params[1] as string[]).map((key) => String(key)));
+      return done(
+        [...state.states.entries()]
+          .filter(([key, row]) => keys.has(key) && row.inside)
+          .map(([key]) => ({ geofence_key: key })),
+      );
+    }
+    if (flat.startsWith('SELECT version, geometry FROM trip_planned_routes')) {
+      return done(state.route ? [state.route] : []);
+    }
+    if (
+      flat.startsWith(
+        'SELECT id, sequence, trip_id, lat, lng, eta_at FROM trip_stops WHERE trip_id = $1',
+      )
+    ) {
+      return done(state.stops);
+    }
+    if (flat.startsWith('SELECT next_stop_id FROM trip_live')) {
+      const tripId = String(params[0]);
+      return done(
+        state.live.has(tripId) ? [{ next_stop_id: state.live.get(tripId) ?? null }] : [],
+      );
+    }
+    if (flat.startsWith('INSERT INTO trip_live')) {
+      state.live.set(String(params[0]), params[1] === null ? null : String(params[1]));
+      return done([]);
+    }
+    if (flat.startsWith('SELECT s.id, s.eta_at FROM trip_stops s')) {
+      const [tripId, minutes, originTime] = params as [string, number, Date];
+      const at = new Date(String(originTime)).getTime();
+      return done(
+        state.stops
+          .filter(
+            (stop) =>
+              stop.trip_id === tripId &&
+              stop.lat !== null &&
+              stop.lng !== null &&
+              stop.eta_at !== null &&
+              stop.eta_at.getTime() + Number(minutes) * 60_000 < at &&
+              !state.events.some(
+                (event) =>
+                  event.geofence_key === `parada:${stop.id}` && event.event === 'entrada',
+              ) &&
+              !state.alerts.some(
+                (row) => row.dedupe_key === `demora:${tripId}:${stop.id}`,
+              ),
+          )
+          .map((stop) => ({ id: stop.id, eta_at: stop.eta_at })),
+      );
+    }
+    if (flat.startsWith('UPDATE telemetry_stream_seq')) {
+      state.seq += 1;
+      return done([{ last_seq: state.seq }]);
+    }
+    if (flat.startsWith('SELECT id FROM alerts WHERE status = \'activa\'')) {
+      const exactKey = flat.includes('dedupe_key = $1') ? String(params[0]) : null;
+      const prefixParam = flat.includes('dedupe_key LIKE $2')
+        ? String(params[1])
+        : flat.includes('dedupe_key LIKE $1')
+          ? String(params[0])
+          : null;
+      const prefix = prefixParam === null ? null : prefixParam.replace(/%$/, '');
+      const rows = state.alerts.filter((row) => {
+        if (row.status !== 'activa') return false;
+        if (exactKey !== null && row.dedupe_key === exactKey) return true;
+        return prefix !== null && row.dedupe_key.startsWith(prefix);
+      });
+      return done(rows.map((row) => ({ id: row.id })));
+    }
+    if (flat.startsWith('UPDATE alerts SET status = \'resuelta\'')) {
+      const ids = new Set((params[0] as string[]).map((id) => id));
+      const resolved: Array<{ id: string }> = [];
+      for (const row of state.alerts) {
+        if (row.status !== 'activa' || !ids.has(row.id)) continue;
+        row.status = 'resuelta';
+        row.resolved_at = new Date();
+        row.resolved_by = null;
+        row.resolution_note = String(params[1]);
+        row.seq = Number(params[2]);
+        resolved.push({ id: row.id });
+      }
+      return done(resolved);
+    }
+    if (flat.startsWith('INSERT INTO alerts')) {
+      const dedupeKey = String(params[5]);
+      if (state.alerts.some((row) => row.status === 'activa' && row.dedupe_key === dedupeKey)) {
+        return done([]);
+      }
+      const record = alert({
+        id: `alert-${state.alerts.length + 1}`,
+        type: String(params[0]),
+        status: 'activa',
+        unit_id: String(params[1]),
+        trip_id: params[2] === null ? null : String(params[2]),
+        trip_stop_id: params[3] === null ? null : String(params[3]),
+        origin_time: new Date(String(params[4])),
+        dedupe_key: dedupeKey,
+        detail: JSON.parse(String(params[6])) as Record<string, unknown>,
+        seq: Number(params[7]),
+      });
+      state.alerts.push(record);
+      return done([{ id: record.id }]);
+    }
+
+    throw new Error(`Unhandled geofence query: ${flat}`);
+  };
+
+  return Object.assign(state, {
+    query,
+    activeAlerts: () => state.alerts.filter((row) => row.status === 'activa'),
+    entries: (key?: string) =>
+      state.events.filter(
+        (event) => event.event === 'entrada' && (key === undefined || event.geofence_key === key),
+      ),
+    exits: (key?: string) =>
+      state.events.filter(
+        (event) => event.event === 'salida' && (key === undefined || event.geofence_key === key),
+      ),
+  });
+}
+
+type FakePool = ReturnType<typeof createFake>;
+
+/** Un punto a `meters` al este del centro, que es lo que mueve el corredor. */
+function pointAt(originTime: Date, lat = CENTER.lat, lng = CENTER.lng) {
+  return {
+    unitId: UNIT,
+    pointId: `point-${originTime.toISOString()}`,
+    originTime,
+    lat,
+    lng,
+  };
+}
+
+function corridorTrip(overrides: Partial<TripRecord> = {}): TripRecord {
+  return {
+    id: TRIP,
+    unit_id: UNIT,
+    status: 'en_curso',
+    planned_departure_at: new Date('2026-12-11T20:00:00.000Z'),
+    started_at: new Date('2026-12-11T20:00:00.000Z'),
+    operational_date: getTodayInTimezone(TZ, new Date('2026-12-11T20:00:00.000Z')),
+    ...overrides,
+  };
+}
+
+function straightRoute() {
+  return {
+    version: 1,
+    geometry: [
+      { lat: 21.1, lng: -101.68 },
+      { lat: 21.14, lng: -101.68 },
+    ],
+  };
+}
+
+describe('evaluateGeofences — corralón y arranque (E05-REQ-38, E05-REQ-39)', () => {
+  it('does not evaluate the corralón when it is not configured and never invents one', async () => {
+    const fake = createFake({
+      corralon: null,
+      trip: corridorTrip({ status: 'asignado', started_at: null }),
+      states: [{ key: `corralon:${CORRALON}`, inside: true, since: new Date(), evidence_count: 2 }],
+    });
+
+    const result = await evaluateGeofences(fake, pointAt(new Date('2026-12-11T19:20:00.000Z')), {
+      appTimezone: TZ,
+    });
+
+    expect(result.startTrip).toBeNull();
+    expect(fake.events).toHaveLength(0);
+    expect(fake.alerts).toHaveLength(0);
+    // No se creó una geocerca: la consulta solo leyó.
+    expect(fake.corralon).toBeNull();
+  });
+
+  it('starts the assigned trip when the unit leaves within sixty minutes of the planned departure', async () => {
+    const fake = createFake({
+      trip: corridorTrip({ status: 'asignado', started_at: null }),
+      states: [
+        {
+          key: `corralon:${CORRALON}`,
+          inside: true,
+          since: new Date('2026-12-11T18:00:00.000Z'),
+          evidence_count: 4,
+        },
+      ],
+    });
+    const exit = new Date('2026-12-11T19:20:00.000Z'); // 13:20 local, 40 min antes
+
+    const result = await evaluateGeofences(fake, pointAt(exit, 21.13, -101.6824), {
+      appTimezone: TZ,
+    });
+
+    expect(result.startTrip).toEqual({ unitId: UNIT, occurredAt: exit });
+    expect(fake.exits(`corralon:${CORRALON}`)).toHaveLength(1);
+    expect(fake.exits(`corralon:${CORRALON}`)[0]!.origin_time.toISOString()).toBe(
+      exit.toISOString(),
+    );
+  });
+
+  it('does not start a trip when the exit is three hours early', async () => {
+    const fake = createFake({
+      trip: corridorTrip({ status: 'asignado', started_at: null }),
+      states: [
+        {
+          key: `corralon:${CORRALON}`,
+          inside: true,
+          since: new Date('2026-12-11T16:00:00.000Z'),
+          evidence_count: 4,
+        },
+      ],
+    });
+
+    const result = await evaluateGeofences(
+      fake,
+      pointAt(new Date('2026-12-11T17:00:00.000Z'), 21.13, -101.6824),
+      { appTimezone: TZ },
+    );
+
+    expect(result.startTrip).toBeNull();
+    // El cruce es evidencia aunque no arranque: la salida se registra igual.
+    expect(fake.exits(`corralon:${CORRALON}`)).toHaveLength(1);
+  });
+
+  it('does not start a trip of another operational date', async () => {
+    const fake = createFake({
+      trip: corridorTrip({
+        status: 'asignado',
+        started_at: null,
+        operational_date: '2026-12-10',
+      }),
+      states: [
+        {
+          key: `corralon:${CORRALON}`,
+          inside: true,
+          since: new Date('2026-12-11T18:00:00.000Z'),
+          evidence_count: 4,
+        },
+      ],
+    });
+
+    const result = await evaluateGeofences(
+      fake,
+      pointAt(new Date('2026-12-11T19:20:00.000Z'), 21.13, -101.6824),
+      { appTimezone: TZ },
+    );
+
+    expect(result.startTrip).toBeNull();
+  });
+
+  it('requires five minutes and two points inside before writing the entry and resolving the day alert', async () => {
+    const localDate = getTodayInTimezone(TZ, new Date('2026-12-11T22:00:00.000Z'));
+    const fake = createFake({
+      trip: null,
+      states: [
+        {
+          key: `corralon:${CORRALON}`,
+          inside: false,
+          since: new Date('2026-12-11T21:00:00.000Z'),
+          evidence_count: 0,
+        },
+      ],
+      alerts: [
+        alert({
+          type: 'corralon_fuera_de_hora',
+          dedupe_key: `corralon:${UNIT}:${localDate}`,
+          trip_id: null,
+          origin_time: new Date('2026-12-11T21:30:00.000Z'),
+        }),
+      ],
+    });
+
+    const entry = new Date('2026-12-11T22:00:00.000Z');
+    await evaluateGeofences(fake, pointAt(entry), { appTimezone: TZ });
+    expect(fake.entries(`corralon:${CORRALON}`)).toHaveLength(0);
+    expect(fake.activeAlerts()).toHaveLength(1);
+
+    // Segundo punto cinco minutos después: se completa la estancia.
+    const completing = new Date('2026-12-11T22:05:00.000Z');
+    await evaluateGeofences(fake, pointAt(completing), { appTimezone: TZ });
+    expect(fake.entries(`corralon:${CORRALON}`)).toHaveLength(1);
+    // La entrada es del punto que completó la estancia, no del inicio.
+    expect(fake.entries(`corralon:${CORRALON}`)[0]!.origin_time.toISOString()).toBe(
+      completing.toISOString(),
+    );
+    expect(fake.entries(`corralon:${CORRALON}`)[0]!.point_id).toBe(
+      `point-${completing.toISOString()}`,
+    );
+    expect(fake.activeAlerts()).toHaveLength(0);
+    const resolved = fake.alerts[0]!;
+    expect(resolved.status).toBe('resuelta');
+    expect(resolved.resolved_by).toBeNull();
+    expect(resolved.resolution_note).toBeTruthy();
+  });
+
+  it('resuelve el aviso del día del punto que completa la estancia, no el del inicio', async () => {
+    // Estancia que cruza la medianoche local: empieza el 11 a las 23:58 y se
+    // completa el 12 a las 00:03 (America/Mexico_City, UTC-6).
+    const since = new Date('2026-12-12T05:58:00.000Z');
+    const completing = new Date('2026-12-12T06:03:00.000Z');
+    const completingDate = getTodayInTimezone(TZ, completing);
+    const startDate = getTodayInTimezone(TZ, since);
+    expect(startDate).toBe('2026-12-11');
+    expect(completingDate).toBe('2026-12-12');
+
+    const fake = createFake({
+      trip: null,
+      states: [
+        {
+          key: `corralon:${CORRALON}`,
+          inside: false,
+          since: new Date('2026-12-12T05:00:00.000Z'),
+          evidence_count: 0,
+        },
+      ],
+      alerts: [
+        alert({
+          type: 'corralon_fuera_de_hora',
+          dedupe_key: `corralon:${UNIT}:${completingDate}`,
+          trip_id: null,
+          origin_time: new Date('2026-12-12T03:30:00.000Z'),
+        }),
+      ],
+    });
+
+    await evaluateGeofences(fake, pointAt(since), { appTimezone: TZ });
+    await evaluateGeofences(fake, pointAt(completing), { appTimezone: TZ });
+
+    expect(fake.entries(`corralon:${CORRALON}`)).toHaveLength(1);
+    expect(fake.entries(`corralon:${CORRALON}`)[0]!.origin_time.toISOString()).toBe(
+      completing.toISOString(),
+    );
+    expect(fake.entries(`corralon:${CORRALON}`)[0]!.point_id).toBe(
+      `point-${completing.toISOString()}`,
+    );
+    // El aviso del día del punto que entró queda cerrado.
+    expect(fake.activeAlerts()).toHaveLength(0);
+    expect(fake.alerts[0]!.status).toBe('resuelta');
+  });
+
+  it('no duplica la entrada con puntos posteriores de la misma estancia', async () => {
+    const fake = createFake({
+      trip: null,
+      states: [
+        {
+          key: `corralon:${CORRALON}`,
+          inside: true,
+          since: new Date('2026-12-11T21:55:00.000Z'),
+          evidence_count: 2,
+        },
+      ],
+      events: [
+        {
+          unit_id: UNIT,
+          trip_id: null,
+          geofence_kind: 'corralon',
+          geofence_key: `corralon:${CORRALON}`,
+          event: 'entrada',
+          origin_time: new Date('2026-12-11T22:00:00.000Z'),
+          point_id: 'point-entrada',
+        },
+      ],
+    });
+
+    await evaluateGeofences(fake, pointAt(new Date('2026-12-11T22:06:00.000Z')), {
+      appTimezone: TZ,
+    });
+
+    expect(fake.entries(`corralon:${CORRALON}`)).toHaveLength(1);
+  });
+
+  it('records the exit but not a crossing when there is no previous state', async () => {
+    const fake = createFake({
+      trip: corridorTrip({ status: 'asignado', started_at: null }),
+    });
+
+    const result = await evaluateGeofences(
+      fake,
+      pointAt(new Date('2026-12-11T19:20:00.000Z'), 21.13, -101.6824),
+      { appTimezone: TZ },
+    );
+
+    expect(result.startTrip).toBeNull();
+    expect(fake.exits()).toHaveLength(0);
+  });
+});
+
+describe('evaluateGeofences — corredor (E05-REQ-28, E05-REQ-29, E05-REQ-34)', () => {
+  const farEast = { lat: 21.12, lng: -101.66 }; // ~2,3 km al este del corredor
+
+  it('opens one alert after two points outside and keeps it deduplicated', async () => {
+    const start = new Date('2026-12-11T21:00:00.000Z');
+    // La unidad venía dentro del corredor: el primer punto fuera es un cruce
+    // real y escribe la salida una sola vez.
+    const fake = createFake({
+      trip: corridorTrip(),
+      route: straightRoute(),
+      states: [
+        {
+          key: `corredor:${TRIP}:1`,
+          inside: true,
+          since: new Date('2026-12-11T20:00:00.000Z'),
+          evidence_count: 0,
+        },
+      ],
+    });
+
+    await evaluateGeofences(fake, pointAt(start, farEast.lat, farEast.lng), { appTimezone: TZ });
+    expect(fake.activeAlerts()).toHaveLength(0);
+    expect(fake.exits(`corredor:${TRIP}:1`)).toHaveLength(1);
+
+    await evaluateGeofences(fake, pointAt(new Date(start.getTime() + 60_000), farEast.lat, farEast.lng), {
+      appTimezone: TZ,
+    });
+    const active = fake.activeAlerts();
+    expect(active).toHaveLength(1);
+    expect(active[0]!.type).toBe('salida_de_corredor');
+    expect(active[0]!.dedupe_key).toBe(
+      `corredor:${TRIP}:1:${Math.floor(start.getTime() / 1000)}`,
+    );
+    expect(active[0]!.detail.routeVersion).toBe(1);
+
+    // Tres puntos más fuera: sigue habiendo una sola activa.
+    for (let index = 2; index <= 4; index += 1) {
+      await evaluateGeofences(
+        fake,
+        pointAt(new Date(start.getTime() + index * 60_000), farEast.lat, farEast.lng),
+        { appTimezone: TZ },
+      );
+    }
+    expect(fake.activeAlerts()).toHaveLength(1);
+    expect(fake.alerts).toHaveLength(1);
+    // La salida es evidencia única: el primer punto fuera.
+    const exits = fake.events.filter(
+      (event) => event.geofence_kind === 'corredor' && event.event === 'salida',
+    );
+    expect(exits).toHaveLength(1);
+  });
+
+  it('no inventa una salida sin entrada previa y aun así abre la alerta', async () => {
+    const fake = createFake({ trip: corridorTrip(), route: straightRoute() });
+    const start = new Date('2026-12-11T21:00:00.000Z');
+
+    await evaluateGeofences(fake, pointAt(start, farEast.lat, farEast.lng), { appTimezone: TZ });
+    await evaluateGeofences(fake, pointAt(new Date(start.getTime() + 60_000), farEast.lat, farEast.lng), {
+      appTimezone: TZ,
+    });
+
+    // Sin estado previo no hay cruce: la unidad pudo salir antes de que el
+    // sistema la viera. La evidencia no se inventa; la alerta sí se abre.
+    expect(fake.exits(`corredor:${TRIP}:1`)).toHaveLength(0);
+    expect(fake.activeAlerts()).toHaveLength(1);
+    expect(fake.activeAlerts()[0]!.dedupe_key).toBe(
+      `corredor:${TRIP}:1:${Math.floor(start.getTime() / 1000)}`,
+    );
+  });
+
+  it('resolves the alert without author when the unit comes back inside', async () => {
+    const fake = createFake({
+      trip: corridorTrip(),
+      route: straightRoute(),
+      states: [
+        {
+          key: `corredor:${TRIP}:1`,
+          inside: true,
+          since: new Date('2026-12-11T20:00:00.000Z'),
+          evidence_count: 0,
+        },
+      ],
+    });
+    const start = new Date('2026-12-11T21:00:00.000Z');
+    await evaluateGeofences(fake, pointAt(start, farEast.lat, farEast.lng), { appTimezone: TZ });
+    await evaluateGeofences(fake, pointAt(new Date(start.getTime() + 60_000), farEast.lat, farEast.lng), {
+      appTimezone: TZ,
+    });
+    expect(fake.activeAlerts()).toHaveLength(1);
+
+    await evaluateGeofences(fake, pointAt(new Date(start.getTime() + 120_000), 21.12, -101.68), {
+      appTimezone: TZ,
+    });
+
+    expect(fake.activeAlerts()).toHaveLength(0);
+    const resolved = fake.alerts[0]!;
+    expect(resolved.status).toBe('resuelta');
+    expect(resolved.resolved_by).toBeNull();
+    expect(resolved.resolution_note).toContain('corredor');
+    expect(
+      fake.events.filter((event) => event.geofence_kind === 'corredor' && event.event === 'entrada'),
+    ).toHaveLength(1);
+  });
+
+  it('does not evaluate the corridor for an assigned trip or without a two-point route', async () => {
+    const assigned = createFake({
+      trip: corridorTrip({ status: 'asignado', started_at: null }),
+      route: straightRoute(),
+      states: [{ key: `corralon:${CORRALON}`, inside: true, since: new Date(), evidence_count: 3 }],
+    });
+    await evaluateGeofences(assigned, pointAt(new Date('2026-12-11T21:00:00.000Z'), farEast.lat, farEast.lng), {
+      appTimezone: TZ,
+    });
+    expect(assigned.events.filter((event) => event.geofence_kind === 'corredor')).toHaveLength(0);
+    expect(assigned.alerts).toHaveLength(0);
+
+    const single = createFake({
+      trip: corridorTrip(),
+      route: { version: 3, geometry: [{ lat: 21.12, lng: -101.68 }] },
+    });
+    await evaluateGeofences(single, pointAt(new Date('2026-12-11T21:00:00.000Z'), farEast.lat, farEast.lng), {
+      appTimezone: TZ,
+    });
+    expect(single.alerts).toHaveLength(0);
+  });
+});
+
+describe('evaluateGeofences — parada y demora (E05-REQ-26, E05-REQ-30, E05-REQ-31)', () => {
+  const stopOne: StopRecord = {
+    id: STOP_1,
+    sequence: 1,
+    trip_id: TRIP,
+    lat: 21.12,
+    lng: -101.68,
+    eta_at: new Date('2026-12-11T20:30:00.000Z'),
+  };
+  const stopTwo: StopRecord = {
+    id: STOP_2,
+    sequence: 2,
+    trip_id: TRIP,
+    lat: 21.15,
+    lng: -101.7,
+    eta_at: new Date('2026-12-11T21:30:00.000Z'),
+  };
+
+  it('registers the arrival, resolves its delay and advances the next stop without touching orders', async () => {
+    const fake = createFake({
+      trip: corridorTrip(),
+      route: straightRoute(),
+      stops: [stopOne, stopTwo],
+      liveNextStopId: STOP_1,
+      alerts: [
+        alert({
+          type: 'demora',
+          trip_stop_id: STOP_1,
+          dedupe_key: `demora:${TRIP}:${STOP_1}`,
+        }),
+      ],
+    });
+
+    await evaluateGeofences(fake, pointAt(new Date('2026-12-11T21:00:00.000Z'), 21.1201, -101.6801), {
+      appTimezone: TZ,
+    });
+
+    expect(fake.entries(`parada:${STOP_1}`)).toHaveLength(1);
+    expect(fake.activeAlerts()).toHaveLength(0);
+    expect(fake.live.get(TRIP)).toBe(STOP_2);
+  });
+
+  it('records the exit when the unit leaves the radius of the visited stop', async () => {
+    const fake = createFake({
+      trip: corridorTrip(),
+      route: straightRoute(),
+      stops: [stopOne],
+      liveNextStopId: STOP_1,
+      states: [
+        {
+          key: `parada:${STOP_1}`,
+          inside: true,
+          since: new Date('2026-12-11T21:00:00.000Z'),
+          evidence_count: 1,
+        },
+      ],
+    });
+
+    await evaluateGeofences(fake, pointAt(new Date('2026-12-11T21:10:00.000Z'), 21.14, -101.68), {
+      appTimezone: TZ,
+    });
+
+    expect(fake.exits(`parada:${STOP_1}`)).toHaveLength(1);
+    expect(fake.exits(`parada:${STOP_1}`)[0]!.point_id).toBe(
+      'point-2026-12-11T21:10:00.000Z',
+    );
+  });
+
+  it('opens one delay alert per stop after the planned ETA plus twenty minutes and skips null ETAs', async () => {
+    const lateStop: StopRecord = {
+      ...stopOne,
+      eta_at: new Date('2026-12-11T20:40:00.000Z'),
+    };
+    const withoutEta: StopRecord = { ...stopTwo, eta_at: null };
+    const fake = createFake({
+      trip: corridorTrip(),
+      route: straightRoute(),
+      stops: [lateStop, withoutEta],
+      liveNextStopId: STOP_1,
+    });
+    const at = new Date('2026-12-11T21:10:00.000Z'); // ETA + 30 min
+
+    await evaluateGeofences(fake, pointAt(at, 21.3, -101.9), { appTimezone: TZ });
+    await evaluateGeofences(fake, pointAt(new Date(at.getTime() + 60_000), 21.3, -101.9), {
+      appTimezone: TZ,
+    });
+
+    const alerts = fake.activeAlerts().filter((row) => row.type === 'demora');
+    expect(alerts).toHaveLength(1);
+    expect(alerts[0]!.trip_stop_id).toBe(STOP_1);
+    expect(alerts[0]!.dedupe_key).toBe(`demora:${TRIP}:${STOP_1}`);
+    expect(alerts[0]!.origin_time.toISOString()).toBe('2026-12-11T21:00:00.000Z');
+    expect(alerts[0]!.detail.delayMinutes).toBeGreaterThanOrEqual(20);
+  });
+
+  it('resolves the start warning when a valid point arrives within thirty minutes', async () => {
+    const startedAt = new Date('2026-12-11T21:00:00.000Z');
+    const fake = createFake({
+      trip: corridorTrip({ started_at: startedAt }),
+      route: straightRoute(),
+      stops: [],
+      alerts: [
+        alert({
+          type: 'arranque_sin_telemetria',
+          dedupe_key: `arranque:${TRIP}`,
+          trip_stop_id: null,
+          origin_time: startedAt,
+        }),
+      ],
+    });
+
+    await evaluateGeofences(fake, pointAt(new Date(startedAt.getTime() + 10 * 60_000), 21.12, -101.68), {
+      appTimezone: TZ,
+    });
+    expect(fake.activeAlerts().filter((row) => row.type === 'arranque_sin_telemetria')).toHaveLength(
+      0,
+    );
+
+    // Fuera de la ventana no toca nada.
+    const late = createFake({
+      trip: corridorTrip({ started_at: startedAt }),
+      route: straightRoute(),
+      stops: [],
+      alerts: [
+        alert({
+          type: 'arranque_sin_telemetria',
+          dedupe_key: `arranque:${TRIP}`,
+          trip_stop_id: null,
+          origin_time: startedAt,
+        }),
+      ],
+    });
+    await evaluateGeofences(late, pointAt(new Date(startedAt.getTime() + 45 * 60_000), 21.12, -101.68), {
+      appTimezone: TZ,
+    });
+    expect(late.activeAlerts()).toHaveLength(1);
+  });
+});

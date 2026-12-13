@@ -75,7 +75,19 @@
   summary: La historia 5.3 debe garantizar el corralón desde `company_settings.dist_center_lat/lng` antes de evaluarlo, o declararlo ausente.
   evidence: Tras la corrección del 2026-12-12, `corralonConfigured` se lee solo de `geofences` (`kind = 'corralon' AND is_active`). La siembra de la migración `202612110004` solo cubre instalaciones cuyo centro ya existía al migrar; una instalación que configure el centro después no tiene fila y la historia 5.3 no evaluaría corralón (`E05-REQ-39`), aunque el estado lo declare correctamente como ausente.
 
-- source_plan: `_bmad-output/initiative-geokontrol/plan-5-2-correcciones-de-revision.md`
+- source_plan: `_bmad-output/initiative-geokontrol/tickets/epic-seguimiento-en-vivo/tickets/story-geocercas-arranque-y-alertas-plan.md`
+  summary: Enmendar `AD-34` para registrar que el ingestor escribe `trip_live.next_stop_id` y `seq`, y que el ETA vivo sigue siendo de `apps/api`.
+  evidence: `E05-REQ-30` pide avanzar la parada siguiente en `trip_live`, y eso no depende de OSRM; `AD-34` y el contrato dicen que solo `apps/api` escribe `trip_live` y que el barrido no lo hace. La historia 5.3 escribe únicamente `next_stop_id` y el `seq` del flujo desde api y worker, y deja `eta_at`, `delay_minutes`, `distance_remaining_m`, `coverage_ratio` y `computed_at` para la 5.4; el desvío debe quedar escrito en la decisión para que nadie lo lea como error.
+
+- source_plan: `_bmad-output/initiative-geokontrol/tickets/epic-seguimiento-en-vivo/tickets/story-geocercas-arranque-y-alertas-plan.md`
+  summary: La escritura de `company_settings` que la épica atribuye a `202612110005_trip_verdicts` se adelanta a `202612110006_telemetry_settings` y la 5.5 debe encontrarla hecha.
+  evidence: El contrato (`contract.yaml`, `tables_created_by_this_epic`) lista los seis parámetros en la migración del veredicto, pero la historia 5.3 necesita ancho del corredor, radio de parada, hora esperada y tolerancia del corralón; el archivo `202612110005` real es el índice del corralón. La 5.5 solo añadirá `verdict_min_coverage` y `verdict_reconciliation_hours`.
+
+- source_plan: `_bmad-output/initiative-geokontrol/tickets/epic-seguimiento-en-vivo/tickets/story-geocercas-arranque-y-alertas-plan.md`
+  summary: Limpiar las filas de `unit_geofence_state` de paradas y corredores de viajes cerrados, y registrar la `salida` de una parada cuando el viaje se cierra con la unidad aún dentro.
+  evidence: La evaluación de salidas se acotó a las paradas del viaje abierto, pero las filas `parada:<id>` y `corredor:<trip>:<v>` de viajes cerrados no se borran, y una parada de un viaje que se cierra con la unidad dentro nunca recibe su `salida` (`E05-REQ-26` se cumple mientras el viaje está abierto). La limpieza y ese último cruce pertenecen al cierre de la historia 5.5, que es la dueña del ciclo del viaje.
+
+- source_plan: `_bmad-output/initiative-geokontrol/tickets/epic-seguimiento-en-vivo/tickets/story-geocercas-arranque-y-alertas-plan.md`
   summary: Los timeouts de prueba de `apps/api` y `apps/web` quedaron globales en 30 s por la lentitud de la máquina, con `asyncUtilTimeout` de 5 s en la web.
   evidence: `apps/api/vitest.config.ts` y `apps/web/vitest.config.ts` subieron el `testTimeout` y `apps/web/test/setup.ts` el `asyncUtilTimeout`; los fallos observados fueron timeouts del mostrador bajo carga, no aserciones. Conviene moverlos a los `describe` que los necesitan y corregir los comentarios, que aún hablan de 15 s.
 

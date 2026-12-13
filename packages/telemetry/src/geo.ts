@@ -38,6 +38,57 @@ export function distanceMeters(a: Coordinates, b: Coordinates): number {
 }
 
 /**
+ * Proyección local equirectangular a metros alrededor del punto consultado.
+ * Es suficiente para el corredor de ~100 km de radio y evita PostGIS (`AD-10`):
+ * el error frente al semiverseno es despreciable a esa escala y el resultado se
+ * compara contra un ancho configurable, no contra una medición legal.
+ */
+function projectRelativeTo(
+  point: Coordinates,
+  reference: Coordinates,
+): { x: number; y: number } {
+  const x =
+    toRadians(point.lng - reference.lng) * Math.cos(toRadians(reference.lat)) * EARTH_RADIUS_M;
+  const y = toRadians(point.lat - reference.lat) * EARTH_RADIUS_M;
+  return { x, y };
+}
+
+/** Distancia del origen (0,0) al segmento `a-b`, calculada en el plano. */
+function distanceToSegment(
+  a: { x: number; y: number },
+  b: { x: number; y: number },
+): number {
+  const dx = b.x - a.x;
+  const dy = b.y - a.y;
+  const lengthSq = dx * dx + dy * dy;
+  // Un segmento degenerado (dos vértices iguales) es un punto.
+  const t =
+    lengthSq === 0 ? 0 : Math.min(1, Math.max(0, -(a.x * dx + a.y * dy) / lengthSq));
+  const x = a.x + t * dx;
+  const y = a.y + t * dy;
+  return Math.hypot(x, y);
+}
+
+/**
+ * Distancia en metros de un punto a una polilínea (`AD-35`): proyección local a
+ * metros y distancia punto-segmento, que es la misma cuenta que usaría un
+ * corredor de carretera. Un camino vacío o de un solo punto no es un corredor
+ * evaluable y devuelve `Infinity`, para que quien llama lo ignore en vez de
+ * inventar una salida.
+ */
+export function distanceToPolylineMeters(point: Coordinates, path: Coordinates[]): number {
+  if (path.length < 2) return Number.POSITIVE_INFINITY;
+
+  const projected = path.map((vertex) => projectRelativeTo(vertex, point));
+  let best = Number.POSITIVE_INFINITY;
+  for (let index = 1; index < projected.length; index += 1) {
+    const distance = distanceToSegment(projected[index - 1]!, projected[index]!);
+    if (distance < best) best = distance;
+  }
+  return best;
+}
+
+/**
  * Ventana de deduplicación entre fuentes (`AD-31`). Dos puntos de la misma
  * unidad separados por menos de 90 s y 50 m describen el mismo instante; el del
  * localizador es el preferido y el del teléfono queda como corroboración.

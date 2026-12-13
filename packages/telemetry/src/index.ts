@@ -7,5 +7,7 @@ export * from './traccar.js';
 export * from './normalize.js';
 export * from './geo.js';
 export * from './live.js';
+export * from './geofences.js';
+export * from './alerts.js';
 export * from './sweep.js';
 export * from './partitions.js';
