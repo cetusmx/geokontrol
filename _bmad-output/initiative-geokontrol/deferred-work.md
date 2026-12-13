@@ -123,6 +123,10 @@
   summary: Mover la prueba de `runCorralonCheck` contra PostgreSQL al paquete `worker` (o a un paquete compartido) en vez de importar su código desde la suite de `api`.
   evidence: `apps/api/test/api.integration.test.ts` importa `../../worker/src/daily.js`; el `tsconfig` de `api` solo incluye `src`, así que el trabajo nocturno se edita sin typecheck del API y la suite depende del árbol de `worker` en CI. Funciona hoy porque vitest resuelve la ruta, pero cruza la frontera de apps sin dependencia declarada; la prueba real ya existe y solo cambia de casa.
 
+- source_plan: `_bmad-output/initiative-geokontrol/tickets/epic-seguimiento-en-vivo/tickets/story-jornada-de-la-unidad-y-viaje-en-vivo-plan.md`
+  summary: Calcular el ETA vivo al empujar un evento `trip` por el flujo, no solo al servir `GET /telemetry/trips/:id/live`.
+  evidence: `AD-34` nombra ambos caminos, pero el poll del flujo no tiene cliente de OSRM y calcular ahí bloquearía el lector; la tarjeta del viaje lo calcula al abrirse y cada minuto. Un consumidor que solo escuche el flujo ve `etaAt`, `delayMinutes` y `computedAt` nulos hasta que la pantalla pida el vivo; si se quiere ETA en el flujo, debe ser un cálculo asíncrono con su propia cuota y no dentro del poll.
+
 - source_plan: `_bmad-output/initiative-geokontrol/plan-5-2-correcciones-de-revision.md`
   summary: Los timeouts de prueba de `apps/api` y `apps/web` quedaron globales en 30 s por la lentitud de la máquina, con `asyncUtilTimeout` de 5 s en la web.
   evidence: `apps/api/vitest.config.ts` y `apps/web/vitest.config.ts` subieron el `testTimeout` y `apps/web/test/setup.ts` el `asyncUtilTimeout`; los fallos observados fueron timeouts del mostrador bajo carga, no aserciones. Conviene moverlos a los `describe` que los necesitan y corregir los comentarios, que aún hablan de 15 s.
