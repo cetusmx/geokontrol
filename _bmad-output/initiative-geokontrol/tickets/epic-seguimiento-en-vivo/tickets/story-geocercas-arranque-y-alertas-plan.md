@@ -3,7 +3,7 @@ title: 'Geocercas, arranque por salida y alertas'
 type: feature
 ticket: '3'
 created: '2026-12-12'
-status: built
+status: done
 baseline_revision: '24fbf664c887d7c5e6ab9f7ae1522773fcc3cb27'
 route: 'full'
 route_source: 'auto'
