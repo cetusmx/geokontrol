@@ -3,7 +3,7 @@ title: 'Cierre del viaje y veredicto de continuidad'
 type: feature
 ticket: '5'
 created: '2026-12-13'
-status: built
+status: done
 baseline_revision: '74f40f56f288f5b50efdc9681635c5a775f70575'
 route: 'full'
 route_source: 'auto'
