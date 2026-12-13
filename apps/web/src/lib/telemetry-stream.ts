@@ -122,16 +122,22 @@ export function reconcileUnits(
  * Lista de alertas activas alimentada por el flujo (`E05-REQ-35`, `E05-REQ-36`).
  *
  * El `snapshot` trae las activas y cada evento `alert` trae una apertura o una
- * resolución. Una alerta que deja de estar activa desaparece de la lista y
- * descuenta el conteo **una sola vez**: el delta repetido de la misma
- * resolución no vuelve a encontrarla. La lista se ordena por hora de origen,
- * igual que la sirve el backend.
+ * resolución. `current` es la base —la foto de `GET /telemetry/alerts` cuando la
+ * pantalla la leyó (`E05-REQ-35`), o la lista vacía— y `incoming` es el flujo:
+ * una alerta que deja de estar activa desaparece de la lista y descuenta el
+ * conteo **una sola vez**, porque el delta repetido de la misma resolución no
+ * vuelve a encontrarla. La lista se ordena por hora de origen, igual que la
+ * sirve el backend.
  */
 export function reconcileAlerts(
   current: TelemetryAlert[],
   incoming: TelemetryAlert[],
 ): TelemetryAlert[] {
-  const byId = new Map(current.map((alert) => [alert.id, alert]));
+  // La base solo aporta activas: una fila resuelta que quedó en la foto o en el
+  // flujo no puede reaparecer por no traer su propio delta de cierre.
+  const byId = new Map(
+    current.filter((alert) => alert.status === 'activa').map((alert) => [alert.id, alert]),
+  );
   for (const alert of incoming) {
     if (alert.status === 'activa') byId.set(alert.id, alert);
     else byId.delete(alert.id);

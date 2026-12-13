@@ -111,6 +111,14 @@
   summary: El arranque por salida queda apagado si `INTERNAL_API_TOKEN` está vacío y solo un log del worker lo dice.
   evidence: `.env.example` trae el token vacío y `createStartTripNotifierFromEnv` devuelve `null`; la costura interna también responde 401 sin él. Declararlo como capacidad ausente en el estado de ingesta (como `corralonConfigured`) es un cambio de contrato; mientras tanto, el despliegue debe documentar el token como obligatorio para `E05-REQ-38`.
 
+- source_plan: `_bmad-output/initiative-geokontrol/plan-5-3-correcciones-de-revision.md`
+  summary: Serializar por unidad la evaluación de geocercas para que dos evaluaciones concurrentes del mismo cruce no dupliquen evidencia ni señales de arranque.
+  evidence: `evaluateGeofences` lee `unit_geofence_state` sin bloqueo y guarda con last-writer-wins; api y worker pueden evaluar la misma unidad a la vez (el barrido solo evalúa puntos que avanzan la posición viva, así que la ventana es angosta, pero existe). Anclar la salida a `since` no lo resolvía (con `wasInside` verdadero, `since` es la hora del punto) y se revirtió; la corrección real es un `pg_advisory_xact_lock(hashtext(unit_id))` tomado antes del contador del flujo para no invertir el orden de bloqueo con `AD-32`.
+
+- source_plan: `_bmad-output/initiative-geokontrol/plan-5-3-correcciones-de-revision.md`
+  summary: El `ON DELETE SET NULL` de `trip_live.next_stop_id` cambia una proyección sin tomar `seq`.
+  evidence: La llave blanda deja la proyección sin parada dentro de la transacción de E02, pero nadie incrementa `telemetry_stream_seq`; un lector del flujo seguiría mostrando la parada borrada hasta otra escritura. Hoy no se nota porque `loadTrips` filtra viajes activos y el viaje cancelado sale del conjunto; la semántica de remociones del flujo se difirió a la 5.4/5.5.
+
 - source_plan: `_bmad-output/initiative-geokontrol/plan-5-2-correcciones-de-revision.md`
   summary: Los timeouts de prueba de `apps/api` y `apps/web` quedaron globales en 30 s por la lentitud de la máquina, con `asyncUtilTimeout` de 5 s en la web.
   evidence: `apps/api/vitest.config.ts` y `apps/web/vitest.config.ts` subieron el `testTimeout` y `apps/web/test/setup.ts` el `asyncUtilTimeout`; los fallos observados fueron timeouts del mostrador bajo carga, no aserciones. Conviene moverlos a los `describe` que los necesitan y corregir los comentarios, que aún hablan de 15 s.

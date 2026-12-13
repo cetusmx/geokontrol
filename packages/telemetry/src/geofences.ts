@@ -552,6 +552,28 @@ async function evaluateStopExits(
 }
 
 /**
+ * Siguiente parada ruteable a partir de la proyección viva.
+ *
+ * Sin fila viva es la primera con pin. Con fila viva el id solo avanza: si
+ * apunta a una parada sin pin (la comida) se toma la siguiente por secuencia, y
+ * si no está en el plan no se adivina —nunca se retrocede a una parada anterior
+ * (`E05-REQ-30`)—. Un `next_stop_id` nulo ya visitó la última y no reabre el
+ * viaje.
+ */
+function nextRoutableStop(
+  stops: StopRow[],
+  routable: StopRow[],
+  liveNextStopId: string | null,
+): StopRow | null {
+  if (liveNextStopId === null) return null;
+  const direct = routable.find((stop) => stop.id === liveNextStopId);
+  if (direct) return direct;
+  const referenced = stops.find((stop) => stop.id === liveNextStopId);
+  if (!referenced) return null;
+  return routable.find((stop) => stop.sequence > referenced.sequence) ?? null;
+}
+
+/**
  * Parada: solo la siguiente con pin. La entrada es **evidencia** (`INV-4`):
  * escribe la geocerca, resuelve la demora de esa parada y avanza la siguiente,
  * sin tocar el estado de ningún pedido ni la bitácora.
@@ -581,10 +603,10 @@ async function evaluateNextStop(
   );
   const hasLiveRow = liveRes.rows.length > 0;
   const liveNextStopId = liveRes.rows[0]?.next_stop_id ?? null;
-  // Sin siguiente parada —la última ya se visitó— no se vuelve a la primera:
-  // el viaje no reabre paradas ya evidencidas.
-  if (hasLiveRow && liveNextStopId === null) return;
-  const next = routable.find((stop) => stop.id === liveNextStopId) ?? routable[0]!;
+  const next = hasLiveRow
+    ? nextRoutableStop(stops, routable, liveNextStopId)
+    : (routable[0] ?? null);
+  if (next === null) return;
 
   const distance = haversineMeters(point, {
     lat: Number(next.lat),

@@ -437,6 +437,31 @@ describe('Infrastructure, INV-15 DDL, and OSRM isolation', () => {
     expect(sql).toContain('DROP COLUMN IF EXISTS corralon_tolerance_minutes');
     expect(sql).toContain('DROP COLUMN IF EXISTS telemetry_corridor_width_m');
   });
+
+  it('makes trip_live.next_stop_id a soft reference so cancelling a trip cannot fail (E05-REQ-30)', async () => {
+    const migrationsDir = path.join(REPO_ROOT, 'infra', 'migrations');
+    const sql = await fs.readFile(
+      path.join(migrationsDir, '202612110007_trip_live_next_stop_fk.sql'),
+      'utf8',
+    );
+
+    expect(sql).toContain('-- migrate:up');
+    expect(sql).toContain('-- migrate:down');
+    expect(sql.toLowerCase()).not.toContain('empresa_id');
+    // La llave vieja se reemplaza, no se duplica: dos llaves sobre la misma
+    // columna serían dos reglas para el mismo borrado.
+    expect(sql).toContain('DROP CONSTRAINT IF EXISTS trip_live_next_stop_id_fkey');
+    expect(sql).toContain('FOREIGN KEY (next_stop_id) REFERENCES trip_stops (id) ON DELETE SET NULL');
+    // La demora también referencia la parada: sin la misma relajación, cancelar
+    // un viaje con una demora abierta vuelve a romper la transición.
+    expect(sql).toContain('DROP CONSTRAINT IF EXISTS alerts_trip_stop_id_fkey');
+    expect(sql).toContain('FOREIGN KEY (trip_stop_id) REFERENCES trip_stops (id) ON DELETE SET NULL');
+    // El `down` vuelve a las llaves estrictas.
+    const down = sql.slice(sql.indexOf('-- migrate:down'));
+    expect(down).toContain('FOREIGN KEY (next_stop_id) REFERENCES trip_stops (id)');
+    expect(down).toContain('FOREIGN KEY (trip_stop_id) REFERENCES trip_stops (id)');
+    expect(down).not.toContain('ON DELETE SET NULL');
+  });
 });
 
 describe('Password scrypt hashing & migration guard', () => {
@@ -499,6 +524,7 @@ describe('Password scrypt hashing & migration guard', () => {
               { version: '202612110004' },
               { version: '202612110005' },
               { version: '202612110006' },
+              { version: '202612110007' },
             ],
           }),
         } as never,

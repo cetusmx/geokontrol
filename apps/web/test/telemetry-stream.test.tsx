@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { act, renderHook } from '@testing-library/react';
-import type { StreamSnapshot } from '@geokontrol/core';
-import { useTelemetryStream } from '../src/lib/telemetry-stream.js';
+import type { StreamSnapshot, TelemetryAlert } from '@geokontrol/core';
+import { reconcileAlerts, useTelemetryStream } from '../src/lib/telemetry-stream.js';
 import { FakeEventSource, installFakeEventSource } from './fake-event-source.js';
 
 function snapshot(seq = 10): StreamSnapshot {
@@ -13,6 +13,42 @@ function snapshot(seq = 10): StreamSnapshot {
     seq,
   };
 }
+
+describe('reconcileAlerts (E05-REQ-35)', () => {
+  function alert(id: string, status: TelemetryAlert['status']): TelemetryAlert {
+    return {
+      id,
+      type: 'demora',
+      status,
+      unitId: '01950000-0000-7000-8000-0000000000a1',
+      unitCode: 'M-01',
+      tripId: null,
+      tripStopId: null,
+      openedAt: '2026-12-11T20:00:00.000Z',
+      originTime: '2026-12-11T20:00:00.000Z',
+      detail: {},
+      seq: 1,
+      resolvedAt: null,
+      resolvedBy: null,
+      resolutionNote: null,
+    };
+  }
+
+  it('does not reseed a resolved row that came in the photo', () => {
+    // La foto puede traer una fila ya cerrada si se leyó antes del cierre: la
+    // base solo aporta activas y el flujo no tiene que desmentirla.
+    const merged = reconcileAlerts([alert('cerrada', 'resuelta')], []);
+    expect(merged).toHaveLength(0);
+  });
+
+  it('removes a photo alert when the stream delivers its resolution', () => {
+    const merged = reconcileAlerts(
+      [alert('a', 'activa'), alert('b', 'activa')],
+      [alert('a', 'descartada')],
+    );
+    expect(merged.map((row) => row.id)).toEqual(['b']);
+  });
+});
 
 describe('useTelemetryStream (E05-REQ-24)', () => {
   it('stops after the retry cap instead of reconnecting forever', () => {

@@ -5,10 +5,10 @@ import {
   normalizeAndStore,
   storeQuarantine,
   withTransactionOnClient,
-  type StartTripSignal,
   type StoreResult,
 } from '@geokontrol/telemetry';
 import type { TraccarClient, TraccarPositionDto } from './traccar.js';
+import type { StartTripNotifier } from './start-trip-client.js';
 
 /**
  * Barrido de recuperación: completa lo que el push perdió y comparte el
@@ -61,7 +61,7 @@ export interface SweepOptions {
    * El `worker` no puede abrir esa transacción: la pide por el contrato interno
    * de E02 después del commit (AD-30, INV-3).
    */
-  onStartTrip?: (signal: StartTripSignal) => Promise<void>;
+  onStartTrip?: StartTripNotifier;
 }
 
 interface DeviceRow {
@@ -183,7 +183,7 @@ async function sweepDevices(
   options: {
     log: (event: Record<string, unknown>) => void;
     appTimezone: string;
-    onStartTrip?: (signal: StartTripSignal) => Promise<void>;
+    onStartTrip?: StartTripNotifier;
   },
 ): Promise<string[]> {
   // Solo equipos con fila en `devices`: un IMEI que Traccar conoce y Geokontrol
@@ -226,7 +226,7 @@ async function sweepDevice(
   options: {
     log: (event: Record<string, unknown>) => void;
     appTimezone: string;
-    onStartTrip?: (signal: StartTripSignal) => Promise<void>;
+    onStartTrip?: StartTripNotifier;
   },
 ): Promise<void> {
   const cursor = await client.query<CursorRow>(

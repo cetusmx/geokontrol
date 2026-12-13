@@ -243,17 +243,21 @@ function createFakePool() {
 
   return {
     alerts,
+    lastSeq: () => seq,
     connect: async () => client,
     query,
     end: async () => undefined,
-  } as unknown as Pool & { alerts: AlertRecord[] };
+  } as unknown as Pool & { alerts: AlertRecord[]; lastSeq: () => number };
 }
 
 function cookieFor(role: 'supervisor' | 'dueno' | 'vendedor'): Record<string, string> {
   return { [SESSION_COOKIE_NAME]: rawTokenByRole[role]! };
 }
 
-async function setup(): Promise<{ app: FastifyInstance; pool: Pool & { alerts: AlertRecord[] } }> {
+async function setup(): Promise<{
+  app: FastifyInstance;
+  pool: Pool & { alerts: AlertRecord[]; lastSeq: () => number };
+}> {
   const pool = createFakePool();
   const app = await buildApp({
     pool,
@@ -334,6 +338,17 @@ describe('GET /api/v1/telemetry/alerts (E05-REQ-35)', () => {
         cookies: cookieFor('supervisor'),
       });
       expect(badCursor.statusCode).toBe(400);
+      expect(badCursor.json().code).toBe('VALIDATION_ERROR');
+
+      // Un cursor que ya no es un entero seguro no es una consulta rara: es un
+      // error de entrada (E05-REQ-35).
+      const unsafeCursor = await app.inject({
+        method: 'GET',
+        url: `/api/v1/telemetry/alerts?since=${'9'.repeat(19)}`,
+        cookies: cookieFor('supervisor'),
+      });
+      expect(unsafeCursor.statusCode).toBe(400);
+      expect(unsafeCursor.json().code).toBe('VALIDATION_ERROR');
 
       const vendor = await app.inject({
         method: 'GET',
@@ -417,6 +432,47 @@ describe('POST /api/v1/telemetry/alerts/:id/resolve (E05-REQ-36, E05-REQ-37)', (
       expect(second.json().code).toBe('ALERT_ALREADY_RESOLVED');
       expect(pool.alerts[0]!.resolution_note).toBe('primera');
       expect(pool.alerts[0]!.status).toBe('resuelta');
+    } finally {
+      await app.close();
+    }
+  });
+
+  it('answers 404 and 409 without moving the stream cursor (E05-REQ-37)', async () => {
+    const { app, pool } = await setup();
+    try {
+      const before = pool.lastSeq();
+
+      const missing = await app.inject({
+        method: 'POST',
+        url: '/api/v1/telemetry/alerts/01960000-0000-7000-8000-0000000002ff/resolve',
+        cookies: cookieFor('supervisor'),
+        payload: { resolution: 'atendido' },
+      });
+      expect(missing.statusCode).toBe(404);
+      expect(missing.json().code).toBe('ALERT_NOT_FOUND');
+      // Un 404 no numera nada: la fila se lee antes de tomar el `seq`.
+      expect(pool.lastSeq()).toBe(before);
+
+      const first = await app.inject({
+        method: 'POST',
+        url: '/api/v1/telemetry/alerts/01960000-0000-7000-8000-000000000201/resolve',
+        cookies: cookieFor('supervisor'),
+        payload: { resolution: 'atendido', note: 'primera' },
+      });
+      expect(first.statusCode).toBe(200);
+      const afterFirst = pool.lastSeq();
+      expect(afterFirst).toBeGreaterThan(before);
+
+      const second = await app.inject({
+        method: 'POST',
+        url: '/api/v1/telemetry/alerts/01960000-0000-7000-8000-000000000201/resolve',
+        cookies: cookieFor('supervisor'),
+        payload: { resolution: 'falso_positivo', note: 'segunda' },
+      });
+      expect(second.statusCode).toBe(409);
+      expect(second.json().code).toBe('ALERT_ALREADY_RESOLVED');
+      // Tampoco el 409 consume un número nuevo.
+      expect(pool.lastSeq()).toBe(afterFirst);
     } finally {
       await app.close();
     }

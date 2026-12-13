@@ -25,8 +25,17 @@ export interface StartTripAndWarnOptions {
   unitId: string;
   occurredAt: Date;
   appTimezone: string;
+  /** Registra el fallo del aviso sin alterar el resultado de E02. */
+  onWarnError?: (error: unknown) => void;
 }
 
+/**
+ * Arranca el viaje y evalúa su aviso. El aviso es de E05 y la transición ya está
+ * confirmada: un fallo al abrirlo se registra y **no** cambia la respuesta, así
+ * que la costura interna nunca responde `500` con el viaje ya arrancado
+ * (`E05-REQ-32`). Sin `onWarnError` el fallo sigue siendo visible en la consola
+ * del proceso, nunca silencioso.
+ */
 export async function startTripAndWarn(
   pool: Pool,
   options: StartTripAndWarnOptions,
@@ -34,11 +43,16 @@ export async function startTripAndWarn(
   const result = await startTripByUnit(pool, options);
   if (result.trip === null) return result;
 
-  await warnIfStartWasMute(pool, {
-    tripId: result.trip.tripId,
-    unitId: options.unitId,
-    occurredAt: options.occurredAt,
-  });
+  try {
+    await warnIfStartWasMute(pool, {
+      tripId: result.trip.tripId,
+      unitId: options.unitId,
+      occurredAt: options.occurredAt,
+    });
+  } catch (error) {
+    if (options.onWarnError) options.onWarnError(error);
+    else console.error('start trip warning failed', error);
+  }
   return result;
 }
 

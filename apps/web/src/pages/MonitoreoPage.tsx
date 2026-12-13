@@ -86,6 +86,76 @@ function alertTone(type: AlertType): string {
   return 'bg-[var(--muted)] text-[var(--ink)]';
 }
 
+function detailNumber(detail: Record<string, unknown>, key: string): number | null {
+  const value = detail[key];
+  if (typeof value === 'number' && Number.isFinite(value)) return value;
+  if (typeof value === 'string' && value.trim() !== '' && Number.isFinite(Number(value))) {
+    return Number(value);
+  }
+  return null;
+}
+
+function detailText(detail: Record<string, unknown>, key: string): string | null {
+  const value = detail[key];
+  if (typeof value === 'string' && value.trim() !== '') return value;
+  if (typeof value === 'number' && Number.isFinite(value)) return String(value);
+  if (typeof value === 'boolean') return value ? 'sí' : 'no';
+  return null;
+}
+
+/** La hora esperada llega de una columna `TIME` como `HH:MM:SS`; se pinta `HH:MM`. */
+function expectedArrivalClock(value: string): string {
+  // La columna es `TIME` y llega como `HH:MM:SS`; la fila dice la hora del aviso.
+  const match = /^(\d{2}:\d{2})/.exec(value);
+  return match ? match[1]! : value;
+}
+
+/**
+ * Detalle que sustenta la decisión del supervisor (`E05-REQ-36`). Sale de
+ * `alerts.detail`, que el backend escribe con la hora del hecho: la pantalla no
+ * recalcula distancias ni demoras (`INV-13`). Un tipo sin una forma propia no
+ * inventa texto.
+ */
+export function alertDetail(alert: TelemetryAlert): string | null {
+  const detail = alert.detail ?? {};
+  if (alert.type === 'salida_de_corredor') {
+    const distance = detailNumber(detail, 'distanceM');
+    const width = detailNumber(detail, 'corridorWidthM');
+    const version = detailNumber(detail, 'routeVersion');
+    if (distance === null || width === null) return null;
+    const parts = [`a ${Math.round(distance)} m del corredor de ${Math.round(width)} m`];
+    if (version !== null) parts.push(`ruta v${Math.round(version)}`);
+    return parts.join(' · ');
+  }
+
+  if (alert.type === 'demora') {
+    const etaAt = detailText(detail, 'etaAt');
+    const minutes = detailNumber(detail, 'delayMinutes');
+    const parts: string[] = [];
+    if (etaAt !== null) parts.push(`ETA ${formatClock(etaAt, APP_TIMEZONE)}`);
+    if (minutes !== null) parts.push(`${Math.round(minutes)} min de retraso`);
+    return parts.length > 0 ? parts.join(' · ') : null;
+  }
+
+  if (alert.type === 'corralon_fuera_de_hora') {
+    const expected = detailText(detail, 'expectedArrival');
+    const tolerance = detailNumber(detail, 'toleranceMinutes');
+    if (expected === null) return null;
+    const suffix = tolerance === null ? '' : ` y ${Math.round(tolerance)} min de tolerancia`;
+    return `sin entrada al corralón desde las ${expectedArrivalClock(expected)}${suffix}`;
+  }
+
+  if (alert.type === 'arranque_sin_telemetria') {
+    const startedAt = detailText(detail, 'startedAt');
+    const windowMinutes = detailNumber(detail, 'windowMinutes');
+    if (startedAt === null) return null;
+    const window = windowMinutes === null ? '' : ` en los ${Math.round(windowMinutes)} min previos`;
+    return `arrancó ${formatClock(startedAt, APP_TIMEZONE)} sin punto válido${window}`;
+  }
+
+  return null;
+}
+
 function UnitRow({ unit }: { unit: UnitLive }) {
   const position = unit.position;
   return (
@@ -250,22 +320,99 @@ export function MonitoreoPage() {
    * Lista de alertas activas (`E05-REQ-35`, `E05-REQ-36`). El flujo trae las
    * activas en el `snapshot` y cada delta trae una apertura o una resolución; la
    * decisión tomada en esta pantalla se guarda como override para que la alerta
-   * desaparezca en el acto. El conteo se deriva de la lista, así que baja una
-   * sola vez aunque el flujo repita el delta.
+   * desaparezca en el acto. La lista se reconcilia con `GET /telemetry/alerts`
+   * al montar y al reconectar, y el conteo sale de la lista reconciliada.
    */
   const [resolvedAlerts, setResolvedAlerts] = useState<Record<string, TelemetryAlert>>({});
   const [alertNotes, setAlertNotes] = useState<Record<string, string>>({});
   const [resolvingAlertId, setResolvingAlertId] = useState<string | null>(null);
   const [alertError, setAlertError] = useState<string | null>(null);
+  /** Foto de `GET /telemetry/alerts`; `null` hasta la primera lectura correcta. */
+  const [serverAlerts, setServerAlerts] = useState<TelemetryAlert[] | null>(null);
+  /**
+   * Conteo que publica el backend (`counts.activa`), no el tamaño de la página.
+   * Se descuenta con la resolución que esta pantalla toma y cualquier lectura
+   * nueva lo reemplaza.
+   */
+  const [alertCount, setAlertCount] = useState<number | null>(null);
+  const alertsSeqRef = useRef(0);
 
-  const alerts = useMemo(
-    () =>
-      reconcileAlerts(
-        [],
-        stream.alerts.map((alert) => resolvedAlerts[alert.id] ?? alert),
-      ),
-    [stream.alerts, resolvedAlerts],
-  );
+  const syncAlerts = useCallback(async (signal?: AbortSignal) => {
+    // Igual que la flota: una lectura lenta no pisa a la siguiente.
+    const seq = alertsSeqRef.current + 1;
+    alertsSeqRef.current = seq;
+    try {
+      const list = await api.listTelemetryAlerts({ status: 'activa', limit: 500 }, { signal });
+      if (signal?.aborted || alertsSeqRef.current !== seq) return;
+      setServerAlerts(list.items);
+      setAlertCount(list.counts.activa);
+    } catch {
+      // El flujo sigue siendo la vía principal: una lectura fallida no vacía
+      // la lista ni interrumpe el tablero.
+    }
+  }, []);
+
+  useEffect(() => {
+    const controller = new AbortController();
+    void syncAlerts(controller.signal);
+    return () => controller.abort();
+  }, [syncAlerts]);
+
+  /**
+   * Al reconectar, los deltas que el flujo perdió se recuperan con la lectura
+   * del backend: un delta perdido no deja una alerta abierta fuera de la lista
+   * ni un conteo que no coincide (`E05-REQ-35`). Se relee cuando el flujo se
+   * cae y cuando vuelve, que es justo la ventana en la que se pierde un evento.
+   */
+  const previousStreamStatus = useRef(stream.status);
+  useEffect(() => {
+    const previous = previousStreamStatus.current;
+    previousStreamStatus.current = stream.status;
+    const dropped =
+      stream.status === 'reconectando' || stream.status === 'no_disponible';
+    const recovered =
+      stream.status === 'en_vivo' &&
+      (previous === 'reconectando' || previous === 'no_disponible');
+    if (dropped || recovered) {
+      void syncAlerts();
+    }
+  }, [stream.status, syncAlerts]);
+
+  /**
+   * El override de una resolución vale mientras alguna de las dos lecturas
+   * siga mostrando la alerta activa: si no está en el flujo, la foto del
+   * backend todavía puede traerla, y el override es lo que la esconde. Se
+   * purga cuando el flujo la trae resuelta o la foto deja de devolverla
+   * (`E05-REQ-36`).
+   */
+  useEffect(() => {
+    if (Object.keys(resolvedAlerts).length === 0) return;
+    const photoIds = serverAlerts === null ? null : new Set(serverAlerts.map((alert) => alert.id));
+    const live = new Map(stream.alerts.map((alert) => [alert.id, alert]));
+    setResolvedAlerts((previous) => {
+      let changed = false;
+      const next: Record<string, TelemetryAlert> = {};
+      for (const [id, alert] of Object.entries(previous)) {
+        const liveAlert = live.get(id);
+        const activeInStream = liveAlert !== undefined && liveAlert.status === 'activa';
+        const activeInPhoto = photoIds !== null && photoIds.has(id);
+        if (activeInStream || activeInPhoto) {
+          next[id] = alert;
+        } else {
+          changed = true;
+        }
+      }
+      return changed ? next : previous;
+    });
+  }, [stream.alerts, resolvedAlerts, serverAlerts]);
+
+  const alerts = useMemo(() => {
+    const overlay = (alert: TelemetryAlert) => resolvedAlerts[alert.id] ?? alert;
+    return reconcileAlerts(
+      (serverAlerts ?? []).map(overlay),
+      stream.alerts.map(overlay),
+    );
+  }, [stream.alerts, resolvedAlerts, serverAlerts]);
 
   const resolveAlert = useCallback(
     async (alert: TelemetryAlert, resolution: 'atendido' | 'falso_positivo') => {
@@ -278,6 +425,14 @@ export function MonitoreoPage() {
           note: note.length > 0 ? note : null,
         });
         setResolvedAlerts((previous) => ({ ...previous, [alert.id]: updated }));
+        // La foto local deja de devolver la alerta y el conteo del backend baja
+        // con la decisión tomada aquí; la próxima lectura confirma ambos.
+        setServerAlerts((previous) =>
+          previous === null ? previous : previous.filter((row) => row.id !== alert.id),
+        );
+        setAlertCount((previous) =>
+          previous === null ? previous : Math.max(0, previous - 1),
+        );
         setAlertNotes((previous) => {
           const next = { ...previous };
           delete next[alert.id];
@@ -293,6 +448,12 @@ export function MonitoreoPage() {
   );
 
   const activeAlerts = alerts.length;
+  /**
+   * El badge es el conteo del backend (`counts.activa`, que cuenta todas las
+   * activas y no una página de 500) sin quedar por debajo de lo que el tablero
+   * ya muestra: un delta recién llegado todavía no está en la última lectura.
+   */
+  const badgeAlertCount = Math.max(alertCount ?? 0, activeAlerts);
 
   const handleLogout = async () => {
     await logout();
@@ -421,7 +582,7 @@ export function MonitoreoPage() {
                 data-testid="monitoreo-alerts-count"
                 className="rounded-full bg-[var(--muted)] px-2.5 py-0.5 text-[11px] font-bold text-[var(--ink)]"
               >
-                {alerts.length}
+                {badgeAlertCount}
               </span>
             </div>
 
@@ -440,71 +601,82 @@ export function MonitoreoPage() {
               </p>
             ) : (
               <ul data-testid="monitoreo-alerts-list" className="m-0 list-none p-0">
-                {alerts.map((alert) => (
-                  <li
-                    key={alert.id}
-                    data-testid={`alert-row-${alert.id}`}
-                    className="flex flex-col gap-2 border-b border-[var(--border)] px-4 py-3 last:border-b-0"
-                  >
-                    <div className="flex flex-wrap items-center gap-2">
-                      <span
-                        className={`inline-flex items-center rounded-full px-2.5 py-0.5 text-[11px] font-bold ${alertTone(
-                          alert.type,
-                        )}`}
-                      >
-                        {ALERT_LABELS[alert.type]}
-                      </span>
-                      <span className="font-mono text-[12px] font-semibold text-[var(--ink)]">
-                        {alert.unitCode}
-                      </span>
-                      <span className="tabular-nums text-[12px] text-[var(--ink-muted)]">
-                        {formatClock(alert.originTime, APP_TIMEZONE)}
-                      </span>
-                    </div>
-                    {user?.role === 'supervisor' ? (
+                {alerts.map((alert) => {
+                  const detail = alertDetail(alert);
+                  return (
+                    <li
+                      key={alert.id}
+                      data-testid={`alert-row-${alert.id}`}
+                      className="flex flex-col gap-2 border-b border-[var(--border)] px-4 py-3 last:border-b-0"
+                    >
                       <div className="flex flex-wrap items-center gap-2">
-                        <input
-                          type="text"
-                          aria-label={`Nota para ${ALERT_LABELS[alert.type]} de ${alert.unitCode}`}
-                          data-testid={`alert-note-${alert.id}`}
-                          value={alertNotes[alert.id] ?? ''}
-                          onChange={(event) =>
-                            setAlertNotes((previous) => ({
-                              ...previous,
-                              [alert.id]: event.target.value,
-                            }))
-                          }
-                          placeholder="Nota (opcional)"
-                          maxLength={500}
-                          className="gk-focus h-8 min-w-[160px] flex-1 rounded-[8px] border border-[var(--border)] bg-[var(--card)] px-2 text-[12.5px] text-[var(--ink)]"
-                        />
-                        <button
-                          type="button"
-                          data-testid={`alert-atendido-${alert.id}`}
-                          onClick={() => void resolveAlert(alert, 'atendido')}
-                          disabled={resolvingAlertId === alert.id}
-                          className="gk-focus h-8 cursor-pointer rounded-[8px] bg-[var(--primary)] px-2.5 text-[12.5px] font-semibold text-[var(--primary-fg)] disabled:cursor-default disabled:opacity-60"
+                        <span
+                          className={`inline-flex items-center rounded-full px-2.5 py-0.5 text-[11px] font-bold ${alertTone(
+                            alert.type,
+                          )}`}
                         >
-                          Atender
-                        </button>
-                        <button
-                          type="button"
-                          data-testid={`alert-falso-${alert.id}`}
-                          onClick={() => void resolveAlert(alert, 'falso_positivo')}
-                          disabled={resolvingAlertId === alert.id}
-                          className="gk-focus h-8 cursor-pointer rounded-[8px] border border-[var(--border)] bg-[var(--card)] px-2.5 text-[12.5px] font-semibold text-[var(--ink)] disabled:cursor-default disabled:opacity-60"
-                        >
-                          Falso positivo
-                        </button>
+                          {ALERT_LABELS[alert.type]}
+                        </span>
+                        <span className="font-mono text-[12px] font-semibold text-[var(--ink)]">
+                          {alert.unitCode}
+                        </span>
+                        <span className="tabular-nums text-[12px] text-[var(--ink-muted)]">
+                          {formatClock(alert.originTime, APP_TIMEZONE)}
+                        </span>
                       </div>
-                    ) : (
-                      // El dueño lee el tablero; resolver es del supervisor.
-                      <p className="m-0 text-[12px] text-[var(--ink-muted)]">
-                        Solo el supervisor resuelve las alertas.
-                      </p>
-                    )}
-                  </li>
-                ))}
+                      {detail !== null && (
+                        <p
+                          data-testid={`alert-detail-${alert.id}`}
+                          className="m-0 text-[12.5px] text-[var(--ink-muted)]"
+                        >
+                          {detail}
+                        </p>
+                      )}
+                      {user?.role === 'supervisor' ? (
+                        <div className="flex flex-wrap items-center gap-2">
+                          <input
+                            type="text"
+                            aria-label={`Nota para ${ALERT_LABELS[alert.type]} de ${alert.unitCode}`}
+                            data-testid={`alert-note-${alert.id}`}
+                            value={alertNotes[alert.id] ?? ''}
+                            onChange={(event) =>
+                              setAlertNotes((previous) => ({
+                                ...previous,
+                                [alert.id]: event.target.value,
+                              }))
+                            }
+                            placeholder="Nota (opcional)"
+                            maxLength={500}
+                            className="gk-focus h-8 min-w-[160px] flex-1 rounded-[8px] border border-[var(--border)] bg-[var(--card)] px-2 text-[12.5px] text-[var(--ink)]"
+                          />
+                          <button
+                            type="button"
+                            data-testid={`alert-atendido-${alert.id}`}
+                            onClick={() => void resolveAlert(alert, 'atendido')}
+                            disabled={resolvingAlertId === alert.id}
+                            className="gk-focus h-8 cursor-pointer rounded-[8px] bg-[var(--primary)] px-2.5 text-[12.5px] font-semibold text-[var(--primary-fg)] disabled:cursor-default disabled:opacity-60"
+                          >
+                            Atender
+                          </button>
+                          <button
+                            type="button"
+                            data-testid={`alert-falso-${alert.id}`}
+                            onClick={() => void resolveAlert(alert, 'falso_positivo')}
+                            disabled={resolvingAlertId === alert.id}
+                            className="gk-focus h-8 cursor-pointer rounded-[8px] border border-[var(--border)] bg-[var(--card)] px-2.5 text-[12.5px] font-semibold text-[var(--ink)] disabled:cursor-default disabled:opacity-60"
+                          >
+                            Falso positivo
+                          </button>
+                        </div>
+                      ) : (
+                        // El dueño lee el tablero; resolver es del supervisor.
+                        <p className="m-0 text-[12px] text-[var(--ink-muted)]">
+                          Solo el supervisor resuelve las alertas.
+                        </p>
+                      )}
+                    </li>
+                  );
+                })}
               </ul>
             )}
           </section>

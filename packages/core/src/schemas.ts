@@ -1679,6 +1679,12 @@ export const AlertListQuerySchema = z.object({
   since: z
     .string()
     .regex(/^\d+$/, 'El cursor debe ser un entero no negativo.')
+    // Un `seq` es un `BIGINT` que el lector compara en JavaScript: más allá de
+    // `Number.MAX_SAFE_INTEGER` el cursor deja de ser exacto y una página podría
+    // perder filas. Un cursor imposible es un `400`, no una consulta rara.
+    .refine((value) => value.length <= 18 && Number.isSafeInteger(Number(value)), {
+      message: 'El cursor debe ser un entero seguro de hasta 18 dígitos.',
+    })
     .optional(),
   limit: z.coerce.number().int().min(1).max(500).optional().default(100),
 });

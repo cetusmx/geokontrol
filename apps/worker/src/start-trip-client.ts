@@ -6,7 +6,9 @@ import type { StartTripSignal } from '@geokontrol/telemetry';
  * El barrido corre en otro proceso y no puede abrir la transacción del viaje:
  * pide el arranque por el contrato interno con `X-Internal-Token`, igual que lo
  * haría cualquier otro consumidor. Un fallo aquí no revierte el punto —ya está
- * confirmado— y el siguiente punto de la unidad vuelve a intentarlo.
+ * confirmado—; el siguiente punto de la unidad lo reintenta y, si ya no hay
+ * siguiente punto, lo recupera el trabajo horario de arranques pendientes
+ * (`runPendingStartCheck`, E05-REQ-38).
  */
 
 export interface StartTripNotifierConfig {
@@ -18,7 +20,16 @@ export interface StartTripNotifierConfig {
   timeoutMs?: number;
 }
 
-export type StartTripNotifier = (signal: StartTripSignal) => Promise<void>;
+export type StartTripNotifier = (signal: StartTripSignal) => Promise<StartTripOutcome>;
+
+/**
+ * Respuesta de la costura: `started` es la confirmación de E02. Un `200` con
+ * `started: false` es una llamada correcta que no arrancó nada —viaje de otro
+ * día, unidad sin viaje abierto— y el llamador no debe contarla como arranque.
+ */
+export interface StartTripOutcome {
+  started: boolean;
+}
 
 const DEFAULT_TIMEOUT_MS = 5000;
 
@@ -27,7 +38,7 @@ export function createStartTripNotifier(config: StartTripNotifierConfig): StartT
   const timeoutMs = config.timeoutMs ?? DEFAULT_TIMEOUT_MS;
   const url = `${config.baseUrl.replace(/\/+$/, '')}/api/v1/internal/dispatch/trips/start-by-unit`;
 
-  return async (signal: StartTripSignal): Promise<void> => {
+  return async (signal: StartTripSignal): Promise<StartTripOutcome> => {
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), timeoutMs);
     try {
@@ -47,6 +58,8 @@ export function createStartTripNotifier(config: StartTripNotifierConfig): StartT
       if (!response.ok) {
         throw new Error(`start-by-unit respondió ${response.status}`);
       }
+      const payload = (await response.json().catch(() => null)) as { started?: unknown } | null;
+      return { started: payload?.started === true };
     } finally {
       clearTimeout(timer);
     }

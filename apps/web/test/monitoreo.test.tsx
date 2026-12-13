@@ -107,9 +107,17 @@ function alertRecord(overrides: Partial<TelemetryAlert> & { id: string }): Telem
 function mockMe(
   role: 'supervisor' | 'dueno' | 'vendedor' = 'supervisor',
   fleet: UnitLive[] | null = null,
-  options: { onResolve?: (id: string, body: unknown) => Response } = {},
-): { fleet: UnitLive[] | null; calls: number } {
-  const state: { fleet: UnitLive[] | null; calls: number } = { fleet, calls: 0 };
+  options: {
+    onResolve?: (id: string, body: unknown) => Response;
+    /** Foto de `GET /telemetry/alerts`; sin ella la lectura falla (404). */
+    alerts?: TelemetryAlert[];
+  } = {},
+): { fleet: UnitLive[] | null; calls: number; alertCalls: number } {
+  const state: { fleet: UnitLive[] | null; calls: number; alertCalls: number } = {
+    fleet,
+    calls: 0,
+    alertCalls: 0,
+  };
   vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
     const url = String(input);
     if (url.endsWith('/auth/me')) {
@@ -141,6 +149,16 @@ function mockMe(
     if (url.includes('/telemetry/alerts/') && url.endsWith('/resolve') && options.onResolve) {
       const id = url.split('/telemetry/alerts/')[1]!.split('/')[0]!;
       return options.onResolve(id, init?.body ? JSON.parse(String(init.body)) : null);
+    }
+    if (url.includes('/telemetry/alerts') && !url.includes('/resolve')) {
+      state.alertCalls += 1;
+      if (options.alerts === undefined) {
+        return jsonResponse({ code: 'NOT_FOUND', message: 'sin alertas' }, 404);
+      }
+      return jsonResponse({
+        items: options.alerts,
+        counts: { activa: options.alerts.length },
+      });
     }
     return jsonResponse({}, 404);
   });
@@ -627,6 +645,133 @@ describe('E05-S2 mapa en vivo', () => {
     expect(screen.queryByTestId('alert-falso-alert-owner-1')).toBeNull();
     expect(screen.queryByTestId('alert-note-alert-owner-1')).toBeNull();
     expect(screen.getByText('Solo el supervisor resuelve las alertas.')).toBeInTheDocument();
+  });
+
+  it('reconcilia la lista con el backend al montar y al reconectar, y muestra el detalle de cada alerta (E05-REQ-35, E05-REQ-36)', async () => {
+    const corridor = alertRecord({
+      id: 'alert-1',
+      type: 'salida_de_corredor',
+      unitCode: 'M-01',
+      originTime: '2026-12-11T20:00:00.000Z',
+      seq: 11,
+      detail: { distanceM: 230, corridorWidthM: 500, routeVersion: 2 },
+    });
+    const delayed = alertRecord({
+      id: 'alert-2',
+      type: 'demora',
+      unitCode: 'M-02',
+      originTime: '2026-12-11T20:30:00.000Z',
+      seq: 12,
+      detail: { etaAt: '2026-12-11T20:10:00.000Z', delayMinutes: 35 },
+    });
+    // La hora llega de una columna `TIME`, con segundos.
+    const fromBackend = alertRecord({
+      id: 'alert-server-1',
+      type: 'corralon_fuera_de_hora',
+      unitCode: 'M-03',
+      originTime: '2026-12-11T20:15:00.000Z',
+      seq: 13,
+      detail: { expectedArrival: '20:00:00', toleranceMinutes: 90, date: '2026-12-11' },
+    });
+    const backendAlerts = [corridor, delayed, fromBackend];
+    const state = mockMe('supervisor', [], { alerts: backendAlerts });
+    renderMonitoreo();
+    const source = await waitFor(() => FakeEventSource.last(), { timeout: 5000 });
+
+    act(() => {
+      source.emit('snapshot', { ...snapshot([], 12), alerts: [delayed, corridor] });
+    });
+
+    // La lista es la del backend más lo que el flujo conoce, en orden de origen.
+    await waitFor(
+      () => expect(screen.getByTestId('monitoreo-alert-count')).toHaveTextContent('3'),
+      { timeout: 5000 },
+    );
+    const rows = within(screen.getByTestId('monitoreo-alerts-list')).getAllByTestId(/^alert-row-/);
+    expect(rows.map((row) => row.getAttribute('data-testid'))).toEqual([
+      'alert-row-alert-1',
+      'alert-row-alert-server-1',
+      'alert-row-alert-2',
+    ]);
+    // El badge es el conteo que publica el backend (`counts.activa`).
+    expect(screen.getByTestId('monitoreo-alerts-count')).toHaveTextContent('3');
+    expect(state.alertCalls).toBeGreaterThan(0);
+
+    // El detalle que sustenta la decisión sale de `alerts.detail`.
+    expect(screen.getByTestId('alert-detail-alert-1')).toHaveTextContent(
+      'a 230 m del corredor de 500 m',
+    );
+    expect(screen.getByTestId('alert-detail-alert-1')).toHaveTextContent('ruta v2');
+    expect(screen.getByTestId('alert-detail-alert-2')).toHaveTextContent('35 min de retraso');
+    // La hora esperada se pinta sin segundos.
+    expect(screen.getByTestId('alert-detail-alert-server-1')).toHaveTextContent(
+      'sin entrada al corralón desde las 20:00 y 90 min de tolerancia',
+    );
+    expect(screen.getByTestId('alert-detail-alert-server-1')).not.toHaveTextContent('20:00:00');
+
+    // Al reconectar, la lectura del backend recupera lo que el flujo perdió.
+    backendAlerts.length = 0;
+    act(() => {
+      source.emit('error', {});
+    });
+    await waitFor(
+      () => expect(screen.queryByTestId('alert-row-alert-server-1')).toBeNull(),
+      { timeout: 5000 },
+    );
+    // Las dos que el flujo conoce siguen ahí y el conteo del backend las refleja.
+    expect(screen.getByTestId('monitoreo-alert-count')).toHaveTextContent('2');
+    expect(screen.getByTestId('monitoreo-alerts-count')).toHaveTextContent('2');
+    expect(state.alertCalls).toBeGreaterThan(1);
+  });
+
+  it('resuelve una alerta que solo trajo la foto y no la deja reaparecer (E05-REQ-36)', async () => {
+    const photoOnly = alertRecord({
+      id: 'alert-photo-1',
+      type: 'demora',
+      unitCode: 'M-01',
+      originTime: '2026-12-11T20:30:00.000Z',
+      seq: 12,
+      detail: { etaAt: '2026-12-11T20:10:00.000Z', delayMinutes: 35 },
+    });
+    const backendAlerts = [photoOnly];
+    const state = mockMe('supervisor', [], {
+      alerts: backendAlerts,
+      onResolve: (id) => {
+        // El backend resuelve: la próxima lectura ya no la devuelve.
+        backendAlerts.length = 0;
+        return jsonResponse({
+          ...alertRecord({ id }),
+          status: 'resuelta',
+          resolvedAt: new Date().toISOString(),
+          resolvedBy: '01950000-0000-7000-8000-000000000001',
+          seq: 40,
+        });
+      },
+    });
+    renderMonitoreo();
+    const source = await waitFor(() => FakeEventSource.last(), { timeout: 5000 });
+
+    // La alerta llegó solo por `GET /telemetry/alerts`: el flujo no la conoce.
+    act(() => {
+      source.emit('snapshot', snapshot([], 11));
+    });
+    await waitFor(() => expect(screen.getByTestId('alert-row-alert-photo-1')).toBeInTheDocument(), {
+      timeout: 5000,
+    });
+    expect(screen.getByTestId('monitoreo-alerts-count')).toHaveTextContent('1');
+
+    act(() => {
+      screen.getByTestId('alert-atendido-alert-photo-1').click();
+    });
+
+    // Desaparece y no vuelve: el override se conserva mientras la foto la
+    // devolvía y se purga cuando deja de hacerlo.
+    await waitFor(() => expect(screen.queryByTestId('alert-row-alert-photo-1')).toBeNull(), {
+      timeout: 5000,
+    });
+    expect(screen.getByTestId('monitoreo-alerts-count')).toHaveTextContent('0');
+    expect(screen.getByText('Sin alertas activas.')).toBeInTheDocument();
+    expect(state.alertCalls).toBeGreaterThan(0);
   });
 
   it('declara el flujo no disponible sin reintentar para siempre y deja reintentar (E05-REQ-24)', async () => {

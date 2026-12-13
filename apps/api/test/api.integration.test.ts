@@ -11,6 +11,7 @@ import { hashPassword } from '../src/auth/password.js';
 import { seedInitialAdmin } from '../src/admin/seed.js';
 import { getTodayInTimezone } from '@geokontrol/core';
 import { ensureTelemetryPartitions, normalizeAndStore } from '@geokontrol/telemetry';
+import { runCorralonCheck } from '../../worker/src/daily.js';
 
 const REPO_ROOT = path.resolve(import.meta.dirname, '../../..');
 const MIGRATIONS_DIR = path.join(REPO_ROOT, 'infra', 'migrations');
@@ -59,6 +60,7 @@ const MIGRATION_FILES = [
   { version: '202612110004', file: '202612110004_telemetry_geofences_alerts.sql' },
   { version: '202612110005', file: '202612110005_geofences_active_corralon.sql' },
   { version: '202612110006', file: '202612110006_telemetry_settings.sql' },
+  { version: '202612110007', file: '202612110007_trip_live_next_stop_fk.sql' },
 ] as const;
 
 describe.skipIf(!TEST_DB_URL)('PostgreSQL 18 integration & concurrency suite', () => {
@@ -6459,6 +6461,109 @@ describe.skipIf(!TEST_DB_URL)('PostgreSQL 18 integration & concurrency suite', (
         expect(afterReturn[0]!.resolution_note).toBeTruthy();
       });
 
+      it('concluye la cancelación con la parada referenciada por trip_live y deja la proyección sin parada (E05-REQ-30)', async () => {
+        const unitId = await createUnitWithDevice('TEL-GEO-08', '356938035643847');
+        const startedAt = new Date(Date.now() - 30 * 60_000);
+        const tripId = await createTrip({
+          unitId,
+          status: 'en_curso',
+          plannedDepartureAt: startedAt,
+          startedAt,
+        });
+        await addRoute(tripId, 1, [
+          { lat: 21.1, lng: -101.68 },
+          { lat: 21.14, lng: -101.68 },
+        ]);
+        const stopId = await addStop(tripId, 1, 21.12, -101.68, null);
+
+        // Un pedido real del mostrador: el pin validado y el pedido guardado.
+        const pin = await app.inject({
+          method: 'POST',
+          url: '/api/v1/orders/validate-pin',
+          cookies: { [SESSION_COOKIE_NAME]: vendorCookie },
+          payload: { lat: 21.12, lng: -101.68 },
+        });
+        expect(pin.statusCode).toBe(200);
+        const created = await app.inject({
+          method: 'POST',
+          url: '/api/v1/orders',
+          cookies: { [SESSION_COOKIE_NAME]: vendorCookie },
+          payload: {
+            erpFolio: `GEO-LIVE-${Date.now()}`,
+            probableDeliveryDate: getTodayInTimezone(TZ),
+            customerName: 'Ferretera de la Parada Proyectada',
+            deliveryAddressText: 'Calle Proyección 8',
+            contactPhone: '477 555 0808',
+            deliveryWindowText: '09:00 a 13:00',
+            lat: 21.12,
+            lng: -101.68,
+            validationId: pin.json().validationId,
+          },
+        });
+        expect(created.statusCode, JSON.stringify(created.json())).toBe(201);
+        const orderId = created.json().order.id as string;
+        await pool.query(
+          `INSERT INTO trip_stop_orders (trip_stop_id, order_id) VALUES ($1, $2)`,
+          [stopId, orderId],
+        );
+        await pool.query(`UPDATE orders SET status = 'cancelacion_solicitada' WHERE id = $1`, [
+          orderId,
+        ]);
+
+        // La proyección apunta a esa parada, como después de la primera
+        // evaluación de geocercas.
+        const seqRes = await pool.query<{ last_seq: string }>(
+          `UPDATE telemetry_stream_seq SET last_seq = last_seq + 1 WHERE id = 1 RETURNING last_seq`,
+        );
+        await pool.query(
+          `INSERT INTO trip_live (trip_id, next_stop_id, seq) VALUES ($1, $2, $3)`,
+          [tripId, stopId, Number(seqRes.rows[0]!.last_seq)],
+        );
+
+        // Una demora real de esa parada: la alerta también la referencia.
+        const alertSeq = await pool.query<{ last_seq: string }>(
+          `UPDATE telemetry_stream_seq SET last_seq = last_seq + 1 WHERE id = 1 RETURNING last_seq`,
+        );
+        const demora = await pool.query<{ id: string }>(
+          `INSERT INTO alerts (
+             type, unit_id, trip_id, trip_stop_id, origin_time, dedupe_key, detail, seq
+           )
+           VALUES ('demora', $1, $2, $3, now(), $4, '{}'::jsonb, $5)
+           RETURNING id`,
+          [unitId, tripId, stopId, `demora:${tripId}:${stopId}`, Number(alertSeq.rows[0]!.last_seq)],
+        );
+
+        const concluded = await app.inject({
+          method: 'POST',
+          url: `/api/v1/dispatch/trips/${tripId}/conclude-cancellation`,
+          cookies: { [SESSION_COOKIE_NAME]: supervisorCookie },
+          payload: { orderId, reason: 'El cliente canceló la compra' },
+        });
+        // Antes de la llave blanda esto era una violación de llave foránea.
+        expect(concluded.statusCode, JSON.stringify(concluded.json())).toBe(200);
+
+        const live = await pool.query<{ next_stop_id: string | null }>(
+          `SELECT next_stop_id FROM trip_live WHERE trip_id = $1`,
+          [tripId],
+        );
+        expect(live.rows[0]!.next_stop_id).toBeNull();
+
+        const stops = await pool.query<{ total: string }>(
+          `SELECT count(*)::text AS total FROM trip_stops WHERE trip_id = $1`,
+          [tripId],
+        );
+        expect(Number(stops.rows[0]!.total)).toBe(0);
+
+        // La demora sobrevive sin parada: la decisión no se pierde porque el
+        // plan cambió.
+        const demoraAfter = await pool.query<{
+          trip_stop_id: string | null;
+          status: string;
+        }>(`SELECT trip_stop_id, status FROM alerts WHERE id = $1`, [demora.rows[0]!.id]);
+        expect(demoraAfter.rows[0]!.trip_stop_id).toBeNull();
+        expect(demoraAfter.rows[0]!.status).toBe('activa');
+      });
+
       it('registra entrada y salida de la parada sin mover el pedido y resuelve su demora (E05-REQ-26, E05-REQ-27, E05-REQ-30, E05-REQ-31)', async () => {
         const unitId = await createUnitWithDevice('TEL-GEO-05', '356938035643844');
         const startedAt = new Date(Date.now() - 90 * 60_000);
@@ -6699,6 +6804,105 @@ describe.skipIf(!TEST_DB_URL)('PostgreSQL 18 integration & concurrency suite', (
           payload: { resolution: 'atendido' },
         });
         expect(ownerWrite.statusCode).toBe(403);
+      });
+
+      it('abre una sola vez el aviso nocturno por unidad y día y no lo silencia sin la entrada de la estancia (E05-REQ-33, KR-3.2)', async () => {
+        expect(corralonId).not.toBeNull();
+        const previous = await pool.query<{ expected: string; tolerance: number }>(
+          `SELECT corralon_expected_arrival::text AS expected,
+                  corralon_tolerance_minutes AS tolerance
+             FROM company_settings
+            WHERE id = 1`,
+        );
+        // El plazo se corre a la medianoche para que el chequeo corra siempre
+        // después de la hora esperada, sin depender de la hora de la corrida.
+        await pool.query(
+          `UPDATE company_settings
+              SET corralon_expected_arrival = '00:00',
+                  corralon_tolerance_minutes = 0
+            WHERE id = 1`,
+        );
+
+        try {
+          const now = new Date();
+          const localDate = getTodayInTimezone(TZ, now);
+          const single = await createUnitWithDevice('TEL-GEO-09', '356938035643848');
+          const confirmed = await createUnitWithDevice('TEL-GEO-10', '356938035643849');
+          const stale = await createUnitWithDevice('TEL-GEO-11', '356938035643850');
+          const since = new Date(now.getTime() - 30 * 60_000);
+
+          // Dentro pero sin la `entrada` de la estancia: los cinco minutos no se
+          // cumplieron y la noche no está registrada.
+          await pool.query(
+            `INSERT INTO unit_geofence_state (unit_id, geofence_key, inside, since, evidence_count)
+             VALUES ($1, $2, true, $3, 1)`,
+            [single, `corralon:${corralonId}`, since],
+          );
+          // Dos puntos dentro y su entrada escrita: la unidad ya está registrada.
+          await pool.query(
+            `INSERT INTO unit_geofence_state (unit_id, geofence_key, inside, since, evidence_count)
+             VALUES ($1, $2, true, $3, 2)`,
+            [confirmed, `corralon:${corralonId}`, since],
+          );
+          await pool.query(
+            `INSERT INTO geofence_events (
+               unit_id, geofence_kind, geofence_key, event, origin_time, point_id
+             )
+             VALUES ($1, 'corralon', $2, 'entrada', $3, $4)`,
+            [confirmed, `corralon:${corralonId}`, new Date(since.getTime() + 5 * 60_000), crypto.randomUUID()],
+          );
+          // La entrada de una estancia anterior —o de un corralón viejo— no
+          // silencia el aviso de esta estancia: la comparación es contra `since`.
+          const staleKey = `corralon:${crypto.randomUUID()}`;
+          await pool.query(
+            `INSERT INTO unit_geofence_state (unit_id, geofence_key, inside, since, evidence_count)
+             VALUES ($1, $2, true, $3, 2)`,
+            [stale, staleKey, since],
+          );
+          await pool.query(
+            `INSERT INTO geofence_events (
+               unit_id, geofence_kind, geofence_key, event, origin_time, point_id
+             )
+             VALUES ($1, 'corralon', $2, 'entrada', $3, $4)`,
+            [
+              stale,
+              staleKey,
+              new Date(since.getTime() - 24 * 3600_000),
+              crypto.randomUUID(),
+            ],
+          );
+
+          const first = await runCorralonCheck({ pool, appTimezone: TZ, now });
+          expect(first.corralonConfigured).toBe(true);
+          expect(first.tooEarly).toBe(false);
+
+          const dayAlerts = async (unitId: string) => {
+            const res = await pool.query<{ dedupe_key: string; origin_time: Date }>(
+              `SELECT dedupe_key, origin_time FROM alerts WHERE unit_id = $1 AND type = 'corralon_fuera_de_hora'`,
+              [unitId],
+            );
+            return res.rows;
+          };
+
+          const singleAlerts = await dayAlerts(single);
+          expect(singleAlerts).toHaveLength(1);
+          expect(singleAlerts[0]!.dedupe_key).toBe(`corralon:${single}:${localDate}`);
+          expect(await dayAlerts(confirmed)).toHaveLength(0);
+          expect(await dayAlerts(stale)).toHaveLength(1);
+
+          // Repetir el chequeo cada hora no duplica ni reabre.
+          const second = await runCorralonCheck({ pool, appTimezone: TZ, now });
+          expect(second.opened).toBe(0);
+          expect(await dayAlerts(single)).toHaveLength(1);
+        } finally {
+          await pool.query(
+            `UPDATE company_settings
+                SET corralon_expected_arrival = $1,
+                    corralon_tolerance_minutes = $2
+              WHERE id = 1`,
+            [previous.rows[0]?.expected ?? '20:00', previous.rows[0]?.tolerance ?? 90],
+          );
+        }
       });
 
       it('sin corralón no evalúa esa geocerca, no arranca y el estado de ingesta lo declara (E05-REQ-39)', async () => {

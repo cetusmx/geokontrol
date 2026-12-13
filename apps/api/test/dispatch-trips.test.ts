@@ -234,6 +234,17 @@ function createTripPool() {
   const auditEvents: AuditEventRecord[] = [];
   const dispatchEvents: DispatchEventRecord[] = [];
   const notices: NoticeRecord[] = [];
+  const alerts: Array<{
+    id: string;
+    type: string;
+    status: 'activa' | 'resuelta' | 'descartada';
+    unit_id: string;
+    trip_id: string | null;
+    origin_time: Date;
+    dedupe_key: string;
+    seq: number;
+  }> = [];
+  const telemetryPoints: Array<{ unit_id: string; origin_time: Date; valid: boolean }> = [];
   const incidents: Array<{
     incident_type: string;
     severity: string;
@@ -249,6 +260,9 @@ function createTripPool() {
   let txLock: Promise<void> = Promise.resolve();
   // Choque del índice diferible de secuencias: en PostgreSQL revienta al confirmar.
   let commitError: unknown = null;
+  // Falla inyectada del aviso de arranque: el `INSERT` de la alerta revienta una
+  // vez, como una base que no responde, sin tocar la transición del viaje.
+  let alertError: unknown = null;
 
   // Estado en memoria que `ROLLBACK` debe deshacer (el doble no tiene MVCC).
   const snapshotState = () => ({
@@ -1325,13 +1339,46 @@ function createTripPool() {
       return emptyResult(trip ? [{ started_at: trip.started_at }] : []);
     }
     if (normalized.startsWith('SELECT 1 FROM telemetry_points')) {
-      return emptyResult([]);
+      const [unitId, startedAt, windowMinutes] = params as [string, Date, number];
+      const from = new Date(startedAt).getTime() - Number(windowMinutes) * 60_000;
+      const to = new Date(startedAt).getTime();
+      const match = telemetryPoints.some(
+        (point) =>
+          point.unit_id === String(unitId) &&
+          point.valid &&
+          point.origin_time.getTime() >= from &&
+          point.origin_time.getTime() <= to,
+      );
+      return emptyResult(match ? [{ '?column?': 1 }] : []);
     }
     if (normalized.startsWith('UPDATE telemetry_stream_seq')) {
       return emptyResult([{ last_seq: 1 }]);
     }
+    if (normalized.startsWith("SELECT id FROM alerts WHERE status = 'activa'")) {
+      const dedupeKey = String(params[0]);
+      const active = alerts.find(
+        (row) => row.dedupe_key === dedupeKey && row.status === 'activa',
+      );
+      return emptyResult(active ? [{ id: active.id }] : []);
+    }
     if (normalized.startsWith('INSERT INTO alerts')) {
-      return emptyResult([{ id: crypto.randomUUID() }]);
+      if (alertError) {
+        const error = alertError;
+        alertError = null;
+        throw error;
+      }
+      const row = {
+        id: crypto.randomUUID(),
+        type: String(params[0]),
+        status: 'activa' as const,
+        unit_id: String(params[1]),
+        trip_id: params[2] === null ? null : String(params[2]),
+        origin_time: new Date(String(params[4])),
+        dedupe_key: String(params[5]),
+        seq: Number(params[7]),
+      };
+      alerts.push(row);
+      return emptyResult([{ id: row.id }]);
     }
 
     throw new Error(`Unhandled query in trips fake pool: ${normalized}`);
@@ -1357,12 +1404,18 @@ function createTripPool() {
     dispatchEvents,
     incidents,
     notices,
+    alerts,
+    telemetryPoints,
     setCompany(patch: Partial<typeof company>) {
       company = { ...company, ...patch };
     },
     /** Hace que el próximo `COMMIT` reviente como el índice de secuencias. */
     failCommitWith(error: unknown) {
       commitError = error;
+    },
+    /** Hace que el próximo `INSERT INTO alerts` reviente: aviso fallido. */
+    failNextAlert(error: unknown = new Error('telemetry unavailable')) {
+      alertError = error;
     },
     query: (sql: string, params?: unknown[]) => runQuery(sql, params),
     connect: async () => {
@@ -4291,6 +4344,77 @@ describe('E02-S5 auditoría: costura, autoría y forma del viaje', () => {
       const telemetryRecord = ctx.pool.trips.get(telemetry.detail.trip.id)!;
       expect(telemetryRecord.started_at?.toISOString().slice(0, 19)).toBe(telemetryAt.slice(0, 19));
       expect(telemetryRecord.started_by).toBeNull();
+    } finally {
+      await ctx.app.close();
+    }
+  });
+
+  it('evalúa el aviso de arranque mudo en la salida manual, con y sin punto válido (E05-REQ-32)', async () => {
+    const ctx = await setupApp();
+    try {
+      // Sin milisegundos: el doble guarda la hora con la precisión de `String(Date)`.
+      const occurredAt = new Date(Math.floor((Date.now() - 60_000) / 1000) * 1000);
+      const mute = await tripWith(ctx, [{ lat: 21.15, lng: -101.65, folio: 'F-9210' }]);
+      const started = await post(
+        ctx,
+        `/api/v1/dispatch/trips/${mute.detail.trip.id}/depart`,
+        ctx.supervisorCookie,
+        { occurredAt: occurredAt.toISOString() },
+      );
+      expect(started.statusCode).toBe(200);
+      const warning = ctx.pool.alerts.filter(
+        (row) => row.dedupe_key === `arranque:${mute.detail.trip.id}`,
+      );
+      expect(warning).toHaveLength(1);
+      expect(warning[0]!.type).toBe('arranque_sin_telemetria');
+      expect(warning[0]!.unit_id).toBe(mute.unit.id);
+      expect(warning[0]!.origin_time.toISOString()).toBe(occurredAt.toISOString());
+
+      // Con un punto válido en los treinta minutos previos no hay aviso.
+      const heard = await tripWith(ctx, [{ lat: 21.25, lng: -101.75, folio: 'F-9211' }]);
+      const heardAt = new Date(Math.floor((Date.now() - 30_000) / 1000) * 1000);
+      ctx.pool.telemetryPoints.push({
+        unit_id: heard.unit.id,
+        origin_time: new Date(heardAt.getTime() - 2 * 60_000),
+        valid: true,
+      });
+      const second = await post(
+        ctx,
+        `/api/v1/dispatch/trips/${heard.detail.trip.id}/depart`,
+        ctx.supervisorCookie,
+        { occurredAt: heardAt.toISOString() },
+      );
+      expect(second.statusCode).toBe(200);
+      expect(
+        ctx.pool.alerts.filter((row) => row.dedupe_key === `arranque:${heard.detail.trip.id}`),
+      ).toHaveLength(0);
+    } finally {
+      await ctx.app.close();
+    }
+  });
+
+  it('la costura devuelve el arranque de E02 aunque falle el aviso de arranque mudo (E05-REQ-32)', async () => {
+    const ctx = await setupApp();
+    try {
+      const trip = await tripWith(ctx, [{ lat: 21.15, lng: -101.65, folio: 'F-9212' }]);
+      const occurredAt = new Date(Date.now() - 45_000);
+      ctx.pool.failNextAlert();
+
+      const seam = await postInternal<{ started: boolean; trip: { tripId: string } | null }>(
+        ctx,
+        '/api/v1/internal/dispatch/trips/start-by-unit',
+        { unitId: trip.unit.id, occurredAt: occurredAt.toISOString() },
+        INTERNAL_TOKEN,
+      );
+
+      // El aviso es de E05: su fallo no convierte en `500` una salida que ya
+      // ocurrió ni revierte la transición.
+      expect(seam.statusCode).toBe(200);
+      expect(seam.body.started).toBe(true);
+      expect(ctx.pool.trips.get(trip.detail.trip.id)!.status).toBe('en_curso');
+      expect(
+        ctx.pool.alerts.filter((row) => row.dedupe_key === `arranque:${trip.detail.trip.id}`),
+      ).toHaveLength(0);
     } finally {
       await ctx.app.close();
     }

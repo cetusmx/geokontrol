@@ -593,8 +593,9 @@ export const api = {
   },
 
   /**
-   * Alertas del tablero (`GET /telemetry/alerts`). El flujo ya trae las activas
-   * al abrir; esta lectura sirve para reconciliar el conteo y la lista.
+   * Alertas del tablero (`GET /telemetry/alerts`). El flujo trae las activas al
+   * abrir; esta lectura reconcilia la lista y el conteo al montar y al
+   * reconectar, cuando un delta se pudo perder (`E05-REQ-35`).
    */
   listTelemetryAlerts(
     params: { status?: 'activa' | 'resuelta' | 'descartada'; since?: number; limit?: number } = {},

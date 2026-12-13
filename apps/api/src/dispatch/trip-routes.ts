@@ -375,6 +375,13 @@ export async function tripRoutes(
         unitId: request.body.unitId.toLowerCase(),
         occurredAt: new Date(request.body.occurredAt),
         appTimezone: options.appTimezone,
+        // El aviso es de E05: si falla, la respuesta sigue siendo la del
+        // arranque de E02 y el fallo queda en el log (E05-REQ-32).
+        onWarnError: (error) =>
+          request.log.error(
+            { err: error, unitId: request.body.unitId },
+            'start trip warning failed',
+          ),
       });
     },
   );

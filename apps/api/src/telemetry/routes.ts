@@ -450,6 +450,13 @@ export async function telemetryRoutes(
               unitId: stored.startTrip.unitId,
               occurredAt: stored.startTrip.occurredAt,
               appTimezone: options.appTimezone,
+              // Un fallo del aviso no convierte en error el punto confirmado ni
+              // el arranque: solo queda registrado (E05-REQ-32, INV-3).
+              onWarnError: (error) =>
+                request.log.error(
+                  { err: error, unitId: stored.startTrip!.unitId },
+                  'telemetry start trip warning failed',
+                ),
             });
           } catch (error) {
             request.log.error(

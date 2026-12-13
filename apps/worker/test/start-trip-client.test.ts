@@ -20,12 +20,16 @@ describe('createStartTripNotifier', () => {
       token: 'secreto',
       fetch: (async (input: RequestInfo | URL, init?: RequestInit) => {
         calls.push({ url: String(input), init: init ?? {} });
-        return new Response('{}', { status: 200 });
+        return new Response(JSON.stringify({ started: true, trip: null }), { status: 200 });
       }) as typeof fetch,
     });
 
-    await notifier({ unitId: UNIT, occurredAt: new Date('2026-12-11T17:00:00.000Z') });
+    const outcome = await notifier({
+      unitId: UNIT,
+      occurredAt: new Date('2026-12-11T17:00:00.000Z'),
+    });
 
+    expect(outcome).toEqual({ started: true });
     expect(calls).toHaveLength(1);
     expect(calls[0]!.url).toBe(
       'http://api:3000/api/v1/internal/dispatch/trips/start-by-unit',
@@ -39,6 +43,21 @@ describe('createStartTripNotifier', () => {
       unitId: UNIT,
       occurredAt: '2026-12-11T17:00:00.000Z',
     });
+  });
+
+  it('reports started false when the seam answers 2xx without a start', async () => {
+    const notifier = createStartTripNotifier({
+      baseUrl: 'http://api:3000',
+      token: 'secreto',
+      fetch: (async () =>
+        new Response(JSON.stringify({ started: false, trip: null }), {
+          status: 200,
+        })) as typeof fetch,
+    });
+
+    await expect(
+      notifier({ unitId: UNIT, occurredAt: new Date('2026-12-11T17:00:00.000Z') }),
+    ).resolves.toEqual({ started: false });
   });
 
   it('throws when the api answers non-2xx', async () => {

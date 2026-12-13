@@ -15,6 +15,8 @@ const TRIP = '01960000-0000-7000-8000-000000000002';
 const CORRALON = '01960000-0000-7000-8000-000000000003';
 const STOP_1 = '01960000-0000-7000-8000-000000000004';
 const STOP_2 = '01960000-0000-7000-8000-000000000005';
+const STOP_3 = '01960000-0000-7000-8000-000000000006';
+const STOP_MEAL = '01960000-0000-7000-8000-000000000007';
 const TZ = 'America/Mexico_City';
 
 const CENTER = { lat: 21.1219, lng: -101.6824 };
@@ -872,5 +874,67 @@ describe('evaluateGeofences — parada y demora (E05-REQ-26, E05-REQ-30, E05-REQ
       appTimezone: TZ,
     });
     expect(late.activeAlerts()).toHaveLength(1);
+  });
+
+  it('takes the next stop with a pin by sequence when next_stop_id points to a stop without one (E05-REQ-30)', async () => {
+    const meal: StopRecord = {
+      id: STOP_MEAL,
+      sequence: 2,
+      trip_id: TRIP,
+      lat: null,
+      lng: null,
+      eta_at: null,
+    };
+    const stopThree: StopRecord = {
+      id: STOP_3,
+      sequence: 3,
+      trip_id: TRIP,
+      lat: 21.15,
+      lng: -101.7,
+      eta_at: null,
+    };
+    const fake = createFake({
+      trip: corridorTrip(),
+      route: straightRoute(),
+      stops: [stopOne, meal, stopThree],
+      liveNextStopId: STOP_MEAL,
+    });
+
+    await evaluateGeofences(fake, pointAt(new Date('2026-12-11T21:20:00.000Z'), 21.1501, -101.7001), {
+      appTimezone: TZ,
+    });
+
+    // Se avanzó a la 3, no se retrocedió a la 1 (que era la primera con pin).
+    expect(fake.entries(`parada:${STOP_3}`)).toHaveLength(1);
+    expect(fake.entries(`parada:${STOP_1}`)).toHaveLength(0);
+    // Después de la última con pin no hay siguiente: no se reabre la primera.
+    expect(fake.live.get(TRIP)).toBeNull();
+  });
+
+  it('starts from the first routable stop only when there is no live row, and never guesses an unknown id', async () => {
+    const first = createFake({
+      trip: corridorTrip(),
+      route: straightRoute(),
+      stops: [stopOne, stopTwo],
+    });
+    await evaluateGeofences(first, pointAt(new Date('2026-12-11T21:05:00.000Z'), 21.1201, -101.6801), {
+      appTimezone: TZ,
+    });
+    expect(first.entries(`parada:${STOP_1}`)).toHaveLength(1);
+    expect(first.live.get(TRIP)).toBe(STOP_2);
+
+    // Un id que no está en el plan no se interpreta como «vuelve a la primera».
+    const unknown = '01960000-0000-7000-8000-0000000000ff';
+    const stray = createFake({
+      trip: corridorTrip(),
+      route: straightRoute(),
+      stops: [stopOne, stopTwo],
+      liveNextStopId: unknown,
+    });
+    await evaluateGeofences(stray, pointAt(new Date('2026-12-11T21:05:00.000Z'), 21.1201, -101.6801), {
+      appTimezone: TZ,
+    });
+    expect(stray.entries()).toHaveLength(0);
+    expect(stray.live.get(TRIP)).toBe(unknown);
   });
 });

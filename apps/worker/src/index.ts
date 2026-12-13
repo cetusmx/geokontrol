@@ -2,7 +2,7 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import { Pool } from 'pg';
 import { DEFAULT_APP_TIMEZONE, SWEEP_INTERVAL_MINUTES } from '@geokontrol/telemetry';
-import { runCorralonCheck } from './daily.js';
+import { runCorralonCheck, runPendingStartCheck } from './daily.js';
 import { runPartitionMaintenance } from './partitions.js';
 import { runSweepOnce } from './sweep.js';
 import { createStartTripNotifierFromEnv } from './start-trip-client.js';
@@ -112,6 +112,28 @@ async function main(): Promise<void> {
     }
   };
 
+  /**
+   * Arranques que se perdieron cuando la API no respondió después de registrar
+   * la salida del corralón (`E05-REQ-38`). Sin costura configurada no hay a
+   * quién pedírselo: el barrido tampoco arranca viajes en ese caso.
+   */
+  const pendingStarts = async (): Promise<void> => {
+    if (!startTripNotifier) return;
+    try {
+      await runPendingStartCheck({
+        pool,
+        appTimezone,
+        notifier: startTripNotifier,
+        log: (extra) => log('info', 'telemetry_pending_start', extra),
+      });
+    } catch (err) {
+      // La evidencia sigue en la base: el siguiente chequeo vuelve a intentarlo.
+      log('error', 'telemetry_pending_start_crashed', {
+        message: err instanceof Error ? err.message : String(err),
+      });
+    }
+  };
+
   log('info', 'worker_started', {
     sweepEnabled: traccar !== null,
     sweepIntervalMinutes: SWEEP_INTERVAL_MINUTES,
@@ -134,9 +156,11 @@ async function main(): Promise<void> {
 
   void sweep();
   void corralonCheck();
+  void pendingStarts();
   const sweepTimer = setInterval(() => void sweep(), SWEEP_INTERVAL_MINUTES * 60_000);
   const partitionTimer = setInterval(() => void ensurePartitions(), PARTITION_INTERVAL_MS);
   const corralonTimer = setInterval(() => void corralonCheck(), CORRALON_CHECK_INTERVAL_MS);
+  const pendingStartTimer = setInterval(() => void pendingStarts(), CORRALON_CHECK_INTERVAL_MS);
 
   const heartbeatTimer = setInterval(() => {
     log('debug', 'worker_heartbeat');
@@ -146,6 +170,7 @@ async function main(): Promise<void> {
     clearInterval(sweepTimer);
     clearInterval(partitionTimer);
     clearInterval(corralonTimer);
+    clearInterval(pendingStartTimer);
     clearInterval(heartbeatTimer);
     await pool.end();
     process.exit(0);

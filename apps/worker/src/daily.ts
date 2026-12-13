@@ -1,15 +1,23 @@
 import { getTodayInTimezone } from '@geokontrol/core';
-import { openAlert, withTransactionOnClient } from '@geokontrol/telemetry';
+import {
+  START_TELEMETRY_LOOKBACK_MINUTES,
+  openAlert,
+  withTransactionOnClient,
+} from '@geokontrol/telemetry';
+import type { StartTripNotifier } from './start-trip-client.js';
 
 /**
- * Aviso nocturno de corralón (`E05-REQ-33`, `KR-3.2`).
+ * Trabajos horarios del seguimiento (`E05-REQ-33`, `E05-REQ-38`, `KR-3.2`).
  *
- * Corre cada hora bajo `pg_try_advisory_lock` y solo actúa después de
- * `corralon_expected_arrival + corralon_tolerance_minutes` en la zona de la
- * instalación (`AD-39`). Abre **una** alerta por unidad y día: la llave
- * `corralon:<unitId>:<YYYY-MM-DD>` y el índice parcial de `alerts` hacen que
- * repetir el chequeo cada hora no duplique nada. Sin corralón configurado no se
- * evalúa ni se inventa la geocerca (`E05-REQ-39`).
+ * 1. Aviso nocturno de corralón: corre bajo `pg_try_advisory_lock` y solo actúa
+ *    después de `corralon_expected_arrival + corralon_tolerance_minutes` en la
+ *    zona de la instalación (`AD-39`). Abre **una** alerta por unidad y día: la
+ *    llave `corralon:<unitId>:<YYYY-MM-DD>` y el índice parcial de `alerts`
+ *    hacen que repetir el chequeo cada hora no duplique nada. Sin corralón
+ *    configurado no se evalúa ni se inventa la geocerca (`E05-REQ-39`).
+ * 2. Recuperación de arranques pendientes: si la llamada de arranque falló tras
+ *    registrar la salida del corralón, el viaje sigue `asignado`; este trabajo
+ *    lo arranca por el mismo notificador del barrido (`E05-REQ-38`).
  */
 
 /** Clave del advisory lock del chequeo nocturno; distinta de la del barrido. */
@@ -55,6 +63,7 @@ export interface CorralonCheckOptions {
 
 interface SettingsRow {
   configured: boolean;
+  corralon_id: string | null;
   expected: string | null;
   tolerance: number | string | null;
 }
@@ -102,13 +111,18 @@ export async function runCorralonCheck(
       `SELECT EXISTS (
                 SELECT 1 FROM geofences WHERE kind = 'corralon' AND is_active
               ) AS configured,
+              (SELECT id::text
+                 FROM geofences
+                WHERE kind = 'corralon' AND is_active
+                ORDER BY id
+                LIMIT 1) AS corralon_id,
               (SELECT corralon_expected_arrival::text
                  FROM company_settings WHERE id = 1) AS expected,
               (SELECT corralon_tolerance_minutes
                  FROM company_settings WHERE id = 1) AS tolerance`,
     );
     const settings = settingsRes.rows[0];
-    if (settings?.configured !== true) {
+    if (settings?.configured !== true || !settings.corralon_id) {
       log({ event: 'telemetry_corralon_check_not_configured' });
       return result;
     }
@@ -150,17 +164,28 @@ export async function runCorralonCheck(
                  WHERE a.dedupe_key = 'corralon:' || u.id::text || ':' || $2::text
               )
           AND NOT EXISTS (
-                -- La entrada se escribe una vez por estancia: una unidad que
-                -- lleva días dentro no vuelve a entrar y no debe avisar cada
-                -- noche.
+                -- La entrada se escribe una sola vez por estancia, cuando ya se
+                -- cumplieron los dos puntos y los cinco minutos. Solo una
+                -- entrada de esa estancia —la del corralón vigente y con hora
+                -- posterior a su inicio— cuenta como noche registrada: el
+                -- evidence_count por sí solo no prueba la permanencia y un
+                -- id viejo de un corralón recreado no silencia el aviso.
                 SELECT 1
                   FROM unit_geofence_state s
                  WHERE s.unit_id = u.id
-                   AND s.geofence_key LIKE 'corralon:%'
+                   AND s.geofence_key = 'corralon:' || $3::text
                    AND s.inside
+                   AND EXISTS (
+                         SELECT 1
+                           FROM geofence_events e
+                          WHERE e.unit_id = u.id
+                            AND e.geofence_key = s.geofence_key
+                            AND e.event = 'entrada'
+                            AND e.origin_time >= s.since
+                       )
               )
         ORDER BY u.code ASC`,
-      [options.appTimezone, localDate],
+      [options.appTimezone, localDate, settings.corralon_id],
     );
     result.missing = units.rows.length;
 
@@ -206,4 +231,127 @@ export async function runCorralonCheck(
     }
     client.release();
   }
+}
+
+/** Superficie mínima de base para el trabajo de arranques pendientes. */
+export interface PendingStartPool {
+  query<T = Record<string, unknown>>(
+    text: string,
+    values?: unknown[],
+  ): Promise<{ rows: T[]; rowCount: number | null }>;
+}
+
+export interface PendingStartOptions {
+  pool: PendingStartPool;
+  appTimezone: string;
+  /** El mismo notificador del barrido: pide el arranque por contrato interno. */
+  notifier: StartTripNotifier;
+  now?: Date;
+  log?: (event: Record<string, unknown>) => void;
+}
+
+export interface PendingStartResult {
+  /** Viajes asignados con salida de corralón registrada dentro de la compuerta. */
+  candidates: number;
+  /** Arranques que E02 confirmó (`started: true`). */
+  started: number;
+  /** Llamadas que respondieron 2xx sin arrancar: la evidencia no era de este viaje. */
+  skipped: number;
+  /** Llamadas rechazadas; el siguiente chequeo vuelve a intentarlo. */
+  failed: number;
+}
+
+interface PendingStartRow {
+  trip_id: string;
+  unit_id: string;
+  origin_time: Date;
+}
+
+/**
+ * Recupera los arranques que se perdieron (`E05-REQ-38`).
+ *
+ * La salida del corralón ya quedó como evidencia en `geofence_events`; si la
+ * llamada de arranque falló después —la API estaba caída, por ejemplo— el viaje
+ * sigue `asignado` y la unidad ya no es «nueva salida», así que ningún punto
+ * posterior la arrancaría. Este trabajo usa esa evidencia como intención
+ * pendiente: viaje `asignado`, sin `started_at`, fecha operativa de hoy y salida
+ * registrada **de ese viaje** dentro de la compuerta de 60 min. La evidencia se
+ * correlaciona por `trip_id` y no por unidad: una salida anterior al viaje o de
+ * un viaje cancelado no lo arranca.
+ *
+ * Es idempotente por partida doble: el viaje que arranca deja de cumplir la
+ * condición y `startTripByUnit` no vuelve a tocar un viaje `en_curso`.
+ */
+export async function runPendingStartCheck(
+  options: PendingStartOptions,
+): Promise<PendingStartResult> {
+  const now = options.now ?? new Date();
+  const log = options.log ?? (() => undefined);
+  const localDate = getTodayInTimezone(options.appTimezone, now);
+  const result: PendingStartResult = { candidates: 0, started: 0, skipped: 0, failed: 0 };
+
+  const pending = await options.pool.query<PendingStartRow>(
+    `SELECT t.id AS trip_id,
+            t.unit_id,
+            e.origin_time
+       FROM trips t
+       JOIN LATERAL (
+             SELECT g.origin_time
+               FROM geofence_events g
+              WHERE g.trip_id = t.id
+                AND g.geofence_kind = 'corralon'
+                AND g.event = 'salida'
+                AND g.origin_time >= t.planned_departure_at - ($3::int * interval '1 minute')
+                AND g.origin_time <= $2::timestamptz
+              ORDER BY g.origin_time DESC
+              LIMIT 1
+            ) e ON true
+      WHERE t.status = 'asignado'
+        AND t.started_at IS NULL
+        AND t.operational_date = $1::date
+      ORDER BY e.origin_time ASC`,
+    [localDate, now, START_TELEMETRY_LOOKBACK_MINUTES],
+  );
+  result.candidates = pending.rows.length;
+
+  for (const row of pending.rows) {
+    try {
+      const outcome = await options.notifier({
+        unitId: row.unit_id,
+        occurredAt: new Date(row.origin_time),
+      });
+      if (outcome.started) {
+        result.started += 1;
+      } else {
+        // La costura respondió pero E02 no arrancó: la evidencia no era de este
+        // viaje o ya no aplica. Se registra y no se cuenta como recuperado.
+        result.skipped += 1;
+        log({
+          event: 'telemetry_pending_start_skipped',
+          tripId: row.trip_id,
+          unitId: row.unit_id,
+        });
+      }
+    } catch (error) {
+      result.failed += 1;
+      log({
+        event: 'telemetry_pending_start_failed',
+        tripId: row.trip_id,
+        unitId: row.unit_id,
+        message: errorMessage(error),
+      });
+    }
+  }
+
+  if (result.candidates > 0) {
+    log({
+      event: 'telemetry_pending_start_finished',
+      localDate,
+      candidates: result.candidates,
+      started: result.started,
+      skipped: result.skipped,
+      failed: result.failed,
+    });
+  }
+  return result;
 }

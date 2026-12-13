@@ -167,7 +167,7 @@ describe('openAlert — una sola alerta activa por condición (AD-36, E05-REQ-34
     });
   });
 
-  it('does not open a second active alert with the same key', async () => {
+  it('does not open a second active alert with the same key and does not consume seq', async () => {
     const dedupe = `demora:${TRIP}:stop`;
     const fake = createFake([seedRow({ dedupe_key: dedupe })]);
 
@@ -181,6 +181,10 @@ describe('openAlert — una sola alerta activa por condición (AD-36, E05-REQ-34
 
     expect(id).toBeNull();
     expect(fake.alerts).toHaveLength(1);
+    // La condición ya estaba activa: no hubo proyección nueva que numerar
+    // (AD-32). Es el camino caliente del ingestor.
+    expect(fake.seq).toBe(0);
+    expect(fake.alerts[0]!.seq).toBe(3);
   });
 
   it('opens a new alert once the previous one is no longer active', async () => {
@@ -292,8 +296,9 @@ describe('resolveAlertManually — decisión con autor y hora (E05-REQ-36, E05-R
     // La primera decisión queda intacta.
     expect(closed.alerts[0]!.resolved_by).toBe('otro');
     expect(closed.alerts[0]!.resolution_note).toBe('primera decisión');
-    // El contador se toma antes de decidir, como en el alta: el hueco de un
-    // intento fallido es inocuo para el flujo.
-    expect(closed.seq).toBe(1);
+    // Un rechazo no mueve el cursor del flujo: la fila se lee antes de numerar
+    // y el `seq` solo se consume cuando la resolución cambia algo (AD-32).
+    expect(closed.seq).toBe(0);
+    expect(closed.alerts[0]!.seq).toBe(3);
   });
 });

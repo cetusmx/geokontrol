@@ -31,13 +31,27 @@ export interface OpenAlertOptions {
 
 /**
  * Abre la alerta si no hay otra activa con la misma llave. Devuelve el `id`
- * creado o `null` cuando ya existía: el `seq` se toma igual y su hueco es
- * inocuo —el lector pide `seq > cursor` y nunca espera números consecutivos—.
+ * creado o `null` cuando ya existía.
+ *
+ * La condición activa se comprueba **antes** de tomar el contador: el `seq` solo
+ * se consume cuando una proyección cambia (`AD-32`), y volver a ver la misma
+ * salida cinco veces no mueve el cursor del flujo. El `ON CONFLICT` sigue en el
+ * `INSERT` como guarda de la carrera entre dos evaluaciones del mismo punto.
  */
 export async function openAlert(
   client: TelemetryQueryable,
   alert: OpenAlertOptions,
 ): Promise<string | null> {
+  const active = await client.query<{ id: string }>(
+    `SELECT id
+       FROM alerts
+      WHERE status = 'activa'
+        AND dedupe_key = $1
+      LIMIT 1`,
+    [alert.dedupeKey],
+  );
+  if (active.rows.length > 0) return null;
+
   const seq = await nextSeq(client);
   if (seq === null) return null;
 
@@ -138,17 +152,33 @@ export interface ManualResolutionOptions {
  * decisión es la que vale: una alerta ya cerrada responde `409` sin tocarse
  * (`E05-REQ-37`). Se ejecuta dentro de la transacción del llamador.
  *
- * Toma el contador del flujo **antes** de tocar la fila, como el alta y la
- * resolución automática: el orden de bloqueo es el mismo en los tres caminos y
- * no hay interbloqueo entre resolver y abrir. El `UPDATE … WHERE status =
- * 'activa'` es la decisión; la lectura posterior solo distingue «no existe» de
- * «ya estaba cerrada».
+ * La fila se lee **antes** de numerar la resolución: un `404` o un `409` no
+ * consume `seq`, así que un intento rechazado no mueve el cursor del flujo
+ * (`AD-32`). La escritura vuelve a exigir `status = 'activa'`, que es la
+ * decisión; si otra transacción la cerró en medio, el rechazo es el mismo `409`.
  */
 export async function resolveAlertManually(
   client: TelemetryQueryable,
   options: ManualResolutionOptions,
 ): Promise<AlertStatus> {
   const status = MANUAL_ALERT_STATUS[options.resolution];
+
+  const existing = await client.query<{ status: string }>(
+    'SELECT status FROM alerts WHERE id = $1',
+    [options.alertId],
+  );
+  const current = existing.rows[0];
+  if (!current) {
+    throw new AppError(404, ERROR_CODES.ALERT_NOT_FOUND, 'La alerta no existe.');
+  }
+  if (current.status !== 'activa') {
+    throw new AppError(
+      409,
+      ERROR_CODES.ALERT_ALREADY_RESOLVED,
+      'La alerta ya estaba resuelta.',
+    );
+  }
+
   const seq = await nextSeq(client);
   if (seq === null) {
     // Sin fila en el contador no hay forma de numerar la resolución y el flujo
@@ -174,13 +204,9 @@ export async function resolveAlertManually(
   );
   if (updated.rows[0]) return status;
 
-  const existing = await client.query<{ status: string }>(
-    'SELECT status FROM alerts WHERE id = $1',
-    [options.alertId],
-  );
-  if (!existing.rows[0]) {
-    throw new AppError(404, ERROR_CODES.ALERT_NOT_FOUND, 'La alerta no existe.');
-  }
+  // La lectura inicial vio la alerta activa y el `UPDATE` no encontró ninguna:
+  // otra transacción la cerró entre ambas sentencias. El `seq` tomado queda
+  // como hueco inocuo y la respuesta es el mismo conflicto.
   throw new AppError(
     409,
     ERROR_CODES.ALERT_ALREADY_RESOLVED,
