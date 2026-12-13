@@ -88,6 +88,30 @@
   evidence: La evaluación de salidas se acotó a las paradas del viaje abierto, pero las filas `parada:<id>` y `corredor:<trip>:<v>` de viajes cerrados no se borran, y una parada de un viaje que se cierra con la unidad dentro nunca recibe su `salida` (`E05-REQ-26` se cumple mientras el viaje está abierto). La limpieza y ese último cruce pertenecen al cierre de la historia 5.5, que es la dueña del ciclo del viaje.
 
 - source_plan: `_bmad-output/initiative-geokontrol/tickets/epic-seguimiento-en-vivo/tickets/story-geocercas-arranque-y-alertas-plan.md`
+  summary: Evaluar un criterio de «unidad esperada» en el aviso nocturno y recuperar la noche que el worker no pudo evaluar.
+  evidence: El chequeo horario cubre toda unidad activa (deliberado, es el denominador de `KR-3.2`) pero no distingue una unidad en taller o de vacaciones, y si el worker está caído entre la hora límite y la medianoche esa noche no se evalúa después. Requiere una noción de unidad operativa del día y una pasada por la fecha anterior sin alerta.
+
+- source_plan: `_bmad-output/initiative-geokontrol/tickets/epic-seguimiento-en-vivo/tickets/story-geocercas-arranque-y-alertas-plan.md`
+  summary: Una parada saltada congela `next_stop_id` y su demora nunca se resuelve por un camino automático.
+  evidence: La evaluación solo mira la parada viva de `trip_live.next_stop_id`; si la unidad nunca entra a su radio y sigue, las paradas posteriores no se evalúan y la demora de la saltada queda activa. No hay «saltar parada» en el alcance de la 5.3; corresponde a la jornada y el viaje en vivo (5.4) o al cierre (5.5).
+
+- source_plan: `_bmad-output/initiative-geokontrol/tickets/epic-seguimiento-en-vivo/tickets/story-geocercas-arranque-y-alertas-plan.md`
+  summary: Añadir la prueba del fallo del arranque en el push de telemetría (punto confirmado, transición de E02 fallida y respuesta 200).
+  evidence: El `try/catch` que protege el punto ya confirmado solo se ejerce en el camino feliz; el worker tiene su equivalente (`keeps the point when the internal call fails`) y el api no. Se cubre cuando exista la recuperación de arranques pendientes, que es el camino que compensa el fallo.
+
+- source_plan: `_bmad-output/initiative-geokontrol/tickets/epic-seguimiento-en-vivo/tickets/story-geocercas-arranque-y-alertas-plan.md`
+  summary: El arquitecto debe fijar si `telemetry_corridor_width_m` es ancho total o distancia máxima a la polilínea.
+  evidence: `AD-35` y el contrato definen la salida como `distancia a la polilínea ≤ telemetry_corridor_width_m`, y el valor adoptado es 500 m; leerlo como ancho total deja un corredor de 1 000 m y cambiaría la sensibilidad de `salida_de_corredor` sin tocar código. La decisión debe quedar escrita antes de ajustar el parámetro con datos reales.
+
+- source_plan: `_bmad-output/initiative-geokontrol/tickets/epic-seguimiento-en-vivo/tickets/story-geocercas-arranque-y-alertas-plan.md`
+  summary: La lista de alertas expone un cursor `since` sin devolver el cursor siguiente en la respuesta.
+  evidence: El contrato de `GET /telemetry/alerts` devuelve `{ items, counts }` y acepta `since` y `limit`; con más alertas que el límite, el cliente no tiene un cursor explícito y el tablero no pagina (usa el flujo). Añadir `nextSeq` o retirar `limit` es un cambio de contrato, no de esta historia.
+
+- source_plan: `_bmad-output/initiative-geokontrol/tickets/epic-seguimiento-en-vivo/tickets/story-geocercas-arranque-y-alertas-plan.md`
+  summary: El arranque por salida queda apagado si `INTERNAL_API_TOKEN` está vacío y solo un log del worker lo dice.
+  evidence: `.env.example` trae el token vacío y `createStartTripNotifierFromEnv` devuelve `null`; la costura interna también responde 401 sin él. Declararlo como capacidad ausente en el estado de ingesta (como `corralonConfigured`) es un cambio de contrato; mientras tanto, el despliegue debe documentar el token como obligatorio para `E05-REQ-38`.
+
+- source_plan: `_bmad-output/initiative-geokontrol/plan-5-2-correcciones-de-revision.md`
   summary: Los timeouts de prueba de `apps/api` y `apps/web` quedaron globales en 30 s por la lentitud de la máquina, con `asyncUtilTimeout` de 5 s en la web.
   evidence: `apps/api/vitest.config.ts` y `apps/web/vitest.config.ts` subieron el `testTimeout` y `apps/web/test/setup.ts` el `asyncUtilTimeout`; los fallos observados fueron timeouts del mostrador bajo carga, no aserciones. Conviene moverlos a los `describe` que los necesitan y corregir los comentarios, que aún hablan de 15 s.
 

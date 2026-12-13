@@ -114,7 +114,6 @@ context:
 - **Corralón.** La `entrada` exige cinco minutos y dos puntos y se escribe una sola vez por estancia, con la hora y el `point_id` del punto que la completa; resuelve el aviso del día de ese punto (una estancia que cruza la medianoche no deja el aviso de esa noche a medias). La `salida` es inmediata. Sin estado previo no se inventa un cruce: se registra el estado fuera y no se arranca. El aviso `corralon_fuera_de_hora` se resuelve en la misma evaluación que completa la entrada (`E05-REQ-33`); el chequeo horario solo abre y excluye a la unidad que sigue dentro.
 - **Salida de parada.** La entrada se evalúa en la siguiente parada con pin y la salida se revisa solo sobre las paradas del viaje abierto que el estado aún marca dentro, para cumplir `E05-REQ-26` (entrada y salida) sin recorrer estados de viajes anteriores.
 - **Cruce de corredor.** La `salida` se escribe solo en una transición real dentro→fuera; sin estado previo (la unidad pudo salir antes de que el sistema la viera) no se inventa, aunque la alerta sí se abre al acumular su evidencia.
-- **Salida de parada.** La entrada se evalúa en la siguiente parada con pin y la salida se revisa sobre las paradas que el estado aún marca dentro, para cumplir `E05-REQ-26` (entrada y salida) sin recorrer todas las paradas en cada punto.
 - **Ventana del aviso mudo.** El punto que prueba la salida del corralón cae en `started_at` y cuenta como telemetría viva: la consulta usa `[started_at − 30 min, started_at]` inclusive, como escribe `AD-36`. Con el intervalo semiabierto del plan, un arranque por telemetría abriría un aviso que el siguiente punto resolvería.
 - **Reintentos.** `startTripAndWarn` solo evalúa el aviso cuando la hora real del arranque coincide con la que se está disparando (±1 s): una llamada repetida no reabre un aviso ya resuelto. En el push y en `depart` el fallo del aviso se registra y no convierte en error una operación ya confirmada.
 - **Pruebas.** La suite real de PostgreSQL (`TEST_DATABASE_URL`) cubre evidencia, dedupe, resolución, arranque por salida y la salida temprana que no arranca, arranque mudo, demora, corralón y ausencia de corralón. Los dobles cubren la evaluación por punto, el chequeo del worker y la pantalla.
@@ -123,7 +122,7 @@ context:
 
 ## Review Triage Log
 
-- 2026-12-12 — lente `quick` (1 pase). Conteo: high 0 · medium 6 · low 2 · false 0 · maybe-false 0.
+- 2026-12-12 — lente `quick` (1 pase). Conteo: high 0 · medium 7 · low 1 · false 0 · maybe-false 0.
 
 | # | Hallazgo | Veredicto | Ruta | Evidencia |
 |---|---|---|---|---|
