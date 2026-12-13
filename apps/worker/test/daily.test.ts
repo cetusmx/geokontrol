@@ -1,7 +1,10 @@
 import { describe, expect, it } from 'vitest';
 import {
   DAILY_ADVISORY_LOCK_KEY,
+  MUTE_START_ADVISORY_LOCK_KEY,
+  PENDING_START_ADVISORY_LOCK_KEY,
   runCorralonCheck,
+  runMuteStartCheck,
   runPendingStartCheck,
 } from '../src/daily.js';
 
@@ -34,15 +37,16 @@ interface FakeOptions {
   withEntry?: string[];
   /** Unidades que ya tienen su alerta del día en cualquier estado. */
   withAlert?: string[];
-  /** Unidades con la estancia del corralón confirmada: entrada escrita y dentro. */
-  withConfirmedStay?: string[];
-  /** Unidades dentro del corralón con dos puntos y sin la entrada escrita. */
-  withUnconfirmedStay?: string[];
+  /** Unidades con el corralón vigente `inside` (con o sin permanencia confirmada). */
+  insideCorralon?: string[];
+  /** Unidades dentro de un corralón viejo: no cuentan para la noche de hoy. */
+  insideOldCorralon?: string[];
   now?: Date;
 }
 
 const UNIT_A = '01960000-0000-7000-8000-0000000000a1';
 const UNIT_B = '01960000-0000-7000-8000-0000000000b1';
+const OLD_CORRALON = '01960000-0000-7000-8000-0000000000c9';
 
 function createFake(options: FakeOptions = {}) {
   const state = {
@@ -56,21 +60,17 @@ function createFake(options: FakeOptions = {}) {
     ],
     withEntry: new Set(options.withEntry ?? []),
     withAlert: new Set(options.withAlert ?? []),
-    // Estancias dentro del corralón. La confirmada ya tiene su `entrada` con la
-    // hora de la estancia; la otra tiene los dos puntos pero no la evidencia,
-    // porque el ingestor también exige cinco minutos de permanencia.
+    // Estado de trabajo del corralón. La unidad `inside` del corralón vigente
+    // no está perdida, tenga o no la `entrada` de la permanencia: esa evidencia
+    // decide `KR-3.2`, no el aviso. La llave vieja no silencia la noche.
     stays: [
-      ...[...(options.withConfirmedStay ?? [])].map((unitId) => ({
+      ...[...(options.insideCorralon ?? [])].map((unitId) => ({
         unitId,
         key: `corralon:${CORRALON}`,
-        since: new Date('2026-12-11T18:00:00.000Z'),
-        entrada: new Date('2026-12-11T18:05:00.000Z'),
       })),
-      ...[...(options.withUnconfirmedStay ?? [])].map((unitId) => ({
+      ...[...(options.insideOldCorralon ?? [])].map((unitId) => ({
         unitId,
-        key: `corralon:${CORRALON}`,
-        since: new Date('2026-12-11T18:00:00.000Z'),
-        entrada: null,
+        key: `corralon:${OLD_CORRALON}`,
       })),
     ],
     deadline: DEADLINE,
@@ -113,10 +113,10 @@ function createFake(options: FakeOptions = {}) {
     }
     if (flat.startsWith('SELECT u.id, u.code FROM units u')) {
       // La consulta excluye a quien ya tiene su entrada o su alerta del día y a
-      // quien sigue dentro del corralón con su `entrada` de la estancia.
+      // quien sigue dentro del corralón vigente: dentro no está perdido.
       expect(flat).toContain("s.geofence_key = 'corralon:' || $3::text");
-      expect(flat).toContain("e.event = 'entrada'");
-      expect(flat).toContain('e.origin_time >= s.since');
+      expect(flat).toContain('s.inside');
+      expect(flat).not.toContain('e.origin_time >= s.since');
       expect(params[2]).toBe(CORRALON);
       return done(
         state.units.filter(
@@ -124,7 +124,7 @@ function createFake(options: FakeOptions = {}) {
             !state.withEntry.has(unit.id) &&
             !state.withAlert.has(unit.id) &&
             !state.stays.some(
-              (stay) => stay.unitId === unit.id && stay.entrada !== null,
+              (stay) => stay.unitId === unit.id && stay.key === `corralon:${CORRALON}`,
             ),
         ),
       );
@@ -204,8 +204,11 @@ describe('runCorralonCheck — aviso de corralón fuera de hora (E05-REQ-33, KR-
     expect(fake.alerts.map((row) => row.unit_id)).toEqual([UNIT_B]);
   });
 
-  it('excludes a unit whose stay in the corralón is confirmed because the entry is written once per stay', async () => {
-    const fake = createFake({ withConfirmedStay: [UNIT_A] });
+  it('excludes a unit that is inside the current corralón, with or without a confirmed dwell (E05-REQ-33)', async () => {
+    // Una unidad dentro del corralón no está perdida. La permanencia confirmada
+    // —dos puntos y cinco minutos— decide la evidencia de `KR-3.2`, no este
+    // aviso, así que el estado `inside` del corralón vigente basta para excluir.
+    const fake = createFake({ insideCorralon: [UNIT_A] });
 
     const result = await runCorralonCheck({ pool: fake.pool, appTimezone: TZ, now: NOW });
 
@@ -213,10 +216,10 @@ describe('runCorralonCheck — aviso de corralón fuera de hora (E05-REQ-33, KR-
     expect(fake.alerts.map((row) => row.unit_id)).toEqual([UNIT_B]);
   });
 
-  it('does not silence the night warning without the entry event of the stay (E05-REQ-33)', async () => {
-    // Estar dentro no basta: la entrada se escribe al cumplir los dos puntos y
-    // cinco minutos, así que sin esa evidencia la noche no está registrada.
-    const fake = createFake({ withUnconfirmedStay: [UNIT_A] });
+  it('does not let an old corralón key silence the night (E05-REQ-33)', async () => {
+    // La llave es la del corralón vigente: un id viejo o recreado no cuenta
+    // como «dentro» de la noche que se está evaluando.
+    const fake = createFake({ insideOldCorralon: [UNIT_A] });
 
     const result = await runCorralonCheck({ pool: fake.pool, appTimezone: TZ, now: NOW });
 
@@ -286,21 +289,41 @@ function createPendingFake(rows: PendingRow[]) {
     notified: [] as Array<{ unitId: string; occurredAt: Date }>,
     failing: new Set<string>(),
     notStarting: new Set<string>(),
+    /** El advisory lock está tomado por otra corrida. */
+    held: false,
+    lockCalls: 0,
   };
 
-  const pool = {
+  const client = {
     query: async <T = Record<string, unknown>>(
       sql: string,
       params: unknown[] = [],
     ): Promise<{ rows: T[]; rowCount: number | null }> => {
       const flat = sql.replace(/\s+/g, ' ').trim();
+      if (flat.startsWith('SELECT pg_try_advisory_lock')) {
+        expect(params[0]).toBe(PENDING_START_ADVISORY_LOCK_KEY);
+        state.lockCalls += 1;
+        if (state.held) return { rows: [{ locked: false }] as T[], rowCount: 1 };
+        state.held = true;
+        return { rows: [{ locked: true }] as T[], rowCount: 1 };
+      }
+      if (flat.startsWith('SELECT pg_advisory_unlock')) {
+        expect(params[0]).toBe(PENDING_START_ADVISORY_LOCK_KEY);
+        state.held = false;
+        return { rows: [{ pg_advisory_unlock: true }] as T[], rowCount: 1 };
+      }
       state.queries.push({ sql: flat, params });
       if (flat.startsWith('SELECT t.id AS trip_id')) {
         return { rows: state.rows as T[], rowCount: state.rows.length };
       }
       throw new Error(`Unhandled pending start query: ${flat}`);
     },
+    release() {
+      // sin recursos que liberar en el doble
+    },
   };
+
+  const pool = { connect: async () => client };
 
   const notifier = async (signal: {
     unitId: string;
@@ -316,7 +339,7 @@ function createPendingFake(rows: PendingRow[]) {
 }
 
 describe('runPendingStartCheck — recuperación del arranque perdido (E05-REQ-38)', () => {
-  it('requests the start of an assigned trip whose corralón exit was recorded for that trip today', async () => {
+  it('requests the start of an assigned trip whose corralón exit was recorded for that trip', async () => {
     const exit = new Date('2026-12-11T20:40:00.000Z');
     const fake = createPendingFake([{ trip_id: TRIP_A, unit_id: UNIT_A, origin_time: exit }]);
 
@@ -327,22 +350,53 @@ describe('runPendingStartCheck — recuperación del arranque perdido (E05-REQ-3
       now: NOW,
     });
 
-    expect(result).toEqual({ candidates: 1, started: 1, skipped: 0, failed: 0 });
+    expect(result).toEqual({
+      skipped: false,
+      candidates: 1,
+      started: 1,
+      skippedTrips: 0,
+      failed: 0,
+    });
     expect(fake.notified).toEqual([{ unitId: UNIT_A, occurredAt: exit }]);
 
-    // La evidencia se correlaciona por viaje, no por unidad, y la ventana de la
-    // compuerta y la fecha operativa se filtran en la base: el trabajo no
+    // La evidencia se correlaciona por viaje, no por unidad; la compuerta y la
+    // fecha operativa —la del hecho— se filtran en la base: el trabajo no
     // reimplementa la regla de E02 (AD-26).
     const [query] = fake.queries;
     expect(query!.sql).toContain('g.trip_id = t.id');
     expect(query!.sql).toContain("t.status = 'asignado'");
     expect(query!.sql).toContain('t.started_at IS NULL');
-    expect(query!.sql).toContain('t.operational_date = $1::date');
+    expect(query!.sql).toContain('t.operational_date = (e.origin_time AT TIME ZONE $1)::date');
     expect(query!.sql).toContain("g.event = 'salida'");
     expect(query!.sql).toContain("interval '1 minute'");
-    // Hoy en la zona de la instalación, no la fecha del servidor.
-    expect(query!.params[0]).toBe('2026-12-11');
+    expect(query!.sql).toContain("interval '1 hour'");
+    // La zona de la instalación, no la fecha del servidor.
+    expect(query!.params[0]).toBe(TZ);
     expect(query!.params[1]).toEqual(NOW);
+  });
+
+  it('recovers a midnight exit with the operational date of the fact, not of the clock (E05-REQ-38)', async () => {
+    // Salida a las 23:58 del 11 y chequeo a las 00:05 del 12: la fecha que manda
+    // es la de `origin_time`, y la hora con la que se pide el arranque también.
+    const exit = new Date('2026-12-12T05:58:00.000Z'); // 23:58 local del 11
+    const afterMidnight = new Date('2026-12-12T06:05:00.000Z'); // 00:05 local del 12
+    const fake = createPendingFake([{ trip_id: TRIP_A, unit_id: UNIT_A, origin_time: exit }]);
+
+    const result = await runPendingStartCheck({
+      pool: fake.pool,
+      appTimezone: TZ,
+      notifier: fake.notifier,
+      now: afterMidnight,
+    });
+
+    expect(result.started).toBe(1);
+    expect(fake.notified).toEqual([{ unitId: UNIT_A, occurredAt: exit }]);
+    // La ventana mira el hecho: hay un tope de un día sobre `origin_time` y la
+    // fecha operativa sale de él, no de `now`.
+    const [query] = fake.queries;
+    expect(query!.sql).toContain('t.operational_date = (e.origin_time AT TIME ZONE $1)::date');
+    expect(query!.sql).not.toContain('t.operational_date = $1::date');
+    expect(query!.params[1]).toEqual(afterMidnight);
   });
 
   it('counts only the starts E02 confirmed and logs a 2xx that started nothing', async () => {
@@ -362,7 +416,13 @@ describe('runPendingStartCheck — recuperación del arranque perdido (E05-REQ-3
       log: (event) => events.push(event),
     });
 
-    expect(result).toEqual({ candidates: 2, started: 1, skipped: 1, failed: 0 });
+    expect(result).toEqual({
+      skipped: false,
+      candidates: 2,
+      started: 1,
+      skippedTrips: 1,
+      failed: 0,
+    });
     const skipped = events.find((event) => event.event === 'telemetry_pending_start_skipped');
     expect(skipped).toMatchObject({ tripId: TRIP_B, unitId: UNIT_B });
   });
@@ -384,9 +444,48 @@ describe('runPendingStartCheck — recuperación del arranque perdido (E05-REQ-3
       log: (event) => events.push(event),
     });
 
-    expect(result).toEqual({ candidates: 2, started: 1, skipped: 0, failed: 1 });
+    expect(result).toEqual({
+      skipped: false,
+      candidates: 2,
+      started: 1,
+      skippedTrips: 0,
+      failed: 1,
+    });
     expect(fake.notified.map((call) => call.unitId)).toEqual([UNIT_B]);
     expect(events.some((event) => event.event === 'telemetry_pending_start_failed')).toBe(true);
+  });
+
+  it('runs one recovery at a time: a second run under the lock notifies nothing (E05-REQ-38)', async () => {
+    const exit = new Date('2026-12-11T20:40:00.000Z');
+    const fake = createPendingFake([{ trip_id: TRIP_A, unit_id: UNIT_A, origin_time: exit }]);
+    const events: Array<Record<string, unknown>> = [];
+
+    const [first, second] = await Promise.all([
+      runPendingStartCheck({
+        pool: fake.pool,
+        appTimezone: TZ,
+        notifier: fake.notifier,
+        now: NOW,
+        log: (event) => events.push(event),
+      }),
+      runPendingStartCheck({
+        pool: fake.pool,
+        appTimezone: TZ,
+        notifier: fake.notifier,
+        now: NOW,
+        log: (event) => events.push(event),
+      }),
+    ]);
+
+    const runs = [first, second];
+    expect(runs.filter((run) => run.skipped)).toHaveLength(1);
+    expect(runs.find((run) => !run.skipped)?.started).toBe(1);
+    // Una sola notificación: dos corridas simultáneas no duplican el arranque.
+    expect(fake.notified).toEqual([{ unitId: UNIT_A, occurredAt: exit }]);
+    expect(fake.lockCalls).toBe(2);
+    expect(events.some((event) => event.event === 'telemetry_pending_start_check_skipped')).toBe(
+      true,
+    );
   });
 
   it('does nothing when no trip is waiting for its start', async () => {
@@ -399,7 +498,161 @@ describe('runPendingStartCheck — recuperación del arranque perdido (E05-REQ-3
       now: NOW,
     });
 
-    expect(result).toEqual({ candidates: 0, started: 0, skipped: 0, failed: 0 });
+    expect(result).toEqual({
+      skipped: false,
+      candidates: 0,
+      started: 0,
+      skippedTrips: 0,
+      failed: 0,
+    });
     expect(fake.notified).toHaveLength(0);
+  });
+});
+
+interface MuteRow {
+  trip_id: string;
+  unit_id: string;
+  started_at: Date;
+}
+
+function createMuteFake(rows: MuteRow[]) {
+  const state = {
+    rows: [...rows],
+    queries: [] as Array<{ sql: string; params: unknown[] }>,
+    alerts: [] as Array<{
+      unit_id: string;
+      dedupe_key: string;
+      origin_time: Date;
+      detail: Record<string, unknown>;
+    }>,
+    held: false,
+    seq: 0,
+    unlockCalled: false,
+  };
+
+  const query = async <T = Record<string, unknown>>(
+    sql: string,
+    params: unknown[] = [],
+  ): Promise<{ rows: T[]; rowCount: number | null }> => {
+    const flat = sql.replace(/\s+/g, ' ').trim();
+    const done = (result: unknown[]) => ({ rows: result as T[], rowCount: result.length });
+    if (flat === 'BEGIN' || flat === 'COMMIT' || flat === 'ROLLBACK') return done([]);
+    if (flat.startsWith('SELECT pg_try_advisory_lock')) {
+      expect(params[0]).toBe(MUTE_START_ADVISORY_LOCK_KEY);
+      if (state.held) return done([{ locked: false }]);
+      state.held = true;
+      return done([{ locked: true }]);
+    }
+    if (flat.startsWith('SELECT pg_advisory_unlock')) {
+      state.held = false;
+      state.unlockCalled = true;
+      return done([{ pg_advisory_unlock: true }]);
+    }
+    if (flat.startsWith('SELECT t.id AS trip_id')) {
+      state.queries.push({ sql: flat, params });
+      return done(state.rows);
+    }
+    if (flat.startsWith('UPDATE telemetry_stream_seq')) {
+      state.seq += 1;
+      return done([{ last_seq: state.seq }]);
+    }
+    if (flat.startsWith("SELECT id FROM alerts WHERE status = 'activa'")) {
+      return done(
+        state.alerts
+          .filter((row) => row.dedupe_key === String(params[0]))
+          .map(() => ({ id: 'activa' })),
+      );
+    }
+    if (flat.startsWith('INSERT INTO alerts')) {
+      const dedupeKey = String(params[5]);
+      if (state.alerts.some((row) => row.dedupe_key === dedupeKey)) return done([]);
+      state.alerts.push({
+        unit_id: String(params[1]),
+        dedupe_key: dedupeKey,
+        origin_time: new Date(String(params[4])),
+        detail: JSON.parse(String(params[6])) as Record<string, unknown>,
+      });
+      return done([{ id: `alert-${state.alerts.length}` }]);
+    }
+    throw new Error(`Unhandled mute start query: ${flat}`);
+  };
+
+  const client = {
+    query,
+    release() {
+      // sin recursos que liberar en el doble
+    },
+  };
+
+  return Object.assign(state, { pool: { connect: async () => client } });
+}
+
+describe('runMuteStartCheck — recuperación del aviso mudo (E05-REQ-32)', () => {
+  it('opens the missing warning for an in-progress trip of today with the start hour', async () => {
+    const startedAt = new Date('2026-12-11T21:40:00.000Z');
+    const fake = createMuteFake([{ trip_id: TRIP_A, unit_id: UNIT_A, started_at: startedAt }]);
+
+    const result = await runMuteStartCheck({ pool: fake.pool, now: NOW });
+
+    expect(result).toEqual({ skipped: false, candidates: 1, opened: 1 });
+    expect(fake.alerts).toHaveLength(1);
+    expect(fake.alerts[0]!.dedupe_key).toBe(`arranque:${TRIP_A}`);
+    expect(fake.alerts[0]!.unit_id).toBe(UNIT_A);
+    // La hora es la del hecho, no la del chequeo.
+    expect(fake.alerts[0]!.origin_time.toISOString()).toBe(startedAt.toISOString());
+    expect(fake.alerts[0]!.detail).toMatchObject({ startedAt: startedAt.toISOString() });
+
+    // El candidato es un viaje `en_curso` con un arranque reciente, sin alerta
+    // ni punto válido en la ventana previa: los hechos deterministas, no el
+    // reloj. La ventana es de 24 h sobre `started_at` y no filtra por fecha
+    // operativa: un arranque manual después de la medianoche también se recupera.
+    const [query] = fake.queries;
+    expect(query!.sql).toContain("t.status = 'en_curso'");
+    expect(query!.sql).toContain('t.started_at IS NOT NULL');
+    expect(query!.sql).toContain('t.started_at >= $1::timestamptz');
+    expect(query!.sql).not.toContain('operational_date');
+    expect(query!.sql).toContain("'arranque:' || t.id::text");
+    expect(query!.sql).toContain('FROM telemetry_points p');
+    expect(query!.sql).toContain('p.valid');
+    expect(query!.sql).toContain("interval '1 hour'");
+    expect(query!.params[0]).toEqual(NOW);
+  });
+
+  it('is idempotent: a second run does not duplicate the warning', async () => {
+    const startedAt = new Date('2026-12-11T21:40:00.000Z');
+    const fake = createMuteFake([{ trip_id: TRIP_A, unit_id: UNIT_A, started_at: startedAt }]);
+
+    await runMuteStartCheck({ pool: fake.pool, now: NOW });
+    // La consulta real ya excluye a quien tiene su `arranque:<tripId>`; el doble
+    // la vacía después de abrir el aviso.
+    fake.rows = [];
+    const second = await runMuteStartCheck({ pool: fake.pool, now: NOW });
+
+    expect(second.opened).toBe(0);
+    expect(fake.alerts).toHaveLength(1);
+    // La guarda de la llave activa no consume `seq` al no abrir.
+    expect(fake.seq).toBe(1);
+  });
+
+  it('does not open anything when the warning already exists in any state', async () => {
+    const fake = createMuteFake([]);
+
+    const result = await runMuteStartCheck({ pool: fake.pool, now: NOW });
+
+    expect(result).toEqual({ skipped: false, candidates: 0, opened: 0 });
+    expect(fake.alerts).toHaveLength(0);
+    expect(fake.seq).toBe(0);
+  });
+
+  it('does nothing when another run holds the advisory lock', async () => {
+    const startedAt = new Date('2026-12-11T21:40:00.000Z');
+    const fake = createMuteFake([{ trip_id: TRIP_A, unit_id: UNIT_A, started_at: startedAt }]);
+    fake.held = true;
+
+    const result = await runMuteStartCheck({ pool: fake.pool, now: NOW });
+
+    expect(result).toEqual({ skipped: true, candidates: 0, opened: 0 });
+    expect(fake.alerts).toHaveLength(0);
+    expect(fake.unlockCalled).toBe(false);
   });
 });

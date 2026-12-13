@@ -1,5 +1,6 @@
 import { getTodayInTimezone } from '@geokontrol/core';
 import {
+  START_NO_TELEMETRY_WINDOW_MINUTES,
   START_TELEMETRY_LOOKBACK_MINUTES,
   openAlert,
   withTransactionOnClient,
@@ -18,10 +19,30 @@ import type { StartTripNotifier } from './start-trip-client.js';
  * 2. Recuperación de arranques pendientes: si la llamada de arranque falló tras
  *    registrar la salida del corralón, el viaje sigue `asignado`; este trabajo
  *    lo arranca por el mismo notificador del barrido (`E05-REQ-38`).
+ * 3. Recuperación del aviso mudo: si la alerta de arranque no se pudo escribir
+ *    cuando el viaje arrancó, el trabajo la abre después con la hora del
+ *    arranque (`E05-REQ-32`).
  */
 
 /** Clave del advisory lock del chequeo nocturno; distinta de la del barrido. */
 export const DAILY_ADVISORY_LOCK_KEY = 20_261_212;
+
+/** Clave del trabajo de arranques pendientes: una sola corrida a la vez. */
+export const PENDING_START_ADVISORY_LOCK_KEY = 20_261_213;
+
+/** Clave del trabajo del aviso mudo: una sola corrida a la vez. */
+export const MUTE_START_ADVISORY_LOCK_KEY = 20_261_214;
+
+/**
+ * Ventana de recuperación de los arranques pendientes. El trabajo mira cada
+ * hora, pero la salida que recupera puede ser de ayer: una que cruzó la
+ * medianoche pertenece a la fecha operativa del hecho, no a la del reloj. El
+ * tope de un día evita arrancar viajes viejos que quedaron `asignado`.
+ */
+const PENDING_START_RECOVERY_HOURS = 24;
+
+/** Lo mismo para el aviso mudo: el arranque que se recupera es reciente. */
+const MUTE_START_RECOVERY_HOURS = 24;
 
 const DEFAULT_EXPECTED_ARRIVAL = '20:00';
 const DEFAULT_TOLERANCE_MINUTES = 90;
@@ -164,25 +185,17 @@ export async function runCorralonCheck(
                  WHERE a.dedupe_key = 'corralon:' || u.id::text || ':' || $2::text
               )
           AND NOT EXISTS (
-                -- La entrada se escribe una sola vez por estancia, cuando ya se
-                -- cumplieron los dos puntos y los cinco minutos. Solo una
-                -- entrada de esa estancia —la del corralón vigente y con hora
-                -- posterior a su inicio— cuenta como noche registrada: el
-                -- evidence_count por sí solo no prueba la permanencia y un
-                -- id viejo de un corralón recreado no silencia el aviso.
+                -- Una unidad con el corralón vigente "inside" no está perdida:
+                -- el aviso busca la noche sin registro, no la permanencia. La
+                -- evidencia de la estancia —dos puntos y cinco minutos— decide
+                -- "KR-3.2", no este aviso, y la llave del corralón vigente hace
+                -- que un id viejo o recreado no silencie la noche
+                -- ("E05-REQ-33").
                 SELECT 1
                   FROM unit_geofence_state s
                  WHERE s.unit_id = u.id
                    AND s.geofence_key = 'corralon:' || $3::text
                    AND s.inside
-                   AND EXISTS (
-                         SELECT 1
-                           FROM geofence_events e
-                          WHERE e.unit_id = u.id
-                            AND e.geofence_key = s.geofence_key
-                            AND e.event = 'entrada'
-                            AND e.origin_time >= s.since
-                       )
               )
         ORDER BY u.code ASC`,
       [options.appTimezone, localDate, settings.corralon_id],
@@ -204,6 +217,9 @@ export async function runCorralonCheck(
               toleranceMinutes: Number.isFinite(tolerance)
                 ? tolerance
                 : DEFAULT_TOLERANCE_MINUTES,
+              // El plazo lo calcula el backend con la zona de la instalación: la
+              // fila del tablero lo muestra tal cual y no re-deriva la hora.
+              deadlineAt: new Date(deadline).toISOString(),
             },
           });
           if (id !== null) result.opened += 1;
@@ -233,16 +249,8 @@ export async function runCorralonCheck(
   }
 }
 
-/** Superficie mínima de base para el trabajo de arranques pendientes. */
-export interface PendingStartPool {
-  query<T = Record<string, unknown>>(
-    text: string,
-    values?: unknown[],
-  ): Promise<{ rows: T[]; rowCount: number | null }>;
-}
-
 export interface PendingStartOptions {
-  pool: PendingStartPool;
+  pool: DailyPool;
   appTimezone: string;
   /** El mismo notificador del barrido: pide el arranque por contrato interno. */
   notifier: StartTripNotifier;
@@ -251,12 +259,14 @@ export interface PendingStartOptions {
 }
 
 export interface PendingStartResult {
+  /** `true` cuando otro proceso o la corrida anterior tiene el advisory lock. */
+  skipped: boolean;
   /** Viajes asignados con salida de corralón registrada dentro de la compuerta. */
   candidates: number;
   /** Arranques que E02 confirmó (`started: true`). */
   started: number;
   /** Llamadas que respondieron 2xx sin arrancar: la evidencia no era de este viaje. */
-  skipped: number;
+  skippedTrips: number;
   /** Llamadas rechazadas; el siguiente chequeo vuelve a intentarlo. */
   failed: number;
 }
@@ -274,12 +284,18 @@ interface PendingStartRow {
  * llamada de arranque falló después —la API estaba caída, por ejemplo— el viaje
  * sigue `asignado` y la unidad ya no es «nueva salida», así que ningún punto
  * posterior la arrancaría. Este trabajo usa esa evidencia como intención
- * pendiente: viaje `asignado`, sin `started_at`, fecha operativa de hoy y salida
- * registrada **de ese viaje** dentro de la compuerta de 60 min. La evidencia se
- * correlaciona por `trip_id` y no por unidad: una salida anterior al viaje o de
- * un viaje cancelado no lo arranca.
+ * pendiente: viaje `asignado`, sin `started_at`, salida registrada **de ese
+ * viaje** dentro de la compuerta de 60 min.
  *
- * Es idempotente por partida doble: el viaje que arranca deja de cumplir la
+ * La fecha operativa es la **del hecho**, no la del reloj: el viaje se compara
+ * contra la fecha local de la salida (`origin_time`), igual que
+ * `startTripByUnit`. Una salida a las 23:58 revisada a las 00:05 sigue siendo
+ * del día operativo anterior y se recupera. La ventana de un día acota lo que
+ * se mira para no arrancar viajes viejos que quedaron `asignado`.
+ *
+ * Corre bajo `pg_try_advisory_lock`: dos corridas —la del temporizador anterior
+ * y la nueva, o dos procesos— no se solapan ni notifican dos veces. Es
+ * idempotente además por partida doble: el viaje que arranca deja de cumplir la
  * condición y `startTripByUnit` no vuelve a tocar un viaje `en_curso`.
  */
 export async function runPendingStartCheck(
@@ -287,71 +303,216 @@ export async function runPendingStartCheck(
 ): Promise<PendingStartResult> {
   const now = options.now ?? new Date();
   const log = options.log ?? (() => undefined);
-  const localDate = getTodayInTimezone(options.appTimezone, now);
-  const result: PendingStartResult = { candidates: 0, started: 0, skipped: 0, failed: 0 };
+  const result: PendingStartResult = {
+    skipped: false,
+    candidates: 0,
+    started: 0,
+    skippedTrips: 0,
+    failed: 0,
+  };
 
-  const pending = await options.pool.query<PendingStartRow>(
-    `SELECT t.id AS trip_id,
-            t.unit_id,
-            e.origin_time
-       FROM trips t
-       JOIN LATERAL (
-             SELECT g.origin_time
-               FROM geofence_events g
-              WHERE g.trip_id = t.id
-                AND g.geofence_kind = 'corralon'
-                AND g.event = 'salida'
-                AND g.origin_time >= t.planned_departure_at - ($3::int * interval '1 minute')
-                AND g.origin_time <= $2::timestamptz
-              ORDER BY g.origin_time DESC
-              LIMIT 1
-            ) e ON true
-      WHERE t.status = 'asignado'
-        AND t.started_at IS NULL
-        AND t.operational_date = $1::date
-      ORDER BY e.origin_time ASC`,
-    [localDate, now, START_TELEMETRY_LOOKBACK_MINUTES],
-  );
-  result.candidates = pending.rows.length;
+  const client = await options.pool.connect();
+  let locked = false;
+  try {
+    const lock = await client.query<{ locked: boolean }>(
+      'SELECT pg_try_advisory_lock($1) AS locked',
+      [PENDING_START_ADVISORY_LOCK_KEY],
+    );
+    locked = lock.rows[0]?.locked === true;
+    if (!locked) {
+      log({ event: 'telemetry_pending_start_check_skipped', reason: 'advisory_lock_busy' });
+      return { ...result, skipped: true };
+    }
 
-  for (const row of pending.rows) {
-    try {
-      const outcome = await options.notifier({
-        unitId: row.unit_id,
-        occurredAt: new Date(row.origin_time),
-      });
-      if (outcome.started) {
-        result.started += 1;
-      } else {
-        // La costura respondió pero E02 no arrancó: la evidencia no era de este
-        // viaje o ya no aplica. Se registra y no se cuenta como recuperado.
-        result.skipped += 1;
+    const pending = await client.query<PendingStartRow>(
+      `SELECT t.id AS trip_id,
+              t.unit_id,
+              e.origin_time
+         FROM trips t
+         JOIN LATERAL (
+               SELECT g.origin_time
+                 FROM geofence_events g
+                WHERE g.trip_id = t.id
+                  AND g.geofence_kind = 'corralon'
+                  AND g.event = 'salida'
+                  AND g.origin_time >= t.planned_departure_at - ($3::int * interval '1 minute')
+                  AND g.origin_time <= $2::timestamptz
+                  AND g.origin_time >= $2::timestamptz - ($4::int * interval '1 hour')
+                ORDER BY g.origin_time DESC
+                LIMIT 1
+              ) e ON true
+         WHERE t.status = 'asignado'
+           AND t.started_at IS NULL
+           AND t.operational_date = (e.origin_time AT TIME ZONE $1)::date
+         ORDER BY e.origin_time ASC`,
+      [
+        options.appTimezone,
+        now,
+        START_TELEMETRY_LOOKBACK_MINUTES,
+        PENDING_START_RECOVERY_HOURS,
+      ],
+    );
+    result.candidates = pending.rows.length;
+
+    for (const row of pending.rows) {
+      try {
+        const outcome = await options.notifier({
+          unitId: row.unit_id,
+          occurredAt: new Date(row.origin_time),
+        });
+        if (outcome.started) {
+          result.started += 1;
+        } else {
+          // La costura respondió pero E02 no arrancó: la evidencia no era de este
+          // viaje o ya no aplica. Se registra y no se cuenta como recuperado.
+          result.skippedTrips += 1;
+          log({
+            event: 'telemetry_pending_start_skipped',
+            tripId: row.trip_id,
+            unitId: row.unit_id,
+          });
+        }
+      } catch (error) {
+        result.failed += 1;
         log({
-          event: 'telemetry_pending_start_skipped',
+          event: 'telemetry_pending_start_failed',
           tripId: row.trip_id,
           unitId: row.unit_id,
+          message: errorMessage(error),
         });
       }
-    } catch (error) {
-      result.failed += 1;
+    }
+
+    if (result.candidates > 0) {
       log({
-        event: 'telemetry_pending_start_failed',
-        tripId: row.trip_id,
-        unitId: row.unit_id,
-        message: errorMessage(error),
+        event: 'telemetry_pending_start_finished',
+        candidates: result.candidates,
+        started: result.started,
+        skipped: result.skippedTrips,
+        failed: result.failed,
       });
     }
+    return result;
+  } finally {
+    if (locked) {
+      await client
+        .query('SELECT pg_advisory_unlock($1)', [PENDING_START_ADVISORY_LOCK_KEY])
+        .catch(() => undefined);
+    }
+    client.release();
   }
+}
 
-  if (result.candidates > 0) {
-    log({
-      event: 'telemetry_pending_start_finished',
-      localDate,
-      candidates: result.candidates,
-      started: result.started,
-      skipped: result.skipped,
-      failed: result.failed,
+export interface MuteStartOptions {
+  pool: DailyPool;
+  now?: Date;
+  log?: (event: Record<string, unknown>) => void;
+}
+
+export interface MuteStartResult {
+  /** `true` cuando otro proceso o la corrida anterior tiene el advisory lock. */
+  skipped: boolean;
+  /** Viajes de hoy `en_curso` sin aviso de arranque. */
+  candidates: number;
+  /** Avisos abiertos; un chequeo repetido abre cero. */
+  opened: number;
+}
+
+interface MuteStartRow {
+  trip_id: string;
+  unit_id: string;
+  started_at: Date;
+}
+
+/**
+ * Recupera el aviso de arranque mudo que no se pudo escribir (`E05-REQ-32`).
+ *
+ * El aviso se abre por hechos deterministas —la hora del arranque y los puntos
+ * previos—, así que un trabajo puede abrirlo tarde sin inventar nada: viaje
+ * `en_curso` con un arranque de las últimas 24 h, sin ninguna fila
+ * `arranque:<tripId>` y sin un punto válido en `[started_at − 30 min,
+ * started_at]`. La ventana es sobre el hecho y no sobre la fecha operativa: un
+ * arranque manual después de la medianoche de un viaje fechado el día anterior
+ * también se recupera. La hora del aviso es la del arranque, no la del chequeo.
+ * La llave `arranque:<tripId>` y la comprobación previa evitan el duplicado.
+ */
+export async function runMuteStartCheck(
+  options: MuteStartOptions,
+): Promise<MuteStartResult> {
+  const now = options.now ?? new Date();
+  const log = options.log ?? (() => undefined);
+  const result: MuteStartResult = { skipped: false, candidates: 0, opened: 0 };
+
+  const client = await options.pool.connect();
+  let locked = false;
+  try {
+    const lock = await client.query<{ locked: boolean }>(
+      'SELECT pg_try_advisory_lock($1) AS locked',
+      [MUTE_START_ADVISORY_LOCK_KEY],
+    );
+    locked = lock.rows[0]?.locked === true;
+    if (!locked) {
+      log({ event: 'telemetry_mute_start_check_skipped', reason: 'advisory_lock_busy' });
+      return { ...result, skipped: true };
+    }
+
+    const candidates = await client.query<MuteStartRow>(
+      `SELECT t.id AS trip_id,
+              t.unit_id,
+              t.started_at
+         FROM trips t
+        WHERE t.status = 'en_curso'
+          AND t.started_at IS NOT NULL
+          AND t.started_at >= $1::timestamptz - ($2::int * interval '1 hour')
+          AND NOT EXISTS (
+                SELECT 1
+                  FROM alerts a
+                 WHERE a.dedupe_key = 'arranque:' || t.id::text
+              )
+          AND NOT EXISTS (
+                SELECT 1
+                  FROM telemetry_points p
+                 WHERE p.unit_id = t.unit_id
+                   AND p.valid
+                   AND p.origin_time >= t.started_at - ($3::int * interval '1 minute')
+                   AND p.origin_time <= t.started_at
+              )
+        ORDER BY t.started_at ASC`,
+      [now, MUTE_START_RECOVERY_HOURS, START_NO_TELEMETRY_WINDOW_MINUTES],
+    );
+    result.candidates = candidates.rows.length;
+    if (candidates.rows.length === 0) return result;
+
+    await withTransactionOnClient(client, async (tx) => {
+      for (const row of candidates.rows) {
+        const startedAt = new Date(row.started_at);
+        const id = await openAlert(tx, {
+          type: 'arranque_sin_telemetria',
+          unitId: row.unit_id,
+          tripId: row.trip_id,
+          originTime: startedAt,
+          dedupeKey: `arranque:${row.trip_id}`,
+          detail: {
+            startedAt: startedAt.toISOString(),
+            windowMinutes: START_NO_TELEMETRY_WINDOW_MINUTES,
+          },
+        });
+        if (id !== null) result.opened += 1;
+      }
     });
+
+    log({
+      event: 'telemetry_mute_start_check_finished',
+      candidates: result.candidates,
+      opened: result.opened,
+    });
+    return result;
+  } finally {
+    if (locked) {
+      await client
+        .query('SELECT pg_advisory_unlock($1)', [MUTE_START_ADVISORY_LOCK_KEY])
+        .catch(() => undefined);
+    }
+    client.release();
   }
-  return result;
 }

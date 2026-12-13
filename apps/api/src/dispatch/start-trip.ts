@@ -50,8 +50,15 @@ export async function startTripAndWarn(
       occurredAt: options.occurredAt,
     });
   } catch (error) {
-    if (options.onWarnError) options.onWarnError(error);
-    else console.error('start trip warning failed', error);
+    // El reporte del fallo va en su propio `try`: un logger o un colector que
+    // revienta no puede convertir en `500` una costura con el viaje arrancado.
+    try {
+      if (options.onWarnError) options.onWarnError(error);
+      else console.error('start trip warning failed', error);
+    } catch {
+      // Sin superficie donde reportar: el arranque ya está confirmado y es lo
+      // que la costura debe responder.
+    }
   }
   return result;
 }

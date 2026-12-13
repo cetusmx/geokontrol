@@ -453,6 +453,22 @@ describe('Flujo en vivo (E05-REQ-21..E05-REQ-24)', () => {
     });
     expect(badHeader.status).toBe(400);
     expect((await badHeader.json()).code).toBe('VALIDATION_ERROR');
+
+    // El cursor compartido con la lista exige un entero seguro: un número más
+    // allá de `Number.MAX_SAFE_INTEGER` deja de ser exacto y es un `400` por los
+    // dos caminos, no una consulta rara (E05-REQ-35).
+    const unsafeQuery = await fetch(
+      `${address}/api/v1/telemetry/stream?since=${'9'.repeat(19)}`,
+      { headers: COOKIE },
+    );
+    expect(unsafeQuery.status).toBe(400);
+    expect((await unsafeQuery.json()).code).toBe('VALIDATION_ERROR');
+
+    const unsafeHeader = await fetch(`${address}/api/v1/telemetry/stream`, {
+      headers: { ...COOKIE, 'last-event-id': '9'.repeat(19) },
+    });
+    expect(unsafeHeader.status).toBe(400);
+    expect((await unsafeHeader.json()).code).toBe('VALIDATION_ERROR');
   });
 
   it('emits session and closes when the session is revoked without sliding (E05-REQ-24)', async () => {

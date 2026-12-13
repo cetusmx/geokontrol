@@ -71,6 +71,28 @@ describe('createStartTripNotifier', () => {
       notifier({ unitId: UNIT, occurredAt: new Date('2026-12-11T17:00:00.000Z') }),
     ).rejects.toThrow('start-by-unit respondió 401');
   });
+
+  it('throws when the body is not the seam contract instead of counting a lost start', async () => {
+    const unreadable = createStartTripNotifier({
+      baseUrl: 'http://api:3000',
+      token: 'secreto',
+      fetch: (async () => new Response('<html>502</html>', { status: 200 })) as typeof fetch,
+    });
+    await expect(
+      unreadable({ unitId: UNIT, occurredAt: new Date('2026-12-11T17:00:00.000Z') }),
+    ).rejects.toThrow('cuerpo ilegible');
+
+    // `started` tiene que ser booleano: su ausencia no es un «no arrancó», es una
+    // respuesta que el reintento horario debe volver a pedir.
+    const withoutStarted = createStartTripNotifier({
+      baseUrl: 'http://api:3000',
+      token: 'secreto',
+      fetch: (async () => new Response(JSON.stringify({ trip: null }), { status: 200 })) as typeof fetch,
+    });
+    await expect(
+      withoutStarted({ unitId: UNIT, occurredAt: new Date('2026-12-11T17:00:00.000Z') }),
+    ).rejects.toThrow('cuerpo ilegible');
+  });
 });
 
 describe('createStartTripNotifierFromEnv', () => {

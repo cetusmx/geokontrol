@@ -58,8 +58,15 @@ export function createStartTripNotifier(config: StartTripNotifierConfig): StartT
       if (!response.ok) {
         throw new Error(`start-by-unit respondió ${response.status}`);
       }
+      // El cuerpo es el contrato de la costura: `started` es un booleano y un
+      // cuerpo ilegible no es un «no arrancó». Se lanza para que la corrida lo
+      // cuente como fallo y lo reintente el siguiente chequeo, en vez de dar por
+      // perdido un arranque que quizá sí ocurrió.
       const payload = (await response.json().catch(() => null)) as { started?: unknown } | null;
-      return { started: payload?.started === true };
+      if (payload === null || typeof payload.started !== 'boolean') {
+        throw new Error('start-by-unit respondió un cuerpo ilegible');
+      }
+      return { started: payload.started };
     } finally {
       clearTimeout(timer);
     }

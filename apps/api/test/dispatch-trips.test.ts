@@ -8,6 +8,7 @@ import {
   type TripDetail,
 } from '@geokontrol/core';
 import { buildApp } from '../src/app.js';
+import { startTripAndWarn } from '../src/dispatch/start-trip.js';
 import { SESSION_COOKIE_NAME } from '../src/auth/session.js';
 import { hashPassword } from '../src/auth/password.js';
 import {
@@ -4415,6 +4416,35 @@ describe('E02-S5 auditoría: costura, autoría y forma del viaje', () => {
       expect(
         ctx.pool.alerts.filter((row) => row.dedupe_key === `arranque:${trip.detail.trip.id}`),
       ).toHaveLength(0);
+    } finally {
+      await ctx.app.close();
+    }
+  });
+
+  it('la costura responde el arranque aunque el colector del aviso reviente (E05-REQ-32)', async () => {
+    const ctx = await setupApp();
+    try {
+      const trip = await tripWith(ctx, [{ lat: 21.15, lng: -101.65, folio: 'F-9213' }]);
+      const occurredAt = new Date(Date.now() - 45_000);
+      // El aviso falla y el colector del error también: ninguna de las dos cosas
+      // puede convertir en error una transición de E02 ya confirmada.
+      ctx.pool.failNextAlert();
+      let collected = 0;
+
+      const response = await startTripAndWarn(ctx.pool, {
+        unitId: trip.unit.id,
+        occurredAt,
+        appTimezone: TZ,
+        onWarnError: () => {
+          collected += 1;
+          throw new Error('logger roto');
+        },
+      });
+
+      expect(collected).toBe(1);
+      expect(response.started).toBe(true);
+      expect(response.trip?.status).toBe('en_curso');
+      expect(ctx.pool.trips.get(trip.detail.trip.id)!.status).toBe('en_curso');
     } finally {
       await ctx.app.close();
     }

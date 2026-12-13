@@ -554,23 +554,71 @@ async function evaluateStopExits(
 /**
  * Siguiente parada ruteable a partir de la proyección viva.
  *
- * Sin fila viva es la primera con pin. Con fila viva el id solo avanza: si
- * apunta a una parada sin pin (la comida) se toma la siguiente por secuencia, y
- * si no está en el plan no se adivina —nunca se retrocede a una parada anterior
- * (`E05-REQ-30`)—. Un `next_stop_id` nulo ya visitó la última y no reabre el
- * viaje.
+ * Con fila viva el id solo avanza: si apunta a una parada sin pin (la comida)
+ * se toma la siguiente por secuencia, y si no está en el plan no se adivina
+ * —nunca se retrocede a una parada anterior (`E05-REQ-30`)—. Un id nulo no
+ * significa «el recorrido terminó»: lo decide la evidencia, no el `NULL`
+ * (ver `nextStopFromProjection`).
  */
 function nextRoutableStop(
   stops: StopRow[],
   routable: StopRow[],
-  liveNextStopId: string | null,
+  liveNextStopId: string,
 ): StopRow | null {
-  if (liveNextStopId === null) return null;
   const direct = routable.find((stop) => stop.id === liveNextStopId);
   if (direct) return direct;
   const referenced = stops.find((stop) => stop.id === liveNextStopId);
   if (!referenced) return null;
   return routable.find((stop) => stop.sequence > referenced.sequence) ?? null;
+}
+
+/**
+ * Paradas con pin que la unidad ya visitó: la evidencia es la fila `entrada` de
+ * `geofence_events` de esa parada (`E05-REQ-26`).
+ */
+async function loadVisitedStopIds(
+  client: TelemetryQueryable,
+  unitId: string,
+  stopIds: string[],
+): Promise<Set<string>> {
+  if (stopIds.length === 0) return new Set();
+  const res = await client.query<{ geofence_key: string }>(
+    `SELECT DISTINCT geofence_key
+       FROM geofence_events
+      WHERE unit_id = $1
+        AND event = 'entrada'
+        AND geofence_key = ANY($2::text[])`,
+    [unitId, stopIds.map((id) => `parada:${id}`)],
+  );
+  return new Set(res.rows.map((row) => row.geofence_key.slice('parada:'.length)));
+}
+
+/**
+ * La siguiente parada cuando la proyección viva existe.
+ *
+ * Un `next_stop_id` nulo es ambiguo: E02 lo deja así cuando la primera parada
+ * del plan se borra —cancelación o replan—, y también después de visitar la
+ * última. El final se **deriva de la evidencia**: la siguiente es la primera
+ * parada con pin sin fila `entrada` de la unidad, y el recorrido terminó solo
+ * cuando todas la tienen. Así una parada borrada no apaga el seguimiento y un
+ * `NULL` no reabre una parada ya visitada (`E05-REQ-30`).
+ */
+async function nextStopFromProjection(
+  client: TelemetryQueryable,
+  unitId: string,
+  stops: StopRow[],
+  routable: StopRow[],
+  liveNextStopId: string | null,
+): Promise<StopRow | null> {
+  if (liveNextStopId === null) {
+    const visited = await loadVisitedStopIds(
+      client,
+      unitId,
+      routable.map((stop) => stop.id),
+    );
+    return routable.find((stop) => !visited.has(stop.id)) ?? null;
+  }
+  return nextRoutableStop(stops, routable, liveNextStopId);
 }
 
 /**
@@ -604,7 +652,7 @@ async function evaluateNextStop(
   const hasLiveRow = liveRes.rows.length > 0;
   const liveNextStopId = liveRes.rows[0]?.next_stop_id ?? null;
   const next = hasLiveRow
-    ? nextRoutableStop(stops, routable, liveNextStopId)
+    ? await nextStopFromProjection(client, point.unitId, stops, routable, liveNextStopId)
     : (routable[0] ?? null);
   if (next === null) return;
 

@@ -15,6 +15,7 @@ import {
   STREAM_MAX_CLIENTS,
   STREAM_POLL_MS,
   STREAM_SESSION_RECHECK_MS,
+  StreamCursorSchema,
   TelemetryAlertSchema,
   TelemetryStreamQuerySchema,
   UnitListSchema,
@@ -523,11 +524,11 @@ export async function telemetryRoutes(
           note: request.body.note ?? null,
         });
         // La misma transacción devuelve la fila ya resuelta, con su `seq`.
+        // `resolveAlertManually` ya respondió `404`/`409` si la fila no existía
+        // o ya estaba cerrada: la relectura dentro de esta transacción siempre
+        // la encuentra, así que no hay una segunda guarda que pueda mentir.
         const alert = await loadAlertById(client, alertId);
-        if (alert === null) {
-          throw new AppError(404, ERROR_CODES.ALERT_NOT_FOUND, 'La alerta no existe.');
-        }
-        return alert;
+        return alert!;
       });
     },
   );
@@ -552,13 +553,14 @@ export async function telemetryRoutes(
       schema: { querystring: TelemetryStreamQuerySchema },
     },
     async (request, reply) => {
-      // El cursor puede llegar por `Last-Event-ID` o por `?since`. Cualquier
-      // cosa que no sea un entero no negativo es un error de entrada: el
-      // cliente no puede quedar reconectando sobre un cursor corrupto.
+      // El cursor puede llegar por `Last-Event-ID` o por `?since`. El query lo
+      // valida el esquema compartido con la lista de alertas; la cabecera se
+      // valida con el mismo esquema para que un cursor imposible sea `400` por
+      // los dos caminos.
       const lastEventId = request.headers['last-event-id'];
       const headerCursor = Array.isArray(lastEventId) ? lastEventId[0] : lastEventId;
       const requestedCursor = headerCursor ?? request.query.since;
-      if (requestedCursor !== undefined && !/^\d+$/.test(requestedCursor)) {
+      if (requestedCursor !== undefined && !StreamCursorSchema.safeParse(requestedCursor).success) {
         throw new AppError(
           400,
           ERROR_CODES.VALIDATION_ERROR,

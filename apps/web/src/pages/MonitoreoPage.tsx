@@ -121,11 +121,10 @@ export function alertDetail(alert: TelemetryAlert): string | null {
   if (alert.type === 'salida_de_corredor') {
     const distance = detailNumber(detail, 'distanceM');
     const width = detailNumber(detail, 'corridorWidthM');
-    const version = detailNumber(detail, 'routeVersion');
     if (distance === null || width === null) return null;
-    const parts = [`a ${Math.round(distance)} m del corredor de ${Math.round(width)} m`];
-    if (version !== null) parts.push(`ruta v${Math.round(version)}`);
-    return parts.join(' · ');
+    // La versión de la ruta es vocabulario interno: el supervisor decide con la
+    // distancia y el ancho, no con el número de versión.
+    return `a ${Math.round(distance)} m del corredor de ${Math.round(width)} m`;
   }
 
   if (alert.type === 'demora') {
@@ -140,9 +139,14 @@ export function alertDetail(alert: TelemetryAlert): string | null {
   if (alert.type === 'corralon_fuera_de_hora') {
     const expected = detailText(detail, 'expectedArrival');
     const tolerance = detailNumber(detail, 'toleranceMinutes');
+    // El plazo lo calcula el backend con la zona de la instalación y llega en
+    // `detail`: la pantalla no lo re-deriva (`INV-13`).
+    const deadline = detailText(detail, 'deadlineAt');
     if (expected === null) return null;
-    const suffix = tolerance === null ? '' : ` y ${Math.round(tolerance)} min de tolerancia`;
-    return `sin entrada al corralón desde las ${expectedArrivalClock(expected)}${suffix}`;
+    const parts = [`sin entrada al corralón desde las ${expectedArrivalClock(expected)}`];
+    if (tolerance !== null) parts.push(`${Math.round(tolerance)} min de tolerancia`);
+    if (deadline !== null) parts.push(`plazo ${formatClock(deadline, APP_TIMEZONE)}`);
+    return parts.join(' · ');
   }
 
   if (alert.type === 'arranque_sin_telemetria') {
@@ -347,8 +351,9 @@ export function MonitoreoPage() {
       setServerAlerts(list.items);
       setAlertCount(list.counts.activa);
     } catch {
-      // El flujo sigue siendo la vía principal: una lectura fallida no vacía
-      // la lista ni interrumpe el tablero.
+      // Una relectura fallida conserva la foto y el conteo anteriores: la lista
+      // no se vacía y el badge no publica `0` sin foto por un error de red
+      // (`E05-REQ-35`).
     }
   }, []);
 
@@ -377,6 +382,22 @@ export function MonitoreoPage() {
       void syncAlerts();
     }
   }, [stream.status, syncAlerts]);
+
+  /**
+   * Un delta de **resolución** —otro supervisor atendió la alerta— obliga a
+   * releer el conteo del backend: la foto que tiene esta pantalla es vieja y el
+   * badge bajaría solo al reconectar. `seq` es creciente, así que la misma
+   * resolución no dispara dos lecturas.
+   */
+  const lastResolutionSeq = useRef(0);
+  useEffect(() => {
+    const resolutions = stream.alerts.filter(
+      (alert) => alert.status !== 'activa' && alert.seq > lastResolutionSeq.current,
+    );
+    if (resolutions.length === 0) return;
+    lastResolutionSeq.current = Math.max(...resolutions.map((alert) => alert.seq));
+    void syncAlerts();
+  }, [stream.alerts, syncAlerts]);
 
   /**
    * El override de una resolución vale mientras alguna de las dos lecturas
@@ -452,6 +473,8 @@ export function MonitoreoPage() {
    * El badge es el conteo del backend (`counts.activa`, que cuenta todas las
    * activas y no una página de 500) sin quedar por debajo de lo que el tablero
    * ya muestra: un delta recién llegado todavía no está en la última lectura.
+   * Solo una lectura correcta lo reemplaza: si una relectura falla, el número
+   * anterior sigue publicado y nunca baja a `0` sin foto (`E05-REQ-35`).
    */
   const badgeAlertCount = Math.max(alertCount ?? 0, activeAlerts);
 

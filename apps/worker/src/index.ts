@@ -2,7 +2,7 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import { Pool } from 'pg';
 import { DEFAULT_APP_TIMEZONE, SWEEP_INTERVAL_MINUTES } from '@geokontrol/telemetry';
-import { runCorralonCheck, runPendingStartCheck } from './daily.js';
+import { runCorralonCheck, runMuteStartCheck, runPendingStartCheck } from './daily.js';
 import { runPartitionMaintenance } from './partitions.js';
 import { runSweepOnce } from './sweep.js';
 import { createStartTripNotifierFromEnv } from './start-trip-client.js';
@@ -134,6 +134,24 @@ async function main(): Promise<void> {
     }
   };
 
+  /**
+   * Avisos de arranque mudo que no se pudieron escribir al arrancar
+   * (`E05-REQ-32`). No depende de la costura: el viaje ya está `en_curso` y la
+   * alerta solo se deriva de hechos guardados.
+   */
+  const muteStarts = async (): Promise<void> => {
+    try {
+      await runMuteStartCheck({
+        pool,
+        log: (extra) => log('info', 'telemetry_mute_start', extra),
+      });
+    } catch (err) {
+      log('error', 'telemetry_mute_start_crashed', {
+        message: err instanceof Error ? err.message : String(err),
+      });
+    }
+  };
+
   log('info', 'worker_started', {
     sweepEnabled: traccar !== null,
     sweepIntervalMinutes: SWEEP_INTERVAL_MINUTES,
@@ -157,10 +175,12 @@ async function main(): Promise<void> {
   void sweep();
   void corralonCheck();
   void pendingStarts();
+  void muteStarts();
   const sweepTimer = setInterval(() => void sweep(), SWEEP_INTERVAL_MINUTES * 60_000);
   const partitionTimer = setInterval(() => void ensurePartitions(), PARTITION_INTERVAL_MS);
   const corralonTimer = setInterval(() => void corralonCheck(), CORRALON_CHECK_INTERVAL_MS);
   const pendingStartTimer = setInterval(() => void pendingStarts(), CORRALON_CHECK_INTERVAL_MS);
+  const muteStartTimer = setInterval(() => void muteStarts(), CORRALON_CHECK_INTERVAL_MS);
 
   const heartbeatTimer = setInterval(() => {
     log('debug', 'worker_heartbeat');
@@ -171,6 +191,7 @@ async function main(): Promise<void> {
     clearInterval(partitionTimer);
     clearInterval(corralonTimer);
     clearInterval(pendingStartTimer);
+    clearInterval(muteStartTimer);
     clearInterval(heartbeatTimer);
     await pool.end();
     process.exit(0);

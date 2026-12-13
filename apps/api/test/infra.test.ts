@@ -438,29 +438,51 @@ describe('Infrastructure, INV-15 DDL, and OSRM isolation', () => {
     expect(sql).toContain('DROP COLUMN IF EXISTS telemetry_corridor_width_m');
   });
 
-  it('makes trip_live.next_stop_id a soft reference so cancelling a trip cannot fail (E05-REQ-30)', async () => {
+  it('relaja las referencias a paradas en 007 y endurece el despliegue en 008 (E05-REQ-30)', async () => {
     const migrationsDir = path.join(REPO_ROOT, 'infra', 'migrations');
-    const sql = await fs.readFile(
+    const softSql = await fs.readFile(
       path.join(migrationsDir, '202612110007_trip_live_next_stop_fk.sql'),
       'utf8',
     );
+    const safeSql = await fs.readFile(
+      path.join(migrationsDir, '202612110008_soft_refs_deploy_safety.sql'),
+      'utf8',
+    );
 
-    expect(sql).toContain('-- migrate:up');
-    expect(sql).toContain('-- migrate:down');
-    expect(sql.toLowerCase()).not.toContain('empresa_id');
-    // La llave vieja se reemplaza, no se duplica: dos llaves sobre la misma
-    // columna serían dos reglas para el mismo borrado.
-    expect(sql).toContain('DROP CONSTRAINT IF EXISTS trip_live_next_stop_id_fkey');
-    expect(sql).toContain('FOREIGN KEY (next_stop_id) REFERENCES trip_stops (id) ON DELETE SET NULL');
-    // La demora también referencia la parada: sin la misma relajación, cancelar
-    // un viaje con una demora abierta vuelve a romper la transición.
-    expect(sql).toContain('DROP CONSTRAINT IF EXISTS alerts_trip_stop_id_fkey');
-    expect(sql).toContain('FOREIGN KEY (trip_stop_id) REFERENCES trip_stops (id) ON DELETE SET NULL');
-    // El `down` vuelve a las llaves estrictas.
-    const down = sql.slice(sql.indexOf('-- migrate:down'));
-    expect(down).toContain('FOREIGN KEY (next_stop_id) REFERENCES trip_stops (id)');
-    expect(down).toContain('FOREIGN KEY (trip_stop_id) REFERENCES trip_stops (id)');
-    expect(down).not.toContain('ON DELETE SET NULL');
+    for (const sql of [softSql, safeSql]) {
+      expect(sql).toContain('-- migrate:up');
+      expect(sql).toContain('-- migrate:down');
+      expect(sql.toLowerCase()).not.toContain('empresa_id');
+    }
+
+    // La 007 relaja las dos llaves a `ON DELETE SET NULL`: la cancelación de E02
+    // borra la parada y ni la proyección ni la demora pueden bloquearla.
+    expect(softSql).toContain(
+      'FOREIGN KEY (next_stop_id) REFERENCES trip_stops (id) ON DELETE SET NULL',
+    );
+    expect(softSql).toContain(
+      'FOREIGN KEY (trip_stop_id) REFERENCES trip_stops (id) ON DELETE SET NULL',
+    );
+    const softDown = softSql.slice(softSql.indexOf('-- migrate:down'));
+    expect(softDown).toContain('FOREIGN KEY (next_stop_id) REFERENCES trip_stops (id)');
+    expect(softDown).toContain('FOREIGN KEY (trip_stop_id) REFERENCES trip_stops (id)');
+    expect(softDown).not.toContain('ON DELETE SET NULL');
+
+    // La 008 no cambia la semántica: resuelve el nombre por catálogo, acota la
+    // espera del candado y valida aparte para no bloquear la ingesta.
+    expect(safeSql).toContain('FROM pg_constraint');
+    expect(safeSql).toContain('DROP CONSTRAINT %I');
+    expect(safeSql).not.toContain('DROP CONSTRAINT IF EXISTS trip_live_next_stop_id_fkey');
+    expect(safeSql).toContain("SET lock_timeout = '5s'");
+    expect(safeSql).toContain('ON DELETE SET NULL NOT VALID');
+    expect(safeSql).toContain('VALIDATE CONSTRAINT trip_live_next_stop_id_fkey');
+    expect(safeSql).toContain('VALIDATE CONSTRAINT alerts_trip_stop_id_fkey');
+    // Su `down` vuelve a la forma simple de 007 y tolera una base sin tablas.
+    const safeDown = safeSql.slice(safeSql.indexOf('-- migrate:down'));
+    expect(safeDown).toContain('to_regclass');
+    expect(safeDown).toContain('ON DELETE SET NULL NOT VALID');
+    expect(safeDown).toContain('VALIDATE CONSTRAINT trip_live_next_stop_id_fkey');
+    expect(safeDown).toContain('VALIDATE CONSTRAINT alerts_trip_stop_id_fkey');
   });
 });
 
@@ -525,6 +547,7 @@ describe('Password scrypt hashing & migration guard', () => {
               { version: '202612110005' },
               { version: '202612110006' },
               { version: '202612110007' },
+              { version: '202612110008' },
             ],
           }),
         } as never,

@@ -111,12 +111,32 @@ function mockMe(
     onResolve?: (id: string, body: unknown) => Response;
     /** Foto de `GET /telemetry/alerts`; sin ella la lectura falla (404). */
     alerts?: TelemetryAlert[];
+    /** Conteo del backend cuando difiere de la página (`counts.activa`). */
+    activeCount?: number;
   } = {},
-): { fleet: UnitLive[] | null; calls: number; alertCalls: number } {
-  const state: { fleet: UnitLive[] | null; calls: number; alertCalls: number } = {
+): {
+  fleet: UnitLive[] | null;
+  calls: number;
+  alertCalls: number;
+  alerts: TelemetryAlert[] | undefined;
+  activeCount: number | null;
+  /** Fuerza que la próxima lectura de alertas falle (relectura perdida). */
+  alertsFail: boolean;
+} {
+  const state: {
+    fleet: UnitLive[] | null;
+    calls: number;
+    alertCalls: number;
+    alerts: TelemetryAlert[] | undefined;
+    activeCount: number | null;
+    alertsFail: boolean;
+  } = {
     fleet,
     calls: 0,
     alertCalls: 0,
+    alerts: options.alerts,
+    activeCount: options.activeCount ?? null,
+    alertsFail: false,
   };
   vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
     const url = String(input);
@@ -152,12 +172,12 @@ function mockMe(
     }
     if (url.includes('/telemetry/alerts') && !url.includes('/resolve')) {
       state.alertCalls += 1;
-      if (options.alerts === undefined) {
+      if (state.alertsFail || state.alerts === undefined) {
         return jsonResponse({ code: 'NOT_FOUND', message: 'sin alertas' }, 404);
       }
       return jsonResponse({
-        items: options.alerts,
-        counts: { activa: options.alerts.length },
+        items: state.alerts,
+        counts: { activa: state.activeCount ?? state.alerts.length },
       });
     }
     return jsonResponse({}, 404);
@@ -671,7 +691,12 @@ describe('E05-S2 mapa en vivo', () => {
       unitCode: 'M-03',
       originTime: '2026-12-11T20:15:00.000Z',
       seq: 13,
-      detail: { expectedArrival: '20:00:00', toleranceMinutes: 90, date: '2026-12-11' },
+      detail: {
+        expectedArrival: '20:00:00',
+        toleranceMinutes: 90,
+        deadlineAt: '2026-12-11T21:30:00.000Z',
+        date: '2026-12-11',
+      },
     });
     const backendAlerts = [corridor, delayed, fromBackend];
     const state = mockMe('supervisor', [], { alerts: backendAlerts });
@@ -701,12 +726,18 @@ describe('E05-S2 mapa en vivo', () => {
     expect(screen.getByTestId('alert-detail-alert-1')).toHaveTextContent(
       'a 230 m del corredor de 500 m',
     );
-    expect(screen.getByTestId('alert-detail-alert-1')).toHaveTextContent('ruta v2');
+    // La versión de la ruta es vocabulario interno: no se pinta.
+    expect(screen.getByTestId('alert-detail-alert-1')).not.toHaveTextContent('ruta v');
+    expect(screen.getByTestId('alert-detail-alert-1')).not.toHaveTextContent('routeVersion');
     expect(screen.getByTestId('alert-detail-alert-2')).toHaveTextContent('35 min de retraso');
-    // La hora esperada se pinta sin segundos.
+    // La hora esperada se pinta sin segundos y el plazo lo escribe el backend.
     expect(screen.getByTestId('alert-detail-alert-server-1')).toHaveTextContent(
-      'sin entrada al corralón desde las 20:00 y 90 min de tolerancia',
+      'sin entrada al corralón desde las 20:00',
     );
+    expect(screen.getByTestId('alert-detail-alert-server-1')).toHaveTextContent(
+      '90 min de tolerancia',
+    );
+    expect(screen.getByTestId('alert-detail-alert-server-1')).toHaveTextContent('plazo 15:30');
     expect(screen.getByTestId('alert-detail-alert-server-1')).not.toHaveTextContent('20:00:00');
 
     // Al reconectar, la lectura del backend recupera lo que el flujo perdió.
@@ -772,6 +803,149 @@ describe('E05-S2 mapa en vivo', () => {
     expect(screen.getByTestId('monitoreo-alerts-count')).toHaveTextContent('0');
     expect(screen.getByText('Sin alertas activas.')).toBeInTheDocument();
     expect(state.alertCalls).toBeGreaterThan(0);
+  });
+
+  it('badge sigue al conteo del backend aunque la página traiga menos filas (E05-REQ-35)', async () => {
+    // `counts.activa` cuenta todas las activas; la lista trae lo que cabe en la
+    // página. El badge no puede publicar el tamaño de la lista.
+    mockMe('supervisor', [], {
+      alerts: [
+        alertRecord({
+          id: 'alert-page-1',
+          type: 'demora',
+          originTime: '2026-12-11T20:00:00.000Z',
+        }),
+      ],
+      activeCount: 5,
+    });
+    renderMonitoreo();
+    const source = await waitFor(() => FakeEventSource.last(), { timeout: 5000 });
+
+    act(() => {
+      source.emit('snapshot', { ...snapshot([], 5), alerts: [] });
+    });
+
+    await waitFor(
+      () => expect(screen.getByTestId('monitoreo-alerts-count')).toHaveTextContent('5'),
+      { timeout: 5000 },
+    );
+    expect(within(screen.getByTestId('monitoreo-alerts-list')).getAllByTestId(/^alert-row-/)).toHaveLength(
+      1,
+    );
+  });
+
+  it('baja el badge al ver la resolución de otro supervisor, sin reconectar (E05-REQ-35)', async () => {
+    const first = alertRecord({
+      id: 'alert-remote-1',
+      type: 'demora',
+      originTime: '2026-12-11T20:00:00.000Z',
+      seq: 11,
+    });
+    const second = alertRecord({
+      id: 'alert-remote-2',
+      type: 'demora',
+      originTime: '2026-12-11T20:30:00.000Z',
+      seq: 12,
+    });
+    const state = mockMe('supervisor', [], { alerts: [first, second] });
+    renderMonitoreo();
+    const source = await waitFor(() => FakeEventSource.last(), { timeout: 5000 });
+
+    act(() => {
+      source.emit('snapshot', { ...snapshot([], 12), alerts: [first, second] });
+    });
+    await waitFor(
+      () => expect(screen.getByTestId('monitoreo-alerts-count')).toHaveTextContent('2'),
+      { timeout: 5000 },
+    );
+
+    // Otro supervisor resuelve la segunda: el delta llega y la foto del backend
+    // ya no la trae. El badge tiene que bajar sin esperar a una reconexión.
+    state.alerts = [first];
+    act(() => {
+      source.emit('alert', {
+        ...second,
+        status: 'resuelta',
+        seq: 40,
+        resolvedAt: new Date().toISOString(),
+      });
+    });
+
+    await waitFor(
+      () => expect(screen.getByTestId('monitoreo-alerts-count')).toHaveTextContent('1'),
+      { timeout: 5000 },
+    );
+    expect(screen.queryByTestId('alert-row-alert-remote-2')).toBeNull();
+    expect(screen.getByTestId('alert-row-alert-remote-1')).toBeInTheDocument();
+    // La relectura fue la que trajo el conteo nuevo.
+    expect(state.alertCalls).toBeGreaterThan(1);
+  });
+
+  it('una relectura fallida conserva la foto y no publica 0 (E05-REQ-35)', async () => {
+    const first = alertRecord({
+      id: 'alert-kept-1',
+      type: 'demora',
+      originTime: '2026-12-11T20:00:00.000Z',
+      seq: 11,
+    });
+    const second = alertRecord({
+      id: 'alert-kept-2',
+      type: 'demora',
+      originTime: '2026-12-11T20:30:00.000Z',
+      seq: 12,
+    });
+    const state = mockMe('supervisor', [], { alerts: [first, second] });
+    renderMonitoreo();
+    const source = await waitFor(() => FakeEventSource.last(), { timeout: 5000 });
+
+    act(() => {
+      source.emit('snapshot', { ...snapshot([], 12), alerts: [first, second] });
+    });
+    await waitFor(
+      () => expect(screen.getByTestId('monitoreo-alerts-count')).toHaveTextContent('2'),
+      { timeout: 5000 },
+    );
+
+    // El delta de resolución pide una relectura, y la relectura falla: la foto
+    // previa sigue en la lista y el badge no cae a `0` por el error de red.
+    state.alertsFail = true;
+    state.alerts = [first];
+    const callsBefore = state.alertCalls;
+    act(() => {
+      source.emit('alert', {
+        ...second,
+        status: 'descartada',
+        seq: 41,
+        resolvedAt: new Date().toISOString(),
+      });
+    });
+
+    await waitFor(() => expect(state.alertCalls).toBeGreaterThan(callsBefore), { timeout: 5000 });
+    expect(screen.getByTestId('alert-row-alert-kept-1')).toBeInTheDocument();
+    expect(screen.getByTestId('monitoreo-alerts-count')).not.toHaveTextContent('0');
+    expect(screen.getByTestId('monitoreo-alerts-count')).toHaveTextContent('2');
+  });
+
+  it('muestra la hora y la ventana del aviso de arranque mudo (E05-REQ-36)', async () => {
+    const warning = alertRecord({
+      id: 'alert-mute-1',
+      type: 'arranque_sin_telemetria',
+      unitCode: 'M-07',
+      originTime: '2026-12-11T21:00:00.000Z',
+      seq: 15,
+      detail: { startedAt: '2026-12-11T21:00:00.000Z', windowMinutes: 30 },
+    });
+    mockMe('supervisor', [], { alerts: [warning] });
+    renderMonitoreo();
+    const source = await waitFor(() => FakeEventSource.last(), { timeout: 5000 });
+
+    act(() => {
+      source.emit('snapshot', { ...snapshot([], 15), alerts: [warning] });
+    });
+
+    const detail = await screen.findByTestId('alert-detail-alert-mute-1', {}, { timeout: 5000 });
+    // 21:00 UTC es 15:00 en la zona de la instalación.
+    expect(detail).toHaveTextContent('arrancó 15:00 sin punto válido en los 30 min previos');
   });
 
   it('declara el flujo no disponible sin reintentar para siempre y deja reintentar (E05-REQ-24)', async () => {

@@ -1656,12 +1656,22 @@ export const StreamSessionEventSchema = z.object({
 });
 export type StreamSessionEvent = z.infer<typeof StreamSessionEventSchema>;
 
-/** `?since=` del flujo: entero no negativo; cualquier otra cosa es `400`. */
+/**
+ * Cursor del flujo (`seq`): entero no negativo que el lector compara en
+ * JavaScript. Más allá de `Number.MAX_SAFE_INTEGER` deja de ser exacto y una
+ * página podría perder filas, así que un cursor imposible es un `400` en los
+ * dos caminos que lo aceptan: la lista de alertas y el flujo (`E05-REQ-35`).
+ */
+export const StreamCursorSchema = z
+  .string()
+  .regex(/^\d+$/, 'El cursor debe ser un entero no negativo.')
+  .refine((value) => Number.isSafeInteger(Number(value)), {
+    message: 'El cursor debe ser un entero seguro.',
+  });
+
+/** `?since=` del flujo: el mismo cursor seguro que la lista. */
 export const TelemetryStreamQuerySchema = z.object({
-  since: z
-    .string()
-    .regex(/^\d+$/, 'El cursor debe ser un entero no negativo.')
-    .optional(),
+  since: StreamCursorSchema.optional(),
 });
 export type TelemetryStreamQuery = z.infer<typeof TelemetryStreamQuerySchema>;
 
@@ -1676,16 +1686,7 @@ export type TelemetryStreamQuery = z.infer<typeof TelemetryStreamQuerySchema>;
  */
 export const AlertListQuerySchema = z.object({
   status: AlertStatusSchema.optional(),
-  since: z
-    .string()
-    .regex(/^\d+$/, 'El cursor debe ser un entero no negativo.')
-    // Un `seq` es un `BIGINT` que el lector compara en JavaScript: más allá de
-    // `Number.MAX_SAFE_INTEGER` el cursor deja de ser exacto y una página podría
-    // perder filas. Un cursor imposible es un `400`, no una consulta rara.
-    .refine((value) => value.length <= 18 && Number.isSafeInteger(Number(value)), {
-      message: 'El cursor debe ser un entero seguro de hasta 18 dígitos.',
-    })
-    .optional(),
+  since: StreamCursorSchema.optional(),
   limit: z.coerce.number().int().min(1).max(500).optional().default(100),
 });
 export type AlertListQuery = z.input<typeof AlertListQuerySchema>;
