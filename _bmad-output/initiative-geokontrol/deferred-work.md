@@ -119,6 +119,10 @@
   summary: El `ON DELETE SET NULL` de `trip_live.next_stop_id` cambia una proyección sin tomar `seq`.
   evidence: La llave blanda deja la proyección sin parada dentro de la transacción de E02, pero nadie incrementa `telemetry_stream_seq`; un lector del flujo seguiría mostrando la parada borrada hasta otra escritura. Hoy no se nota porque `loadTrips` filtra viajes activos y el viaje cancelado sale del conjunto; la semántica de remociones del flujo se difirió a la 5.4/5.5.
 
+- source_plan: `_bmad-output/initiative-geokontrol/plan-5-3-correcciones-de-revision.md`
+  summary: Mover la prueba de `runCorralonCheck` contra PostgreSQL al paquete `worker` (o a un paquete compartido) en vez de importar su código desde la suite de `api`.
+  evidence: `apps/api/test/api.integration.test.ts` importa `../../worker/src/daily.js`; el `tsconfig` de `api` solo incluye `src`, así que el trabajo nocturno se edita sin typecheck del API y la suite depende del árbol de `worker` en CI. Funciona hoy porque vitest resuelve la ruta, pero cruza la frontera de apps sin dependencia declarada; la prueba real ya existe y solo cambia de casa.
+
 - source_plan: `_bmad-output/initiative-geokontrol/plan-5-2-correcciones-de-revision.md`
   summary: Los timeouts de prueba de `apps/api` y `apps/web` quedaron globales en 30 s por la lentitud de la máquina, con `asyncUtilTimeout` de 5 s en la web.
   evidence: `apps/api/vitest.config.ts` y `apps/web/vitest.config.ts` subieron el `testTimeout` y `apps/web/test/setup.ts` el `asyncUtilTimeout`; los fallos observados fueron timeouts del mostrador bajo carga, no aserciones. Conviene moverlos a los `describe` que los necesitan y corregir los comentarios, que aún hablan de 15 s.
