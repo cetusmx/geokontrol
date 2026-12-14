@@ -64,3 +64,4 @@ Verify: una instalación configurada después de migrar tiene corralón, alerta 
 - Sin este ticket, `E05-REQ-33`, `E05-REQ-51` y `KR-3.2` solo funcionan en una instalación cuyo centro ya existía al migrar.
 - Vive en `backlog/` y no en E09 para no reabrir una épica cerrada; el módulo dueño sigue siendo el de catálogos.
 - Es el segundo ticket de la tanda de saneamiento; el primero es `story-cierre-automatico-exige-salida`.
+- Decision: 2026-12-13 — v1 admite **un solo corralón activo**. En la práctica se van a necesitar varios (patios de apoyo), pero el modelo actual no sabe de qué corralón vuelve cada viaje: el cierre automático acepta la salida de cualquier geocerca de tipo `corralon`. Levantar el límite antes de resolver eso vuelve a abrir el defecto del ticket hermano. La épica de multi-corralón es la dueña de ambas cosas juntas.
