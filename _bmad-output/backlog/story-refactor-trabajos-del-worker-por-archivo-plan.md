@@ -3,7 +3,7 @@ title: 'Partir los trabajos horarios del worker por archivo'
 type: refactor
 ticket: story-refactor-trabajos-del-worker-por-archivo
 created: '2026-12-14'
-status: built
+status: done
 baseline_revision: '0d15b307913b1615b4c90e89781b273dcbe77226'
 route: full
 route_source: auto

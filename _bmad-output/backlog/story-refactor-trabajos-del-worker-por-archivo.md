@@ -52,3 +52,5 @@ Verify: un archivo por trabajo, todas las claves y eventos iguales, y las suites
 - Parte 2 de las seis del refactor dividido. No depende de la parte 1; puede hacerse antes o después, pero no a la vez que la del lector de ajustes, que también toca los trabajos.
 - Las pruebas del worker usan dobles por coincidencia de SQL: si al mover un trabajo se toca su SQL, las pruebas lo dirán; no se toca.
 - Los nombres de archivo son la sugerencia de este ticket; si la convención del repo pide otra, se respeta y se anota cuál en el plan.
+
+- Decision: 2026-12-14 — cerrado en `done` sobre `7e14d41`. Verificación propia: ocho archivos en `jobs/` de 48 a 239 líneas y `daily.ts` como barril de 71; una sola definición de `pg_try_advisory_lock` en `jobs/advisory-lock.ts`; `sweep.ts` pasa por el mismo ayudante sin cambiar su clave ni sus eventos; `@geokontrol/worker` 60/60, `@geokontrol/api` 297/297 a las 12:5x y `typecheck` limpio. Diferido dividir las suites del worker por trabajo.
