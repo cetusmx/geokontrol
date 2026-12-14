@@ -3,7 +3,7 @@ title: 'Corralón y parámetros del seguimiento con alta y edición'
 type: feature
 ticket: story-corralon-y-parametros-del-seguimiento
 created: '2026-12-14'
-status: built
+status: done
 baseline_revision: '9c583d3a8d5e695d8740780f77b39e955dc682b9'
 route: full
 route_source: auto

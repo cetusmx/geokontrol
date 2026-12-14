@@ -18,7 +18,7 @@ after: []
 
 ## Description
 
-La administración de E09 cerró sin la geocerca del corralón ni los cinco parámetros del seguimiento, que solo existen sembrados por migración o editables por SQL. El administrador debe poder crear y editar la geocerca y los parámetros, con autor y hora, para que una instalación configurada después de migrar mida `KR-3.2` y cierre viajes sola.
+La administración de E09 cerró sin la geocerca del corralón ni los seis parámetros del seguimiento, que solo existen sembrados por migración o editables por SQL. El administrador debe poder crear y editar la geocerca y los parámetros, con autor y hora, para que una instalación configurada después de migrar mida `KR-3.2` y cierre viajes sola.
 
 ## Requirements
 
@@ -66,3 +66,6 @@ Verify: una instalación configurada después de migrar tiene corralón, alerta 
 - Es el segundo ticket de la tanda de saneamiento; el primero es `story-cierre-automatico-exige-salida`.
 - Decision: 2026-12-13 — v1 admite **un solo corralón activo**. En la práctica se van a necesitar varios (patios de apoyo), pero el modelo actual no sabe de qué corralón vuelve cada viaje: el cierre automático acepta la salida de cualquier geocerca de tipo `corralon`. Levantar el límite antes de resolver eso vuelve a abrir el defecto del ticket hermano. La épica de multi-corralón es la dueña de ambas cosas juntas.
 - Decision: 2026-12-14 — Se permite **una migración aditiva** (`company_settings.telemetry_settings_updated_by/at` y `geofences.updated_by`, nullable, sin backfill) pese a la regla «sin esquema»: el par genérico `updated_by`/`updated_at` hace que guardar el centro de distribución reescriba el autor y la hora de los parámetros del seguimiento. Además, la cobertura mínima se rechaza en `0` (rango `> 0` y `≤ 1`) porque el veredicto interpreta cualquier valor `≤ 0` como `0,80` y guardarlo sería una mentira silenciosa.
+
+- Decision: 2026-12-14 — cerrado en `done` sobre `7e1ef7f`. Verificación propia: `@geokontrol/api` 280/281 contra PostgreSQL 18 desechable, `@geokontrol/web` 196/196 y `pnpm -r typecheck` limpio. El único rojo es `supports E02-S5 trip life cycle`, el fallo por reloj que antes de ~12:20 locales siempre está (la corrida fue a las 10:39). Revisados el índice único del corralón activo, el rechazo de cobertura 0 con su mínimo de 0.0001, la migración aditiva de auditoría (`202612140001`) y la relectura de `corralonConfigured` desde la geocerca.
+- Decision: 2026-12-14 — se acepta cerrar sin pintar el 0 heredado en la tarjeta (mostrar el efectivo 0,80): hoy no existe camino de la aplicación que escriba 0 —solo SQL directo— y la API ya lo rechaza. Queda anotado en `deferred-work.md` junto con la divergencia de que el `CHECK` de la base admite 0 mientras la API no, para alinearlo en una migración futura.
