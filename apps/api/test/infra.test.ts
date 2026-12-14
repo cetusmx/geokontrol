@@ -530,6 +530,31 @@ describe('Infrastructure, INV-15 DDL, and OSRM isolation', () => {
     expect(sql).toContain('DROP CONSTRAINT IF EXISTS trips_close_coherent');
     expect(sql).toContain('DROP COLUMN IF EXISTS verdict_min_coverage');
   });
+
+  it('añade el autor y la hora de los parámetros y del corralón sin backfill (AD-39)', async () => {
+    const migrationsDir = path.join(REPO_ROOT, 'infra', 'migrations');
+    const sql = await fs.readFile(
+      path.join(migrationsDir, '202612140001_telemetry_settings_audit.sql'),
+      'utf8',
+    );
+
+    expect(sql).toContain('-- migrate:up');
+    expect(sql).toContain('-- migrate:down');
+    expect(sql.toLowerCase()).not.toContain('empresa_id');
+    // El par propio de los parámetros: guardar el centro ya no mueve su autor.
+    expect(sql).toContain('ADD COLUMN telemetry_settings_updated_by UUID REFERENCES users(id)');
+    expect(sql).toContain('ADD COLUMN telemetry_settings_updated_at TIMESTAMPTZ');
+    // El corralón pinta el último cambio y, sin él, el alta.
+    expect(sql).toContain('ADD COLUMN updated_by UUID REFERENCES users(id)');
+    // Aditiva y sin backfill: ninguna columna es obligatoria y nada se rellena.
+    expect(sql).not.toContain('NOT NULL');
+    expect(sql).not.toMatch(/UPDATE\s+company_settings/i);
+    expect(sql).not.toMatch(/UPDATE\s+geofences/i);
+    // El `down` revierte las tres columnas.
+    expect(sql).toContain('DROP COLUMN IF EXISTS updated_by');
+    expect(sql).toContain('DROP COLUMN IF EXISTS telemetry_settings_updated_at');
+    expect(sql).toContain('DROP COLUMN IF EXISTS telemetry_settings_updated_by');
+  });
 });
 
 describe('Password scrypt hashing & migration guard', () => {
@@ -596,6 +621,7 @@ describe('Password scrypt hashing & migration guard', () => {
               { version: '202612110008' },
               { version: '202612110009' },
               { version: '202612110010' },
+              { version: '202612140001' },
             ],
           }),
         } as never,

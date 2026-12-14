@@ -51,6 +51,13 @@ interface CompanyRecord {
 function createInMemoryPool() {
   const users = new Map<string, UserRecord>();
   const sessions = new Map<string, SessionRecord>();
+  const geofences: Array<{
+    id: string;
+    lat: string;
+    lng: string;
+    radius_m: number;
+    created_by: string;
+  }> = [];
   let company: CompanyRecord | null = null;
   let txLock: Promise<void> = Promise.resolve();
 
@@ -270,12 +277,32 @@ function createInMemoryPool() {
       return { rows: [company], rowCount: 1 };
     }
 
+    // La siembra del corralón al guardar el centro (`REQ-02`): sin fila previa
+    // se crea una sola geocerca; con fila, el `INSERT ... SELECT` no escribe.
+    if (
+      normalized.startsWith(
+        `INSERT INTO geofences (kind, name, lat, lng, radius_m, created_by) SELECT 'corralon'`,
+      )
+    ) {
+      if (geofences.length === 0) {
+        geofences.push({
+          id: String(geofences.length + 1),
+          lat: String(params[0]),
+          lng: String(params[1]),
+          radius_m: 200,
+          created_by: String(params[2]),
+        });
+      }
+      return { rows: [], rowCount: 0 };
+    }
+
     throw new Error(`Unhandled query in fake pool: ${normalized}`);
   };
 
   const pool = {
     users,
     sessions,
+    geofences,
     query: (sql: string, params?: unknown[]) => runQuery(sql, params),
     connect: async () => {
       let releasePrev!: () => void;
@@ -302,6 +329,7 @@ function createInMemoryPool() {
   return pool as unknown as Pool & {
     users: Map<string, UserRecord>;
     sessions: Map<string, SessionRecord>;
+    geofences: typeof geofences;
   };
 }
 
@@ -393,6 +421,10 @@ describe('Fastify HTTP routes E01-S1 (in-process transactional double)', () => {
     });
     expect(putCompany.statusCode).toBe(200);
     expect(putCompany.json().distCenterLat).toBeCloseTo(21.10421, 5);
+    // Guardar el centro siembra el corralón (`REQ-02`); el segundo guardado ya
+    // no lo duplica.
+    expect(pool.geofences).toHaveLength(1);
+    expect(pool.geofences[0]).toMatchObject({ radius_m: 200, lat: '21.10421' });
 
     // Create seller & test must_change_password gate + session revocation
     const createSeller = await app.inject({

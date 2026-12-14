@@ -2007,3 +2007,136 @@ export const TripTrackSchema = z.object({
 });
 export type TripTrack = z.infer<typeof TripTrackSchema>;
 
+/* ------------------------------------------------------------------ *
+ * Corralón y parámetros del seguimiento (E09-S4)
+ * ------------------------------------------------------------------ */
+
+/**
+ * La geocerca del corralón tal como la edita el administrador (`REQ-01`).
+ *
+ * `updatedByName` sale de `COALESCE(updated_by, created_by)`: pinta el último
+ * cambio y, sin él, el autor del alta —nulo cuando la sembró la migración—. El
+ * radio es el único del sistema (`AD-35`): no se duplica en `company_settings`.
+ */
+export const AdminCorralonSchema = z.object({
+  id: z.string().uuid(),
+  name: z.string(),
+  lat: z.number(),
+  lng: z.number(),
+  radiusM: z.number().int(),
+  isActive: z.boolean(),
+  updatedAt: z.string(),
+  updatedByName: z.string().nullable(),
+});
+export type AdminCorralon = z.infer<typeof AdminCorralonSchema>;
+
+/**
+ * Los seis parámetros del seguimiento con su autor y hora (`AD-39`, `REQ-03`).
+ * Con `updatedAt` y `updatedByName` nulos la fila la sembró la instalación y la
+ * tarjeta dice «sin cambios desde la instalación».
+ */
+export const AdminTrackingSettingsSchema = z.object({
+  corridorWidthM: z.number().int(),
+  stopRadiusM: z.number().int(),
+  /** `HH:MM` de `APP_TIMEZONE`, tal como lo devuelve `to_char(..., 'HH24:MI')`. */
+  corralonExpectedArrival: z.string(),
+  corralonToleranceMinutes: z.number().int(),
+  verdictMinCoverage: z.number(),
+  verdictReconciliationHours: z.number().int(),
+  updatedAt: z.string().nullable(),
+  updatedByName: z.string().nullable(),
+});
+export type AdminTrackingSettings = z.infer<typeof AdminTrackingSettingsSchema>;
+
+/**
+ * Lectura única de la pantalla: sin geocerca, `corralon` viaja nulo y la
+ * píldora dice «Corralón pendiente»; los parámetros siempre existen porque la
+ * base los declara con valor por defecto.
+ */
+export const AdminTrackingSchema = z.object({
+  corralon: AdminCorralonSchema.nullable(),
+  settings: AdminTrackingSettingsSchema,
+});
+export type AdminTracking = z.infer<typeof AdminTrackingSchema>;
+
+/** Entero acotado con un solo mensaje de rango, como los minutos del despacho. */
+function trackingIntSchema(subject: string, min: number, max: number) {
+  const bounds = `${subject} debe estar entre ${min} y ${max}.`;
+  return z
+    .number({ error: `${subject} debe ser un número entero entre ${min} y ${max}.` })
+    .int(`${subject} debe ser un número entero.`)
+    .min(min, bounds)
+    .max(max, bounds);
+}
+
+/**
+ * El pin viaja **sin acotar** y viaja anulable: la ruta lo fusiona con la fila
+ * y responde `fields.pin` tanto para el pin vacío como para `(0, 0)`, que es lo
+ * que `REQ-01` pide. El radio sí lo acota Zod, con el mismo rango del `CHECK`.
+ */
+const CorralonCoordinateSchema = z
+  .number({ error: 'Coordenada inválida.' })
+  .finite('Coordenada inválida.');
+
+export const UpdateCorralonRequestSchema = z
+  .object({
+    name: z
+      .string()
+      .trim()
+      .min(1, 'Ingresa el nombre del corralón.')
+      .max(150, 'El nombre no puede exceder 150 caracteres.'),
+    lat: CorralonCoordinateSchema.nullable().optional(),
+    lng: CorralonCoordinateSchema.nullable().optional(),
+    radiusM: trackingIntSchema('El radio del corralón', 10, 5000),
+  })
+  .strict();
+export type UpdateCorralonRequest = z.infer<typeof UpdateCorralonRequestSchema>;
+
+/**
+ * Los seis parámetros se guardan juntos en un solo `PUT`, como los del
+ * despacho: el formulario manda la tarjeta completa y el `400` nombra el campo.
+ *
+ * La cobertura se rechaza en `0` (`> 0` y `≤ 1`) aunque el `CHECK` admita `0`:
+ * el veredicto interpreta cualquier valor `≤ 0` como `0,80`, así que guardar un
+ * cero sería una mentira silenciosa. La hora es `HH:MM` de reloj local; el
+ * backend la guarda en `TIME` y la devuelve con `to_char`.
+ */
+const TrackingArrivalSchema = z
+  .string({ error: 'La hora esperada del corralón debe tener formato HH:MM.' })
+  .trim()
+  .regex(
+    /^([01]\d|2[0-3]):[0-5]\d$/,
+    'La hora esperada del corralón debe tener formato HH:MM, de 00:00 a 23:59.',
+  );
+
+/**
+ * `NUMERIC(5, 4)` redondea cualquier valor por debajo de `0,0001` a `0`, y el
+ * veredicto interpreta `≤ 0` como `0,80`: aceptar `0,00001` sería guardar una
+ * mentira silenciosa, así que el mínimo se exige aquí y no solo en el `CHECK`.
+ */
+const MIN_VERDICT_COVERAGE = 0.0001;
+
+const TrackingCoverageSchema = z
+  .number({ error: 'La cobertura mínima debe ser un número entre 0.0001 y 1.' })
+  .min(
+    MIN_VERDICT_COVERAGE,
+    'La cobertura mínima debe ser mayor o igual a 0.0001: por debajo, la base la guardaría como 0 y el veredicto la leería como 0,80.',
+  )
+  .max(1, 'La cobertura mínima no puede exceder 1.');
+
+export const UpdateTrackingSettingsRequestSchema = z
+  .object({
+    corridorWidthM: trackingIntSchema('El ancho del corredor', 100, 5000),
+    stopRadiusM: trackingIntSchema('El radio de parada', 20, 1000),
+    corralonExpectedArrival: TrackingArrivalSchema,
+    corralonToleranceMinutes: trackingIntSchema('La tolerancia del corralón', 0, 720),
+    verdictMinCoverage: TrackingCoverageSchema,
+    verdictReconciliationHours: trackingIntSchema(
+      'La ventana de reconciliación',
+      1,
+      720,
+    ),
+  })
+  .strict();
+export type UpdateTrackingSettingsRequest = z.infer<typeof UpdateTrackingSettingsRequestSchema>;
+

@@ -24,7 +24,16 @@ export interface PinCaptureBlockProps {
   error?: string;
   /** Campos de solo lectura mientras la petición está en vuelo. */
   readOnly?: boolean;
+  /**
+   * Nota del pie del bloque. Por defecto, la del catálogo —se guarda una sola
+   * vez y el despacho lo reutiliza—; quien reutilice el bloque para otro pin
+   * debe declarar lo que ese pin hace de verdad.
+   */
+  saveNote?: string;
 }
+
+const DEFAULT_SAVE_NOTE =
+  'Se guarda una sola vez: el despacho lo reutiliza sin volver a geocodificar.';
 
 function getDefaultCenter(): MapFallbackPoint {
   // Una variable vacía no puede centrar el mapa en `0,0` (E05-REQ-18).
@@ -161,7 +170,7 @@ export function PinCaptureBlock(props: PinCaptureBlockProps) {
               'Haz clic en el mapa para marcar el punto, o escribe las coordenadas. El pin que se guarda es el que queda en el mapa.'}
           </div>
           <p className="m-0 text-[12px] text-[var(--ink-muted)]">
-            Se guarda una sola vez: el despacho lo reutiliza sin volver a geocodificar.
+            {props.saveNote ?? DEFAULT_SAVE_NOTE}
           </p>
         </div>
 

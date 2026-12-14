@@ -34,6 +34,7 @@ import {
 import { withTransaction, type DbClient } from '../db.js';
 import { DEFAULT_STOP_SERVICE_MINUTES } from '../dispatch/plan.js';
 import { DEFAULT_RESERVATION_MINUTES } from '../dispatch/reservations.js';
+import { requirePin } from './pins.js';
 
 export interface AdminCatalogRoutesOptions {
   pool: Pool;
@@ -190,40 +191,6 @@ function notFound(): never {
     ERROR_CODES.CATALOG_ENTRY_NOT_FOUND,
     'El registro del catálogo no existe.',
   );
-}
-
-const CATALOG_PIN_REQUIRED_MESSAGE = 'Falta el pin: marca el punto en el mapa.';
-
-/**
- * El pin de gasolinera y almacén es obligatorio y se guarda una sola vez: no
- * pasa por OSRM (`E09-REQ-13`, `E09-REQ-14`). Se valida sobre los valores ya
- * fusionados con la fila, así el alta, el pin fuera de rango y el limpiado con
- * `null` responden todos en `fields.pin`.
- */
-function requirePin(lat: number | null, lng: number | null): { lat: number; lng: number } {
-  if (lat === null && lng === null) {
-    throw new AppError(400, ERROR_CODES.VALIDATION_ERROR, CATALOG_PIN_REQUIRED_MESSAGE, {
-      pin: [CATALOG_PIN_REQUIRED_MESSAGE],
-    });
-  }
-  if (lat === null || lng === null) {
-    // Media coordenada no es «falta el pin»: se nombra la que falta.
-    const message =
-      lat === null
-        ? 'Falta la latitud del pin: escribe o marca el punto en el mapa.'
-        : 'Falta la longitud del pin: escribe o marca el punto en el mapa.';
-    throw new AppError(400, ERROR_CODES.VALIDATION_ERROR, message, { pin: [message] });
-  }
-  if (!Number.isFinite(lat) || !Number.isFinite(lng)) {
-    throw new AppError(400, ERROR_CODES.VALIDATION_ERROR, CATALOG_PIN_REQUIRED_MESSAGE, {
-      pin: [CATALOG_PIN_REQUIRED_MESSAGE],
-    });
-  }
-  if (lat < -90 || lat > 90 || lng < -180 || lng > 180) {
-    const message = 'El pin debe estar entre latitud -90 y 90 y longitud -180 y 180.';
-    throw new AppError(400, ERROR_CODES.VALIDATION_ERROR, message, { pin: [message] });
-  }
-  return { lat, lng };
 }
 
 function requirePayload(hasField: boolean): void {

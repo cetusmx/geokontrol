@@ -154,6 +154,13 @@ interface BoardNoticeRecord {
 function createOrdersInMemoryPool() {
   const users = new Map<string, UserRecord>();
   const sessions = new Map<string, SessionRecord>();
+  const geofences: Array<{
+    id: string;
+    lat: string;
+    lng: string;
+    radius_m: number;
+    created_by: string;
+  }> = [];
   let company: CompanyRecord | null = null;
   const validations = new Map<string, ValidationRecord>();
   const incidents: IncidentRecord[] = [];
@@ -362,6 +369,25 @@ function createOrdersInMemoryPool() {
         updated_at: now,
       };
       return { rows: [company], rowCount: 1 };
+    }
+
+    // La siembra del corralón al guardar el centro (`REQ-02`): una sola fila,
+    // sin pisar la existente.
+    if (
+      normalized.startsWith(
+        `INSERT INTO geofences (kind, name, lat, lng, radius_m, created_by) SELECT 'corralon'`,
+      )
+    ) {
+      if (geofences.length === 0) {
+        geofences.push({
+          id: crypto.randomUUID(),
+          lat: Number(params[0]).toFixed(6),
+          lng: Number(params[1]).toFixed(6),
+          radius_m: 200,
+          created_by: String(params[2]),
+        });
+      }
+      return { rows: [], rowCount: 0 };
     }
 
     if (normalized.startsWith('INSERT INTO osrm_validations (')) {
@@ -824,6 +850,7 @@ function createOrdersInMemoryPool() {
     orders,
     auditEvents,
     boardNotices,
+    geofences,
     query: (sql: string, params?: unknown[]) => runQuery(sql, params),
     connect: async () => {
       let releasePrev!: () => void;
@@ -855,6 +882,7 @@ function createOrdersInMemoryPool() {
     orders: Map<string, OrderRecord>;
     auditEvents: AuditRecord[];
     boardNotices: Map<string, BoardNoticeRecord>;
+    geofences: typeof geofences;
   };
 }
 
@@ -1010,6 +1038,9 @@ describe('Orders capture & OSRM validation routes (E01-S2)', () => {
         distCenterLng: -101.62184,
       },
     });
+    // El centro queda configurado y el corralón sembrado con él (`REQ-02`).
+    expect(pool.geofences).toHaveLength(1);
+    expect(pool.geofences[0]).toMatchObject({ radius_m: 200, lat: '21.104210' });
 
     // NoRoute -> 200 fuera_de_cobertura with 0 incidents
     osrmMode = 'noroute';

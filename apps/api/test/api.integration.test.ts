@@ -76,6 +76,7 @@ const MIGRATION_FILES = [
   { version: '202612110008', file: '202612110008_soft_refs_deploy_safety.sql' },
   { version: '202612110009', file: '202612110009_alerts_unit_time.sql' },
   { version: '202612110010', file: '202612110010_trip_verdicts.sql' },
+  { version: '202612140001', file: '202612140001_telemetry_settings_audit.sql' },
 ] as const;
 
 describe.skipIf(!TEST_DB_URL)('PostgreSQL 18 integration & concurrency suite', () => {
@@ -5079,8 +5080,8 @@ describe.skipIf(!TEST_DB_URL)('PostgreSQL 18 integration & concurrency suite', (
 
       // INV-15: `company_settings` conserva exactamente sus columnas, sin
       // `empresa_id` ni ninguna otra llave de empresa. Los seis parámetros del
-      // seguimiento llegan con E05 (`AD-39`): cuatro en la 5.3 y los del
-      // veredicto en la 5.5.
+      // seguimiento llegan con E05 (`AD-39`) y su par de auditoría con la
+      // migración aditiva de E09-S4, que no duplica el `updated_by` genérico.
       const companyColumns = await pool.query<{ column_name: string }>(
         `SELECT column_name
          FROM information_schema.columns
@@ -5103,6 +5104,8 @@ describe.skipIf(!TEST_DB_URL)('PostgreSQL 18 integration & concurrency suite', (
         'rfc',
         'stop_service_minutes',
         'telemetry_corridor_width_m',
+        'telemetry_settings_updated_at',
+        'telemetry_settings_updated_by',
         'telemetry_stop_radius_m',
         'trade_name',
         'updated_at',
@@ -5111,6 +5114,618 @@ describe.skipIf(!TEST_DB_URL)('PostgreSQL 18 integration & concurrency suite', (
         'verdict_reconciliation_hours',
       ]);
     } finally {
+      await restoreCompany();
+    }
+  }, 120_000);
+
+  /* ------------------------------------------------------------------ *
+   * E09-S4 — Corralón y parámetros del seguimiento (REQ-01..06, AD-39)
+   * ------------------------------------------------------------------ */
+
+  it('supports E09-S4: corralón y parámetros del seguimiento con autor y hora (REQ-01..06)', async () => {
+    // Autosuficiente: corre sola o después de E01/E02/E09-S1..S3.
+    const TZ_E09 = 'America/Mexico_City';
+    const existingAdmin = await pool.query<{ id: string }>(
+      `SELECT id FROM users WHERE lower(username) = 'r.salazar'`,
+    );
+    if (!existingAdmin.rows[0]) {
+      await seedInitialAdmin({
+        pool,
+        username: 'r.salazar',
+        fullName: 'Roberto Salazar',
+        password: 'AdminPassword123!',
+      });
+    }
+
+    const ensureUser = async (
+      username: string,
+      fullName: string,
+      role: 'supervisor' | 'dueno' | 'administrador',
+    ): Promise<void> => {
+      const existing = await pool.query<{ id: string }>(
+        `SELECT id FROM users WHERE lower(username) = lower($1)`,
+        [username],
+      );
+      if (existing.rows[0]) return;
+      await pool.query(
+        `INSERT INTO users (
+           username, full_name, password_hash, role, status, must_change_password
+         )
+         VALUES ($1, $2, $3, $4, 'active', false)`,
+        [username, fullName, await hashPassword('Seguimiento123!'), role],
+      );
+    };
+    await ensureUser('s.corralon', 'Sofía Corralón', 'supervisor');
+    await ensureUser('d.corralon', 'Dueña Corralón', 'dueno');
+
+    const login = async (username: string, password: string) => {
+      const res = await app.inject({
+        method: 'POST',
+        url: '/api/v1/auth/login',
+        payload: { username, password },
+      });
+      expect(res.statusCode, JSON.stringify(res.json())).toBe(200);
+      return parseSetCookieValue(res.headers['set-cookie']);
+    };
+
+    const adminAuth = {
+      [SESSION_COOKIE_NAME]: await login('r.salazar', 'AdminPassword123!'),
+    };
+    const supervisorAuth = {
+      [SESSION_COOKIE_NAME]: await login('s.corralon', 'Seguimiento123!'),
+    };
+    const ownerAuth = {
+      [SESSION_COOKIE_NAME]: await login('d.corralon', 'Seguimiento123!'),
+    };
+    const adminId = (
+      await pool.query<{ id: string }>(
+        `SELECT id FROM users WHERE lower(username) = 'r.salazar'`,
+      )
+    ).rows[0]!.id;
+
+    const companySnapshot = (
+      await pool.query<Record<string, unknown>>('SELECT * FROM company_settings WHERE id = 1')
+    ).rows[0];
+    const restoreCompany = async () => {
+      if (!companySnapshot) {
+        await pool.query('DELETE FROM company_settings WHERE id = 1');
+        return;
+      }
+      const columns = Object.keys(companySnapshot);
+      const assignments = columns
+        .filter((column) => column !== 'id')
+        .map((column) => `${column} = EXCLUDED.${column}`)
+        .join(', ');
+      await pool.query(
+        `INSERT INTO company_settings (${columns.join(', ')})
+         VALUES (${columns.map((_, index) => `$${index + 1}`).join(', ')})
+         ON CONFLICT (id) DO UPDATE SET ${assignments}`,
+        columns.map((column) => companySnapshot[column]),
+      );
+    };
+
+    const center = { lat: 21.10421, lng: -101.62184 };
+    const corralonRows = () =>
+      pool.query<{
+        id: string;
+        name: string;
+        lat: string;
+        lng: string;
+        radius_m: number;
+        is_active: boolean;
+        created_by: string | null;
+        updated_by: string | null;
+        updated_at: Date;
+      }>(
+        `SELECT id, name, lat, lng, radius_m, is_active, created_by, updated_by, updated_at
+           FROM geofences
+          WHERE kind = 'corralon'
+          ORDER BY created_at`,
+      );
+    const saveCenter = (lat: number, lng: number) =>
+      app.inject({
+        method: 'PUT',
+        url: '/api/v1/admin/company',
+        cookies: adminAuth,
+        payload: {
+          legalName: 'Materiales del Bajío SA',
+          tradeName: 'Matriz Norte',
+          addressText: 'Blvd Aeropuerto Km 3.2',
+          distCenterLat: lat,
+          distCenterLng: lng,
+        },
+      });
+
+    const unitIds: string[] = [];
+    /** La unidad de la evidencia no se borra: `geofence_events` es append-only. */
+    const retiredUnitIds: string[] = [];
+    let operatorId: string | null = null;
+    let closedTripId: string | null = null;
+
+    try {
+      // ---- Una instalación sin corralón gana la geocerca al guardar el centro ----
+      await pool.query(`DELETE FROM company_settings WHERE id = 1`);
+      await pool.query(`DELETE FROM geofences WHERE kind = 'corralon'`);
+
+      const savedCenter = await saveCenter(center.lat, center.lng);
+      expect(savedCenter.statusCode, JSON.stringify(savedCenter.json())).toBe(200);
+
+      const seeded = await corralonRows();
+      expect(seeded.rows).toHaveLength(1);
+      expect(seeded.rows[0]).toMatchObject({
+        name: 'Corralón',
+        radius_m: 200,
+        is_active: true,
+        // La siembra es un acto humano: lleva autor de alta (REQ-02).
+        created_by: adminId,
+        updated_by: null,
+      });
+      expect(Number(seeded.rows[0]!.lat)).toBeCloseTo(center.lat, 5);
+      expect(Number(seeded.rows[0]!.lng)).toBeCloseTo(center.lng, 5);
+      const corralonId = seeded.rows[0]!.id;
+
+      // `corralonConfigured` sale de la geocerca, no del centro (REQ-05).
+      const statusAfterSeed = await app.inject({
+        method: 'GET',
+        url: '/api/v1/telemetry/ingest/status',
+        cookies: supervisorAuth,
+      });
+      expect(statusAfterSeed.statusCode).toBe(200);
+      expect(statusAfterSeed.json().corralonConfigured).toBe(true);
+
+      // ---- La pantalla lee el corralón y los parámetros con su autor ----
+      const tracking = await app.inject({
+        method: 'GET',
+        url: '/api/v1/admin/seguimiento',
+        cookies: adminAuth,
+      });
+      expect(tracking.statusCode, JSON.stringify(tracking.json())).toBe(200);
+      expect(tracking.json().corralon).toMatchObject({
+        id: corralonId,
+        name: 'Corralón',
+        radiusM: 200,
+        isActive: true,
+        // Sin `updated_by`, el autor del alta.
+        updatedByName: 'Roberto Salazar',
+      });
+      expect(tracking.json().settings).toMatchObject({
+        // Fila sembrada por migración: nadie la ha firmado (REQ-03).
+        updatedAt: null,
+        updatedByName: null,
+        corridorWidthM: 500,
+        stopRadiusM: 150,
+        verdictMinCoverage: 0.8,
+        verdictReconciliationHours: 72,
+      });
+      expect(tracking.json().settings.corralonExpectedArrival).toMatch(/^\d{2}:\d{2}$/);
+
+      // ---- Mover el centro no pisa ni duplica el corralón (REQ-02) ----
+      const moved = await saveCenter(21.2, -101.7);
+      expect(moved.statusCode, JSON.stringify(moved.json())).toBe(200);
+      const afterMove = await corralonRows();
+      expect(afterMove.rows).toHaveLength(1);
+      expect(afterMove.rows[0]!.id).toBe(corralonId);
+      expect(Number(afterMove.rows[0]!.lat)).toBeCloseTo(center.lat, 5);
+      expect(Number(afterMove.rows[0]!.lng)).toBeCloseTo(center.lng, 5);
+
+      // ---- Alta manual: nombre, pin y radio con autor y hora (REQ-01) ----
+      const manual = await app.inject({
+        method: 'PUT',
+        url: '/api/v1/admin/seguimiento/corralon',
+        cookies: adminAuth,
+        payload: { name: 'Patio Norte', lat: 21.11, lng: -101.63, radiusM: 5000 },
+      });
+      expect(manual.statusCode, JSON.stringify(manual.json())).toBe(200);
+      expect(manual.json()).toMatchObject({
+        id: corralonId,
+        name: 'Patio Norte',
+        lat: 21.11,
+        lng: -101.63,
+        radiusM: 5000,
+        isActive: true,
+        updatedByName: 'Roberto Salazar',
+      });
+      const afterManual = await corralonRows();
+      expect(afterManual.rows[0]).toMatchObject({
+        created_by: adminId,
+        updated_by: adminId,
+      });
+      expect(afterManual.rows[0]!.updated_at).toBeInstanceOf(Date);
+
+      // Pin vacío, media coordenada, `(0, 0)` y radio fuera del CHECK no escriben.
+      for (const payload of [
+        { name: 'Patio', lat: null, lng: null, radiusM: 200 },
+        { name: 'Patio', lat: 21.1, lng: null, radiusM: 200 },
+        { name: 'Patio', lat: 0, lng: 0, radiusM: 200 },
+        { name: 'Patio', lat: 21.1, lng: -101.6, radiusM: 9 },
+        { name: 'Patio', lat: 21.1, lng: -101.6, radiusM: 5001 },
+      ]) {
+        const invalid = await app.inject({
+          method: 'PUT',
+          url: '/api/v1/admin/seguimiento/corralon',
+          cookies: adminAuth,
+          payload,
+        });
+        expect(invalid.statusCode, JSON.stringify(payload)).toBe(400);
+        expect(invalid.json().code).toBe('VALIDATION_ERROR');
+        expect(
+          Object.keys(invalid.json().fields).some((key) => key === 'pin' || key === 'radiusM'),
+        ).toBe(true);
+      }
+      const unchanged = await corralonRows();
+      expect(unchanged.rows).toHaveLength(1);
+      expect(unchanged.rows[0]).toMatchObject({
+        name: 'Patio Norte',
+        radius_m: 5000,
+        is_active: true,
+      });
+      expect(Number(unchanged.rows[0]!.lat)).toBeCloseTo(21.11, 5);
+
+      // Solo un corralón activo (el índice parcial no se sortea).
+      await expect(
+        pool.query(
+          `INSERT INTO geofences (kind, name, lat, lng, radius_m)
+           VALUES ('corralon', 'Patio duplicado', 21.2, -101.7, 200)`,
+        ),
+      ).rejects.toMatchObject({ code: '23505' });
+
+      // ---- La evidencia histórica sobrevive a la edición del pin (REQ-01) ----
+      const evidenceUnit = await pool.query<{ id: string }>(
+        `INSERT INTO units (code, plate) VALUES ('COR-EVIDENCIA', 'COR-EV-PL') RETURNING id`,
+      );
+      const evidenceUnitId = evidenceUnit.rows[0]!.id;
+      retiredUnitIds.push(evidenceUnitId);
+      await pool.query(
+        `INSERT INTO geofence_events (
+           unit_id, trip_id, geofence_kind, geofence_key, event, origin_time, point_id
+         )
+         VALUES ($1, NULL, 'corralon', $2, 'entrada', now() - interval '2 hours', $3)`,
+        [evidenceUnitId, `corralon:${corralonId}`, crypto.randomUUID()],
+      );
+
+      const pinEdit = await app.inject({
+        method: 'PUT',
+        url: '/api/v1/admin/seguimiento/corralon',
+        cookies: adminAuth,
+        payload: { name: 'Patio Norte', lat: 21.12, lng: -101.64, radiusM: 300 },
+      });
+      expect(pinEdit.statusCode, JSON.stringify(pinEdit.json())).toBe(200);
+      const survived = await pool.query<{ geofence_key: string; event: string }>(
+        `SELECT geofence_key, event
+           FROM geofence_events
+          WHERE unit_id = $1`,
+        [evidenceUnitId],
+      );
+      expect(survived.rows).toHaveLength(1);
+      expect(survived.rows[0]).toEqual({
+        geofence_key: `corralon:${corralonId}`,
+        event: 'entrada',
+      });
+
+      // ---- Los seis parámetros se validan contra el CHECK (REQ-03) ----
+      const validParams = {
+        corridorWidthM: 500,
+        stopRadiusM: 150,
+        corralonExpectedArrival: '00:00',
+        corralonToleranceMinutes: 0,
+        verdictMinCoverage: 0.95,
+        verdictReconciliationHours: 48,
+      };
+      for (const payload of [
+        { ...validParams, corridorWidthM: 50 },
+        { ...validParams, corridorWidthM: 5001 },
+        { ...validParams, stopRadiusM: 10 },
+        { ...validParams, stopRadiusM: 1001 },
+        { ...validParams, corralonExpectedArrival: '25:00' },
+        { ...validParams, corralonToleranceMinutes: 721 },
+        { ...validParams, verdictMinCoverage: 0 },
+        { ...validParams, verdictMinCoverage: 1.5 },
+        { ...validParams, verdictReconciliationHours: 0 },
+        { ...validParams, verdictReconciliationHours: 721 },
+      ]) {
+        const invalid = await app.inject({
+          method: 'PUT',
+          url: '/api/v1/admin/seguimiento/parametros',
+          cookies: adminAuth,
+          payload,
+        });
+        expect(invalid.statusCode, JSON.stringify(payload)).toBe(400);
+        expect(invalid.json().code).toBe('VALIDATION_ERROR');
+        expect(Object.keys(invalid.json().fields).length).toBeGreaterThan(0);
+      }
+
+      const dispatchBefore = await pool.query<{
+        stop_service_minutes: number;
+        dispatch_reservation_minutes: number;
+        dispatch_settings_updated_by: string | null;
+        dispatch_settings_updated_at: Date | null;
+      }>(
+        `SELECT stop_service_minutes, dispatch_reservation_minutes,
+                dispatch_settings_updated_by, dispatch_settings_updated_at
+           FROM company_settings
+          WHERE id = 1`,
+      );
+
+      const savedParams = await app.inject({
+        method: 'PUT',
+        url: '/api/v1/admin/seguimiento/parametros',
+        cookies: adminAuth,
+        payload: validParams,
+      });
+      expect(savedParams.statusCode, JSON.stringify(savedParams.json())).toBe(200);
+      expect(savedParams.json()).toMatchObject({
+        corridorWidthM: 500,
+        stopRadiusM: 150,
+        corralonExpectedArrival: '00:00',
+        corralonToleranceMinutes: 0,
+        verdictMinCoverage: 0.95,
+        verdictReconciliationHours: 48,
+        updatedByName: 'Roberto Salazar',
+      });
+      expect(savedParams.json().updatedAt).toEqual(expect.any(String));
+
+      const settingsRow = await pool.query<{
+        telemetry_settings_updated_by: string | null;
+        telemetry_settings_updated_at: Date | null;
+        stop_service_minutes: number;
+        dispatch_reservation_minutes: number;
+        dispatch_settings_updated_by: string | null;
+        dispatch_settings_updated_at: Date | null;
+        verdict_min_coverage: string;
+        corralon_expected_arrival: string;
+      }>(
+        `SELECT telemetry_settings_updated_by, telemetry_settings_updated_at,
+                stop_service_minutes, dispatch_reservation_minutes,
+                dispatch_settings_updated_by, dispatch_settings_updated_at,
+                verdict_min_coverage, corralon_expected_arrival::text
+           FROM company_settings
+          WHERE id = 1`,
+      );
+      expect(settingsRow.rows[0]).toMatchObject({
+        telemetry_settings_updated_by: adminId,
+        // El despacho conserva su propio autor y hora: otro grupo, otra fila.
+        dispatch_settings_updated_by: dispatchBefore.rows[0]!.dispatch_settings_updated_by,
+        stop_service_minutes: dispatchBefore.rows[0]!.stop_service_minutes,
+      });
+      expect(settingsRow.rows[0]!.telemetry_settings_updated_at).toBeInstanceOf(Date);
+      expect(Number(settingsRow.rows[0]!.verdict_min_coverage)).toBeCloseTo(0.95, 4);
+      expect(settingsRow.rows[0]!.corralon_expected_arrival).toBe('00:00:00');
+
+      // ---- El alta habilita el aviso nocturno (REQ-05, KR-3.2) ----
+      // Una unidad sin registro de entrada: la de la evidencia ya tiene uno y el
+      // aviso busca la noche sin registro, no la permanencia.
+      const alertUnit = await pool.query<{ id: string }>(
+        `INSERT INTO units (code, plate) VALUES ('COR-ALERTA', 'COR-AL-PL') RETURNING id`,
+      );
+      const alertUnitId = alertUnit.rows[0]!.id;
+      unitIds.push(alertUnitId);
+      const checkRun = await runCorralonCheck({
+        pool,
+        appTimezone: TZ_E09,
+        now: new Date(),
+      });
+      expect(checkRun.corralonConfigured).toBe(true);
+      const outOfTimeAlerts = await pool.query<{ dedupe_key: string }>(
+        `SELECT dedupe_key
+           FROM alerts
+          WHERE unit_id = $1 AND type = 'corralon_fuera_de_hora'`,
+        [alertUnitId],
+      );
+      expect(outOfTimeAlerts.rows).toHaveLength(1);
+      expect(outOfTimeAlerts.rows[0]!.dedupe_key).toMatch(/^corralon:/);
+      // El chequeo abre un aviso por unidad activa: se retira para no dejar el
+      // tablero cargado a las suites siguientes.
+      await pool.query(`DELETE FROM alerts WHERE type = 'corralon_fuera_de_hora'`);
+
+      // ---- El siguiente cierre usa el umbral vigente (0,95) (REQ-03) ----
+      const operator = await pool.query<{ id: string }>(
+        `INSERT INTO operators (full_name) VALUES ('Operador Corralón') RETURNING id`,
+      );
+      operatorId = operator.rows[0]!.id;
+      const closeUnit = await pool.query<{ id: string }>(
+        `INSERT INTO units (code, plate) VALUES ('COR-CIERRE', 'COR-CI-PL') RETURNING id`,
+      );
+      const closeUnitId = closeUnit.rows[0]!.id;
+      unitIds.push(closeUnitId);
+
+      const startedAt = new Date(Date.now() - 4 * 3600_000);
+      const closedAt = new Date(Date.now() - 2 * 3600_000);
+      const trip = await pool.query<{ id: string }>(
+        `INSERT INTO trips (
+           operational_date, trip_number, unit_id, operator_id, status,
+           planned_departure_at, planned_return_at, started_at, start_source, created_by
+         )
+         VALUES ('2001-01-01', 1, $1, $2, 'en_curso', $3, $4, $3, 'manual', $5)
+         RETURNING id`,
+        [closeUnitId, operatorId, startedAt, closedAt, adminId],
+      );
+      closedTripId = trip.rows[0]!.id;
+      await pool.query(
+        `INSERT INTO trip_planned_routes (
+           trip_id, version, is_current, order_mode, osrm_service, geometry, legs,
+           total_duration_seconds, total_distance_meters, service_seconds, computed_at
+         )
+         VALUES ($1, 1, true, 'manual', 'route', '[]'::jsonb, '[]'::jsonb, 0, 0, 0, now())`,
+        [closedTripId],
+      );
+
+      const closeClient = await pool.connect();
+      try {
+        await withTransactionOnClient(closeClient, (tx) =>
+          closeTrip(tx, {
+            tripId: closedTripId!,
+            closeSource: 'manual',
+            closedBy: adminId,
+            closedAt,
+          }),
+        );
+      } finally {
+        closeClient.release();
+      }
+
+      const verdictRows = () =>
+        pool.query<{
+          verdict: string;
+          threshold: string;
+          evaluated_at: Date;
+          frozen_at: Date | null;
+        }>(
+          `SELECT verdict, threshold, evaluated_at, frozen_at
+             FROM trip_verdicts
+            WHERE trip_id = $1`,
+          [closedTripId],
+        );
+      const firstVerdict = await verdictRows();
+      expect(firstVerdict.rows).toHaveLength(1);
+      // El umbral guardado es el vigente al cerrar, no el de la migración.
+      expect(Number(firstVerdict.rows[0]!.threshold)).toBeCloseTo(0.95, 4);
+
+      // ---- Historia inmutable: congelado, umbral, rutas y viajes intactos (REQ-04) ----
+      await pool.query(`UPDATE trip_verdicts SET frozen_at = now() WHERE trip_id = $1`, [
+        closedTripId,
+      ]);
+      const frozenBefore = (await verdictRows()).rows[0]!;
+      const tripBefore = (
+        await pool.query<{ status: string; closed_at: Date; close_source: string }>(
+          `SELECT status, closed_at, close_source FROM trips WHERE id = $1`,
+          [closedTripId],
+        )
+      ).rows[0]!;
+      const routesBefore = (
+        await pool.query<{ version: number; is_current: boolean; geometry: unknown }>(
+          `SELECT version, is_current, geometry
+             FROM trip_planned_routes
+            WHERE trip_id = $1`,
+          [closedTripId],
+        )
+      ).rows;
+
+      const lowerThreshold = await app.inject({
+        method: 'PUT',
+        url: '/api/v1/admin/seguimiento/parametros',
+        cookies: adminAuth,
+        payload: { ...validParams, verdictMinCoverage: 0.7, verdictReconciliationHours: 72 },
+      });
+      expect(lowerThreshold.statusCode, JSON.stringify(lowerThreshold.json())).toBe(200);
+
+      const frozenAfter = (await verdictRows()).rows[0]!;
+      expect(frozenAfter).toMatchObject({
+        verdict: frozenBefore.verdict,
+        threshold: frozenBefore.threshold,
+      });
+      expect(frozenAfter.evaluated_at.toISOString()).toBe(frozenBefore.evaluated_at.toISOString());
+      expect(frozenAfter.frozen_at!.toISOString()).toBe(frozenBefore.frozen_at!.toISOString());
+      const tripAfter = (
+        await pool.query<{ status: string; closed_at: Date; close_source: string }>(
+          `SELECT status, closed_at, close_source FROM trips WHERE id = $1`,
+          [closedTripId],
+        )
+      ).rows[0]!;
+      expect(tripAfter.status).toBe(tripBefore.status);
+      expect(tripAfter.closed_at.toISOString()).toBe(tripBefore.closed_at.toISOString());
+      expect(tripAfter.close_source).toBe(tripBefore.close_source);
+      const routesAfter = (
+        await pool.query<{ version: number; is_current: boolean; geometry: unknown }>(
+          `SELECT version, is_current, geometry
+             FROM trip_planned_routes
+            WHERE trip_id = $1`,
+          [closedTripId],
+        )
+      ).rows;
+      expect(routesAfter).toEqual(routesBefore);
+
+      // ---- Roles: supervisor y dueño leen el estado, no editan (REQ-06) ----
+      for (const auth of [supervisorAuth, ownerAuth]) {
+        const stateRead = await app.inject({
+          method: 'GET',
+          url: '/api/v1/telemetry/ingest/status',
+          cookies: auth,
+        });
+        expect(stateRead.statusCode).toBe(200);
+
+        const screen = await app.inject({
+          method: 'GET',
+          url: '/api/v1/admin/seguimiento',
+          cookies: auth,
+        });
+        expect(screen.statusCode).toBe(403);
+        expect(screen.json().code).toBe('FORBIDDEN');
+
+        for (const [url, payload] of [
+          [
+            '/api/v1/admin/seguimiento/corralon',
+            { name: 'Patio', lat: 21.1, lng: -101.6, radiusM: 200 },
+          ],
+          ['/api/v1/admin/seguimiento/parametros', validParams],
+        ] as const) {
+          const forbidden = await app.inject({
+            method: 'PUT',
+            url,
+            cookies: auth,
+            payload,
+          });
+          expect(forbidden.statusCode, url).toBe(403);
+          expect(forbidden.json().code).toBe('FORBIDDEN');
+        }
+      }
+
+      // ---- Un corralón de baja no se duplica y se reactiva al guardar (REQ-02) ----
+      await pool.query(`UPDATE geofences SET is_active = false WHERE kind = 'corralon'`);
+      const notSeeded = await saveCenter(center.lat, center.lng);
+      expect(notSeeded.statusCode, JSON.stringify(notSeeded.json())).toBe(200);
+      const afterDowngrade = await corralonRows();
+      expect(afterDowngrade.rows).toHaveLength(1);
+      expect(afterDowngrade.rows[0]).toMatchObject({ id: corralonId, is_active: false });
+
+      const statusDowngraded = await app.inject({
+        method: 'GET',
+        url: '/api/v1/telemetry/ingest/status',
+        cookies: supervisorAuth,
+      });
+      expect(statusDowngraded.json().corralonConfigured).toBe(false);
+
+      const reactivated = await app.inject({
+        method: 'PUT',
+        url: '/api/v1/admin/seguimiento/corralon',
+        cookies: adminAuth,
+        payload: { name: 'Patio Norte', lat: 21.12, lng: -101.64, radiusM: 300 },
+      });
+      expect(reactivated.statusCode, JSON.stringify(reactivated.json())).toBe(200);
+      expect(reactivated.json()).toMatchObject({ id: corralonId, radiusM: 300, isActive: true });
+      const afterReactivate = await corralonRows();
+      expect(afterReactivate.rows).toHaveLength(1);
+      expect(afterReactivate.rows[0]).toMatchObject({ id: corralonId, is_active: true });
+
+      const statusReactivated = await app.inject({
+        method: 'GET',
+        url: '/api/v1/telemetry/ingest/status',
+        cookies: supervisorAuth,
+      });
+      expect(statusReactivated.json().corralonConfigured).toBe(true);
+    } finally {
+      await pool.query(`DELETE FROM alerts WHERE type = 'corralon_fuera_de_hora'`);
+      const alertUnitIds = [...unitIds, ...retiredUnitIds];
+      if (alertUnitIds.length > 0) {
+        await pool.query(`DELETE FROM alerts WHERE unit_id = ANY($1::uuid[])`, [alertUnitIds]);
+      }
+      if (closedTripId !== null) {
+        await pool.query(`DELETE FROM dispatch_events WHERE entity_id = $1`, [closedTripId]);
+        await pool.query(`DELETE FROM trips WHERE id = $1`, [closedTripId]);
+      }
+      if (unitIds.length > 0) {
+        await pool.query(`DELETE FROM units WHERE id = ANY($1::uuid[])`, [unitIds]);
+      }
+      // La evidencia es append-only (`INV-17`): no se borra, así que la unidad
+      // que la produjo se retira del barrido en vez de desaparecer con la fila.
+      if (retiredUnitIds.length > 0) {
+        await pool.query(`UPDATE units SET is_active = false WHERE id = ANY($1::uuid[])`, [
+          retiredUnitIds,
+        ]);
+      }
+      if (operatorId !== null) {
+        await pool.query(`DELETE FROM operators WHERE id = $1`, [operatorId]);
+      }
+      await pool.query(`DELETE FROM geofences WHERE kind = 'corralon'`);
       await restoreCompany();
     }
   }, 120_000);
@@ -5623,8 +6238,10 @@ describe.skipIf(!TEST_DB_URL)('PostgreSQL 18 integration & concurrency suite', (
       });
       expect(unconfigured.json().corralonConfigured).toBe(false);
 
-      // Un centro configurado sin geocerca **no** es un corralón: la siembra de
-      // la migración es la que crea la fila cuando el centro ya existía.
+      // Un centro configurado sin geocerca **no** es un corralón: la siembra la
+      // hace guardar el centro por la API (REQ-02) o la migración cuando el
+      // centro ya existía. Un `UPDATE` directo por SQL no siembra nada, así que
+      // la geocerca sigue siendo la única verdad del patio.
       await pool.query(
         `UPDATE company_settings SET dist_center_lat = 21.10421, dist_center_lng = -101.62184
           WHERE id = 1`,

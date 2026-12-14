@@ -1,9 +1,14 @@
 import { Component, useEffect, useState, type FormEvent, type MouseEvent, type ReactNode } from 'react';
 import { APIProvider, AdvancedMarker, Map } from '@vis.gl/react-google-maps';
-import { api, formatApiError } from '../lib/api.js';
+import { ERROR_CODES, type AdminCorralon, type AdminTracking, type AdminTrackingSettings } from '@geokontrol/core';
+import { api, formatApiError, ApiError } from '../lib/api.js';
+import { APP_TIMEZONE, formatLastChange } from '../lib/datetime.js';
 import { getDefaultMapCenter } from '../lib/map.js';
 import { useAuth } from '../auth/AuthContext.js';
 import { AdminLayout } from '../components/AdminLayout.js';
+import { PinCaptureBlock } from './admin/PinCaptureBlock.js';
+import { TrackingSettingsPanel } from './admin/TrackingSettingsPanel.js';
+import type { CatalogStrip } from './admin/CatalogListPanel.js';
 
 class CompanyMapErrorBoundary extends Component<
   { onError: () => void; children: ReactNode },
@@ -54,6 +59,47 @@ export function AdminCompanyPage() {
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [okMessage, setOkMessage] = useState<string | null>(null);
 
+  /* ------------------- corralón y parámetros del seguimiento ------------------ */
+
+  const [tracking, setTracking] = useState<AdminTracking | null>(null);
+  const [trackingLoading, setTrackingLoading] = useState(true);
+  const [trackingFailed, setTrackingFailed] = useState(false);
+  const [trackingStrip, setTrackingStrip] = useState<CatalogStrip | null>(null);
+
+  const [corralonName, setCorralonName] = useState('Corralón');
+  const [corralonRadius, setCorralonRadius] = useState('200');
+  const [corralonLatInput, setCorralonLatInput] = useState('');
+  const [corralonLngInput, setCorralonLngInput] = useState('');
+  const [corralonSaving, setCorralonSaving] = useState(false);
+  const [corralonPinError, setCorralonPinError] = useState<string | null>(null);
+  const [corralonNameError, setCorralonNameError] = useState<string | null>(null);
+  const [corralonRadiusError, setCorralonRadiusError] = useState<string | null>(null);
+
+  const applyTracking = (data: AdminTracking) => {
+    setTracking(data);
+    // Toda lectura exitosa borra el aviso de la lectura fallida anterior.
+    setTrackingFailed(false);
+    const corralon = data.corralon;
+    if (corralon) {
+      setCorralonName(corralon.name);
+      setCorralonRadius(String(corralon.radiusM));
+      setCorralonLatInput(corralon.lat.toFixed(6));
+      setCorralonLngInput(corralon.lng.toFixed(6));
+    }
+  };
+
+  const applyCorralon = (corralon: AdminCorralon) => {
+    setTracking((prev) => (prev ? { ...prev, corralon } : prev));
+    setCorralonName(corralon.name);
+    setCorralonRadius(String(corralon.radiusM));
+    setCorralonLatInput(corralon.lat.toFixed(6));
+    setCorralonLngInput(corralon.lng.toFixed(6));
+  };
+
+  const applyTrackingSettings = (settings: AdminTrackingSettings) => {
+    setTracking((prev) => (prev ? { ...prev, settings } : prev));
+  };
+
   useEffect(() => {
     let active = true;
     (async () => {
@@ -90,11 +136,116 @@ export function AdminCompanyPage() {
     };
   }, []);
 
+  /**
+   * El seguimiento se lee aparte de la empresa: una lectura fallida no borra el
+   * formulario de empresa y viceversa. Sin corralón la tarjeta arranca con el
+   * nombre y el radio por defecto del contrato (`AD-39`) y el pin vacío.
+   */
+  useEffect(() => {
+    let active = true;
+    (async () => {
+      try {
+        const data = await api.getTrackingAdmin();
+        if (!active) return;
+        applyTracking(data);
+      } catch {
+        if (!active) return;
+        setTrackingFailed(true);
+      } finally {
+        if (active) setTrackingLoading(false);
+      }
+    })();
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  /** Un campo numérico vacío viaja como `null`: nunca como `0`. */
+  const coordinateOrNull = (value: string): number | null => {
+    const trimmed = value.trim();
+    if (trimmed === '') return null;
+    const parsed = Number(trimmed);
+    return Number.isFinite(parsed) ? parsed : null;
+  };
+
+  const handleCorralonSubmit = async (event: FormEvent) => {
+    event.preventDefault();
+    if (corralonSaving) return;
+
+    setTrackingStrip(null);
+    setCorralonPinError(null);
+    setCorralonNameError(null);
+    setCorralonRadiusError(null);
+    setCorralonSaving(true);
+
+    try {
+      const saved = await api.updateCorralon({
+        name: corralonName.trim(),
+        lat: coordinateOrNull(corralonLatInput),
+        lng: coordinateOrNull(corralonLngInput),
+        // Un radio no numérico viaja como `null` y la API responde `fields.radiusM`.
+        radiusM: Number(corralonRadius.trim()),
+      });
+      applyCorralon(saved);
+      setTrackingStrip({
+        kind: 'ok',
+        text: `Corralón guardado: ${saved.name}, radio de ${saved.radiusM} m.`,
+      });
+    } catch (err) {
+      if (err instanceof ApiError && err.code === ERROR_CODES.VALIDATION_ERROR && err.fields) {
+        let firstMessage: string | undefined;
+        for (const [path, messages] of Object.entries(err.fields)) {
+          const key = path.split('.').pop() ?? path;
+          const message = messages[0];
+          if (!message) continue;
+          if (key === 'pin') setCorralonPinError(message);
+          else if (key === 'name') setCorralonNameError(message);
+          else if (key === 'radiusM') setCorralonRadiusError(message);
+          // `corralon` —el índice del único activo— no tiene campo propio: su
+          // mensaje va a la franja; los demás campos también se repiten ahí.
+          firstMessage ??= message;
+        }
+        setTrackingStrip({
+          kind: 'danger',
+          text: firstMessage ?? 'No se guardó el corralón: revisa los campos marcados.',
+        });
+      } else {
+        setTrackingStrip({
+          kind: 'danger',
+          text: formatApiError(err, 'No se guardó el corralón.'),
+        });
+      }
+    } finally {
+      setCorralonSaving(false);
+    }
+  };
+
+  const corralonConfigured = tracking?.corralon?.isActive === true;
+  const corralonInactive = tracking !== null && tracking.corralon !== null && !corralonConfigured;
+  // La píldora solo habla cuando la lectura llegó: mientras carga o si falló no
+  // hay hecho que declarar y «pendiente» sería una conclusion inventada.
+  const corralonKnown = tracking !== null && !trackingFailed;
+  // La clave remonta el bloque una vez que la lectura trae el corralón, para que
+  // el mapa encuadre el pin guardado; con la misma fila no se vuelve a montar.
+  const corralonPinKey = tracking?.corralon?.id ?? 'corralon-nuevo';
+  // `updated_by` pinta el último cambio y, sin él, el autor del alta; sin fila,
+  // no hay cambio que fechar.
+  const corralonLastChange = tracking?.corralon
+    ? formatLastChange(
+        tracking.corralon.updatedByName,
+        tracking.corralon.updatedAt,
+        APP_TIMEZONE,
+      )
+    : 'sin corralón registrado todavía';
+
   useEffect(() => {
     if (!googleMapsApiKey) return;
     const win = window as unknown as { gm_authFailure?: () => void };
     const prevHandler = win.gm_authFailure;
     win.gm_authFailure = () => {
+      // El manejador previo puede ser de otra pantalla: se respeta antes de
+      // cambiar al respaldo.
+      if (typeof prevHandler === 'function') prevHandler();
       setMapsFailed(true);
     };
     return () => {
@@ -142,6 +293,11 @@ export function AdminCompanyPage() {
 
     setSaving(true);
     try {
+      // Sin corralón antes de guardar, el `PUT` pudo sembrarlo (`REQ-02`) y la
+      // tarjeta de abajo tiene que reflejarlo. Con corralón ya existente la
+      // siembra no escribe nada, así que no se relee: una relectura pisaría lo
+      // que el administrador tenga tecleado en la tarjeta del patio.
+      const hadCorralon = tracking !== null && tracking.corralon !== null;
       const updated = await api.updateCompany({
         legalName: legalName.trim(),
         tradeName: tradeName.trim(),
@@ -153,6 +309,15 @@ export function AdminCompanyPage() {
       });
       setHasSavedPin(updated.distCenterLat !== null && updated.distCenterLng !== null);
       await refreshMe();
+      if (!hadCorralon) {
+        // Si la relectura falla, la empresa ya quedó guardada y la tarjeta
+        // conserva su último estado conocido.
+        try {
+          applyTracking(await api.getTrackingAdmin());
+        } catch {
+          // El guardado de la empresa no depende de la lectura del patio.
+        }
+      }
       setOkMessage('Empresa y centro de distribución guardados.');
     } catch (err) {
       setOkMessage(null);
@@ -453,6 +618,187 @@ export function AdminCompanyPage() {
             )}
           </div>
         </div>
+
+        {/* Corralón y parámetros del seguimiento: la otra mitad de la pantalla.
+            El corralón se siembra al guardar el centro (`REQ-02`) y aquí se
+            edita con su pin, su radio y su nombre; los seis parámetros se
+            guardan juntos con autor y hora (`REQ-03`, `AD-39`). */}
+        <section className="flex flex-col gap-3.5">
+          <div>
+            <h2 className="m-0 text-[16px] font-bold">Corralón y seguimiento</h2>
+            <p className="mt-0.5 text-[13px] text-[var(--ink-muted)]">
+              La geocerca del patio y los seis parámetros con los que el
+              seguimiento evalúa corredor, paradas, corralón y veredicto.
+            </p>
+          </div>
+
+          {trackingStrip && (
+            <div
+              role={trackingStrip.kind === 'ok' ? 'status' : 'alert'}
+              className={`flex flex-wrap items-start gap-2.5 rounded-[8px] border px-3.5 py-2.5 text-[13px] ${
+                trackingStrip.kind === 'ok'
+                  ? 'border-[var(--ok-fg)] bg-[var(--ok-bg)] text-[var(--ok-fg)]'
+                  : 'border-[var(--danger-fg)] bg-[var(--danger-bg)] text-[var(--danger-fg)]'
+              }`}
+            >
+              <span className="mt-px rounded-[4px] border border-current px-1.5 text-[10px] font-extrabold uppercase tracking-[0.06em]">
+                {trackingStrip.kind === 'ok' ? 'Guardado' : 'Error'}
+              </span>
+              <span>{trackingStrip.text}</span>
+            </div>
+          )}
+
+          {trackingFailed && (
+            <div
+              role="alert"
+              className="rounded-[8px] border border-[var(--border)] bg-[var(--danger-bg)] px-3.5 py-2.5 text-[13px] text-[var(--danger-fg)]"
+            >
+              No se pudo cargar el corralón ni los parámetros del seguimiento.
+            </div>
+          )}
+
+          <div className="rounded-[12px] border border-[var(--border)] bg-[var(--card)]">
+            <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[var(--border)] px-4 py-2.5">
+              <h3 className="m-0 text-[16px] font-bold">Corralón</h3>
+              {corralonKnown && (
+                <span
+                  className={`rounded-full px-2.5 py-0.5 text-[11.5px] font-bold ${
+                    corralonConfigured
+                      ? 'bg-[var(--ok-bg)] text-[var(--ok-fg)]'
+                      : 'bg-[var(--warn-bg)] text-[var(--warn-fg)]'
+                  }`}
+                >
+                  {corralonConfigured ? 'Corralón configurado' : 'Corralón pendiente'}
+                </span>
+              )}
+            </div>
+
+            <form onSubmit={handleCorralonSubmit} noValidate>
+              <div className="flex flex-col gap-3.5 p-4">
+                {corralonInactive && (
+                  <div
+                    role="status"
+                    className="rounded-[8px] border border-[var(--border)] bg-[var(--warn-bg)] px-3 py-2 text-[12.5px] text-[var(--warn-fg)]"
+                  >
+                    El corralón está dado de baja: guardar esta tarjeta reactiva el
+                    único patio, sin crear una segunda geocerca.
+                  </div>
+                )}
+
+                <div className="grid gap-2.5 sm:grid-cols-2">
+                  <div className="flex flex-col gap-1">
+                    <label htmlFor="corralon-name" className="text-[12px] font-semibold">
+                      Nombre del corralón *
+                    </label>
+                    <input
+                      id="corralon-name"
+                      value={corralonName}
+                      onChange={(event) => setCorralonName(event.target.value)}
+                      readOnly={corralonSaving}
+                      aria-invalid={corralonNameError ? true : undefined}
+                      aria-describedby={corralonNameError ? 'corralon-name-error' : undefined}
+                      className={`gk-focus min-h-[36px] rounded-[8px] border px-2.5 text-[13.5px] text-[var(--ink)] ${
+                        corralonNameError
+                          ? 'border-2 border-[var(--danger-fg)] bg-[var(--danger-bg)]'
+                          : 'border-[var(--border)] bg-[var(--card)]'
+                      }`}
+                    />
+                    {corralonNameError && (
+                      <p
+                        id="corralon-name-error"
+                        role="alert"
+                        className="m-0 border-l-[3px] border-[var(--danger-fg)] pl-2 text-[12px] font-semibold text-[var(--danger-fg)]"
+                      >
+                        {corralonNameError}
+                      </p>
+                    )}
+                  </div>
+
+                  <div className="flex flex-col gap-1">
+                    <label htmlFor="corralon-radius" className="text-[12px] font-semibold">
+                      Radio del corralón (m) *
+                    </label>
+                    <input
+                      id="corralon-radius"
+                      type="text"
+                      inputMode="numeric"
+                      value={corralonRadius}
+                      onChange={(event) => setCorralonRadius(event.target.value)}
+                      readOnly={corralonSaving}
+                      aria-invalid={corralonRadiusError ? true : undefined}
+                      aria-describedby={
+                        corralonRadiusError ? 'corralon-radius-error' : 'corralon-radius-hint'
+                      }
+                      className={`tnum min-h-[36px] w-32 rounded-[8px] border px-2.5 text-right font-mono text-[13.5px] text-[var(--ink)] ${
+                        corralonRadiusError
+                          ? 'border-2 border-[var(--danger-fg)] bg-[var(--danger-bg)]'
+                          : 'border-[var(--border)] bg-[var(--card)]'
+                      }`}
+                    />
+                    <p
+                      id="corralon-radius-hint"
+                      className="m-0 text-[12px] text-[var(--ink-muted)]"
+                    >
+                      De 10 a 5000 m. Es el único radio del sistema.
+                    </p>
+                    {corralonRadiusError && (
+                      <p
+                        id="corralon-radius-error"
+                        role="alert"
+                        className="m-0 border-l-[3px] border-[var(--danger-fg)] pl-2 text-[12px] font-semibold text-[var(--danger-fg)]"
+                      >
+                        {corralonRadiusError}
+                      </p>
+                    )}
+                  </div>
+                </div>
+
+                <PinCaptureBlock
+                  key={corralonPinKey}
+                  idPrefix="corralon"
+                  pinLabel="Pin del corralón"
+                  pinHint="Haz clic en el mapa para marcar el patio, o escribe las coordenadas. La entrada sostenida a este radio cierra el viaje."
+                  saveNote="Este pin es el patio: la entrada sostenida a su radio cierra el viaje y cuenta la noche en el corralón (KR-3.2)."
+                  name={corralonName}
+                  letter="C"
+                  latValue={corralonLatInput}
+                  lngValue={corralonLngInput}
+                  onLatChange={(value) => {
+                    setCorralonLatInput(value);
+                    setCorralonPinError(null);
+                  }}
+                  onLngChange={(value) => {
+                    setCorralonLngInput(value);
+                    setCorralonPinError(null);
+                  }}
+                  error={corralonPinError ?? undefined}
+                  readOnly={corralonSaving}
+                />
+
+                <div className="flex flex-wrap items-center gap-2 border-t border-[var(--border)] pt-2.5">
+                  <span className="tnum mr-auto text-[12px] text-[var(--ink-muted)]">
+                    Último cambio: {corralonLastChange}
+                  </span>
+                  <button
+                    type="submit"
+                    disabled={corralonSaving || trackingFailed}
+                    className="gk-focus min-h-[36px] cursor-pointer rounded-[8px] border-0 bg-[var(--primary)] px-3.5 text-[13px] font-semibold text-[var(--primary-fg)] disabled:opacity-60"
+                  >
+                    {corralonSaving ? 'Guardando…' : 'Guardar corralón'}
+                  </button>
+                </div>
+              </div>
+            </form>
+          </div>
+
+          <TrackingSettingsPanel
+            settings={tracking?.settings ?? null}
+            loading={trackingLoading}
+            failed={trackingFailed}
+            onStrip={setTrackingStrip}
+            onSaved={applyTrackingSettings}
+          />
+        </section>
       </div>
     </AdminLayout>
   );

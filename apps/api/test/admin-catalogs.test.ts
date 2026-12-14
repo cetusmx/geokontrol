@@ -83,6 +83,24 @@ interface CompanyRecord {
   dispatch_settings_updated_at: Date | null;
 }
 
+/**
+ * El corralón que siembra el `PUT` de empresa (`REQ-02`). El doble solo guarda
+ * lo que la siembra escribe: la pantalla del corralón tiene su propia suite.
+ */
+interface GeofenceRecord {
+  id: string;
+  kind: 'corralon';
+  name: string;
+  lat: string;
+  lng: string;
+  radius_m: number;
+  is_active: boolean;
+  created_by: string | null;
+  created_at: Date;
+  updated_by: string | null;
+  updated_at: Date;
+}
+
 const emptyResult = (rows: unknown[] = []) => ({ rows, rowCount: rows.length });
 
 function duplicateKeyError(): Error & { code: string } {
@@ -106,6 +124,7 @@ function createCatalogPool() {
   const assistants = new Map<string, AssistantRecord>();
   const fuelStations = new Map<string, FuelStationRecord>();
   const warehouses = new Map<string, WarehouseRecord>();
+  const geofences = new Map<string, GeofenceRecord>();
   let company: CompanyRecord | null = null;
   let txLock: Promise<void> = Promise.resolve();
 
@@ -345,6 +364,35 @@ function createCatalogPool() {
           updated_at: now,
         },
       ]);
+    }
+
+    /* ------------------ siembra del corralón (REQ-02) ------------------- */
+    if (
+      normalized.startsWith(
+        `INSERT INTO geofences (kind, name, lat, lng, radius_m, created_by) SELECT 'corralon'`,
+      )
+    ) {
+      // `WHERE NOT EXISTS` + `ON CONFLICT DO NOTHING`: con una fila previa —de
+      // alta o de baja— no se escribe ni se duplica.
+      if ([...geofences.values()].some((geofence) => geofence.kind === 'corralon')) {
+        return emptyResult();
+      }
+      const now = new Date();
+      const geofence: GeofenceRecord = {
+        id: crypto.randomUUID(),
+        kind: 'corralon',
+        name: 'Corralón',
+        lat: String(params[0]),
+        lng: String(params[1]),
+        radius_m: 200,
+        is_active: true,
+        created_by: String(params[2]),
+        created_at: now,
+        updated_by: null,
+        updated_at: now,
+      };
+      geofences.set(geofence.id, geofence);
+      return emptyResult();
     }
 
     /* ------------------- lectura del despacho (solo activas) ------------- */
@@ -630,6 +678,7 @@ function createCatalogPool() {
     assistants,
     fuelStations,
     warehouses,
+    geofences,
     setCompany(next: CompanyRecord | null) {
       company = next;
     },
@@ -2044,6 +2093,36 @@ describe('E09-S3 parámetros del despacho (doble de Pool)', () => {
       dispatch_settings_updated_by: ctx.admin.id,
       dispatch_settings_updated_at: at,
     });
+
+    // La siembra del corralón (`REQ-02`): sin geocerca previa, guardar el
+    // centro crea el patio con el radio de 200 m y el autor del alta.
+    const seeded = [...ctx.pool.geofences.values()];
+    expect(seeded).toHaveLength(1);
+    expect(seeded[0]).toMatchObject({
+      kind: 'corralon',
+      name: 'Corralón',
+      lat: '21.10421',
+      lng: '-101.62184',
+      radius_m: 200,
+      is_active: true,
+      created_by: ctx.admin.id,
+    });
+
+    // Un segundo guardado del mismo centro no pisa el pin ni duplica el patio.
+    const again = await ctx.app.inject({
+      method: 'PUT',
+      url: '/api/v1/admin/company',
+      cookies: ctx.adminCookie,
+      payload: {
+        legalName: 'Materiales del Bajío SA',
+        tradeName: 'Matriz Norte',
+        addressText: 'Blvd Aeropuerto Km 3.2',
+        distCenterLat: 21.10421,
+        distCenterLng: -101.62184,
+      },
+    });
+    expect(again.statusCode, JSON.stringify(again.json())).toBe(200);
+    expect([...ctx.pool.geofences.values()]).toEqual(seeded);
 
     const read = await ctx.app.inject({
       method: 'GET',

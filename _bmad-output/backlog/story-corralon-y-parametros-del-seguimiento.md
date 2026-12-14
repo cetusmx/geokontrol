@@ -32,7 +32,7 @@ La administración de E09 cerró sin la geocerca del corralón ni los cinco par�
 ## Invariants & Boundaries
 
 - Binding invariants: `INV-9` (métrica incompleta marcada y umbral conservado), `INV-15` (una instalación por empresa, sin columna de empresa).
-- Must not change: el esquema de `geofences`, `company_settings` ni `trip_verdicts`; los rangos `CHECK` existentes son la autoridad.
+- Must not change: `closeTrip` ni su predicado de cierre, el índice del único corralón activo (`geofences_active_corralon_uidx`) ni `trip_verdicts`; los rangos `CHECK` existentes son la autoridad. El esquema solo admite la migración aditiva acordada en la Decision del 2026-12-14 (`company_settings.telemetry_settings_updated_by/at` y `geofences.updated_by`, nullable, sin backfill).
 - Must not change: el corralón se evalúa solo si existe; sin fila no se inventa uno ni se arranca o cierra por telemetría.
 - Must not change: la evidencia histórica de `geofence_events` sobrevive a cualquier edición del pin.
 
@@ -65,3 +65,4 @@ Verify: una instalación configurada después de migrar tiene corralón, alerta 
 - Vive en `backlog/` y no en E09 para no reabrir una épica cerrada; el módulo dueño sigue siendo el de catálogos.
 - Es el segundo ticket de la tanda de saneamiento; el primero es `story-cierre-automatico-exige-salida`.
 - Decision: 2026-12-13 — v1 admite **un solo corralón activo**. En la práctica se van a necesitar varios (patios de apoyo), pero el modelo actual no sabe de qué corralón vuelve cada viaje: el cierre automático acepta la salida de cualquier geocerca de tipo `corralon`. Levantar el límite antes de resolver eso vuelve a abrir el defecto del ticket hermano. La épica de multi-corralón es la dueña de ambas cosas juntas.
+- Decision: 2026-12-14 — Se permite **una migración aditiva** (`company_settings.telemetry_settings_updated_by/at` y `geofences.updated_by`, nullable, sin backfill) pese a la regla «sin esquema»: el par genérico `updated_by`/`updated_at` hace que guardar el centro de distribución reescriba el autor y la hora de los parámetros del seguimiento. Además, la cobertura mínima se rechaza en `0` (rango `> 0` y `≤ 1`) porque el veredicto interpreta cualquier valor `≤ 0` como `0,80` y guardarlo sería una mentira silenciosa.

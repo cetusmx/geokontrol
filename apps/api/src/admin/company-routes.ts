@@ -6,6 +6,7 @@ import {
   UpdateCompanyRequestSchema,
   type CompanySettings,
 } from '@geokontrol/core';
+import { withTransaction } from '../db.js';
 
 export interface AdminCompanyRoutesOptions {
   pool: Pool;
@@ -100,57 +101,75 @@ export async function adminCompanyRoutes(
       const { legalName, tradeName, rfc, phone, addressText, distCenterLat, distCenterLng } =
         request.body;
 
-      const result = await options.pool.query<CompanyRow>(
-        `INSERT INTO company_settings (
-          id,
-          legal_name,
-          trade_name,
-          rfc,
-          phone,
-          address_text,
-          dist_center_lat,
-          dist_center_lng,
-          dist_center_updated_by,
-          dist_center_updated_at,
-          updated_by,
-          updated_at
-        )
-        VALUES (1, $1, $2, $3, $4, $5, $6, $7, $8, now(), $8, now())
-        ON CONFLICT (id) DO UPDATE SET
-          legal_name = EXCLUDED.legal_name,
-          trade_name = EXCLUDED.trade_name,
-          rfc = EXCLUDED.rfc,
-          phone = EXCLUDED.phone,
-          address_text = EXCLUDED.address_text,
-          dist_center_lat = EXCLUDED.dist_center_lat,
-          dist_center_lng = EXCLUDED.dist_center_lng,
-          dist_center_updated_by = EXCLUDED.dist_center_updated_by,
-          dist_center_updated_at = now(),
-          updated_by = EXCLUDED.updated_by,
-          updated_at = now()
-        RETURNING
-          legal_name,
-          trade_name,
-          rfc,
-          phone,
-          address_text,
-          dist_center_lat,
-          dist_center_lng,
-          dist_center_updated_at,
-          updated_at`,
-        [
-          legalName,
-          tradeName,
-          rfc ?? null,
-          phone ?? null,
-          addressText,
-          distCenterLat,
-          distCenterLng,
-          actor.id,
-        ],
-      );
+      return withTransaction(options.pool, async (client) => {
+        const result = await client.query<CompanyRow>(
+          `INSERT INTO company_settings (
+            id,
+            legal_name,
+            trade_name,
+            rfc,
+            phone,
+            address_text,
+            dist_center_lat,
+            dist_center_lng,
+            dist_center_updated_by,
+            dist_center_updated_at,
+            updated_by,
+            updated_at
+          )
+          VALUES (1, $1, $2, $3, $4, $5, $6, $7, $8, now(), $8, now())
+          ON CONFLICT (id) DO UPDATE SET
+            legal_name = EXCLUDED.legal_name,
+            trade_name = EXCLUDED.trade_name,
+            rfc = EXCLUDED.rfc,
+            phone = EXCLUDED.phone,
+            address_text = EXCLUDED.address_text,
+            dist_center_lat = EXCLUDED.dist_center_lat,
+            dist_center_lng = EXCLUDED.dist_center_lng,
+            dist_center_updated_by = EXCLUDED.dist_center_updated_by,
+            dist_center_updated_at = now(),
+            updated_by = EXCLUDED.updated_by,
+            updated_at = now()
+          RETURNING
+            legal_name,
+            trade_name,
+            rfc,
+            phone,
+            address_text,
+            dist_center_lat,
+            dist_center_lng,
+            dist_center_updated_at,
+            updated_at`,
+          [
+            legalName,
+            tradeName,
+            rfc ?? null,
+            phone ?? null,
+            addressText,
+            distCenterLat,
+            distCenterLng,
+            actor.id,
+          ],
+        );
 
-      return mapCompanySettings(result.rows[0]);
+        // La siembra del corralón (`REQ-02`): una instalación configurada
+        // después de migrar necesita la geocerca para evaluar corralón, abrir
+        // `corralon_fuera_de_hora` y cerrar sola. Solo se crea cuando no hay
+        // ninguna fila —activa o de baja—, así guardar el centro no pisa un
+        // pin editado ni duplica el patio. El `ON CONFLICT` sin objetivo
+        // absorbe en la misma sentencia los dos índices únicos —el del único
+        // activo y el del nombre—, así la carrera de dos guardados simultáneos
+        // no aborta la transacción ni deja la empresa sin persistir.
+        await client.query(
+          `INSERT INTO geofences (kind, name, lat, lng, radius_m, created_by)
+           SELECT 'corralon', 'Corralón', $1, $2, 200, $3
+            WHERE NOT EXISTS (SELECT 1 FROM geofences WHERE kind = 'corralon')
+           ON CONFLICT DO NOTHING`,
+          [distCenterLat, distCenterLng, actor.id],
+        );
+
+        return mapCompanySettings(result.rows[0]);
+      });
     },
   );
 }

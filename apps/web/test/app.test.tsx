@@ -286,6 +286,23 @@ describe('Geokontrol Web E01-S1 flows', () => {
         };
         return jsonResponse(company);
       }
+      if (url.endsWith('/admin/seguimiento') && method === 'GET') {
+        // La pantalla de empresa monta el corralón y los parámetros: sin esta
+        // lectura, la tarjeta declararía un error de carga ajeno a la prueba.
+        return jsonResponse({
+          corralon: null,
+          settings: {
+            corridorWidthM: 500,
+            stopRadiusM: 150,
+            corralonExpectedArrival: '20:00',
+            corralonToleranceMinutes: 90,
+            verdictMinCoverage: 0.8,
+            verdictReconciliationHours: 72,
+            updatedAt: null,
+            updatedByName: null,
+          },
+        });
+      }
       return jsonResponse({}, 404);
     });
 
@@ -511,6 +528,23 @@ describe('Geokontrol Web E01-S1 flows', () => {
           distCenterLng: -101.65,
         });
       }
+      if (url.endsWith('/admin/seguimiento') && method === 'GET') {
+        // El corralón y los parámetros se leen aparte; su franja no debe
+        // confundirse con la de la empresa.
+        return jsonResponse({
+          corralon: null,
+          settings: {
+            corridorWidthM: 500,
+            stopRadiusM: 150,
+            corralonExpectedArrival: '20:00',
+            corralonToleranceMinutes: 90,
+            verdictMinCoverage: 0.8,
+            verdictReconciliationHours: 72,
+            updatedAt: null,
+            updatedByName: null,
+          },
+        });
+      }
       return jsonResponse({}, 404);
     });
 
@@ -527,13 +561,19 @@ describe('Geokontrol Web E01-S1 flows', () => {
       </FreshAuthProvider>,
     );
 
-    await screen.findByTestId('trigger-admin-maps-error');
-    await user.click(screen.getByTestId('trigger-admin-maps-error'));
+    // La pantalla monta dos mapas —el del centro y el del corralón— y el doble
+    // de `APIProvider` pinta un disparador por cada uno: se pulsa el del centro.
+    const triggers = await screen.findAllByTestId('trigger-admin-maps-error');
+    await user.click(triggers[0]!);
     await screen.findByTestId('company-fallback-map');
 
     await user.click(screen.getByRole('button', { name: 'Guardar empresa y pin' }));
     await screen.findByRole('alert');
-    expect(screen.queryByRole('status')).toBeNull();
+    // La franja de la empresa se acota a su mensaje: la pantalla monta además
+    // el corralón y los parámetros, que tienen su propia franja.
+    expect(
+      screen.queryByText('Empresa y centro de distribución guardados.'),
+    ).not.toBeInTheDocument();
 
     vi.doUnmock('@vis.gl/react-google-maps');
     vi.unstubAllEnvs();

@@ -2,9 +2,12 @@ import {
   ERROR_CODES,
   type AdminAssistant,
   type AdminCatalogs,
+  type AdminCorralon,
   type AdminDispatchSettings,
   type AdminFuelStation,
   type AdminOperator,
+  type AdminTracking,
+  type AdminTrackingSettings,
   type AdminUnit,
   type AdminWarehouse,
   type AlertList,
@@ -54,7 +57,9 @@ import {
   type UpdateCatalogUnitRequest,
   type UpdateCatalogWarehouseRequest,
   type UpdateCompanyRequest,
+  type UpdateCorralonRequest,
   type UpdateDispatchSettingsRequest,
+  type UpdateTrackingSettingsRequest,
   type UpdateUserRequest,
   type UnitList,
   type UserSummary,
@@ -260,6 +265,43 @@ export const api = {
 
   updateCompany(body: UpdateCompanyRequest): Promise<CompanySettings> {
     return requestJson<CompanySettings>('/admin/company', {
+      method: 'PUT',
+      body: JSON.stringify(body),
+    });
+  },
+
+  /* ------------------------------------------------------------------ *
+   * Corralón y parámetros del seguimiento (E09-S4)
+   * ------------------------------------------------------------------ */
+
+  /** Geocerca vigente y los seis parámetros, con su autor y hora. */
+  getTrackingAdmin(options?: { signal?: AbortSignal }): Promise<AdminTracking> {
+    return requestJson<AdminTracking>('/admin/seguimiento', {
+      method: 'GET',
+      signal: options?.signal,
+    });
+  },
+
+  /**
+   * Guarda la única geocerca del corralón (`REQ-01`). El pin viaja anulable y
+   * la API responde `fields.pin` si falta, es `(0, 0)` o está fuera de rango.
+   */
+  updateCorralon(body: UpdateCorralonRequest): Promise<AdminCorralon> {
+    return requestJson<AdminCorralon>('/admin/seguimiento/corralon', {
+      method: 'PUT',
+      body: JSON.stringify(body),
+    });
+  },
+
+  /**
+   * Guarda los seis parámetros del seguimiento con autor y hora (`REQ-03`). El
+   * siguiente cierre y el siguiente veredicto usan el valor vigente; los
+   * guardados conservan el suyo (`INV-9`).
+   */
+  updateTrackingSettings(
+    body: UpdateTrackingSettingsRequest,
+  ): Promise<AdminTrackingSettings> {
+    return requestJson<AdminTrackingSettings>('/admin/seguimiento/parametros', {
       method: 'PUT',
       body: JSON.stringify(body),
     });
