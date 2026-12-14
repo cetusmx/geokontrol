@@ -6,5 +6,8 @@ export default defineConfig({
     // la suite de PostgreSQL, superan los cinco segundos por defecto en una
     // máquina cargada. No oculta una lentitud real: solo deja margen.
     testTimeout: 30_000,
+    // Cada archivo de integración rehace las migraciones arriba y abajo sobre la
+    // misma base de pruebas; en paralelo se pisan y fallan por carrera de esquema.
+    fileParallelism: false,
   },
 });

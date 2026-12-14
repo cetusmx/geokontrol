@@ -1,0 +1,1216 @@
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import type { FastifyInstance } from 'fastify';
+import type { Pool } from 'pg';
+import { createSession, SESSION_COOKIE_NAME } from '../../src/auth/session.js';
+import { seedInitialAdmin } from '../../src/admin/seed.js';
+import { getTodayInTimezone } from '@geokontrol/core';
+import {
+  TEST_DB_URL,
+  createIntegrationEnvironment,
+  parseSetCookieValue,
+  type IntegrationEnvironment,
+} from '../support/index.js';
+
+describe.skipIf(!TEST_DB_URL)('PostgreSQL 18 integration & concurrency suite — E01 pedidos y sesión', () => {
+  let env!: IntegrationEnvironment;
+  let pool: Pool;
+  let app: FastifyInstance;
+
+  beforeAll(async () => {
+    env = await createIntegrationEnvironment();
+    pool = env.pool;
+    app = env.app;
+  }, 120_000);
+
+  afterAll(async () => {
+    await env?.close();
+  }, 30_000);
+
+  it('verifies INV-15: zero empresa_id columns in database schema', async () => {
+    const res = await pool.query<{ table_name: string; column_name: string }>(
+      `SELECT table_name, column_name
+       FROM information_schema.columns
+       WHERE table_schema = 'public' AND column_name = 'empresa_id'`,
+    );
+    expect(res.rows).toHaveLength(0);
+  });
+
+  it('seeds initial admin idempotently without exposing password', async () => {
+    const first = await seedInitialAdmin({
+      pool,
+      username: 'R.Salazar',
+      fullName: 'Roberto Salazar',
+      password: 'AdminPassword123!',
+    });
+    expect(first.action).toBe('created');
+    expect(first.username).toBe('r.salazar');
+
+    const second = await seedInitialAdmin({
+      pool,
+      username: 'r.salazar',
+      fullName: 'Roberto Salazar',
+      password: 'AdminPassword123!',
+    });
+    expect(second.action).toBe('already_exists');
+    expect(second.userId).toBe(first.userId);
+  });
+
+  it('handles login (mixed case), sliding expiration, company setup, user creation, password gate, and logout', async () => {
+    // Login with mixed-case username
+    const loginRes = await app.inject({
+      method: 'POST',
+      url: '/api/v1/auth/login',
+      payload: { username: 'R.SALAZAR', password: 'AdminPassword123!' },
+    });
+    expect(loginRes.statusCode).toBe(200);
+    const adminCookie = parseSetCookieValue(loginRes.headers['set-cookie']);
+    expect(loginRes.headers['set-cookie']?.toString()).toContain('HttpOnly');
+    expect(loginRes.headers['set-cookie']?.toString()).toContain('SameSite=Lax');
+
+    // Initial GET /admin/company returns empty 200
+    const getCompEmpty = await app.inject({
+      method: 'GET',
+      url: '/api/v1/admin/company',
+      cookies: { [SESSION_COOKIE_NAME]: adminCookie },
+    });
+    expect(getCompEmpty.statusCode).toBe(200);
+    expect(getCompEmpty.json().distCenterLat).toBeNull();
+
+    // Out-of-range coordinates rejected with 400
+    const badComp = await app.inject({
+      method: 'PUT',
+      url: '/api/v1/admin/company',
+      cookies: { [SESSION_COOKIE_NAME]: adminCookie },
+      payload: {
+        legalName: 'Materiales SA',
+        tradeName: 'Matriz',
+        addressText: 'Blvd 1',
+        distCenterLat: 95,
+        distCenterLng: -101.6,
+      },
+    });
+    expect(badComp.statusCode).toBe(400);
+
+    // Valid company save
+    const putComp = await app.inject({
+      method: 'PUT',
+      url: '/api/v1/admin/company',
+      cookies: { [SESSION_COOKIE_NAME]: adminCookie },
+      payload: {
+        legalName: 'Materiales SA',
+        tradeName: 'Matriz',
+        addressText: 'Blvd 1',
+        distCenterLat: 21.10421,
+        distCenterLng: -101.62184,
+      },
+    });
+    expect(putComp.statusCode).toBe(200);
+    expect(putComp.json().distCenterLat).toBeCloseTo(21.10421, 5);
+
+    // Create seller with policy check
+    const shortPassRes = await app.inject({
+      method: 'POST',
+      url: '/api/v1/admin/users',
+      cookies: { [SESSION_COOKIE_NAME]: adminCookie },
+      payload: {
+        username: 'c.mendoza',
+        fullName: 'Carla Mendoza',
+        role: 'vendedor',
+        temporaryPassword: 'short',
+      },
+    });
+    expect(shortPassRes.statusCode).toBe(400);
+    expect(shortPassRes.json().code).toBe('PASSWORD_POLICY_VIOLATION');
+
+    const createSeller = await app.inject({
+      method: 'POST',
+      url: '/api/v1/admin/users',
+      cookies: { [SESSION_COOKIE_NAME]: adminCookie },
+      payload: {
+        username: 'c.mendoza',
+        fullName: 'Carla Mendoza',
+        role: 'vendedor',
+        temporaryPassword: 'TempSeller123!',
+      },
+    });
+    expect(createSeller.statusCode).toBe(201);
+    const sellerId = createSeller.json().user.id as string;
+
+    // Duplicate username -> 409 USERNAME_TAKEN
+    const dupSeller = await app.inject({
+      method: 'POST',
+      url: '/api/v1/admin/users',
+      cookies: { [SESSION_COOKIE_NAME]: adminCookie },
+      payload: {
+        username: 'C.MENDOZA',
+        fullName: 'Otra Persona',
+        role: 'vendedor',
+        temporaryPassword: 'TempSeller123!',
+      },
+    });
+    expect(dupSeller.statusCode).toBe(409);
+    expect(dupSeller.json().code).toBe('USERNAME_TAKEN');
+
+    // Seller logs in with must_change_password=true
+    const sellerLogin = await app.inject({
+      method: 'POST',
+      url: '/api/v1/auth/login',
+      payload: { username: 'c.mendoza', password: 'TempSeller123!' },
+    });
+    expect(sellerLogin.statusCode).toBe(200);
+    expect(sellerLogin.json().redirectTo).toBe('/cambiar-clave');
+    const sellerCookie = parseSetCookieValue(sellerLogin.headers['set-cookie']);
+
+    // Blocked outside /auth/{me,change-password,logout} with 403 PASSWORD_CHANGE_REQUIRED
+    const blockedRes = await app.inject({
+      method: 'GET',
+      url: '/api/v1/admin/users',
+      cookies: { [SESSION_COOKIE_NAME]: sellerCookie },
+    });
+    expect(blockedRes.statusCode).toBe(403);
+    expect(blockedRes.json().code).toBe('PASSWORD_CHANGE_REQUIRED');
+
+    // Seller creates a second session to verify change-password revokes prior sessions
+    const sellerLogin2 = await app.inject({
+      method: 'POST',
+      url: '/api/v1/auth/login',
+      payload: { username: 'c.mendoza', password: 'TempSeller123!' },
+    });
+    const sellerCookie2 = parseSetCookieValue(sellerLogin2.headers['set-cookie']);
+
+    // Change password with wrong current password -> 401
+    const badChange = await app.inject({
+      method: 'POST',
+      url: '/api/v1/auth/change-password',
+      cookies: { [SESSION_COOKIE_NAME]: sellerCookie2 },
+      payload: { currentPassword: 'wrong', newPassword: 'SellerFinalPass123!' },
+    });
+    expect(badChange.statusCode).toBe(401);
+    expect(badChange.json().code).toBe('INVALID_CURRENT_PASSWORD');
+
+    // Valid change password revokes sellerCookie
+    const okChange = await app.inject({
+      method: 'POST',
+      url: '/api/v1/auth/change-password',
+      cookies: { [SESSION_COOKIE_NAME]: sellerCookie2 },
+      payload: { currentPassword: 'TempSeller123!', newPassword: 'SellerFinalPass123!' },
+    });
+    expect(okChange.statusCode).toBe(200);
+    expect(okChange.json().redirectTo).toBe('/mostrador');
+
+    const oldSessionCheck = await app.inject({
+      method: 'GET',
+      url: '/api/v1/auth/me',
+      cookies: { [SESSION_COOKIE_NAME]: sellerCookie },
+    });
+    expect(oldSessionCheck.statusCode).toBe(401);
+
+    // Non-admin role isolation -> 403 FORBIDDEN on /admin/users
+    const forbiddenAdmin = await app.inject({
+      method: 'GET',
+      url: '/api/v1/admin/users',
+      cookies: { [SESSION_COOKIE_NAME]: sellerCookie2 },
+    });
+    expect(forbiddenAdmin.statusCode).toBe(403);
+    expect(forbiddenAdmin.json().code).toBe('FORBIDDEN');
+
+    // Logout revokes sellerCookie2
+    const logoutRes = await app.inject({
+      method: 'POST',
+      url: '/api/v1/auth/logout',
+      cookies: { [SESSION_COOKIE_NAME]: sellerCookie2 },
+    });
+    expect(logoutRes.statusCode).toBe(204);
+    expect(String(logoutRes.headers['set-cookie'])).toContain(`${SESSION_COOKIE_NAME}=;`);
+
+    const afterLogout = await app.inject({
+      method: 'GET',
+      url: '/api/v1/auth/me',
+      cookies: { [SESSION_COOKIE_NAME]: sellerCookie2 },
+    });
+    expect(afterLogout.statusCode).toBe(401);
+
+    // Verify sliding expiration clamps strictly to max_expires_at (7d cap)
+    const adminRowRes = await pool.query<{ id: string }>(
+      `SELECT id FROM users WHERE lower(username) = 'r.salazar'`,
+    );
+    const adminUserId = adminRowRes.rows[0]!.id;
+    const capRes = await pool.query<{ max_expires_at: Date }>(
+      `UPDATE sessions
+       SET max_expires_at = now() + interval '30 minutes',
+           expires_at = now() + interval '10 minutes'
+       WHERE user_id = $1 AND revoked_at IS NULL
+       RETURNING max_expires_at`,
+      [adminUserId],
+    );
+    const adminMeSlide = await app.inject({
+      method: 'GET',
+      url: '/api/v1/auth/me',
+      cookies: { [SESSION_COOKIE_NAME]: adminCookie },
+    });
+    expect(adminMeSlide.statusCode).toBe(200);
+    const afterSlide = await pool.query<{ expires_at: Date; max_expires_at: Date }>(
+      `SELECT expires_at, max_expires_at FROM sessions WHERE user_id = $1 AND revoked_at IS NULL LIMIT 1`,
+      [adminUserId],
+    );
+    expect(new Date(afterSlide.rows[0]!.expires_at).getTime()).toBeLessThanOrEqual(
+      new Date(capRes.rows[0]!.max_expires_at).getTime(),
+    );
+
+    // Verify seller deactivation revokes active sessions and blocks subsequent login
+    const sellerLogin3 = await app.inject({
+      method: 'POST',
+      url: '/api/v1/auth/login',
+      payload: { username: 'c.mendoza', password: 'SellerFinalPass123!' },
+    });
+    const sellerCookie3 = parseSetCookieValue(sellerLogin3.headers['set-cookie']);
+
+    await app.inject({
+      method: 'PATCH',
+      url: `/api/v1/admin/users/${sellerId}`,
+      cookies: { [SESSION_COOKIE_NAME]: adminCookie },
+      payload: { status: 'inactive' },
+    });
+
+    const afterDeactivate = await app.inject({
+      method: 'GET',
+      url: '/api/v1/auth/me',
+      cookies: { [SESSION_COOKIE_NAME]: sellerCookie3 },
+    });
+    expect(afterDeactivate.statusCode).toBe(401);
+
+    const inactiveLogin = await app.inject({
+      method: 'POST',
+      url: '/api/v1/auth/login',
+      payload: { username: 'c.mendoza', password: 'SellerFinalPass123!' },
+    });
+    expect(inactiveLogin.statusCode).toBe(401);
+    expect(inactiveLogin.json().code).toBe('INVALID_CREDENTIALS');
+
+    // Reactivate seller, log in, then change role -> revokes active session
+    await app.inject({
+      method: 'PATCH',
+      url: `/api/v1/admin/users/${sellerId}`,
+      cookies: { [SESSION_COOKIE_NAME]: adminCookie },
+      payload: { status: 'active' },
+    });
+    const sellerLogin4 = await app.inject({
+      method: 'POST',
+      url: '/api/v1/auth/login',
+      payload: { username: 'c.mendoza', password: 'SellerFinalPass123!' },
+    });
+    const sellerCookie4 = parseSetCookieValue(sellerLogin4.headers['set-cookie']);
+    await app.inject({
+      method: 'PATCH',
+      url: `/api/v1/admin/users/${sellerId}`,
+      cookies: { [SESSION_COOKIE_NAME]: adminCookie },
+      payload: { role: 'supervisor' },
+    });
+    const afterRoleChange = await app.inject({
+      method: 'GET',
+      url: '/api/v1/auth/me',
+      cookies: { [SESSION_COOKIE_NAME]: sellerCookie4 },
+    });
+    expect(afterRoleChange.statusCode).toBe(401);
+  }, 15_000);
+
+  it('blocks session creation if account is deactivated concurrently during scrypt', async () => {
+    const adminLogin = await app.inject({
+      method: 'POST',
+      url: '/api/v1/auth/login',
+      payload: { username: 'r.salazar', password: 'AdminPassword123!' },
+    });
+    const adminCookie = parseSetCookieValue(adminLogin.headers['set-cookie']);
+
+    const createUser = await app.inject({
+      method: 'POST',
+      url: '/api/v1/admin/users',
+      cookies: { [SESSION_COOKIE_NAME]: adminCookie },
+      payload: {
+        username: 'race.user',
+        fullName: 'Race User',
+        role: 'vendedor',
+        temporaryPassword: 'RacePassword123!',
+      },
+    });
+    const userId = createUser.json().user.id as string;
+
+    // Deactivate before createSession runs (simulating deactivation during scrypt)
+    await pool.query(`UPDATE users SET status = 'inactive' WHERE id = $1`, [userId]);
+    const sessionResult = await createSession(pool, userId);
+    expect(sessionResult).toBeNull();
+  });
+
+  it('serializes concurrent last-active-admin deactivation/role-change with SELECT ... FOR UPDATE', async () => {
+    const adminLogin = await app.inject({
+      method: 'POST',
+      url: '/api/v1/auth/login',
+      payload: { username: 'r.salazar', password: 'AdminPassword123!' },
+    });
+    const adminCookie = parseSetCookieValue(adminLogin.headers['set-cookie']);
+
+    // Create a second admin so we have 2 active admins
+    const createSecondAdmin = await app.inject({
+      method: 'POST',
+      url: '/api/v1/admin/users',
+      cookies: { [SESSION_COOKIE_NAME]: adminCookie },
+      payload: {
+        username: 'admin.two',
+        fullName: 'Segundo Admin',
+        role: 'administrador',
+        temporaryPassword: 'SecondAdmin123!',
+      },
+    });
+    expect(createSecondAdmin.statusCode).toBe(201);
+    const secondAdminId = createSecondAdmin.json().user.id as string;
+
+    const listRes = await app.inject({
+      method: 'GET',
+      url: '/api/v1/admin/users',
+      cookies: { [SESSION_COOKIE_NAME]: adminCookie },
+    });
+    const rSalazar = (listRes.json().items as Array<{ id: string; username: string }>).find(
+      (u) => u.username === 'r.salazar',
+    )!;
+
+    // Race: try to deactivate BOTH admins concurrently! Exactly one must succeed and one must get 409 LAST_ACTIVE_ADMIN_PROTECTED.
+    const [resA, resB] = await Promise.all([
+      app.inject({
+        method: 'PATCH',
+        url: `/api/v1/admin/users/${secondAdminId}`,
+        cookies: { [SESSION_COOKIE_NAME]: adminCookie },
+        payload: { status: 'inactive' },
+      }),
+      app.inject({
+        method: 'PATCH',
+        url: `/api/v1/admin/users/${rSalazar.id}`,
+        cookies: { [SESSION_COOKIE_NAME]: adminCookie },
+        payload: { role: 'vendedor' },
+      }),
+    ]);
+
+    const statuses = [resA.statusCode, resB.statusCode].sort();
+    expect(statuses).toEqual([200, 409]);
+
+    const failed = resA.statusCode === 409 ? resA : resB;
+    expect(failed.json().code).toBe('LAST_ACTIVE_ADMIN_PROTECTED');
+
+    const activeAdmins = await pool.query<{ count: string }>(
+      `SELECT count(*)::text AS count FROM users WHERE role = 'administrador' AND status = 'active'`,
+    );
+    expect(Number(activeAdmins.rows[0]!.count)).toBe(1);
+  });
+
+  it('persists OSRM validations/incidents, creates order with audit trail, and serializes concurrent POST /orders on PostgreSQL 18', async () => {
+    await seedInitialAdmin({
+      pool,
+      username: 'r.salazar',
+      fullName: 'Roberto Salazar',
+      password: 'AdminPassword123!',
+    });
+
+    const adminLogin = await app.inject({
+      method: 'POST',
+      url: '/api/v1/auth/login',
+      payload: { username: 'r.salazar', password: 'AdminPassword123!' },
+    });
+    const adminCookie = parseSetCookieValue(adminLogin.headers['set-cookie']);
+
+    const setupCompany = await app.inject({
+      method: 'PUT',
+      url: '/api/v1/admin/company',
+      cookies: { [SESSION_COOKIE_NAME]: adminCookie },
+      payload: {
+        legalName: 'Materiales SA',
+        tradeName: 'Matriz',
+        addressText: 'Blvd 1',
+        distCenterLat: 21.10421,
+        distCenterLng: -101.62184,
+      },
+    });
+    expect(setupCompany.statusCode).toBe(200);
+
+    // Create dedicated vendedor for S2 integration test
+    const createVendor = await app.inject({
+      method: 'POST',
+      url: '/api/v1/admin/users',
+      cookies: { [SESSION_COOKIE_NAME]: adminCookie },
+      payload: {
+        username: 'v.mostrador',
+        fullName: 'Vendedor Mostrador',
+        role: 'vendedor',
+        temporaryPassword: 'VendorTemp123!',
+      },
+    });
+    expect(createVendor.statusCode).toBe(201);
+
+    const vLogin = await app.inject({
+      method: 'POST',
+      url: '/api/v1/auth/login',
+      payload: { username: 'v.mostrador', password: 'VendorTemp123!' },
+    });
+    const vendorCookie = parseSetCookieValue(vLogin.headers['set-cookie']);
+
+    await app.inject({
+      method: 'POST',
+      url: '/api/v1/auth/change-password',
+      cookies: { [SESSION_COOKIE_NAME]: vendorCookie },
+      payload: { currentPassword: 'VendorTemp123!', newPassword: 'VendorFinal123!' },
+    });
+
+    // NoRoute -> 0 incidents
+    env.osrmMockHandler = async () => new Response(JSON.stringify({ code: 'NoRoute' }), { status: 400 });
+    const noRouteRes = await app.inject({
+      method: 'POST',
+      url: '/api/v1/orders/validate-pin',
+      cookies: { [SESSION_COOKIE_NAME]: vendorCookie },
+      payload: { lat: 21.15, lng: -101.7 },
+    });
+    expect(noRouteRes.statusCode).toBe(200);
+    expect(noRouteRes.json().outcome).toBe('fuera_de_cobertura');
+
+    // 500 -> 1 incident
+    env.osrmMockHandler = async () => new Response('down', { status: 500 });
+    const downRes = await app.inject({
+      method: 'POST',
+      url: '/api/v1/orders/validate-pin',
+      cookies: { [SESSION_COOKIE_NAME]: vendorCookie },
+      payload: { lat: 21.15, lng: -101.7 },
+    });
+    expect(downRes.statusCode).toBe(200);
+    expect(downRes.json().outcome).toBe('ruteo_no_disponible');
+
+    const incidentsCount = await pool.query<{ count: string }>(
+      `SELECT count(*)::text AS count FROM operational_incidents`,
+    );
+    expect(Number(incidentsCount.rows[0]!.count)).toBe(1);
+
+    // Ok -> validationId for concurrent order race
+    env.osrmMockHandler = async () =>
+      new Response(
+        JSON.stringify({
+          code: 'Ok',
+          routes: [
+            {
+              duration: 2280,
+              distance: 24600,
+              geometry: {
+                type: 'LineString',
+                coordinates: [
+                  [-101.62184, 21.10421],
+                  [-101.65, 21.11],
+                  [-101.6833, 21.1167],
+                ],
+              },
+            },
+          ],
+          waypoints: [{ distance: 10 }, { distance: 42 }],
+        }),
+        { status: 200 },
+      );
+
+    const okVal = await app.inject({
+      method: 'POST',
+      url: '/api/v1/orders/validate-pin',
+      cookies: { [SESSION_COOKIE_NAME]: vendorCookie },
+      payload: { lat: 21.1167, lng: -101.6833 },
+    });
+    expect(okVal.statusCode).toBe(200);
+    expect(okVal.json().routeGeometry).toEqual([
+      { lat: 21.10421, lng: -101.62184 },
+      { lat: 21.11, lng: -101.65 },
+      { lat: 21.1167, lng: -101.6833 },
+    ]);
+    const validationId = okVal.json().validationId as string;
+
+    const payload = {
+      erpFolio: 'REM-PG18-01',
+      probableDeliveryDate: getTodayInTimezone('America/Mexico_City'),
+      customerName: 'Ferretera León Centro',
+      deliveryAddressText: 'Calle Madero 210',
+      contactPhone: '477 555 0101',
+      deliveryWindowText: '09:00 a 13:00',
+      notes: 'Obra esquina',
+      lat: 21.1167,
+      lng: -101.6833,
+      validationId,
+    };
+
+    const [c1, c2] = await Promise.all([
+      app.inject({
+        method: 'POST',
+        url: '/api/v1/orders',
+        cookies: { [SESSION_COOKIE_NAME]: vendorCookie },
+        payload,
+      }),
+      app.inject({
+        method: 'POST',
+        url: '/api/v1/orders',
+        cookies: { [SESSION_COOKIE_NAME]: vendorCookie },
+        payload,
+      }),
+    ]);
+
+    expect([c1.statusCode, c2.statusCode].sort()).toEqual([201, 409]);
+    const conflict = c1.statusCode === 409 ? c1 : c2;
+    expect(conflict.json().code).toBe('VALIDATION_ALREADY_USED');
+
+    const dbOrders = await pool.query<{ status: string; initial_eta_seconds: number }>(
+      `SELECT status, initial_eta_seconds FROM orders WHERE osrm_validation_id = $1`,
+      [validationId],
+    );
+    expect(dbOrders.rows).toEqual([{ status: 'capturado', initial_eta_seconds: 2280 }]);
+
+    const dbAudit = await pool.query<{ event_type: string }>(
+      `SELECT event_type FROM order_audit_events`,
+    );
+    expect(dbAudit.rows).toEqual([{ event_type: 'created' }]);
+  });
+
+  it('verifies pg_trgm customer search, APP_TIMEZONE crossover, delivery_points update vs INV-12 snapshot preservation, 422 rejections, and joint delivery on PostgreSQL 18', async () => {
+    const adminLogin = await app.inject({
+      method: 'POST',
+      url: '/api/v1/auth/login',
+      payload: { username: 'r.salazar', password: 'AdminPassword123!' },
+    });
+    const adminCookie = parseSetCookieValue(adminLogin.headers['set-cookie']);
+
+    const vLogin = await app.inject({
+      method: 'POST',
+      url: '/api/v1/auth/login',
+      payload: { username: 'v.mostrador', password: 'VendorFinal123!' },
+    });
+    const vendorCookie = parseSetCookieValue(vLogin.headers['set-cookie']);
+
+    // Role check, <2 chars 400, diacritics-only []
+    const forbiddenSearch = await app.inject({
+      method: 'GET',
+      url: '/api/v1/customers/search?q=Leon',
+      cookies: { [SESSION_COOKIE_NAME]: adminCookie },
+    });
+    expect(forbiddenSearch.statusCode).toBe(403);
+
+    const shortSearch = await app.inject({
+      method: 'GET',
+      url: '/api/v1/customers/search?q=%20%20a%20',
+      cookies: { [SESSION_COOKIE_NAME]: vendorCookie },
+    });
+    expect(shortSearch.statusCode).toBe(400);
+    expect(shortSearch.json().code).toBe('VALIDATION_ERROR');
+
+    const diacriticSearch = await app.inject({
+      method: 'GET',
+      url: `/api/v1/customers/search?q=${encodeURIComponent('\u0301\u0301')}`,
+      cookies: { [SESSION_COOKIE_NAME]: vendorCookie },
+    });
+    expect(diacriticSearch.statusCode).toBe(200);
+    expect(diacriticSearch.json()).toEqual({ items: [] });
+
+    // pg_trgm accent-insensitive search finds 'Ferretera León Centro' created in previous test
+    const searchRes = await app.inject({
+      method: 'GET',
+      url: '/api/v1/customers/search?q=Leon',
+      cookies: { [SESSION_COOKIE_NAME]: vendorCookie },
+    });
+    expect(searchRes.statusCode).toBe(200);
+    expect(searchRes.json().items).toHaveLength(1);
+    const leonItem = searchRes.json().items[0];
+    expect(leonItem.name).toBe('Ferretera León Centro');
+    expect(leonItem.deliveryPoints).toHaveLength(1);
+    expect(leonItem.activeTodayOrders).toHaveLength(1);
+    const firstOrderId = leonItem.activeTodayOrders[0].id as string;
+    const point1Id = leonItem.deliveryPoints[0].id as string;
+
+    // Create a second customer + order for cross-customer mismatch tests
+    env.osrmMockHandler = async () =>
+      new Response(
+        JSON.stringify({
+          code: 'Ok',
+          routes: [{ duration: 2700, distance: 28000 }],
+          waypoints: [{ distance: 10 }, { distance: 25 }],
+        }),
+        { status: 200 },
+      );
+
+    const validate = async (lat: number, lng: number) => {
+      const r = await app.inject({
+        method: 'POST',
+        url: '/api/v1/orders/validate-pin',
+        cookies: { [SESSION_COOKIE_NAME]: vendorCookie },
+        payload: { lat, lng },
+      });
+      expect(r.statusCode).toBe(200);
+      return r.json().validationId as string;
+    };
+
+    const todayMx = getTodayInTimezone('America/Mexico_City');
+    const valOther = await validate(21.14, -101.66);
+    const otherOrderRes = await app.inject({
+      method: 'POST',
+      url: '/api/v1/orders',
+      cookies: { [SESSION_COOKIE_NAME]: vendorCookie },
+      payload: {
+        erpFolio: 'REM-PG18-OTHER',
+        probableDeliveryDate: todayMx,
+        customerName: 'Cliente Secundario 100% Real',
+        deliveryAddressText: 'Blvd Secundario 50',
+        contactPhone: '477 888 9999',
+        deliveryWindowText: '10:00 a 14:00',
+        lat: 21.14,
+        lng: -101.66,
+        validationId: valOther,
+      },
+    });
+    expect(otherOrderRes.statusCode).toBe(201);
+    const otherOrder = otherOrderRes.json().order;
+
+    // Escaped LIKE '%' search
+    const pctSearch = await app.inject({
+      method: 'GET',
+      url: `/api/v1/customers/search?q=${encodeURIComponent('100%')}`,
+      cookies: { [SESSION_COOKIE_NAME]: vendorCookie },
+    });
+    expect(pctSearch.statusCode).toBe(200);
+    expect(pctSearch.json().items).toHaveLength(1);
+    expect(pctSearch.json().items[0].name).toBe('Cliente Secundario 100% Real');
+
+    // Add 2nd delivery point for Ferretera León Centro (no deliveryPointId)
+    const valP2 = await validate(21.13, -101.69);
+    const p2OrderRes = await app.inject({
+      method: 'POST',
+      url: '/api/v1/orders',
+      cookies: { [SESSION_COOKIE_NAME]: vendorCookie },
+      payload: {
+        erpFolio: 'REM-PG18-P2',
+        probableDeliveryDate: todayMx,
+        customerId: leonItem.id,
+        customerName: leonItem.name,
+        deliveryAddressText: 'Sucursal Norte 900',
+        contactPhone: '477 555 0101',
+        deliveryWindowText: '11:00 a 15:00',
+        lat: 21.13,
+        lng: -101.69,
+        validationId: valP2,
+      },
+    });
+    expect(p2OrderRes.statusCode).toBe(201);
+    const p2Order = p2OrderRes.json().order;
+    expect(p2Order.deliveryPointId).not.toBe(point1Id);
+
+    // 422 rejections in PostgreSQL 18
+    const valRej = await validate(21.119, -101.686);
+
+    const badCustomerRes = await app.inject({
+      method: 'POST',
+      url: '/api/v1/orders',
+      cookies: { [SESSION_COOKIE_NAME]: vendorCookie },
+      payload: {
+        erpFolio: 'REM-PG18-REJ1',
+        probableDeliveryDate: todayMx,
+        customerId: '01950000-0000-7000-8000-000000009999',
+        customerName: 'No Existe',
+        deliveryAddressText: 'Dir',
+        contactPhone: '477 555 0101',
+        deliveryWindowText: '11:00',
+        lat: 21.119,
+        lng: -101.686,
+        validationId: valRej,
+      },
+    });
+    expect(badCustomerRes.statusCode).toBe(422);
+    expect(badCustomerRes.json().code).toBe('VALIDATION_ERROR');
+
+    const foreignPointRes = await app.inject({
+      method: 'POST',
+      url: '/api/v1/orders',
+      cookies: { [SESSION_COOKIE_NAME]: vendorCookie },
+      payload: {
+        erpFolio: 'REM-PG18-REJ2',
+        probableDeliveryDate: todayMx,
+        customerId: leonItem.id,
+        customerName: leonItem.name,
+        deliveryPointId: otherOrder.deliveryPointId,
+        deliveryAddressText: 'Dir',
+        contactPhone: '477 555 0101',
+        deliveryWindowText: '11:00',
+        lat: 21.119,
+        lng: -101.686,
+        validationId: valRej,
+      },
+    });
+    expect(foreignPointRes.statusCode).toBe(422);
+    expect(foreignPointRes.json().code).toBe('DELIVERY_POINT_CUSTOMER_MISMATCH');
+
+    const diffPointJointRes = await app.inject({
+      method: 'POST',
+      url: '/api/v1/orders',
+      cookies: { [SESSION_COOKIE_NAME]: vendorCookie },
+      payload: {
+        erpFolio: 'REM-PG18-REJ3',
+        probableDeliveryDate: todayMx,
+        customerId: leonItem.id,
+        customerName: leonItem.name,
+        deliveryPointId: p2Order.deliveryPointId,
+        deliveryAddressText: 'Sucursal Norte 900',
+        contactPhone: '477 555 0101',
+        deliveryWindowText: '11:00',
+        lat: 21.119,
+        lng: -101.686,
+        validationId: valRej,
+        jointDeliveryWithOrderId: firstOrderId,
+      },
+    });
+    expect(diffPointJointRes.statusCode).toBe(422);
+    expect(diffPointJointRes.json().code).toBe('JOINT_DELIVERY_DIFFERENT_POINT');
+
+    const foreignJointRes = await app.inject({
+      method: 'POST',
+      url: '/api/v1/orders',
+      cookies: { [SESSION_COOKIE_NAME]: vendorCookie },
+      payload: {
+        erpFolio: 'REM-PG18-REJ4',
+        probableDeliveryDate: todayMx,
+        customerId: leonItem.id,
+        customerName: leonItem.name,
+        deliveryPointId: point1Id,
+        deliveryAddressText: 'Calle Madero 210',
+        contactPhone: '477 555 0101',
+        deliveryWindowText: '11:00',
+        lat: 21.119,
+        lng: -101.686,
+        validationId: valRej,
+        jointDeliveryWithOrderId: otherOrder.id,
+      },
+    });
+    expect(foreignJointRes.statusCode).toBe(422);
+    expect(foreignJointRes.json().code).toBe('JOINT_DELIVERY_INELIGIBLE');
+
+    // Mark p2Order cancelado -> ineligible
+    await pool.query(`UPDATE orders SET status = 'cancelado' WHERE id = $1`, [p2Order.id]);
+    const cancelledJointRes = await app.inject({
+      method: 'POST',
+      url: '/api/v1/orders',
+      cookies: { [SESSION_COOKIE_NAME]: vendorCookie },
+      payload: {
+        erpFolio: 'REM-PG18-REJ5',
+        probableDeliveryDate: todayMx,
+        customerId: leonItem.id,
+        customerName: leonItem.name,
+        deliveryPointId: p2Order.deliveryPointId,
+        deliveryAddressText: 'Sucursal Norte 900',
+        contactPhone: '477 555 0101',
+        deliveryWindowText: '11:00',
+        lat: 21.119,
+        lng: -101.686,
+        validationId: valRej,
+        jointDeliveryWithOrderId: p2Order.id,
+      },
+    });
+    expect(cancelledJointRes.statusCode).toBe(422);
+    expect(cancelledJointRes.json().code).toBe('JOINT_DELIVERY_INELIGIBLE');
+
+    // Concurrent joint delivery on point1Id with moved pin -> updates delivery_points, preserves firstOrderId snapshot (INV-12)
+    const valJ1 = await validate(21.119, -101.686);
+    const valJ2 = await validate(21.119, -101.686);
+
+    const [jointRes1, jointRes2] = await Promise.all([
+      app.inject({
+        method: 'POST',
+        url: '/api/v1/orders',
+        cookies: { [SESSION_COOKIE_NAME]: vendorCookie },
+        payload: {
+          erpFolio: 'REM-PG18-J1',
+          probableDeliveryDate: todayMx,
+          customerId: leonItem.id,
+          customerName: leonItem.name,
+          deliveryPointId: point1Id,
+          deliveryAddressText: 'Calle Madero 210 (Acceso B)',
+          deliveryReferencesText: 'Portón lateral verde',
+          contactPhone: '477 555 0101',
+          deliveryWindowText: '14:00 a 18:00',
+          lat: 21.119,
+          lng: -101.686,
+          validationId: valJ1,
+          jointDeliveryWithOrderId: firstOrderId,
+        },
+      }),
+      app.inject({
+        method: 'POST',
+        url: '/api/v1/orders',
+        cookies: { [SESSION_COOKIE_NAME]: vendorCookie },
+        payload: {
+          erpFolio: 'REM-PG18-J2',
+          probableDeliveryDate: todayMx,
+          customerId: leonItem.id,
+          customerName: leonItem.name,
+          deliveryPointId: point1Id,
+          deliveryAddressText: 'Calle Madero 210 (Acceso B)',
+          deliveryReferencesText: 'Portón lateral verde',
+          contactPhone: '477 555 0101',
+          deliveryWindowText: '14:00 a 18:00',
+          lat: 21.119,
+          lng: -101.686,
+          validationId: valJ2,
+          jointDeliveryWithOrderId: firstOrderId,
+        },
+      }),
+    ]);
+
+    expect(jointRes1.statusCode).toBe(201);
+    expect(jointRes2.statusCode).toBe(201);
+    const groupId = jointRes1.json().order.jointDeliveryGroupId as string;
+    expect(groupId).toBeTruthy();
+    expect(jointRes2.json().order.jointDeliveryGroupId).toBe(groupId);
+
+    const dbFirstOrder = await pool.query<{
+      delivery_address_snapshot: string;
+      delivery_references_snapshot: string | null;
+      delivery_lat: string;
+      delivery_lng: string;
+      initial_eta_seconds: number;
+      joint_delivery_group_id: string | null;
+    }>(
+      `SELECT delivery_address_snapshot, delivery_references_snapshot, delivery_lat, delivery_lng, initial_eta_seconds, joint_delivery_group_id
+       FROM orders WHERE id = $1`,
+      [firstOrderId],
+    );
+    expect(dbFirstOrder.rows[0]).toMatchObject({
+      delivery_address_snapshot: 'Calle Madero 210',
+      delivery_references_snapshot: null,
+      initial_eta_seconds: 2280,
+      joint_delivery_group_id: groupId,
+    });
+    expect(Number(dbFirstOrder.rows[0]!.delivery_lat)).toBeCloseTo(21.1167, 6);
+    expect(Number(dbFirstOrder.rows[0]!.delivery_lng)).toBeCloseTo(-101.6833, 6);
+
+    const dbPoint1 = await pool.query<{ address_text: string; references_text: string | null; lat: string; lng: string }>(
+      `SELECT address_text, references_text, lat, lng FROM delivery_points WHERE id = $1`,
+      [point1Id],
+    );
+    expect(dbPoint1.rows[0]!.address_text).toBe('Calle Madero 210 (Acceso B)');
+    expect(dbPoint1.rows[0]!.references_text).toBe('Portón lateral verde');
+    expect(Number(dbPoint1.rows[0]!.lat)).toBeCloseTo(21.119, 6);
+    expect(Number(dbPoint1.rows[0]!.lng)).toBeCloseTo(-101.686, 6);
+
+    // Search returns updated referencesText on the saved delivery point
+    const searchAfterRefs = await app.inject({
+      method: 'GET',
+      url: '/api/v1/customers/search?q=Leon',
+      cookies: { [SESSION_COOKIE_NAME]: vendorCookie },
+    });
+    expect(searchAfterRefs.statusCode).toBe(200);
+    expect(searchAfterRefs.json().items[0].deliveryPoints[0].referencesText).toBe('Portón lateral verde');
+
+    // Verify APP_TIMEZONE day boundary in PostgreSQL 18 (yesterday in MX is excluded from activeTodayOrders & rejected)
+    await pool.query(
+      `UPDATE orders
+       SET created_at = (
+         ((now() AT TIME ZONE 'America/Mexico_City')::date - interval '1 day' + time '20:00')
+         AT TIME ZONE 'America/Mexico_City'
+       )
+       WHERE id = $1`,
+      [otherOrder.id],
+    );
+
+    const searchOtherYesterday = await app.inject({
+      method: 'GET',
+      url: '/api/v1/customers/search?q=Secundario',
+      cookies: { [SESSION_COOKIE_NAME]: vendorCookie },
+    });
+    expect(searchOtherYesterday.statusCode).toBe(200);
+    expect(searchOtherYesterday.json().items[0].activeTodayOrders).toEqual([]);
+
+    const valYesterday = await validate(21.14, -101.66);
+    const yesterdayJointRes = await app.inject({
+      method: 'POST',
+      url: '/api/v1/orders',
+      cookies: { [SESSION_COOKIE_NAME]: vendorCookie },
+      payload: {
+        erpFolio: 'REM-PG18-YDAY',
+        probableDeliveryDate: todayMx,
+        customerId: otherOrder.customerId,
+        customerName: otherOrder.customerNameSnapshot,
+        deliveryPointId: otherOrder.deliveryPointId,
+        deliveryAddressText: 'Blvd Secundario 50',
+        contactPhone: '477 888 9999',
+        deliveryWindowText: '10:00 a 14:00',
+        lat: 21.14,
+        lng: -101.66,
+        validationId: valYesterday,
+        jointDeliveryWithOrderId: otherOrder.id,
+      },
+    });
+    expect(yesterdayJointRes.statusCode).toBe(422);
+    expect(yesterdayJointRes.json().code).toBe('JOINT_DELIVERY_INELIGIBLE');
+  });
+
+  it('supports E01-S4 order listing, detail, PATCH immutability, direct/requested cancellations, board-notices, and FOR UPDATE concurrency on PostgreSQL 18', async () => {
+    const adminLogin = await app.inject({
+      method: 'POST',
+      url: '/api/v1/auth/login',
+      payload: { username: 'r.salazar', password: 'AdminPassword123!' },
+    });
+    const adminCookie = parseSetCookieValue(adminLogin.headers['set-cookie']);
+
+    const createRoleUser = async (username: string, role: 'supervisor' | 'dueno') => {
+      await app.inject({
+        method: 'POST',
+        url: '/api/v1/admin/users',
+        cookies: { [SESSION_COOKIE_NAME]: adminCookie },
+        payload: {
+          username,
+          fullName: username,
+          role,
+          temporaryPassword: 'TempRolePass123!',
+        },
+      });
+      const l = await app.inject({
+        method: 'POST',
+        url: '/api/v1/auth/login',
+        payload: { username, password: 'TempRolePass123!' },
+      });
+      const cookie = parseSetCookieValue(l.headers['set-cookie']);
+      await app.inject({
+        method: 'POST',
+        url: '/api/v1/auth/change-password',
+        cookies: { [SESSION_COOKIE_NAME]: cookie },
+        payload: { currentPassword: 'TempRolePass123!', newPassword: 'FinalRolePass123!' },
+      });
+      return cookie;
+    };
+
+    const supervisorCookie = await createRoleUser('s.s4', 'supervisor');
+    const duenoCookie = await createRoleUser('d.s4', 'dueno');
+
+    const vLogin = await app.inject({
+      method: 'POST',
+      url: '/api/v1/auth/login',
+      payload: { username: 'v.mostrador', password: 'VendorFinal123!' },
+    });
+    const vendorCookie = parseSetCookieValue(vLogin.headers['set-cookie']);
+
+    const todayMx = getTodayInTimezone('America/Mexico_City');
+    const createOne = async (folio: string, jointWithId?: string, customerId?: string, deliveryPointId?: string) => {
+      const val = await app.inject({
+        method: 'POST',
+        url: '/api/v1/orders/validate-pin',
+        cookies: { [SESSION_COOKIE_NAME]: vendorCookie },
+        payload: { lat: 21.12, lng: -101.67 },
+      });
+      expect(val.statusCode).toBe(200);
+      const res = await app.inject({
+        method: 'POST',
+        url: '/api/v1/orders',
+        cookies: { [SESSION_COOKIE_NAME]: vendorCookie },
+        payload: {
+          erpFolio: folio,
+          probableDeliveryDate: todayMx,
+          ...(customerId ? { customerId } : {}),
+          customerName: 'Cliente S4 PG18',
+          ...(deliveryPointId ? { deliveryPointId } : {}),
+          deliveryAddressText: 'Av. S4 100',
+          deliveryReferencesText: 'Portón S4',
+          contactPhone: '477 222 3344',
+          deliveryWindowText: '09:00 a 14:00',
+          notes: 'Nota S4',
+          lat: 21.12,
+          lng: -101.67,
+          validationId: val.json().validationId,
+          ...(jointWithId ? { jointDeliveryWithOrderId: jointWithId } : {}),
+        },
+      });
+      expect(res.statusCode).toBe(201);
+      return res.json().order;
+    };
+
+    const o1 = await createOne('REM-S4-1');
+    const o2 = await createOne('REM-S4-2', o1.id, o1.customerId, o1.deliveryPointId);
+
+    // List orders: admin -> 403; vendedor/supervisor/dueno -> 200 with counts.total independent of limit
+    const adminList = await app.inject({
+      method: 'GET',
+      url: '/api/v1/orders',
+      cookies: { [SESSION_COOKIE_NAME]: adminCookie },
+    });
+    expect(adminList.statusCode).toBe(403);
+
+    const pagedList = await app.inject({
+      method: 'GET',
+      url: `/api/v1/orders?q=REM-S4&status=capturado&date=${todayMx}&limit=1`,
+      cookies: { [SESSION_COOKIE_NAME]: vendorCookie },
+    });
+    expect(pagedList.statusCode).toBe(200);
+    expect(pagedList.json().items).toHaveLength(1);
+    expect(pagedList.json().counts.total).toBe(2);
+    expect(pagedList.json().nextCursor).toBeTruthy();
+
+    const page2List = await app.inject({
+      method: 'GET',
+      url: `/api/v1/orders?q=REM-S4&status=capturado&date=${todayMx}&limit=1&cursor=${pagedList.json().nextCursor}`,
+      cookies: { [SESSION_COOKIE_NAME]: vendorCookie },
+    });
+    expect(page2List.statusCode).toBe(200);
+    expect(page2List.json().items).toHaveLength(1);
+    expect(page2List.json().items[0].id).not.toBe(pagedList.json().items[0].id);
+
+    // PATCH validation: location immutable + empty {} + valid partial edit
+    const locPatch = await app.inject({
+      method: 'PATCH',
+      url: `/api/v1/orders/${o1.id}`,
+      cookies: { [SESSION_COOKIE_NAME]: vendorCookie },
+      payload: { deliveryLat: 21.5 },
+    });
+    expect(locPatch.statusCode).toBe(400);
+    expect(locPatch.json().code).toBe('LOCATION_FIELDS_IMMUTABLE');
+
+    const emptyPatch = await app.inject({
+      method: 'PATCH',
+      url: `/api/v1/orders/${o1.id}`,
+      cookies: { [SESSION_COOKIE_NAME]: vendorCookie },
+      payload: {},
+    });
+    expect(emptyPatch.statusCode).toBe(400);
+    expect(emptyPatch.json().code).toBe('EMPTY_PATCH_PAYLOAD');
+
+    const validPatch = await app.inject({
+      method: 'PATCH',
+      url: `/api/v1/orders/${o1.id}`,
+      cookies: { [SESSION_COOKIE_NAME]: vendorCookie },
+      payload: { customerName: 'Nombre Snapshot Editado', deliveryReferencesText: 'Portón Nuevo' },
+    });
+    expect(validPatch.statusCode).toBe(200);
+    expect(validPatch.json().order.customerNameSnapshot).toBe('Nombre Snapshot Editado');
+
+    const custCheck = await pool.query<{ name: string }>(`SELECT name FROM customers WHERE id = $1`, [
+      o1.customerId,
+    ]);
+    expect(custCheck.rows[0]!.name).toBe('Cliente S4 PG18');
+
+    // No-op PATCH matching current values must not add another 'edited' audit event on PG18
+    const editCountBefore = await pool.query<{ count: string }>(
+      `SELECT count(*)::text AS count FROM order_audit_events WHERE order_id = $1 AND event_type = 'edited'`,
+      [o1.id],
+    );
+    const noopPgPatch = await app.inject({
+      method: 'PATCH',
+      url: `/api/v1/orders/${o1.id}`,
+      cookies: { [SESSION_COOKIE_NAME]: vendorCookie },
+      payload: { customerName: 'Nombre Snapshot Editado', notes: 'Nota S4' },
+    });
+    expect(noopPgPatch.statusCode).toBe(200);
+    const editCountAfter = await pool.query<{ count: string }>(
+      `SELECT count(*)::text AS count FROM order_audit_events WHERE order_id = $1 AND event_type = 'edited'`,
+      [o1.id],
+    );
+    expect(Number(editCountAfter.rows[0]!.count)).toBe(Number(editCountBefore.rows[0]!.count));
+
+    // Concurrent PATCH + /cancel on o1 serialized via FOR UPDATE
+    const [patchRace, cancelRace] = await Promise.all([
+      app.inject({
+        method: 'PATCH',
+        url: `/api/v1/orders/${o1.id}`,
+        cookies: { [SESSION_COOKIE_NAME]: vendorCookie },
+        payload: { notes: 'Edit concurrente' },
+      }),
+      app.inject({
+        method: 'POST',
+        url: `/api/v1/orders/${o1.id}/cancel`,
+        cookies: { [SESSION_COOKIE_NAME]: vendorCookie },
+      }),
+    ]);
+    expect([patchRace.statusCode, cancelRace.statusCode]).toContain(200);
+    expect(cancelRace.statusCode).toBe(200);
+    expect(cancelRace.json().order.status).toBe('cancelado');
+    expect(cancelRace.json().order.jointDeliveryGroupId).toBeNull();
+
+    const survivingGroupRes = await pool.query<{ joint_delivery_group_id: string | null }>(
+      `SELECT joint_delivery_group_id FROM orders WHERE id = $1`,
+      [o2.id],
+    );
+    expect(survivingGroupRes.rows[0]!.joint_delivery_group_id).toBeNull();
+
+    // Fixture SQL: set o2 to asignado -> PATCH 409, /cancel 409 ORDER_ALREADY_ASSIGNED, /request-cancellation 200
+    await pool.query(`UPDATE orders SET status = 'asignado' WHERE id = $1`, [o2.id]);
+
+    const patchAssigned = await app.inject({
+      method: 'PATCH',
+      url: `/api/v1/orders/${o2.id}`,
+      cookies: { [SESSION_COOKIE_NAME]: vendorCookie },
+      payload: { notes: 'No debe dejar' },
+    });
+    expect(patchAssigned.statusCode).toBe(409);
+    expect(patchAssigned.json().code).toBe('ORDER_NOT_EDITABLE_IN_STATUS');
+
+    const cancelAssigned = await app.inject({
+      method: 'POST',
+      url: `/api/v1/orders/${o2.id}/cancel`,
+      cookies: { [SESSION_COOKIE_NAME]: vendorCookie },
+      payload: { reason: 'Intento directo' },
+    });
+    expect(cancelAssigned.statusCode).toBe(409);
+    expect(cancelAssigned.json().code).toBe('ORDER_ALREADY_ASSIGNED');
+
+    const reqCancelRes = await app.inject({
+      method: 'POST',
+      url: `/api/v1/orders/${o2.id}/request-cancellation`,
+      cookies: { [SESSION_COOKIE_NAME]: vendorCookie },
+      payload: { reason: 'Cliente canceló por teléfono' },
+    });
+    expect(reqCancelRes.statusCode).toBe(200);
+    expect(reqCancelRes.json().order.status).toBe('cancelacion_solicitada');
+    expect(reqCancelRes.json().order.cancelledBy).toBeNull();
+
+    // Board notices visible to supervisor & dueno; forbidden to vendedor
+    const vendorNotices = await app.inject({
+      method: 'GET',
+      url: '/api/v1/board-notices',
+      cookies: { [SESSION_COOKIE_NAME]: vendorCookie },
+    });
+    expect(vendorNotices.statusCode).toBe(403);
+
+    const supNotices = await app.inject({
+      method: 'GET',
+      url: '/api/v1/board-notices?status=pending',
+      cookies: { [SESSION_COOKIE_NAME]: supervisorCookie },
+    });
+    expect(supNotices.statusCode).toBe(200);
+    expect(supNotices.json().items.some((n: { orderId: string }) => n.orderId === o2.id)).toBe(true);
+
+    const duenoNotices = await app.inject({
+      method: 'GET',
+      url: '/api/v1/board-notices?noticeType=direct_cancellation_notice',
+      cookies: { [SESSION_COOKIE_NAME]: duenoCookie },
+    });
+    expect(duenoNotices.statusCode).toBe(200);
+    expect(duenoNotices.json().items.some((n: { orderId: string }) => n.orderId === o1.id)).toBe(
+      true,
+    );
+
+    // PG18 cursor pagination and since filtering on GET /api/v1/board-notices
+    const noticesPage1 = await app.inject({
+      method: 'GET',
+      url: '/api/v1/board-notices?limit=1',
+      cookies: { [SESSION_COOKIE_NAME]: supervisorCookie },
+    });
+    expect(noticesPage1.statusCode).toBe(200);
+    expect(noticesPage1.json().items).toHaveLength(1);
+    expect(noticesPage1.json().nextCursor).toBeTruthy();
+
+    const noticesPage2 = await app.inject({
+      method: 'GET',
+      url: `/api/v1/board-notices?limit=1&cursor=${noticesPage1.json().nextCursor}`,
+      cookies: { [SESSION_COOKIE_NAME]: supervisorCookie },
+    });
+    expect(noticesPage2.statusCode).toBe(200);
+    expect(noticesPage2.json().items).toHaveLength(1);
+    expect(noticesPage2.json().items[0].id).not.toBe(noticesPage1.json().items[0].id);
+
+    const futureNotices = await app.inject({
+      method: 'GET',
+      url: `/api/v1/board-notices?since=${encodeURIComponent('2099-01-01T00:00:00.000Z')}`,
+      cookies: { [SESSION_COOKIE_NAME]: supervisorCookie },
+    });
+    expect(futureNotices.statusCode).toBe(200);
+    expect(futureNotices.json().items).toEqual([]);
+  });
+});

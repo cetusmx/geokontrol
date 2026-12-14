@@ -248,3 +248,7 @@
 - source_plan: `_bmad-output/backlog/story-refactor-pantalla-monitoreo-por-panel-plan.md`
   summary: Dividir `apps/web/test/monitoreo.test.tsx` por panel o flujo, en espejo de `apps/web/src/pages/monitoreo/`.
   evidence: la suite de 1,715 líneas se conservó intacta porque `REQ-04` prohíbe reescribir sus aserciones y mantener los 196 casos sin cambios preserva la garantía de paridad; partirla es trabajo posterior opcional.
+
+- source_plan: `_bmad-output/backlog/story-refactor-suite-de-api-por-area-plan.md`
+  summary: Dividir las demás suites de integración de la API que quedaron fuera de `api.integration.test.ts` y unificar los helpers locales que siguen por área.
+  evidence: el ticket prohíbe tocar las otras suites (`dispatch-trips.test.ts`, `orders.test.ts`, `admin-catalogs.test.ts`, `telemetry-*.test.ts`) y solo reparte las 90 pruebas del archivo viejo; los helpers `forwarded`/`push` y la preparación de usuarios por área permanecen locales en los archivos de E05 y E09, y `dispatch-trips.test.ts` sigue siendo el archivo de pruebas más grande de la API.
