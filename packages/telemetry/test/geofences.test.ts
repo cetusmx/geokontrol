@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { getTodayInTimezone } from '@geokontrol/core';
-import { closeGateAt, evaluateGeofences } from '../src/geofences.js';
+import { closeGateAt, evaluateGeofences, hasCorralonExit } from '../src/geofences.js';
 
 /**
  * Evaluación de geocercas contra un doble de base (`AD-35`, historia 5.3).
@@ -960,6 +960,55 @@ describe('evaluateGeofences — compuerta del regreso (E05-REQ-51..53)', () => {
 
     expect(result.closeTrip).toBeNull();
     expect(fake.activeAlerts()).toHaveLength(0);
+  });
+});
+
+describe('hasCorralonExit — el predicado único del regreso (REQ-01)', () => {
+  function stubClient(rows: Array<{ id: string }>) {
+    const calls: Array<{ sql: string; params: unknown[] }> = [];
+    return {
+      calls,
+      async query<T>(sql: string, params: unknown[] = []) {
+        calls.push({ sql, params });
+        return { rows: rows as T[], rowCount: rows.length };
+      },
+    };
+  }
+
+  it('consulta el tipo, el evento y la ventana inclusiva con los tres parámetros', async () => {
+    const client = stubClient([{ id: 'exit-1' }]);
+    const startedAt = new Date('2026-12-11T20:00:00.000Z');
+    const notAfter = new Date('2026-12-11T21:30:00.000Z');
+
+    const found = await hasCorralonExit(client, { unitId: UNIT, startedAt, notAfter });
+
+    expect(found).toBe(true);
+    const flat = client.calls[0]!.sql.replace(/\s+/g, ' ');
+    // La salida es del corralón y del evento `salida`: una entrada o una salida
+    // de parada no prueban que la unidad se fue.
+    expect(flat).toContain("geofence_kind = 'corralon'");
+    expect(flat).toContain("event = 'salida'");
+    // El ancla es la unidad, no el viaje: una salida registrada mientras el
+    // viaje aún era `asignado` (o sin viaje abierto) también es evidencia.
+    expect(flat).toContain('unit_id = $1');
+    expect(flat).not.toContain('trip_id');
+    // Ambos extremos son inclusivos: el arranque por telemetría y la entrada
+    // que completó la permanencia cuentan como borde válido.
+    expect(flat).toContain('origin_time >= $2');
+    expect(flat).toContain('origin_time <= $3');
+    expect(client.calls[0]!.params).toEqual([UNIT, startedAt, notAfter]);
+  });
+
+  it('devuelve falso cuando no hay ninguna salida en la ventana', async () => {
+    const client = stubClient([]);
+
+    const found = await hasCorralonExit(client, {
+      unitId: UNIT,
+      startedAt: new Date('2026-12-11T20:00:00.000Z'),
+      notAfter: new Date('2026-12-11T21:30:00.000Z'),
+    });
+
+    expect(found).toBe(false);
   });
 });
 

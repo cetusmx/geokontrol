@@ -19,6 +19,8 @@ const UNIT = '0193a5d0-0000-7000-8000-000000000001';
 const TRIP = '0193a5d0-0000-7000-8000-000000000002';
 const USER = '0193a5d0-0000-7000-8000-000000000003';
 const CORRALON = '0193a5d0-0000-7000-8000-000000000004';
+const OTHER_UNIT = '0193a5d0-0000-7000-8000-000000000005';
+const OTHER_TRIP = '0193a5d0-0000-7000-8000-000000000006';
 const NOW = new Date('2026-12-14T12:00:00.000Z');
 
 interface AlertRecord {
@@ -44,13 +46,22 @@ interface TripState {
   closed_by?: string | null;
 }
 
+interface PendingCloseRowInput {
+  startedAt: Date;
+  originTime: Date;
+  /** Viaje y unidad de la fila; por defecto, los del caso simple. */
+  tripId?: string;
+  unitId?: string;
+}
+
 interface FakeOptions {
   locked?: boolean;
   /**
    * Entrada al corralón dentro de la compuerta: cierre pendiente. El arranque
-   * viaja en la fila porque el predicado del regreso se ancla en él.
+   * viaja en la fila porque el predicado del regreso se ancla en él. Acepta una
+   * fila o varias: el trabajo debe saltar la que no tiene salida y seguir.
    */
-  pendingClose?: { originTime: Date; startedAt: Date } | null;
+  pendingClose?: PendingCloseRowInput | PendingCloseRowInput[] | null;
   /** Salidas del corralón registradas: la prueba de que la unidad se fue. */
   exits?: Array<{ at: Date; unitId?: string }>;
   trips?: TripState[];
@@ -71,7 +82,12 @@ interface FakeOptions {
 function createFake(options: FakeOptions = {}) {
   const state = {
     locked: options.locked ?? true,
-    pending: options.pendingClose === undefined ? null : options.pendingClose,
+    pending:
+      options.pendingClose === undefined || options.pendingClose === null
+        ? []
+        : (Array.isArray(options.pendingClose) ? options.pendingClose : [options.pendingClose]).map(
+            (row) => ({ tripId: TRIP, unitId: UNIT, ...row }),
+          ),
     trips: [
       ...(options.trips ?? [
         {
@@ -123,17 +139,18 @@ function createFake(options: FakeOptions = {}) {
     }
 
     /* ---------------- cierre pendiente ---------------- */
-    if (flat.startsWith('SELECT t.id AS trip_id, t.unit_id, t.started_at, e.origin_time')) {
-      return state.pending === null
-        ? done([])
-        : done([
-            {
-              trip_id: TRIP,
-              unit_id: UNIT,
-              started_at: state.pending.startedAt,
-              origin_time: state.pending.originTime,
-            },
-          ]);
+    if (
+      flat.startsWith('SELECT t.id AS trip_id, t.unit_id, t.status, t.started_at, e.origin_time')
+    ) {
+      return done(
+        state.pending.map((row) => ({
+          trip_id: row.tripId,
+          unit_id: row.unitId,
+          status: state.trips.find((trip) => trip.id === row.tripId)?.status ?? 'en_curso',
+          started_at: row.startedAt,
+          origin_time: row.originTime,
+        })),
+      );
     }
     if (flat.startsWith('SELECT id FROM geofence_events WHERE unit_id = $1')) {
       // Predicado del regreso: ventana inclusiva [arranque, hecho juzgado].
@@ -409,6 +426,7 @@ describe('runPendingCloseCheck — cierre automático perdido (E05-REQ-51)', () 
     expect(logs).toContainEqual({
       event: 'telemetry_pending_close_skipped',
       tripId: TRIP,
+      unitId: UNIT,
       reason: 'no_exit',
     });
   });
@@ -446,6 +464,72 @@ describe('runPendingCloseCheck — cierre automático perdido (E05-REQ-51)', () 
     expect(result).toMatchObject({ candidates: 1, closed: 0, skippedTrips: 1 });
     expect(fake.exitChecks[0]).toEqual({ unitId: UNIT, from: startedAt, to: entry });
     expect(fake.trips[0]).toMatchObject({ status: 'en_curso', closed_at: null });
+    expect(fake.writes).not.toContain('close');
+  });
+
+  it('salta el viaje sin salida y sigue con el siguiente (REQ-02)', async () => {
+    const exit = new Date(startedAt.getTime() + 60_000);
+    const otherEntry = new Date(entered.getTime() + 60_000);
+    const fake = createFake({
+      trips: [
+        enCursoTrip(),
+        {
+          id: OTHER_TRIP,
+          trip_number: 8,
+          unit_id: OTHER_UNIT,
+          status: 'en_curso',
+          started_at: startedAt,
+          closed_at: null,
+        },
+      ],
+      // El viaje sin salida va primero: su salto no puede detener la corrida.
+      pendingClose: [
+        { tripId: TRIP, unitId: UNIT, originTime: entered, startedAt },
+        { tripId: OTHER_TRIP, unitId: OTHER_UNIT, originTime: otherEntry, startedAt },
+      ],
+      exits: [{ at: exit, unitId: OTHER_UNIT }],
+    });
+    const logs: Array<Record<string, unknown>> = [];
+
+    const result = await runPendingCloseCheck({
+      pool: poolOf(fake),
+      now: NOW,
+      log: (event) => logs.push(event),
+    });
+
+    expect(result).toMatchObject({ candidates: 2, closed: 1, skippedTrips: 1, failed: 0 });
+    expect(fake.trips[0]).toMatchObject({ status: 'en_curso', closed_at: null });
+    expect(fake.trips[1]).toMatchObject({ status: 'cerrado', closed_at: otherEntry });
+    expect(logs).toContainEqual({
+      event: 'telemetry_pending_close_skipped',
+      tripId: TRIP,
+      unitId: UNIT,
+      reason: 'no_exit',
+    });
+  });
+
+  it('reporta el estado real del viaje que no está en curso', async () => {
+    const fake = createFake({
+      trips: [{ ...enCursoTrip(), status: 'asignado' }],
+      pendingClose: { originTime: entered, startedAt },
+    });
+    const logs: Array<Record<string, unknown>> = [];
+
+    const result = await runPendingCloseCheck({
+      pool: poolOf(fake),
+      now: NOW,
+      log: (event) => logs.push(event),
+    });
+
+    expect(result).toMatchObject({ candidates: 1, closed: 0, skippedTrips: 1 });
+    // No se consulta el predicado: `closeTrip` es quien reporta el estado.
+    expect(fake.exitChecks).toHaveLength(0);
+    expect(logs).toContainEqual({
+      event: 'telemetry_pending_close_skipped',
+      tripId: TRIP,
+      unitId: UNIT,
+      reason: 'not_in_progress',
+    });
     expect(fake.writes).not.toContain('close');
   });
 

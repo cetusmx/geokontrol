@@ -10,7 +10,12 @@ import { createSession, SESSION_COOKIE_NAME } from '../src/auth/session.js';
 import { hashPassword } from '../src/auth/password.js';
 import { seedInitialAdmin } from '../src/admin/seed.js';
 import { getTodayInTimezone, dayRangeInTimezone } from '@geokontrol/core';
-import { ensureTelemetryPartitions, normalizeAndStore } from '@geokontrol/telemetry';
+import {
+  closeTrip,
+  ensureTelemetryPartitions,
+  normalizeAndStore,
+  withTransactionOnClient,
+} from '@geokontrol/telemetry';
 import {
   runCorralonCheck,
   runMuteStartCheck,
@@ -8464,6 +8469,28 @@ describe.skipIf(!TEST_DB_URL)('PostgreSQL 18 integration & concurrency suite', (
       );
     }
 
+    /**
+     * Limpieza de las pruebas que deben dejar un viaje abierto: cierra por el
+     * mismo camino que la producción para no dejar una alerta activa, un
+     * `close_source` nulo ni un viaje sin veredicto en la base compartida.
+     */
+    async function closeForCleanup(tripId: string) {
+      const client = await pool.connect();
+      try {
+        await withTransactionOnClient(client, (tx) =>
+          closeTrip(tx, {
+            tripId,
+            closeSource: 'manual',
+            closedBy: userId,
+            closedAt: new Date(),
+            reason: 'limpieza de la prueba',
+          }),
+        );
+      } finally {
+        client.release();
+      }
+    }
+
     async function insertPoint(options: {
       unitId: string;
       at: Date;
@@ -9205,6 +9232,7 @@ describe.skipIf(!TEST_DB_URL)('PostgreSQL 18 integration & concurrency suite', (
       expect(logs).toContainEqual({
         event: 'telemetry_pending_close_skipped',
         tripId,
+        unitId,
         reason: 'no_exit',
       });
       expect(await tripRow(tripId)).toMatchObject({ status: 'en_curso', closed_at: null });
@@ -9221,10 +9249,7 @@ describe.skipIf(!TEST_DB_URL)('PostgreSQL 18 integration & concurrency suite', (
 
       // Limpieza: el viaje no se cierra en esta prueba y no debe quedar como
       // candidato permanente de las corridas siguientes de la suite.
-      await pool.query(
-        `UPDATE trips SET status = 'cerrado', closed_at = now() WHERE id = $1`,
-        [tripId],
-      );
+      await closeForCleanup(tripId);
     });
 
     it('cierra con la salida posterior al arranque y no reescribe en la segunda corrida (REQ-01, REQ-03)', async () => {
@@ -9312,15 +9337,13 @@ describe.skipIf(!TEST_DB_URL)('PostgreSQL 18 integration & concurrency suite', (
       expect(logs).toContainEqual({
         event: 'telemetry_pending_close_skipped',
         tripId: earlierTrip,
+        unitId: earlier.unitId,
         reason: 'no_exit',
       });
 
       // Limpieza: el viaje rechazado no debe quedar como candidato permanente de
       // las corridas siguientes de la suite.
-      await pool.query(
-        `UPDATE trips SET status = 'cerrado', closed_at = now() WHERE id = $1`,
-        [earlierTrip],
-      );
+      await closeForCleanup(earlierTrip);
     });
 
     it('excluye el veredicto al concluir una cancelación que deja el viaje sin paradas (E05-REQ-57)', async () => {

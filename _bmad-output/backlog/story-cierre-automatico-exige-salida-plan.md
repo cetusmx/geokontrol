@@ -76,7 +76,11 @@ context:
 
 ## Implementation Notes
 
+- (2026-12-13, pase posterior a `built`) La revisión `bmad-review` señaló consecuencias reales y se corrigieron: el bucle ahora salta el viaje sin salida y sigue con el siguiente (hay caso de dos candidatos en el doble), el predicado tiene prueba directa que fija SQL, parámetros, tipo/evento, ventana inclusiva y ancla en unidad, el log del salto lleva `unitId`, el estado del candidato se consulta para no confundir `asignado` o un cierre en carrera con `no_exit`, y la limpieza de la suite cierra por `closeTrip` manual en vez de SQL crudo. Sigue diferido: distinguir «nunca salió» de «salida fuera de ventana», separar contadores y deduplicar el log por hora.
+
 ## Plan Change Log
+
+- Pase posterior a `built` desde `bmad-review`: se añadieron las verificaciones que la revisión marcó como brechas (dos candidatos con el salto primero, prueba directa del predicado y ancla en unidad) y se cambió la limpieza de pruebas a `closeTrip`. KEEP: el SQL del predicado, su ventana inclusiva, `notAfter = entrada` y `closeTrip` intacto.
 
 ## Review Triage Log
 

@@ -573,6 +573,7 @@ export interface PendingCloseResult {
 interface PendingCloseRow {
   trip_id: string;
   unit_id: string;
+  status: string;
   started_at: Date;
   origin_time: Date;
 }
@@ -627,6 +628,7 @@ export async function runPendingCloseCheck(
     const pending = await client.query<PendingCloseRow>(
       `SELECT t.id AS trip_id,
               t.unit_id,
+              t.status,
               t.started_at,
               e.origin_time
          FROM trips t
@@ -658,19 +660,25 @@ export async function runPendingCloseCheck(
       try {
         // La entrada al corralón solo es un regreso si la unidad se había ido:
         // el extremo superior es la entrada juzgada, no el reloj del chequeo.
-        const exited = await hasCorralonExit(client, {
-          unitId: row.unit_id,
-          startedAt: new Date(row.started_at),
-          notAfter: new Date(row.origin_time),
-        });
-        if (!exited) {
-          result.skippedTrips += 1;
-          log({
-            event: 'telemetry_pending_close_skipped',
-            tripId: row.trip_id,
-            reason: 'no_exit',
+        // Un viaje que dejó de estar `en_curso` entre la consulta y el bucle se
+        // deja a `closeTrip`, que reporta su motivo real (`not_in_progress`,
+        // `already_closed`) en vez de confundirlo con una salida ausente.
+        if (row.status === 'en_curso') {
+          const exited = await hasCorralonExit(client, {
+            unitId: row.unit_id,
+            startedAt: new Date(row.started_at),
+            notAfter: new Date(row.origin_time),
           });
-          continue;
+          if (!exited) {
+            result.skippedTrips += 1;
+            log({
+              event: 'telemetry_pending_close_skipped',
+              tripId: row.trip_id,
+              unitId: row.unit_id,
+              reason: 'no_exit',
+            });
+            continue;
+          }
         }
 
         const closed = await withTransactionOnClient(client, (tx) =>
@@ -687,6 +695,7 @@ export async function runPendingCloseCheck(
           log({
             event: 'telemetry_pending_close_skipped',
             tripId: row.trip_id,
+            unitId: row.unit_id,
             reason: closed.skippedReason,
           });
         }
