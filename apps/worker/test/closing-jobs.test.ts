@@ -66,6 +66,11 @@ interface FakeOptions {
   pendingClose?: PendingCloseRowInput | PendingCloseRowInput[] | null;
   /** Salidas del corralón registradas: la prueba de que la unidad se fue. */
   exits?: Array<{ at: Date; unitId: string }>;
+  /**
+   * Entradas al corralón registradas: la que cae entre una salida y el arranque
+   * invalida esa salida como prueba de la ausencia (`REQ-02`).
+   */
+  entries?: Array<{ at: Date; unitId: string }>;
   trips?: TripState[];
   unclosed?: Array<{
     trip_id: string;
@@ -109,8 +114,11 @@ function createFake(options: FakeOptions = {}) {
     openStops: options.openStops ?? 0,
     verdicts: [...(options.verdicts ?? [])],
     exits: [...(options.exits ?? [])],
+    entries: [...(options.entries ?? [])],
     /** Parámetros con los que el trabajo consultó el predicado del regreso. */
     exitChecks: [] as Array<{ unitId: string; from: Date; to: Date }>,
+    /** Borde superior de la ausencia vigente: `started_at + 1 s`. */
+    exitStartBounds: [] as Date[],
     seq: 0,
     writes: [] as string[],
     events: [] as unknown[][],
@@ -160,24 +168,37 @@ function createFake(options: FakeOptions = {}) {
       const trip = state.trips.find((row) => row.id === String(params[0]));
       return done(trip ? [{ status: trip.status, started_at: trip.started_at }] : []);
     }
-    if (flat.startsWith('SELECT id, origin_time FROM geofence_events WHERE unit_id = $1')) {
-      // Predicado del regreso: ventana inclusiva [arranque − 1 s, hecho juzgado].
+    if (flat.startsWith('WITH exit_candidate AS')) {
+      // Predicado del regreso con sus dos candidatas: la ventana de hoy
+      // `[arranque − 1 s, hecho juzgado]` y la ausencia vigente —la última
+      // `salida` antes de `arranque + 1 s` sin una `entrada` al corralón en
+      // medio—. La más nueva de las que pasan gana.
       // Los parámetros llegan como `Date`: no se reparsean para no perder ms.
       const asDate = (value: unknown): Date =>
         value instanceof Date ? value : new Date(String(value));
       const unitId = String(params[0]);
       const from = asDate(params[1]);
       const to = asDate(params[2]);
+      const startBound = asDate(params[3]);
       state.exitChecks.push({ unitId, from, to });
+      state.exitStartBounds.push(startBound);
+      const hasEntryBetween = (at: Date) =>
+        state.entries.some(
+          (entry) =>
+            entry.unitId === unitId &&
+            entry.at.getTime() > at.getTime() &&
+            entry.at.getTime() <= startBound.getTime(),
+        );
+      const chosen = state.exits
+        .filter((exit) => {
+          if (exit.unitId !== unitId) return false;
+          const time = exit.at.getTime();
+          if (time >= from.getTime() && time <= to.getTime()) return true;
+          return time <= startBound.getTime() && time <= to.getTime() && !hasEntryBetween(exit.at);
+        })
+        .sort((left, right) => right.at.getTime() - left.at.getTime())[0];
       return done(
-        state.exits
-          .filter(
-            (exit) =>
-              exit.unitId === unitId &&
-              exit.at.getTime() >= from.getTime() &&
-              exit.at.getTime() <= to.getTime(),
-          )
-          .map((exit) => ({ id: 'exit', origin_time: exit.at })),
+        chosen === undefined ? [] : [{ id: 'exit', origin_time: chosen.at }],
       );
     }
 
@@ -469,21 +490,28 @@ describe('runPendingCloseCheck — cierre automático perdido (E05-REQ-51)', () 
     });
   });
 
-  it('no cierra con una salida anterior al arranque (arranque manual tardío)', async () => {
+  it('cierra con la salida anterior al arranque si no hay entrada intermedia (REQ-01)', async () => {
+    // Arranque manual tardío: la unidad ya estaba fuera del patio cuando el
+    // viaje arrancó. La ausencia vigente —esa salida sin una `entrada` después—
+    // sí prueba el regreso, así que el viaje cierra con la hora de la entrada.
+    const exit = new Date(startedAt.getTime() - 15 * 60_000);
     const fake = createFake({
       trips: [enCursoTrip()],
       pendingClose: { originTime: entered, startedAt },
-      // La unidad ya estaba fuera del patio cuando el viaje arrancó: esa salida
-      // pertenece al viaje anterior y la tolerancia de un segundo no la admite.
-      exits: [{ at: new Date(startedAt.getTime() - 15 * 60_000), unitId: UNIT }],
+      exits: [{ at: exit, unitId: UNIT }],
     });
+    const logs: Array<Record<string, unknown>> = [];
 
-    const result = await runPendingCloseCheck({ pool: poolOf(fake), now: NOW });
+    const result = await runPendingCloseCheck({
+      pool: poolOf(fake),
+      now: NOW,
+      log: (event) => logs.push(event),
+    });
 
     expect(result).toMatchObject({
       candidates: 1,
-      closed: 0,
-      skippedNoExit: 1,
+      closed: 1,
+      skippedNoExit: 0,
       skippedTrips: 0,
     });
     expect(fake.exitChecks[0]).toEqual({
@@ -491,9 +519,90 @@ describe('runPendingCloseCheck — cierre automático perdido (E05-REQ-51)', () 
       from: new Date(startedAt.getTime() - 1_000),
       to: entered,
     });
+    // El borde superior de la ausencia viaja como cuarto parámetro: el arranque
+    // más la tolerancia de reloj, no el reloj del trabajo.
+    expect(fake.exitStartBounds).toEqual([new Date(startedAt.getTime() + 1_000)]);
+    // INV-5: la evidencia enlazada es la salida que abrió la ausencia.
+    expect(logs).toContainEqual({
+      event: 'telemetry_pending_close_closed',
+      tripId: TRIP,
+      unitId: UNIT,
+      closedAt: entered.toISOString(),
+      exitId: 'exit',
+      exitOriginTime: exit.toISOString(),
+    });
+    expect(fake.trips[0]).toMatchObject({
+      status: 'cerrado',
+      closed_at: entered,
+      close_source: 'automatico',
+    });
+    expect(fake.writes).toContain('verdict');
+  });
+
+  it('no cierra con la salida del viaje anterior y su entrada intermedia (REQ-02)', async () => {
+    // La unidad volvió al patio antes del arranque: la `entrada` intermedia
+    // prueba que estaba dentro, así que esa salida no explica su ausencia y el
+    // viaje no se cierra ni se juzga.
+    const fake = createFake({
+      trips: [enCursoTrip()],
+      pendingClose: { originTime: entered, startedAt },
+      exits: [{ at: new Date(startedAt.getTime() - 15 * 60_000), unitId: UNIT }],
+      entries: [{ at: new Date(startedAt.getTime() - 10 * 60_000), unitId: UNIT }],
+    });
+    const logs: Array<Record<string, unknown>> = [];
+
+    const result = await runPendingCloseCheck({
+      pool: poolOf(fake),
+      now: NOW,
+      log: (event) => logs.push(event),
+    });
+
+    expect(result).toMatchObject({
+      candidates: 1,
+      closed: 0,
+      skippedNoExit: 1,
+      skippedTrips: 0,
+    });
     expect(fake.trips[0]).toMatchObject({ status: 'en_curso', closed_at: null });
     expect(fake.writes).not.toContain('close');
     expect(fake.writes).not.toContain('verdict');
+    expect(logs).toContainEqual({
+      event: 'telemetry_pending_close_skipped',
+      tripId: TRIP,
+      unitId: UNIT,
+      reason: 'no_exit',
+    });
+  });
+
+  it('usa la salida nueva y no la del viaje anterior (REQ-01, REQ-02)', async () => {
+    const oldExit = new Date(startedAt.getTime() - 15 * 60_000);
+    const newExit = new Date(startedAt.getTime() - 3 * 60_000);
+    const fake = createFake({
+      trips: [enCursoTrip()],
+      pendingClose: { originTime: entered, startedAt },
+      exits: [
+        { at: oldExit, unitId: UNIT },
+        { at: newExit, unitId: UNIT },
+      ],
+      entries: [{ at: new Date(startedAt.getTime() - 10 * 60_000), unitId: UNIT }],
+    });
+    const logs: Array<Record<string, unknown>> = [];
+
+    const result = await runPendingCloseCheck({
+      pool: poolOf(fake),
+      now: NOW,
+      log: (event) => logs.push(event),
+    });
+
+    expect(result).toMatchObject({ candidates: 1, closed: 1, skippedNoExit: 0 });
+    expect(logs).toContainEqual({
+      event: 'telemetry_pending_close_closed',
+      tripId: TRIP,
+      unitId: UNIT,
+      closedAt: entered.toISOString(),
+      exitId: 'exit',
+      exitOriginTime: newExit.toISOString(),
+    });
   });
 
   it('no cierra con una salida posterior a la entrada juzgada (REQ-01)', async () => {

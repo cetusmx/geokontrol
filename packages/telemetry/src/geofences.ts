@@ -442,7 +442,11 @@ function toDate(value: Date | string | null): Date | null {
 
 export interface CorralonExitWindow {
   unitId: string;
-  /** Arranque real del viaje: una salida anterior es del viaje previo. */
+  /**
+   * Arranque del viaje. La ventana de hoy empieza aquí menos un segundo, y la
+   * de la ausencia admite la última salida anterior a `started_at + 1 s`, así
+   * que una salida anterior al arranque **sí** puede ser evidencia.
+   */
   startedAt: Date;
   /**
    * Hecho que se juzga. En la compuerta es el punto dentro del corralón; en la
@@ -452,9 +456,10 @@ export interface CorralonExitWindow {
 }
 
 /**
- * Tolerancia del borde inferior: un segundo. Cubre el desfase de reloj entre el
- * localizador y la consola sin admitir la salida de un viaje anterior; es la
- * misma tolerancia con la que E02 reconoce «este arranque».
+ * Tolerancia del arranque: un segundo. Cubre el desfase de reloj entre el
+ * localizador y la consola; es la misma tolerancia con la que E02 reconoce
+ * «este arranque». Se aplica a los dos bordes que dependen de `started_at`:
+ * el inferior de la ventana de hoy y el superior de la ausencia vigente.
  */
 export const CORRALON_EXIT_TOLERANCE_MS = 1_000;
 
@@ -465,44 +470,82 @@ export interface CorralonExitEvidence {
 }
 
 /**
- * ¿Salió la unidad del corralón entre el arranque y el hecho que se juzga?
+ * ¿Prueba alguna salida del corralón que la unidad estaba fuera al arrancar?
  *
  * Es el predicado único del regreso (`REQ-01`): lo consumen la compuerta del
  * ingestor —`notAfter` es el punto que completa la permanencia— y la
  * recuperación horaria —`notAfter` es la `entrada` del candidato, no el reloj—.
  * Sin salida no hay regreso que juzgar: una unidad que nunca se fue —un viaje
  * que arrancó a mano con el camión todavía en el patio— no cierra ni sugiere, y
- * la única salida operativa queda en `viaje_sin_cerrar` (`REQ-02`).
+ * la única salida operativa queda en `viaje_sin_cerrar` (`REQ-04`).
  *
- * La ventana es inclusiva en ambos extremos: `origin_time = started_at` es el
- * arranque por telemetría (`startTripByUnit` copia la hora de la salida, `REQ-03`)
- * y `origin_time = notAfter` es la entrada que completó la permanencia. El borde
- * inferior admite un segundo de tolerancia por el desfase de reloj; 15 minutos
- * antes del arranque ya es otro viaje. El ancla es la **unidad**, igual que la
- * compuerta: con una `started_at` retroactiva a mano la salida del viaje anterior
- * de esa unidad también cuenta (limitación conocida y preexistente).
+ * La regla acepta dos ventanas, ambas inclusivas:
+ *
+ * - **La de hoy**: `[started_at − 1 s, notAfter]`. `origin_time = started_at`
+ *   es el arranque por telemetría (`startTripByUnit` copia la hora de la salida,
+ *   `REQ-03`) y `origin_time = notAfter` es la entrada que completó la
+ *   permanencia. El borde inferior tolera un segundo de desfase de reloj.
+ * - **La ausencia vigente**: la última `salida` anterior a `started_at + 1 s`
+ *   sin ninguna `entrada` al corralón intermedia. Cubre el arranque manual
+ *   tardío: la unidad ya estaba fuera cuando el viaje arrancó, así que la salida
+ *   que abrió esa ausencia —la del viaje anterior, en el reloj— sí justifica el
+ *   regreso de este. No tiene borde inferior a propósito: lo que la acota es la
+ *   `entrada` que prueba que la unidad volvió, no una antigüedad. Una `entrada`
+ *   entre la salida y el arranque dice que la unidad estaba dentro al salir y
+ *   esa salida no vale (`REQ-02`).
+ *
+ * El ancla es la **unidad**, igual que la compuerta: la `entrada` intermedia se
+ * busca por unidad y geocerca de corralón, no por `trip_id`, porque el viaje al
+ * que pertenece el hecho no prueba dónde estaba el camión.
  *
  * Devuelve la fila usada, no un booleano: el cierre automático la registra para
- * que `INV-5` pueda decir qué evidencia lo justificó.
+ * que `INV-5` pueda decir qué evidencia lo justificó. Si las dos ventanas
+ * contienen la misma salida, la `UNION ALL` la repite y el `ORDER BY` elige una.
  */
 export async function hasCorralonExit(
   client: TelemetryQueryable,
   options: CorralonExitWindow,
 ): Promise<CorralonExitEvidence | null> {
   const exit = await client.query<{ id: string; origin_time: Date }>(
-    `SELECT id, origin_time
-       FROM geofence_events
-      WHERE unit_id = $1
-        AND geofence_kind = 'corralon'
-        AND event = 'salida'
-        AND origin_time >= $2
-        AND origin_time <= $3
+    // Las dos candidatas en una sola ida a la base y en el mismo predicado para
+    // los dos caminos: la ventana de hoy y la ausencia vigente.
+    `WITH exit_candidate AS (
+       SELECT e.id, e.origin_time
+         FROM geofence_events e
+        WHERE e.unit_id = $1
+          AND e.geofence_kind = 'corralon'
+          AND e.event = 'salida'
+          AND e.origin_time >= $2
+          AND e.origin_time <= $3
+       UNION ALL
+       SELECT e.id, e.origin_time
+         FROM geofence_events e
+        WHERE e.unit_id = $1
+          AND e.geofence_kind = 'corralon'
+          AND e.event = 'salida'
+          AND e.origin_time <= $4
+          AND e.origin_time <= $3
+          AND NOT EXISTS (
+                SELECT 1
+                  FROM geofence_events i
+                 WHERE i.unit_id = e.unit_id
+                   AND i.geofence_kind = 'corralon'
+                   AND i.event = 'entrada'
+                   AND i.origin_time > e.origin_time
+                   AND i.origin_time <= $4
+              )
+     )
+     SELECT id, origin_time
+       FROM exit_candidate
       ORDER BY origin_time DESC
       LIMIT 1`,
     [
       options.unitId,
+      // Borde inferior de la ventana de hoy: el arranque menos la tolerancia.
       new Date(options.startedAt.getTime() - CORRALON_EXIT_TOLERANCE_MS),
       options.notAfter,
+      // Borde superior de la ausencia: el arranque más la misma tolerancia.
+      new Date(options.startedAt.getTime() + CORRALON_EXIT_TOLERANCE_MS),
     ],
   );
   const row = exit.rows[0];
@@ -525,10 +568,11 @@ interface ReturnGateOptions {
  * cierre con la hora del punto. Sin `planned_return_at` no hay compuerta y
  * decide el supervisor.
  *
- * Sin una `salida` del corralón registrada entre el arranque y el punto no hay
- * regreso que juzgar: una unidad que nunca se fue —un viaje que arrancó tarde
- * con el camión todavía en el patio— no cierra ni sugiere cinco minutos después
- * de arrancar. La salida es la evidencia de `INV-4`.
+ * Sin una `salida` que pruebe que la unidad estaba fuera al arrancar no hay
+ * regreso que juzgar: el viaje que arrancó con el camión dentro y sin una salida
+ * anterior —o con una `entrada` intermedia que prueba que volvió— no cierra ni
+ * sugiere cinco minutos después de arrancar. La salida es la evidencia de
+ * `INV-4`; la del arranque manual tardío es la que abrió la ausencia vigente.
  *
  * La sugerencia no se reabre tras un `falso_positivo` dentro de la misma
  * estancia —la fila resuelta conserva su hora de origen— y una entrada nueva sí
@@ -545,8 +589,9 @@ async function evaluateReturnGate(
   if (startedAt === null) return null;
 
   // El regreso exige haber salido: el mismo predicado de la recuperación
-  // horaria, con el punto de la compuerta como extremo superior. Una `salida`
-  // del corralón de esta unidad posterior al arranque y anterior a este punto.
+  // horaria, con el punto de la compuerta como extremo superior. Vale la salida
+  // posterior al arranque o la que abrió la ausencia vigente —el arranque
+  // manual tardío—, nunca la de un viaje anterior con su entrada intermedia.
   const exit = await hasCorralonExit(client, {
     unitId: point.unitId,
     startedAt,

@@ -559,9 +559,10 @@ export interface PendingCloseResult {
   candidates: number;
   closed: number;
   /**
-   * Viajes que no se cerraron porque ninguna `salida` del corralón cae en la
-   * ventana del regreso (`REQ-02`). Va aparte de `skippedTrips` para que el log
-   * no confunda «nunca salió» con «el viaje ya no estaba en curso».
+   * Viajes que no se cerraron porque ninguna `salida` del corralón prueba que
+   * la unidad estaba fuera al arrancar (`REQ-02`, `REQ-04`). Va aparte de
+   * `skippedTrips` para que el log no confunda «nunca salió» con «el viaje ya
+   * no estaba en curso».
    */
   skippedNoExit: number;
   /**
@@ -600,10 +601,12 @@ interface PendingCloseRow {
  * cerrable: uno `asignado` se cuenta como salto, no se cierra.
  *
  * La entrada sola no es un regreso: el mismo predicado del ingestor
- * (`hasCorralonExit`) exige una `salida` del corralón de la unidad entre el
- * arranque y la entrada del candidato —nunca `now`—. Sin ella el viaje no se
- * cierra ni se juzga, se cuenta en `skippedNoExit` con `reason: 'no_exit'` y la
- * única salida operativa sigue siendo `viaje_sin_cerrar` (`REQ-01`, `REQ-02`).
+ * (`hasCorralonExit`) exige una `salida` del corralón de la unidad que pruebe
+ * que estaba fuera al arrancar —la de la ventana de hoy o la que abrió la
+ * ausencia vigente— y el extremo superior es la entrada del candidato, nunca
+ * `now`. Sin ella el viaje no se cierra ni se juzga, se cuenta en
+ * `skippedNoExit` con `reason: 'no_exit'` y la única salida operativa sigue
+ * siendo `viaje_sin_cerrar` (`REQ-02`, `REQ-04`).
  *
  * La foto de candidatos puede envejecer: el viaje pudo arrancar, cerrarse o
  * cancelarse entre el `SELECT` y este bucle. Por eso la decisión se toma con

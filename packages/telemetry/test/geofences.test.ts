@@ -231,22 +231,43 @@ function createFake(options: FakeOptions = {}) {
         ].map((geofence_key) => ({ geofence_key })),
       );
     }
-    if (flat.startsWith('SELECT id, origin_time FROM geofence_events')) {
-      // La compuerta del regreso pregunta por una `salida` de la unidad entre el
-      // arranque y el punto; la entrada de la estancia, por su llave y `since`.
+    if (flat.startsWith('WITH exit_candidate AS')) {
+      // El predicado del regreso con sus dos candidatas: la ventana de hoy
+      // `[arranque − 1 s, hecho juzgado]` y la ausencia vigente —la última
+      // `salida` antes de `arranque + 1 s` sin una `entrada` al corralón en
+      // medio—. La más nueva gana, igual que el `ORDER BY` de la sentencia.
+      const asMs = (value: unknown) =>
+        (value instanceof Date ? value : new Date(String(value))).getTime();
       const unitId = String(params[0]);
-      const from = new Date(String(params[1])).getTime();
-      const to = new Date(String(params[2])).getTime();
+      const from = asMs(params[1]);
+      const to = asMs(params[2]);
+      const startBound = asMs(params[3]);
+      const exits = state.events.filter(
+        (event) =>
+          event.unit_id === unitId &&
+          event.geofence_kind === 'corralon' &&
+          event.event === 'salida',
+      );
+      const hasEntryBetween = (exit: EventRecord) =>
+        state.events.some(
+          (event) =>
+            event.unit_id === unitId &&
+            event.geofence_kind === 'corralon' &&
+            event.event === 'entrada' &&
+            event.origin_time.getTime() > exit.origin_time.getTime() &&
+            event.origin_time.getTime() <= startBound,
+        );
+      const chosen = exits
+        .filter((exit) => {
+          const at = exit.origin_time.getTime();
+          if (at >= from && at <= to) return true;
+          return at <= startBound && at <= to && !hasEntryBetween(exit);
+        })
+        .sort((left, right) => right.origin_time.getTime() - left.origin_time.getTime())[0];
       return done(
-        state.events
-          .filter(
-            (event) =>
-              event.unit_id === unitId &&
-              event.event === 'salida' &&
-              event.origin_time.getTime() >= from &&
-              event.origin_time.getTime() <= to,
-          )
-          .map((event) => ({ id: event.point_id, origin_time: event.origin_time })),
+        chosen === undefined
+          ? []
+          : [{ id: chosen.point_id, origin_time: chosen.origin_time }],
       );
     }
     if (flat.startsWith('SELECT id FROM geofence_events')) {
@@ -840,6 +861,77 @@ describe('evaluateGeofences — compuerta del regreso (E05-REQ-51..53)', () => {
     expect(result.closeTrip).toEqual({ unitId: UNIT, tripId: TRIP, closedAt: entered });
   });
 
+  it('cierra el arranque manual tardío con la salida de la ausencia vigente', async () => {
+    const manualStart = new Date('2026-12-11T20:30:00.000Z');
+    const fake = createFake({
+      trip: corridorTrip({
+        status: 'en_curso',
+        planned_departure_at: departed,
+        planned_return_at: returning,
+        // La consola arrancó el viaje media hora después de que el camión salió.
+        started_at: manualStart,
+      }),
+      // La salida es anterior al arranque y no hay entrada intermedia: prueba
+      // que la unidad ya estaba fuera cuando el viaje arrancó (`REQ-01`).
+      events: [corralonExit(new Date(manualStart.getTime() - 15 * 60_000))],
+      states: [
+        {
+          key: `corralon:${CORRALON}`,
+          inside: true,
+          since: new Date('2026-12-11T21:20:00.000Z'),
+          evidence_count: 1,
+        },
+      ],
+    });
+    const entered = new Date('2026-12-11T21:30:00.000Z');
+
+    const result = await evaluateGeofences(fake, pointAt(entered), { appTimezone: TZ });
+
+    expect(result.closeTrip).toEqual({ unitId: UNIT, tripId: TRIP, closedAt: entered });
+    expect(fake.activeAlerts()).toHaveLength(0);
+  });
+
+  it('no cierra con la salida del viaje anterior y su entrada intermedia', async () => {
+    const manualStart = new Date('2026-12-11T20:30:00.000Z');
+    const fake = createFake({
+      trip: corridorTrip({
+        status: 'en_curso',
+        planned_departure_at: departed,
+        planned_return_at: returning,
+        started_at: manualStart,
+      }),
+      events: [
+        corralonExit(new Date(manualStart.getTime() - 15 * 60_000)),
+        // La unidad volvió al patio antes del arranque: esa salida es del viaje
+        // anterior y no prueba dónde estaba la unidad al arrancar (`REQ-02`).
+        {
+          unit_id: UNIT,
+          trip_id: null,
+          geofence_kind: 'corralon',
+          geofence_key: `corralon:${CORRALON}`,
+          event: 'entrada',
+          origin_time: new Date(manualStart.getTime() - 10 * 60_000),
+          point_id: 'entry-before-start',
+        },
+      ],
+      states: [
+        {
+          key: `corralon:${CORRALON}`,
+          inside: true,
+          since: new Date('2026-12-11T21:20:00.000Z'),
+          evidence_count: 1,
+        },
+      ],
+    });
+    const entered = new Date('2026-12-11T21:30:00.000Z');
+
+    const result = await evaluateGeofences(fake, pointAt(entered), { appTimezone: TZ });
+
+    expect(result.closeTrip).toBeNull();
+    // Ni siquiera sugiere el cierre: el viaje no tiene regreso que juzgar.
+    expect(fake.activeAlerts()).toHaveLength(0);
+  });
+
   it('no abre una segunda sugerencia en la misma estancia tras un falso positivo', async () => {
     const fake = createFake({
       trip: twoHourTrip(),
@@ -997,7 +1089,7 @@ describe('hasCorralonExit — el predicado único del regreso (REQ-01)', () => {
     };
   }
 
-  it('consulta el tipo, el evento y la ventana con los tres parámetros', async () => {
+  it('consulta las dos candidatas, la entrada intermedia y los cuatro parámetros', async () => {
     const exitAt = new Date('2026-12-11T20:05:00.000Z');
     const client = stubClient([{ id: 'exit-1', origin_time: exitAt }]);
     const startedAt = new Date('2026-12-11T20:00:00.000Z');
@@ -1007,7 +1099,10 @@ describe('hasCorralonExit — el predicado único del regreso (REQ-01)', () => {
 
     // Devuelve la evidencia, no un booleano: `INV-5` enlaza la salida usada.
     expect(found).toEqual({ id: 'exit-1', originTime: exitAt });
+    // Una sola ida a la base: las dos ventanas viajan en la misma sentencia.
+    expect(client.calls).toHaveLength(1);
     const flat = client.calls[0]!.sql.replace(/\s+/g, ' ');
+    expect(flat).toContain('UNION ALL');
     // La salida es del corralón y del evento `salida`: una entrada o una salida
     // de parada no prueban que la unidad se fue.
     expect(flat).toContain("geofence_kind = 'corralon'");
@@ -1016,19 +1111,30 @@ describe('hasCorralonExit — el predicado único del regreso (REQ-01)', () => {
     // viaje aún era `asignado` (o sin viaje abierto) también es evidencia.
     expect(flat).toContain('unit_id = $1');
     expect(flat).not.toContain('trip_id');
-    // Ambos extremos son inclusivos: el arranque por telemetría y la entrada
-    // que completó la permanencia cuentan como borde válido.
+    // Ventana de hoy: ambos extremos inclusivos —el arranque por telemetría y
+    // la entrada que completó la permanencia—.
     expect(flat).toContain('origin_time >= $2');
     expect(flat).toContain('origin_time <= $3');
-    // El borde inferior lleva un segundo de tolerancia por el desfase de reloj.
+    // Ausencia vigente: sin borde inferior; la acota la `entrada` intermedia y
+    // el hecho juzgado, para no aceptar una salida posterior a él.
+    expect(flat).toContain('origin_time <= $4');
+    expect(flat.match(/origin_time <= \$3/g)).toHaveLength(2);
+    expect(flat).toContain('NOT EXISTS');
+    expect(flat).toContain("i.event = 'entrada'");
+    expect(flat).toContain('i.origin_time > e.origin_time');
+    expect(flat).toContain('i.origin_time <= $4');
+    expect(flat).toContain('ORDER BY origin_time DESC LIMIT 1');
+    // El borde de hoy lleva un segundo menos y el de la ausencia uno más: la
+    // misma tolerancia de reloj, hacia cada lado del arranque.
     expect(client.calls[0]!.params).toEqual([
       UNIT,
       new Date(startedAt.getTime() - 1_000),
       notAfter,
+      new Date(startedAt.getTime() + 1_000),
     ]);
   });
 
-  it('devuelve nulo cuando no hay ninguna salida en la ventana', async () => {
+  it('devuelve nulo cuando no hay ninguna salida', async () => {
     const client = stubClient([]);
 
     const found = await hasCorralonExit(client, {
@@ -1038,6 +1144,96 @@ describe('hasCorralonExit — el predicado único del regreso (REQ-01)', () => {
     });
 
     expect(found).toBeNull();
+  });
+
+  describe('las dos ventanas contra el doble de evidencia', () => {
+    const startedAt = new Date('2026-12-11T20:00:00.000Z');
+    const notAfter = new Date('2026-12-11T21:30:00.000Z');
+
+    function corralonEvent(event: 'entrada' | 'salida', at: Date): EventRecord {
+      return {
+        unit_id: UNIT,
+        trip_id: TRIP,
+        geofence_kind: 'corralon',
+        geofence_key: `corralon:${CORRALON}`,
+        event,
+        origin_time: at,
+        point_id: `${event}-${at.toISOString()}`,
+      };
+    }
+
+    it('acepta la salida de quince minutos antes sin entrada intermedia (REQ-01)', async () => {
+      const exitAt = new Date(startedAt.getTime() - 15 * 60_000);
+      const fake = createFake({ events: [corralonEvent('salida', exitAt)] });
+
+      const found = await hasCorralonExit(fake, { unitId: UNIT, startedAt, notAfter });
+
+      // La ausencia vigente no tiene borde inferior: la salida que dejó la
+      // unidad fuera sigue probando que estaba fuera al arrancar.
+      expect(found).toEqual({ id: `salida-${exitAt.toISOString()}`, originTime: exitAt });
+    });
+
+    it('no acepta la salida del viaje anterior con su entrada intermedia (REQ-02)', async () => {
+      const exitAt = new Date(startedAt.getTime() - 15 * 60_000);
+      const fake = createFake({
+        events: [
+          corralonEvent('salida', exitAt),
+          // La unidad volvió antes del arranque: la entrada prueba que estaba
+          // dentro, así que esa salida no explica su ausencia.
+          corralonEvent('entrada', new Date(startedAt.getTime() - 10 * 60_000)),
+        ],
+      });
+
+      const found = await hasCorralonExit(fake, { unitId: UNIT, startedAt, notAfter });
+
+      expect(found).toBeNull();
+    });
+
+    it('prefiere la salida nueva cuando la vieja tiene su entrada (REQ-01, REQ-02)', async () => {
+      const oldExit = new Date(startedAt.getTime() - 15 * 60_000);
+      const newExit = new Date(startedAt.getTime() - 3 * 60_000);
+      const fake = createFake({
+        events: [
+          corralonEvent('salida', oldExit),
+          corralonEvent('entrada', new Date(startedAt.getTime() - 10 * 60_000)),
+          corralonEvent('salida', newExit),
+        ],
+      });
+
+      const found = await hasCorralonExit(fake, { unitId: UNIT, startedAt, notAfter });
+
+      expect(found).toEqual({ id: `salida-${newExit.toISOString()}`, originTime: newExit });
+    });
+
+    it('acepta la igualdad exacta con el arranque (REQ-03)', async () => {
+      const fake = createFake({ events: [corralonEvent('salida', startedAt)] });
+
+      const found = await hasCorralonExit(fake, { unitId: UNIT, startedAt, notAfter });
+
+      expect(found).toEqual({ id: `salida-${startedAt.toISOString()}`, originTime: startedAt });
+    });
+
+    it('ignora una entrada de parada: solo el corralón prueba que la unidad se fue', async () => {
+      const exitAt = new Date(startedAt.getTime() - 15 * 60_000);
+      const fake = createFake({
+        events: [
+          corralonEvent('salida', exitAt),
+          {
+            unit_id: UNIT,
+            trip_id: TRIP,
+            geofence_kind: 'parada',
+            geofence_key: `parada:${STOP_1}`,
+            event: 'entrada',
+            origin_time: new Date(startedAt.getTime() - 10 * 60_000),
+            point_id: 'stop-entry',
+          },
+        ],
+      });
+
+      const found = await hasCorralonExit(fake, { unitId: UNIT, startedAt, notAfter });
+
+      expect(found).toEqual({ id: `salida-${exitAt.toISOString()}`, originTime: exitAt });
+    });
   });
 });
 

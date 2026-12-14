@@ -8448,7 +8448,7 @@ describe.skipIf(!TEST_DB_URL)('PostgreSQL 18 integration & concurrency suite', (
      * Salida del corralón: la evidencia de que la unidad se fue. Sin ella la
      * compuerta no juzga un regreso (E05-REQ-53).
      */
-    async function addCorralonExit(unitId: string, tripId: string, at: Date) {
+    async function addCorralonExit(unitId: string, tripId: string | null, at: Date) {
       await pool.query(
         `INSERT INTO geofence_events (
            unit_id, trip_id, geofence_kind, geofence_key, event, origin_time, point_id
@@ -8459,7 +8459,7 @@ describe.skipIf(!TEST_DB_URL)('PostgreSQL 18 integration & concurrency suite', (
     }
 
     /** Entrada al corralón ya registrada: la permanencia que dispara el cierre. */
-    async function addCorralonEntry(unitId: string, tripId: string, at: Date) {
+    async function addCorralonEntry(unitId: string, tripId: string | null, at: Date) {
       await pool.query(
         `INSERT INTO geofence_events (
            unit_id, trip_id, geofence_kind, geofence_key, event, origin_time, point_id
@@ -9319,9 +9319,9 @@ describe.skipIf(!TEST_DB_URL)('PostgreSQL 18 integration & concurrency suite', (
       expect(again.rows[0]!.evaluated_at.toISOString()).toBe(evaluatedAt);
     });
 
-    it('acepta la salida que coincide con el arranque y rechaza la anterior (REQ-03)', async () => {
+    it('acepta la salida que coincide con el arranque y la de la ausencia vigente (REQ-01, REQ-03)', async () => {
       // Arranque por telemetría: `startTripByUnit` copia la hora de la salida,
-      // así que la igualdad cuenta como salida válida.
+      // así que la igualdad cuenta como salida válida (`REQ-03`).
       const onStart = await createUnitWithDevice('CIE-27');
       const onStartAt = new Date(Date.now() - 4 * HOUR);
       const onStartTrip = await createTrip({
@@ -9334,7 +9334,16 @@ describe.skipIf(!TEST_DB_URL)('PostgreSQL 18 integration & concurrency suite', (
       const onStartEntry = new Date(Date.now() - 15 * 60_000);
       await addCorralonEntry(onStart.unitId, onStartTrip, onStartEntry);
 
-      // Arranque manual tardío: la salida es anterior al viaje y es del previo.
+      // Arranque manual tardío: la salida es quince minutos anterior al
+      // arranque y **no** hay entrada intermedia (la única entrada es el
+      // regreso que se juzga). Cambio de regla del 2026-12-14
+      // (`story-cierre-automatico-arranque-tardio`): este caso afirmaba el
+      // rechazo de la salida anterior, que el ticket previo documentó como
+      // comportamiento temporal. El arranque manual tardío es el caso común
+      // cuando la telemetría no ve la salida, y la ausencia vigente —la última
+      // salida antes del arranque sin una `entrada` después— sí prueba que la
+      // unidad estaba fuera. El viaje cierra con la hora de su entrada, igual
+      // que el cierre normal, y la igualdad exacta de arriba no cambia.
       const earlier = await createUnitWithDevice('CIE-28');
       const earlierStart = new Date(Date.now() - 4 * HOUR);
       const earlierTrip = await createTrip({
@@ -9343,12 +9352,10 @@ describe.skipIf(!TEST_DB_URL)('PostgreSQL 18 integration & concurrency suite', (
         plannedReturnAt: new Date(Date.now() - HOUR),
         startedAt: earlierStart,
       });
-      await addCorralonExit(
-        earlier.unitId,
-        earlierTrip,
-        new Date(earlierStart.getTime() - 15 * 60_000),
-      );
-      await addCorralonEntry(earlier.unitId, earlierTrip, new Date(Date.now() - 15 * 60_000));
+      const earlierExit = new Date(earlierStart.getTime() - 15 * 60_000);
+      await addCorralonExit(earlier.unitId, earlierTrip, earlierExit);
+      const earlierEntry = new Date(Date.now() - 15 * 60_000);
+      await addCorralonEntry(earlier.unitId, earlierTrip, earlierEntry);
 
       const logs: Array<Record<string, unknown>> = [];
       await runPendingCloseCheck({ pool, log: (event) => logs.push(event) });
@@ -9356,18 +9363,109 @@ describe.skipIf(!TEST_DB_URL)('PostgreSQL 18 integration & concurrency suite', (
       const closed = await tripRow(onStartTrip);
       expect(closed.status).toBe('cerrado');
       expect(closed.closed_at!.toISOString()).toBe(onStartEntry.toISOString());
-      expect(await tripRow(earlierTrip)).toMatchObject({ status: 'en_curso', closed_at: null });
-      expect(await verdictOf(earlierTrip)).toBeNull();
       expect(logs).toContainEqual({
-        event: 'telemetry_pending_close_skipped',
-        tripId: earlierTrip,
-        unitId: earlier.unitId,
-        reason: 'no_exit',
+        event: 'telemetry_pending_close_closed',
+        tripId: onStartTrip,
+        unitId: onStart.unitId,
+        closedAt: onStartEntry.toISOString(),
+        exitId: expect.any(String),
+        exitOriginTime: onStartAt.toISOString(),
       });
 
-      // Limpieza: el viaje rechazado no debe quedar como candidato permanente de
-      // las corridas siguientes de la suite.
-      await closeForCleanup(earlierTrip);
+      // La evidencia enlazada por `INV-5` es la salida de la ausencia, no la
+      // entrada del regreso.
+      const late = await tripRow(earlierTrip);
+      expect(late).toMatchObject({ status: 'cerrado', close_source: 'automatico' });
+      expect(late.closed_at!.toISOString()).toBe(earlierEntry.toISOString());
+      expect(await verdictOf(earlierTrip)).not.toBeNull();
+      expect(logs).toContainEqual({
+        event: 'telemetry_pending_close_closed',
+        tripId: earlierTrip,
+        unitId: earlier.unitId,
+        closedAt: earlierEntry.toISOString(),
+        exitId: expect.any(String),
+        exitOriginTime: earlierExit.toISOString(),
+      });
+    });
+
+    it('no cierra con la salida del viaje anterior y deja viaje_sin_cerrar como única salida (REQ-02, REQ-04)', async () => {
+      const { unitId } = await createUnitWithDevice('CIE-29');
+      const startedAt = new Date(Date.now() - 5 * HOUR);
+      const tripId = await createTrip({
+        unitId,
+        plannedDepartureAt: startedAt,
+        plannedReturnAt: new Date(Date.now() - 4 * HOUR),
+        startedAt,
+      });
+      // Viaje anterior de la misma unidad: salió del patio y volvió antes de
+      // que este viaje arrancara. Sin una salida nueva, su salida no prueba
+      // dónde estaba la unidad al arrancar: la `entrada` intermedia lo impide.
+      // Las dos filas van sin viaje abierto (`trip_id` nulo): el ancla es la
+      // unidad y una implementación por viaje no debe pasar esta prueba.
+      await addCorralonExit(unitId, null, new Date(startedAt.getTime() - 15 * 60_000));
+      await addCorralonEntry(unitId, null, new Date(startedAt.getTime() - 10 * 60_000));
+      // El regreso de este viaje sí cae en la compuerta: sin salida que lo
+      // justifique, ni se cierra ni se juzga.
+      await addCorralonEntry(unitId, tripId, new Date(Date.now() - 3 * HOUR));
+
+      const logs: Array<Record<string, unknown>> = [];
+      await runPendingCloseCheck({ pool, log: (event) => logs.push(event) });
+
+      expect(logs).toContainEqual({
+        event: 'telemetry_pending_close_skipped',
+        tripId,
+        unitId,
+        reason: 'no_exit',
+      });
+      expect(await tripRow(tripId)).toMatchObject({ status: 'en_curso', closed_at: null });
+      expect(await verdictOf(tripId)).toBeNull();
+
+      // La única salida operativa sigue siendo el aviso de viaje sin cerrar.
+      await runUnclosedTripCheck({ pool });
+      const opened = await pool.query(
+        `SELECT 1 FROM alerts
+          WHERE type = 'viaje_sin_cerrar' AND status = 'activa' AND trip_id = $1`,
+        [tripId],
+      );
+      expect(opened.rows).toHaveLength(1);
+
+      await closeForCleanup(tripId);
+    });
+
+    it('usa la salida nueva cuando la del viaje anterior tiene su entrada (REQ-01, REQ-02)', async () => {
+      const { unitId } = await createUnitWithDevice('CIE-30');
+      const startedAt = new Date(Date.now() - 4 * HOUR);
+      const tripId = await createTrip({
+        unitId,
+        plannedDepartureAt: startedAt,
+        plannedReturnAt: new Date(Date.now() - HOUR),
+        startedAt,
+      });
+      // Viaje anterior: su salida y la entrada que prueba que la unidad estaba
+      // de vuelta. La salida nueva —posterior a esa entrada y anterior al
+      // arranque— es la que abre la ausencia vigente y la única que vale. Las
+      // del viaje anterior van sin viaje abierto, para probar el ancla en unidad.
+      const oldExit = new Date(startedAt.getTime() - 15 * 60_000);
+      await addCorralonExit(unitId, null, oldExit);
+      await addCorralonEntry(unitId, null, new Date(startedAt.getTime() - 10 * 60_000));
+      const newExit = new Date(startedAt.getTime() - 3 * 60_000);
+      await addCorralonExit(unitId, null, newExit);
+      const entry = new Date(Date.now() - 20 * 60_000);
+      await addCorralonEntry(unitId, tripId, entry);
+
+      const logs: Array<Record<string, unknown>> = [];
+      await runPendingCloseCheck({ pool, log: (event) => logs.push(event) });
+
+      expect((await tripRow(tripId)).status).toBe('cerrado');
+      expect((await tripRow(tripId)).closed_at!.toISOString()).toBe(entry.toISOString());
+      expect(logs).toContainEqual({
+        event: 'telemetry_pending_close_closed',
+        tripId,
+        unitId,
+        closedAt: entry.toISOString(),
+        exitId: expect.any(String),
+        exitOriginTime: newExit.toISOString(),
+      });
     });
 
     it('excluye el veredicto al concluir una cancelación que deja el viaje sin paradas (E05-REQ-57)', async () => {

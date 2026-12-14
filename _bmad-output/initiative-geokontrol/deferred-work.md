@@ -183,7 +183,7 @@
 
 - source_plan: `_bmad-output/backlog/story-cierre-automatico-exige-salida-plan.md`
   summary: Separar «la unidad nunca salió» de «salió, pero la salida cae fuera de la ventana» en la recuperación del cierre.
-  evidence: `hasCorralonExit` devuelve la evidencia usada o `null`, sin decir por qué no encontró nada; `runPendingCloseCheck` usa el mismo `reason: 'no_exit'` para el viaje que nunca salió y para el que sí salió con la salida fuera de `[started_at − 1 s, entrada]` (un desfase de reloj o una vuelta a cargar). Separarlo exige que el predicado reporte el motivo del fallo o una consulta de diagnóstico adicional en el trabajo.
+  evidence: `hasCorralonExit` devuelve la evidencia usada o `null`, sin decir por qué no encontró nada; `runPendingCloseCheck` usa el mismo `reason: 'no_exit'` para el viaje que nunca salió y para el que sí salió pero ninguna salida prueba la ausencia (fuera de `[started_at − 1 s, entrada]` y de la ventana de la ausencia vigente: la última salida antes de `started_at + 1 s` con una `entrada` intermedia). Separarlo exige que el predicado reporte el motivo del fallo o una consulta de diagnóstico adicional en el trabajo.
 
 - source_plan: `_bmad-output/backlog/story-cierre-automatico-exige-salida-plan.md`
   summary: Deduplicar por viaje y día el log de `no_exit` de la recuperación horaria.
@@ -192,3 +192,11 @@
 - source_plan: `_bmad-output/backlog/story-cierre-automatico-exige-salida-plan.md`
   summary: Desglosar los motivos restantes de `skippedTrips` en el resumen del cierre automático.
   evidence: `skippedNoExit` ya separa la salida ausente, pero `telemetry_pending_close_finished` publica `skippedTrips` como el agregado de `not_in_progress`, `already_closed` y `before_start`/`future_point`; el motivo individual solo vive en el log por viaje, así que una métrica sobre el agregado no puede separar un viaje asignado de una carrera de cierre.
+
+- source_plan: `_bmad-output/backlog/story-cierre-automatico-arranque-tardio-plan.md`
+  summary: Acotar la búsqueda de la ausencia vigente en `hasCorralonExit` para que no recorra toda la historia de la unidad.
+  evidence: el ramo B no tiene borde inferior (`origin_time <= started_at + 1 s`) y el índice disponible es `(unit_id, origin_time)`; cada evaluación —por punto dentro del corralón en la compuerta y por candidato en la recuperación, con la fila del viaje bloqueada— recorre las filas de la unidad y ejecuta un `NOT EXISTS` por cada `salida` histórica. Un tope de antigüedad o un índice que cubra `geofence_kind`/`event` lo acota; este ticket no lo toca porque no puede cambiar el esquema.
+
+- source_plan: `_bmad-output/backlog/story-cierre-automatico-arranque-tardio-plan.md`
+  summary: La evidencia de `entrada` se escribe al completar la permanencia de cinco minutos, así que una vuelta al patio minutos antes de un arranque manual queda registrada después de `started_at + 1 s` y la ausencia vigente puede aceptar la salida del viaje anterior.
+  evidence: `evaluateCorralon` inserta la fila `entrada` con la hora del punto que completa la histéresis (`GEOFENCE_HYSTERESIS_MINUTES = 5`), no con el inicio de la estancia; la regla de `REQ-02` compara contra la hora de la fila. Con la unidad de vuelta a las 09:58, el arranque manual a las 10:00 y la fila `entrada` a las 10:03, el `NOT EXISTS` de la candidata B no ve la entrada intermedia y acepta una `salida` de las 08:00. Se resuelve mirando el `since` de `unit_geofence_state` o ampliando la cota por la histéresis; decide el dueño porque cambia la regla acordada.
