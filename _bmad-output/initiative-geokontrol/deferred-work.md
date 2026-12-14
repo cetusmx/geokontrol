@@ -220,3 +220,7 @@
 - source_plan: `_bmad-output/backlog/story-corralon-y-parametros-del-seguimiento-plan.md`
   summary: El `CHECK` de `company_settings.verdict_min_coverage` admite `0` y la API lo rechaza; la tarjeta no pinta el efectivo `0,80` de un `0` heredado.
   evidence: la migración `202612110006` declara `CHECK (verdict_min_coverage BETWEEN 0 AND 1)`, mientras `UpdateTrackingSettingsRequestSchema` exige `>= 0.0001` porque `packages/telemetry/src/verdict.ts` interpreta `<= 0` como `0,80`. Un valor `0` solo puede entrar por SQL directo hoy, así que se aceptó cerrar sin la pista en pantalla; alinear el `CHECK` a `> 0` y decidir si la lectura muestra el efectivo es trabajo de una migración futura.
+
+- source_plan: `_bmad-output/backlog/story-refactor-geocercas-por-responsabilidad-plan.md`
+  summary: Dividir `packages/telemetry/test/geofences.test.ts` por responsabilidad.
+  evidence: el plan deja opcional partir la suite de 1,769 líneas; el refactor solo separó los módulos de producción en `packages/telemetry/src/geofences/` y conservó la suite intacta para mantener los 159 casos de telemetría sin cambios. La suite sigue mezclando corralón, compuerta, corredor, paradas, demora y arranque en un solo archivo.
