@@ -2,9 +2,17 @@
 
 ## Current state
 
-- This is a greenfield BMAD/spec-driven workspace, not an app yet. There is no source code, package manifest, build, test, lint, or typecheck setup, and it is currently not a git repository. Do not invent or assume commands.
-- The only project inputs are `logistica.pdf` and `Documento de Lineamientos Arquitectónicos.docx`. They contain the same Spanish architecture brief (verified identical); read one, not both.
-- The source brief is in Spanish; write artifacts in the user's language unless told otherwise.
+- This is a working pnpm monorepo, not a greenfield workspace. `pnpm-workspace.yaml` covers `apps/*` and `packages/*`: `apps/api` (Fastify + PostgreSQL), `apps/web` (React + Vite), `apps/worker` (telemetry sweep, partitions and hourly jobs, same image as the API), `packages/core` (Zod schemas, error codes) and `packages/telemetry` (normalizer, geofences, alerts, closing and verdict). It is a git repository on `main`.
+- PostgreSQL 18, OSRM, a Caddy proxy and Traccar live in `infra/docker-compose.yml`; migrations are dbmate-style files in `infra/migrations/` (19 so far, up to `202612110010`). Never edit an applied migration: add a new one. The application timezone is `America/Mexico_City`.
+- The only original project inputs are `logistica.pdf` and `Documento de Lineamientos Arquitectónicos.docx` (identical copies of the same Spanish brief). The source brief is in Spanish; write artifacts and code comments in the user's language.
+
+## Working in this repo
+
+- Commands, from the repo root: `pnpm install`; `pnpm -r typecheck`; `pnpm build`; `pnpm test`; `pnpm --filter @geokontrol/<pkg> test`; `pnpm --filter @geokontrol/api dev`; `pnpm --filter @geokontrol/web dev`; `pnpm seed:admin`. There is no lint script wired yet.
+- Tests are Vitest everywhere. The API integration suite only runs with `TEST_DATABASE_URL`; without it those cases skip. Compose does **not** publish PostgreSQL to the host, so run a throwaway database instead: `docker run -d --rm --name gktest-pg -e POSTGRES_USER=geokontrol -e POSTGRES_PASSWORD=change_me_local_dev_password -e POSTGRES_DB=gktest -p 55432:5432 postgres:18-alpine`, then `TEST_DATABASE_URL=postgres://geokontrol:change_me_local_dev_password@localhost:55432/gktest?sslmode=disable`. The suite applies every migration down and up, so it resets that database.
+- `pnpm --filter @geokontrol/api test` compiles `core` and `telemetry` first through its `pretest`; if you run a package's suite directly after changing a shared schema, build `core` first or the API will use a stale `dist`.
+- Known pre-existing failure: `apps/api/test/dispatch-trips.test.ts > supports E02-S5 trip life cycle` depends on the wall clock and fails before roughly 12:20 local time. It is unrelated to telemetry and documented in the E05 plans.
+- Planning artifacts, tickets and retrospectives live in `_bmad-output/`; accepted decision records live in `docs/decisions/`. Keep new planning files there, not at the repo root.
 
 ## BMAD setup
 

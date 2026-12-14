@@ -63,7 +63,7 @@ Abre la épica con el camino más riesgoso: el equipo reporta a Traccar, Traccar
 | E05-REQ-12 | Traccar responde error en la corrida | `ingest_runs.error` queda escrito y el cursor no avanza | Test unitario + integración |
 | E05-REQ-13 | Estado de ingesta tras una corrida | Última corrida, equipos con su marca, cuarentena de 24 h y `corralonConfigured` | Test API |
 | E05-REQ-14 | Worker arranca en un mes sin partición siguiente | Crea las dos particiones del mes y del siguiente | Integración (PostgreSQL) |
-| E05-REQ-15 | `PUT`/`DELETE` sobre un punto y `DELETE` de cuarentena | Excepción de la base; ninguna fila cambia | Integración (PostgreSQL) |
+| INV-17, INV-20 | `PUT`/`DELETE` sobre un punto y `DELETE` de cuarentena | Excepción de la base; ninguna fila cambia | Integración (PostgreSQL) |
 | INV-17, INV-20 | Inspección de `telemetry_points` | Particionada por mes con llave `(id, origin_time)` y disparador que rechaza edición | Integración (PostgreSQL) |
 | INV-15 | Inspección del esquema | Ninguna tabla de telemetría con columna de empresa | Test de esquema |
 | E05-REQ-06 | Push sin `X-Internal-Token` | `401 UNAUTHORIZED` | Test negativo |

@@ -51,7 +51,7 @@ El supervisor abre el tablero y ve cada unidad activa con su posición viva, su 
 | E05-REQ-20 | Punto del teléfono a 40 s y 30 m de uno del localizador | Se guarda, no mueve la posición viva y no consume `seq` | Integración (PostgreSQL) |
 | E05-REQ-21 | Abrir el flujo y luego reanudar | `snapshot` en las dos aperturas, con unidades, alertas, viajes y `serverTime` | Test del flujo |
 | E05-REQ-22 | Resolver una alerta | Evento `alert` con el `seq` de la resolución, nunca uno anterior | Test del flujo |
-| E05-REQ-23 | Reconexión con `Last-Event-ID` de un evento anterior | Recibe el `snapshot` y los deltas posteriores a ese número | Test del flujo |
+| E05-REQ-23 | Reconexión con `Last-Event-ID` de un evento anterior | Recibe el `snapshot` completo y los deltas posteriores a su `seq` | Test del flujo |
 | E05-REQ-24 | Revocación de la sesión durante un flujo abierto | Evento `session` y cierre; la sesión no se extendió por el flujo | Test del flujo |
 | E05-REQ-25 | Abrir `/despacho` con el flujo activo | La pantalla se actualiza por eventos y no hay sondeo de treinta segundos | Test de la web |
 | INV-6 | Punto atrasado que cae dentro del corredor | No abre alerta de corredor | Integración (PostgreSQL) |
