@@ -53,3 +53,5 @@ Verify: `geofences.ts` queda como orquestador de 400 líneas o menos y los módu
 - Hacerla antes que la parte del lector de ajustes: esa toca los mismos archivos y se movería dos veces.
 - Si `geofences.test.ts` queda demasiado grande para una sola lectura, se puede partir por módulo con el mismo total de pruebas o más; el conteo de 159 no puede bajar.
 - No renombres funciones ni constantes al moverlas: la superficie pública no cambia.
+
+- Decision: 2026-12-14 — cerrado en `done` sobre `67cb9f2`. Verificación propia: `geofences.ts` 111 líneas y módulos de 27 a 397 (todos ≤ 400); 18 exports públicos reexportados con lista explícita, sin filtrar helpers; `@geokontrol/telemetry` 159/159, `@geokontrol/worker` 60/60 y `@geokontrol/api` 297/297 contra PostgreSQL 18 desechable a las 12:12 (sin rojos de reloj). Queda diferido partir `geofences.test.ts` (1,769 líneas).

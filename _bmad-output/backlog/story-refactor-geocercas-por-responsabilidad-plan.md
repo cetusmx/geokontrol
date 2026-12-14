@@ -3,7 +3,7 @@ title: 'Partir geofences.ts por responsabilidad'
 type: refactor
 ticket: story-refactor-geocercas-por-responsabilidad
 created: '2026-12-14'
-status: built
+status: done
 baseline_revision: '2a91445dbb7cf33f68c17a0a3cb2a4c687199318'
 route: full
 route_source: auto
