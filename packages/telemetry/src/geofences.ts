@@ -452,6 +452,19 @@ export interface CorralonExitWindow {
 }
 
 /**
+ * Tolerancia del borde inferior: un segundo. Cubre el desfase de reloj entre el
+ * localizador y la consola sin admitir la salida de un viaje anterior; es la
+ * misma tolerancia con la que E02 reconoce «este arranque».
+ */
+export const CORRALON_EXIT_TOLERANCE_MS = 1_000;
+
+/** La salida que justificó el regreso: la prueba que enlaza `INV-5`. */
+export interface CorralonExitEvidence {
+  id: string;
+  originTime: Date;
+}
+
+/**
  * ¿Salió la unidad del corralón entre el arranque y el hecho que se juzga?
  *
  * Es el predicado único del regreso (`REQ-01`): lo consumen la compuerta del
@@ -463,27 +476,37 @@ export interface CorralonExitWindow {
  *
  * La ventana es inclusiva en ambos extremos: `origin_time = started_at` es el
  * arranque por telemetría (`startTripByUnit` copia la hora de la salida, `REQ-03`)
- * y `origin_time = notAfter` es la entrada que completó la permanencia. El ancla
- * es la **unidad**, igual que la compuerta: con una `started_at` retroactiva a
- * mano la salida del viaje anterior de esa unidad también cuenta (limitación
- * conocida y preexistente).
+ * y `origin_time = notAfter` es la entrada que completó la permanencia. El borde
+ * inferior admite un segundo de tolerancia por el desfase de reloj; 15 minutos
+ * antes del arranque ya es otro viaje. El ancla es la **unidad**, igual que la
+ * compuerta: con una `started_at` retroactiva a mano la salida del viaje anterior
+ * de esa unidad también cuenta (limitación conocida y preexistente).
+ *
+ * Devuelve la fila usada, no un booleano: el cierre automático la registra para
+ * que `INV-5` pueda decir qué evidencia lo justificó.
  */
 export async function hasCorralonExit(
   client: TelemetryQueryable,
   options: CorralonExitWindow,
-): Promise<boolean> {
-  const exit = await client.query<{ id: string }>(
-    `SELECT id
+): Promise<CorralonExitEvidence | null> {
+  const exit = await client.query<{ id: string; origin_time: Date }>(
+    `SELECT id, origin_time
        FROM geofence_events
       WHERE unit_id = $1
         AND geofence_kind = 'corralon'
         AND event = 'salida'
         AND origin_time >= $2
         AND origin_time <= $3
+      ORDER BY origin_time DESC
       LIMIT 1`,
-    [options.unitId, options.startedAt, options.notAfter],
+    [
+      options.unitId,
+      new Date(options.startedAt.getTime() - CORRALON_EXIT_TOLERANCE_MS),
+      options.notAfter,
+    ],
   );
-  return exit.rows.length > 0;
+  const row = exit.rows[0];
+  return row === undefined ? null : { id: row.id, originTime: new Date(row.origin_time) };
 }
 
 interface ReturnGateOptions {
@@ -524,12 +547,12 @@ async function evaluateReturnGate(
   // El regreso exige haber salido: el mismo predicado de la recuperación
   // horaria, con el punto de la compuerta como extremo superior. Una `salida`
   // del corralón de esta unidad posterior al arranque y anterior a este punto.
-  const exited = await hasCorralonExit(client, {
+  const exit = await hasCorralonExit(client, {
     unitId: point.unitId,
     startedAt,
     notAfter: point.originTime,
   });
-  if (!exited) return null;
+  if (exit === null) return null;
 
   const gateAt = closeGateAt(trip.planned_departure_at, trip.planned_return_at);
   if (gateAt !== null && point.originTime.getTime() >= gateAt.getTime()) {

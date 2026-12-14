@@ -559,17 +559,23 @@ export interface PendingCloseResult {
   candidates: number;
   closed: number;
   /**
-   * Viajes que no se cerraron, por motivo alcanzable desde este trabajo: el
-   * viaje ya no está `en_curso` (`assigned` o cerrado por otro camino), un cierre
-   * concurrente ganó la carrera dentro de `closeTrip`, o —el caso nuevo— ninguna
-   * `salida` del corralón entre el arranque y la entrada. Se registran y el
-   * trabajo sigue con el siguiente (`REQ-02`). Una entrada anterior al arranque
-   * no llega aquí: la consulta de candidatos la descarta.
+   * Viajes que no se cerraron porque ninguna `salida` del corralón cae en la
+   * ventana del regreso (`REQ-02`). Va aparte de `skippedTrips` para que el log
+   * no confunda «nunca salió» con «el viaje ya no estaba en curso».
+   */
+  skippedNoExit: number;
+  /**
+   * Viajes que `closeTrip` no cerró: ya no están `en_curso` (`not_in_progress`),
+   * otro proceso los cerró (`already_closed`) o la hora quedó fuera de rango.
    */
   skippedTrips: number;
   failed: number;
 }
 
+/**
+ * Foto de la consulta de candidatos. `status` y `started_at` pueden envejecer:
+ * la decisión usa la relectura bajo `FOR UPDATE` dentro de la transacción.
+ */
 interface PendingCloseRow {
   trip_id: string;
   unit_id: string;
@@ -594,10 +600,15 @@ interface PendingCloseRow {
  * cerrable: uno `asignado` se cuenta como salto, no se cierra.
  *
  * La entrada sola no es un regreso: el mismo predicado del ingestor
- * (`hasCorralonExit`) exige una `salida` del corralón de la unidad entre
- * `started_at` y la entrada del candidato —nunca `now`—. Sin ella el viaje no se
- * cierra ni se juzga, se cuenta como salto con `reason: 'no_exit'` y la única
- * salida operativa sigue siendo `viaje_sin_cerrar` (`REQ-01`, `REQ-02`).
+ * (`hasCorralonExit`) exige una `salida` del corralón de la unidad entre el
+ * arranque y la entrada del candidato —nunca `now`—. Sin ella el viaje no se
+ * cierra ni se juzga, se cuenta en `skippedNoExit` con `reason: 'no_exit'` y la
+ * única salida operativa sigue siendo `viaje_sin_cerrar` (`REQ-01`, `REQ-02`).
+ *
+ * La foto de candidatos puede envejecer: el viaje pudo arrancar, cerrarse o
+ * cancelarse entre el `SELECT` y este bucle. Por eso la decisión se toma con
+ * `status` y `started_at` releídos bajo `FOR UPDATE` dentro de la misma
+ * transacción que escribe el cierre, no con las columnas del snapshot.
  */
 export async function runPendingCloseCheck(
   options: PendingCloseOptions,
@@ -608,6 +619,7 @@ export async function runPendingCloseCheck(
     skipped: false,
     candidates: 0,
     closed: 0,
+    skippedNoExit: 0,
     skippedTrips: 0,
     failed: 0,
   };
@@ -658,45 +670,76 @@ export async function runPendingCloseCheck(
 
     for (const row of pending.rows) {
       try {
-        // La entrada al corralón solo es un regreso si la unidad se había ido:
-        // el extremo superior es la entrada juzgada, no el reloj del chequeo.
-        // Un viaje que dejó de estar `en_curso` entre la consulta y el bucle se
-        // deja a `closeTrip`, que reporta su motivo real (`not_in_progress`,
-        // `already_closed`) en vez de confundirlo con una salida ausente.
-        if (row.status === 'en_curso') {
-          const exited = await hasCorralonExit(client, {
-            unitId: row.unit_id,
-            startedAt: new Date(row.started_at),
-            notAfter: new Date(row.origin_time),
-          });
-          if (!exited) {
-            result.skippedTrips += 1;
-            log({
-              event: 'telemetry_pending_close_skipped',
-              tripId: row.trip_id,
+        const outcome = await withTransactionOnClient(client, async (tx) => {
+          // La foto de la consulta envejece: el viaje pudo arrancar, cerrarse o
+          // cancelarse entre el `SELECT` de candidatos y este punto. Se decide
+          // con la fila bloqueada, en la misma transacción que escribe.
+          const fresh = await tx.query<{ status: string; started_at: Date | null }>(
+            `SELECT status, started_at
+               FROM trips
+              WHERE id = $1
+              FOR UPDATE`,
+            [row.trip_id],
+          );
+          const trip = fresh.rows[0];
+          if (trip !== undefined && trip.status === 'en_curso' && trip.started_at !== null) {
+            // La entrada al corralón solo es un regreso si la unidad se había
+            // ido: el extremo superior es la entrada juzgada, no el reloj.
+            const exit = await hasCorralonExit(tx, {
               unitId: row.unit_id,
-              reason: 'no_exit',
+              startedAt: new Date(trip.started_at),
+              notAfter: new Date(row.origin_time),
             });
-            continue;
+            if (exit === null) {
+              return { noExit: true, closed: null, exit: null };
+            }
+            const closed = await closeTrip(tx, {
+              tripId: row.trip_id,
+              closedAt: new Date(row.origin_time),
+              closeSource: 'automatico',
+            });
+            return { noExit: false, closed, exit };
           }
-        }
-
-        const closed = await withTransactionOnClient(client, (tx) =>
-          closeTrip(tx, {
+          // Ya no está en curso (o perdió el arranque): `closeTrip` reporta el
+          // motivo real (`not_in_progress`, `already_closed`, `before_start`).
+          const closed = await closeTrip(tx, {
             tripId: row.trip_id,
             closedAt: new Date(row.origin_time),
             closeSource: 'automatico',
-          }),
-        );
-        if (closed.closed) {
+          });
+          return { noExit: false, closed, exit: null };
+        });
+
+        if (outcome.noExit) {
+          result.skippedNoExit += 1;
+          log({
+            event: 'telemetry_pending_close_skipped',
+            tripId: row.trip_id,
+            unitId: row.unit_id,
+            reason: 'no_exit',
+          });
+          continue;
+        }
+        if (outcome.closed === null) continue;
+
+        if (outcome.closed.closed) {
           result.closed += 1;
+          // `INV-5`: el cierre deja enlazada la salida que lo justificó.
+          log({
+            event: 'telemetry_pending_close_closed',
+            tripId: row.trip_id,
+            unitId: row.unit_id,
+            closedAt: outcome.closed.closedAt?.toISOString() ?? null,
+            exitId: outcome.exit?.id ?? null,
+            exitOriginTime: outcome.exit?.originTime.toISOString() ?? null,
+          });
         } else {
           result.skippedTrips += 1;
           log({
             event: 'telemetry_pending_close_skipped',
             tripId: row.trip_id,
             unitId: row.unit_id,
-            reason: closed.skippedReason,
+            reason: outcome.closed.skippedReason,
           });
         }
       } catch (error) {
@@ -715,6 +758,7 @@ export async function runPendingCloseCheck(
         event: 'telemetry_pending_close_finished',
         candidates: result.candidates,
         closed: result.closed,
+        skippedNoExit: result.skippedNoExit,
         skipped: result.skippedTrips,
         failed: result.failed,
       });

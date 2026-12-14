@@ -180,3 +180,15 @@
 - source_plan: `_bmad-output/backlog/story-corralon-y-parametros-del-seguimiento.md`
   summary: Épica de multi-corralón: soportar varias geocercas de corralón activas y decidir de qué corralón vuelve cada viaje.
   evidence: hoy `hasCorralonExit` (`packages/telemetry/src/geofences.ts`) filtra por `geofence_kind = 'corralon'` sin distinguir la llave, y el viaje solo conoce el centro de distribución; con dos corralones activos la salida de un patio cerraría un viaje que nunca salió del centro. Decisión del dueño del 2026-12-13: v1 queda en un solo corralón activo y la épica futura levanta el límite junto con el modelo por depósito.
+
+- source_plan: `_bmad-output/backlog/story-cierre-automatico-exige-salida-plan.md`
+  summary: Separar «la unidad nunca salió» de «salió, pero la salida cae fuera de la ventana» en la recuperación del cierre.
+  evidence: `hasCorralonExit` devuelve la evidencia usada o `null`, sin decir por qué no encontró nada; `runPendingCloseCheck` usa el mismo `reason: 'no_exit'` para el viaje que nunca salió y para el que sí salió con la salida fuera de `[started_at − 1 s, entrada]` (un desfase de reloj o una vuelta a cargar). Separarlo exige que el predicado reporte el motivo del fallo o una consulta de diagnóstico adicional en el trabajo.
+
+- source_plan: `_bmad-output/backlog/story-cierre-automatico-exige-salida-plan.md`
+  summary: Deduplicar por viaje y día el log de `no_exit` de la recuperación horaria.
+  evidence: un viaje que quedó abierto sin salida sigue siendo candidato en cada corrida (`runPendingCloseCheck` no escribe estado) y emite `telemetry_pending_close_skipped` con `reason: 'no_exit'` cada hora; el aviso `viaje_sin_cerrar` ya está deduplicado por `viaje_sin_cerrar:<tripId>`, pero el log no, y con varias unidades atascadas desplaza los `telemetry_pending_close_failed` que sí requieren atención.
+
+- source_plan: `_bmad-output/backlog/story-cierre-automatico-exige-salida-plan.md`
+  summary: Desglosar los motivos restantes de `skippedTrips` en el resumen del cierre automático.
+  evidence: `skippedNoExit` ya separa la salida ausente, pero `telemetry_pending_close_finished` publica `skippedTrips` como el agregado de `not_in_progress`, `already_closed` y `before_start`/`future_point`; el motivo individual solo vive en el log por viaje, así que una métrica sobre el agregado no puede separar un viaje asignado de una carrera de cierre.

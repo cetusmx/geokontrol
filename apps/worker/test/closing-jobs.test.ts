@@ -52,6 +52,8 @@ interface PendingCloseRowInput {
   /** Viaje y unidad de la fila; por defecto, los del caso simple. */
   tripId?: string;
   unitId?: string;
+  /** Estado que vio la consulta de candidatos; la relectura bloqueada manda. */
+  status?: string;
 }
 
 interface FakeOptions {
@@ -63,7 +65,7 @@ interface FakeOptions {
    */
   pendingClose?: PendingCloseRowInput | PendingCloseRowInput[] | null;
   /** Salidas del corralón registradas: la prueba de que la unidad se fue. */
-  exits?: Array<{ at: Date; unitId?: string }>;
+  exits?: Array<{ at: Date; unitId: string }>;
   trips?: TripState[];
   unclosed?: Array<{
     trip_id: string;
@@ -146,14 +148,20 @@ function createFake(options: FakeOptions = {}) {
         state.pending.map((row) => ({
           trip_id: row.tripId,
           unit_id: row.unitId,
-          status: state.trips.find((trip) => trip.id === row.tripId)?.status ?? 'en_curso',
+          status:
+            row.status ?? state.trips.find((trip) => trip.id === row.tripId)?.status ?? 'en_curso',
           started_at: row.startedAt,
           origin_time: row.originTime,
         })),
       );
     }
-    if (flat.startsWith('SELECT id FROM geofence_events WHERE unit_id = $1')) {
-      // Predicado del regreso: ventana inclusiva [arranque, hecho juzgado].
+    if (flat.startsWith('SELECT status, started_at FROM trips WHERE id = $1 FOR UPDATE')) {
+      // Relectura bloqueada de la transacción del cierre: el estado que decide.
+      const trip = state.trips.find((row) => row.id === String(params[0]));
+      return done(trip ? [{ status: trip.status, started_at: trip.started_at }] : []);
+    }
+    if (flat.startsWith('SELECT id, origin_time FROM geofence_events WHERE unit_id = $1')) {
+      // Predicado del regreso: ventana inclusiva [arranque − 1 s, hecho juzgado].
       // Los parámetros llegan como `Date`: no se reparsean para no perder ms.
       const asDate = (value: unknown): Date =>
         value instanceof Date ? value : new Date(String(value));
@@ -165,11 +173,11 @@ function createFake(options: FakeOptions = {}) {
         state.exits
           .filter(
             (exit) =>
-              (exit.unitId === undefined || exit.unitId === unitId) &&
+              exit.unitId === unitId &&
               exit.at.getTime() >= from.getTime() &&
               exit.at.getTime() <= to.getTime(),
           )
-          .map(() => ({ id: 'exit' })),
+          .map((exit) => ({ id: 'exit', origin_time: exit.at })),
       );
     }
 
@@ -381,16 +389,40 @@ describe('runPendingCloseCheck — cierre automático perdido (E05-REQ-51)', () 
     const fake = createFake({
       trips: [enCursoTrip()],
       pendingClose: { originTime: entered, startedAt },
-      exits: [{ at: exit }],
+      exits: [{ at: exit, unitId: UNIT }],
+    });
+    const logs: Array<Record<string, unknown>> = [];
+
+    const result = await runPendingCloseCheck({
+      pool: poolOf(fake),
+      now: NOW,
+      log: (event) => logs.push(event),
     });
 
-    const result = await runPendingCloseCheck({ pool: poolOf(fake), now: NOW });
-
-    expect(result).toMatchObject({ candidates: 1, closed: 1, failed: 0, skipped: false });
+    expect(result).toMatchObject({
+      candidates: 1,
+      closed: 1,
+      skippedNoExit: 0,
+      failed: 0,
+      skipped: false,
+    });
     // Los tres parámetros del predicado: la unidad y la ventana inclusiva
-    // [started_at, entrada]. `to` es la entrada del candidato, nunca `now`.
+    // [started_at − 1 s, entrada]. `to` es la entrada del candidato, nunca `now`.
     expect(fake.exitChecks).toHaveLength(1);
-    expect(fake.exitChecks[0]).toEqual({ unitId: UNIT, from: startedAt, to: entered });
+    expect(fake.exitChecks[0]).toEqual({
+      unitId: UNIT,
+      from: new Date(startedAt.getTime() - 1_000),
+      to: entered,
+    });
+    // INV-5: el cierre enlaza la salida que lo justificó.
+    expect(logs).toContainEqual({
+      event: 'telemetry_pending_close_closed',
+      tripId: TRIP,
+      unitId: UNIT,
+      closedAt: entered.toISOString(),
+      exitId: 'exit',
+      exitOriginTime: exit.toISOString(),
+    });
     expect(fake.trips[0]).toMatchObject({
       status: 'cerrado',
       closed_at: entered,
@@ -417,7 +449,13 @@ describe('runPendingCloseCheck — cierre automático perdido (E05-REQ-51)', () 
       log: (event) => logs.push(event),
     });
 
-    expect(result).toMatchObject({ candidates: 1, closed: 0, skippedTrips: 1, failed: 0 });
+    expect(result).toMatchObject({
+      candidates: 1,
+      closed: 0,
+      skippedNoExit: 1,
+      skippedTrips: 0,
+      failed: 0,
+    });
     expect(fake.trips[0]).toMatchObject({ status: 'en_curso', closed_at: null });
     expect(fake.writes).not.toContain('close');
     expect(fake.writes).not.toContain('verdict');
@@ -436,14 +474,23 @@ describe('runPendingCloseCheck — cierre automático perdido (E05-REQ-51)', () 
       trips: [enCursoTrip()],
       pendingClose: { originTime: entered, startedAt },
       // La unidad ya estaba fuera del patio cuando el viaje arrancó: esa salida
-      // pertenece al viaje anterior.
-      exits: [{ at: new Date(startedAt.getTime() - 5 * 60_000) }],
+      // pertenece al viaje anterior y la tolerancia de un segundo no la admite.
+      exits: [{ at: new Date(startedAt.getTime() - 15 * 60_000), unitId: UNIT }],
     });
 
     const result = await runPendingCloseCheck({ pool: poolOf(fake), now: NOW });
 
-    expect(result).toMatchObject({ candidates: 1, closed: 0, skippedTrips: 1 });
-    expect(fake.exitChecks[0]).toEqual({ unitId: UNIT, from: startedAt, to: entered });
+    expect(result).toMatchObject({
+      candidates: 1,
+      closed: 0,
+      skippedNoExit: 1,
+      skippedTrips: 0,
+    });
+    expect(fake.exitChecks[0]).toEqual({
+      unitId: UNIT,
+      from: new Date(startedAt.getTime() - 1_000),
+      to: entered,
+    });
     expect(fake.trips[0]).toMatchObject({ status: 'en_curso', closed_at: null });
     expect(fake.writes).not.toContain('close');
     expect(fake.writes).not.toContain('verdict');
@@ -456,13 +503,22 @@ describe('runPendingCloseCheck — cierre automático perdido (E05-REQ-51)', () 
       pendingClose: { originTime: entry, startedAt },
       // La unidad volvió a salir después de la entrada: esa salida no explica
       // el regreso que se está juzgando, así que la ventana no la acepta.
-      exits: [{ at: new Date(entry.getTime() + 30 * 60_000) }],
+      exits: [{ at: new Date(entry.getTime() + 30 * 60_000), unitId: UNIT }],
     });
 
     const result = await runPendingCloseCheck({ pool: poolOf(fake), now: NOW });
 
-    expect(result).toMatchObject({ candidates: 1, closed: 0, skippedTrips: 1 });
-    expect(fake.exitChecks[0]).toEqual({ unitId: UNIT, from: startedAt, to: entry });
+    expect(result).toMatchObject({
+      candidates: 1,
+      closed: 0,
+      skippedNoExit: 1,
+      skippedTrips: 0,
+    });
+    expect(fake.exitChecks[0]).toEqual({
+      unitId: UNIT,
+      from: new Date(startedAt.getTime() - 1_000),
+      to: entry,
+    });
     expect(fake.trips[0]).toMatchObject({ status: 'en_curso', closed_at: null });
     expect(fake.writes).not.toContain('close');
   });
@@ -497,7 +553,13 @@ describe('runPendingCloseCheck — cierre automático perdido (E05-REQ-51)', () 
       log: (event) => logs.push(event),
     });
 
-    expect(result).toMatchObject({ candidates: 2, closed: 1, skippedTrips: 1, failed: 0 });
+    expect(result).toMatchObject({
+      candidates: 2,
+      closed: 1,
+      skippedNoExit: 1,
+      skippedTrips: 0,
+      failed: 0,
+    });
     expect(fake.trips[0]).toMatchObject({ status: 'en_curso', closed_at: null });
     expect(fake.trips[1]).toMatchObject({ status: 'cerrado', closed_at: otherEntry });
     expect(logs).toContainEqual({
@@ -521,7 +583,12 @@ describe('runPendingCloseCheck — cierre automático perdido (E05-REQ-51)', () 
       log: (event) => logs.push(event),
     });
 
-    expect(result).toMatchObject({ candidates: 1, closed: 0, skippedTrips: 1 });
+    expect(result).toMatchObject({
+      candidates: 1,
+      closed: 0,
+      skippedNoExit: 0,
+      skippedTrips: 1,
+    });
     // No se consulta el predicado: `closeTrip` es quien reporta el estado.
     expect(fake.exitChecks).toHaveLength(0);
     expect(logs).toContainEqual({
@@ -531,6 +598,57 @@ describe('runPendingCloseCheck — cierre automático perdido (E05-REQ-51)', () 
       reason: 'not_in_progress',
     });
     expect(fake.writes).not.toContain('close');
+  });
+
+  it('no cierra si el viaje arranca entre la consulta y el cierre (REQ-02)', async () => {
+    // La consulta de candidatos lo vio `asignado`; la relectura bloqueada ya lo
+    // ve `en_curso` sin salida registrada. Decide la relectura, no el snapshot.
+    const fake = createFake({
+      trips: [enCursoTrip()],
+      pendingClose: { originTime: entered, startedAt, status: 'asignado' },
+    });
+    const logs: Array<Record<string, unknown>> = [];
+
+    const result = await runPendingCloseCheck({
+      pool: poolOf(fake),
+      now: NOW,
+      log: (event) => logs.push(event),
+    });
+
+    expect(result).toMatchObject({
+      candidates: 1,
+      closed: 0,
+      skippedNoExit: 1,
+      skippedTrips: 0,
+    });
+    expect(fake.exitChecks[0]).toEqual({
+      unitId: UNIT,
+      from: new Date(startedAt.getTime() - 1_000),
+      to: entered,
+    });
+    expect(fake.trips[0]).toMatchObject({ status: 'en_curso', closed_at: null });
+    expect(fake.writes).not.toContain('close');
+    expect(fake.writes).not.toContain('verdict');
+    expect(logs).toContainEqual({
+      event: 'telemetry_pending_close_skipped',
+      tripId: TRIP,
+      unitId: UNIT,
+      reason: 'no_exit',
+    });
+  });
+
+  it('acepta una salida 500 ms antes del arranque por la tolerancia', async () => {
+    const exit = new Date(startedAt.getTime() - 500);
+    const fake = createFake({
+      trips: [enCursoTrip()],
+      pendingClose: { originTime: entered, startedAt },
+      exits: [{ at: exit, unitId: UNIT }],
+    });
+
+    const result = await runPendingCloseCheck({ pool: poolOf(fake), now: NOW });
+
+    expect(result).toMatchObject({ candidates: 1, closed: 1, skippedNoExit: 0 });
+    expect(fake.trips[0]).toMatchObject({ status: 'cerrado', closed_at: entered });
   });
 
   it('no hace nada sin candidatos', async () => {
@@ -546,7 +664,7 @@ describe('runPendingCloseCheck — cierre automático perdido (E05-REQ-51)', () 
     const fake = createFake({
       locked: false,
       pendingClose: { originTime: entered, startedAt },
-      exits: [{ at: new Date(startedAt.getTime() + 60_000) }],
+      exits: [{ at: new Date(startedAt.getTime() + 60_000), unitId: UNIT }],
     });
 
     const result = await runPendingCloseCheck({ pool: poolOf(fake), now: NOW });

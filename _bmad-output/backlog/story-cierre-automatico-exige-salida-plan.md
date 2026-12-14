@@ -76,11 +76,13 @@ context:
 
 ## Implementation Notes
 
-- (2026-12-13, pase posterior a `built`) La revisión `bmad-review` señaló consecuencias reales y se corrigieron: el bucle ahora salta el viaje sin salida y sigue con el siguiente (hay caso de dos candidatos en el doble), el predicado tiene prueba directa que fija SQL, parámetros, tipo/evento, ventana inclusiva y ancla en unidad, el log del salto lleva `unitId`, el estado del candidato se consulta para no confundir `asignado` o un cierre en carrera con `no_exit`, y la limpieza de la suite cierra por `closeTrip` manual en vez de SQL crudo. Sigue diferido: distinguir «nunca salió» de «salida fuera de ventana», separar contadores y deduplicar el log por hora.
+- (2026-12-13, pase posterior a `built`) La revisión `bmad-review` señaló consecuencias reales y se corrigieron: el bucle ahora salta el viaje sin salida y sigue con el siguiente (hay caso de dos candidatos en el doble), el predicado tiene prueba directa que fija SQL, parámetros, tipo/evento, ventana inclusiva y ancla en unidad, el log del salto lleva `unitId`, y la limpieza de la suite cierra por `closeTrip` manual en vez de SQL crudo.
+- (2026-12-13, pase del parche del dueño) La spec del ticket cambió y el código se alineó: el borde inferior del predicado es `started_at − 1 s` (`CORRALON_EXIT_TOLERANCE_MS`), `hasCorralonExit` devuelve la `salida` usada (`id` y `origin_time`) y el cierre la registra en `telemetry_pending_close_closed` con `tripId`, `unitId`, `closedAt` y la hora de la salida. La recuperación ya no decide con el `status` del snapshot: relee `status` y `started_at` con `FOR UPDATE` dentro de la transacción del cierre, deja a `closeTrip` el motivo real cuando el viaje ya no está `en_curso` y salta con `reason: 'no_exit'` cuando sigue en curso sin salida. `skippedNoExit` separa ese motivo de los demás saltos, en el resultado y en `telemetry_pending_close_finished`. La carrera del arranque tiene caso en el doble (candidato `asignado`, relectura `en_curso`) y los bordes tienen prueba: 500 ms antes se acepta, 15 minutos antes no.
 
 ## Plan Change Log
 
 - Pase posterior a `built` desde `bmad-review`: se añadieron las verificaciones que la revisión marcó como brechas (dos candidatos con el salto primero, prueba directa del predicado y ancla en unidad) y se cambió la limpieza de pruebas a `closeTrip`. KEEP: el SQL del predicado, su ventana inclusiva, `notAfter = entrada` y `closeTrip` intacto.
+- Pase del parche del dueño (2026-12-13): borde inferior con un segundo de tolerancia, evidencia de la salida en el cierre, relectura bloqueada del estado y contador `skippedNoExit`. KEEP: el predicado compartido, `notAfter = hecho juzgado`, la compuerta y `closeTrip` sin cambios; el arranque manual tardío sigue fuera y el ancla sigue en la unidad.
 
 ## Review Triage Log
 
@@ -95,9 +97,9 @@ context:
 
 El predicado es una función y no un fragmento SQL compartido: el trabajador ya abre una transacción por candidato y la flota abierta es pequeña, así que un `SELECT` extra por candidato no pesa, y una función con nombre se lee y se prueba mejor que un `EXISTS` interpolado con parámetros distintos en cada consulta.
 
-La ventana es inclusiva en ambos extremos: `origin_time = started_at` es el arranque por telemetría (`REQ-03`, misma `Date` exacta porque `startTripByUnit` copia la hora de la salida) y `origin_time = entrada` es la entrada que completa la permanencia. El ancla es la **unidad**, igual que la compuerta: es la paridad que pide `REQ-01`. Consecuencia conocida y preexistente: una `started_at` retroactiva a mano puede aceptar la salida del viaje anterior de esa unidad.
+La ventana es inclusiva en ambos extremos: `origin_time = started_at` es el arranque por telemetría (`REQ-03`, misma `Date` exacta porque `startTripByUnit` copia la hora de la salida) y `origin_time = entrada` es la entrada que completa la permanencia. El borde inferior admite un segundo (`started_at − 1 s`) por el desfase de reloj entre localizador y consola; una salida 15 minutos antes sigue siendo del viaje anterior. El ancla es la **unidad**, igual que la compuerta: es la paridad que pide `REQ-01`. Consecuencia conocida y preexistente: una `started_at` retroactiva a mano puede aceptar la salida del viaje anterior de esa unidad.
 
-Sin salida, la recuperación cuenta el viaje en `skippedTrips` y lo registra en el log; no escribe estado ni veredicto. La única salida operativa sigue siendo `viaje_sin_cerrar` (o el cierre manual). El viaje se queda como candidato en cada corrida: es esperado y el log por viaje lo dice. Sin `planned_return_at` ninguno de los dos caminos cierra automáticamente.
+Sin salida, la recuperación cuenta el viaje en `skippedNoExit` y lo registra en el log con `reason: 'no_exit'`; no escribe estado ni veredicto. Los demás saltos (`not_in_progress`, `already_closed`) van a `skippedTrips`, y el evento de cierre enlaza la `salida` usada para `INV-5`. La única salida operativa sigue siendo `viaje_sin_cerrar` (o el cierre manual). El viaje se queda como candidato en cada corrida: es esperado y el log por viaje lo dice. Sin `planned_return_at` ninguno de los dos caminos cierra automáticamente.
 
 ## Verification
 

@@ -9187,19 +9187,32 @@ describe.skipIf(!TEST_DB_URL)('PostgreSQL 18 integration & concurrency suite', (
         startedAt: outsideStart,
       });
 
-      await addCorralonExit(inside.unitId, insideTrip, new Date(insideStart.getTime() + 60_000));
+      const insideExit = new Date(insideStart.getTime() + 60_000);
+      await addCorralonExit(inside.unitId, insideTrip, insideExit);
       const insideEntry = new Date(Date.now() - 20 * 60_000);
       await addCorralonEntry(inside.unitId, insideTrip, insideEntry);
       await addCorralonExit(outside.unitId, outsideTrip, new Date(outsideStart.getTime() + 60_000));
       await addCorralonEntry(outside.unitId, outsideTrip, new Date(Date.now() - 40 * 60_000));
 
-      const result = await runPendingCloseCheck({ pool });
+      const logs: Array<Record<string, unknown>> = [];
+      const result = await runPendingCloseCheck({
+        pool,
+        log: (event) => logs.push(event),
+      });
 
       expect(result.skipped).toBe(false);
       expect(result.failed).toBe(0);
-      // Solo el viaje con la entrada dentro de la compuerta es candidato.
-      expect(result.candidates).toBe(1);
-      expect(result.closed).toBe(1);
+      // Se afirma por viaje y por log: los contadores globales de una base
+      // compartida dependen de qué otros casos dejaron candidatos.
+      expect(logs).toContainEqual({
+        event: 'telemetry_pending_close_closed',
+        tripId: insideTrip,
+        unitId: inside.unitId,
+        closedAt: insideEntry.toISOString(),
+        exitId: expect.any(String),
+        exitOriginTime: insideExit.toISOString(),
+      });
+      expect(logs.filter((event) => event.tripId === outsideTrip)).toHaveLength(0);
       const closed = await tripRow(insideTrip);
       expect(closed).toMatchObject({
         status: 'cerrado',
@@ -9262,12 +9275,23 @@ describe.skipIf(!TEST_DB_URL)('PostgreSQL 18 integration & concurrency suite', (
         startedAt,
       });
       // La unidad se fue un minuto después de arrancar y volvió hoy: hay regreso.
-      await addCorralonExit(unitId, tripId, new Date(startedAt.getTime() + 60_000));
+      const exit = new Date(startedAt.getTime() + 60_000);
+      await addCorralonExit(unitId, tripId, exit);
       const entry = new Date(Date.now() - 20 * 60_000);
       await addCorralonEntry(unitId, tripId, entry);
 
-      await runPendingCloseCheck({ pool });
+      const closedLogs: Array<Record<string, unknown>> = [];
+      await runPendingCloseCheck({ pool, log: (event) => closedLogs.push(event) });
 
+      // INV-5: el cierre enlaza la salida que lo justificó.
+      expect(closedLogs).toContainEqual({
+        event: 'telemetry_pending_close_closed',
+        tripId,
+        unitId,
+        closedAt: entry.toISOString(),
+        exitId: expect.any(String),
+        exitOriginTime: exit.toISOString(),
+      });
       const closed = await tripRow(tripId);
       expect(closed).toMatchObject({
         status: 'cerrado',
@@ -9322,7 +9346,7 @@ describe.skipIf(!TEST_DB_URL)('PostgreSQL 18 integration & concurrency suite', (
       await addCorralonExit(
         earlier.unitId,
         earlierTrip,
-        new Date(earlierStart.getTime() - 5 * 60_000),
+        new Date(earlierStart.getTime() - 15 * 60_000),
       );
       await addCorralonEntry(earlier.unitId, earlierTrip, new Date(Date.now() - 15 * 60_000));
 

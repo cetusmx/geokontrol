@@ -231,25 +231,25 @@ function createFake(options: FakeOptions = {}) {
         ].map((geofence_key) => ({ geofence_key })),
       );
     }
-    if (flat.startsWith('SELECT id FROM geofence_events')) {
+    if (flat.startsWith('SELECT id, origin_time FROM geofence_events')) {
       // La compuerta del regreso pregunta por una `salida` de la unidad entre el
       // arranque y el punto; la entrada de la estancia, por su llave y `since`.
-      if (flat.includes("event = 'salida'")) {
-        const unitId = String(params[0]);
-        const from = new Date(String(params[1])).getTime();
-        const to = new Date(String(params[2])).getTime();
-        return done(
-          state.events
-            .filter(
-              (event) =>
-                event.unit_id === unitId &&
-                event.event === 'salida' &&
-                event.origin_time.getTime() >= from &&
-                event.origin_time.getTime() <= to,
-            )
-            .map((event) => ({ id: event.point_id })),
-        );
-      }
+      const unitId = String(params[0]);
+      const from = new Date(String(params[1])).getTime();
+      const to = new Date(String(params[2])).getTime();
+      return done(
+        state.events
+          .filter(
+            (event) =>
+              event.unit_id === unitId &&
+              event.event === 'salida' &&
+              event.origin_time.getTime() >= from &&
+              event.origin_time.getTime() <= to,
+          )
+          .map((event) => ({ id: event.point_id, origin_time: event.origin_time })),
+      );
+    }
+    if (flat.startsWith('SELECT id FROM geofence_events')) {
       const unitId = String(params[0]);
       const key = String(params[1]);
       const since = new Date(String(params[2])).getTime();
@@ -818,6 +818,28 @@ describe('evaluateGeofences — compuerta del regreso (E05-REQ-51..53)', () => {
     expect(fake.activeAlerts()).toHaveLength(0);
   });
 
+  it('acepta la salida medio segundo antes del arranque por la tolerancia', async () => {
+    const fake = createFake({
+      trip: twoHourTrip(),
+      // El localizador y la consola no comparten reloj: medio segundo antes es
+      // todavía la salida de este viaje, no la del anterior.
+      events: [corralonExit(new Date(departed.getTime() - 500))],
+      states: [
+        {
+          key: `corralon:${CORRALON}`,
+          inside: true,
+          since: new Date('2026-12-11T21:20:00.000Z'),
+          evidence_count: 1,
+        },
+      ],
+    });
+    const entered = new Date('2026-12-11T21:30:00.000Z');
+
+    const result = await evaluateGeofences(fake, pointAt(entered), { appTimezone: TZ });
+
+    expect(result.closeTrip).toEqual({ unitId: UNIT, tripId: TRIP, closedAt: entered });
+  });
+
   it('no abre una segunda sugerencia en la misma estancia tras un falso positivo', async () => {
     const fake = createFake({
       trip: twoHourTrip(),
@@ -964,7 +986,7 @@ describe('evaluateGeofences — compuerta del regreso (E05-REQ-51..53)', () => {
 });
 
 describe('hasCorralonExit — el predicado único del regreso (REQ-01)', () => {
-  function stubClient(rows: Array<{ id: string }>) {
+  function stubClient(rows: Array<{ id: string; origin_time: Date }>) {
     const calls: Array<{ sql: string; params: unknown[] }> = [];
     return {
       calls,
@@ -975,14 +997,16 @@ describe('hasCorralonExit — el predicado único del regreso (REQ-01)', () => {
     };
   }
 
-  it('consulta el tipo, el evento y la ventana inclusiva con los tres parámetros', async () => {
-    const client = stubClient([{ id: 'exit-1' }]);
+  it('consulta el tipo, el evento y la ventana con los tres parámetros', async () => {
+    const exitAt = new Date('2026-12-11T20:05:00.000Z');
+    const client = stubClient([{ id: 'exit-1', origin_time: exitAt }]);
     const startedAt = new Date('2026-12-11T20:00:00.000Z');
     const notAfter = new Date('2026-12-11T21:30:00.000Z');
 
     const found = await hasCorralonExit(client, { unitId: UNIT, startedAt, notAfter });
 
-    expect(found).toBe(true);
+    // Devuelve la evidencia, no un booleano: `INV-5` enlaza la salida usada.
+    expect(found).toEqual({ id: 'exit-1', originTime: exitAt });
     const flat = client.calls[0]!.sql.replace(/\s+/g, ' ');
     // La salida es del corralón y del evento `salida`: una entrada o una salida
     // de parada no prueban que la unidad se fue.
@@ -996,10 +1020,15 @@ describe('hasCorralonExit — el predicado único del regreso (REQ-01)', () => {
     // que completó la permanencia cuentan como borde válido.
     expect(flat).toContain('origin_time >= $2');
     expect(flat).toContain('origin_time <= $3');
-    expect(client.calls[0]!.params).toEqual([UNIT, startedAt, notAfter]);
+    // El borde inferior lleva un segundo de tolerancia por el desfase de reloj.
+    expect(client.calls[0]!.params).toEqual([
+      UNIT,
+      new Date(startedAt.getTime() - 1_000),
+      notAfter,
+    ]);
   });
 
-  it('devuelve falso cuando no hay ninguna salida en la ventana', async () => {
+  it('devuelve nulo cuando no hay ninguna salida en la ventana', async () => {
     const client = stubClient([]);
 
     const found = await hasCorralonExit(client, {
@@ -1008,7 +1037,7 @@ describe('hasCorralonExit — el predicado único del regreso (REQ-01)', () => {
       notAfter: new Date('2026-12-11T21:30:00.000Z'),
     });
 
-    expect(found).toBe(false);
+    expect(found).toBeNull();
   });
 });
 
