@@ -3,7 +3,7 @@ title: 'Un solo lector de los parámetros del seguimiento'
 type: refactor
 ticket: story-refactor-lector-unico-de-ajustes
 created: '2026-12-14'
-status: built
+status: done
 baseline_revision: '58374c9c0d693628a3f87372313afccb5b300940'
 route: oneshot
 route_source: auto

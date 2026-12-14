@@ -236,3 +236,7 @@
 - source_plan: `_bmad-output/backlog/story-refactor-jornada-por-fuente-plan.md`
   summary: Unificar los helpers `iso` y `toNumber` que H-21 dejó repetidos entre `apps/api/src/telemetry/journey/compartido.ts` y `apps/api/src/telemetry/live-queries.ts` (y revisar otros lectores de telemetría).
   evidence: el refactor de la jornada conserva las copias locales para no tocar `live-queries.ts` ni ampliar la superficie de `journey.ts`, manteniendo el movimiento mecánico; extraerlos a un soporte común cambia imports fuera del alcance de este ticket.
+
+- source_plan: `_bmad-output/backlog/story-refactor-lector-unico-de-ajustes-plan.md`
+  summary: Hallazgos fuera de alcance del lector único: defaults duplicados, carga repetida en bucles, carrera entre dos lecturas y respaldo silencioso.
+  evidence: quedaron sin tocar para no cambiar contrato, esquema ni administración. (1) Los defaults de los seis parámetros viven a la vez en `packages/telemetry/src/settings.ts` (`DEFAULTS`), `@geokontrol/core` y `apps/api/src/admin/tracking-settings-routes.ts` (`DEFAULTS`): pueden derivar. (2) `verdict.ts` llama al lector en cada viaje dentro de bucles (`evaluateTripVerdict` y `excludeTripVerdict`): una consulta a `company_settings` por viaje cerrado. (3) Dos lecturas consecutivas en la misma operación pueden ver valores distintos si alguien guarda entre medio. (4) Un valor guardado inválido cae al default sin registrar el evento: la corrupción es silenciosa. La normalización del admin y su `CHECK` ya tienen entrada propia.
