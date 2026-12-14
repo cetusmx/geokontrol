@@ -40,6 +40,12 @@ interface FakeState {
   passwordRequired: boolean;
   /** Rol que devuelve la sesión; la revalidación lo compara con el de la ruta. */
   role: Role;
+  /** Expiración estable de la sesión vigente, para observar si cambia. */
+  sessionExpiresAt: Date;
+  /** Lecturas de sesión (`session_peek`) observadas por el doble. */
+  sessionPeekCount: number;
+  /** `UPDATE` de deslizamiento observados por el doble. */
+  sessionUpdateCount: number;
   /** Puerta para detener el `snapshot` y probar el corte antes de abrir. */
   gate: Promise<void> | null;
   onGateHit: (() => void) | null;
@@ -55,6 +61,9 @@ function createState(): FakeState {
     expired: false,
     passwordRequired: false,
     role: 'supervisor',
+    sessionExpiresAt: new Date(Date.now() + 60 * 60_000),
+    sessionPeekCount: 0,
+    sessionUpdateCount: 0,
     gate: null,
     onGateHit: null,
   };
@@ -85,16 +94,17 @@ function createFakePool(state: FakeState): Pool {
 
     if (sql.includes('FROM sessions s')) {
       const timestamp = Date.now();
+      state.sessionPeekCount += 1;
       return {
         rows: [
           {
             session_id: 'session-1',
             revoked_at: state.revoked ? new Date(timestamp) : null,
             // Una sesión vencida devuelve sus marcas en el pasado: es lo que
-            // `peekSession` mira para emitir `expired`.
+            // `evaluateSession` mira para emitir `expired`.
             expires_at: state.expired
               ? new Date(timestamp - 60_000)
-              : new Date(timestamp + 60 * 60_000),
+              : state.sessionExpiresAt,
             max_expires_at: state.expired
               ? new Date(timestamp - 120_000)
               : new Date(timestamp + 6 * 24 * 60 * 60_000),
@@ -108,6 +118,11 @@ function createFakePool(state: FakeState): Pool {
         ],
         rowCount: 1,
       };
+    }
+
+    if (sql.startsWith('UPDATE sessions SET last_activity_at = now(),')) {
+      state.sessionUpdateCount += 1;
+      return { rows: [{ expires_at: state.sessionExpiresAt }], rowCount: 1 };
     }
 
     if (sql.includes('FROM telemetry_stream_seq')) {
@@ -483,6 +498,29 @@ describe('Flujo en vivo (E05-REQ-21..E05-REQ-24)', () => {
     const text = await collector.until((buffer) => buffer.includes('event: session'), 3000);
     expect(text).toContain('event: session');
     expect(text).toContain('"reason":"revoked"');
+
+    controller.abort();
+  });
+
+  it('revalidates the stream session without sliding or rewriting the session (E05-REQ-24)', async () => {
+    const state = createState();
+    app = await buildStreamApp(state, { sessionRecheckMs: 20 });
+
+    const { response, controller, collector } = await openStream(app);
+    expect(response.status).toBe(200);
+    await collector.until((buffer) => buffer.includes('event: snapshot'));
+
+    const initialExpiresAt = state.sessionExpiresAt.getTime();
+    const deadline = Date.now() + 2000;
+    while (state.sessionPeekCount < 3 && Date.now() < deadline) {
+      await new Promise((resolve) => setTimeout(resolve, 20));
+    }
+    // La conexión y al menos dos revalidaciones periódicas leyeron la sesión.
+    expect(state.sessionPeekCount).toBeGreaterThanOrEqual(3);
+    // Ninguna revalidación deslizó la sesión ni reescribió la cookie.
+    expect(state.sessionUpdateCount).toBe(0);
+    expect(state.sessionExpiresAt.getTime()).toBe(initialExpiresAt);
+    expect(response.headers.get('set-cookie')).toBeNull();
 
     controller.abort();
   });

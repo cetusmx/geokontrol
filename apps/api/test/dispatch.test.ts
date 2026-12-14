@@ -143,34 +143,40 @@ function createDispatchPool() {
       return { rows: [{ expires_at: expiresAt, max_expires_at: maxExpiresAt }], rowCount: 1 };
     }
 
-    if (normalized.startsWith('WITH valid_session AS')) {
+    if (normalized.startsWith('SELECT s.id AS session_id')) {
       const tokenHash = params[0] as Buffer;
-      const now = new Date();
-      const session = [...sessions.values()].find(
-        (s) =>
-          s.token_hash.equals(tokenHash) &&
-          s.revoked_at === null &&
-          s.expires_at > now &&
-          s.max_expires_at > now,
-      );
+      const session = [...sessions.values()].find((s) => s.token_hash.equals(tokenHash));
       if (!session) return { rows: [], rowCount: 0 };
       const user = users.get(session.user_id);
-      if (!user || user.status !== 'active') return { rows: [], rowCount: 0 };
-      session.last_activity_at = now;
+      if (!user) return { rows: [], rowCount: 0 };
       return {
         rows: [
           {
             session_id: session.id,
+            revoked_at: session.revoked_at,
             expires_at: session.expires_at,
+            max_expires_at: session.max_expires_at,
             user_id: user.id,
             username: user.username,
             full_name: user.full_name,
             role: user.role,
             must_change_password: user.must_change_password,
+            user_status: user.status,
           },
         ],
         rowCount: 1,
       };
+    }
+
+    if (normalized.startsWith('UPDATE sessions SET last_activity_at = now(),')) {
+      const session = sessions.get(String(params[0]));
+      if (!session) return { rows: [], rowCount: 0 };
+      const slidingHours = Number(params[1]);
+      const now = new Date();
+      session.last_activity_at = now;
+      const slid = new Date(now.getTime() + slidingHours * 3600_000);
+      session.expires_at = slid < session.max_expires_at ? slid : session.max_expires_at;
+      return { rows: [{ expires_at: session.expires_at }], rowCount: 1 };
     }
 
     if (

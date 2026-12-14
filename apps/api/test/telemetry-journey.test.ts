@@ -359,26 +359,7 @@ function createFakePool(fixture: Fixture) {
 
     if (flat === 'BEGIN' || flat === 'COMMIT' || flat === 'ROLLBACK') return done([]);
 
-    if (flat.startsWith('WITH valid_session AS')) {
-      const hash = params[0] as Buffer;
-      const entry = Object.values(USERS).find((user) =>
-        hashSessionToken(rawTokenByRole[user.role]!).equals(hash),
-      );
-      if (!entry) return done([]);
-      return done([
-        {
-          session_id: 'session-1',
-          expires_at: new Date(Date.now() + 60 * 60_000),
-          user_id: entry.id,
-          username: entry.username,
-          full_name: entry.full_name,
-          role: entry.role,
-          must_change_password: entry.must_change_password,
-        },
-      ]);
-    }
-
-    // `session_peek` (la ruta del viaje en vivo): valida sin deslizar la sesión.
+    // Lectura única de sesión: la valida `evaluateSession` en ambos caminos.
     if (flat.startsWith('SELECT s.id AS session_id')) {
       const hash = params[0] as Buffer;
       const entry = Object.values(USERS).find((user) =>
@@ -399,6 +380,10 @@ function createFakePool(fixture: Fixture) {
           user_status: 'active',
         },
       ]);
+    }
+
+    if (flat.startsWith('UPDATE sessions SET last_activity_at = now(),')) {
+      return done([{ expires_at: new Date(Date.now() + 12 * 60 * 60_000) }]);
     }
 
     if (flat.startsWith('SELECT id, code, plate, is_active FROM units WHERE id = $1')) {

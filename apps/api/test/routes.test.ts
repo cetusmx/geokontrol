@@ -140,37 +140,40 @@ function createInMemoryPool() {
       return { rows: [{ expires_at: expiresAt, max_expires_at: maxExpiresAt }], rowCount: 1 };
     }
 
-    if (normalized.startsWith('WITH valid_session AS')) {
+    if (normalized.startsWith('SELECT s.id AS session_id')) {
       const tokenHash = params[0] as Buffer;
-      const slidingHours = Number(params[1]);
-      const now = new Date();
-      const sess = [...sessions.values()].find(
-        (s) =>
-          s.token_hash.equals(tokenHash) &&
-          s.revoked_at === null &&
-          s.expires_at > now &&
-          s.max_expires_at > now,
-      );
+      const sess = [...sessions.values()].find((s) => s.token_hash.equals(tokenHash));
       if (!sess) return { rows: [], rowCount: 0 };
       const user = users.get(sess.user_id);
-      if (!user || user.status !== 'active') return { rows: [], rowCount: 0 };
-      sess.last_activity_at = now;
-      const slid = new Date(now.getTime() + slidingHours * 3600_000);
-      sess.expires_at = slid < sess.max_expires_at ? slid : sess.max_expires_at;
+      if (!user) return { rows: [], rowCount: 0 };
       return {
         rows: [
           {
             session_id: sess.id,
+            revoked_at: sess.revoked_at,
             expires_at: sess.expires_at,
+            max_expires_at: sess.max_expires_at,
             user_id: user.id,
             username: user.username,
             full_name: user.full_name,
             role: user.role,
             must_change_password: user.must_change_password,
+            user_status: user.status,
           },
         ],
         rowCount: 1,
       };
+    }
+
+    if (normalized.startsWith('UPDATE sessions SET last_activity_at = now(),')) {
+      const sess = sessions.get(String(params[0]));
+      if (!sess) return { rows: [], rowCount: 0 };
+      const slidingHours = Number(params[1]);
+      const now = new Date();
+      sess.last_activity_at = now;
+      const slid = new Date(now.getTime() + slidingHours * 3600_000);
+      sess.expires_at = slid < sess.max_expires_at ? slid : sess.max_expires_at;
+      return { rows: [{ expires_at: sess.expires_at }], rowCount: 1 };
     }
 
     if (normalized.startsWith('UPDATE sessions SET revoked_at = now(), revoke_reason = $2 WHERE id = $1')) {

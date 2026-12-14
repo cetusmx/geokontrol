@@ -165,31 +165,39 @@ function createCatalogPool() {
       return emptyResult([{ expires_at: session.expires_at, max_expires_at: session.max_expires_at }]);
     }
 
-    if (normalized.startsWith('WITH valid_session AS')) {
+    if (normalized.startsWith('SELECT s.id AS session_id')) {
       const tokenHash = params[0] as Buffer;
-      const now = new Date();
-      const session = [...sessions.values()].find(
-        (candidate) =>
-          candidate.token_hash.equals(tokenHash) &&
-          candidate.revoked_at === null &&
-          candidate.expires_at > now &&
-          candidate.max_expires_at > now,
+      const session = [...sessions.values()].find((candidate) =>
+        candidate.token_hash.equals(tokenHash),
       );
       if (!session) return emptyResult();
       const user = users.get(session.user_id);
-      if (!user || user.status !== 'active') return emptyResult();
-      session.last_activity_at = now;
+      if (!user) return emptyResult();
       return emptyResult([
         {
           session_id: session.id,
+          revoked_at: session.revoked_at,
           expires_at: session.expires_at,
+          max_expires_at: session.max_expires_at,
           user_id: user.id,
           username: user.username,
           full_name: user.full_name,
           role: user.role,
           must_change_password: user.must_change_password,
+          user_status: user.status,
         },
       ]);
+    }
+
+    if (normalized.startsWith('UPDATE sessions SET last_activity_at = now(),')) {
+      const session = sessions.get(String(params[0]));
+      if (!session) return emptyResult();
+      const slidingHours = Number(params[1]);
+      const now = new Date();
+      session.last_activity_at = now;
+      const slid = new Date(now.getTime() + slidingHours * 3600_000);
+      session.expires_at = slid < session.max_expires_at ? slid : session.max_expires_at;
+      return emptyResult([{ expires_at: session.expires_at }]);
     }
 
     /* -------------------- lectura de administración ---------------------- */

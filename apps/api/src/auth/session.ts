@@ -1,7 +1,8 @@
 import crypto from 'node:crypto';
 import type { FastifyReply } from 'fastify';
+import type { Pool } from 'pg';
 import type { AuthUser, Role, StreamSessionReason } from '@geokontrol/core';
-import type { DbClient } from '../db.js';
+import { withTransaction, type DbClient } from '../db.js';
 
 export const SESSION_COOKIE_NAME = 'gk_session';
 export const SLIDING_TTL_HOURS = 12;
@@ -70,12 +71,18 @@ export interface AuthenticatedSession {
   expiresAt: Date;
 }
 
+/** Resultado del predicado único de sesión. */
+export type SessionEvaluation =
+  | { session: AuthenticatedSession }
+  | { reason: 'revoked' | 'expired' };
+
 /** Resultado de validar una sesión sin deslizarla (`AD-33`). */
 export type PeekedSession =
-  | { session: AuthenticatedSession }
+  | SessionEvaluation
   | { reason: StreamSessionReason };
 
-interface SessionPeekRow {
+/** Fila completa de `sessions` unida a `users`, insumo único de la validación. */
+export interface SessionRow {
   session_id: string;
   revoked_at: Date | null;
   expires_at: Date;
@@ -89,51 +96,22 @@ interface SessionPeekRow {
 }
 
 /**
- * Valida la cookie **sin** extender la sesión y sin reescribir la cookie. Es la
- * lectura que usa el flujo abierto para revalidarse cada cinco minutos: un
- * flujo no mantiene viva una sesión (`AD-14`, `AD-33`).
- *
- * Devuelve el motivo del cierre para que el flujo pueda emitir `event: session`
- * con `revoked`, `expired` o `password_required` antes de cortar.
+ * Predicado único de sesión y mapeo a `AuthUser`. Primero distingue una sesión
+ * revocada (o de usuario inactivo) y después una vencida por `expires_at` o por
+ * el tope absoluto `max_expires_at`.
  */
-export async function peekSession(
-  db: DbClient,
-  rawToken: string,
-): Promise<PeekedSession> {
-  if (!rawToken) {
-    return { reason: 'expired' };
-  }
-
-  const tokenHash = hashSessionToken(rawToken);
-  const result = await db.query<SessionPeekRow>(
-    `SELECT s.id AS session_id,
-            s.revoked_at,
-            s.expires_at,
-            s.max_expires_at,
-            u.id AS user_id,
-            u.username,
-            u.full_name,
-            u.role,
-            u.must_change_password,
-            u.status AS user_status
-       FROM sessions s
-       JOIN users u ON u.id = s.user_id
-      WHERE s.token_hash = $1`,
-    [tokenHash],
-  );
-
-  const row = result.rows[0];
-  if (!row) {
-    return { reason: 'expired' };
-  }
+export function evaluateSession(
+  row: SessionRow,
+  now: number | Date = Date.now(),
+): SessionEvaluation {
   if (row.revoked_at !== null || row.user_status !== 'active') {
     return { reason: 'revoked' };
   }
 
-  const now = Date.now();
+  const nowMs = now instanceof Date ? now.getTime() : now;
   if (
-    new Date(row.expires_at).getTime() <= now ||
-    new Date(row.max_expires_at).getTime() <= now
+    new Date(row.expires_at).getTime() <= nowMs ||
+    new Date(row.max_expires_at).getTime() <= nowMs
   ) {
     return { reason: 'expired' };
   }
@@ -153,21 +131,62 @@ export async function peekSession(
   };
 }
 
-interface SessionLookupRow {
-  session_id: string;
-  expires_at: Date;
-  user_id: string;
-  username: string;
-  full_name: string;
-  role: Role;
-  must_change_password: boolean;
+/** Única consulta de lectura de la sesión por cookie; la evalúa `evaluateSession`. */
+async function loadSessionRow(
+  db: DbClient,
+  tokenHash: Buffer,
+  forUpdate = false,
+): Promise<SessionRow | null> {
+  const result = await db.query<SessionRow>(
+    `SELECT s.id AS session_id,
+            s.revoked_at,
+            s.expires_at,
+            s.max_expires_at,
+            u.id AS user_id,
+            u.username,
+            u.full_name,
+            u.role,
+            u.must_change_password,
+            u.status AS user_status
+       FROM sessions s
+       JOIN users u ON u.id = s.user_id
+      WHERE s.token_hash = $1${forUpdate ? ' FOR UPDATE OF s' : ''}`,
+    [tokenHash],
+  );
+  return result.rows[0] ?? null;
+}
+
+/**
+ * Valida la cookie **sin** extender la sesión y sin reescribir la cookie. Es la
+ * lectura que usa el flujo abierto para revalidarse cada cinco minutos: un
+ * flujo no mantiene viva una sesión (`AD-14`, `AD-33`).
+ *
+ * Devuelve el motivo del cierre para que el flujo pueda emitir `event: session`
+ * con `revoked`, `expired` o `password_required` antes de cortar.
+ */
+export async function peekSession(
+  db: DbClient,
+  rawToken: string,
+): Promise<PeekedSession> {
+  if (!rawToken) {
+    return { reason: 'expired' };
+  }
+
+  const row = await loadSessionRow(db, hashSessionToken(rawToken));
+  if (!row) {
+    return { reason: 'expired' };
+  }
+  return evaluateSession(row, Date.now());
 }
 
 /**
  * Validates the opaque session token and slides `expires_at` up to `max_expires_at`.
+ * La fila de sesión se bloquea (`FOR UPDATE OF s`) dentro de una transacción para
+ * que una revocación o desactivación concurrente espere y no se extienda una
+ * sesión ya inválida.
  */
 export async function authenticateAndSlideSession(
-  db: DbClient,
+  pool: Pool,
   rawToken: string,
 ): Promise<AuthenticatedSession | null> {
   if (!rawToken) {
@@ -175,54 +194,38 @@ export async function authenticateAndSlideSession(
   }
 
   const tokenHash = hashSessionToken(rawToken);
-  const result = await db.query<SessionLookupRow>(
-    `WITH valid_session AS (
-      SELECT s.id
-      FROM sessions s
-      JOIN users u ON u.id = s.user_id
-      WHERE s.token_hash = $1
-        AND s.revoked_at IS NULL
-        AND u.status = 'active'
-        AND s.expires_at > now()
-        AND s.max_expires_at > now()
-    ),
-    updated AS (
-      UPDATE sessions s
-      SET last_activity_at = now(),
-          expires_at = LEAST(now() + ($2 || ' hours')::interval, s.max_expires_at)
-      FROM valid_session vs
-      WHERE s.id = vs.id
-      RETURNING s.id, s.user_id, s.expires_at
-    )
-    SELECT
-      up.id AS session_id,
-      up.expires_at,
-      u.id AS user_id,
-      u.username,
-      u.full_name,
-      u.role,
-      u.must_change_password
-    FROM updated up
-    JOIN users u ON u.id = up.user_id`,
-    [tokenHash, String(SLIDING_TTL_HOURS)],
-  );
+  return withTransaction(pool, async (client) => {
+    const row = await loadSessionRow(client, tokenHash, true);
+    if (!row) {
+      return null;
+    }
 
-  const row = result.rows[0];
-  if (!row) {
-    return null;
-  }
+    const evaluated = evaluateSession(row, Date.now());
+    if (!('session' in evaluated)) {
+      return null;
+    }
 
-  return {
-    sessionId: row.session_id,
-    expiresAt: new Date(row.expires_at),
-    user: {
-      id: row.user_id,
-      username: row.username,
-      fullName: row.full_name,
-      role: row.role,
-      mustChangePassword: row.must_change_password,
-    },
-  };
+    // El cálculo de la nueva expiración (12 h con tope de 7 días) vive en SQL y
+    // solo se ejecuta tras una evaluación válida.
+    const updated = await client.query<{ expires_at: Date }>(
+      `UPDATE sessions
+          SET last_activity_at = now(),
+              expires_at = LEAST(now() + ($2 || ' hours')::interval, max_expires_at)
+        WHERE id = $1
+        RETURNING expires_at`,
+      [evaluated.session.sessionId, String(SLIDING_TTL_HOURS)],
+    );
+
+    const updatedRow = updated.rows[0];
+    if (!updatedRow) {
+      return null;
+    }
+
+    return {
+      ...evaluated.session,
+      expiresAt: new Date(updatedRow.expires_at),
+    };
+  });
 }
 
 export async function revokeSessionById(

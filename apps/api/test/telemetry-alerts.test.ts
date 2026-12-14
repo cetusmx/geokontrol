@@ -158,7 +158,7 @@ function createFakePool() {
 
     if (flat === 'BEGIN' || flat === 'COMMIT' || flat === 'ROLLBACK') return done([]);
 
-    if (flat.startsWith('WITH valid_session AS')) {
+    if (flat.startsWith('SELECT s.id AS session_id')) {
       const hash = params[0] as Buffer;
       const entry = Object.values(USERS).find((user) =>
         hashSessionToken(rawTokenByRole[user.role]!).equals(hash),
@@ -167,14 +167,21 @@ function createFakePool() {
       return done([
         {
           session_id: 'session-1',
+          revoked_at: null,
           expires_at: new Date(Date.now() + 60 * 60_000),
+          max_expires_at: new Date(Date.now() + 7 * 24 * 60 * 60_000),
           user_id: entry.id,
           username: entry.username,
           full_name: entry.full_name,
           role: entry.role,
           must_change_password: entry.must_change_password,
+          user_status: 'active',
         },
       ]);
+    }
+
+    if (flat.startsWith('UPDATE sessions SET last_activity_at = now(),')) {
+      return done([{ expires_at: new Date(Date.now() + 12 * 60 * 60_000) }]);
     }
 
     if (flat.startsWith('SELECT count(*)::text AS activa FROM alerts')) {

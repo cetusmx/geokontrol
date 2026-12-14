@@ -8,6 +8,7 @@ import {
   clearSessionCookie,
   peekSession,
   setSessionCookie,
+  type AuthenticatedSession,
 } from './session.js';
 
 declare module 'fastify' {
@@ -72,9 +73,10 @@ export const authPlugin = fp<AuthPluginOptions>(async (fastify, options) => {
       throw new AppError(401, ERROR_CODES.UNAUTHORIZED, 'Sesión no iniciada o expirada.');
     }
 
-    // El flujo valida sin *sliding* y sin reescribir la cookie: una conexión
-    // abierta no extiende la sesión (AD-14, AD-33).
+    let session: AuthenticatedSession;
     if (routeConfig?.auth === 'session_peek') {
+      // El flujo valida sin *sliding* y sin reescribir la cookie: una conexión
+      // abierta no extiende la sesión (AD-14, AD-33).
       const peeked = await peekSession(options.pool, rawToken);
       if (!('session' in peeked)) {
         // La cookie vencida se borra al conectar: el navegador no vuelve a
@@ -82,39 +84,22 @@ export const authPlugin = fp<AuthPluginOptions>(async (fastify, options) => {
         clearSessionCookie(reply, options.cookieSecure);
         throw new AppError(401, ERROR_CODES.UNAUTHORIZED, 'Tu sesión expiró o fue revocada.');
       }
-      request.authUser = peeked.session.user;
-      request.sessionId = peeked.session.sessionId;
-      request.sessionToken = rawToken;
-
-      if (peeked.session.user.mustChangePassword && !routeConfig?.allowMustChangePassword) {
-        throw new AppError(
-          403,
-          ERROR_CODES.PASSWORD_CHANGE_REQUIRED,
-          'Debes cambiar tu contraseña temporal antes de continuar.',
-        );
+      session = peeked.session;
+    } else {
+      const slid = await authenticateAndSlideSession(options.pool, rawToken);
+      if (!slid) {
+        clearSessionCookie(reply, options.cookieSecure);
+        throw new AppError(401, ERROR_CODES.UNAUTHORIZED, 'Tu sesión expiró o fue revocada.');
       }
-
-      if (routeConfig?.roles && !routeConfig.roles.includes(peeked.session.user.role)) {
-        throw new AppError(
-          403,
-          ERROR_CODES.FORBIDDEN,
-          'No tienes permiso para acceder a este recurso.',
-        );
-      }
-      return;
+      setSessionCookie(reply, rawToken, slid.expiresAt, options.cookieSecure);
+      session = slid;
     }
 
-    const session = await authenticateAndSlideSession(options.pool, rawToken);
-    if (!session) {
-      clearSessionCookie(reply, options.cookieSecure);
-      throw new AppError(401, ERROR_CODES.UNAUTHORIZED, 'Tu sesión expiró o fue revocada.');
-    }
-
-    setSessionCookie(reply, rawToken, session.expiresAt, options.cookieSecure);
     request.authUser = session.user;
     request.sessionId = session.sessionId;
     request.sessionToken = rawToken;
 
+    // Guarda única para ambas ramas: contraseña temporal obligatoria y roles.
     if (session.user.mustChangePassword && !routeConfig?.allowMustChangePassword) {
       throw new AppError(
         403,
