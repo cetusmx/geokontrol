@@ -25,7 +25,7 @@ El viaje se cierra solo al volver al corralón dentro de la compuerta, o a mano 
 - **E05-REQ-48 — Cierre manual:** WHEN el supervisor cierra un viaje `en_curso`, el sistema shall registrar autor, hora y motivo.
 - **E05-REQ-49 — Cierre no permitido:** IF el viaje no está `en_curso`, THEN el sistema shall rechazar el cierre con `409 TRIP_NOT_CLOSABLE`.
 - **E05-REQ-50 — Hora del cierre manual:** IF la hora indicada es anterior a la salida o futura, THEN el sistema shall rechazarla con `400 VALIDATION_ERROR` sobre el campo.
-- **E05-REQ-51 — Cierre automático:** WHEN la unidad permanece cinco minutos con dos puntos en el corralón, el sistema shall cerrar el viaje en curso.
+- **E05-REQ-51 - Cierre automático:** WHEN la unidad permanece cinco minutos con dos puntos en el corralón y hay evidencia de que estaba fuera al arrancar (una `salida` en `[started_at − 1 s, hecho juzgado]`, o la última `salida` anterior a `started_at + 1 s` sin `entrada` intermedia hasta `started_at + histéresis`), el sistema shall cerrar el viaje en curso si el hecho alcanza la compuerta de E05-REQ-53.
 - **E05-REQ-52 — Hora del hecho:** WHEN el cierre es automático, el sistema shall fecharlo con la hora de origen del punto y sin autor.
 - **E05-REQ-53 — Compuerta del regreso:** IF la entrada al corralón es anterior a la compuerta, THEN el sistema shall abrir `cierre_sugerido` y no cerrar.
 - **E05-REQ-54 — Viaje que no vuelve:** WHEN pasan dos horas del regreso planeado sin cierre ni sugerencia activa, el sistema shall abrir `viaje_sin_cerrar`.
@@ -52,7 +52,7 @@ El viaje se cierra solo al volver al corralón dentro de la compuerta, o a mano 
 | E05-REQ-48 | Supervisor cierra con motivo | `closed_at`, `closed_by` y `dispatch_events:trip_closed` con el motivo | Integración (PostgreSQL) |
 | E05-REQ-49 | Cierre manual de un viaje `asignado` | `409 TRIP_NOT_CLOSABLE` y el viaje intacto | Test negativo |
 | E05-REQ-50 | `closedAt` anterior a `started_at` y `closedAt` futuro | `400 VALIDATION_ERROR` con `fields.closedAt` | Test negativo |
-| E05-REQ-51 | Dos puntos en el corralón separados cinco minutos, dentro de la compuerta | Viaje `cerrado` sin endpoint y sin bitácora | Integración (PostgreSQL) |
+| E05-REQ-51 | Dos puntos en el corralón separados cinco minutos, con `salida` previa que pruebe que estaba fuera al arrancar, dentro de la compuerta | Viaje `cerrado` sin endpoint y sin bitácora | Integración (PostgreSQL) |
 | E05-REQ-52 | Cierre automático | `closed_at` igual a la hora de origen del punto que completó la evidencia, `closed_by` nulo | Integración (PostgreSQL) |
 | E05-REQ-53 | Entrada al corralón 40 min antes del regreso planeado en un viaje de 2 h | Alerta `cierre_sugerido` abierta y el viaje sigue `en_curso` | Integración (PostgreSQL) |
 | E05-REQ-53 | Entrada al corralón a 50 min del regreso planeado en un viaje de 2 h | El viaje cierra: la compuerta es `planned_return_at - max(30 min, 10 %)` | Integración (PostgreSQL) |
@@ -85,3 +85,5 @@ Verify: Un viaje de dos horas que vuelve cuarenta minutos antes del regreso plan
 - Assumption: la ventana de reconciliación y la cobertura mínima se leen de `company_settings` con los valores provisionales del diseño (72 h y 80 %); si el dueño firma otros, no hay migración ni historia nueva.
 - Decision: 2026-12-11 - La entrega a producción del stack completo -Traccar, worker, api, web y proxy con su `Caddyfile`- se valida con esta historia, por ser la última de la épica; no hay historia de despliegue aparte.
 - Decision: 2026-12-13 — cerrada en `done` por el dueño. Verificación de esta corrida sobre `0f5b1b8` a las 15:16 locales: `@geokontrol/core` 23/23, `@geokontrol/telemetry` 146/146, `@geokontrol/worker` 50/50, `@geokontrol/api` 263/263 contra PostgreSQL 18 desechable y `@geokontrol/web` 185/185, con `pnpm -r typecheck` limpio y sin ningún rojo (la prueba de E02 que dependía de la hora pasó en esta corrida). De las dos revisiones quedaron 40 hallazgos: 27 corregidos, 4 diferidos con su razón en `deferred-work.md` (punto atrasado que produce la entrada al corralón, coste del recálculo por punto, limpieza de `unit_geofence_state` y alertas de demora que sobreviven al cierre) y 9 descartados.
+
+- Decision: 2026-12-14 — `E05-REQ-51` y su fila de verificación se reconcilian con lo construido: el cierre automático exige la evidencia de salida (`hasCorralonExit` con sus dos ventanas) y la compuerta; se corrige la redacción que hablaba solo de permanencia.

@@ -58,3 +58,5 @@ Verify: una regla de sesión se cambia en un solo lugar y las dos lecturas la ob
 - Origen: retrospectiva de E05, duplicación medida (14 líneas idénticas en el plugin y ~45 equivalentes en `session.ts`).
 - Toca autenticación: el arreglo debe mantener las aserciones actuales sin reescribirlas, y su prueba fuerte es una regla que solo existe en un sitio.
 - Es el cuarto ticket de la tanda: después de las correcciones funcionales y antes del refactor grande.
+
+- Decision: 2026-12-14 — cerrado en `done` sobre `ad87fbb`. Verificación propia: API 296/297 (único rojo el de reloj de E02, 11:21), core 23/23, `pnpm -r typecheck` limpio. `evaluateSession` compartido por los dos caminos, el deslizamiento con `FOR UPDATE OF s` dentro de transacción y una sola guarda de roles y contraseña en el plugin; las aserciones existentes no se reescribieron.

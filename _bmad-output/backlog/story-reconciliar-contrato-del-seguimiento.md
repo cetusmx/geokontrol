@@ -59,3 +59,5 @@ Verify: cualquier constructor que lea el contrato encuentra las rutas, las migra
 - Origen: retrospectiva de E05 y seguimiento de las 16 acciones de E09 (acción 15, nunca aterrizada).
 - Requiere una persona: el arquitecto decide la redacción de `AD-34` y del contrato de E02; el resto es mecánico.
 - Es el tercer ticket de la tanda y debe cerrarse dentro de esta misma entrega, no en la siguiente épica.
+
+- Decision: 2026-12-14 — cerrado en `done` sobre `603b3e7`. Verificación propia: ambos `contract.yaml` parsean como YAML, `git grep` sin `CORRALON_NOT_CONFIGURED` en código, core 23/23 y API 296/297 con el único rojo `supports E02-S5 trip life cycle` (reloj, 11:21). Lo que el ticket dejó fuera —el predicado de salida del cierre automático, que contradecía el AC legado de `E05-REQ-51`— se reconcilió en la misma fecha: trigger del contrato y redacción de `E05-REQ-51` en la épica y en la historia 5.5, con su `Decision:`.

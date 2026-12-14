@@ -445,7 +445,7 @@ automation:
       call: "startTripByUnit (en proceso desde apps/api; por contrato interno desde apps/worker)"
       idempotent: true
     close:
-      trigger: "entrada sostenida al corralón: 2 puntos y 5 min de permanencia, de cualquier fuente; la ignición no participa"
+      trigger: "entrada sostenida al corralón: 2 puntos y 5 min de permanencia, de cualquier fuente (la ignición no participa), con evidencia de que la unidad estaba fuera al arrancar: una salida del corralón en [started_at − 1 s, hecho juzgado], o la última salida anterior a started_at + 1 s sin entrada intermedia hasta started_at + histéresis (5 min); sin esa evidencia no cierra ni sugiere"
       gate: "solo cierra si origin_time >= planned_return_at - max(30 min, 10 % de la duración planeada); por debajo abre cierre_sugerido"
       writer: "closeTrip, una sola función; closed_by NULL y sin dispatch_events"
       closed_at: "origin_time del punto que completó la evidencia"

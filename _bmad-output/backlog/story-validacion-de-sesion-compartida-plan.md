@@ -3,7 +3,7 @@ title: 'Una sola validación de sesión y una sola guarda en el plugin'
 type: refactor
 ticket: story-validacion-de-sesion-compartida
 created: '2026-12-14'
-status: built
+status: done
 baseline_revision: '2ce7409b8285a12e54f2d2be65a880b91e9b2f70'
 route: full
 route_source: auto

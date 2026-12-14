@@ -3,7 +3,7 @@ title: 'Reconciliar el contrato del seguimiento con lo entregado'
 type: chore
 ticket: 'story-reconciliar-contrato-del-seguimiento'
 created: '2026-12-14'
-status: built
+status: done
 baseline_revision: '2ce7409b8285a12e54f2d2be65a880b91e9b2f70'
 route: oneshot
 route_source: auto
