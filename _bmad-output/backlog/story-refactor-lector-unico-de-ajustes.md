@@ -10,7 +10,7 @@ context:
   - "packages/telemetry/src/geofences.ts"
   - "packages/telemetry/src/verdict.ts"
   - "apps/worker/src/daily.ts"
-after: []
+after: [story-refactor-geocercas-por-responsabilidad, story-refactor-trabajos-del-worker-por-archivo]
 ---
 
 # Un solo lector de los parámetros del seguimiento
@@ -51,6 +51,6 @@ Verify: hay una sola función que lee los parámetros, con una sola política de
 
 ## Notes
 
-- Parte 5 de las seis del refactor dividido. Hacerla **después** de la parte 1 (geocercas) y de la parte 2 (trabajos): toca los archivos que esas dos parten y, si va antes, se mueve dos veces.
+- Parte 5 de las seis del refactor dividido. Tiene `after` a la parte 1 (geocercas) y la parte 2 (trabajos): el lector único vive en los módulos que esas dos crean y sus consumidores son esos archivos; si corriera antes, se movería dos veces.
 - No incluye los lectores de despacho ni los de administración (E02/E09): se quedan como están; este ticket es de los seis parámetros del seguimiento.
 - Si al unificar aparece un caso donde la política vieja aceptaba un 0 que el veredicto rechazaba, no es un cambio de comportamiento a esconder: el `CHECK` de la base y la API ya lo impiden, y la prueba unitaria debe cubrirlo.
