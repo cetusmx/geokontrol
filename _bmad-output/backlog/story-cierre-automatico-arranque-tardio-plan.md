@@ -3,7 +3,7 @@ title: 'El cierre automático cubre el arranque manual tardío'
 type: feature
 ticket: story-cierre-automatico-arranque-tardio
 created: '2026-12-14'
-status: built
+status: done
 baseline_revision: '1232cf00e15ec1f73768dfe14adb82547e646f61'
 route: full
 route_source: auto
