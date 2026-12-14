@@ -8596,13 +8596,26 @@ describe.skipIf(!TEST_DB_URL)('PostgreSQL 18 integration & concurrency suite', (
       operatorId = operator.rows[0]!.id;
 
       // El corralón de esta suite, en el centro de distribución de la prueba.
+      // Idempotente: un filtro (`-t`) puede volver a ejecutar el bloque y la
+      // clave única del corralón activo no admite un segundo insert.
       const corralon = await pool.query<{ id: string }>(
         `INSERT INTO geofences (kind, name, lat, lng, radius_m)
          VALUES ('corralon', 'Corralón de cierre', $1, $2, 200)
+         ON CONFLICT DO NOTHING
          RETURNING id`,
         [CENTER.lat, CENTER.lng],
       );
-      corralonId = corralon.rows[0]!.id;
+      corralonId =
+        corralon.rows[0]?.id ??
+        (
+          await pool.query<{ id: string }>(
+            `SELECT id
+               FROM geofences
+              WHERE kind = 'corralon' AND is_active
+              ORDER BY id
+              LIMIT 1`,
+          )
+        ).rows[0]!.id;
       const center = await pool.query(`SELECT 1 FROM company_settings WHERE id = 1`);
       if (center.rows.length === 0) {
         await pool.query(`INSERT INTO company_settings (id) VALUES (1)`);
@@ -9466,6 +9479,86 @@ describe.skipIf(!TEST_DB_URL)('PostgreSQL 18 integration & concurrency suite', (
         exitId: expect.any(String),
         exitOriginTime: newExit.toISOString(),
       });
+    });
+
+    it('no cierra ni sugiere si la estancia se completó dentro de la histéresis (REQ-01, REQ-03)', async () => {
+      const { unitId } = await createUnitWithDevice('CIE-31');
+      const startedAt = new Date(Date.now() - 4 * HOUR);
+      const tripId = await createTrip({
+        unitId,
+        plannedDepartureAt: startedAt,
+        plannedReturnAt: new Date(Date.now() - HOUR),
+        startedAt,
+      });
+      // La salida del viaje anterior y la vuelta al patio dos minutos antes del
+      // arranque manual. La fila `entrada` se completa con el punto que cierra
+      // los cinco minutos de permanencia, tres minutos después del arranque:
+      // sin la ventana de histéresis quedaría fuera y la salida vieja pasaría.
+      await addCorralonExit(unitId, null, new Date(startedAt.getTime() - 10 * 60_000));
+      await addCorralonEntry(unitId, null, new Date(startedAt.getTime() + 3 * 60_000));
+      // El regreso que se juzga, ya dentro de la compuerta.
+      await addCorralonEntry(unitId, tripId, new Date(Date.now() - 20 * 60_000));
+
+      const logs: Array<Record<string, unknown>> = [];
+      await runPendingCloseCheck({ pool, log: (event) => logs.push(event) });
+
+      expect(logs).toContainEqual({
+        event: 'telemetry_pending_close_skipped',
+        tripId,
+        unitId,
+        reason: 'no_exit',
+      });
+      expect(await tripRow(tripId)).toMatchObject({ status: 'en_curso', closed_at: null });
+      expect(await verdictOf(tripId)).toBeNull();
+      const suggested = await pool.query(
+        `SELECT 1 FROM alerts
+          WHERE type = 'cierre_sugerido' AND status = 'activa' AND trip_id = $1`,
+        [tripId],
+      );
+      expect(suggested.rows).toHaveLength(0);
+
+      await closeForCleanup(tripId);
+    });
+
+    it('no sugiere el cierre con una estancia completada dentro de la histéresis (REQ-01, REQ-03)', async () => {
+      const { unitId, imei } = await createUnitWithDevice('CIE-32');
+      const startedAt = new Date(Date.now() - 10 * 60_000);
+      const tripId = await createTrip({
+        unitId,
+        plannedDepartureAt: startedAt,
+        // El regreso planeado queda lejos: el punto aún no alcanza la compuerta.
+        plannedReturnAt: new Date(Date.now() + HOUR),
+        startedAt,
+      });
+      // El viaje anterior dejó la unidad fuera. Vuelve dos minutos antes del
+      // arranque; la fila `entrada` se completa cinco minutos después de la
+      // vuelta —tres minutos después del arranque— y bloquea esa salida vieja.
+      await addCorralonExit(unitId, null, new Date(startedAt.getTime() - 10 * 60_000));
+      await push(forwarded(new Date(startedAt.getTime() - 2 * 60_000).toISOString(), imei));
+      await push(forwarded(new Date(startedAt.getTime() + 3 * 60_000).toISOString(), imei));
+      await push(forwarded(new Date(startedAt.getTime() + 5 * 60_000).toISOString(), imei));
+
+      expect((await tripRow(tripId)).status).toBe('en_curso');
+      const suggested = await pool.query(
+        `SELECT 1 FROM alerts
+          WHERE type = 'cierre_sugerido' AND status = 'activa' AND trip_id = $1`,
+        [tripId],
+      );
+      expect(suggested.rows).toHaveLength(0);
+      const entry = await pool.query<{ origin_time: Date }>(
+        `SELECT origin_time
+           FROM geofence_events
+          WHERE unit_id = $1 AND geofence_kind = 'corralon' AND event = 'entrada'
+          ORDER BY origin_time ASC`,
+        [unitId],
+      );
+      // La fila quedó fechada al completar la permanencia, no al regreso.
+      expect(entry.rows).toHaveLength(1);
+      expect(entry.rows[0]!.origin_time.toISOString()).toBe(
+        new Date(startedAt.getTime() + 3 * 60_000).toISOString(),
+      );
+
+      await closeForCleanup(tripId);
     });
 
     it('excluye el veredicto al concluir una cancelación que deja el viaje sin paradas (E05-REQ-57)', async () => {

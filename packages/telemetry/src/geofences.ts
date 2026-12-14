@@ -258,9 +258,11 @@ async function saveState(
 
 /**
  * Escribe el cruce como evidencia. La llave de idempotencia incluye la hora de
- * origen, así que el `entrada` del corralón se ancla al inicio de la estancia
- * (`since`) y no al punto que completó la evidencia: volver a evaluar el mismo
- * cruce no agrega una fila (`E05-REQ-26`).
+ * origen, así que volver a evaluar el mismo cruce no agrega una fila
+ * (`E05-REQ-26`). En el corralón la fila `entrada` se fecha con el punto que
+ * completó la permanencia —el mismo `originTime` que recibe esta función—, no
+ * con el inicio de la estancia: el `since` solo sirve para decidir si la
+ * permanencia ya se cumplió.
  */
 async function insertEvent(
   client: TelemetryQueryable,
@@ -490,7 +492,10 @@ export interface CorralonExitEvidence {
  *   tardío: la unidad ya estaba fuera cuando el viaje arrancó, así que la salida
  *   que abrió esa ausencia —la del viaje anterior, en el reloj— sí justifica el
  *   regreso de este. No tiene borde inferior a propósito: lo que la acota es la
- *   `entrada` que prueba que la unidad volvió, no una antigüedad. Una `entrada`
+ *   `entrada` que prueba que la unidad volvió, no una antigüedad. La `entrada`
+ *   se fecha con el punto que completa la permanencia, así que su borde superior
+ *   llega hasta `started_at + GEOFENCE_HYSTERESIS_MINUTES`: una vuelta minutos
+ *   antes del arranque también cuenta como intermedia (`REQ-01`). Una `entrada`
  *   entre la salida y el arranque dice que la unidad estaba dentro al salir y
  *   esa salida no vale (`REQ-02`).
  *
@@ -532,7 +537,7 @@ export async function hasCorralonExit(
                    AND i.geofence_kind = 'corralon'
                    AND i.event = 'entrada'
                    AND i.origin_time > e.origin_time
-                   AND i.origin_time <= $4
+                   AND i.origin_time <= $5
               )
      )
      SELECT id, origin_time
@@ -546,6 +551,9 @@ export async function hasCorralonExit(
       options.notAfter,
       // Borde superior de la ausencia: el arranque más la misma tolerancia.
       new Date(options.startedAt.getTime() + CORRALON_EXIT_TOLERANCE_MS),
+      // La `entrada` intermedia se fecha al completar la permanencia, así que su
+      // borde llega hasta la histéresis después del arranque (`REQ-01`).
+      new Date(options.startedAt.getTime() + GEOFENCE_HYSTERESIS_MINUTES * 60_000),
     ],
   );
   const row = exit.rows[0];

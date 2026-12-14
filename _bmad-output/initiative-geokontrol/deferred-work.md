@@ -200,3 +200,11 @@
 - source_plan: `_bmad-output/backlog/story-cierre-automatico-arranque-tardio-plan.md`
   summary: La evidencia de `entrada` se escribe al completar la permanencia de cinco minutos, así que una vuelta al patio minutos antes de un arranque manual queda registrada después de `started_at + 1 s` y la ausencia vigente puede aceptar la salida del viaje anterior.
   evidence: `evaluateCorralon` inserta la fila `entrada` con la hora del punto que completa la histéresis (`GEOFENCE_HYSTERESIS_MINUTES = 5`), no con el inicio de la estancia; la regla de `REQ-02` compara contra la hora de la fila. Con la unidad de vuelta a las 09:58, el arranque manual a las 10:00 y la fila `entrada` a las 10:03, el `NOT EXISTS` de la candidata B no ve la entrada intermedia y acepta una `salida` de las 08:00. Se resuelve mirando el `since` de `unit_geofence_state` o ampliando la cota por la histéresis; decide el dueño porque cambia la regla acordada.
+
+- source_plan: `_bmad-output/backlog/story-cierre-ausencia-con-histeteresis-plan.md`
+  summary: La ventana de histéresis supone que la fila `entrada` se completa dentro de los cinco minutos; con una cadencia de reporte más dispersa la fila cae después de `started_at + 5 min` y la salida vieja vuelve a pasar.
+  evidence: `evaluateCorralon` exige dos puntos y cinco minutos desde `since` y fecha la fila con el punto que completa la condición; si el siguiente punto tarda más de la histéresis (dispositivo intermitente o cadencia de 300 s), una vuelta dos minutos antes del arranque puede escribir la entrada después de `started_at + 5 min`. La regla acordada usa la cota por fila; la alternativa sería leer el `since` de `unit_geofence_state`.
+
+- source_plan: `_bmad-output/backlog/story-cierre-ausencia-con-histeteresis-plan.md`
+  summary: Un regreso con un solo punto dentro del radio no escribe fila `entrada`, así que la histéresis no puede bloquear la salida del viaje anterior.
+  evidence: la fila `entrada` del corralón exige `evidence_count >= 2` además de los cinco minutos; si el localizador se apaga al volver al patio, no hay fila y la candidata B acepta la salida vieja. Es una limitación de la evidencia previa a este ticket; cubrirla exige cambiar la histéresis de entrada o registrar la estancia con un punto.

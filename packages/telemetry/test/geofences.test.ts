@@ -242,6 +242,9 @@ function createFake(options: FakeOptions = {}) {
       const from = asMs(params[1]);
       const to = asMs(params[2]);
       const startBound = asMs(params[3]);
+      // La `entrada` intermedia se fecha al completar la permanencia: su ventana
+      // llega hasta la histéresis después del arranque (`REQ-01`).
+      const entryBound = asMs(params[4]);
       const exits = state.events.filter(
         (event) =>
           event.unit_id === unitId &&
@@ -255,7 +258,7 @@ function createFake(options: FakeOptions = {}) {
             event.geofence_kind === 'corralon' &&
             event.event === 'entrada' &&
             event.origin_time.getTime() > exit.origin_time.getTime() &&
-            event.origin_time.getTime() <= startBound,
+            event.origin_time.getTime() <= entryBound,
         );
       const chosen = exits
         .filter((exit) => {
@@ -932,6 +935,104 @@ describe('evaluateGeofences — compuerta del regreso (E05-REQ-51..53)', () => {
     expect(fake.activeAlerts()).toHaveLength(0);
   });
 
+  it('no cierra ni sugiere si la entrada intermedia se escribe dentro de la histéresis', async () => {
+    // La unidad volvió dos minutos antes del arranque manual y la fila `entrada`
+    // se completó tres minutos después (histéresis de cinco): sin la ventana de
+    // histéresis esa entrada quedaría fuera y la salida vieja pasaría (`REQ-01`,
+    // `REQ-03`).
+    const manualStart = new Date('2026-12-11T20:30:00.000Z');
+    const fake = createFake({
+      trip: corridorTrip({
+        status: 'en_curso',
+        planned_departure_at: departed,
+        planned_return_at: returning,
+        started_at: manualStart,
+      }),
+      events: [
+        corralonExit(new Date(manualStart.getTime() - 10 * 60_000)),
+        {
+          unit_id: UNIT,
+          trip_id: null,
+          geofence_kind: 'corralon',
+          geofence_key: `corralon:${CORRALON}`,
+          event: 'entrada',
+          // El punto que completó la permanencia de la vuelta, no el regreso.
+          origin_time: new Date(manualStart.getTime() + 3 * 60_000),
+          point_id: 'entry-inside-hysteresis',
+        },
+      ],
+      states: [
+        {
+          key: `corralon:${CORRALON}`,
+          inside: true,
+          // La unidad ya estaba dentro al arrancar: volvió dos minutos antes.
+          since: new Date(manualStart.getTime() - 2 * 60_000),
+          evidence_count: 1,
+        },
+      ],
+    });
+    const point = new Date(manualStart.getTime() + 5 * 60_000);
+
+    const result = await evaluateGeofences(fake, pointAt(point), { appTimezone: TZ });
+
+    expect(result.closeTrip).toBeNull();
+    expect(fake.activeAlerts()).toHaveLength(0);
+  });
+
+  it('trata el borde de la histéresis como inclusivo', async () => {
+    const manualStart = new Date('2026-12-11T20:30:00.000Z');
+    const build = (entryAt: Date) =>
+      createFake({
+        trip: corridorTrip({
+          status: 'en_curso',
+          planned_departure_at: departed,
+          planned_return_at: returning,
+          started_at: manualStart,
+        }),
+        events: [
+          corralonExit(new Date(manualStart.getTime() - 10 * 60_000)),
+          {
+            unit_id: UNIT,
+            trip_id: null,
+            geofence_kind: 'corralon',
+            geofence_key: `corralon:${CORRALON}`,
+            event: 'entrada',
+            origin_time: entryAt,
+            point_id: `entry-${entryAt.getTime()}`,
+          },
+        ],
+        states: [
+          {
+            key: `corralon:${CORRALON}`,
+            inside: true,
+            since: new Date(manualStart.getTime() - 2 * 60_000),
+            evidence_count: 1,
+          },
+        ],
+      });
+
+    // Justo en el borde entra en la ventana: la estancia está bloqueada.
+    const blocked = build(new Date(manualStart.getTime() + 5 * 60_000));
+    const blockedResult = await evaluateGeofences(
+      blocked,
+      pointAt(new Date('2026-12-11T21:00:00.000Z')),
+      { appTimezone: TZ },
+    );
+    expect(blockedResult.closeTrip).toBeNull();
+    expect(blocked.activeAlerts()).toHaveLength(0);
+
+    // Un milisegundo después ya no es intermedia: la salida vieja vale y el
+    // punto, antes de la compuerta, abre la sugerencia.
+    const accepted = build(new Date(manualStart.getTime() + 5 * 60_000 + 1));
+    const acceptedResult = await evaluateGeofences(
+      accepted,
+      pointAt(new Date('2026-12-11T21:00:00.000Z')),
+      { appTimezone: TZ },
+    );
+    expect(acceptedResult.closeTrip).toBeNull();
+    expect(accepted.activeAlerts()).toHaveLength(1);
+  });
+
   it('no abre una segunda sugerencia en la misma estancia tras un falso positivo', async () => {
     const fake = createFake({
       trip: twoHourTrip(),
@@ -1089,7 +1190,7 @@ describe('hasCorralonExit — el predicado único del regreso (REQ-01)', () => {
     };
   }
 
-  it('consulta las dos candidatas, la entrada intermedia y los cuatro parámetros', async () => {
+  it('consulta las dos candidatas, la entrada intermedia y los cinco parámetros', async () => {
     const exitAt = new Date('2026-12-11T20:05:00.000Z');
     const client = stubClient([{ id: 'exit-1', origin_time: exitAt }]);
     const startedAt = new Date('2026-12-11T20:00:00.000Z');
@@ -1122,15 +1223,18 @@ describe('hasCorralonExit — el predicado único del regreso (REQ-01)', () => {
     expect(flat).toContain('NOT EXISTS');
     expect(flat).toContain("i.event = 'entrada'");
     expect(flat).toContain('i.origin_time > e.origin_time');
-    expect(flat).toContain('i.origin_time <= $4');
+    // La `entrada` intermedia se fecha al completar la permanencia: su ventana
+    // llega hasta la histéresis después del arranque, no hasta el segundo.
+    expect(flat).toContain('i.origin_time <= $5');
     expect(flat).toContain('ORDER BY origin_time DESC LIMIT 1');
-    // El borde de hoy lleva un segundo menos y el de la ausencia uno más: la
-    // misma tolerancia de reloj, hacia cada lado del arranque.
+    // El borde de hoy lleva un segundo menos y el de la ausencia uno más; la
+    // entrada intermedia llega hasta la histéresis después del arranque.
     expect(client.calls[0]!.params).toEqual([
       UNIT,
       new Date(startedAt.getTime() - 1_000),
       notAfter,
       new Date(startedAt.getTime() + 1_000),
+      new Date(startedAt.getTime() + 5 * 60_000),
     ]);
   });
 

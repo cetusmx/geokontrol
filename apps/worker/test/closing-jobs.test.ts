@@ -119,6 +119,8 @@ function createFake(options: FakeOptions = {}) {
     exitChecks: [] as Array<{ unitId: string; from: Date; to: Date }>,
     /** Borde superior de la ausencia vigente: `started_at + 1 s`. */
     exitStartBounds: [] as Date[],
+    /** Borde superior de la entrada intermedia: `started_at + histéresis`. */
+    exitEntryBounds: [] as Date[],
     seq: 0,
     writes: [] as string[],
     events: [] as unknown[][],
@@ -180,14 +182,18 @@ function createFake(options: FakeOptions = {}) {
       const from = asDate(params[1]);
       const to = asDate(params[2]);
       const startBound = asDate(params[3]);
+      // La `entrada` intermedia se fecha al completar la permanencia: su ventana
+      // llega hasta la histéresis después del arranque (`REQ-01`).
+      const entryBound = asDate(params[4]);
       state.exitChecks.push({ unitId, from, to });
       state.exitStartBounds.push(startBound);
+      state.exitEntryBounds.push(entryBound);
       const hasEntryBetween = (at: Date) =>
         state.entries.some(
           (entry) =>
             entry.unitId === unitId &&
             entry.at.getTime() > at.getTime() &&
-            entry.at.getTime() <= startBound.getTime(),
+            entry.at.getTime() <= entryBound.getTime(),
         );
       const chosen = state.exits
         .filter((exit) => {
@@ -563,6 +569,44 @@ describe('runPendingCloseCheck — cierre automático perdido (E05-REQ-51)', () 
       skippedNoExit: 1,
       skippedTrips: 0,
     });
+    expect(fake.trips[0]).toMatchObject({ status: 'en_curso', closed_at: null });
+    expect(fake.writes).not.toContain('close');
+    expect(fake.writes).not.toContain('verdict');
+    expect(logs).toContainEqual({
+      event: 'telemetry_pending_close_skipped',
+      tripId: TRIP,
+      unitId: UNIT,
+      reason: 'no_exit',
+    });
+  });
+
+  it('bloquea la ausencia si la entrada se completó dentro de la histéresis (REQ-01, REQ-03)', async () => {
+    // La unidad volvió dos minutos antes del arranque y la fila `entrada` se
+    // completó tres minutos después: sin la ventana de histéresis quedaría fuera
+    // y la salida vieja pasaría como evidencia.
+    const fake = createFake({
+      trips: [enCursoTrip()],
+      pendingClose: { originTime: entered, startedAt },
+      exits: [{ at: new Date(startedAt.getTime() - 10 * 60_000), unitId: UNIT }],
+      entries: [{ at: new Date(startedAt.getTime() + 3 * 60_000), unitId: UNIT }],
+    });
+    const logs: Array<Record<string, unknown>> = [];
+
+    const result = await runPendingCloseCheck({
+      pool: poolOf(fake),
+      now: NOW,
+      log: (event) => logs.push(event),
+    });
+
+    expect(result).toMatchObject({
+      candidates: 1,
+      closed: 0,
+      skippedNoExit: 1,
+      skippedTrips: 0,
+    });
+    // La ventana de la entrada intermedia viaja como quinto parámetro: la
+    // histéresis después del arranque, no el segundo de la tolerancia.
+    expect(fake.exitEntryBounds).toEqual([new Date(startedAt.getTime() + 5 * 60_000)]);
     expect(fake.trips[0]).toMatchObject({ status: 'en_curso', closed_at: null });
     expect(fake.writes).not.toContain('close');
     expect(fake.writes).not.toContain('verdict');
