@@ -224,3 +224,7 @@
 - source_plan: `_bmad-output/backlog/story-refactor-geocercas-por-responsabilidad-plan.md`
   summary: Dividir `packages/telemetry/test/geofences.test.ts` por responsabilidad.
   evidence: el plan deja opcional partir la suite de 1,769 líneas; el refactor solo separó los módulos de producción en `packages/telemetry/src/geofences/` y conservó la suite intacta para mantener los 159 casos de telemetría sin cambios. La suite sigue mezclando corralón, compuerta, corredor, paradas, demora y arranque en un solo archivo.
+
+- source_plan: `_bmad-output/backlog/story-refactor-trabajos-del-worker-por-archivo-plan.md`
+  summary: Dividir las suites de pruebas del worker (`daily.test.ts` y `closing-jobs.test.ts`) por trabajo, en espejo de `apps/worker/src/jobs/`.
+  evidence: el refactor dejó un archivo de producción por trabajo en `apps/worker/src/jobs/`, pero las pruebas siguen agrupadas en dos archivos de 658 y 937 líneas que importan `../src/daily.js` a propósito para no cambiar sus imports ni los dobles por coincidencia de SQL; el ticket no pidió partir la suite y conservar los 60 casos intactos mantiene el foco del cambio.

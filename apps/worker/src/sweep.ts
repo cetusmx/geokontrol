@@ -11,12 +11,13 @@ import {
 } from '@geokontrol/telemetry';
 import type { TraccarClient, TraccarPositionDto } from './traccar.js';
 import type { StartTripNotifier } from './start-trip-client.js';
+import { withAdvisoryLock } from './jobs/advisory-lock.js';
 
 /**
  * Barrido de recuperación: completa lo que el push perdió y comparte el
- * normalizador con él (`AD-30`). Corre cada cinco minutos bajo
- * `pg_try_advisory_lock`, pide `cursor - 10 min` por equipo —`now() - 24 h` si
- * no hay cursor— y avanza el cursor solo después de confirmar cada equipo.
+ * normalizador con él (`AD-30`). Corre cada cinco minutos bajo el candado
+ * compartido, pide `cursor - 10 min` por equipo —`now() - 24 h` si no hay
+ * cursor— y avanza el cursor solo después de confirmar cada equipo.
  */
 
 /** Clave del advisory lock del barrido: un solo barrido a la vez por despliegue. */
@@ -84,69 +85,36 @@ export async function runSweepOnce(options: SweepOptions): Promise<SweepResult> 
   const log = options.log ?? (() => undefined);
   const progress: SweepProgress = { devices: 0, accepted: 0, duplicated: 0, quarantined: 0 };
 
-  const client = await options.pool.connect();
-  let locked = false;
-  let runId: string | null = null;
+  const outcome = await withAdvisoryLock({
+    pool: options.pool,
+    key: SWEEP_ADVISORY_LOCK_KEY,
+    busyEvent: 'telemetry_sweep_skipped',
+    log,
+    run: async (client) => {
+      // La corrida abandonada se cierra en el mantenimiento de particiones, que
+      // corre aunque el barrido esté apagado.
 
-  try {
-    const lock = await client.query<{ locked: boolean }>(
-      'SELECT pg_try_advisory_lock($1) AS locked',
-      [SWEEP_ADVISORY_LOCK_KEY],
-    );
-    locked = lock.rows[0]?.locked === true;
-    if (!locked) {
-      // Otro proceso ya barre: esta corrida se salta sin dejar rastro en
-      // `ingest_runs`, que solo registra corridas que de verdad corrieron.
-      log({ event: 'telemetry_sweep_skipped', reason: 'advisory_lock_busy' });
-      return { skipped: true, runId: null, error: null, ...progress };
-    }
+      const startedAt = now();
+      const run = await client.query<{ id: string }>(
+        'INSERT INTO ingest_runs (started_at) VALUES ($1) RETURNING id',
+        [startedAt],
+      );
+      const runId: string | null = run.rows[0]?.id ?? null;
 
-    // La corrida abandonada se cierra en el mantenimiento de particiones, que
-    // corre aunque el barrido esté apagado.
-
-    const startedAt = now();
-    const run = await client.query<{ id: string }>(
-      'INSERT INTO ingest_runs (started_at) VALUES ($1) RETURNING id',
-      [startedAt],
-    );
-    runId = run.rows[0]?.id ?? null;
-
-    try {
-      const errors = await sweepDevices(client, options.traccar, startedAt, progress, {
-        log,
-        appTimezone: options.appTimezone ?? DEFAULT_APP_TIMEZONE,
-        onStartTrip: options.onStartTrip,
-      });
-      // Un equipo que falla no aborta a los que ordenan después: la corrida
-      // cierra con su `error` escrito y el cursor del equipo fallido quieto.
-      const errorText = errors.length > 0 ? errors.join('; ') : null;
-      await client.query(
-        `UPDATE ingest_runs
+      try {
+        const errors = await sweepDevices(client, options.traccar, startedAt, progress, {
+          log,
+          appTimezone: options.appTimezone ?? DEFAULT_APP_TIMEZONE,
+          onStartTrip: options.onStartTrip,
+        });
+        // Un equipo que falla no aborta a los que ordenan después: la corrida
+        // cierra con su `error` escrito y el cursor del equipo fallido quieto.
+        const errorText = errors.length > 0 ? errors.join('; ') : null;
+        await client.query(
+          `UPDATE ingest_runs
             SET finished_at = $2, devices = $3, accepted = $4, duplicated = $5,
                 quarantined = $6, error = $7
           WHERE id = $1`,
-        [
-          runId,
-          now(),
-          progress.devices,
-          progress.accepted,
-          progress.duplicated,
-          progress.quarantined,
-          errorText,
-        ],
-      );
-      log({ event: 'telemetry_sweep_finished', error: errorText, ...progress });
-      return { skipped: false, runId, error: errorText, ...progress };
-    } catch (error) {
-      const message = errorMessage(error);
-      // El cursor del equipo en curso no se toca: el siguiente intento vuelve a
-      // pedir la misma ventana (E05-REQ-12).
-      await client
-        .query(
-          `UPDATE ingest_runs
-              SET finished_at = $2, devices = $3, accepted = $4, duplicated = $5,
-                  quarantined = $6, error = $7
-            WHERE id = $1`,
           [
             runId,
             now(),
@@ -154,21 +122,43 @@ export async function runSweepOnce(options: SweepOptions): Promise<SweepResult> 
             progress.accepted,
             progress.duplicated,
             progress.quarantined,
-            message,
+            errorText,
           ],
-        )
-        .catch(() => undefined);
-      log({ event: 'telemetry_sweep_failed', message, ...progress });
-      return { skipped: false, runId, error: message, ...progress };
-    }
-  } finally {
-    if (locked) {
-      await client
-        .query('SELECT pg_advisory_unlock($1)', [SWEEP_ADVISORY_LOCK_KEY])
-        .catch(() => undefined);
-    }
-    client.release();
+        );
+        log({ event: 'telemetry_sweep_finished', error: errorText, ...progress });
+        return { skipped: false, runId, error: errorText, ...progress };
+      } catch (error) {
+        const message = errorMessage(error);
+        // El cursor del equipo en curso no se toca: el siguiente intento vuelve a
+        // pedir la misma ventana (E05-REQ-12).
+        await client
+          .query(
+            `UPDATE ingest_runs
+              SET finished_at = $2, devices = $3, accepted = $4, duplicated = $5,
+                  quarantined = $6, error = $7
+            WHERE id = $1`,
+            [
+              runId,
+              now(),
+              progress.devices,
+              progress.accepted,
+              progress.duplicated,
+              progress.quarantined,
+              message,
+            ],
+          )
+          .catch(() => undefined);
+        log({ event: 'telemetry_sweep_failed', message, ...progress });
+        return { skipped: false, runId, error: message, ...progress };
+      }
+    },
+  });
+  if (!outcome.acquired) {
+    // Otro proceso ya barre: esta corrida se salta sin dejar rastro en
+    // `ingest_runs`, que solo registra corridas que de verdad corrieron.
+    return { skipped: true, runId: null, error: null, ...progress };
   }
+  return outcome.value;
 }
 
 /**
