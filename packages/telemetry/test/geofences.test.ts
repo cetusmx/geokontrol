@@ -794,6 +794,30 @@ describe('evaluateGeofences — compuerta del regreso (E05-REQ-51..53)', () => {
     expect(fake.activeAlerts()).toHaveLength(0);
   });
 
+  it('no juzga el regreso con una salida posterior al punto: la ventana termina en el hecho', async () => {
+    const fake = createFake({
+      trip: twoHourTrip(),
+      // La salida es posterior al punto que se evalúa: todavía no prueba que la
+      // unidad regresara, así que la ventana del predicado termina en el punto
+      // (`notAfter = point.originTime`) y no en el reloj del servidor.
+      events: [corralonExit(new Date('2026-12-11T21:35:00.000Z'))],
+      states: [
+        {
+          key: `corralon:${CORRALON}`,
+          inside: true,
+          since: new Date('2026-12-11T21:20:00.000Z'),
+          evidence_count: 1,
+        },
+      ],
+    });
+    const entered = new Date('2026-12-11T21:30:00.000Z');
+
+    const result = await evaluateGeofences(fake, pointAt(entered), { appTimezone: TZ });
+
+    expect(result.closeTrip).toBeNull();
+    expect(fake.activeAlerts()).toHaveLength(0);
+  });
+
   it('no abre una segunda sugerencia en la misma estancia tras un falso positivo', async () => {
     const fake = createFake({
       trip: twoHourTrip(),

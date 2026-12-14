@@ -7,6 +7,7 @@ import {
   TRIP_UNCLOSED_HOURS,
   closeTrip,
   freezeDueVerdicts,
+  hasCorralonExit,
   loadOpenDeliveryStops,
   openAlert,
   resolveAlertAutomatically,
@@ -550,10 +551,21 @@ export interface PendingCloseOptions {
 export interface PendingCloseResult {
   /** `true` cuando otro proceso tiene el advisory lock. */
   skipped: boolean;
-  /** Viajes con entrada al corralón en la compuerta y sin cierre. */
+  /**
+   * Viajes con la entrada al corralón en la compuerta y sin cierre. La salida
+   * del corralón no filtra aquí: se comprueba por candidato con el predicado
+   * compartido del regreso (`REQ-01`), porque la misma consulta sirve al log.
+   */
   candidates: number;
   closed: number;
-  /** Viajes que no eran cerrables —`asignado` o una entrada anterior al arranque. */
+  /**
+   * Viajes que no se cerraron, por motivo alcanzable desde este trabajo: el
+   * viaje ya no está `en_curso` (`assigned` o cerrado por otro camino), un cierre
+   * concurrente ganó la carrera dentro de `closeTrip`, o —el caso nuevo— ninguna
+   * `salida` del corralón entre el arranque y la entrada. Se registran y el
+   * trabajo sigue con el siguiente (`REQ-02`). Una entrada anterior al arranque
+   * no llega aquí: la consulta de candidatos la descarta.
+   */
   skippedTrips: number;
   failed: number;
 }
@@ -561,6 +573,7 @@ export interface PendingCloseResult {
 interface PendingCloseRow {
   trip_id: string;
   unit_id: string;
+  started_at: Date;
   origin_time: Date;
 }
 
@@ -578,6 +591,12 @@ interface PendingCloseRow {
  * (`planned_return_at − max(30 min, 10 %)`) en la base, para que la zona horaria
  * y los intervalos los resuelva PostgreSQL. `closeTrip` decide si el viaje era
  * cerrable: uno `asignado` se cuenta como salto, no se cierra.
+ *
+ * La entrada sola no es un regreso: el mismo predicado del ingestor
+ * (`hasCorralonExit`) exige una `salida` del corralón de la unidad entre
+ * `started_at` y la entrada del candidato —nunca `now`—. Sin ella el viaje no se
+ * cierra ni se juzga, se cuenta como salto con `reason: 'no_exit'` y la única
+ * salida operativa sigue siendo `viaje_sin_cerrar` (`REQ-01`, `REQ-02`).
  */
 export async function runPendingCloseCheck(
   options: PendingCloseOptions,
@@ -608,6 +627,7 @@ export async function runPendingCloseCheck(
     const pending = await client.query<PendingCloseRow>(
       `SELECT t.id AS trip_id,
               t.unit_id,
+              t.started_at,
               e.origin_time
          FROM trips t
          JOIN LATERAL (
@@ -636,6 +656,23 @@ export async function runPendingCloseCheck(
 
     for (const row of pending.rows) {
       try {
+        // La entrada al corralón solo es un regreso si la unidad se había ido:
+        // el extremo superior es la entrada juzgada, no el reloj del chequeo.
+        const exited = await hasCorralonExit(client, {
+          unitId: row.unit_id,
+          startedAt: new Date(row.started_at),
+          notAfter: new Date(row.origin_time),
+        });
+        if (!exited) {
+          result.skippedTrips += 1;
+          log({
+            event: 'telemetry_pending_close_skipped',
+            tripId: row.trip_id,
+            reason: 'no_exit',
+          });
+          continue;
+        }
+
         const closed = await withTransactionOnClient(client, (tx) =>
           closeTrip(tx, {
             tripId: row.trip_id,

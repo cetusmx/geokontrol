@@ -440,6 +440,52 @@ function toDate(value: Date | string | null): Date | null {
   return Number.isNaN(parsed.getTime()) ? null : parsed;
 }
 
+export interface CorralonExitWindow {
+  unitId: string;
+  /** Arranque real del viaje: una salida anterior es del viaje previo. */
+  startedAt: Date;
+  /**
+   * Hecho que se juzga. En la compuerta es el punto dentro del corralón; en la
+   * recuperación horaria es la `entrada` del candidato y **nunca** `now`.
+   */
+  notAfter: Date;
+}
+
+/**
+ * ¿Salió la unidad del corralón entre el arranque y el hecho que se juzga?
+ *
+ * Es el predicado único del regreso (`REQ-01`): lo consumen la compuerta del
+ * ingestor —`notAfter` es el punto que completa la permanencia— y la
+ * recuperación horaria —`notAfter` es la `entrada` del candidato, no el reloj—.
+ * Sin salida no hay regreso que juzgar: una unidad que nunca se fue —un viaje
+ * que arrancó a mano con el camión todavía en el patio— no cierra ni sugiere, y
+ * la única salida operativa queda en `viaje_sin_cerrar` (`REQ-02`).
+ *
+ * La ventana es inclusiva en ambos extremos: `origin_time = started_at` es el
+ * arranque por telemetría (`startTripByUnit` copia la hora de la salida, `REQ-03`)
+ * y `origin_time = notAfter` es la entrada que completó la permanencia. El ancla
+ * es la **unidad**, igual que la compuerta: con una `started_at` retroactiva a
+ * mano la salida del viaje anterior de esa unidad también cuenta (limitación
+ * conocida y preexistente).
+ */
+export async function hasCorralonExit(
+  client: TelemetryQueryable,
+  options: CorralonExitWindow,
+): Promise<boolean> {
+  const exit = await client.query<{ id: string }>(
+    `SELECT id
+       FROM geofence_events
+      WHERE unit_id = $1
+        AND geofence_kind = 'corralon'
+        AND event = 'salida'
+        AND origin_time >= $2
+        AND origin_time <= $3
+      LIMIT 1`,
+    [options.unitId, options.startedAt, options.notAfter],
+  );
+  return exit.rows.length > 0;
+}
+
 interface ReturnGateOptions {
   point: EvaluateGeofencePoint;
   trip: TripRow | null;
@@ -475,20 +521,15 @@ async function evaluateReturnGate(
   const startedAt = toDate(trip.started_at);
   if (startedAt === null) return null;
 
-  // El regreso exige haber salido: una `salida` del corralón de esta unidad
-  // posterior al arranque y anterior a este punto.
-  const exit = await client.query<{ id: string }>(
-    `SELECT id
-       FROM geofence_events
-      WHERE unit_id = $1
-        AND geofence_kind = 'corralon'
-        AND event = 'salida'
-        AND origin_time >= $2
-        AND origin_time <= $3
-      LIMIT 1`,
-    [point.unitId, startedAt, point.originTime],
-  );
-  if (exit.rows.length === 0) return null;
+  // El regreso exige haber salido: el mismo predicado de la recuperación
+  // horaria, con el punto de la compuerta como extremo superior. Una `salida`
+  // del corralón de esta unidad posterior al arranque y anterior a este punto.
+  const exited = await hasCorralonExit(client, {
+    unitId: point.unitId,
+    startedAt,
+    notAfter: point.originTime,
+  });
+  if (!exited) return null;
 
   const gateAt = closeGateAt(trip.planned_departure_at, trip.planned_return_at);
   if (gateAt !== null && point.originTime.getTime() >= gateAt.getTime()) {

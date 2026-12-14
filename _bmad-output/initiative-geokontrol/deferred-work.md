@@ -172,3 +172,7 @@
 - source_plan: `_bmad-output/initiative-geokontrol/tickets/epic-seguimiento-en-vivo/tickets/story-cierre-del-viaje-y-veredicto-plan.md`
   summary: El recálculo del veredicto por punto relee todos los `telemetry_points` del viaje y vuelve a clasificar la fuente en cada llamada, además de la consulta por punto ya registrada.
   evidence: `recalculateVerdictsForPoint` se ejecuta tras confirmar cualquier punto aceptado y llama `evaluateTripVerdict` por cada viaje cerrado no congelado de la unidad, que a su vez trae el intervalo completo y clasifica el lote. Con n puntos el coste crece al cuadrado dentro del viaje y el push paga la latencia.
+
+- source_plan: `_bmad-output/backlog/story-cierre-automatico-exige-salida-plan.md`
+  summary: El contrato de E05 y la AC de E05-REQ-51 siguen describiendo el cierre automático como entrada sostenida, sin exigir la salida del corralón.
+  evidence: `contract.yaml:372-377` declara el disparador sin la `salida` que la compuerta exige desde la 5.3; es deriva previa a este ticket y `REQ-04` prohíbe tocar el contrato público. La reconciliación corresponde a `_bmad-output/backlog/story-reconciliar-contrato-del-seguimiento.md`, que ya declara el `contract.yaml` de E05 como su contexto.
