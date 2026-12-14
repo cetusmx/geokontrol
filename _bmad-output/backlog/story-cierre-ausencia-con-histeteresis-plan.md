@@ -3,7 +3,7 @@ title: 'La ausencia no acepta una estancia que la histéresis aún no escribió'
 type: bugfix
 ticket: story-cierre-ausencia-con-histeteresis
 created: '2026-12-14'
-status: built
+status: done
 baseline_revision: '50ed8f22dc1cea3bf0b40fe24691ee1d938ed5fb'
 route: oneshot
 route_source: auto
