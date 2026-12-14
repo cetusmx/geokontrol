@@ -158,7 +158,7 @@ El supervisor y el dueño ven en tiempo real dónde está cada unidad, su jornad
 
 ## Notes
 
-- Decision: 2026-12-11 - Adoptado el diseño de épica [`arch-epic-seguimiento-en-vivo`](arch-epic-seguimiento-en-vivo/arch-epic-seguimiento-en-vivo.md) (`v1.1.0`, `status: final`) y su [`contract.yaml`](arch-epic-seguimiento-en-vivo/contract.yaml): decisiones `AD-29` a `AD-41`, cinco migraciones fijadas y siete códigos de error nuevos. Se consume sin redefinir los tipos de E02 ni los de E01.
+- Decision: 2026-12-11 - Adoptado el diseño de épica [`arch-epic-seguimiento-en-vivo`](arch-epic-seguimiento-en-vivo/arch-epic-seguimiento-en-vivo.md) (`v1.1.0`, `status: final`) y su [`contract.yaml`](arch-epic-seguimiento-en-vivo/contract.yaml): decisiones `AD-29` a `AD-41`, once migraciones fijadas y siete códigos de error nuevos. Se consume sin redefinir los tipos de E02 ni los de E01.
 - Decision: 2026-12-11 - Requisitos numerados `E05-REQ-01` a `E05-REQ-60` asignados al rebanar, porque cinco épicas ya citan requisitos por número y esta no tenía ninguno. Cada historia apunta a los suyos y el mapeo por capacidad vive en su tabla de `covers`.
 - Decision: 2026-12-11 - Dos avisos de arranque separados: «no salió» es de `E02` (`E02-REQ-54`) y «salió y no reporta» es de esta épica (`E05-REQ-32`, `INV-3`). No hay chequeo paralelo en `E05`.
 - Decision: 2026-12-11 - El normalizador es un módulo compartido (`packages/telemetry`), no un proceso: el push entra por `apps/api` y el barrido corre en `apps/worker` (`AD-30`). La descripción del ticket quedó corregida para que nadie construya un servicio que no existe.

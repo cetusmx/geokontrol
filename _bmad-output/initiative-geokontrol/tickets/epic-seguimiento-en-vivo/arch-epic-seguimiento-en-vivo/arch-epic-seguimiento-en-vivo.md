@@ -96,7 +96,7 @@ Módulos reales inspeccionados en el repositorio, que E05 extiende sin reemplaza
 | Seam vivo | Estado real | Qué hace E05 |
 |---|---|---|
 | `apps/api/src/app.ts` | `buildApp()` registra plugins sin `prefix`; cada ruta declara su ruta absoluta. Recibe `pool`, `osrmClient`, `appTimezone`, `internalApiToken`. | Registra `telemetryRoutes` con el mismo patrón y usa el `osrmClient` y el `internalApiToken` ya construidos. |
-| `apps/api/src/auth/plugin.ts` | `config.auth: 'public' \| 'session' \| 'internal'`; `internal` compara `X-Internal-Token` contra `INTERNAL_API_TOKEN` en tiempo constante y **sin token configurado la costura queda cerrada**. Cada petición de sesión hace *sliding* de 12 h y bloquea con `PASSWORD_CHANGE_REQUIRED`. | Añade `config.auth: 'internal'` al endpoint de push y `roles: ['supervisor','dueno']` a los de lectura. El flujo SSE necesita una lectura de sesión **sin** *sliding* (ver `AD-33`). |
+| `apps/api/src/auth/plugin.ts` | `config.auth: 'public' \| 'session' \| 'internal'`; `internal` compara `X-Internal-Token` contra `INTERNAL_API_TOKEN` en tiempo constante y **sin token configurado la costura queda cerrada**. Cada petición de sesión hace *sliding* de 12 h y bloquea con `PASSWORD_CHANGE_REQUIRED`. | Añade `config.auth: 'internal'` al endpoint de push y `roles: ['supervisor','dueno']` a los de lectura. Añade `session_peek`, que valida la cookie **sin** deslizarla ni reescribirla, para las lecturas periódicas y el flujo SSE (ver `AD-33`). |
 | `apps/api/src/auth/session.ts` | `authenticateAndSlideSession(pool, token)` devuelve `{ user, sessionId, expiresAt }` y extiende la sesión. | E05 añade `peekSession(pool, token)`, que valida sin extender, para revalidar el flujo abierto. |
 | `apps/api/src/dispatch/trips.ts` | `startTripByUnit(pool, { unitId, occurredAt, appTimezone })` busca el viaje abierto de la unidad **en la fecha operativa del punto** y devuelve `{ trip, started }`; es idempotente, no escribe si ya está `en_curso` y no deja fila en `dispatch_events`. `departTrip`, `cancelTrip` y `concludeCancellation` sí escriben `dispatch_events` porque son actos humanos. | Lo dispara la salida del corralón; añade `closeTrip` con la misma forma (`withTransaction`, autor y hora). El cierre manual escribe `dispatch_events`; el automático, no. |
 | `apps/api/src/dispatch/plan.ts` | `composePlan`, `serviceMinutesForStop`, `isRoutableStop`; el ETA planeado se compone una vez y queda en `trip_stops.eta_at`. | E05 **no** lo toca: el ETA vivo va a una proyección propia (`AD-34`). |
@@ -104,7 +104,7 @@ Módulos reales inspeccionados en el repositorio, que E05 extiende sin reemplaza
 | `apps/api/src/dispatch/trip-routes.ts` | Rutas de despacho con Zod, `roles`, `withTransaction`; `POST /api/v1/internal/dispatch/trips/start-by-unit` con `config.auth: 'internal'`. | Replica el patrón para `/api/v1/telemetry/*` y añade `POST /api/v1/dispatch/trips/:id/close`. |
 | `packages/core/src/schemas.ts` | Zod + `type X = z.infer`; `ORDER_STATUSES`, `TRIP_STATUSES`, `DISPATCH_EVENT_TYPES` ya incluyen `trip_closed`. | Añade los esquemas de telemetría y los tipos de alerta; `trip_closed` ya existe en E02 y solo lo emite el cierre manual. |
 | `packages/core/src/errors.ts` | `ERROR_CODES` como objeto de constantes; `AppError(status, code, message, fields?)`. | Añade siete códigos nuevos; el sobre `{ code, message, fields? }` no cambia. |
-| `infra/migrations/` | 9 archivos `YYYYMMDDNNNN_*.sql` reversibles con `dbmate`; `uuidv7()`, `TIMESTAMPTZ`, `NUMERIC(9,6)`, texto + `CHECK ... IN (...)`, `snake_case`, sin columna de empresa. | Añade cinco migraciones con ese patrón, incluida la primera tabla particionada del repositorio. |
+| `infra/migrations/` | 9 archivos `YYYYMMDDNNNN_*.sql` reversibles con `dbmate`; `uuidv7()`, `TIMESTAMPTZ`, `NUMERIC(9,6)`, texto + `CHECK ... IN (...)`, `snake_case`, sin columna de empresa. | Añade once migraciones con ese patrón, incluida la primera tabla particionada del repositorio. |
 | `apps/worker/src/index.ts` | Esqueleto: guard de migraciones, latido de 60 s. **Sin cola, sin cron, sin biblioteca de trabajos.** | Es el contenedor de la ingesta: bucle de barrido de 5 min con *advisory lock*, creación de particiones y trabajos de cierre y veredicto. |
 | `infra/docker-compose.yml` | `postgres`, `api`, `worker`, `osrm`, `proxy`; nada de Traccar; el `worker` no recibe `INTERNAL_API_TOKEN`. | Añade `traccar` y `traccar-db`, publica solo el puerto del protocolo y entrega al `worker` el token interno, la URL y el token de Traccar. |
 | `infra/Caddyfile` | `handle /api/* { reverse_proxy api:3000 }` con `encode gzip` global: **todo `/api/` queda publicado**, incluidas las rutas internas. | E05 separa el flujo SSE (sin compresión) y bloquea `/api/v1/internal/*` en el proxy (`AD-40`). |
@@ -118,13 +118,13 @@ Módulos reales inspeccionados en el repositorio, que E05 extiende sin reemplaza
 
 El contrato legible por máquina, con DTOs, enums, códigos de error y parámetros exactos, vive en [contract.yaml](contract.yaml). Todos los errores usan el sobre único `{ code, message, fields? }` que ya aplica `setErrorHandler` en `apps/api/src/app.ts`.
 
-Lectura bajo `/api/v1/telemetry`, roles `supervisor` y `dueno`. Escritura de tablero —resolver un aviso— y cierre manual: `supervisor`. Ingesta: `config.auth: 'internal'`, fuera de la cookie de sesión.
+Lectura bajo `/api/v1/telemetry`, roles `supervisor` y `dueno`. Escritura de tablero —resolver un aviso— y cierre manual: `supervisor`. Ingesta: `config.auth: 'internal'`, fuera de la cookie de sesión. `GET /api/v1/telemetry/units`, `GET /api/v1/telemetry/trips/:id/live` y `GET /api/v1/telemetry/stream` usan `config.auth: 'session_peek'`: validan la cookie sin deslizar la sesión ni reescribirla (`AD-33`).
 
 ### Ingesta y puente de protocolo
 
 | Operación | Método y ruta | Comportamiento clave |
 |---|---|---|
-| Push de Traccar | `POST /api/v1/internal/telemetry/positions` | Acepta **una posición por petición**, en el sobre de reenvío de Traccar, y también un lote `{ positions: [...] }` para reenvíos manuales y pruebas. Responde `200` **solo después de confirmar la transacción**; si no, Traccar reintenta y el duplicado es inofensivo (D-5). Devuelve `{ accepted, duplicated, quarantined }`. Idempotente por llave de contenido (`AD-29`). Se autentica con `X-Internal-Token` o con HTTP Basic usando el mismo token como contraseña, comparados en tiempo constante; el token **nunca** viaja en la URL (`AD-40`). |
+| Push de Traccar | `POST /api/v1/internal/telemetry/positions` | Acepta **una posición por petición**, en el sobre de reenvío de Traccar, y también un lote `{ positions: [...] }` para reenvíos manuales y pruebas. Responde `200` **solo después de confirmar la transacción**; si no, Traccar reintenta y el duplicado es inofensivo (D-5). Devuelve `{ accepted, duplicated, quarantined }`. Idempotente por llave de contenido (`AD-29`). Se autentica solo con `X-Internal-Token`, comparado en tiempo constante; el token **nunca** viaja en la URL (`AD-40`). |
 | Estado de ingesta | `GET /api/v1/telemetry/ingest/status` | Última corrida del barrido, equipos vistos, puntos aceptados en 24 h y equipos en cuarentena. Es la pantalla que hoy no existe para saber si el puente entrega (D-6). Solo `supervisor` y `dueno`. |
 
 **Sobre de reenvío (contrato de entrada).** Es el JSON que Traccar publica en su *forwarding*, no una invención nuestra:
@@ -188,9 +188,10 @@ La jornada aplica la preferencia de fuente en el backend y marca cada punto con 
 | Operación | Método y ruta | Comportamiento clave |
 |---|---|---|
 | Cerrar a mano | `POST /api/v1/dispatch/trips/:id/close` | Solo `supervisor`, solo `en_curso`. Cuerpo `{ closedAt?, reason? }`; un `closedAt` anterior a `started_at` o futuro responde `400 VALIDATION_ERROR` con `fields.closedAt` (`INV-18`). Escribe `closed_by`, `close_source = 'manual'`, `closed_at` y `dispatch_events:trip_closed`; calcula el veredicto (`AD-37`, `AD-38`). |
+| Excluir a mano | `POST /api/v1/dispatch/trips/:id/exclude` | Solo `supervisor`, solo `cerrado` y con veredicto no congelado salvo que ya esté excluido. Cuerpo `{ reason }` obligatorio; responde `TripDetail`; `409 TRIP_NOT_EXCLUDABLE` si el viaje no está cerrado o el veredicto congelado no es ya excluido (`E05-REQ-57`). Excluir no cambia el estado del viaje; repetirlo sobre un viaje ya excluido devuelve 200 sin cambio. |
 | Cerrar solo | el ingestor | La entrada sostenida al corralón cierra el viaje con `close_source = 'automatico'` y `closed_by = NULL`. No escribe `dispatch_events` —`author_id` es `NOT NULL` y un acto automático no tiene autor— y su rastro es la columna del viaje más los `geofence_events` que lo probaron. |
 
-**Códigos de error nuevos:** `TRIP_NOT_CLOSABLE`, `TRIP_ALREADY_CLOSED`, `ALERT_NOT_FOUND`, `ALERT_ALREADY_RESOLVED`, `TELEMETRY_UNIT_UNKNOWN`, `CORRALON_NOT_CONFIGURED`, `STREAM_UNAVAILABLE`.
+**Códigos de error nuevos:** `TRIP_NOT_CLOSABLE`, `TRIP_ALREADY_CLOSED`, `TRIP_NOT_EXCLUDABLE`, `ALERT_NOT_FOUND`, `ALERT_ALREADY_RESOLVED`, `TELEMETRY_UNIT_UNKNOWN`, `STREAM_UNAVAILABLE`.
 
 `TELEMETRY_UNIT_UNKNOWN` no es un error del push: un equipo sin unidad resuelta se **cuarentena** y el lote responde `200` con `quarantined > 0`, porque un 4xx haría que Traccar reintentara para siempre un punto que nunca va a resolver (D-6).
 
@@ -207,7 +208,7 @@ La jornada aplica la preferencia de fuente en el backend y marca cada punto con 
 
 ## Data schema and migrations
 
-Cinco migraciones `dbmate`, en este orden, reversibles en orden inverso. Las particiones se crean explícitamente: no se agrega `pg_partman` ni ninguna extensión (`AD-3`).
+Once migraciones `dbmate`, en este orden, reversibles en orden inverso. Las particiones se crean explícitamente: no se agrega `pg_partman` ni ninguna extensión (`AD-3`).
 
 | Archivo | Crea | Altera |
 |---|---|---|
@@ -215,7 +216,13 @@ Cinco migraciones `dbmate`, en este orden, reversibles en orden inverso. Las par
 | `202612110002_telemetry_points.sql` | `telemetry_points` (particionada), `telemetry_quarantine`, `ingest_cursors`, `ingest_runs` | — |
 | `202612110003_telemetry_live.sql` | `unit_live_position`, `unit_reporting`, `unit_geofence_state`, `trip_live`, `telemetry_stream_seq` | — |
 | `202612110004_telemetry_geofences_alerts.sql` | `geofences`, `geofence_events`, `alerts` | — |
-| `202612110005_trip_verdicts.sql` | `trip_verdicts` | `trips` (+`closed_by`, +`close_source`), `company_settings` (+6 parámetros) |
+| `202612110005_geofences_active_corralon.sql` | — | índice único parcial `geofences_active_corralon_uidx` (un solo corralón activo) |
+| `202612110006_telemetry_settings.sql` | — | `company_settings` (+`telemetry_corridor_width_m`, +`telemetry_stop_radius_m`, +`corralon_expected_arrival`, +`corralon_tolerance_minutes`) |
+| `202612110007_trip_live_next_stop_fk.sql` | — | `trip_live.next_stop_id` y `alerts.trip_stop_id` a `ON DELETE SET NULL` |
+| `202612110008_soft_refs_deploy_safety.sql` | — | endurece las llaves blandas de `007` (`NOT VALID` + `VALIDATE`, `lock_timeout`) |
+| `202612110009_alerts_unit_time.sql` | — | índice `alerts_unit_time_idx (unit_id, origin_time DESC)` |
+| `202612110010_trip_verdicts.sql` | `trip_verdicts` | `trips` (+`closed_by`, +`close_source`, +`trips_close_coherent`, índices `trips_unit_started_idx` y `trips_closed_at_idx`), `company_settings` (+`verdict_min_coverage`, +`verdict_reconciliation_hours`) |
+| `202612140001_telemetry_settings_audit.sql` | — | `company_settings` (+`telemetry_settings_updated_by`, +`telemetry_settings_updated_at`), `geofences` (+`updated_by`); nullable y sin backfill |
 
 ### `devices` — resolución mínima IMEI → unidad
 
@@ -416,7 +423,7 @@ Solo el corralón es una fila de `geofences`, y su `radius_m` es **el único rad
 
 `geofence_events` es append-only y es **la evidencia durable** de `INV-4` y de `KR-3.2`: la noche cuenta si hay una fila de `entrada` al corralón con hora de origen dentro de la ventana esperada. No escribe ningún estado de pedido.
 
-La migración siembra el corralón desde `company_settings.dist_center_lat/lng` con `radius_m = 200` cuando el centro ya está configurado y no hay fila. Si no existe, el ingestor **no inventa** una: no evalúa corralón, no arranca ni cierra por telemetría, y `GET /telemetry/ingest/status` devuelve `corralonConfigured: false`. Editar el corralón y los parámetros del seguimiento es de `E09`, sobre las columnas que fija `AD-39`; en v1 los valores sembrados alcanzan para operar.
+La migración siembra el corralón desde `company_settings.dist_center_lat/lng` con `radius_m = 200` cuando el centro ya está configurado y no hay fila. Si no existe, el ingestor **no inventa** una: no evalúa corralón, no arranca ni cierra por telemetría, y `GET /telemetry/ingest/status` devuelve `corralonConfigured: false`. El corralón y los seis parámetros del seguimiento se administran en `GET /api/v1/admin/seguimiento`, `PUT /api/v1/admin/seguimiento/corralon` y `PUT /api/v1/admin/seguimiento/parametros` (solo `administrador`), con autor y hora en `company_settings.telemetry_settings_updated_by/at` y `geofences.updated_by` (`AD-39`).
 
 ### `alerts`
 
@@ -666,8 +673,8 @@ Un lector por conexión: al abrir emite `snapshot` y fija el cursor; después, c
 
 - **Binds:** mapa, viaje en vivo, E08
 - **Prevents:** que el mapa mueva `trip_stops.eta_at` y destruya la comparación plan-contra-real, que dos pantallas muestren demoras distintas, y que el `worker` llame a OSRM desde un proceso que no tiene el cliente.
-- **Rule:** el ETA vivo se guarda en `trip_live` (`next_stop_id`, `eta_at`, `delay_minutes`, `distance_remaining_m`, `computed_at`), lo escribe **solo `apps/api`** al servir `GET /telemetry/trips/:id/live` o al empujar un evento `trip`, y se recalcula como máximo cada 60 s por viaje o antes si el camión se movió más de 200 m. `trip_stops.eta_at` y `trip_planned_routes` no se tocan. La demora usa `delivery_alert_minutes = 20` del contrato de E02. Mientras no se haya calculado, `etaAt`, `delayMinutes`, `distanceRemainingM` y `coverageRatio` viajan `null`.
-- **Why:** `INV-10` separa plan y real, `AD-27` de E02 congela el plan, `INV-13` deja el cálculo en el backend y `AD-11` separa procesos; una proyección escrita por un solo proceso es la única forma de cumplir las cuatro.
+- **Rule:** el ingestor (`apps/api` en el push y `apps/worker` en el barrido, vía `packages/telemetry`) escribe `trip_live.next_stop_id` y `seq` al avanzar la parada; al hacerlo limpia `eta_at`, `delay_minutes`, `distance_remaining_m`, `point_origin_time` y `coverage_ratio`. El resto de la fila —`eta_at`, `delay_minutes`, `distance_remaining_m`, `point_origin_time`, `computed_at`— lo escribe `apps/api` al servir `GET /telemetry/trips/:id/live` o al empujar un evento `trip`, y se recalcula como máximo cada 60 s por viaje o antes si el camión se movió más de 200 m. `trip_stops.eta_at` y `trip_planned_routes` no se tocan. La demora usa `delivery_alert_minutes = 20` del contrato de E02. Mientras no se haya calculado, `etaAt`, `delayMinutes`, `distanceRemainingM` y `coverageRatio` viajan `null`.
+- **Why:** `INV-10` separa plan y real, `AD-27` de E02 congela el plan, `INV-13` deja el cálculo en el backend y `AD-11` separa procesos; el avance de parada no depende de OSRM y puede hacerlo el ingestor compartido, mientras el ETA vivo sigue siendo del `api`.
 - Cumple `INV-10`, `INV-13` y `KR-1.1`.
 
 ### AD-35 — La geocerca es evidencia, no estado, y su geometría vive en un solo módulo
@@ -716,7 +723,7 @@ El aviso de viaje asignado que no arranca sigue siendo de E02 y **no** se duplic
 
 - **Binds:** geocercas, veredicto, tablero, operación
 - **Prevents:** que OQ-8, OQ-10, OQ-12 y OQ-14 se conviertan en constantes enterradas en el código y que una decisión del dueño obligue a una migración o a rebanar de nuevo.
-- **Rule:** ancho del corredor, radio de parada, horario y tolerancia esperados del corralón, cobertura mínima y horas de reconciliación son columnas de `company_settings` con rango `CHECK` y valor por defecto declarado; el radio del corralón es de `geofences` y no se duplica aquí. Cambiarlos es una edición de configuración, no una migración, y la fila ya guarda `updated_by` y `updated_at`. En v1 los valores sembrados alcanzan para operar; la pantalla de edición es de `E09`. La retención es la excepción: es una variable de entorno con piso de 36 meses, porque es infraestructura y no una preferencia operativa.
+- **Rule:** ancho del corredor, radio de parada, horario y tolerancia esperados del corralón, cobertura mínima y horas de reconciliación son columnas de `company_settings` con rango `CHECK` y valor por defecto declarado; el radio del corralón es de `geofences` y no se duplica aquí. Cambiarlos es una edición de configuración, no una migración, y la fila guarda `telemetry_settings_updated_by` y `telemetry_settings_updated_at` (con `geofences.updated_by` para el corralón). La administración se expone en `GET /api/v1/admin/seguimiento`, `PUT /api/v1/admin/seguimiento/corralon` y `PUT /api/v1/admin/seguimiento/parametros`, solo `administrador`. La retención es la excepción: es una variable de entorno con piso de 36 meses, porque es infraestructura y no una preferencia operativa.
 - **Why:** el dueño aún no ha firmado esos valores y el diseño no puede esperar; fijarlos como configuración permite construir y rectificar sin tocar esquema.
 - Cumple `INV-15` (una fila de configuración por despliegue) y deja OQ-8/10/12/14 resolubles después del arranque.
 
@@ -724,7 +731,7 @@ El aviso de viaje asignado que no arranca sigue siendo de E02 y **no** se duplic
 
 - **Binds:** infraestructura, ingesta, operación
 - **Prevents:** que el panel de Traccar quede en internet, que su base comparta contenedor con el ruteo, y que las rutas internas de la API se publiquen por el proxy sin querer.
-- **Rule:** `traccar` y `traccar-db` son servicios propios con volumen corto y retención de 14 días; se publica **solo** el puerto del protocolo Teltonika, el panel queda en la red `internal` y se alcanza por túnel para la instalación, y el reenvío apunta a `http://api:3000/api/v1/internal/telemetry/positions`, autenticado con `X-Internal-Token` **o** con HTTP Basic usando el mismo token como contraseña —la versión fijada decide cuál soporta y el endpoint acepta las dos—; el token nunca viaja en la URL. La captura real del primer reenvío se congela como fixture de prueba y todo payload que no mapee se guarda crudo en cuarentena. El `Caddyfile` bloquea `/api/v1/internal/*` con un `respond 404` antes del `handle /api/*` y sirve `/api/v1/telemetry/stream` **sin** `encode gzip`. La versión de Traccar se fija a mano al desplegar y se actualiza a mano (D-4).
+- **Rule:** `traccar` y `traccar-db` son servicios propios con volumen corto y retención de 14 días; se publica **solo** el puerto del protocolo Teltonika, el panel queda en la red `internal` y se alcanza por túnel para la instalación, y el reenvío apunta a `http://api:3000/api/v1/internal/telemetry/positions`, autenticado solo con `X-Internal-Token`; el token nunca viaja en la URL. La captura real del primer reenvío se congela como fixture de prueba y todo payload que no mapee se guarda crudo en cuarentena. El `Caddyfile` bloquea `/api/v1/internal/*` con un `respond 404` antes del `handle /api/*` y sirve `/api/v1/telemetry/stream` **sin** `encode gzip`. La versión de Traccar se fija a mano al desplegar y se actualiza a mano (D-4).
 - **Why:** D-4 exige contenedor propio y `INV-11` deja OSRM sin puertos públicos; el panel de Traccar administra equipos, así que es una superficie de administración que se usa desde dentro, no una pantalla de operación.
 - La hoja de instalación de `E07` sigue siendo ejecutable: sus comprobaciones 1 y 4 se hacen por el túnel, que es el mismo camino que usa quien instala.
 

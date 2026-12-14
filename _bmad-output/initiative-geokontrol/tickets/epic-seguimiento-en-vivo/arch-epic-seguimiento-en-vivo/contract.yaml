@@ -39,6 +39,10 @@ roles:
   write: [supervisor]
   read: [supervisor, dueno]
   internal: "X-Internal-Token contra INTERNAL_API_TOKEN (Traccar y apps/worker)."
+auth_modes:
+  session: "Cookie gk_session con sliding de 12 h; es el modo por defecto de las rutas de sesión."
+  internal: "X-Internal-Token contra INTERNAL_API_TOKEN; sin token configurado la costura responde 401."
+  session_peek: "Valida la cookie gk_session sin deslizar la sesión ni reescribir la cookie cuando la sesión es válida; si es inválida la limpia. Lo usan las lecturas periódicas y el flujo SSE (AD-33)."
 enums:
   telemetry_source:
     - localizador
@@ -122,6 +126,10 @@ settings:
     corralon_tolerance_minutes: 90
     verdict_min_coverage: 0.8
     verdict_reconciliation_hours: 72
+  audit:
+    company_settings: [telemetry_settings_updated_by, telemetry_settings_updated_at]
+    geofences: [updated_by]
+    notes: "Columnas nullable y sin backfill; distinguen el autor y la hora de los parámetros del seguimiento y del corralón de los genéricos de company_settings."
   geofences:
     corralon_radius_m: "200 (columna geofences.radius_m; único radio del sistema)"
   env:
@@ -252,6 +260,41 @@ dtos:
   CloseTripRequest:
     closedAt: "utc_iso8601 (opcional; >= started_at y <= now)"
     reason: string | null
+  ExcludeTripRequest:
+    reason: "string (obligatorio; 1..500, recortado)"
+  AdminCorralon:
+    id: uuid
+    name: string
+    lat: number
+    lng: number
+    radiusM: number
+    isActive: boolean
+    updatedAt: utc_iso8601
+    updatedByName: string | null
+  AdminTrackingSettings:
+    corridorWidthM: number
+    stopRadiusM: number
+    corralonExpectedArrival: "HH:MM (APP_TIMEZONE)"
+    corralonToleranceMinutes: number
+    verdictMinCoverage: number
+    verdictReconciliationHours: number
+    updatedAt: utc_iso8601 | null
+    updatedByName: string | null
+  AdminTracking:
+    corralon: AdminCorralon | null
+    settings: AdminTrackingSettings
+  UpdateCorralonRequest:
+    name: "string (1..150, recortado)"
+    lat: "number | null (opcional; se fusiona con la fila)"
+    lng: "number | null (opcional; se fusiona con la fila)"
+    radiusM: "number (entero, 10..5000)"
+  UpdateTrackingSettingsRequest:
+    corridorWidthM: "number (entero, 100..5000)"
+    stopRadiusM: "number (entero, 20..1000)"
+    corralonExpectedArrival: "HH:MM (00:00..23:59)"
+    corralonToleranceMinutes: "number (entero, 0..720)"
+    verdictMinCoverage: "number (>= 0.0001 y <= 1)"
+    verdictReconciliationHours: "number (entero, 1..720)"
   ResolveAlertRequest:
     resolution: alert_resolution
     note: string | null
@@ -278,7 +321,7 @@ endpoints:
     - method: POST
       path: /api/v1/internal/telemetry/positions
       auth: internal_token
-      header: "X-Internal-Token: ${INTERNAL_API_TOKEN} (o HTTP Basic con el mismo token como contraseña)"
+      header: "X-Internal-Token: ${INTERNAL_API_TOKEN}"
       never: "El token no viaja en la URL ni en query string."
       request: IngestRequest
       response_200: IngestSummary
@@ -293,20 +336,23 @@ endpoints:
     - method: GET
       path: /api/v1/telemetry/units
       roles: [supervisor, dueno]
+      auth: session_peek
       response_200: "{ units: UnitLive[], serverTime: utc_iso8601, seq: number }"
-      notes: "Lee unit_live_position y devices.last_seen_at. Nunca la tabla histórica ni trip_stops.eta_at."
+      notes: "Lee unit_live_position y devices.last_seen_at. Nunca la tabla histórica ni trip_stops.eta_at. La reconciliación periódica valida con session_peek, sin deslizar la sesión."
     - method: GET
       path: /api/v1/telemetry/stream
       roles: [supervisor, dueno]
+      auth: session_peek
       response_200: "text/event-stream"
       errors: [401 UNAUTHORIZED, 503 STREAM_UNAVAILABLE]
-      notes: "Sin encode gzip en el proxy. Revalida la sesión cada 5 min sin sliding. Máximo TELEMETRY_STREAM_MAX_CLIENTS conexiones."
+      notes: "Sin encode gzip en el proxy. Valida con session_peek: revalida la sesión cada 5 min sin sliding ni reescritura de cookie. Máximo TELEMETRY_STREAM_MAX_CLIENTS conexiones."
     - method: GET
       path: /api/v1/telemetry/trips/:id/live
       roles: [supervisor, dueno]
+      auth: session_peek
       response_200: TripLiveStatus
       errors: [404 TRIP_NOT_FOUND]
-      notes: "ETA vivo calculado en apps/api (INV-13, AD-34); no toca trip_stops.eta_at."
+      notes: "ETA vivo calculado en apps/api (INV-13, AD-34); no toca trip_stops.eta_at. La tarjeta lo relee cada minuto con session_peek, sin deslizar la sesión."
   jornada:
     - method: GET
       path: /api/v1/telemetry/units/:id/journey
@@ -344,6 +390,35 @@ endpoints:
       transactional: true
       effects: "status=cerrado, closed_at, closed_by, close_source=manual, dispatch_events:trip_closed con { reason, openOrders }, cálculo del veredicto"
       notes: "Solo con status=en_curso. closedAt anterior a started_at o futuro responde 400 con fields.closedAt (INV-18). El cierre automático no tiene endpoint: lo escribe el ingestor con closed_by NULL, close_source=automatico y sin fila en dispatch_events."
+    - method: POST
+      path: /api/v1/dispatch/trips/:id/exclude
+      roles: [supervisor]
+      request: ExcludeTripRequest
+      response_200: TripDetail
+      errors: [400 VALIDATION_ERROR, 404 TRIP_NOT_FOUND, 409 TRIP_NOT_EXCLUDABLE]
+      transactional: true
+      effects: "guarda trip_verdicts con verdict=excluido, exclusion_reason, excluded_by y frozen_at; no cambia el estado del viaje"
+      notes: "Solo con status=cerrado; un viaje no cerrado o un veredicto congelado que no sea ya excluido responden 409 TRIP_NOT_EXCLUDABLE. El motivo es obligatorio (400 VALIDATION_ERROR con fields.reason). La cancelación de E02 y la conclusión que deja el viaje sin paradas escriben excluido con razón cancelado y autor nulo; repetir sobre un viaje ya excluido devuelve 200 sin cambio."
+  administracion:
+    - method: GET
+      path: /api/v1/admin/seguimiento
+      roles: [administrador]
+      response_200: AdminTracking
+      notes: "Lectura única del corralón vigente y de los seis parámetros del seguimiento, con su autor y hora."
+    - method: PUT
+      path: /api/v1/admin/seguimiento/corralon
+      roles: [administrador]
+      request: UpdateCorralonRequest
+      response_200: AdminCorralon
+      errors: [400 VALIDATION_ERROR]
+      notes: "Alta o edición del corralón único. Fusiona el pin con la fila y rechaza pin vacío o (0, 0) con fields.pin; traduce los conflictos de nombre y de corralón activo a 400 con fields.name o fields.corralon. Guarda updated_by/updated_at y, en toda edición, limpia unit_geofence_state con geofence_key = 'corralon:<id>'; geofence_events no se toca."
+    - method: PUT
+      path: /api/v1/admin/seguimiento/parametros
+      roles: [administrador]
+      request: UpdateTrackingSettingsRequest
+      response_200: AdminTrackingSettings
+      errors: [400 VALIDATION_ERROR]
+      notes: "UPSERT de los seis parámetros juntos y del par telemetry_settings_updated_by/telemetry_settings_updated_at; la cobertura mínima se exige mayor o igual a 0.0001 y hasta 1."
 automation:
   push:
     producer: Traccar (JSON forwarding, una posición por petición)
@@ -358,7 +433,7 @@ automation:
     window: "last_origin_time - 10 min; now - 24 h si el equipo no tiene cursor"
     cursor: ingest_cursors (en base, avanza solo tras confirmar)
     logs: ingest_runs
-    excluded: "No calcula ETA ni escribe trip_live (requiere OSRM, solo disponible en apps/api)."
+    excluded: "No calcula ETA ni escribe las métricas de trip_live (requiere OSRM, solo disponible en apps/api); el ingestor compartido escribe next_stop_id y seq al avanzar la parada y limpia las métricas de la parada anterior."
   partitions:
     process: apps/worker
     when: "al arrancar y una vez al día"
@@ -391,15 +466,42 @@ tables_created_by_this_epic:
       tables: [devices]
     - file: infra/migrations/202612110002_telemetry_points.sql
       tables: [telemetry_points, telemetry_quarantine, ingest_cursors, ingest_runs]
+      notes: "telemetry_points nace particionada por mes; la migración crea las particiones 2026_12..2027_03."
     - file: infra/migrations/202612110003_telemetry_live.sql
       tables: [unit_live_position, unit_reporting, unit_geofence_state, trip_live, telemetry_stream_seq]
     - file: infra/migrations/202612110004_telemetry_geofences_alerts.sql
       tables: [geofences, geofence_events, alerts]
-    - file: infra/migrations/202612110005_trip_verdicts.sql
+      notes: "Siembra el corralón desde company_settings cuando el centro ya está configurado."
+    - file: infra/migrations/202612110005_geofences_active_corralon.sql
+      alters:
+        - "índice único parcial geofences_active_corralon_uidx (un solo corralón activo por instalación)"
+    - file: infra/migrations/202612110006_telemetry_settings.sql
+      alters:
+        - "company_settings + telemetry_corridor_width_m, telemetry_stop_radius_m, corralon_expected_arrival, corralon_tolerance_minutes"
+    - file: infra/migrations/202612110007_trip_live_next_stop_fk.sql
+      alters:
+        - "trip_live.next_stop_id y alerts.trip_stop_id -> FK ON DELETE SET NULL"
+    - file: infra/migrations/202612110008_soft_refs_deploy_safety.sql
+      alters:
+        - "endurece las FK de 007 con NOT VALID + VALIDATE y lock_timeout"
+    - file: infra/migrations/202612110009_alerts_unit_time.sql
+      alters:
+        - "índice alerts_unit_time_idx (unit_id, origin_time DESC)"
+    - file: infra/migrations/202612110010_trip_verdicts.sql
       tables: [trip_verdicts]
       alters:
-        - "trips + closed_by, close_source, trips_close_coherent"
-        - "company_settings + telemetry_corridor_width_m, telemetry_stop_radius_m, corralon_expected_arrival, corralon_tolerance_minutes, verdict_min_coverage, verdict_reconciliation_hours"
+        - "trips + closed_by, close_source, trips_close_coherent; índices trips_unit_started_idx (unit_id, started_at) y trips_closed_at_idx (closed_at) WHERE closed_at IS NOT NULL"
+        - "company_settings + verdict_min_coverage, verdict_reconciliation_hours"
+      notes: "La migración del veredicto es esta 010, no la 005."
+    - file: infra/migrations/202612140001_telemetry_settings_audit.sql
+      alters:
+        - "company_settings + telemetry_settings_updated_by, telemetry_settings_updated_at"
+        - "geofences + updated_by"
+      notes: "Columnas nullable y sin backfill, aportadas por la administración del corralón y los parámetros."
+  writers:
+    trip_live:
+      ingestor: "apps/api (push) y apps/worker (barrido), vía packages/telemetry, escriben next_stop_id y seq al avanzar la parada; al hacerlo limpian eta_at, delay_minutes, distance_remaining_m, point_origin_time y coverage_ratio."
+      apps_api: "apps/api escribe el resto de la fila —eta_at, delay_minutes, distance_remaining_m, point_origin_time y computed_at— y toma su propio seq al recalcular."
   invariants_enforced_in_schema:
     - "UNIQUE (origin_time, content_hash) ON telemetry_points -> idempotencia de D-5 / AD-29"
     - "TRIGGER BEFORE UPDATE OR DELETE/TRUNCATE ON telemetry_points -> INV-17"
@@ -418,18 +520,28 @@ tables_created_by_this_epic:
       trips: [id, trip_number, status, started_at, closed_at, close_source, operational_date]
       trip_stops: [id, trip_id, sequence, lat, lng, eta_at]
       trip_planned_routes: [trip_id, version, is_current, geometry]
-      company_settings: [dist_center_lat, dist_center_lng, telemetry_corridor_width_m, telemetry_stop_radius_m, corralon_expected_arrival, corralon_tolerance_minutes, verdict_min_coverage, verdict_reconciliation_hours]
+      company_settings: [dist_center_lat, dist_center_lng, telemetry_corridor_width_m, telemetry_stop_radius_m, corralon_expected_arrival, corralon_tolerance_minutes, verdict_min_coverage, verdict_reconciliation_hours, telemetry_settings_updated_by, telemetry_settings_updated_at]
+      geofences: [id, kind, name, lat, lng, radius_m, is_active, created_by, updated_by, updated_at]
+      trip_live: [trip_id, next_stop_id, eta_at, delay_minutes, distance_remaining_m, coverage_ratio, point_origin_time, computed_at, seq]
     written_by_e05:
       trips: [status, closed_at, closed_by, close_source]
       dispatch_events: "event_type=trip_closed, solo en el cierre manual"
       devices: [unit_id, is_active, last_seen_at, last_point_at]
+      trip_live:
+        ingestor: [next_stop_id, seq, "NULL en eta_at, delay_minutes, distance_remaining_m, point_origin_time y coverage_ratio al avanzar la parada"]
+        apps_api: [eta_at, delay_minutes, distance_remaining_m, point_origin_time, computed_at, seq]
+      geofences:
+        admin: [name, lat, lng, radius_m, is_active, created_by (alta), updated_by, updated_at]
+      company_settings:
+        admin: [telemetry_corridor_width_m, telemetry_stop_radius_m, corralon_expected_arrival, corralon_tolerance_minutes, verdict_min_coverage, verdict_reconciliation_hours]
+        audit: [telemetry_settings_updated_by, telemetry_settings_updated_at]
 error_codes_added:
   - TRIP_NOT_CLOSABLE
   - TRIP_ALREADY_CLOSED
+  - TRIP_NOT_EXCLUDABLE
   - ALERT_NOT_FOUND
   - ALERT_ALREADY_RESOLVED
   - TELEMETRY_UNIT_UNKNOWN
-  - CORRALON_NOT_CONFIGURED
   - STREAM_UNAVAILABLE
 reused_error_codes:
   - TRIP_NOT_FOUND
@@ -451,4 +563,4 @@ reserved_for_other_epics:
   - epic: E08
     item: "Comparación de trip_planned_routes contra GET /telemetry/trips/:id/track."
   - epic: E09
-    item: "Edición del corralón (geofences) y de los seis parámetros de company_settings que fija AD-39."
+    item: "Administración del corralón (geofences) y de los seis parámetros de company_settings que fija AD-39, expuesta en /api/v1/admin/seguimiento* (solo administrador)."

@@ -230,6 +230,7 @@ dtos:
     serviceMinutes: number
     etaAt: utc_iso8601 | null
     orders: ShipmentOrderRef[]
+    shipmentIds: uuid[]
   TripSummary:
     id: uuid
     tripNumber: number
@@ -275,6 +276,13 @@ dtos:
     pendingCancellations: BoardNotice[]
     notStarted: BoardDerivedNotice[]
     serverTime: utc_iso8601
+  CrewAvailabilityTrip:
+    tripId: uuid
+    tripNumber: number
+    status: trip_status
+  CrewAvailability:
+    unit: CrewAvailabilityTrip | null
+    operator: CrewAvailabilityTrip | null
 endpoints:
   catalogos:
     - method: GET
@@ -353,16 +361,26 @@ endpoints:
         - 409 TRIP_UNIT_BUSY
         - 409 TRIP_OPERATOR_BUSY
         - 409 SHIPMENT_RESERVED
+        - 409 SHIPMENT_CHANGED
         - 409 DRAFT_EXPIRED
         - 409 WAREHOUSE_NOT_CONFIGURED
       transactional: true
       effects: "revalida reservas, folio (advisory lock) y unidad libre; inserta trips + trip_stops + trip_stop_orders + trip_assistants + trip_planned_routes v1, pasa los pedidos a asignado (order_audit_events:assigned), libera las reservas del draftId y escribe dispatch_events:trip_created"
-      notes: "El plan se calcula antes de abrir la transacción. E02-REQ-38 se garantiza con el índice parcial único de AD-21, no con una validación previa. E02-REQ-40 avisa y exige confirmación, no impide."
+      notes: "El plan se calcula antes de abrir la transacción. E02-REQ-38 se garantiza con el índice parcial único de AD-21, no con una validación previa. E02-REQ-40 avisa y exige confirmación, no impide. Responde 409 SHIPMENT_CHANGED, con el sobre { code: 'SHIPMENT_CHANGED', message } sin fields, si un pedido no cancelado del armado no está capturado o si un envío del armado se queda sin pedidos no cancelados; los pedidos cancelados se excluyen de esa comprobación."
+    - method: GET
+      path: /api/v1/dispatch/crew-availability
+      roles: [supervisor]
+      query: "{ unitId?: uuid, operatorId?: uuid }"
+      response_200: CrewAvailability
+      errors: [400 VALIDATION_ERROR]
+      notes: "Lectura de ocupación antes de guardar, sin filtrar por fecha: devuelve el viaje abierto (asignado o en_curso) de la unidad y del operador, o null si está libre. Ambas consultas son opcionales; un UUID inválido responde 400 VALIDATION_ERROR. Es una ayuda: el guardado vuelve a decidir con TRIP_UNIT_BUSY y TRIP_OPERATOR_BUSY."
     - method: GET
       path: /api/v1/dispatch/trips
       roles: [supervisor, dueno]
       query: "{ date?: 'YYYY-MM-DD' (default today), status?: trip_status, limit?: number (default 50, max 200), cursor?: uuid }"
       response_200: "{ items: TripSummary[], counts: { total: number }, nextCursor: uuid | null }"
+      errors: [400 VALIDATION_ERROR]
+      notes: "El cursor es el id del último viaje de la página. Un cursor con formato inválido o que no corresponde a la fecha o al estado pedidos responde 400 VALIDATION_ERROR con fields.cursor, en lugar de devolver una página vacía que parezca el final del listado."
     - method: GET
       path: /api/v1/dispatch/trips/:id
       roles: [supervisor, dueno]
@@ -374,10 +392,10 @@ endpoints:
       roles: [supervisor]
       request: "{ departureAt?: utc_iso8601, orderMode: order_mode, stops: PlanStopInput[] }"
       response_200: TripDetail
-      errors: [404 TRIP_NOT_FOUND, 409 TRIP_NOT_EDITABLE_IN_STATUS, 409 ROUTE_UNAVAILABLE, 409 STOP_SEQUENCE_CONFLICT]
+      errors: [404 TRIP_NOT_FOUND, 409 TRIP_NOT_EDITABLE_IN_STATUS, 409 ROUTE_UNAVAILABLE, 409 STOP_SEQUENCE_CONFLICT, 409 SHIPMENT_CHANGED]
       transactional: true
       effects: "recalcula, reemplaza paradas y pedidos, inserta trip_planned_routes version+1 y escribe dispatch_events:stops_updated|reordered"
-      notes: "Solo con status=asignado (E02-REQ-23). El índice parcial is_current deja el historial de rutas intacto (AD-23)."
+      notes: "Solo con status=asignado (E02-REQ-23). El índice parcial is_current deja el historial de rutas intacto (AD-23). Responde 409 SHIPMENT_CHANGED, con el sobre { code: 'SHIPMENT_CHANGED', message } sin fields, si un pedido no cancelado de un envío agregado no está capturado, si un envío agregado se queda sin pedidos no cancelados, o si un pedido retirado no cancelado está en cancelacion_solicitada o no está asignado."
     - method: PATCH
       path: /api/v1/dispatch/trips/:id/crew
       roles: [supervisor]
@@ -399,22 +417,22 @@ endpoints:
       roles: [supervisor]
       request: "{ reason?: string | null }"
       response_200: TripDetail
-      errors: [404 TRIP_NOT_FOUND, 409 TRIP_NOT_CANCELLABLE]
+      errors: [404 TRIP_NOT_FOUND, 409 TRIP_NOT_CANCELLABLE, 409 SHIPMENT_CHANGED]
       transactional: true
       effects: "status=cancelado, pedidos a capturado (order_audit_events:assignment_cancelled), unidad y operador liberados, dispatch_events:trip_cancelled"
-      notes: "Solo antes del arranque (E02-REQ-29, E02-REQ-30). Tras el arranque remite al cierre manual de E05."
+      notes: "Solo antes del arranque (E02-REQ-29, E02-REQ-30). Tras el arranque remite al cierre manual de E05. Responde 409 SHIPMENT_CHANGED, con el sobre { code: 'SHIPMENT_CHANGED', message } sin fields, si un pedido del viaje distinto de asignado o cancelacion_solicitada tiene otro estado."
     - method: POST
       path: /api/v1/dispatch/trips/:id/conclude-cancellation
       roles: [supervisor]
       request: "{ orderId: uuid, reason?: string | null }"
       response_200: TripDetail
-      errors: [404 TRIP_NOT_FOUND, 404 ORDER_NOT_IN_TRIP, 409 TRIP_NOT_EDITABLE_IN_STATUS, 409 ROUTE_UNAVAILABLE]
+      errors: [404 TRIP_NOT_FOUND, 404 ORDER_NOT_IN_TRIP, 409 TRIP_NOT_EDITABLE_IN_STATUS, 409 ROUTE_UNAVAILABLE, 409 SHIPMENT_CHANGED]
       transactional: true
       effects: "retira el pedido, elimina la parada vacía, pedido a cancelado (order_audit_events:assignment_cancelled), aviso a resolved y dispatch_events:cancellation_concluded. Con status=asignado recalcula e inserta una versión nueva de trip_planned_routes; con status=en_curso NO recalcula y conserva el plan vigente."
       recalcula_la_ruta:
         asignado: true
         en_curso: false
-      notes: "E02-REQ-44..46. Acepta status asignado y en_curso: es la única escritura de paradas permitida tras el arranque (excepción explícita a E02-REQ-25), solo quita y nunca agrega ni reordena. E02-REQ-46 se cumple completo solo antes del arranque: con el viaje en curso una ruta recalculada desde el centro sería falsa y reordenaría paradas ya visitadas, contra la regla del PRD «el plan no se reescribe: E05 ajusta con el movimiento real». La confirmación explícita del supervisor ocurre en la UI antes de invocar; el endpoint exige que el pedido siga en cancelacion_solicitada."
+      notes: "E02-REQ-44..46. Acepta status asignado y en_curso: es la única escritura de paradas permitida tras el arranque (excepción explícita a E02-REQ-25), solo quita y nunca agrega ni reordena. E02-REQ-46 se cumple completo solo antes del arranque: con el viaje en curso una ruta recalculada desde el centro sería falsa y reordenaría paradas ya visitadas, contra la regla del PRD «el plan no se reescribe: E05 ajusta con el movimiento real». La confirmación explícita del supervisor ocurre en la UI antes de invocar; el endpoint exige que el pedido siga en cancelacion_solicitada. Responde 409 SHIPMENT_CHANGED, con el sobre { code: 'SHIPMENT_CHANGED', message } sin fields, si el pedido ya no está en cancelacion_solicitada (incluida la carrera con otra escritura)."
   tablero:
     - method: GET
       path: /api/v1/dispatch/board
@@ -468,6 +486,7 @@ tables_created_by_this_epic:
 error_codes_added:
   - SHIPMENT_NOT_FOUND
   - SHIPMENT_RESERVED
+  - SHIPMENT_CHANGED
   - SHIPMENT_MERGE_TOO_FAR
   - SHIPMENT_MERGE_DIFFERENT_TRIP
   - TRIP_NOT_FOUND
