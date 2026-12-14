@@ -228,3 +228,11 @@
 - source_plan: `_bmad-output/backlog/story-refactor-trabajos-del-worker-por-archivo-plan.md`
   summary: Dividir las suites de pruebas del worker (`daily.test.ts` y `closing-jobs.test.ts`) por trabajo, en espejo de `apps/worker/src/jobs/`.
   evidence: el refactor dejó un archivo de producción por trabajo en `apps/worker/src/jobs/`, pero las pruebas siguen agrupadas en dos archivos de 658 y 937 líneas que importan `../src/daily.js` a propósito para no cambiar sus imports ni los dobles por coincidencia de SQL; el ticket no pidió partir la suite y conservar los 60 casos intactos mantiene el foco del cambio.
+
+- source_plan: `_bmad-output/backlog/story-refactor-jornada-por-fuente-plan.md`
+  summary: Dividir `apps/api/test/telemetry-journey.test.ts` por responsabilidad (jornada, trayectoria, viaje en vivo) en espejo de `apps/api/src/telemetry/journey/`.
+  evidence: el refactor dejó un módulo por fuente en producción y conservó la suite de 1 900+ líneas con sus imports y el doble de `Pool` intactos para no cambiar aserciones ni romper el reconocimiento por SQL; partirla es trabajo posterior opcional.
+
+- source_plan: `_bmad-output/backlog/story-refactor-jornada-por-fuente-plan.md`
+  summary: Unificar los helpers `iso` y `toNumber` que H-21 dejó repetidos entre `apps/api/src/telemetry/journey/compartido.ts` y `apps/api/src/telemetry/live-queries.ts` (y revisar otros lectores de telemetría).
+  evidence: el refactor de la jornada conserva las copias locales para no tocar `live-queries.ts` ni ampliar la superficie de `journey.ts`, manteniendo el movimiento mecánico; extraerlos a un soporte común cambia imports fuera del alcance de este ticket.
