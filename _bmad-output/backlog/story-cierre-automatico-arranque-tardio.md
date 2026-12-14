@@ -21,8 +21,8 @@ Hoy un viaje que arranca con el camión ya fuera del corralón no se cierra nunc
 
 ## Requirements
 
-- **REQ-01 — La salida que abre la ausencia:** WHEN cualquiera de los dos caminos evalúa el regreso, el sistema shall aceptar la última `salida` del corralón de esa unidad con `origin_time <= started_at + 1 s`, siempre que no exista una `entrada` entre esa salida y `started_at`.
-- **REQ-02 — El viaje anterior no sirve:** IF existe una `entrada` al corralón entre esa salida y el arranque, THEN el sistema shall no usarla como evidencia y el viaje shall no cerrarse solo.
+- **REQ-01 — La salida que abre la ausencia:** WHEN cualquiera de los dos caminos evalúa el regreso, el sistema shall aceptar una `salida` del corralón de esa unidad en cualquiera de estos dos casos: cae en `[started_at − 1 s, hecho juzgado]`, o es la última `salida` anterior a `started_at + 1 s` sin ninguna `entrada` entre ella y el arranque.
+- **REQ-02 — El viaje anterior no sirve:** IF existe una `entrada` al corralón entre la salida candidata y el arranque, y esa salida no cae en la ventana de `REQ-01`, THEN el sistema shall no aceptarla como evidencia.
 - **REQ-03 — Arranque por telemetría intacto:** WHEN el viaje arrancó por la salida del corralón, el sistema shall seguir aceptando la igualdad exacta entre `started_at` y la salida.
 - **REQ-04 — Sin salida no hay cierre:** IF no existe ninguna salida previa al arranque, THEN el sistema shall no cerrar ni escribir veredicto, y `viaje_sin_cerrar` sigue siendo la única salida.
 - **REQ-05 — Sin esquema nuevo:** la corrección shall no cambiar el esquema, el contrato público ni la firma de `closeTrip`.
@@ -38,6 +38,7 @@ Hoy un viaje que arranca con el camión ya fuera del corralón no se cierra nunc
 | Case / ID | Input / Condition | Expected Observable Output | Check Method |
 | --- | --- | --- | --- |
 | REQ-01 | Salida 15 minutos antes del arranque manual, sin entrada intermedia | Se acepta y el viaje cierra al volver con la hora de la entrada | Integración (PostgreSQL) |
+| REQ-01 | Arranque manual y salida posterior al arranque (ventana actual) | Sigue cerrando: la regla nueva no retira el comportamiento de hoy | Integración (PostgreSQL) |
 | REQ-01, REQ-02 | Salida del viaje anterior, su entrada, y salida nueva antes del arranque manual | Se usa la salida nueva; la del viaje anterior no | Integración (PostgreSQL) |
 | REQ-02 | Salida del viaje anterior sin salida nueva antes del arranque | No se acepta: hay entrada intermedia; el viaje no cierra | Integración (PostgreSQL) |
 | REQ-03 | Arranque por telemetría con igualdad exacta | Sigue cerrando como antes | Integración (PostgreSQL) |
