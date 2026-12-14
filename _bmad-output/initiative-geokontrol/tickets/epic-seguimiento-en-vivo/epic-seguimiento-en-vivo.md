@@ -14,6 +14,7 @@ companions:
 after: []
 refined: true
 risk: high
+status: done
 ---
 
 # E05: Seguimiento en vivo
@@ -165,3 +166,4 @@ El supervisor y el dueño ven en tiempo real dónde está cada unidad, su jornad
 - Open question: A-6 — la medición del host sigue pendiente y **debe hacerse antes de cerrar la épica**: catorce días con el búfer de Traccar lleno, `docker stats` por servicio, `pg_database_size` de negocio y de telemetría, y latencia del barrido con cuarenta equipos simulados. Hasta entonces rige la estimación de 8 GB con 16 GB para compartir el host.
 - Open question: la pantalla `/monitoreo` —mapa en vivo, jornada y alertas— no tiene diseño de épica: la `ux-system` fija paleta y patrones, y el despacho de `E02` aporta su `EXPERIENCE.md`, pero no existe flujo ni estado de pantalla para esta épica. Se ofrece a Sally en chat aparte antes de construir la historia 2.
 - Decision: 2026-12-11 — Rebanado en cinco historias, una por costura del diseño, en orden 1 → 5: ingesta y puente; campo en vivo y flujo; geocercas y alertas; jornada y viaje en vivo; cierre y veredicto. La 1 prueba el camino más riesgoso (equipo → punto en base); la 3 va antes de la 4 porque la jornada solo muestra alertas y geocercas que existen; la 2 crea las tablas de geocercas y alertas aunque su comportamiento llegue en la 3, porque el `snapshot` del flujo declara ambas listas. No hay historia de preparación ni de despliegue: Traccar entra con la 1 y la entrega del stack se valida con la 5.
+- Decision: 2026-12-13 — Cerrada en `done` con retrospectiva [`accepted-with-open-items`](epic-seguimiento-en-vivo-retrospective.md). La comprobación de cierre contrastó los 60 requisitos y las tres cláusulas de `Done when` contra el código, no contra los estados de las historias. `A-6` quedó medida aquí: 419 MiB del stack en reposo sobre 7.60 GiB de host, 806,400 puntos (14 días × 40 equipos × 1 punto por minuto) ≈ 317 MB con ≈ 412 bytes por punto, y 63.1 millones de puntos ≈ 26 GB al piso de 36 meses de retención; el búfer de Traccar y la latencia del barrido con cuarenta equipos quedan para el despliegue. Siguen abiertas con acción propia: el cierre por recuperación horaria que puede cerrar un viaje sin salida (H-27), la composición provisional de `/monitoreo`, el ticket del corralón en `epic-catalogos-operativos` y las decisiones sobre la hora que cierra el veredicto y la evidencia de geocerca desde un punto atrasado.
