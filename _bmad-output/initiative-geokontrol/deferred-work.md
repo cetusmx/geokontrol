@@ -208,3 +208,11 @@
 - source_plan: `_bmad-output/backlog/story-cierre-ausencia-con-histeteresis-plan.md`
   summary: Un regreso con un solo punto dentro del radio no escribe fila `entrada`, así que la histéresis no puede bloquear la salida del viaje anterior.
   evidence: la fila `entrada` del corralón exige `evidence_count >= 2` además de los cinco minutos; si el localizador se apaga al volver al patio, no hay fila y la candidata B acepta la salida vieja. Es una limitación de la evidencia previa a este ticket; cubrirla exige cambiar la histéresis de entrada o registrar la estancia con un punto.
+
+- source_plan: `_bmad-output/backlog/story-corralon-y-parametros-del-seguimiento-plan.md`
+  summary: Control de concurrencia optimista en `PUT /api/v1/admin/seguimiento/parametros`: hoy gana el último guardado y el primero se pierde sin aviso.
+  evidence: el `UPSERT` de `apps/api/src/admin/tracking-settings-routes.ts` no lee la fila antes ni compara `telemetry_settings_updated_at` con la versión que la pantalla leyó; dos administradores que editan a la vez se pisan en silencio. Se difiere porque el ticket no pide etiqueta de versión ni `409`, y añadirla cambia el contrato de la ruta y la forma del `GET /admin/seguimiento`.
+
+- source_plan: `_bmad-output/backlog/story-corralon-y-parametros-del-seguimiento-plan.md`
+  summary: Deriva del contrato `contract.yaml` y del ticket de E05 frente a lo entregado: la migración aditiva (`telemetry_settings_updated_by/at`, `geofences.updated_by`), las rutas `/api/v1/admin/seguimiento*` y el texto «cinco parámetros» del ticket (son seis desde `AD-39`).
+  evidence: `arch-epic-seguimiento-en-vivo/contract.yaml` describe las columnas de `company_settings` sin el par de auditoría y no conoce las rutas de administración del corralón; `story-corralon-y-parametros-del-seguimiento.md` dice «cinco parámetros» en su Description. Pertenecen a `story-reconciliar-contrato-del-seguimiento.md`, que reconcilia el contrato y el ticket con el diseño y lo construido.

@@ -156,14 +156,17 @@ export async function adminCompanyRoutes(
         // después de migrar necesita la geocerca para evaluar corralón, abrir
         // `corralon_fuera_de_hora` y cerrar sola. Solo se crea cuando no hay
         // ninguna fila —activa o de baja—, así guardar el centro no pisa un
-        // pin editado ni duplica el patio. El `ON CONFLICT` sin objetivo
-        // absorbe en la misma sentencia los dos índices únicos —el del único
-        // activo y el del nombre—, así la carrera de dos guardados simultáneos
-        // no aborta la transacción ni deja la empresa sin persistir.
+        // pin editado ni duplica el patio, y nunca se siembra `(0, 0)`: ese pin
+        // no describe ningún patio y la tarjeta lo rechaza. El `ON CONFLICT`
+        // sin objetivo absorbe en la misma sentencia los dos índices únicos
+        // —el del único activo y el del nombre—, así la carrera de dos
+        // guardados simultáneos no aborta la transacción ni deja la empresa sin
+        // persistir.
         await client.query(
           `INSERT INTO geofences (kind, name, lat, lng, radius_m, created_by)
            SELECT 'corralon', 'Corralón', $1, $2, 200, $3
             WHERE NOT EXISTS (SELECT 1 FROM geofences WHERE kind = 'corralon')
+              AND NOT ($1::numeric = 0 AND $2::numeric = 0)
            ON CONFLICT DO NOTHING`,
           [distCenterLat, distCenterLng, actor.id],
         );

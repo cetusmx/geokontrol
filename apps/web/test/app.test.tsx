@@ -1,5 +1,5 @@
 import { describe, expect, it, vi, beforeEach } from 'vitest';
-import { render, screen, waitFor } from '@testing-library/react';
+import { act, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { MemoryRouter } from 'react-router-dom';
 import { getTodayInTimezone } from '@geokontrol/core';
@@ -566,6 +566,14 @@ describe('Geokontrol Web E01-S1 flows', () => {
     const triggers = await screen.findAllByTestId('trigger-admin-maps-error');
     await user.click(triggers[0]!);
     await screen.findByTestId('company-fallback-map');
+
+    // `gm_authFailure` es el aviso global de Google Maps: el manejador de la
+    // página encadena el del bloque de pin, así que ambos caen al respaldo.
+    const win = window as unknown as { gm_authFailure?: () => void };
+    act(() => {
+      win.gm_authFailure?.();
+    });
+    await screen.findByTestId('map-fallback');
 
     await user.click(screen.getByRole('button', { name: 'Guardar empresa y pin' }));
     await screen.findByRole('alert');

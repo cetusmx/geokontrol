@@ -13,6 +13,8 @@ import { getTodayInTimezone, dayRangeInTimezone } from '@geokontrol/core';
 import {
   closeTrip,
   ensureTelemetryPartitions,
+  evaluateGeofences,
+  evaluateTripVerdict,
   normalizeAndStore,
   withTransactionOnClient,
 } from '@geokontrol/telemetry';
@@ -5239,8 +5241,32 @@ describe.skipIf(!TEST_DB_URL)('PostgreSQL 18 integration & concurrency suite', (
     const unitIds: string[] = [];
     /** La unidad de la evidencia no se borra: `geofence_events` es append-only. */
     const retiredUnitIds: string[] = [];
-    let operatorId: string | null = null;
+    const operatorIds: string[] = [];
     let closedTripId: string | null = null;
+    let evalTripId: string | null = null;
+
+    // La prueba borra y recrea corralones y abre avisos: se fotografía lo que
+    // había para devolverlo tal cual y no tocar lo ajeno.
+    const corralonSnapshot = (
+      await pool.query<Record<string, unknown>>(
+        `SELECT * FROM geofences WHERE kind = 'corralon' ORDER BY created_at`,
+      )
+    ).rows;
+    const restoreCorralones = async () => {
+      await pool.query(`DELETE FROM geofences WHERE kind = 'corralon'`);
+      for (const row of corralonSnapshot) {
+        const columns = Object.keys(row);
+        await pool.query(
+          `INSERT INTO geofences (${columns.join(', ')})
+           VALUES (${columns.map((_, index) => `$${index + 1}`).join(', ')})`,
+          columns.map((column) => row[column]),
+        );
+      }
+    };
+    const alertsBefore = new Set(
+      (await pool.query<{ id: string }>(`SELECT id FROM alerts`)).rows.map((row) => row.id),
+    );
+    const nonce = () => Math.floor(Math.random() * 90_000) + 1;
 
     try {
       // ---- Una instalación sin corralón gana la geocerca al guardar el centro ----
@@ -5298,6 +5324,90 @@ describe.skipIf(!TEST_DB_URL)('PostgreSQL 18 integration & concurrency suite', (
         verdictReconciliationHours: 72,
       });
       expect(tracking.json().settings.corralonExpectedArrival).toMatch(/^\d{2}:\d{2}$/);
+
+      // ---- El corralón sembrado lo consume el evaluador (REQ-02, REQ-05) ----
+      // Un viaje asignado de hoy y dos puntos —dentro del pin sembrado y fuera—
+      // deben producir la salida y la señal de arranque: la geocerca que creó
+      // guardar el centro es la misma que lee el ingestor.
+      const evalUnit = await pool.query<{ id: string }>(
+        `INSERT INTO units (code, plate) VALUES ('COR-EVAL', 'COR-EV-PL') RETURNING id`,
+      );
+      const evalUnitId = evalUnit.rows[0]!.id;
+      retiredUnitIds.push(evalUnitId);
+      const evalOperator = await pool.query<{ id: string }>(
+        `INSERT INTO operators (full_name) VALUES ('Operador Evaluador') RETURNING id`,
+      );
+      const evalNow = new Date();
+      const insideAt = new Date(evalNow.getTime() - 120_000);
+      const outsideAt = new Date(evalNow.getTime() - 60_000);
+      const evalDay = getTodayInTimezone(TZ_E09, outsideAt);
+      const evalTripNumber = (
+        await pool.query<{ next: string }>(
+          `SELECT (coalesce(max(trip_number), 0) + 1)::text AS next
+             FROM trips
+            WHERE operational_date = $1::date`,
+          [evalDay],
+        )
+      ).rows[0]!.next;
+      const evalTrip = await pool.query<{ id: string }>(
+        `INSERT INTO trips (
+           operational_date, trip_number, unit_id, operator_id, status,
+           planned_departure_at, planned_return_at, created_by
+         )
+         VALUES ($1::date, $2, $3, $4, 'asignado', $5, $6, $7)
+         RETURNING id`,
+        [
+          evalDay,
+          Number(evalTripNumber),
+          evalUnitId,
+          evalOperator.rows[0]!.id,
+          new Date(evalNow.getTime() + 30 * 60_000),
+          new Date(evalNow.getTime() + 90 * 60_000),
+          adminId,
+        ],
+      );
+      // El viaje del evaluador no se borra —`geofence_events.trip_id` lo
+      // referencia y la evidencia es append-only—: se cancela en la limpieza.
+      evalTripId = evalTrip.rows[0]!.id;
+      const evalClient = await pool.connect();
+      try {
+        await withTransactionOnClient(evalClient, async (tx) => {
+          await evaluateGeofences(
+            tx,
+            {
+              unitId: evalUnitId,
+              pointId: crypto.randomUUID(),
+              originTime: insideAt,
+              lat: center.lat,
+              lng: center.lng,
+            },
+            { appTimezone: TZ_E09 },
+          );
+          const exit = await evaluateGeofences(
+            tx,
+            {
+              unitId: evalUnitId,
+              pointId: crypto.randomUUID(),
+              originTime: outsideAt,
+              lat: center.lat + 0.004,
+              lng: center.lng,
+            },
+            { appTimezone: TZ_E09 },
+          );
+          expect(exit.startTrip).toEqual({ unitId: evalUnitId, occurredAt: outsideAt });
+        });
+      } finally {
+        evalClient.release();
+      }
+      const exitEvents = await pool.query<{ event: string; geofence_key: string }>(
+        `SELECT event, geofence_key
+           FROM geofence_events
+          WHERE unit_id = $1 AND event = 'salida'`,
+        [evalUnitId],
+      );
+      expect(exitEvents.rows).toEqual([
+        { event: 'salida', geofence_key: `corralon:${corralonId}` },
+      ]);
 
       // ---- Mover el centro no pisa ni duplica el corralón (REQ-02) ----
       const moved = await saveCenter(21.2, -101.7);
@@ -5383,6 +5493,18 @@ describe.skipIf(!TEST_DB_URL)('PostgreSQL 18 integration & concurrency suite', (
         [evidenceUnitId, `corralon:${corralonId}`, crypto.randomUUID()],
       );
 
+      // Estado derivado de una permanencia anterior: editar el pin debe
+      // invalidarlo para que el siguiente punto no emita un cruce fantasma.
+      await pool.query(
+        `INSERT INTO unit_geofence_state (unit_id, geofence_key, inside, since, evidence_count)
+         VALUES ($1, $2, true, now() - interval '10 minutes', 2)
+         ON CONFLICT (unit_id, geofence_key) DO UPDATE SET
+           inside = true,
+           since = now() - interval '10 minutes',
+           evidence_count = 2`,
+        [evalUnitId, `corralon:${corralonId}`],
+      );
+
       const pinEdit = await app.inject({
         method: 'PUT',
         url: '/api/v1/admin/seguimiento/corralon',
@@ -5390,6 +5512,12 @@ describe.skipIf(!TEST_DB_URL)('PostgreSQL 18 integration & concurrency suite', (
         payload: { name: 'Patio Norte', lat: 21.12, lng: -101.64, radiusM: 300 },
       });
       expect(pinEdit.statusCode, JSON.stringify(pinEdit.json())).toBe(200);
+      const staleState = await pool.query(
+        `SELECT 1 FROM unit_geofence_state WHERE geofence_key = $1`,
+        [`corralon:${corralonId}`],
+      );
+      expect(staleState.rows).toHaveLength(0);
+
       const survived = await pool.query<{ geofence_key: string; event: string }>(
         `SELECT geofence_key, event
            FROM geofence_events
@@ -5513,15 +5641,13 @@ describe.skipIf(!TEST_DB_URL)('PostgreSQL 18 integration & concurrency suite', (
       );
       expect(outOfTimeAlerts.rows).toHaveLength(1);
       expect(outOfTimeAlerts.rows[0]!.dedupe_key).toMatch(/^corralon:/);
-      // El chequeo abre un aviso por unidad activa: se retira para no dejar el
-      // tablero cargado a las suites siguientes.
-      await pool.query(`DELETE FROM alerts WHERE type = 'corralon_fuera_de_hora'`);
 
       // ---- El siguiente cierre usa el umbral vigente (0,95) (REQ-03) ----
       const operator = await pool.query<{ id: string }>(
         `INSERT INTO operators (full_name) VALUES ('Operador Corralón') RETURNING id`,
       );
-      operatorId = operator.rows[0]!.id;
+      operatorIds.push(operator.rows[0]!.id);
+      const closeOperatorId = operator.rows[0]!.id;
       const closeUnit = await pool.query<{ id: string }>(
         `INSERT INTO units (code, plate) VALUES ('COR-CIERRE', 'COR-CI-PL') RETURNING id`,
       );
@@ -5530,14 +5656,21 @@ describe.skipIf(!TEST_DB_URL)('PostgreSQL 18 integration & concurrency suite', (
 
       const startedAt = new Date(Date.now() - 4 * 3600_000);
       const closedAt = new Date(Date.now() - 2 * 3600_000);
+      // Fecha operativa y folio propios de la corrida: ninguna otra prueba ni
+      // otra corrida simultánea puede chocar con este viaje.
+      const closeDay = new Date(
+        Date.UTC(2001, 0, 1) + Math.floor(Math.random() * 3650) * 86_400_000,
+      )
+        .toISOString()
+        .slice(0, 10);
       const trip = await pool.query<{ id: string }>(
         `INSERT INTO trips (
            operational_date, trip_number, unit_id, operator_id, status,
            planned_departure_at, planned_return_at, started_at, start_source, created_by
          )
-         VALUES ('2001-01-01', 1, $1, $2, 'en_curso', $3, $4, $3, 'manual', $5)
+         VALUES ($1::date, $2, $3, $4, 'en_curso', $5, $6, $5, 'manual', $7)
          RETURNING id`,
-        [closeUnitId, operatorId, startedAt, closedAt, adminId],
+        [closeDay, nonce(), closeUnitId, closeOperatorId, startedAt, closedAt, adminId],
       );
       closedTripId = trip.rows[0]!.id;
       await pool.query(
@@ -5634,6 +5767,31 @@ describe.skipIf(!TEST_DB_URL)('PostgreSQL 18 integration & concurrency suite', (
       ).rows;
       expect(routesAfter).toEqual(routesBefore);
 
+      // El evaluador tampoco reescribe un veredicto congelado: devuelve el
+      // juicio guardado con `written: false` aunque el umbral vigente sea otro.
+      const frozenEvalClient = await pool.connect();
+      try {
+        const frozenState = await evaluateTripVerdict(frozenEvalClient, {
+          tripId: closedTripId,
+        });
+        expect(frozenState).toMatchObject({
+          written: false,
+          verdict: frozenBefore.verdict,
+          threshold: Number(frozenBefore.threshold),
+        });
+        expect(frozenState!.frozenAt?.toISOString()).toBe(frozenBefore.frozen_at!.toISOString());
+      } finally {
+        frozenEvalClient.release();
+      }
+      const frozenRowAfterEval = (await verdictRows()).rows[0]!;
+      expect(frozenRowAfterEval).toMatchObject({
+        verdict: frozenBefore.verdict,
+        threshold: frozenBefore.threshold,
+      });
+      expect(frozenRowAfterEval.evaluated_at.toISOString()).toBe(
+        frozenBefore.evaluated_at.toISOString(),
+      );
+
       // ---- Roles: supervisor y dueño leen el estado, no editan (REQ-06) ----
       for (const auth of [supervisorAuth, ownerAuth]) {
         const stateRead = await app.inject({
@@ -5702,15 +5860,58 @@ describe.skipIf(!TEST_DB_URL)('PostgreSQL 18 integration & concurrency suite', (
         cookies: supervisorAuth,
       });
       expect(statusReactivated.json().corralonConfigured).toBe(true);
+
+      // ---- El índice del nombre se traduce por la ruta (REQ-01) ----
+      // Una segunda fila de baja con otro nombre hace saltar de verdad
+      // `geofences_kind_name_uidx` al renombrar el corralón activo.
+      const otherCorralon = await pool.query<{ id: string }>(
+        `INSERT INTO geofences (kind, name, lat, lng, radius_m, is_active)
+         VALUES ('corralon', 'Patio de apoyo', 21.3, -101.8, 100, false)
+         RETURNING id`,
+      );
+      const nameTaken = await app.inject({
+        method: 'PUT',
+        url: '/api/v1/admin/seguimiento/corralon',
+        cookies: adminAuth,
+        payload: { name: 'Patio de apoyo', lat: 21.12, lng: -101.64, radiusM: 300 },
+      });
+      expect(nameTaken.statusCode, JSON.stringify(nameTaken.json())).toBe(400);
+      expect(nameTaken.json().code).toBe('VALIDATION_ERROR');
+      expect(nameTaken.json().fields.name).toBeTruthy();
+      expect(JSON.stringify(nameTaken.json())).not.toMatch(/geofences_kind_name_uidx/);
+      const afterNameConflict = await corralonRows();
+      expect(afterNameConflict.rows).toHaveLength(2);
+      expect(afterNameConflict.rows.find((row) => row.id === corralonId)).toMatchObject({
+        name: 'Patio Norte',
+        is_active: true,
+      });
+      expect(
+        afterNameConflict.rows.some((row) => row.id === otherCorralon.rows[0]!.id),
+      ).toBe(true);
     } finally {
-      await pool.query(`DELETE FROM alerts WHERE type = 'corralon_fuera_de_hora'`);
       const alertUnitIds = [...unitIds, ...retiredUnitIds];
       if (alertUnitIds.length > 0) {
         await pool.query(`DELETE FROM alerts WHERE unit_id = ANY($1::uuid[])`, [alertUnitIds]);
       }
+      // Solo las `corralon_fuera_de_hora` que no existían al empezar: las que
+      // ya estaban no se tocan, y tampoco se borra por tipo a ciegas.
+      await pool.query(
+        `DELETE FROM alerts
+          WHERE type = 'corralon_fuera_de_hora'
+            AND NOT (id = ANY($1::uuid[]))`,
+        [[...alertsBefore]],
+      );
       if (closedTripId !== null) {
         await pool.query(`DELETE FROM dispatch_events WHERE entity_id = $1`, [closedTripId]);
         await pool.query(`DELETE FROM trips WHERE id = $1`, [closedTripId]);
+      }
+      // El viaje del evaluador queda referenciado por la evidencia: se cierra
+      // como cancelado para que no cuente como abierto en el tablero.
+      if (evalTripId !== null) {
+        await pool.query(
+          `UPDATE trips SET status = 'cancelado', cancelled_at = now() WHERE id = $1`,
+          [evalTripId],
+        );
       }
       if (unitIds.length > 0) {
         await pool.query(`DELETE FROM units WHERE id = ANY($1::uuid[])`, [unitIds]);
@@ -5722,10 +5923,11 @@ describe.skipIf(!TEST_DB_URL)('PostgreSQL 18 integration & concurrency suite', (
           retiredUnitIds,
         ]);
       }
-      if (operatorId !== null) {
-        await pool.query(`DELETE FROM operators WHERE id = $1`, [operatorId]);
+      if (operatorIds.length > 0) {
+        await pool.query(`DELETE FROM operators WHERE id = ANY($1::uuid[])`, [operatorIds]);
       }
-      await pool.query(`DELETE FROM geofences WHERE kind = 'corralon'`);
+      // Los corralones vuelven a como estaban antes de la prueba.
+      await restoreCorralones();
       await restoreCompany();
     }
   }, 120_000);

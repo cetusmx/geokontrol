@@ -417,7 +417,7 @@ export function TrackingSettingsPanel(props: TrackingSettingsPanelProps) {
           </button>
           <button
             type="submit"
-            disabled={noData || saving}
+            disabled={noData || saving || !dirty}
             className="gk-focus min-h-[36px] cursor-pointer rounded-[8px] border-0 bg-[var(--primary)] px-3.5 text-[13px] font-semibold text-[var(--primary-fg)] disabled:opacity-60"
           >
             {saving ? 'Guardando…' : 'Guardar parámetros'}

@@ -87,6 +87,8 @@ function createTrackingPool() {
   const users = new Map<string, UserRecord>();
   const sessions = new Map<string, SessionRecord>();
   const geofences = new Map<string, GeofenceRecord>();
+  /** Claves de `unit_geofence_state` que la ruta mandó borrar. */
+  const clearedStateKeys: string[] = [];
   let company: CompanyRecord | null = null;
   let conflict: Conflict = null;
   let txLock: Promise<void> = Promise.resolve();
@@ -212,6 +214,16 @@ function createTrackingPool() {
       return emptyResult([current]);
     }
 
+    if (
+      normalized.startsWith(
+        `DELETE FROM unit_geofence_state WHERE geofence_key = 'corralon:' || $1::text`,
+      )
+    ) {
+      // El estado de geocerca es derivado: la ruta lo borra al editar el pin.
+      clearedStateKeys.push(String(params[0]));
+      return emptyResult();
+    }
+
     if (normalized.startsWith('INSERT INTO geofences ( kind, name, lat, lng, radius_m')) {
       if (conflict === 'active') throw duplicateKeyError('geofences_active_corralon_uidx');
       if (conflict === 'name') throw duplicateKeyError('geofences_kind_name_uidx');
@@ -269,6 +281,7 @@ function createTrackingPool() {
     users,
     sessions,
     geofences,
+    clearedStateKeys,
     setCompany(next: CompanyRecord | null) {
       company = next;
     },
@@ -648,6 +661,146 @@ describe('E09-S4 corralón y parámetros del seguimiento (doble de Pool)', () =>
       lat: '21.10421',
       lng: '-101.62184',
     });
+    // La rama de `UPDATE` invalida el estado derivado de la geocerca.
+    expect(ctx.pool.clearedStateKeys).toEqual([inactive.id]);
+
+    await ctx.app.close();
+  });
+
+  it('lee valores por defecto sin fila de empresa y el único corralón de baja (REQ-01, REQ-03)', async () => {
+    const ctx: Ctx = await setup();
+
+    // Sin `company_settings`: los seis valores del contrato y `corralon: null`.
+    const empty = await ctx.app.inject({
+      method: 'GET',
+      url: READ_URL,
+      cookies: ctx.adminCookie,
+    });
+    expect(empty.statusCode, JSON.stringify(empty.json())).toBe(200);
+    expect(empty.json()).toEqual({
+      corralon: null,
+      settings: {
+        corridorWidthM: 500,
+        stopRadiusM: 150,
+        corralonExpectedArrival: '20:00',
+        corralonToleranceMinutes: 90,
+        verdictMinCoverage: 0.8,
+        verdictReconciliationHours: 72,
+        updatedAt: null,
+        updatedByName: null,
+      },
+    });
+
+    // El único corralón de baja se devuelve con `isActive: false`: la pantalla
+    // avisa y lo reactiva al guardar, no lo esconde.
+    seedCompany(ctx.pool);
+    seedCorralon(ctx.pool, { name: 'Patio de baja', isActive: false });
+    const downgraded = await ctx.app.inject({
+      method: 'GET',
+      url: READ_URL,
+      cookies: ctx.adminCookie,
+    });
+    expect(downgraded.statusCode, JSON.stringify(downgraded.json())).toBe(200);
+    expect(downgraded.json().corralon).toMatchObject({
+      name: 'Patio de baja',
+      isActive: false,
+      radiusM: 200,
+    });
+
+    await ctx.app.close();
+  });
+
+  it('crea la fila única de empresa al guardar parámetros sin fila previa (REQ-03, INV-15)', async () => {
+    const ctx: Ctx = await setup();
+    expect(ctx.pool.getCompany()).toBeNull();
+
+    const saved = await ctx.app.inject({
+      method: 'PUT',
+      url: PARAMS_URL,
+      cookies: ctx.adminCookie,
+      payload: {
+        corridorWidthM: 700,
+        stopRadiusM: 180,
+        corralonExpectedArrival: '19:15',
+        corralonToleranceMinutes: 30,
+        verdictMinCoverage: 0.9,
+        verdictReconciliationHours: 24,
+      },
+    });
+    expect(saved.statusCode, JSON.stringify(saved.json())).toBe(200);
+    expect(saved.json()).toMatchObject({
+      corridorWidthM: 700,
+      corralonExpectedArrival: '19:15',
+      verdictMinCoverage: 0.9,
+      updatedByName: 'Roberto Seguimiento',
+    });
+
+    const row = ctx.pool.getCompany()!;
+    expect(row).toMatchObject({
+      telemetry_corridor_width_m: 700,
+      telemetry_stop_radius_m: 180,
+      corralon_expected_arrival: '19:15',
+      corralon_tolerance_minutes: 30,
+      verdict_min_coverage: 0.9,
+      verdict_reconciliation_hours: 24,
+      telemetry_settings_updated_by: ctx.admin.id,
+    });
+
+    const read = await ctx.app.inject({
+      method: 'GET',
+      url: READ_URL,
+      cookies: ctx.adminCookie,
+    });
+    expect(read.json().settings).toMatchObject({
+      corridorWidthM: 700,
+      updatedByName: 'Roberto Seguimiento',
+    });
+
+    await ctx.app.close();
+  });
+
+  it('dos guardados con los mismos valores: el segundo administrador queda como autor (REQ-03)', async () => {
+    const ctx: Ctx = await setup();
+    seedCompany(ctx.pool);
+    const second = await seedUser(ctx.pool, {
+      username: 'a.seguimiento',
+      fullName: 'Ana Seguimiento',
+      role: 'administrador',
+    });
+    const secondCookie = await cookieFor(ctx.pool, second.id);
+    const payload = {
+      corridorWidthM: 600,
+      stopRadiusM: 200,
+      corralonExpectedArrival: '19:00',
+      corralonToleranceMinutes: 45,
+      verdictMinCoverage: 0.9,
+      verdictReconciliationHours: 48,
+    };
+
+    const first = await ctx.app.inject({
+      method: 'PUT',
+      url: PARAMS_URL,
+      cookies: ctx.adminCookie,
+      payload,
+    });
+    expect(first.statusCode, JSON.stringify(first.json())).toBe(200);
+    expect(first.json().updatedByName).toBe('Roberto Seguimiento');
+
+    // Mismos valores, otra persona: los parámetros siempre estampan autor y
+    // hora, así que el segundo queda como el último que los guardó.
+    const again = await ctx.app.inject({
+      method: 'PUT',
+      url: PARAMS_URL,
+      cookies: secondCookie,
+      payload,
+    });
+    expect(again.statusCode, JSON.stringify(again.json())).toBe(200);
+    expect(again.json()).toMatchObject({
+      corridorWidthM: 600,
+      verdictMinCoverage: 0.9,
+      updatedByName: 'Ana Seguimiento',
+    });
+    expect(ctx.pool.getCompany()!.telemetry_settings_updated_by).toBe(second.id);
 
     await ctx.app.close();
   });

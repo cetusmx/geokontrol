@@ -59,8 +59,12 @@ interface WriteResult {
 
 interface MockOptions {
   tracking?: AdminTracking;
-  /** Falla la primera lectura de `/admin/seguimiento`. */
-  failTrackingLoad?: boolean;
+  /** Si existe, manda sobre `tracking`: la lectura puede cambiar entre llamadas. */
+  getTracking?: () => AdminTracking;
+  /** Falla las primeras N lecturas de `/admin/seguimiento`. */
+  failTrackingLoads?: number;
+  /** Se invoca cuando el `PUT` de empresa responde 200. */
+  onSaveCompany?: () => void;
   onSaveCorralon?: (body: Record<string, unknown>) => WriteResult;
   onSaveSettings?: (body: Record<string, unknown>) => WriteResult;
 }
@@ -73,6 +77,7 @@ interface RecordedCall {
 
 function setupFetch(options: MockOptions = {}) {
   const calls: RecordedCall[] = [];
+  let remainingTrackingFailures = options.failTrackingLoads ?? 0;
 
   vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
     const url = String(input);
@@ -108,6 +113,7 @@ function setupFetch(options: MockOptions = {}) {
       });
     }
     if (url.endsWith('/admin/company') && method === 'PUT') {
+      options.onSaveCompany?.();
       return jsonResponse({
         legalName: 'Materiales SA',
         tradeName: 'Matriz Norte',
@@ -122,13 +128,16 @@ function setupFetch(options: MockOptions = {}) {
     }
 
     if (url.endsWith('/admin/seguimiento') && method === 'GET') {
-      if (options.failTrackingLoad) {
+      if (remainingTrackingFailures > 0) {
+        remainingTrackingFailures -= 1;
         return jsonResponse(
           { code: 'INTERNAL_ERROR', message: 'No se pudo leer el seguimiento.' },
           500,
         );
       }
-      return jsonResponse(options.tracking ?? makeTracking());
+      return jsonResponse(
+        options.getTracking ? options.getTracking() : (options.tracking ?? makeTracking()),
+      );
     }
 
     if (url.endsWith('/admin/seguimiento/corralon') && method === 'PUT') {
@@ -168,6 +177,12 @@ function setupFetch(options: MockOptions = {}) {
     calls,
     puts() {
       return calls.filter((call) => call.method === 'PUT');
+    },
+    /** Lecturas de `/admin/seguimiento`. */
+    trackingGets() {
+      return calls.filter(
+        (call) => call.method === 'GET' && call.url.endsWith('/admin/seguimiento'),
+      );
     },
   };
 }
@@ -308,8 +323,53 @@ describe('E09-S4 corralón y parámetros del seguimiento (web)', () => {
     await waitFor(() => {
       expect(screen.getByRole('alert')).toHaveTextContent(/Ya hay otro corralón activo/);
     });
-    // Un corralón de baja se reactiva al guardar: la píldora no cambia a mano.
+    // Un intento rechazado no mueve la píldora: el corralón activo sigue igual.
     expect(screen.getByText('Corralón configurado')).toBeInTheDocument();
+  });
+
+  it('avisa del corralón de baja con sus campos y lo pasa a configurado al guardar (REQ-02)', async () => {
+    const inactive = makeCorralon({
+      name: 'Patio de baja',
+      radiusM: 300,
+      lat: 21.11,
+      lng: -101.63,
+      isActive: false,
+    });
+    setupFetch({
+      tracking: makeTracking({ corralon: inactive }),
+      onSaveCorralon: () => ({
+        status: 200,
+        body: makeCorralon({ ...inactive, isActive: true, updatedByName: 'R. Ortega' }),
+      }),
+    });
+
+    const user = userEvent.setup();
+    renderPage();
+
+    await screen.findByText(/El corralón está dado de baja/);
+    // Una fila de baja no es un corralón vigente: la píldora no dice configurado.
+    expect(screen.getByText('Corralón pendiente')).toBeInTheDocument();
+    expect(screen.queryByText('Corralón configurado')).not.toBeInTheDocument();
+    expect(screen.getByLabelText('Nombre del corralón *')).toHaveValue('Patio de baja');
+    expect(screen.getByLabelText('Radio del corralón (m) *')).toHaveValue('300');
+    expect(screen.getByLabelText('Latitud *')).toHaveValue(21.11);
+    expect(screen.getByLabelText('Longitud *')).toHaveValue(-101.63);
+
+    await user.click(screen.getByRole('button', { name: 'Guardar corralón' }));
+
+    await screen.findByText('Corralón guardado: Patio de baja, radio de 300 m.');
+    expect(screen.getByText('Corralón configurado')).toBeInTheDocument();
+    expect(screen.queryByText(/El corralón está dado de baja/)).not.toBeInTheDocument();
+  });
+
+  it('nota del pin del corralón: describe el patio y no la reutilización del catálogo', async () => {
+    setupFetch({ tracking: makeTracking({ corralon: makeCorralon() }) });
+
+    renderPage();
+
+    await screen.findByText('Corralón configurado');
+    expect(screen.getByText(/Este pin es el patio/)).toBeInTheDocument();
+    expect(screen.queryByText(/Se guarda una sola vez/)).not.toBeInTheDocument();
   });
 
   it('guarda los seis parámetros con autor y hora, y acepta la coma decimal (REQ-03)', async () => {
@@ -379,6 +439,10 @@ describe('E09-S4 corralón y parámetros del seguimiento (web)', () => {
     await screen.findByText('Parámetros del seguimiento');
     const corridor = await screen.findByLabelText('Ancho del corredor *');
     await waitFor(() => expect(corridor).toHaveValue('500'));
+    // Sin cambios no hay nada que guardar: el botón se habilita al editar.
+    expect(screen.getByRole('button', { name: 'Guardar parámetros' })).toBeDisabled();
+    await user.clear(corridor);
+    await user.type(corridor, '600');
     await user.click(screen.getByRole('button', { name: 'Guardar parámetros' }));
 
     await screen.findAllByText('El ancho del corredor debe estar entre 100 y 5000.');
@@ -387,9 +451,13 @@ describe('E09-S4 corralón y parámetros del seguimiento (web)', () => {
     expect(alerts.some((alert) => /ancho del corredor/.test(alert.textContent ?? ''))).toBe(true);
   });
 
-  it('declara la lectura fallida del seguimiento sin romper el formulario de empresa', async () => {
-    setupFetch({ failTrackingLoad: true });
+  it('declara la lectura fallida, no inventa píldora y se recupera con Reintentar', async () => {
+    setupFetch({
+      tracking: makeTracking({ corralon: makeCorralon({ name: 'Patio Nuevo' }) }),
+      failTrackingLoads: 1,
+    });
 
+    const user = userEvent.setup();
     renderPage();
 
     await screen.findByText(
@@ -398,5 +466,103 @@ describe('E09-S4 corralón y parámetros del seguimiento (web)', () => {
     // La empresa sigue disponible: la lectura del seguimiento es independiente.
     expect(screen.getByLabelText('Razón social *')).toHaveValue('Materiales SA');
     expect(screen.getByText('Sin datos: no se pudieron cargar.')).toBeInTheDocument();
+
+    // Sin lectura no hay hecho que declarar: ni píldora ni fecha, y no se guarda.
+    expect(screen.queryByText('Corralón pendiente')).not.toBeInTheDocument();
+    expect(screen.queryByText('Corralón configurado')).not.toBeInTheDocument();
+    expect(screen.getByText('Último cambio: —')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Guardar corralón' })).toBeDisabled();
+
+    await user.click(screen.getByRole('button', { name: 'Reintentar' }));
+
+    await screen.findByText('Corralón configurado');
+    expect(screen.queryByText(/No se pudo cargar el corralón/)).not.toBeInTheDocument();
+    // La lectura ya resuelta hidrata los campos y habilita el guardado.
+    expect(screen.getByLabelText('Nombre del corralón *')).toHaveValue('Patio Nuevo');
+    expect(screen.getByRole('button', { name: 'Guardar corralón' })).toBeEnabled();
+  });
+
+  it('valida en línea la hora y la cobertura mínima sin mandar el PUT (REQ-03)', async () => {
+    const mock = setupFetch({ tracking: makeTracking() });
+
+    const user = userEvent.setup();
+    renderPage();
+
+    const hour = await screen.findByLabelText('Hora esperada en el corralón *');
+    await waitFor(() => expect(hour).toHaveValue('20:00'));
+    const coverage = screen.getByLabelText('Cobertura mínima del viaje *');
+
+    await user.clear(hour);
+    await user.type(hour, '25:00');
+    await user.clear(coverage);
+    await user.type(coverage, '0,00001');
+    await user.click(screen.getByRole('button', { name: 'Guardar parámetros' }));
+
+    await screen.findByText(
+      'La hora esperada del corralón debe tener formato HH:MM, de 00:00 a 23:59.',
+    );
+    expect(
+      screen.getByText('La cobertura mínima debe estar entre 0.0001 y 1.'),
+    ).toBeInTheDocument();
+    expect(hour).toHaveAttribute('aria-invalid', 'true');
+    expect(coverage).toHaveAttribute('aria-invalid', 'true');
+    expect(
+      mock.puts().filter((call) => call.url.endsWith('/admin/seguimiento/parametros')),
+    ).toHaveLength(0);
+  });
+
+  it('guardar la empresa sin corralón relee el seguimiento, hidrata y pasa a configurado (REQ-02)', async () => {
+    let trackingState = makeTracking({ corralon: null });
+    const mock = setupFetch({
+      getTracking: () => trackingState,
+      onSaveCompany: () => {
+        // El `PUT` de empresa sembró el corralón en el servidor.
+        trackingState = makeTracking({
+          corralon: makeCorralon({
+            name: 'Patio Sembrado',
+            radiusM: 200,
+            lat: 21.10421,
+            lng: -101.62184,
+          }),
+        });
+      },
+    });
+
+    const user = userEvent.setup();
+    renderPage();
+
+    await screen.findByText('Corralón pendiente');
+    expect(mock.trackingGets()).toHaveLength(1);
+
+    await user.click(screen.getByRole('button', { name: 'Guardar empresa y pin' }));
+
+    await screen.findByText('Corralón configurado');
+    expect(mock.trackingGets()).toHaveLength(2);
+    // Los campos del formulario estaban intactos: se hidratan con lo sembrado.
+    expect(screen.getByLabelText('Nombre del corralón *')).toHaveValue('Patio Sembrado');
+    expect(screen.getByLabelText('Latitud *')).toHaveValue(21.10421);
+    expect(screen.getByLabelText('Longitud *')).toHaveValue(-101.62184);
+  });
+
+  it('guardar la empresa con corralón existente no relee ni pisa el nombre tecleado', async () => {
+    const mock = setupFetch({
+      tracking: makeTracking({ corralon: makeCorralon({ name: 'Patio Existente' }) }),
+    });
+
+    const user = userEvent.setup();
+    renderPage();
+
+    await screen.findByText('Corralón configurado');
+    const name = screen.getByLabelText('Nombre del corralón *');
+    await user.clear(name);
+    await user.type(name, 'Patio Editado');
+
+    await user.click(screen.getByRole('button', { name: 'Guardar empresa y pin' }));
+    await screen.findByText('Empresa y centro de distribución guardados.');
+
+    // La siembra no escribe con un corralón existente: no hay nada que releer.
+    expect(mock.trackingGets()).toHaveLength(1);
+    expect(screen.getByLabelText('Nombre del corralón *')).toHaveValue('Patio Editado');
+    expect(screen.getByText('Corralón configurado')).toBeInTheDocument();
   });
 });

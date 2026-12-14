@@ -244,6 +244,14 @@ export async function adminTrackingRoutes(
                 RETURNING id, name, lat, lng, radius_m, is_active, updated_at`,
               [current.id, name, pin.lat, pin.lng, radiusM, actor.id],
             );
+            // El estado de geocerca es derivado, no evidencia: mover el pin
+            // invalida la permanencia y la transición guardadas. Sin esto, el
+            // siguiente punto emitiría una `salida` o una `entrada` fantasma y
+            // podría arrancar o cerrar un viaje. `geofence_events` no se toca.
+            await client.query(
+              `DELETE FROM unit_geofence_state WHERE geofence_key = 'corralon:' || $1::text`,
+              [current.id],
+            );
             return mapCorralon(updated.rows[0]!, actor.fullName);
           }
 
