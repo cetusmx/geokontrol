@@ -23,7 +23,7 @@ Los seis parámetros del seguimiento se leen con estrategias de respaldo distint
 
 - **REQ-01 — Lector único:** WHEN se leen los parámetros del seguimiento (`telemetry_corridor_width_m`, `telemetry_stop_radius_m`, `corralon_expected_arrival`, `corralon_tolerance_minutes`, `verdict_min_coverage`, `verdict_reconciliation_hours`), el sistema shall usar una sola función exportada desde `packages/telemetry` que cargue la fila de `company_settings` y devuelva los seis valores tipados con su respaldo.
 - **REQ-02 — Una política de respaldo:** cada valor ausente o no interpretable shall caer a su valor por defecto del contrato. Además: ancho del corredor, radio de parada, cobertura mínima y horas de reconciliación caen al defecto si no son positivos; la tolerancia del corralón admite **0** (su `CHECK` es 0..720 y 0 significa «sin tolerancia») y solo cae al defecto si falta, no es numérica o es negativa; la hora esperada exige `HH:MM` válido. Los valores que la API acepta se respetan tal cual.
-- **REQ-03 — Un solo lugar de lectura:** los consumidores del paquete y del worker (evaluación de geocercas, veredicto y trabajos horarios) shall leer a través de esa función; no shall quedar ninguna otra consulta directa a esos seis campos para decidir comportamiento.
+- **REQ-03 — Un solo lugar de lectura:** la consulta a las seis columnas de `company_settings` para decidir comportamiento shall existir solo en `packages/telemetry/src/settings.ts`. Los tres lectores actuales shall desaparecer o quedar como envoltorios triviales sobre el lector único: `loadSettings` de `geofences/compartido.ts` (corredor y radio de parada, consumido en `geofences.ts:83`), `loadVerdictSettings` de `verdict.ts` (cobertura y horas, consumido en `verdict.ts:252,390,471`) y las subconsultas de `corralon-check.ts:84-86` (hora y tolerancia). `git grep` de las seis columnas en `packages/telemetry/src` y `apps/worker/src` solo puede devolver `settings.ts` (más la escritura si la hubiera); cualquier otra coincidencia es incumplimiento. Única excepción, fuera de alcance: `apps/api/src/admin/tracking-settings-routes.ts`, que lee y escribe para la pantalla.
 - **REQ-04 — Sin cambio sensible:** con valores válidos (todos los que la API acepta y los que la migración siembra) el comportamiento observable shall ser idéntico; si alguna prueba existente depende de la política vieja, se reporta antes de tocarla.
 
 ## Invariants & Boundaries
@@ -41,7 +41,7 @@ Los seis parámetros del seguimiento se leen con estrategias de respaldo distint
 | REQ-02 | Tolerancia 0 con hora válida | Se respeta: significa sin tolerancia | Test unitario |
 | REQ-02 | Hora mal formada o ausente; tolerancia negativa o no numérica | Caen a sus defectos | Test unitario |
 | REQ-02 | Fila con valores válidos en el borde del rango | Se respetan tal cual | Test unitario |
-| REQ-03 | Consumidores | Geocercas, veredicto y trabajos usan el lector | Revisión de imports |
+| REQ-03 | `git grep` de las seis columnas en `packages/telemetry/src` y `apps/worker/src` | Solo coinciden en `settings.ts` | `git grep` |
 | REQ-04 | Suites | `telemetry` ≥ 159, `worker` ≥ 60 y `api` ≥ 297 en verde; `typecheck` limpio | `pnpm --filter … test` |
 
 Verify: hay una sola función que lee los parámetros, con una sola política de respaldo, y todas las suites pasan con los valores que la API acepta.
