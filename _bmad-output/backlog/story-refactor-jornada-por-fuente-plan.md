@@ -3,7 +3,7 @@ title: 'Partir la jornada de la unidad por fuente de datos'
 type: refactor
 ticket: story-refactor-jornada-por-fuente
 created: '2026-12-14'
-status: built
+status: done
 baseline_revision: '8085757a9899758e6d7a6f21dcf510c4c38e7edd'
 route: full
 route_source: auto

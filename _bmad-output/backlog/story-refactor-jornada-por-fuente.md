@@ -51,3 +51,5 @@ Verify: la jornada responde igual, ordena igual y la prueba de treinta días sig
 
 - Parte 3 de las seis del refactor dividido. Independiente de las demás.
 - La prueba de rendimiento de treinta días (`E05-REQ-41`) es la señal de que no se cambió el plan de consultas: compruébala con su tiempo.
+
+- Decision: 2026-12-14 — cerrado en `done` sobre `648c9e9`. Verificación propia: `journey.ts` 96 líneas y siete módulos de 39 a 165, ninguna función > 100 líneas (`loadUnitJourney` 52); SQL idéntico (7/7) y sin cambios en `routes.ts`; `@geokontrol/api` 297/297 a las 14:21 y `typecheck` limpio. Diferido partir `telemetry-journey.test.ts` y unificar los helpers `iso`/`toNumber` (H-21).
