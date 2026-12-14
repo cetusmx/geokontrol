@@ -179,7 +179,7 @@
 
 - source_plan: `_bmad-output/backlog/story-corralon-y-parametros-del-seguimiento.md`
   summary: Épica de multi-corralón: soportar varias geocercas de corralón activas y decidir de qué corralón vuelve cada viaje.
-  evidence: hoy `hasCorralonExit` (`packages/telemetry/src/geofences.ts`) filtra por `geofence_kind = 'corralon'` sin distinguir la llave, y el viaje solo conoce el centro de distribución; con dos corralones activos la salida de un patio cerraría un viaje que nunca salió del centro. Decisión del dueño del 2026-12-13: v1 queda en un solo corralón activo y la épica futura levanta el límite junto con el modelo por depósito.
+  evidence: hoy `hasCorralonExit` (`packages/telemetry/src/geofences.ts`) filtra por `geofence_kind = 'corralon'` sin distinguir la llave, y el viaje solo conoce el centro de distribución. El esquema ya admite varias filas `corralon` pero **solo una activa**, por el índice parcial `geofences_active_corralon_uidx` de la migración `202612110005`; habilitar varias activas exige cambiar ese índice, anclar el predicado por `geofence_key` y decidir de qué corralón vuelve cada viaje. Decisión del dueño del 2026-12-13: v1 queda en un solo corralón activo y la épica futura levanta el límite junto con el modelo por depósito.
 
 - source_plan: `_bmad-output/backlog/story-cierre-automatico-exige-salida-plan.md`
   summary: Separar «la unidad nunca salió» de «salió, pero la salida cae fuera de la ventana» en la recuperación del cierre.
