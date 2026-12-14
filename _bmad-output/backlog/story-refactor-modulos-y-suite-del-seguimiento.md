@@ -62,3 +62,5 @@ Verify: el árbol conserva el comportamiento y las suites en verde, y cada módu
 - Origen: retrospectiva de E05, vista de crecimiento y duplicación. Es la cuarta vez que el refactor se propone sin ticket; esta vez tiene uno.
 - Va al final de la tanda a propósito: hacerlo antes de los arreglos de la tanda obliga a rebasar el movimiento de código sobre los parches.
 - Puede partirse en varios tickets si el constructor encuentra que la pantalla y la suite pesan más que el paquete; el orden interno es paquete, worker, API, web y suite.
+
+- Dropped: 2026-12-14 — dividido en seis tickets por decisión del dueño, para no juntar cinco refactors en una sesión y dar a cada uno alcance, umbrales y verificación propios: `story-refactor-geocercas-por-responsabilidad`, `story-refactor-trabajos-del-worker-por-archivo`, `story-refactor-jornada-por-fuente`, `story-refactor-pantalla-monitoreo-por-panel`, `story-refactor-lector-unico-de-ajustes` y `story-refactor-suite-de-api-por-area`. Ninguna de las partes hereda `after` ni queda dependencia pendiente de este ticket.
