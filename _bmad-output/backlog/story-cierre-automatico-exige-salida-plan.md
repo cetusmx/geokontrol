@@ -3,7 +3,7 @@ title: 'El cierre automático exige haber salido del corralón'
 type: bugfix
 ticket: story-cierre-automatico-exige-salida
 created: '2026-12-13'
-status: built
+status: done
 baseline_revision: '12c65150b248e6dc88bf3666d44e046dd887c656'
 route: full
 route_source: auto
