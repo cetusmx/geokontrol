@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { loadTrackingSettings } from '../src/settings.js';
+import { loadTrackingSettings as loadFromIndex } from '../src/index.js';
 import type { TelemetryQueryable } from '../src/normalize.js';
 
 /**
@@ -130,11 +131,29 @@ describe('loadTrackingSettings — lector único de parámetros (REQ-01, REQ-02)
     expect(settings.corralonExpectedArrival).toBe('00:00');
   });
 
+  it('accepts the TIME text when seconds are zero and returns HH:MM', async () => {
+    const settings = await loadTrackingSettings(
+      clientWith([{ corralon_expected_arrival: '00:00:00' }]),
+    );
+
+    expect(settings.corralonExpectedArrival).toBe('00:00');
+  });
+
+  it('falls back instead of truncating a TIME with non-zero seconds', async () => {
+    const settings = await loadTrackingSettings(
+      clientWith([{ corralon_expected_arrival: '19:30:30' }]),
+    );
+
+    expect(settings.corralonExpectedArrival).toBe('20:00');
+  });
+
   it.each([
     '24:00',
     '23:60',
     '9:00',
-    '20:00:00',
+    '24:00:00',
+    '20:00:01',
+    '19:30:30',
     '20:0',
     '',
     '  20:00  ',
@@ -166,6 +185,11 @@ describe('loadTrackingSettings — lector único de parámetros (REQ-01, REQ-02)
       expect(settings).toEqual(DEFAULTS);
     },
   );
+
+  it('is exported from the package entry point (REQ-01)', async () => {
+    expect(loadFromIndex).toBe(loadTrackingSettings);
+    await expect(loadFromIndex(clientWith([]))).resolves.toEqual(DEFAULTS);
+  });
 
   it('keeps each field independent when only one value is invalid', async () => {
     const settings = await loadTrackingSettings(

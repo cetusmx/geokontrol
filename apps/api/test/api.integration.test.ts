@@ -8160,7 +8160,13 @@ describe.skipIf(!TEST_DB_URL)('PostgreSQL 18 integration & concurrency suite', (
 
           // El plazo lo escribe el backend en `detail`: la fila del tablero no lo
           // re-deriva. Aquí coincide con la hora del hecho de la alerta.
-          const detail = await pool.query<{ detail: { deadlineAt?: string } }>(
+          const detail = await pool.query<{
+            detail: {
+              deadlineAt?: string;
+              expectedArrival?: string;
+              toleranceMinutes?: number;
+            };
+          }>(
             `SELECT detail FROM alerts WHERE unit_id = $1 AND type = 'corralon_fuera_de_hora'`,
             [outside],
           );
@@ -8168,6 +8174,8 @@ describe.skipIf(!TEST_DB_URL)('PostgreSQL 18 integration & concurrency suite', (
           expect(new Date(detail.rows[0]!.detail.deadlineAt!).toISOString()).toBe(
             new Date(outsideAlerts[0]!.origin_time).toISOString(),
           );
+          expect(detail.rows[0]!.detail.expectedArrival).toBe('00:00:00');
+          expect(detail.rows[0]!.detail.toleranceMinutes).toBe(0);
 
           // Repetir el chequeo cada hora no duplica ni reabre.
           const second = await runCorralonCheck({ pool, appTimezone: TZ, now });

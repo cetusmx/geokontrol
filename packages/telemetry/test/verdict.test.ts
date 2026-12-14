@@ -438,6 +438,18 @@ describe('excludeTripVerdict — exclusión terminal (E05-REQ-57)', () => {
     });
   });
 
+  it('guarda el umbral configurado en la exclusión', async () => {
+    const fake = createFake({ minCoverage: 0.95 });
+
+    await excludeTripVerdict(fake, {
+      tripId: TRIP,
+      reason: 'Ruta de prueba',
+      excludedBy: USER,
+    });
+
+    expect(fake.verdict!.threshold).toBe(0.95);
+  });
+
   it('excluye con autor nulo el viaje cancelado por el sistema', async () => {
     const fake = createFake();
 
@@ -502,6 +514,7 @@ describe('excludeTripVerdict — exclusión terminal (E05-REQ-57)', () => {
 describe('freezeDueVerdicts — la ventana de reconciliación (E05-REQ-59)', () => {
   it('congela con las horas configuradas cuando el cierre ya venció', async () => {
     const fake = createFake({
+      reconciliationHours: 48,
       verdict: {
         verdict: 'completo',
         coverage_ratio: 0.9,
@@ -511,10 +524,13 @@ describe('freezeDueVerdicts — la ventana de reconciliación (E05-REQ-59)', () 
       },
     });
 
-    const frozen = await freezeDueVerdicts(fake, { now: at(60 * 75) });
+    // El viaje de prueba cierra a las 2 h: 49 h después del inicio son 47 h de
+    // ventana; 50 h después son 48 h exactas.
+    expect(await freezeDueVerdicts(fake, { now: at(60 * 49) })).toEqual([]);
+    const frozen = await freezeDueVerdicts(fake, { now: at(60 * 50) });
 
     expect(frozen).toEqual([TRIP]);
-    expect(fake.freezeParams?.[0]).toBe(72);
+    expect(fake.freezeParams?.[0]).toBe(48);
     expect(fake.verdict!.frozen_at).not.toBeNull();
   });
 

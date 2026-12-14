@@ -43,7 +43,12 @@ const DEFAULTS: TrackingSettings = {
   verdictReconciliationHours: VERDICT_RECONCILIATION_HOURS_DEFAULT,
 };
 
-const ARRIVAL_HHMM = /^([01]\d|2[0-3]):[0-5]\d$/;
+/**
+ * Acepta `HH:MM` o el texto completo de `TIME` con segundos en cero. Un
+ * segundo distinto de cero no cabe en el contrato `HH:MM` y cae al defecto en
+ * vez de truncarse en silencio.
+ */
+const ARRIVAL_HHMM = /^([01]\d|2[0-3]):[0-5]\d(?::00)?$/;
 
 function parseFinite(value: number | string | null | undefined): number | null {
   if (value === null || value === undefined) return null;
@@ -63,7 +68,9 @@ function nonNegativeOr(value: number | string | null | undefined, fallback: numb
 }
 
 function arrivalOr(value: string | null | undefined, fallback: string): string {
-  return typeof value === 'string' && ARRIVAL_HHMM.test(value) ? value : fallback;
+  if (typeof value !== 'string') return fallback;
+  const match = ARRIVAL_HHMM.exec(value);
+  return match ? value.slice(0, 5) : fallback;
 }
 
 export async function loadTrackingSettings(
@@ -72,7 +79,7 @@ export async function loadTrackingSettings(
   const res = await client.query<TrackingSettingsRow>(
     `SELECT telemetry_corridor_width_m,
             telemetry_stop_radius_m,
-            to_char(corralon_expected_arrival, 'HH24:MI') AS corralon_expected_arrival,
+            to_char(corralon_expected_arrival, 'HH24:MI:SS') AS corralon_expected_arrival,
             corralon_tolerance_minutes,
             verdict_min_coverage,
             verdict_reconciliation_hours

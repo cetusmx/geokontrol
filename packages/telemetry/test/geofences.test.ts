@@ -1401,6 +1401,29 @@ describe('evaluateGeofences — corredor (E05-REQ-28, E05-REQ-29, E05-REQ-34)', 
     expect(exits).toHaveLength(1);
   });
 
+  it('uses the configured corridor width instead of the contract default', async () => {
+    const start = new Date('2026-12-11T21:00:00.000Z');
+    const fake = createFake({
+      trip: corridorTrip(),
+      route: straightRoute(),
+      corridorWidthM: 100,
+      states: [
+        {
+          key: `corredor:${TRIP}:1`,
+          inside: true,
+          since: new Date('2026-12-11T20:00:00.000Z'),
+          evidence_count: 0,
+        },
+      ],
+    });
+
+    // ~300 m al este de la ruta: fuera del corredor configurado de 100 m,
+    // dentro del default de 500 m.
+    await evaluateGeofences(fake, pointAt(start, 21.12, -101.6765), { appTimezone: TZ });
+
+    expect(fake.exits(`corredor:${TRIP}:1`)).toHaveLength(1);
+  });
+
   it('no inventa una salida sin entrada previa y aun así abre la alerta', async () => {
     const fake = createFake({ trip: corridorTrip(), route: straightRoute() });
     const start = new Date('2026-12-11T21:00:00.000Z');
@@ -1525,6 +1548,24 @@ describe('evaluateGeofences — parada y demora (E05-REQ-26, E05-REQ-30, E05-REQ
     expect(fake.entries(`parada:${STOP_1}`)).toHaveLength(1);
     expect(fake.activeAlerts()).toHaveLength(0);
     expect(fake.live.get(TRIP)).toBe(STOP_2);
+  });
+
+  it('uses the configured stop radius instead of the contract default', async () => {
+    const fake = createFake({
+      trip: corridorTrip(),
+      route: straightRoute(),
+      stops: [stopOne],
+      liveNextStopId: STOP_1,
+      stopRadiusM: 50,
+    });
+
+    // ~100 m de la parada: fuera del radio configurado de 50 m, dentro del
+    // default de 150 m.
+    await evaluateGeofences(fake, pointAt(new Date('2026-12-11T21:00:00.000Z'), 21.12, -101.6791), {
+      appTimezone: TZ,
+    });
+
+    expect(fake.entries(`parada:${STOP_1}`)).toHaveLength(0);
   });
 
   it('limpia las métricas de la parada anterior al avanzar la siguiente (E05-REQ-44)', async () => {

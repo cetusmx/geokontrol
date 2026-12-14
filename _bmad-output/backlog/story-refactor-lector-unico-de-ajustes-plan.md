@@ -16,6 +16,8 @@ context:
   - 'packages/telemetry/src/geofences.ts'
   - 'packages/telemetry/src/verdict.ts'
   - 'apps/worker/src/daily.ts'
+  - 'apps/worker/src/jobs/corralon-check.ts'
+  - 'packages/telemetry/src/settings.ts'
 ---
 
 <frozen-after-approval reason="human-owned intent - do not modify unless human renegotiates">
@@ -33,11 +35,11 @@ context:
 ## Tasks & Acceptance
 
 **Execution:**
-- [ ] `packages/telemetry/src/settings.ts` -- crear el lector único con la política REQ-02 y reexportarlo desde `packages/telemetry/src/index.ts`.
-- [ ] `packages/telemetry/src/geofences/compartido.ts`, `packages/telemetry/src/geofences.ts` -- eliminar `loadSettings` y consumir el lector único.
-- [ ] `packages/telemetry/src/verdict.ts` -- eliminar `loadVerdictSettings` y consumir el lector único en los tres llamadores.
-- [ ] `apps/worker/src/jobs/corralon-check.ts`, `apps/worker/src/daily.ts` -- reemplazar las subconsultas por el lector único; conservar la consulta de geocercas y retirar nombres de columnas de comentarios.
-- [ ] Pruebas -- cubrir cada campo, bordes y fallbacks; actualizar dobles que reconocen el SQL antiguo.
+- [x] `packages/telemetry/src/settings.ts` -- crear el lector único con la política REQ-02 y reexportarlo desde `packages/telemetry/src/index.ts`.
+- [x] `packages/telemetry/src/geofences/compartido.ts`, `packages/telemetry/src/geofences.ts` -- eliminar `loadSettings` y consumir el lector único.
+- [x] `packages/telemetry/src/verdict.ts` -- eliminar `loadVerdictSettings` y consumir el lector único en los tres llamadores.
+- [x] `apps/worker/src/jobs/corralon-check.ts`, `apps/worker/src/daily.ts` -- reemplazar las subconsultas por el lector único; conservar la consulta de geocercas y retirar nombres de columnas de comentarios.
+- [x] Pruebas -- cubrir cada campo, bordes y fallbacks; actualizar dobles que reconocen el SQL antiguo.
 
 **Acceptance Criteria:**
 - REQ-01: WHEN se leen los parámetros del seguimiento, el sistema shall usar `loadTrackingSettings` exportada por `packages/telemetry`.
@@ -54,13 +56,16 @@ Ruta `oneshot`: el cambio es mecánico, de alcance acotado y con una sola polít
 - REQ-04: el detalle histórico de la alerta del corralón guarda la hora como `HH:MM:SS`; `corralon-check.ts` conserva esa forma con `${expected}:00`, mientras el lector entrega `HH:MM`.
 - Se actualizaron los dobles de prueba que reconocían el SQL antiguo y se añadió `packages/telemetry/test/settings.test.ts` con cobertura por campo, bordes, ceros y fallbacks.
 - Compuerta REQ-03: `git grep` de las seis columnas en `packages/telemetry/src` y `apps/worker/src` coincidió solo en `packages/telemetry/src/settings.ts`. `git grep` de `loadSettings|loadVerdictSettings` no devolvió coincidencias.
-- Verificación: `pnpm -r typecheck`, `pnpm build`, telemetría 183/183, worker 60/60 y api 297/297 con base desechable.
+- Verificación: `pnpm -r typecheck`, `pnpm build`, telemetría 191/191, worker 60/60 y api 297/297 con base desechable.
+- Seguimiento de la revisión: la consulta del lector pide `HH24:MI:SS` y solo acepta segundos en cero (un segundo no nulo cae al default en vez de truncarse); se añadieron pruebas de consumidor con corredor/radio, ventana de reconciliación y umbral configurados, export del barril y detalle completo de la alerta en integración.
 - Sin trabajo diferido nuevo para `deferred-work.md`.
 
 ## Review Triage Log
 
 - medium | patch | El detalle `expectedArrival` de la alerta pasaba de `HH:MM:SS` a `HH:MM` por usar `to_char` en el lector único; se restauró la forma histórica en `corralon-check.ts` con `${expected}:00` y se cubrió en `daily.test.ts`.
 - low | patch | Los dobles de `geofences.test.ts`, `normalize.test.ts` y `sweep.test.ts` aún reconocían el prefijo antiguo de dos columnas; se migraron al prefijo de la consulta de seis columnas con valores completos.
+- medium | patch | `to_char(..., 'HH24:MI')` truncaba segundos no nulos de `TIME`; ahora la consulta usa `HH24:MI:SS`, acepta segundos en cero y cae al default si hay segundos no nulos.
+- medium | patch | Faltaban pruebas que distinguieran configuración de defaults en corredor/radio, ventana de reconciliación y umbral de exclusión, y aserciones del detalle completo en la integración; añadidas.
 
 ## Verification
 
