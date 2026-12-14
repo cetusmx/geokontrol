@@ -56,3 +56,5 @@ Verify: cada área tiene su archivo de 2,500 líneas o menos, cada uno pasa solo
 - Reporta el antes y el después del conteo de pruebas y la lista de archivos con sus líneas.
 
 - Decision: 2026-12-14 — al partir la suite en varios archivos que rehacen migraciones sobre la misma base, la corrida completa de vitest los ejecutaría en paralelo por defecto y se pisarían; se fija `fileParallelism: false` en `apps/api/vitest.config.ts` con comentario. Es el único cambio de configuración admitido.
+
+- Decision: 2026-12-14 — cerrado en `done` sobre `6bc2940`. Verificación propia: el archivo único ya no existe y hay cinco archivos en `test/integration/` de 1,216 a 2,283 líneas (todos ≤ 2,500); `MIGRATION_FILES` solo se define en `test/support/index.ts`; `fileParallelism: false` con su comentario en `vitest.config.ts`; `@geokontrol/api` 297/297 en 17 archivos a las 15:56 y `typecheck` limpio. Con esto terminan las seis partes del refactor de E05.

@@ -3,7 +3,7 @@ title: 'Partir la suite de integración de la API por área'
 type: refactor
 ticket: story-refactor-suite-de-api-por-area
 created: '2026-12-14'
-status: built
+status: done
 baseline_revision: '90b01526323ccdf29ce4be682ddba552d851e41d'
 route: full
 route_source: auto
