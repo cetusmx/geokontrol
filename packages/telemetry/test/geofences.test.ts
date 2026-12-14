@@ -171,11 +171,19 @@ function createFake(options: FakeOptions = {}) {
     const flat = sql.replace(/\s+/g, ' ').trim();
     const done = (rows: unknown[]) => ({ rows: rows as T[], rowCount: rows.length });
 
-    if (flat.startsWith('SELECT telemetry_corridor_width_m, telemetry_stop_radius_m')) {
+    if (
+      flat.startsWith(
+        'SELECT telemetry_corridor_width_m, telemetry_stop_radius_m, to_char(corralon_expected_arrival',
+      )
+    ) {
       return done([
         {
           telemetry_corridor_width_m: state.corridorWidthM,
           telemetry_stop_radius_m: state.stopRadiusM,
+          corralon_expected_arrival: '20:00',
+          corralon_tolerance_minutes: 90,
+          verdict_min_coverage: 0.8,
+          verdict_reconciliation_hours: 72,
         },
       ]);
     }

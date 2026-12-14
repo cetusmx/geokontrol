@@ -2,7 +2,6 @@ import { getTodayInTimezone } from '@geokontrol/core';
 import {
   loadCorralon,
   loadOpenTrip,
-  loadSettings,
   type CloseTripSignal,
   type EvaluateGeofencePoint,
   type GeofenceEvaluation,
@@ -14,6 +13,7 @@ import { evaluateCorridor } from './geofences/corredor.js';
 import { evaluateNextStop } from './geofences/paradas.js';
 import { evaluateDelays } from './geofences/demora.js';
 import { resolveStartAlert } from './geofences/arranque.js';
+import { loadTrackingSettings } from './settings.js';
 import type { TelemetryQueryable } from './normalize.js';
 
 /**
@@ -80,7 +80,7 @@ export async function evaluateGeofences(
 
   // Lecturas secuenciales sobre el mismo cliente: `pg` encola las sentencias,
   // pero llamarlas en paralelo mientras una está en vuelo está deprecado.
-  const settings = await loadSettings(client);
+  const settings = await loadTrackingSettings(client);
   const corralon = await loadCorralon(client);
   const trip = await loadOpenTrip(client, point.unitId);
 

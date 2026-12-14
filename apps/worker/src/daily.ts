@@ -2,8 +2,8 @@
  * Trabajos horarios del seguimiento (`E05-REQ-33`, `E05-REQ-38`, `KR-3.2`).
  *
  * 1. Aviso nocturno de corralón: corre bajo el candado compartido y solo actúa
- *    después de `corralon_expected_arrival + corralon_tolerance_minutes` en la
- *    zona de la instalación (`AD-39`). Abre **una** alerta por unidad y día: la
+ *    después de la hora esperada más la tolerancia configuradas en la zona de
+ *    la instalación (`AD-39`). Abre **una** alerta por unidad y día: la
  *    llave `corralon:<unitId>:<YYYY-MM-DD>` y el índice parcial de `alerts`
  *    hacen que repetir el chequeo cada hora no duplique nada. Sin corralón
  *    configurado no se evalúa ni se inventa la geocerca (`E05-REQ-39`).

@@ -42,11 +42,6 @@ export interface GeofenceEvaluation {
   closeTrip: CloseTripSignal | null;
 }
 
-export interface SettingsRow {
-  telemetry_corridor_width_m: number | string;
-  telemetry_stop_radius_m: number | string;
-}
-
 export interface CorralonRow {
   id: string;
   lat: string | number;
@@ -88,14 +83,6 @@ export interface GeofenceSettings {
   stopRadiusM: number;
 }
 
-const DEFAULT_SETTINGS: GeofenceSettings = { corridorWidthM: 500, stopRadiusM: 150 };
-
-export function toNumber(value: string | number | null | undefined, fallback: number): number {
-  if (value === null || value === undefined) return fallback;
-  const parsed = Number(value);
-  return Number.isFinite(parsed) ? parsed : fallback;
-}
-
 export function minutesBetween(from: Date, to: Date): number {
   return (to.getTime() - from.getTime()) / 60_000;
 }
@@ -106,20 +93,6 @@ export function minutesBetween(from: Date, to: Date): number {
  */
 export function capEvidence(count: number): number {
   return Math.min(count, GEOFENCE_HYSTERESIS_POINTS);
-}
-
-export async function loadSettings(client: TelemetryQueryable): Promise<GeofenceSettings> {
-  const res = await client.query<SettingsRow>(
-    `SELECT telemetry_corridor_width_m, telemetry_stop_radius_m
-       FROM company_settings
-      WHERE id = 1`,
-  );
-  const row = res.rows[0];
-  if (!row) return DEFAULT_SETTINGS;
-  return {
-    corridorWidthM: toNumber(row.telemetry_corridor_width_m, DEFAULT_SETTINGS.corridorWidthM),
-    stopRadiusM: toNumber(row.telemetry_stop_radius_m, DEFAULT_SETTINGS.stopRadiusM),
-  };
 }
 
 /** Sin corralón no se evalúa esa geocerca y no se inventa una (`E05-REQ-39`). */

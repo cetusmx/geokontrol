@@ -250,8 +250,21 @@ function createFake(options: FakeOptions = {}) {
       state.writes.push(`freeze:${hours}`);
       return done(due.map((row) => ({ trip_id: row.trip_id })));
     }
-    if (flat.startsWith('SELECT verdict_min_coverage, verdict_reconciliation_hours')) {
-      return done([{ verdict_min_coverage: 0.8, verdict_reconciliation_hours: 72 }]);
+    if (
+      flat.startsWith(
+        'SELECT telemetry_corridor_width_m, telemetry_stop_radius_m, to_char(corralon_expected_arrival',
+      )
+    ) {
+      return done([
+        {
+          telemetry_corridor_width_m: 500,
+          telemetry_stop_radius_m: 150,
+          corralon_expected_arrival: '20:00',
+          corralon_tolerance_minutes: 90,
+          verdict_min_coverage: 0.8,
+          verdict_reconciliation_hours: 72,
+        },
+      ]);
     }
 
     /* ---------------- el cierre compartido (closeTrip) ---------------- */

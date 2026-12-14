@@ -1493,8 +1493,21 @@ function createTripPool() {
       const row = verdicts.get(String(params[0]));
       return emptyResult(row ? [{ ...row }] : []);
     }
-    if (normalized.startsWith('SELECT verdict_min_coverage, verdict_reconciliation_hours')) {
-      return emptyResult([{ verdict_min_coverage: 0.8, verdict_reconciliation_hours: 72 }]);
+    if (
+      normalized.startsWith(
+        'SELECT telemetry_corridor_width_m, telemetry_stop_radius_m, to_char(corralon_expected_arrival',
+      )
+    ) {
+      return emptyResult([
+        {
+          telemetry_corridor_width_m: 500,
+          telemetry_stop_radius_m: 150,
+          corralon_expected_arrival: '20:00',
+          corralon_tolerance_minutes: 90,
+          verdict_min_coverage: 0.8,
+          verdict_reconciliation_hours: 72,
+        },
+      ]);
     }
     if (normalized.startsWith('INSERT INTO trip_verdicts')) {
       const isExclusion = normalized.includes('excluded_by, exclusion_reason');

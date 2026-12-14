@@ -75,7 +75,13 @@ function createFake(options: FakeOptions = {}) {
     ],
     deadline: DEADLINE,
     seq: 0,
-    alerts: [] as Array<{ unit_id: string; dedupe_key: string; origin_time: Date; type: string }>,
+    alerts: [] as Array<{
+      unit_id: string;
+      dedupe_key: string;
+      origin_time: Date;
+      type: string;
+      detail: Record<string, unknown>;
+    }>,
     unlockCalled: false,
     released: 0,
     queries: [] as string[],
@@ -103,8 +109,22 @@ function createFake(options: FakeOptions = {}) {
         {
           configured: state.configured,
           corralon_id: state.configured ? CORRALON : null,
-          expected: state.expected,
-          tolerance: state.tolerance,
+        },
+      ]);
+    }
+    if (
+      flat.startsWith(
+        'SELECT telemetry_corridor_width_m, telemetry_stop_radius_m, to_char(corralon_expected_arrival',
+      )
+    ) {
+      return done([
+        {
+          telemetry_corridor_width_m: 500,
+          telemetry_stop_radius_m: 150,
+          corralon_expected_arrival: state.expected,
+          corralon_tolerance_minutes: state.tolerance,
+          verdict_min_coverage: 0.8,
+          verdict_reconciliation_hours: 72,
         },
       ]);
     }
@@ -147,6 +167,7 @@ function createFake(options: FakeOptions = {}) {
         dedupe_key: dedupeKey,
         origin_time: new Date(String(params[4])),
         type: String(params[0]),
+        detail: JSON.parse(String(params[6])) as Record<string, unknown>,
       };
       state.alerts.push(row);
       return done([{ id: `alert-${state.alerts.length}` }]);
@@ -179,6 +200,10 @@ describe('runCorralonCheck — aviso de corralón fuera de hora (E05-REQ-33, KR-
     expect(fake.alerts[0]!.type).toBe('corralon_fuera_de_hora');
     expect(fake.alerts[0]!.dedupe_key).toBe(`corralon:${UNIT_A}:2026-12-11`);
     expect(fake.alerts[0]!.origin_time.toISOString()).toBe(DEADLINE.toISOString());
+    expect(fake.alerts[0]!.detail).toMatchObject({
+      expectedArrival: '15:00:00',
+      toleranceMinutes: 30,
+    });
     expect(fake.unlockCalled).toBe(true);
     expect(fake.released).toBe(1);
   });

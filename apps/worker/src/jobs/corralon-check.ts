@@ -1,12 +1,13 @@
 import { getTodayInTimezone } from '@geokontrol/core';
-import { openAlert, withTransactionOnClient } from '@geokontrol/telemetry';
+import {
+  loadTrackingSettings,
+  openAlert,
+  withTransactionOnClient,
+} from '@geokontrol/telemetry';
 import { withAdvisoryLock, type DailyPool } from './advisory-lock.js';
 
 /** Clave del advisory lock del chequeo nocturno; distinta de la del barrido. */
 export const DAILY_ADVISORY_LOCK_KEY = 20_261_212;
-
-const DEFAULT_EXPECTED_ARRIVAL = '20:00';
-const DEFAULT_TOLERANCE_MINUTES = 90;
 
 export interface CorralonCheckResult {
   /** `true` cuando otro proceso tiene el advisory lock. */
@@ -31,8 +32,6 @@ export interface CorralonCheckOptions {
 interface SettingsRow {
   configured: boolean;
   corralon_id: string | null;
-  expected: string | null;
-  tolerance: number | string | null;
 }
 
 interface UnitRow {
@@ -80,11 +79,7 @@ export async function runCorralonCheck(
                  FROM geofences
                 WHERE kind = 'corralon' AND is_active
                 ORDER BY id
-                LIMIT 1) AS corralon_id,
-              (SELECT corralon_expected_arrival::text
-                 FROM company_settings WHERE id = 1) AS expected,
-              (SELECT corralon_tolerance_minutes
-                 FROM company_settings WHERE id = 1) AS tolerance`,
+                LIMIT 1) AS corralon_id`,
         );
         const settings = settingsRes.rows[0];
         if (settings?.configured !== true || !settings.corralon_id) {
@@ -93,8 +88,9 @@ export async function runCorralonCheck(
         }
         result.corralonConfigured = true;
 
-        const expected = settings.expected ?? DEFAULT_EXPECTED_ARRIVAL;
-        const tolerance = Number(settings.tolerance ?? DEFAULT_TOLERANCE_MINUTES);
+        const tracking = await loadTrackingSettings(client);
+        const expected = tracking.corralonExpectedArrival;
+        const tolerance = tracking.corralonToleranceMinutes;
         const localDate = getTodayInTimezone(options.appTimezone, now);
 
         // El plazo se calcula en la base para que la hora local y el cambio de
@@ -102,7 +98,7 @@ export async function runCorralonCheck(
         const deadlineRes = await client.query<DeadlineRow>(
           `SELECT (($1::date + $2::time) + ($3::int * interval '1 minute'))
                 AT TIME ZONE $4 AS deadline`,
-          [localDate, expected, Number.isFinite(tolerance) ? tolerance : DEFAULT_TOLERANCE_MINUTES, options.appTimezone],
+          [localDate, expected, tolerance, options.appTimezone],
         );
         const deadline = deadlineRes.rows[0]?.deadline;
         if (!deadline) return result;
@@ -157,10 +153,10 @@ export async function runCorralonCheck(
                 detail: {
                   date: localDate,
                   unitCode: unit.code,
-                  expectedArrival: expected,
-                  toleranceMinutes: Number.isFinite(tolerance)
-                    ? tolerance
-                    : DEFAULT_TOLERANCE_MINUTES,
+                  // El detalle conserva la forma histórica `HH:MM:SS` de la
+                  // columna `TIME`; el lector único entrega `HH:MM` (REQ-04).
+                  expectedArrival: `${expected}:00`,
+                  toleranceMinutes: tolerance,
                   // El plazo lo calcula el backend con la zona de la instalación: la
                   // fila del tablero lo muestra tal cual y no re-deriva la hora.
                   deadlineAt: new Date(deadline).toISOString(),

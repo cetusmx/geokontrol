@@ -133,8 +133,24 @@ function createFakePool(
       if (flat.startsWith('INSERT INTO unit_live_position')) {
         return done([{ unit_id: unitId }], 1);
       }
-      if (flat.startsWith('SELECT telemetry_corridor_width_m, telemetry_stop_radius_m')) {
-        return done([{ telemetry_corridor_width_m: 500, telemetry_stop_radius_m: 150 }], 1);
+      if (
+        flat.startsWith(
+          'SELECT telemetry_corridor_width_m, telemetry_stop_radius_m, to_char(corralon_expected_arrival',
+        )
+      ) {
+        return done(
+          [
+            {
+              telemetry_corridor_width_m: 500,
+              telemetry_stop_radius_m: 150,
+              corralon_expected_arrival: '20:00',
+              corralon_tolerance_minutes: 90,
+              verdict_min_coverage: 0.8,
+              verdict_reconciliation_hours: 72,
+            },
+          ],
+          1,
+        );
       }
       if (flat.startsWith('SELECT id, lat, lng, radius_m FROM geofences')) {
         return done([geofence.corralon], 1);

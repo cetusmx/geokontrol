@@ -231,8 +231,21 @@ function createFake(options: FakeOptions = {}) {
     if (flat.startsWith('SELECT verdict, coverage_ratio, threshold, rule_version, frozen_at')) {
       return done(state.verdict === null ? [] : [{ ...state.verdict }]);
     }
-    if (flat.startsWith('SELECT verdict_min_coverage, verdict_reconciliation_hours')) {
-      return done([{ verdict_min_coverage: 0.8, verdict_reconciliation_hours: 72 }]);
+    if (
+      flat.startsWith(
+        'SELECT telemetry_corridor_width_m, telemetry_stop_radius_m, to_char(corralon_expected_arrival',
+      )
+    ) {
+      return done([
+        {
+          telemetry_corridor_width_m: 500,
+          telemetry_stop_radius_m: 150,
+          corralon_expected_arrival: '20:00',
+          corralon_tolerance_minutes: 90,
+          verdict_min_coverage: 0.8,
+          verdict_reconciliation_hours: 72,
+        },
+      ]);
     }
     if (flat.startsWith('SELECT EXISTS (SELECT 1 FROM trip_planned_routes')) {
       return done([{ has_route: state.hasRoute }]);

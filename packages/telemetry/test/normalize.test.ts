@@ -326,9 +326,18 @@ describe('normalizeAndStore — evaluación de geocercas tras avanzar (INV-6, E0
         result: () => ({ rows: [{ last_seq: 7 }], rowCount: 1 }),
       },
       {
-        contains: 'SELECT telemetry_corridor_width_m, telemetry_stop_radius_m',
+        contains: 'SELECT telemetry_corridor_width_m, telemetry_stop_radius_m, to_char(corralon_expected_arrival',
         result: () => ({
-          rows: [{ telemetry_corridor_width_m: 500, telemetry_stop_radius_m: 150 }],
+          rows: [
+            {
+              telemetry_corridor_width_m: 500,
+              telemetry_stop_radius_m: 150,
+              corralon_expected_arrival: '20:00',
+              corralon_tolerance_minutes: 90,
+              verdict_min_coverage: 0.8,
+              verdict_reconciliation_hours: 72,
+            },
+          ],
           rowCount: 1,
         }),
       },

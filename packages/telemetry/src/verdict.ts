@@ -3,13 +3,12 @@ import {
   COVERAGE_CELL_MINUTES,
   ERROR_CODES,
   TRIP_VERDICTS,
-  VERDICT_MIN_COVERAGE_DEFAULT,
-  VERDICT_RECONCILIATION_HOURS_DEFAULT,
   VERDICT_RULE_VERSION,
   type TripVerdict,
 } from '@geokontrol/core';
 import { classifyPreferred } from './preference.js';
 import { PHONE_MATCH_SECONDS } from './geo.js';
+import { loadTrackingSettings } from './settings.js';
 import type { TelemetryQueryable } from './normalize.js';
 
 /**
@@ -131,11 +130,6 @@ interface TripRow {
   closed_at: Date | null;
 }
 
-interface VerdictSettingsRow {
-  verdict_min_coverage: string | number | null;
-  verdict_reconciliation_hours: number | string | null;
-}
-
 interface VerdictRow {
   verdict: string;
   coverage_ratio: string | number | null;
@@ -150,37 +144,6 @@ interface PointRow {
   lat: string | number;
   lng: string | number;
   valid: boolean;
-}
-
-export interface VerdictSettings {
-  minCoverage: number;
-  reconciliationHours: number;
-}
-
-/**
- * Los dos parámetros del veredicto (`AD-39`), con los valores del contrato.
- *
- * Un valor que no sea mayor que cero no describe la regla —un umbral de 0
- * declararía `completo` un viaje sin un solo punto, y una ventana de 0 congelaría
- * al instante— y cae al valor del contrato.
- */
-export async function loadVerdictSettings(client: TelemetryQueryable): Promise<VerdictSettings> {
-  const res = await client.query<VerdictSettingsRow>(
-    `SELECT verdict_min_coverage, verdict_reconciliation_hours
-       FROM company_settings
-      WHERE id = 1`,
-  );
-  const row = res.rows[0];
-  const minCoverage = Number(row?.verdict_min_coverage ?? VERDICT_MIN_COVERAGE_DEFAULT);
-  const hours = Number(row?.verdict_reconciliation_hours ?? VERDICT_RECONCILIATION_HOURS_DEFAULT);
-  return {
-    minCoverage:
-      Number.isFinite(minCoverage) && minCoverage > 0
-        ? minCoverage
-        : VERDICT_MIN_COVERAGE_DEFAULT,
-    reconciliationHours:
-      Number.isFinite(hours) && hours > 0 ? hours : VERDICT_RECONCILIATION_HOURS_DEFAULT,
-  };
 }
 
 export interface TripVerdictState {
@@ -249,7 +212,7 @@ export async function evaluateTripVerdict(
     return toState(existing, false);
   }
 
-  const settings = await loadVerdictSettings(client);
+  const settings = await loadTrackingSettings(client);
   const routeRes = await client.query<{ has_route: boolean }>(
     `SELECT EXISTS (SELECT 1 FROM trip_planned_routes
                      WHERE trip_id = $1 AND is_current) AS has_route`,
@@ -297,7 +260,7 @@ export async function evaluateTripVerdict(
   // `completo` exige cobertura suficiente **y** plan vigente: un viaje sin ruta
   // no tiene contra qué juzgarse y nunca se declara completo (`E05-REQ-56`).
   const verdict: TripVerdict =
-    coverage.ratio !== null && coverage.ratio >= settings.minCoverage && hasRoute
+    coverage.ratio !== null && coverage.ratio >= settings.verdictMinCoverage && hasRoute
       ? 'completo'
       : 'incompleto';
   const now = options.now ?? new Date();
@@ -312,7 +275,7 @@ export async function evaluateTripVerdict(
     hasRoute,
     startedAt: startedAt === null ? null : startedAt.toISOString(),
     closedAt: closedAt.toISOString(),
-    threshold: settings.minCoverage,
+    threshold: settings.verdictMinCoverage,
     evaluatedAt: now.toISOString(),
   };
 
@@ -335,7 +298,7 @@ export async function evaluateTripVerdict(
       options.tripId,
       verdict,
       coverage.ratio,
-      settings.minCoverage,
+      settings.verdictMinCoverage,
       VERDICT_RULE_VERSION,
       JSON.stringify(evidence),
       now,
@@ -387,7 +350,7 @@ export async function excludeTripVerdict(
     return toState(existing, false);
   }
 
-  const settings = await loadVerdictSettings(client);
+  const settings = await loadTrackingSettings(client);
   const now = options.now ?? new Date();
   const excludedBy = options.excludedBy ?? null;
 
@@ -412,7 +375,7 @@ export async function excludeTripVerdict(
      RETURNING verdict, coverage_ratio, threshold, rule_version, frozen_at`,
     [
       options.tripId,
-      settings.minCoverage,
+      settings.verdictMinCoverage,
       VERDICT_RULE_VERSION,
       JSON.stringify({
         rule: 'exclusion',
@@ -468,7 +431,8 @@ export async function freezeDueVerdicts(
 ): Promise<string[]> {
   const now = options.now ?? new Date();
   const hours =
-    options.reconciliationHours ?? (await loadVerdictSettings(client)).reconciliationHours;
+    options.reconciliationHours ??
+    (await loadTrackingSettings(client)).verdictReconciliationHours;
 
   const res = await client.query<{ trip_id: string }>(
     `UPDATE trip_verdicts v

@@ -14,3 +14,4 @@ export * from './sweep.js';
 export * from './partitions.js';
 export * from './verdict.js';
 export * from './closing.js';
+export * from './settings.js';
