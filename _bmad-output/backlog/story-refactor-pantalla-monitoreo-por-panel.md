@@ -54,3 +54,5 @@ Verify: la pantalla se ve y se comporta igual, la página queda en 500 líneas o
 - Parte 4 de las seis del refactor dividido. Independiente de las demás; la única de interfaz.
 - Sin navegador en este entorno: la garantía es la suite de componentes y el diff de textos y clases.
 - No aproveches para rediseñar `/monitoreo` ni para aplicar el diseño de épica que no existe: eso está fuera de este ticket.
+
+- Decision: 2026-12-14 — cerrado en `done`. Verificación propia: `MonitoreoPage.tsx` 235 líneas y doce archivos en `pages/monitoreo/` de 21 a 228 (todos ≤ 400); 31 `data-testid` antes y 31 después, ninguno falta; `@geokontrol/web` 196/196 a las 15:24 y `typecheck` limpio. El build no había commiteado sus cambios: se commitearon al cerrar. Diferidos: aplicar el diseño de épica de `/monitoreo` cuando exista y partir `monitoreo.test.tsx`.

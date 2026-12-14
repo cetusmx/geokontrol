@@ -240,3 +240,11 @@
 - source_plan: `_bmad-output/backlog/story-refactor-lector-unico-de-ajustes-plan.md`
   summary: Hallazgos fuera de alcance del lector único: defaults duplicados, carga repetida en bucles, carrera entre dos lecturas y respaldo silencioso.
   evidence: quedaron sin tocar para no cambiar contrato, esquema ni administración. (1) Los defaults de los seis parámetros viven a la vez en `packages/telemetry/src/settings.ts` (`DEFAULTS`), `@geokontrol/core` y `apps/api/src/admin/tracking-settings-routes.ts` (`DEFAULTS`): pueden derivar. (2) `verdict.ts` llama al lector en cada viaje dentro de bucles (`evaluateTripVerdict` y `excludeTripVerdict`): una consulta a `company_settings` por viaje cerrado. (3) Dos lecturas consecutivas en la misma operación pueden ver valores distintos si alguien guarda entre medio. (4) Un valor guardado inválido cae al default sin registrar el evento: la corrupción es silenciosa. La normalización del admin y su `CHECK` ya tienen entrada propia.
+
+- source_plan: `_bmad-output/backlog/story-refactor-pantalla-monitoreo-por-panel-plan.md`
+  summary: Aplicar el diseño de épica de `/monitoreo` cuando exista; este ticket solo partió la pantalla en paneles sin rediseñarla.
+  evidence: el ticket prohíbe rediseñar `/monitoreo` o inventar el diseño de épica que sigue sin existir; el refactor conservó textos, clases, estilos, estados y comportamiento, así que el diseño de épica y la revisión visual en navegador quedan para otro trabajo.
+
+- source_plan: `_bmad-output/backlog/story-refactor-pantalla-monitoreo-por-panel-plan.md`
+  summary: Dividir `apps/web/test/monitoreo.test.tsx` por panel o flujo, en espejo de `apps/web/src/pages/monitoreo/`.
+  evidence: la suite de 1,715 líneas se conservó intacta porque `REQ-04` prohíbe reescribir sus aserciones y mantener los 196 casos sin cambios preserva la garantía de paridad; partirla es trabajo posterior opcional.
