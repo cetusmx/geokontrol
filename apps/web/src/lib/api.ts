@@ -603,7 +603,8 @@ export const api = {
 
   /**
    * Cierre manual del viaje (`E05-REQ-48`). Sin `closedAt` la hora es la del
-   * backend; el supervisor puede declarar el motivo, que va a la bitácora.
+   * último regreso al corralón o, si no lo hay, la del backend; el supervisor
+   * puede declarar el motivo, que va a la bitácora.
    */
   closeTrip(
     id: string,

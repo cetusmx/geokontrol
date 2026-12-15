@@ -201,9 +201,10 @@ export function TripsPanel(props: TripsPanelProps) {
   const handleDepart = () => run(() => api.departTrip(props.selectedTripId!));
 
   /**
-   * Cierre manual (`E05-REQ-48`). Sin hora explícita el backend fecha con su
-   * reloj y valida que no sea anterior a la salida; el viaje solo cierra
-   * `en_curso` y el rechazo deja el cajón leyendo la verdad.
+   * Cierre manual (`E05-REQ-48`). Sin hora explícita el backend usa la última
+   * entrada al corralón posterior al arranque o, si no la hay, su reloj, y
+   * valida que no sea anterior a la salida; el viaje solo cierra `en_curso` y
+   * el rechazo deja el cajón leyendo la verdad.
    */
   const handleClose = () =>
     run(() =>

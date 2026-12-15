@@ -2663,7 +2663,7 @@ export async function startTripByUnit(
 export interface CloseTripManuallyOptions {
   tripId: string;
   actorId: string;
-  /** Sin hora, el cierre es el del reloj del backend. */
+  /** Sin hora, el cierre usa la última entrada al corralón posterior al arranque o el reloj del backend. */
   closedAt?: Date;
   reason?: string | null;
 }

@@ -67,6 +67,7 @@ interface FakeOptions {
   alerts?: AlertRecord[];
   points?: Array<{ source: string; origin_time: Date; lat: number; lng: number; valid: boolean }>;
   hasRoute?: boolean;
+  corralonEntries?: Date[];
 }
 
 function createFake(options: FakeOptions = {}) {
@@ -99,6 +100,7 @@ function createFake(options: FakeOptions = {}) {
         },
       ],
     visited: new Set(options.visitedStops ?? []),
+    corralonEntries: [...(options.corralonEntries ?? [])],
     alerts: [...(options.alerts ?? [])],
     points: options.points ?? [],
     hasRoute: options.hasRoute ?? true,
@@ -140,6 +142,20 @@ function createFake(options: FakeOptions = {}) {
       state.trip.status = 'cerrado';
       state.trip.closed_at = new Date(String(params[1]));
       return done([]);
+    }
+    if (flat.startsWith('SELECT origin_time FROM geofence_events')) {
+      const unitId = String(params[0]);
+      const after = new Date(String(params[1]));
+      const now = new Date(String(params[2]));
+      const latest = state.corralonEntries
+        .filter(
+          (entry) =>
+            unitId === state.trip.unit_id &&
+            entry.getTime() > after.getTime() &&
+            entry.getTime() <= now.getTime(),
+        )
+        .sort((left, right) => right.getTime() - left.getTime())[0];
+      return done(latest ? [{ origin_time: latest }] : []);
     }
     if (flat.startsWith('SELECT s.id, s.sequence, s.label')) {
       const unitId = String(params[1]);
@@ -328,6 +344,52 @@ describe('closeTrip — cierre manual (E05-REQ-48)', () => {
     // Sin entregas abiertas no hay aviso.
     expect(result.openStops).toEqual([]);
     expect(result.alertId).toBeNull();
+  });
+
+  it('sin hora explícita usa la última entrada al corralón posterior al arranque (REQ-01)', async () => {
+    const fake = createFake({
+      visitedStops: [STOP_1, STOP_2],
+      corralonEntries: [at(-5), at(80), at(110), at(200)],
+    });
+
+    const result = await closeTrip(fake, {
+      tripId: TRIP,
+      closeSource: 'manual',
+      closedBy: USER,
+      now: at(130),
+    });
+
+    expect(result.closedAt).toEqual(at(110));
+    expect(fake.trip.closed_at).toEqual(at(110));
+  });
+
+  it('sin entradas posteriores al arranque usa la hora del cierre (REQ-01)', async () => {
+    const fake = createFake({ corralonEntries: [at(-5)] });
+
+    const result = await closeTrip(fake, {
+      tripId: TRIP,
+      closeSource: 'manual',
+      closedBy: USER,
+      now: at(130),
+    });
+
+    expect(result.closedAt).toEqual(at(130));
+    expect(fake.trip.closed_at).toEqual(at(130));
+  });
+
+  it('la hora explícita manda aunque haya una entrada al corralón (REQ-02)', async () => {
+    const fake = createFake({ corralonEntries: [at(80)] });
+
+    const result = await closeTrip(fake, {
+      tripId: TRIP,
+      closeSource: 'manual',
+      closedAt: at(100),
+      closedBy: USER,
+      now: at(130),
+    });
+
+    expect(result.closedAt).toEqual(at(100));
+    expect(fake.trip.closed_at).toEqual(at(100));
   });
 
   it('rechaza una hora anterior a la salida con el campo en el sobre (E05-REQ-50)', async () => {

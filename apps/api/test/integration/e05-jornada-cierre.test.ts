@@ -1046,6 +1046,209 @@ describe.skipIf(!TEST_DB_URL)('PostgreSQL 18 integration & concurrency suite —
       expect((await tripRow(pool, tripId)).status).toBe('en_curso');
     });
 
+    it('sin hora manual usa la entrada al corralón y juzga igual que el cierre automático (REQ-01, REQ-03, REQ-04)', async () => {
+      const manual = await createUnitWithDevice(pool, { code: 'CIE-40' });
+      const automatic = await createUnitWithDevice(pool, { code: 'CIE-41' });
+      const startedAt = new Date(Date.now() - 4 * HOUR);
+      const entryAt = new Date(startedAt.getTime() + 220 * 60_000); // hace ~20 min
+      const plannedReturnAt = new Date(Date.now() - HOUR);
+      const tripIds: string[] = [];
+      for (const unitId of [manual.unitId, automatic.unitId]) {
+        const tripId = await createTrip(pool, {
+          operatorId,
+          authorId: userId,
+          routeCenter: CENTER,
+          unitId,
+          plannedDepartureAt: startedAt,
+          plannedReturnAt,
+          startedAt,
+        });
+        tripIds.push(tripId);
+        // Puntos solo hasta T: con T la cobertura es 19/22 (> 80 %); si el
+        // cierre usara «ahora», bajaría por debajo del umbral.
+        for (let minute = 0; minute <= 180; minute += 5) {
+          await insertPoint(pool, {
+            unitId,
+            at: new Date(startedAt.getTime() + minute * 60_000),
+          });
+        }
+        await addCorralonExit(
+          pool,
+          corralonId,
+          unitId,
+          tripId,
+          new Date(startedAt.getTime() + 60_000),
+        );
+        await addCorralonEntry(pool, corralonId, unitId, tripId, entryAt);
+      }
+      const [manualTrip, automaticTrip] = tripIds as [string, string];
+
+      const before = Date.now();
+      const response = await close(manualTrip, { reason: 'Volvió con evidencia' });
+      const after = Date.now();
+      expect(response.statusCode).toBe(200);
+      expect(response.json().trip.closedAt).toBe(entryAt.toISOString());
+
+      const manualRow = await tripRow(pool, manualTrip);
+      expect(manualRow.closed_at!.toISOString()).toBe(entryAt.toISOString());
+      const manualVerdict = await verdictOf(pool, manualTrip);
+      expect(manualVerdict!.verdict).toBe('completo');
+
+      const events = await pool.query<{
+        payload: Record<string, unknown>;
+        author_id: string;
+        created_at: Date;
+      }>(
+        `SELECT payload, author_id, created_at
+           FROM dispatch_events
+          WHERE entity_type = 'trip' AND entity_id = $1 AND event_type = 'trip_closed'`,
+        [manualTrip],
+      );
+      expect(events.rows).toHaveLength(1);
+      expect(events.rows[0]!.author_id).toBe(userId);
+      expect(events.rows[0]!.payload).toMatchObject({
+        closedAt: entryAt.toISOString(),
+        reason: 'Volvió con evidencia',
+      });
+      // La marca de tiempo del evento es la del acto, no la del regreso.
+      const eventAt = new Date(events.rows[0]!.created_at).getTime();
+      expect(eventAt).toBeGreaterThanOrEqual(before - 5_000);
+      expect(eventAt).toBeLessThanOrEqual(after + 5_000);
+      expect(eventAt).toBeGreaterThan(entryAt.getTime() + 60_000);
+
+      const logs: Array<Record<string, unknown>> = [];
+      await runPendingCloseCheck({ pool, log: (event) => logs.push(event) });
+      expect(logs).toContainEqual({
+        event: 'telemetry_pending_close_closed',
+        tripId: automaticTrip,
+        unitId: automatic.unitId,
+        closedAt: entryAt.toISOString(),
+        exitId: expect.any(String),
+        exitOriginTime: new Date(startedAt.getTime() + 60_000).toISOString(),
+      });
+      const automaticRow = await tripRow(pool, automaticTrip);
+      expect(automaticRow).toMatchObject({ status: 'cerrado', close_source: 'automatico' });
+      expect(automaticRow.closed_at!.toISOString()).toBe(entryAt.toISOString());
+      const automaticVerdict = await verdictOf(pool, automaticTrip);
+      expect(automaticVerdict!.verdict).toBe(manualVerdict!.verdict);
+      expect(Number(automaticVerdict!.coverage_ratio)).toBe(
+        Number(manualVerdict!.coverage_ratio),
+      );
+    });
+
+    it('sin entradas posteriores al arranque cierra con la hora del acto (REQ-01)', async () => {
+      const { unitId } = await createUnitWithDevice(pool, { code: 'CIE-42' });
+      const startedAt = new Date(Date.now() - 2 * HOUR);
+      const tripId = await createTrip(pool, {
+        operatorId,
+        authorId: userId,
+        routeCenter: CENTER,
+        unitId,
+        plannedDepartureAt: startedAt,
+        plannedReturnAt: new Date(startedAt.getTime() + HOUR),
+        startedAt,
+      });
+      // Una entrada anterior al arranque no es el regreso de este viaje.
+      await addCorralonEntry(
+        pool,
+        corralonId,
+        unitId,
+        null,
+        new Date(startedAt.getTime() - 5 * 60_000),
+      );
+
+      const before = Date.now();
+      const response = await close(tripId, {});
+      const after = Date.now();
+      expect(response.statusCode).toBe(200);
+
+      const closedAt = (await tripRow(pool, tripId)).closed_at!.getTime();
+      expect(closedAt).toBeGreaterThanOrEqual(before - 5_000);
+      expect(closedAt).toBeLessThanOrEqual(after + 5_000);
+    });
+
+    it('con dos entradas posteriores a la salida usa la última (REQ-01)', async () => {
+      const { unitId } = await createUnitWithDevice(pool, { code: 'CIE-43' });
+      const startedAt = new Date(Date.now() - 4 * HOUR);
+      const tripId = await createTrip(pool, {
+        operatorId,
+        authorId: userId,
+        routeCenter: CENTER,
+        unitId,
+        plannedDepartureAt: startedAt,
+        plannedReturnAt: new Date(Date.now() - HOUR),
+        startedAt,
+      });
+      await addCorralonExit(
+        pool,
+        corralonId,
+        unitId,
+        tripId,
+        new Date(startedAt.getTime() + 60_000),
+      );
+      await addCorralonEntry(pool, corralonId, unitId, tripId, new Date(Date.now() - 2 * HOUR));
+      const latest = new Date(Date.now() - HOUR);
+      await addCorralonEntry(pool, corralonId, unitId, tripId, latest);
+
+      expect((await close(tripId, {})).statusCode).toBe(200);
+      expect((await tripRow(pool, tripId)).closed_at!.toISOString()).toBe(latest.toISOString());
+    });
+
+    it('respeta el closedAt explícito aunque haya una entrada al corralón (REQ-02)', async () => {
+      const { unitId } = await createUnitWithDevice(pool, { code: 'CIE-44' });
+      const startedAt = new Date(Date.now() - 4 * HOUR);
+      const tripId = await createTrip(pool, {
+        operatorId,
+        authorId: userId,
+        routeCenter: CENTER,
+        unitId,
+        plannedDepartureAt: startedAt,
+        plannedReturnAt: new Date(Date.now() - HOUR),
+        startedAt,
+      });
+      await addCorralonEntry(pool, corralonId, unitId, tripId, new Date(Date.now() - 2 * HOUR));
+      const explicit = new Date(Date.now() - HOUR);
+
+      const response = await close(tripId, { closedAt: explicit.toISOString() });
+      expect(response.statusCode).toBe(200);
+      expect(response.json().trip.closedAt).toBe(explicit.toISOString());
+      expect((await tripRow(pool, tripId)).closed_at!.toISOString()).toBe(explicit.toISOString());
+    });
+
+    it('rechaza closedAt anterior a la salida o futuro aun con entrada presente (REQ-02)', async () => {
+      const { unitId } = await createUnitWithDevice(pool, { code: 'CIE-45' });
+      const startedAt = new Date(Date.now() - 2 * HOUR);
+      const tripId = await createTrip(pool, {
+        operatorId,
+        authorId: userId,
+        routeCenter: CENTER,
+        unitId,
+        plannedDepartureAt: startedAt,
+        plannedReturnAt: new Date(startedAt.getTime() + HOUR),
+        startedAt,
+      });
+      await addCorralonEntry(pool, corralonId, unitId, tripId, new Date(Date.now() - HOUR));
+
+      const before = await close(tripId, {
+        closedAt: new Date(startedAt.getTime() - 60_000).toISOString(),
+      });
+      expect(before.statusCode).toBe(400);
+      expect(before.json().code).toBe('VALIDATION_ERROR');
+      expect(before.json().fields.closedAt).toBeTruthy();
+
+      const future = await close(tripId, {
+        closedAt: new Date(Date.now() + HOUR).toISOString(),
+      });
+      expect(future.statusCode).toBe(400);
+      expect(future.json().code).toBe('VALIDATION_ERROR');
+      expect(future.json().fields.closedAt).toBeTruthy();
+      expect(await tripRow(pool, tripId)).toMatchObject({
+        status: 'en_curso',
+        closed_at: null,
+      });
+      await closeForCleanup(pool, tripId, userId);
+    });
+
     it('solo el supervisor cierra y opera la exclusión (AD-14)', async () => {
       const { unitId } = await createUnitWithDevice(pool, { code: 'CIE-04' });
       const startedAt = new Date(Date.now() - 2 * HOUR);

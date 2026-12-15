@@ -1470,6 +1470,10 @@ function createTripPool() {
       return emptyResult([{ last_seq: 1 }]);
     }
 
+    if (normalized.startsWith('SELECT origin_time FROM geofence_events')) {
+      return emptyResult();
+    }
+
     /* ---------------- veredicto del viaje (E05-S5) ---------------- */
     // La anulación escribe `excluido` y el cierre calcula el juicio: el doble
     // guarda la fila para que la relectura dentro de la misma transacción la vea.

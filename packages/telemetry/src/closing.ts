@@ -54,7 +54,8 @@ export interface CloseTripOptions {
   tripId: string;
   closeSource: CloseSource;
   /**
-   * Hora del cierre. El manual la recibe del supervisor —sin ella, el reloj del
+   * Hora del cierre. El manual la recibe del supervisor —sin ella, la última
+   * entrada al corralón posterior al arranque o, si no la hay, el reloj del
    * backend—; el automático usa la `origin_time` del punto que completó la
    * evidencia, nunca `now()` (`INV-2`, `E05-REQ-52`).
    */
@@ -185,6 +186,31 @@ function validationError(field: string, message: string): AppError {
 }
 
 /**
+ * Última evidencia de regreso al corralón de la unidad dentro del viaje
+ * (`REQ-01`): la `origin_time` de la `entrada` más reciente posterior al
+ * arranque y no posterior a `now`. `null` deja que el cierre manual use `now`.
+ */
+async function loadLatestCorralonReturn(
+  client: TelemetryQueryable,
+  options: { unitId: string; after: Date; now: Date },
+): Promise<Date | null> {
+  const res = await client.query<{ origin_time: Date }>(
+    `SELECT origin_time
+       FROM geofence_events
+      WHERE unit_id = $1
+        AND geofence_kind = 'corralon'
+        AND event = 'entrada'
+        AND origin_time > $2
+        AND origin_time <= $3
+      ORDER BY origin_time DESC
+      LIMIT 1`,
+    [options.unitId, options.after, options.now],
+  );
+  const row = res.rows[0];
+  return row ? new Date(row.origin_time) : null;
+}
+
+/**
  * Cierra el viaje: estado, hora, autor y fuente; bitácora solo si es manual; el
  * veredicto; los avisos de la compuerta y los envíos abiertos.
  *
@@ -250,7 +276,17 @@ export async function closeTrip(
   }
 
   const startedAt = new Date(trip.started_at);
-  const closedAt = options.closedAt ?? now;
+  let closedAt: Date;
+  if (manual && options.closedAt === undefined) {
+    const returnAt = await loadLatestCorralonReturn(client, {
+      unitId: trip.unit_id,
+      after: startedAt,
+      now,
+    });
+    closedAt = returnAt ?? now;
+  } else {
+    closedAt = options.closedAt ?? now;
+  }
 
   if (manual) {
     // `INV-18`: la hora del cierre es un hecho del viaje, no del reloj de la

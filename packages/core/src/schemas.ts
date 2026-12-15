@@ -1426,9 +1426,10 @@ export type ConcludeCancellationRequest = z.infer<typeof ConcludeCancellationReq
 /**
  * Cierre manual del viaje (`E05-REQ-48`, `E05-REQ-50`).
  *
- * Sin `closedAt` la hora del cierre es el reloj del backend. El esquema solo
- * valida el formato: que la hora no sea anterior a la salida ni futura lo decide
- * el servicio con la fila bloqueada, porque depende de `started_at`.
+ * Sin `closedAt` la hora sale de la última entrada al corralón posterior al
+ * arranque o, si no la hay, del reloj del backend. El esquema solo valida el
+ * formato: que la hora no sea anterior a la salida ni futura lo decide el
+ * servicio con la fila bloqueada, porque depende de `started_at`.
  */
 export const CloseTripRequestSchema = z
   .object({
