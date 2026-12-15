@@ -95,6 +95,8 @@ context:
 
 ## Review Triage Log
 
+- 2026-12-15 — Revisión `bmad-review` (adversarial, edge-case-hunter, verification-gap). Parches críticos aplicados: `createFuelLoad` exige unidad activa (`404 FUEL_UNIT_NOT_FOUND`); dos llenas con la misma hora se rechazan con `400 VALIDATION_ERROR` antes de violar el `CHECK`; `correctionAffectsFrozen` protege también las cargas que abren o cierran un tramo congelado; cursor con `unitId` en mayúsculas se compara normalizado; el detalle de carga restablece `saving` tras corregir y bloquea métricas tras `409` permitiendo solo nota; el listado web descarta respuestas viejas, respeta filtros al insertar una captura y distingue error de carga de `Cargando…`; el encabezado de fila no captura teclas del botón `Corregir`; helpers de fecha por defecto usan `APP_TIMEZONE`; la foto se cachea por hash; las pestañas tienen navegación por teclado; el formulario conserva el aviso de tramo firme sin reintentar métricas. Pruebas nuevas: unidad inactiva, hora duplicada, frontera congelada, cursor en mayúsculas, error inicial de lista y segunda edición tras corregir. Verificación posterior: `typecheck` limpio; `api` 321/321 y `web` 204/204 a las 14:08–14:10; `build` limpio a las 14:11.
+
 ## Design Notes
 
 - Los tramos no congelados se derivan determinísticamente de la secuencia `(occurred_at, captured_at, id)`: cada llena abre un tramo y cierra el anterior; los totales excluyen la apertura e incluyen parciales y cierre. Las fronteras congeladas se conservan y cualquier corrección de métricas que las toque responde `409 FUEL_SEGMENT_FROZEN`.

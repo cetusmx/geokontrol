@@ -298,6 +298,56 @@ describe.skipIf(!TEST_DB_URL)('PostgreSQL 18 integration suite — E04-S1 combus
     });
     expect(missingUnit.statusCode).toBe(404);
     expect(missingUnit.json().code).toBe('FUEL_UNIT_NOT_FOUND');
+
+    const inactiveUnitId = (
+      await pool.query<{ id: string }>(
+        `INSERT INTO units (code, plate, is_active, created_by, updated_by)
+         VALUES ('F-OFF', 'F-OFF-PL', false, $1, $1) RETURNING id`,
+        [supervisorId],
+      )
+    ).rows[0]!.id;
+    const inactiveUnit = await createLoad({
+      unitId: inactiveUnitId,
+      liters: '10.00',
+      costMxn: '250.00',
+      isFull: false,
+    });
+    expect(inactiveUnit.statusCode).toBe(404);
+    expect(inactiveUnit.json().code).toBe('FUEL_UNIT_NOT_FOUND');
+  });
+
+  it('rechaza dos llenas con la misma hora sin dejar carga huérfana', async () => {
+    const unitId = (
+      await pool.query<{ id: string }>(
+        `INSERT INTO units (code, plate, created_by, updated_by)
+         VALUES ('F-DUP', 'F-DUP-PL', $1, $1) RETURNING id`,
+        [supervisorId],
+      )
+    ).rows[0]!.id;
+    const sameTime = new Date(Date.now() + 3_600_000).toISOString();
+    const first = await createLoad({
+      unitId,
+      liters: '20.00',
+      costMxn: '500.00',
+      isFull: true,
+      occurredAt: sameTime,
+    });
+    expect(first.statusCode, first.body).toBe(201);
+    const second = await createLoad({
+      unitId,
+      liters: '25.00',
+      costMxn: '625.00',
+      isFull: true,
+      occurredAt: sameTime,
+    });
+    expect(second.statusCode).toBe(400);
+    expect(second.json().code).toBe('VALIDATION_ERROR');
+    expect(second.json().fields.occurredAt).toBeTruthy();
+    const stored = await pool.query<{ count: number }>(
+      `SELECT count(*)::int AS count FROM fuel_loads WHERE unit_id = $1`,
+      [unitId],
+    );
+    expect(stored.rows[0]!.count).toBe(1);
   });
 
   it('rechaza litros, costo y marca de lleno inválidos nombrando el campo', async () => {
@@ -656,6 +706,61 @@ describe.skipIf(!TEST_DB_URL)('PostgreSQL 18 integration suite — E04-S1 combus
     expect(frozenPhoto.statusCode, frozenPhoto.body).toBe(200);
   });
 
+  it('protege las fronteras de un tramo congelado cuando una carga cierra otro tramo y abre el congelado', async () => {
+    const unitId = (
+      await pool.query<{ id: string }>(
+        `INSERT INTO units (code, plate, created_by, updated_by)
+         VALUES ('F-FRZ', 'F-FRZ-PL', $1, $1) RETURNING id`,
+        [supervisorId],
+      )
+    ).rows[0]!.id;
+    const base = Date.now();
+    const t1 = new Date(base + 4_000_000).toISOString();
+    const t2 = new Date(base + 4_100_000).toISOString();
+    const t3 = new Date(base + 4_200_000).toISOString();
+    const l1 = await createLoad({
+      unitId,
+      liters: '20.00',
+      costMxn: '500.00',
+      isFull: true,
+      occurredAt: t1,
+    });
+    const l2 = await createLoad({
+      unitId,
+      liters: '25.00',
+      costMxn: '625.00',
+      isFull: true,
+      occurredAt: t2,
+    });
+    const l3 = await createLoad({
+      unitId,
+      liters: '30.00',
+      costMxn: '750.00',
+      isFull: true,
+      occurredAt: t3,
+    });
+    expect(l1.statusCode, l1.body).toBe(201);
+    expect(l2.statusCode, l2.body).toBe(201);
+    expect(l3.statusCode, l3.body).toBe(201);
+    const frozenSegment = await pool.query<{ id: string }>(
+      `SELECT id FROM fuel_segments
+        WHERE unit_id = $1 AND opened_at = $2::timestamptz AND closed_at = $3::timestamptz`,
+      [unitId, t2, t3],
+    );
+    expect(frozenSegment.rows).toHaveLength(1);
+    await pool.query(`UPDATE fuel_segments SET frozen_at = closed_at WHERE id = $1`, [
+      frozenSegment.rows[0]!.id,
+    ]);
+    const corrected = await app.inject({
+      method: 'PATCH',
+      url: `/api/v1/fuel/loads/${(l2.json() as FuelLoadDetail).load.id}`,
+      cookies: supervisorCookie,
+      payload: { isFull: false },
+    });
+    expect(corrected.statusCode).toBe(409);
+    expect(corrected.json().code).toBe('FUEL_SEGMENT_FROZEN');
+  });
+
   it('pagina y filtra cargas con cursor y rechaza un cursor inválido', async () => {
     const invalidSyntax = await app.inject({
       method: 'GET',
@@ -691,7 +796,7 @@ describe.skipIf(!TEST_DB_URL)('PostgreSQL 18 integration suite — E04-S1 combus
     expect(firstBody.nextCursor).not.toBeNull();
     const second = await app.inject({
       method: 'GET',
-      url: `/api/v1/fuel/loads?unitId=${unitB}&limit=1&cursor=${firstBody.nextCursor}`,
+      url: `/api/v1/fuel/loads?unitId=${unitB.toUpperCase()}&limit=1&cursor=${firstBody.nextCursor}`,
       cookies: supervisorCookie,
     });
     expect(second.statusCode, second.body).toBe(200);

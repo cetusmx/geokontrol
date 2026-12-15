@@ -138,11 +138,13 @@ export function LoadDetailDrawer(props: LoadDetailDrawerProps) {
 
   const dirty =
     editing &&
-    (fields.occurredAt !== initial.occurredAt ||
-      fields.liters !== initial.liters ||
-      fields.costMxn !== initial.costMxn ||
-      fields.isFull !== initial.isFull ||
-      fields.note !== initial.note);
+    (frozenLocked
+      ? fields.note !== initial.note
+      : fields.occurredAt !== initial.occurredAt ||
+        fields.liters !== initial.liters ||
+        fields.costMxn !== initial.costMxn ||
+        fields.isFull !== initial.isFull ||
+        fields.note !== initial.note);
 
   const cancelEditing = () => {
     if (saving) return;
@@ -168,23 +170,25 @@ export function LoadDetailDrawer(props: LoadDetailDrawerProps) {
       note?: string | null;
     } = {};
 
-    if (fields.occurredAt !== initial.occurredAt) {
-      const iso = localDateTimeToIso(fields.occurredAt, APP_TIMEZONE);
-      if (!iso) nextErrors.occurredAt = 'La hora de la carga no es válida.';
-      else patch.occurredAt = iso;
-    }
-    if (fields.liters !== initial.liters) {
-      const message = validateDecimalField(fields.liters, 'liters');
-      if (message) nextErrors.liters = message;
-      else patch.liters = fields.liters.trim();
-    }
-    if (fields.costMxn !== initial.costMxn) {
-      const message = validateDecimalField(fields.costMxn, 'cost');
-      if (message) nextErrors.costMxn = message;
-      else patch.costMxn = fields.costMxn.trim();
-    }
-    if (fields.isFull !== initial.isFull) {
-      patch.isFull = fields.isFull === 'true';
+    if (!frozenLocked) {
+      if (fields.occurredAt !== initial.occurredAt) {
+        const iso = localDateTimeToIso(fields.occurredAt, APP_TIMEZONE);
+        if (!iso) nextErrors.occurredAt = 'La hora de la carga no es válida.';
+        else patch.occurredAt = iso;
+      }
+      if (fields.liters !== initial.liters) {
+        const message = validateDecimalField(fields.liters, 'liters');
+        if (message) nextErrors.liters = message;
+        else patch.liters = fields.liters.trim();
+      }
+      if (fields.costMxn !== initial.costMxn) {
+        const message = validateDecimalField(fields.costMxn, 'cost');
+        if (message) nextErrors.costMxn = message;
+        else patch.costMxn = fields.costMxn.trim();
+      }
+      if (fields.isFull !== initial.isFull) {
+        patch.isFull = fields.isFull === 'true';
+      }
     }
     if (fields.note.trim() !== initial.note.trim()) {
       const trimmed = fields.note.trim();
@@ -203,6 +207,7 @@ export function LoadDetailDrawer(props: LoadDetailDrawerProps) {
     onStrip(null);
     try {
       const updated = await api.updateFuelLoad(load.id, patch);
+      setSaving(false);
       onDetailChanged(updated);
       setEditing(false);
       setFrozenLocked(false);
@@ -216,13 +221,6 @@ export function LoadDetailDrawer(props: LoadDetailDrawerProps) {
         if (err.code === ERROR_CODES.FUEL_SEGMENT_FROZEN) {
           setFrozenLocked(true);
           setEditing(true);
-          setInitial((prev) => ({
-            ...prev,
-            occurredAt: fields.occurredAt,
-            liters: fields.liters,
-            costMxn: fields.costMxn,
-            isFull: fields.isFull,
-          }));
           onStrip({
             kind: 'danger',
             text: 'No se guardó la corrección: el tramo al que afecta esta carga ya quedó firme. Los litros, el costo, la marca de tanque y la hora no se pueden cambiar; la nota y la foto sí.',
@@ -631,7 +629,8 @@ export function LoadDetailDrawer(props: LoadDetailDrawerProps) {
               className="grid h-[112px] place-items-center rounded-[8px] border border-dashed border-[var(--border)] bg-[var(--surface)] text-[11.5px] text-[var(--ink-muted)]"
             >
               <img
-                src={apiUrl(`/fuel/loads/${load.id}/photo`)}
+                key={detail.photo.sha256Hex}
+                src={apiUrl(`/fuel/loads/${load.id}/photo?v=${detail.photo.sha256Hex}`)}
                 alt="Comprobante de la carga"
                 className="max-h-[108px] max-w-full object-contain"
               />

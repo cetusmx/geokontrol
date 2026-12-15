@@ -6,7 +6,7 @@ import {
   type FuelLoadSummary,
 } from '@geokontrol/core';
 import { api, formatApiError } from '../../lib/api.js';
-import { formatDateTime } from '../../lib/datetime.js';
+import { APP_TIMEZONE, formatDateTime } from '../../lib/datetime.js';
 import { formatMoney } from './format.js';
 import { LoadDetailDrawer } from './LoadDetailDrawer.js';
 import { LoadForm, type FuelStrip } from './LoadForm.js';
@@ -31,6 +31,26 @@ function sortLoads(items: FuelLoadSummary[]): FuelLoadSummary[] {
     if (captured !== 0) return captured;
     return a.id < b.id ? 1 : a.id > b.id ? -1 : 0;
   });
+}
+
+function dateKeyInTimezone(iso: string): string {
+  const parts = new Intl.DateTimeFormat('en-US', {
+    timeZone: APP_TIMEZONE,
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+  }).formatToParts(new Date(iso));
+  const value = (type: string) => parts.find((part) => part.type === type)?.value ?? '';
+  return `${value('year')}-${value('month')}-${value('day')}`;
+}
+
+function matchesFilters(load: FuelLoadSummary, filters: AppliedFilters): boolean {
+  if (filters.unitId && load.unitId !== filters.unitId) return false;
+  if (filters.isFull !== undefined && load.isFull !== filters.isFull) return false;
+  const day = dateKeyInTimezone(load.occurredAt);
+  if (filters.from && day < filters.from) return false;
+  if (filters.to && day > filters.to) return false;
+  return true;
 }
 
 export function CargasPanel(props: CargasPanelProps) {
@@ -61,8 +81,11 @@ export function CargasPanel(props: CargasPanelProps) {
   const [requestEdit, setRequestEdit] = useState(false);
   const [highlightId, setHighlightId] = useState<string | null>(null);
   const detailSeqRef = useRef(0);
+  const listSeqRef = useRef(0);
 
   const loadLoads = useCallback(async (filters: AppliedFilters, cursor?: string) => {
+    const seq = listSeqRef.current + 1;
+    listSeqRef.current = seq;
     setLoading(cursor === undefined);
     setLoadingMore(cursor !== undefined);
     if (cursor === undefined) setLoadError(false);
@@ -71,6 +94,7 @@ export function CargasPanel(props: CargasPanelProps) {
         ...filters,
         ...(cursor ? { cursor } : {}),
       });
+      if (seq !== listSeqRef.current) return;
       if (cursor) {
         setItems((prev) => {
           const seen = new Set(prev.map((item) => item.id));
@@ -83,10 +107,12 @@ export function CargasPanel(props: CargasPanelProps) {
       setNextCursor(res.nextCursor ?? null);
       setLoadError(false);
     } catch {
-      setLoadError(true);
+      if (seq === listSeqRef.current) setLoadError(true);
     } finally {
-      setLoading(false);
-      setLoadingMore(false);
+      if (seq === listSeqRef.current) {
+        setLoading(false);
+        setLoadingMore(false);
+      }
     }
   }, []);
 
@@ -124,6 +150,7 @@ export function CargasPanel(props: CargasPanelProps) {
     setAppliedFilters(next);
     setSelectedId(null);
     setDetail(null);
+    setNextCursor(null);
     void loadLoads(next);
   };
 
@@ -135,6 +162,7 @@ export function CargasPanel(props: CargasPanelProps) {
     setAppliedFilters({});
     setSelectedId(null);
     setDetail(null);
+    setNextCursor(null);
     void loadLoads({});
   };
 
@@ -184,15 +212,20 @@ export function CargasPanel(props: CargasPanelProps) {
   ) => {
     setCaptureOpen(false);
     setHighlightId(created.load.id);
-    setItems((prev) => {
-      const exists = prev.some((item) => item.id === created.load.id);
-      const next = exists
-        ? prev.map((item) => (item.id === created.load.id ? created.load : item))
-        : [created.load, ...prev];
-      return sortLoads(next);
-    });
-    if (!items.some((item) => item.id === created.load.id)) {
-      setTotal((value) => (value ?? 0) + 1);
+    const detailSeq = detailSeqRef.current + 1;
+    detailSeqRef.current = detailSeq;
+    const visible = matchesFilters(created.load, appliedFilters);
+    if (visible) {
+      setItems((prev) => {
+        const exists = prev.some((item) => item.id === created.load.id);
+        const next = exists
+          ? prev.map((item) => (item.id === created.load.id ? created.load : item))
+          : [created.load, ...prev];
+        return sortLoads(next);
+      });
+      if (!items.some((item) => item.id === created.load.id)) {
+        setTotal((value) => (value ?? 0) + 1);
+      }
     }
 
     const summaryText = `Carga registrada: ${created.load.unitCode} · ${created.load.liters} L · ${formatMoney(
@@ -213,7 +246,9 @@ export function CargasPanel(props: CargasPanelProps) {
       setRequestEdit(false);
       try {
         const fresh = await api.getFuelLoad(created.load.id);
-        setDetail(fresh);
+        if (detailSeqRef.current === detailSeq && fresh.load.id === created.load.id) {
+          setDetail(fresh);
+        }
       } catch {
         // La carga guardada sigue visible aunque la relectura falle.
       }
@@ -240,12 +275,14 @@ export function CargasPanel(props: CargasPanelProps) {
       );
       try {
         const fresh = await api.getFuelLoad(created.load.id);
-        setDetail(fresh);
-        setItems((prev) =>
-          sortLoads(
-            prev.map((item) => (item.id === fresh.load.id ? fresh.load : item)),
-          ),
-        );
+        if (detailSeqRef.current === detailSeq && fresh.load.id === created.load.id) {
+          setDetail(fresh);
+          setItems((prev) =>
+            sortLoads(
+              prev.map((item) => (item.id === fresh.load.id ? fresh.load : item)),
+            ),
+          );
+        }
       } catch {
         // Se conserva la carga recién creada con sus metadatos de foto.
       }
@@ -257,7 +294,9 @@ export function CargasPanel(props: CargasPanelProps) {
   };
 
   const handleDetailChanged = (updated: FuelLoadDetail) => {
-    setDetail(updated);
+    setDetail((current) =>
+      current !== null && current.load.id === updated.load.id ? updated : current,
+    );
     setItems((prev) =>
       sortLoads(prev.map((item) => (item.id === updated.load.id ? updated.load : item))),
     );
@@ -509,7 +548,7 @@ export function CargasPanel(props: CargasPanelProps) {
                   ? (
                       <tr>
                         <td colSpan={9} className="px-4 py-6 text-center text-[13px] text-[var(--ink-muted)]">
-                          Cargando cargas…
+                          {loadError ? 'No se pudieron cargar las cargas.' : 'Cargando cargas…'}
                         </td>
                       </tr>
                     )
@@ -524,7 +563,7 @@ export function CargasPanel(props: CargasPanelProps) {
             <button
               type="button"
               onClick={loadMore}
-              disabled={loadingMore}
+              disabled={loading || loadingMore}
               className="gk-focus min-h-[36px] rounded-[8px] border border-[var(--border)] bg-[var(--surface)] px-3 text-[12.5px] font-semibold disabled:opacity-55"
             >
               {loadingMore ? 'Cargando…' : 'Cargar más'}
@@ -555,6 +594,7 @@ function FragmentRow(props: FragmentRowProps) {
         aria-selected={selected}
         onClick={onSelect}
         onKeyDown={(event) => {
+          if (event.target !== event.currentTarget) return;
           if (event.key === 'Enter' || event.key === ' ') {
             event.preventDefault();
             onSelect();

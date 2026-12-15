@@ -1,3 +1,4 @@
+import type { KeyboardEvent } from 'react';
 import { Navigate, useNavigate, useParams } from 'react-router-dom';
 import { ROLE_LABELS } from '@geokontrol/core';
 import { useAuth } from '../auth/AuthContext.js';
@@ -36,6 +37,19 @@ export function CombustiblePage() {
   const handleLogout = async () => {
     await logout();
     navigate('/login', { replace: true });
+  };
+
+  const handleTabKeyDown = (event: KeyboardEvent<HTMLButtonElement>, index: number) => {
+    let nextIndex: number | null = null;
+    if (event.key === 'ArrowRight') nextIndex = (index + 1) % TABS.length;
+    else if (event.key === 'ArrowLeft') nextIndex = (index - 1 + TABS.length) % TABS.length;
+    else if (event.key === 'Home') nextIndex = 0;
+    else if (event.key === 'End') nextIndex = TABS.length - 1;
+    if (nextIndex === null) return;
+    event.preventDefault();
+    const target = TABS[nextIndex]!;
+    navigate(`/combustible/${target.id}`);
+    setTimeout(() => document.getElementById(`fuel-tab-${target.id}`)?.focus(), 0);
   };
 
   return (
@@ -91,7 +105,7 @@ export function CombustiblePage() {
           aria-label="Combustible"
           className="flex flex-wrap gap-0.5 border-b border-[var(--border)]"
         >
-          {TABS.map((entry) => {
+          {TABS.map((entry, index) => {
             const selected = entry.id === activeTab;
             return (
               <button
@@ -102,6 +116,7 @@ export function CombustiblePage() {
                 aria-selected={selected}
                 tabIndex={selected ? 0 : -1}
                 onClick={() => navigate(`/combustible/${entry.id}`)}
+                onKeyDown={(event) => handleTabKeyDown(event, index)}
                 className={`gk-focus -mb-px cursor-pointer rounded-t-[8px] border border-transparent px-3.5 py-2 text-[13px] font-semibold ${
                   selected
                     ? 'border-[var(--border)] border-b-[var(--card)] bg-[var(--card)] font-bold text-[var(--ink)]'

@@ -95,7 +95,7 @@ function timezoneOffsetMs(date: Date, timeZone: string): number {
 /** `15 dic 18:05` en la zona de la aplicación. */
 export function formatDateTime(
   iso: string | null | undefined,
-  timeZone: string = DEFAULT_TIMEZONE,
+  timeZone: string = APP_TIMEZONE,
 ): string {
   if (!iso) return '—';
   const date = new Date(iso);
@@ -113,7 +113,7 @@ export function formatDateTime(
 /** `2026-12-15T18:05` en la zona de la aplicación, para un input datetime-local. */
 export function toLocalDateTimeInput(
   iso: string | null | undefined,
-  timeZone: string = DEFAULT_TIMEZONE,
+  timeZone: string = APP_TIMEZONE,
 ): string {
   if (!iso) return '';
   const date = new Date(iso);
@@ -134,7 +134,7 @@ export function toLocalDateTimeInput(
 /** Convierte `YYYY-MM-DDTHH:mm` de la zona de la aplicación al ISO UTC de la API. */
 export function localDateTimeToIso(
   value: string,
-  timeZone: string = DEFAULT_TIMEZONE,
+  timeZone: string = APP_TIMEZONE,
 ): string | null {
   const match = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})$/.exec(value.trim());
   if (!match) return null;

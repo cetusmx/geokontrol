@@ -494,7 +494,7 @@ export async function listFuelLoads(
       throw new AppError(400, ERROR_CODES.VALIDATION_ERROR, message, { cursor: [message] });
     }
     let cursorValid = true;
-    if (options.unitId && cursorRow.unit_id !== options.unitId) cursorValid = false;
+    if (options.unitId && cursorRow.unit_id !== options.unitId.toLowerCase()) cursorValid = false;
     if (options.isFull !== undefined && cursorRow.is_full !== options.isFull) cursorValid = false;
     if (options.from) {
       const range = dayRangeInTimezone(options.appTimezone, options.from);
@@ -581,7 +581,7 @@ export async function createFuelLoad(
 
   const loadId = await withTransaction(pool, async (client) => {
     const unitRes = await client.query<{ id: string }>(
-      `SELECT id FROM units WHERE id = $1 FOR UPDATE`,
+      `SELECT id FROM units WHERE id = $1 AND is_active = true FOR UPDATE`,
       [request.unitId],
     );
     if (!unitRes.rows[0]) unitNotFound();
@@ -691,6 +691,18 @@ export async function rebuildUnitSegments(client: DbClient, unitId: string): Pro
     loadUnitSegments(client, unitId),
   ]);
   const desired = deriveUnitSegments(loads);
+  for (const segment of desired) {
+    if (
+      segment.closedAt !== null &&
+      segment.closedAt.getTime() <= segment.openedAt.getTime()
+    ) {
+      const message =
+        'La hora de la carga llena debe ser posterior a la carga llena que abrió el tramo.';
+      throw new AppError(400, ERROR_CODES.VALIDATION_ERROR, message, {
+        occurredAt: [message],
+      });
+    }
+  }
   const frozen = segments.filter((segment) => segment.frozen_at !== null);
   const keyOf = (opened: string, closed: string | null): string => `${opened}|${closed ?? ''}`;
   const frozenKeys = new Set(
@@ -793,6 +805,14 @@ async function correctionAffectsFrozen(
     })),
   );
   const frozenIds = new Set(frozen.map((segment) => segment.id));
+  if (
+    frozen.some(
+      (segment) =>
+        segment.opened_by_load_id === loadId || segment.closed_by_load_id === loadId,
+    )
+  ) {
+    return true;
+  }
   const currentAssignment = assignments.get(loadId);
   if (currentAssignment?.segmentId && frozenIds.has(currentAssignment.segmentId)) {
     return true;

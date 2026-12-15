@@ -110,6 +110,7 @@ function renderAt(path: string) {
 interface MockOptions {
   role?: Role;
   loads?: FuelLoadSummary[];
+  failList?: boolean;
   detail?: (id: string) => FuelLoadDetail;
   onCreate?: (body: Record<string, unknown>) => Response;
   onPatch?: (id: string, body: Record<string, unknown>) => Response;
@@ -227,6 +228,9 @@ function mockApi(options: MockOptions = {}) {
       );
     }
     if (url.includes('/fuel/loads') && method === 'GET') {
+      if (options.failList) {
+        return jsonResponse({ code: 'INTERNAL_ERROR', message: 'Fallo de prueba.' }, 500);
+      }
       return jsonResponse({
         items: loads,
         counts: { total: loads.length },
@@ -410,6 +414,19 @@ describe('E04-S1 Combustible — Cargas, captura y corrección web', () => {
     expect(patchCall?.body).toEqual({ liters: '12.50', costMxn: '312.50' });
     expect(screen.getByTestId('fuel-revision-2')).toHaveTextContent('corrección');
     expect(screen.getByTestId('fuel-revision-2')).toHaveTextContent('litros 10.00 → 12.50');
+
+    await user.click(screen.getByRole('button', { name: 'Corregir carga' }));
+    expect(screen.getByLabelText('Litros *')).not.toBeDisabled();
+    expect(screen.getByRole('button', { name: 'Guardar corrección' })).toBeDisabled();
+  });
+
+  it('muestra el error de carga inicial y permite reintentar sin dejar Cargando…', async () => {
+    mockApi({ role: 'supervisor', failList: true });
+    renderAt('/combustible/cargas');
+    const errors = await screen.findAllByText('No se pudieron cargar las cargas.');
+    expect(errors.length).toBeGreaterThan(0);
+    expect(screen.queryByText('Cargando cargas…')).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Reintentar' })).toBeInTheDocument();
   });
 
   it('muestra el rechazo de tramo firme, bloquea métricas y permite corregir solo la nota', async () => {
