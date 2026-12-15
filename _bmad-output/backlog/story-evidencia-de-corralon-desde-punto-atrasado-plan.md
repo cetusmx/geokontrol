@@ -3,7 +3,7 @@ title: 'El punto atrasado que regresa al corralón deja su evidencia'
 type: feature
 ticket: 'story-evidencia-de-corralon-desde-punto-atrasado'
 created: '2026-12-14'
-status: built
+status: done
 baseline_revision: 'c6c9de290defbbccaea675fd77385881ea706251'
 route: oneshot
 route_source: auto
