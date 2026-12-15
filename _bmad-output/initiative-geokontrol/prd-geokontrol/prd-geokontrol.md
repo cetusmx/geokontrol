@@ -13,7 +13,7 @@ forbid_id_prefixes: [FR, REQ]
 lint: uv run "{project-root}/_bmad/method/scripts/spec_lint.py" "{doc}"
 status: final
 created: "2026-12-05"
-updated: "2026-12-09"
+updated: "2026-12-14"
 view: offer
 mode: freeform
 sources:
@@ -60,7 +60,7 @@ Cinco preguntas quedan sin respuesta, y las tres primeras son las del brief:
 
 - **Tiempo:** el viaje se planea con duración estimada, calculada al capturar el pin en presencia del cliente; se registra la hora real de arribo y salida; se compara lo real contra lo estimado, con el tráfico del día como diferencia esperada.
 - **Desvío:** se planea la geometría de la ruta; se graba la trayectoria; se detecta cuánto se salió del corredor y por dónde.
-- **Combustible:** se registran litros, costo y odómetro; se atribuyen por viaje y parada; se comparan contra la referencia de la unidad y contra su historial.
+- **Combustible:** se registran litros, costo y marca de tanque lleno; se atribuyen por viaje; se comparan contra la referencia de la unidad y contra su historial.
 - **Presencia:** se define el horario en que la unidad debe estar guardada; se detectan las salidas de la geocerca del corralón.
 - **Responsabilidad:** la asignación fija quién respondió por el viaje, con qué unidad y qué pedidos, y el viaje conserva su evidencia.
 
@@ -92,7 +92,7 @@ Capturado del relato del usuario y confirmado en conversación.
 4. **Supervisor, antes de salir.** Registra la salida a cargar combustible cuando la carga se requiere; no hay periodicidad, porque un tanque lleno alcanza para uno o varios viajes. Esa salida es un viaje propio: sale del centro y vuelve a él. (E04)
 5. **Operador.** Recorre los puntos y entrega. En cada parada el cliente firma digitalmente la recepción de conformidad. (E03)
 6. **Operador.** Si el pedido va incompleto, agrega una nota de faltantes y el cliente firma igual: la nota ampara lo pendiente. (E03)
-7. **Supervisor.** Al regreso al almacén, recibe el comprobante del operador y captura la carga de combustible. (E04)
+7. **Supervisor.** Captura la carga de combustible cuando lo considera, con litros, costo, marca de tanque lleno y comprobante fotográfico opcional; no exige un viaje previo. (E04)
 8. **Sistema.** Cierra el viaje al detectar el regreso de la unidad al corralón. El supervisor puede cerrarlo a mano cuando el localizador se quedó sin datos, y puede revisar cualquier viaje en cualquier momento. (E05)
 
 ### UJ-1a — Cuando el operador no lleva teléfono
@@ -127,7 +127,7 @@ Capturado del relato del usuario; es el recorrido que sostiene OKR-1.
 - Mapa en vivo de toda la flota en una sola pantalla, para supervisor y dueño.
 - Jornada de la unidad: sus viajes del día, uno abierto a la vez, su combustible, su salida del corralón y su telemetría en una línea de tiempo.
 - Aviso de tiempo excedido y de salida del corredor.
-- Registro de salidas a cargar combustible y captura de litros, costo y odómetro.
+- Registro de salidas a cargar combustible y captura de cargas con litros, costo y marca de tanque lleno.
 - Comparación planeado contra real por viaje y por pedido, y comparación entre periodos.
 - Verificación de que la unidad está guardada en el corralón fuera de horario.
 - Cierre automático del viaje al regresar al corralón, con cierre manual del supervisor.
@@ -255,7 +255,7 @@ Borrador del PM a partir de lo hablado. Un sustantivo que solo use una épica no
 |---|---|---|---|
 | **Empresa** | El dueño de la operación; delimita todo lo demás | — | Base relacional |
 | **Cliente** | Quien recibe y firma; atributo del pedido, nunca llave; conserva historial de puntos de entrega verificados | — | Base relacional |
-| **Unidad** | El vehículo de reparto | disponible, en viaje, en corralón, fuera de servicio | Base relacional |
+| **Unidad** | El vehículo de reparto; guarda su rendimiento de referencia en litros por 100 km | disponible, en viaje, en corralón, fuera de servicio | Base relacional |
 | **Dispositivo** | El teléfono o el localizador instalado | vinculado, reportando, sin reporte | Base relacional; el puente de protocolo solo traduce |
 | **Mecanismo de localización** | Vínculo entre la unidad y su dispositivo | teléfono, localizador, ambos | Base relacional |
 | **Usuario** | Vendedor, supervisor, dueño o administrador (web con sesión) y operador (móvil sin sesión, AD-5) | activo, inactivo | Base relacional |
@@ -270,8 +270,8 @@ Borrador del PM a partir de lo hablado. Un sustantivo que solo use una épica no
 | **Evento de entrega** | El acto de entregar: firma, nota de faltantes y evidencia | capturado en campo, capturado en mostrador | Base relacional, inmutable |
 | **Punto de telemetría** | Una lectura de posición de una unidad | almacenado, inmutable | Series temporales |
 | **Veredicto de continuidad** | El juicio sobre si la telemetría y los eventos de un viaje alcanzan para medirlo | completo, incompleto, excluido | Backend; se recalcula al reconciliar |
-| **Carga de combustible** | Litros, costo y odómetro de una carga | — | Base relacional |
-| **Tramo de consumo** | El intervalo entre una carga y la siguiente | abierto, cerrado | Base relacional |
+| **Carga de combustible** | Litros, costo, marca de tanque lleno y comprobante opcional de una carga | — | Base relacional |
+| **Tramo de consumo** | El intervalo entre una carga llena y la siguiente; acumula las parciales intermedias | abierto, cerrado | Base relacional |
 | **Geocerca** | Corredor de ruta, radio de parada y corralón | — | Base relacional |
 | **Alerta** | Tiempo excedido, salida de corredor o arranque sin telemetría | abierta, atendida | Base relacional |
 
@@ -342,9 +342,9 @@ E05 sostiene tres capacidades y mueve cuatro key results: es la más pesada y la
 ### E04: Combustible
 
 **CAP-6.** Lo usan el supervisor y el dueño. Entrega el registro de la salida y de la carga, y la atribución del consumo por tramo y por viaje.
-**Se comprueba:** dos cargas consecutivas definen un tramo, y el consumo del tramo se reparte entre los viajes que contiene, marcado como reparto.
-**Mueve:** KR-2.1. **Depende de E02 y de E05**, porque los kilómetros salen de la telemetría.
-**Guardado para esta épica:** la salida se registra antes de cargar y la captura el supervisor, no el operador; la carga se captura al regreso con el comprobante; no hay fechas retroactivas; la salida es un viaje propio que sale y vuelve al centro, sin encadenarse con un viaje de reparto; cada unidad tiene un rendimiento de referencia configurable en litros por 100 km, fijado por gerencia y administrado por el administrador en el catálogo de unidades (decisión del 2026-12-14; OQ-11 cerrada).
+**Se comprueba:** una carga marcada como llena abre un tramo y la siguiente carga llena lo cierra con las parciales intermedias, y el consumo del tramo se reparte entre los viajes cuyo arranque cae en el intervalo, marcado como reparto.
+**Mueve:** KR-2.1 (aporta el sustrato de Excellent; la medición mensual y la banda son de E06). **Depende de E02 y de E05**, porque los kilómetros salen de la telemetría.
+**Guardado para esta épica:** la salida a cargar es el viaje sin entregas de E02, con una única parada en una gasolinera del catálogo de E09, creada desde la consola de despacho y con el ciclo normal del viaje; un viaje de reparto puede llevar parada de gasolinera opcional en cualquier posición de la secuencia y no es requisito para entregar; capturar una carga no exige un viaje previo y la captura es del supervisor, no del operador ni del administrador; cada carga registra litros (>0, dos decimales), costo (>0, MXN, dos decimales), marca de tanque lleno y hora de captura, con fotografía del comprobante y nota opcionales, sin fechas retroactivas y corregible por el supervisor con autor y hora; no se captura kilometraje a mano; un tramo abre en una carga llena y cierra en la siguiente llena acumulando parciales intermedias, y las parciales previas a la primera llena quedan registradas fuera de tramo; los kilómetros salen de la telemetría de E05 con puntos preferidos válidos y los huecos de un viaje incompleto se estiman con OSRM, marcados como estimados; el reparto usa los viajes de todos los tipos cuyo arranque cae en el intervalo, incluido el viaje solo de carga, y parte el viaje abierto si una llena ocurre a mitad; un viaje incompleto o sin veredicto no se descarta y el tramo queda con la marca incompleto y fuera del promedio de flota; cada unidad tiene un rendimiento de referencia configurable en litros por 100 km, fijado por gerencia y administrado por el administrador en el catálogo de unidades, mostrado en km/L con una sola conversión, con promedio de flota ponderado por kilómetros como contexto y «sin referencia» incompleta (decisión del 2026-12-14; OQ-11 cerrada).
 
 ### E05: Seguimiento en vivo
 
@@ -377,7 +377,7 @@ E05 sostiene tres capacidades y mueve cuatro key results: es la más pesada y la
 **CAP-11.** La usa el administrador. Entrega el alta, la baja y la edición de los catálogos que el despacho consume —unidades, operadores, ayudantes (solo nombre), gasolineras y almacenes (pin, nombre y tiempo de carga por almacén)— y los parámetros de empresa del despacho: tiempo de servicio por parada y plazo de la reserva del armado.
 **Se comprueba:** el administrador da de alta un almacén con pin, nombre y 30 minutos de carga, y el supervisor lo agrega como parada en el despacho.
 **Mueve:** — (habilita KR-1.1 y KR-1.2 vía E02). **Depende de E01** (módulo de administración, sesión opaca y roles).
-**Guardado para esta épica:** el ayudante se registra con solo el nombre; el alta del almacén pide pin, nombre y tiempo de carga con 30 minutos por defecto; la tripulación y los viajes solo se consumen desde el despacho, nunca se administran aquí.
+**Guardado para esta épica:** el ayudante se registra con solo el nombre; el alta del almacén pide pin, nombre y tiempo de carga con 30 minutos por defecto; la tripulación y los viajes solo se consumen desde el despacho, nunca se administran aquí; el rendimiento de referencia de la unidad en litros por 100 km se administra en el catálogo de unidades (OQ-11, 2026-12-14).
 
 ### Orden de arranque
 
@@ -419,6 +419,7 @@ Dueño (gerencia) es la misma persona que el documento llama "el dueño"; no es 
 - **OQ-8 parcial (2026-12-08, dueño):** el tiempo de servicio por parada es de quince minutos por defecto y configurable por empresa. El ancho del corredor sigue abierto (OQ-8).
 - **OQ-3 (2026-12-06, dueño):** Un folio anulado en el ERP se cancela en Geokontrol (`cancelado`, sin borrarse) y, si se genera un nuevo folio en el ERP, se captura un pedido nuevo. El folio admite varios pedidos activos para entregas parciales y puede corregirse por error de captura; un error en la ubicación obliga a cancelar y recapturar. El vendedor cancela directo solo mientras el pedido no está asignado (`capturado`), avisando en tablero al supervisor sin intervención; si ya está asignado, el vendedor solicita la cancelación y el supervisor la concluye de inmediato para reorganizar el viaje.
 - **OQ-13 (2026-12-06, dueño y arquitecto — D-11 / AD-14):** Sesión web opaca en PostgreSQL con cookie `HttpOnly` (`SameSite=Lax`, `Secure`), expiración de 12 h por inactividad (*sliding*) y tope de 7 días, revocación inmediata ante baja/cambio de rol/reseteo y credenciales con `username` único + hash `scrypt` (o `argon2id`). Cuatro roles web fijos: `vendedor` (exclusivo mostrador E01), `supervisor` (despacho, mostrador sin teléfono, combustible, mapa vivo y dispositivos), `dueño` (solo lectura operativa y auditoría) y `administrador` (alta/baja de cuentas, roles, reseteo temporal con cambio obligatorio al ingresar y datos de empresa, sin acceso operativo ni de auditoría y sin desactivar al último administrador; primer administrador sembrado por CLI en `infra/`). Operador móvil sigue sin cuenta propia (AD-5).
+- **OQ-11 (2026-12-14, dueño):** cada unidad tiene un rendimiento de referencia fijado por gerencia y administrado por el administrador en el catálogo de unidades; se guarda en litros por 100 km y se muestra en km/L con una sola conversión; el promedio de flota es contexto, no la vara; cada comparación conserva su referencia; sin referencia la unidad se marca «sin referencia» y su comparación queda incompleta (INV-9).
 
 **Riesgos del conjunto**
 
