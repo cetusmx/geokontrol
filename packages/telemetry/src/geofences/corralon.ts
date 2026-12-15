@@ -1,10 +1,11 @@
-import { getTodayInTimezone } from '@geokontrol/core';
+import { getTodayInTimezone, type TelemetrySource } from '@geokontrol/core';
 import { openAlert, resolveAlertAutomatically } from '../alerts.js';
 import { haversineMeters, type Coordinates } from '../geo.js';
 import type { TelemetryQueryable } from '../normalize.js';
+import { classifyPreferred } from '../preference.js';
 import {
   capEvidence, GEOFENCE_HYSTERESIS_MINUTES, GEOFENCE_HYSTERESIS_POINTS, insertEvent,
-  loadState, minutesBetween, saveState,
+  loadCorralon, loadOpenTrip, loadState, minutesBetween, saveState,
 } from './compartido.js';
 import type {
   CloseTripSignal, CorralonRow, EvaluateGeofencePoint, StartTripSignal, TripRow,
@@ -184,6 +185,165 @@ export async function evaluateCorralon(
   }
 
   return { startTrip: { unitId: point.unitId, occurredAt: point.originTime }, closeTrip: null };
+}
+
+export interface CorralonHistoryPoint {
+  id: string;
+  source: TelemetrySource;
+  originTime: Date;
+  lat: number;
+  lng: number;
+  valid: boolean;
+}
+
+export interface CorralonEntryEvidence {
+  key: string;
+  pointId: string;
+  originTime: Date;
+  tripId: string | null;
+}
+
+interface HistoryPointRow {
+  id: string;
+  source: string;
+  origin_time: Date | string;
+  lat: string | number;
+  lng: string | number;
+  valid: boolean;
+}
+
+interface CorralonStayEvidence {
+  since: Date;
+  until: Date;
+  completion: { pointId: string; originTime: Date };
+}
+
+/**
+ * Deriva la evidencia de entrada al corralón desde la historia de puntos, sin
+ * `unit_geofence_state` (`INV-4`, `INV-6`). Solo cuentan los puntos preferidos
+ * y válidos; la estancia que contiene al punto actual se delimita por los
+ * puntos preferidos fuera del radio. El punto que completa la permanencia es
+ * el primero de esa estancia que alcanza dos puntos y cinco minutos.
+ */
+function deriveCorralonStay(
+  corralon: CorralonRow,
+  points: readonly CorralonHistoryPoint[],
+  currentPointId: string,
+): CorralonStayEvidence | null {
+  if (points.length === 0) return null;
+  const ordered = [...points].sort(
+    (left, right) =>
+      left.originTime.getTime() - right.originTime.getTime() || left.id.localeCompare(right.id),
+  );
+  const preferred = classifyPreferred(ordered);
+  const center: Coordinates = { lat: Number(corralon.lat), lng: Number(corralon.lng) };
+  const radius = Number(corralon.radius_m);
+  const present: CorralonHistoryPoint[] = [];
+  for (const [index, candidate] of ordered.entries()) {
+    if (candidate.valid && preferred[index]) present.push(candidate);
+  }
+  const currentIndex = present.findIndex((candidate) => candidate.id === currentPointId);
+  if (currentIndex === -1) return null;
+  const inside = (candidate: CorralonHistoryPoint): boolean =>
+    haversineMeters(candidate, center) <= radius;
+  if (!inside(present[currentIndex]!)) return null;
+
+  let start = currentIndex;
+  while (start > 0 && inside(present[start - 1]!)) start -= 1;
+  let end = currentIndex;
+  while (end + 1 < present.length && inside(present[end + 1]!)) end += 1;
+  const episode = present.slice(start, end + 1);
+  const since = episode[0]!.originTime;
+  for (const [index, candidate] of episode.entries()) {
+    if (
+      index + 1 >= GEOFENCE_HYSTERESIS_POINTS &&
+      minutesBetween(since, candidate.originTime) >= GEOFENCE_HYSTERESIS_MINUTES
+    ) {
+      return {
+        since,
+        until: episode[episode.length - 1]!.originTime,
+        completion: { pointId: candidate.id, originTime: candidate.originTime },
+      };
+    }
+  }
+  return null;
+}
+
+export function deriveCorralonEntryEvidence(
+  corralon: CorralonRow,
+  points: readonly CorralonHistoryPoint[],
+  currentPointId: string,
+): { pointId: string; originTime: Date } | null {
+  return deriveCorralonStay(corralon, points, currentPointId)?.completion ?? null;
+}
+
+/**
+ * Registra la evidencia de entrada para un punto aceptado que no avanzó la
+ * posición viva. Solo escribe `geofence_events`: no lee ni escribe
+ * `unit_geofence_state`, no abre ni resuelve alertas y no toca el viaje. La
+ * estancia ya evidenciada no se duplica y la restricción única de
+ * `geofence_events` cubre el reintento del mismo punto.
+ */
+export async function recordCorralonEntryFromHistory(
+  client: TelemetryQueryable,
+  point: EvaluateGeofencePoint,
+): Promise<CorralonEntryEvidence | null> {
+  const corralon = await loadCorralon(client);
+  if (corralon === null) return null;
+  const center: Coordinates = { lat: Number(corralon.lat), lng: Number(corralon.lng) };
+  if (haversineMeters(point, center) > Number(corralon.radius_m)) return null;
+
+  const res = await client.query<HistoryPointRow>(
+    `SELECT id, source, origin_time, lat, lng, valid
+       FROM telemetry_points
+      WHERE unit_id = $1
+      ORDER BY origin_time ASC`,
+    [point.unitId],
+  );
+  const history: CorralonHistoryPoint[] = res.rows.map((row) => ({
+    id: row.id,
+    source: row.source as TelemetrySource,
+    originTime: new Date(row.origin_time),
+    lat: Number(row.lat),
+    lng: Number(row.lng),
+    valid: row.valid,
+  }));
+  const stay = deriveCorralonStay(corralon, history, point.pointId);
+  if (stay === null) return null;
+
+  const key = `corralon:${corralon.id}`;
+  const existing = await client.query<{ id: string }>(
+    `SELECT id
+       FROM geofence_events
+      WHERE unit_id = $1
+        AND geofence_key = $2
+        AND event = 'entrada'
+        AND origin_time >= $3
+        AND origin_time <= $4
+      LIMIT 1`,
+    [point.unitId, key, stay.since, stay.until],
+  );
+  if (existing.rows.length > 0) return null;
+
+  const trip = await loadOpenTrip(client, point.unitId);
+  await insertEvent(client, {
+    point: {
+      ...point,
+      pointId: stay.completion.pointId,
+      originTime: stay.completion.originTime,
+    },
+    tripId: trip?.id ?? null,
+    kind: 'corralon',
+    key,
+    event: 'entrada',
+    originTime: stay.completion.originTime,
+  });
+  return {
+    key,
+    pointId: stay.completion.pointId,
+    originTime: stay.completion.originTime,
+    tripId: trip?.id ?? null,
+  };
 }
 
 function toDate(value: Date | string | null): Date | null {

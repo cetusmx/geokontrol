@@ -1,6 +1,12 @@
 import { describe, expect, it } from 'vitest';
 import { getTodayInTimezone } from '@geokontrol/core';
-import { closeGateAt, evaluateGeofences, hasCorralonExit } from '../src/geofences.js';
+import {
+  closeGateAt,
+  deriveCorralonEntryEvidence,
+  evaluateGeofences,
+  hasCorralonExit,
+  type CorralonHistoryPoint,
+} from '../src/geofences.js';
 
 /**
  * Evaluación de geocercas contra un doble de base (`AD-35`, historia 5.3).
@@ -1814,5 +1820,98 @@ describe('evaluateGeofences — parada y demora (E05-REQ-26, E05-REQ-30, E05-REQ
     });
     expect(stray.entries()).toHaveLength(0);
     expect(stray.live.get(TRIP)).toBe(unknown);
+  });
+});
+
+describe('deriveCorralonEntryEvidence - permanencia derivada de los puntos (REQ-01, REQ-03)', () => {
+  const CORRALON_ROW = { id: CORRALON, lat: CENTER.lat, lng: CENTER.lng, radius_m: 200 };
+  const at = (minute: number): Date => new Date(Date.UTC(2026, 11, 11, 20, minute));
+
+  function point(
+    id: string,
+    minute: number,
+    overrides: Partial<CorralonHistoryPoint> = {},
+  ): CorralonHistoryPoint {
+    return {
+      id,
+      source: 'localizador',
+      originTime: at(minute),
+      lat: CENTER.lat,
+      lng: CENTER.lng,
+      valid: true,
+      ...overrides,
+    };
+  }
+
+  it('requires five minutes and two preferred inside points and returns the completing point', () => {
+    expect(deriveCorralonEntryEvidence(CORRALON_ROW, [point('p1', 0)], 'p1')).toBeNull();
+    expect(
+      deriveCorralonEntryEvidence(CORRALON_ROW, [point('p1', 0), point('p2', 4)], 'p2'),
+    ).toBeNull();
+
+    const exact = deriveCorralonEntryEvidence(
+      CORRALON_ROW,
+      [point('p1', 0), point('p2', 5)],
+      'p2',
+    );
+    expect(exact).toEqual({ pointId: 'p2', originTime: at(5) });
+
+    const later = deriveCorralonEntryEvidence(
+      CORRALON_ROW,
+      [point('p1', 0), point('p2', 2), point('p3', 5), point('p4', 9)],
+      'p4',
+    );
+    expect(later).toEqual({ pointId: 'p3', originTime: at(5) });
+  });
+
+  it('resets the stay when a preferred point falls outside the radius', () => {
+    const outside = point('p-out', 3, { lat: CENTER.lat + 0.01 });
+    expect(
+      deriveCorralonEntryEvidence(
+        CORRALON_ROW,
+        [point('p1', 0), outside, point('p2', 6)],
+        'p2',
+      ),
+    ).toBeNull();
+  });
+
+  it('does not count a phone covered by a localizer as preferred presence', () => {
+    const localizer = point('l1', 0);
+    const covered = point('phone', 0, {
+      source: 'telefono',
+      originTime: new Date(at(0).getTime() + 30_000),
+    });
+    expect(deriveCorralonEntryEvidence(CORRALON_ROW, [localizer, covered], 'phone')).toBeNull();
+
+    const laterLocalizer = point('l2', 6);
+    const coveredAgain = point('phone-2', 6, {
+      source: 'telefono',
+      originTime: new Date(at(6).getTime() + 20_000),
+    });
+    expect(
+      deriveCorralonEntryEvidence(
+        CORRALON_ROW,
+        [localizer, laterLocalizer, coveredAgain],
+        'phone-2',
+      ),
+    ).toBeNull();
+  });
+
+  it('ignores invalid points and accepts a phone not covered by a localizer', () => {
+    const base = [point('p1', 0), point('p2', 6)];
+    expect(
+      deriveCorralonEntryEvidence(CORRALON_ROW, [point('p1', 0, { valid: false }), point('p2', 6)], 'p2'),
+    ).toBeNull();
+    expect(
+      deriveCorralonEntryEvidence(
+        CORRALON_ROW,
+        [point('phone', 0, { source: 'telefono' }), point('phone-2', 6, { source: 'telefono' })],
+        'phone-2',
+      ),
+    ).toEqual({ pointId: 'phone-2', originTime: at(6) });
+    expect(deriveCorralonEntryEvidence(CORRALON_ROW, base, 'p2')).toEqual({
+      pointId: 'p2',
+      originTime: at(6),
+    });
   });
 });

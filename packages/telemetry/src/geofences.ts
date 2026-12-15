@@ -49,10 +49,14 @@ export {
   closeGateAt,
   CORRALON_EXIT_TOLERANCE_MS,
   hasCorralonExit,
+  deriveCorralonEntryEvidence,
+  recordCorralonEntryFromHistory,
 } from './geofences/corralon.js';
 export type {
   CorralonExitWindow,
   CorralonExitEvidence,
+  CorralonHistoryPoint,
+  CorralonEntryEvidence,
 } from './geofences/corralon.js';
 export { START_NO_TELEMETRY_WINDOW_MINUTES } from './geofences/arranque.js';
 

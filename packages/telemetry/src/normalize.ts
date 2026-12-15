@@ -1,6 +1,11 @@
 import crypto from 'node:crypto';
 import type { QuarantineReason, TelemetrySource } from '@geokontrol/core';
-import { evaluateGeofences, type CloseTripSignal, type StartTripSignal } from './geofences.js';
+import {
+  evaluateGeofences,
+  recordCorralonEntryFromHistory,
+  type CloseTripSignal,
+  type StartTripSignal,
+} from './geofences.js';
 import {
   advanceLivePosition,
   nextSeq,
@@ -363,26 +368,30 @@ export async function normalizeAndStore(
     }
   }
 
-  // Solo el punto que de verdad movió la posición viva se evalúa contra las
-  // geocercas: los atrasados y los cubiertos por el localizador no abren
-  // evidencia ni alertas (INV-6). La evaluación corre en esta misma
-  // transacción; el arranque y el cierre se disparan después del commit.
+  // Solo el punto que de verdad movió la posición viva evalúa todas las
+  // geocercas y abre alertas. El atrasado válido solo deriva la evidencia de
+  // entrada al corralón desde sus puntos preferidos, sin estado ni viaje
+  // (`INV-4`, `INV-6`). La evaluación corre en esta misma transacción; el
+  // arranque y el cierre se disparan después del commit.
+  const point = {
+    unitId,
+    pointId: row.id,
+    originTime: event.originTime,
+    lat: event.lat,
+    lng: event.lng,
+  };
   let startTrip: StartTripSignal | null = null;
   let closeTrip: CloseTripSignal | null = null;
   if (advanced) {
     const evaluation = await evaluateGeofences(
       client,
-      {
-        unitId,
-        pointId: row.id,
-        originTime: event.originTime,
-        lat: event.lat,
-        lng: event.lng,
-      },
+      point,
       { appTimezone: options.appTimezone ?? DEFAULT_APP_TIMEZONE },
     );
     startTrip = evaluation.startTrip;
     closeTrip = evaluation.closeTrip;
+  } else if (valid && event.originTime.getTime() <= Date.now()) {
+    await recordCorralonEntryFromHistory(client, point);
   }
 
   return {

@@ -253,3 +253,7 @@
 - source_plan: `_bmad-output/backlog/story-refactor-suite-de-api-por-area-plan.md`
   summary: Dividir las demás suites de integración de la API que quedaron fuera de `api.integration.test.ts` y unificar los helpers locales que siguen por área.
   evidence: el ticket prohíbe tocar las otras suites (`dispatch-trips.test.ts`, `orders.test.ts`, `admin-catalogs.test.ts`, `telemetry-*.test.ts`) y solo reparte las 90 pruebas del archivo viejo; los helpers `forwarded`/`push` y la preparación de usuarios por área permanecen locales en los archivos de E05 y E09, y `dispatch-trips.test.ts` sigue siendo el archivo de pruebas más grande de la API.
+
+- source_plan: `_bmad-output/backlog/story-evidencia-de-corralon-desde-punto-atrasado-plan.md`
+  summary: Una estancia del corralón iniciada por un punto normal puede quedar con dos filas `entrada` si después llega un lote atrasado que completa la permanencia antes de `unit_geofence_state.since` y luego otro punto que avanza.
+  evidence: la evidencia atrasada no lee `unit_geofence_state` (regla del ticket) y la rama normal conserva su `alreadyEntered` con `origin_time >= since`; si la entrada atrasada queda fechada antes de ese `since`, el siguiente punto normal no la ve y escribe otra fila para la misma estancia. Resolverlo exige coordinar ambos caminos o cambiar el estado de la geocerca, fuera del alcance de este ticket.

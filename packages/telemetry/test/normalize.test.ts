@@ -406,7 +406,7 @@ describe('normalizeAndStore — evaluación de geocercas tras avanzar (INV-6, E0
     expect(callsFor(client, 'INSERT INTO geofence_events')).toHaveLength(1);
   });
 
-  it('does not evaluate a late point that did not move the live position (INV-6)', async () => {
+  it('does not run the full geofence evaluation for a late point (INV-6)', async () => {
     const client = createFakeClient([
       activeDeviceRoute(),
       acceptedPointRoute(),
@@ -425,8 +425,104 @@ describe('normalizeAndStore — evaluación de geocercas tras avanzar (INV-6, E0
 
     expect(result.outcome).toBe('accepted');
     expect(result.startTrip).toBeNull();
+    expect(callsFor(client, 'FROM geofences')).toHaveLength(1);
+    expect(callsFor(client, 'unit_geofence_state')).toHaveLength(0);
+    expect(callsFor(client, 'INSERT INTO geofence_events')).toHaveLength(0);
+    expect(callsFor(client, 'alerts')).toHaveLength(0);
+  });
+
+  it('does not derive corralon evidence for a future-dated point (INV-6)', async () => {
+    const client = createFakeClient([activeDeviceRoute(), acceptedPointRoute()]);
+
+    const result = await normalizeAndStore(
+      client,
+      localizadorEvent({ originTime: new Date(Date.now() + 5 * 60_000) }),
+    );
+
+    expect(result.outcome).toBe('accepted');
     expect(callsFor(client, 'FROM geofences')).toHaveLength(0);
     expect(callsFor(client, 'INSERT INTO geofence_events')).toHaveLength(0);
+  });
+
+  it('records corralon evidence from a late batch once the dwell completes (REQ-01)', async () => {
+    const CORRALON = '0193a5d0-0000-7000-8000-0000000000c1';
+    const TRIP = '0193a5d0-0000-7000-8000-0000000000c2';
+    const firstAt = new Date('2026-12-11T14:00:00.000Z');
+    const secondAt = new Date('2026-12-11T14:06:00.000Z');
+    const history: Array<Record<string, unknown>> = [];
+    const events: unknown[][] = [];
+    let nextPoint = 0;
+    const client = createFakeClient([
+      activeDeviceRoute(),
+      {
+        contains: 'INSERT INTO telemetry_points',
+        result: (values) => {
+          const id = `point-${++nextPoint}`;
+          history.push({
+            id,
+            source: values[2],
+            origin_time: values[3],
+            lat: values[4],
+            lng: values[5],
+            valid: values[9],
+          });
+          return { rows: [{ id }], rowCount: 1 };
+        },
+      },
+      // La posición viva ya está adelante: el lote atrasado no toma `seq`.
+      { contains: 'UPDATE telemetry_stream_seq', result: () => ({ rows: [], rowCount: 0 }) },
+      {
+        contains: 'SELECT id, lat, lng, radius_m FROM geofences',
+        result: () => ({
+          rows: [{ id: CORRALON, lat: '21.1219', lng: '-101.6824', radius_m: 200 }],
+          rowCount: 1,
+        }),
+      },
+      {
+        contains: 'SELECT id, source, origin_time, lat, lng, valid FROM telemetry_points',
+        result: () => ({ rows: history.slice(), rowCount: history.length }),
+      },
+      {
+        contains: 'SELECT id, status, planned_departure_at, planned_return_at, started_at',
+        result: () => ({
+          rows: [
+            {
+              id: TRIP,
+              status: 'en_curso',
+              planned_departure_at: new Date('2026-12-11T13:00:00.000Z'),
+              planned_return_at: new Date('2026-12-11T18:00:00.000Z'),
+              started_at: new Date('2026-12-11T13:00:00.000Z'),
+              operational_date: '2026-12-11',
+            },
+          ],
+          rowCount: 1,
+        }),
+      },
+      {
+        contains: 'INSERT INTO geofence_events',
+        result: (values) => {
+          events.push(values);
+          return { rows: [], rowCount: 0 };
+        },
+      },
+    ]);
+
+    const first = await normalizeAndStore(
+      client,
+      localizadorEvent({ originTime: firstAt, lat: 21.1219, lng: -101.6824 }),
+    );
+    const second = await normalizeAndStore(
+      client,
+      localizadorEvent({ originTime: secondAt, lat: 21.1219, lng: -101.6824 }),
+    );
+
+    expect(first.outcome).toBe('accepted');
+    expect(second.outcome).toBe('accepted');
+    expect(events).toEqual([
+      [UNIT_ID, TRIP, 'corralon', `corralon:${CORRALON}`, 'entrada', secondAt, 'point-2'],
+    ]);
+    expect(callsFor(client, 'unit_geofence_state')).toHaveLength(0);
+    expect(callsFor(client, 'alerts')).toHaveLength(0);
   });
 });
 
