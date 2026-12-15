@@ -12,6 +12,8 @@ sources:
 companions:
   - "_bmad-output/initiative-geokontrol/tickets/epic-combustible/prd-epic-combustible/prd-epic-combustible.md"
   - "_bmad-output/initiative-geokontrol/arch-spine-geokontrol/arch-spine-geokontrol.md"
+  - "_bmad-output/initiative-geokontrol/tickets/epic-combustible/arch-epic-combustible/arch-epic-combustible.md"
+  - "_bmad-output/initiative-geokontrol/tickets/epic-combustible/arch-epic-combustible/contract.yaml"
 after: []
 refined: true
 risk: medium
@@ -148,3 +150,8 @@ El dueño y el supervisor cuentan con tramos cerrados entre cargas llenas y cons
 - Decision: 2026-12-14 - Respuestas del dueño a `E04-OQ-01`..`E04-OQ-07` cerradas y plegadas en `prd-epic-combustible` v1.3.0 (final).
 - Decision: 2026-12-15 - Adoptado `prd-epic-combustible` v1.3.0 (final) en un solo pase: 75 requisitos `E04-REQ-01`..`E04-REQ-75` en `Requirements`, `OKRs`, `Done when`, `companions` y referencias; la épica queda `refined: true` y sin preguntas abiertas.
 - Decision: 2026-12-15 - Revisado `E02`: `E02-REQ-32` («alta al inicio y reubicación» de la parada de gasolinera) no contradice a `E04-OQ-01`: la parada entra al inicio por defecto y es reubicable a cualquier posición de la secuencia; el contrato de `E02` no cambia.
+
+- [architecture - `_bmad-output/initiative-geokontrol/tickets/epic-combustible/arch-epic-combustible/arch-epic-combustible.md`, AD-42..AD-54 y esquema de cargas, tramos, atribución, foto y referencia]
+- [contract - `_bmad-output/initiative-geokontrol/tickets/epic-combustible/arch-epic-combustible/contract.yaml`, 24 DTOs y 14 endpoints]
+
+- Decision: 2026-12-15 — Adoptado rch-epic-combustible (v1, final) con su contract.yaml (24 DTOs, 14 endpoints): decisiones AD-42..AD-54, migraciones propuestas 202612150001..005 y nueve códigos FUEL_* nuevos; el diseño cubre los 75 requisitos y el sustrato de OKR-2. Quedan como supuestos no bloqueantes A-E04-1..7 en el diseño. Las enmiendas a la espina (AD-6, AD-25, Contract Index, nota AD-11/AD-13) y la nota obsoleta de E02 quedan pendientes del arquitecto y anotadas en deferred-work.md.
