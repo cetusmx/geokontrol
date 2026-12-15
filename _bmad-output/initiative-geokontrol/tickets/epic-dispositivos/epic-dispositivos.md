@@ -64,3 +64,5 @@ El supervisor da de alta cada localizador vinculado a su unidad, verifica su ins
 ## Notes
 
 - Decision: 2026-12-05 — Umbrales de puerta Fase 1 (10 de 10 unidades, ≤ 1 de 10 defectos), aviso solo en tablero (D-8) y línea diaria con escalamiento al segundo día confirmados por el dueño en `hoja-de-instalacion.md`.
+
+- Open question: vigilancia más estrecha de los dispositivos para reducir viajes incompletos (idea del dueño del 2026-12-14): decidir al refinar qué indicadores de salud se muestran y con qué cadencia —última conexión y último fix válido, voltaje, ignición, estado de la SIM y saldo/recarga olvidada, firmware— además de la línea diaria de equipos sin reporte que ya fija la épica.
