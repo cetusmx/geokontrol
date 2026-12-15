@@ -3,7 +3,7 @@ title: 'Salida a cargar, captura y corrección de la carga (E04-S1)'
 type: feature
 ticket: '1'
 created: '2026-12-15'
-status: built
+status: done
 baseline_revision: '16dcb4f5ad822626a136cd7ca8057c0e5bf80735'
 route: full
 route_source: auto

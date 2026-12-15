@@ -281,3 +281,7 @@
 - source_plan: `_bmad-output/initiative-geokontrol/tickets/epic-combustible/tickets/story-salida-a-cargar-captura-y-correccion-de-la-carga-plan.md`
   summary: Implementar los endpoints de tramos, atribución, vista global, referencia administrativa y la costura interna de reconciliación con el trabajo `fuel-reconcile` del worker (historias 4.2 a 4.4).
   evidence: la 4.1 creó las cinco migraciones del diseño y la reconstrucción de totales de tramos no congelados, pero deja fuera por corte de la épica `GET /fuel/segments`, `GET /fuel/segments/:id`, `GET /fuel/trips/:id/attribution`, `GET /fuel/overview`, `GET/PUT /admin/combustible/*`, `POST /internal/fuel/reconcile`, el reparto entre viajes, la comparación contra referencia y el encolado/reintento de OSRM; la cola y la tabla de caché ya existen en la base para esas historias.
+
+- source_plan: `_bmad-output/initiative-geokontrol/tickets/epic-combustible/tickets/story-salida-a-cargar-captura-y-correccion-de-la-carga-plan.md`
+  summary: Atender los hallazgos no críticos de la revisión de 4.1: enlace profundo `/combustible/cargas?load=<id>`, invalidación de campos derivados y comparaciones al corregir, cascada de hijos de tramos al reconstruir (4.2/4.3), y pruebas de filtros del listado y de los triggers de encolado.
+  evidence: la revisión adversarial/edge-case/verification-gap dejó estos puntos sin parchear por ser no críticos o pertenecer a historias posteriores; el plan de 4.1 los registra en `Review Triage Log`.
