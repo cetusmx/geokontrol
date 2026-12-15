@@ -168,6 +168,7 @@
 - source_plan: `_bmad-output/initiative-geokontrol/tickets/epic-seguimiento-en-vivo/tickets/story-cierre-del-viaje-y-veredicto-plan.md`
   summary: Un punto atrasado que es el regreso no produce la evidencia de entrada al corralón y, con ello, el viaje no se cierra ni lo recupera el trabajo horario.
   evidence: `packages/telemetry/src/normalize.ts` solo evalúa las geocercas del punto que avanza la posición viva (`if (advanced)`), herencia de la 5.3; un teléfono que sincroniza su regreso después de un punto más nuevo del localizador nunca escribe la fila `entrada` de corralón. El cierre automático y `runPendingCloseCheck` se apoyan en `geofence_events`, así que ninguno de los dos puede cerrar el viaje. El escenario offline de la épica exige resolverlo: evaluar el corralón también para puntos aceptados que no avanzan, o registrar la entrada sin abrir alertas.
+  resolved: 2026-12-14 — decisión del dueño (H-32, opción B): se resuelve con el ticket `_bmad-output/backlog/story-evidencia-de-corralon-desde-punto-atrasado.md`, que evalúa solo el corralón para el punto atrasado y deriva la permanencia de los puntos guardados, sin alertas ni estado.
 
 - source_plan: `_bmad-output/initiative-geokontrol/tickets/epic-seguimiento-en-vivo/tickets/story-cierre-del-viaje-y-veredicto-plan.md`
   summary: El recálculo del veredicto por punto relee todos los `telemetry_points` del viaje y vuelve a clasificar la fuente en cada llamada, además de la consulta por punto ya registrada.
