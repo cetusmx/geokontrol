@@ -1,0 +1,459 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Geokontrol — Unidades · referencia de rendimiento (E04 sobre E09)</title>
+<style>
+  :root{
+    --surface:#F4F7FA; --card:#FFFFFF; --muted:#E6ECF2;
+    --ink:#0F172A; --ink-muted:#475569;
+    --primary:#0B4F8A; --primary-fg:#FFFFFF;
+    --accent:#0B6E6D; --accent-fg:#FFFFFF;
+    --border:#CBD5E1; --focus:#0B4F8A;
+    --ok-bg:#D1FAE5; --ok-fg:#065F46;
+    --warn-bg:#FEF3C7; --warn-fg:#78350F;
+    --danger-bg:#FEE2E2; --danger-fg:#991B1B;
+    --shadow:0 1px 0 rgba(15,23,42,.04);
+  }
+  [data-theme="night"]{
+    --surface:#0B121B; --card:#121C29; --muted:#192638;
+    --ink:#E8EEF5; --ink-muted:#9FB0C4;
+    --primary:#5AA9F0; --primary-fg:#091624;
+    --accent:#2EC4B6; --accent-fg:#081C1A;
+    --border:#233246; --focus:#5AA9F0;
+    --ok-bg:#0E2E24; --ok-fg:#6EE7B7;
+    --warn-bg:#2B200B; --warn-fg:#FCD34D;
+    --danger-bg:#321318; --danger-fg:#FCA5A5;
+    --shadow:none;
+  }
+  *{box-sizing:border-box}
+  body{margin:0;background:var(--surface);color:var(--ink);
+    font-family:Inter,system-ui,"Segoe UI",sans-serif;font-size:14px;line-height:1.45}
+  .tnum{font-variant-numeric:tabular-nums}
+  .mono{font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-weight:600;font-size:13px}
+  .muted{color:var(--ink-muted)}
+  .focusable:focus-visible,button:focus-visible{outline:2px solid var(--focus);outline-offset:1px;border-radius:8px}
+
+  .review{background:#0B121B;color:#D7E2EE;padding:8px 12px;display:flex;flex-wrap:wrap;gap:6px;align-items:center;position:sticky;top:0;z-index:60}
+  .review b{font-size:10.5px;letter-spacing:.08em;text-transform:uppercase;opacity:.7;margin-right:4px}
+  .review button{font:inherit;font-size:12px;cursor:pointer;border:1px solid #2B3A4C;background:#16222F;color:#D7E2EE;border-radius:6px;padding:4px 9px}
+  .review button[aria-pressed="true"]{background:#E8EEF5;color:#0B121B;border-color:#E8EEF5;font-weight:700}
+  .review .spacer{flex:1}
+  .review .theme{border-color:#3B5A78;background:#12222F}
+
+  .wrap{max-width:1240px;margin:0 auto;padding-top:10px}
+  .app{min-height:680px;display:flex;flex-direction:column;background:var(--surface);border:1px solid var(--border);border-radius:12px;overflow:hidden}
+  header.top{height:52px;flex:0 0 52px;display:flex;align-items:center;justify-content:space-between;gap:12px;
+    background:var(--card);border-bottom:1px solid var(--border);padding:0 16px}
+  .top-left{display:flex;align-items:center;gap:10px}
+  .icon-btn{width:32px;height:32px;border:1px solid var(--border);background:var(--card);color:var(--ink);
+    border-radius:8px;cursor:pointer;font-size:12px}
+  .badge{width:26px;height:26px;border-radius:8px;background:var(--primary);color:var(--primary-fg);
+    display:grid;place-items:center;font-weight:800;font-size:13px}
+  .brand{font-weight:700;font-size:15px;letter-spacing:-.01em}
+  .role-chip{background:var(--muted);color:var(--ink);border-radius:999px;padding:2px 10px;font-size:11px;
+    font-weight:700;text-transform:uppercase;letter-spacing:.04em}
+  .top-right{display:flex;align-items:center;gap:12px;font-size:12.5px;color:var(--ink-muted)}
+  .top-right b{color:var(--ink);font-family:ui-monospace,Consolas,monospace;font-weight:600}
+
+  .layout{display:flex;flex:1;min-height:0}
+  aside.side{width:205px;flex:0 0 205px;background:var(--card);border-right:1px solid var(--border);padding:14px 10px;
+    display:flex;flex-direction:column;gap:2px;transition:flex-basis .15s ease,width .15s ease,padding .15s ease}
+  .app.collapsed aside.side{width:0;flex-basis:0;padding:0;overflow:hidden;border-right:0}
+  .side h2{margin:0 0 8px 10px;font-size:11px;text-transform:uppercase;letter-spacing:.04em;color:var(--ink-muted)}
+  .nav{display:flex;align-items:center;padding:8px 10px;border-radius:8px;font-size:13.5px;font-weight:600;color:var(--ink)}
+  .nav.active{background:var(--muted);color:var(--primary);box-shadow:inset 3px 0 0 var(--primary)}
+  .side-note{margin-top:auto;border:1px solid var(--border);background:var(--surface);border-radius:8px;
+    padding:10px;font-size:11.5px;color:var(--ink-muted);line-height:1.35}
+  main{flex:1;min-width:0;padding:20px 24px 28px}
+
+  .page-head h1{margin:0;font-size:22px;font-weight:700;letter-spacing:-.02em}
+  .page-head p{margin:3px 0 0;font-size:13px;color:var(--ink-muted);max-width:84ch}
+  .tabs{display:flex;flex-wrap:wrap;gap:2px;border-bottom:1px solid var(--border);margin:16px 0 0}
+  .tab{border:1px solid transparent;border-bottom:none;border-radius:8px 8px 0 0;padding:8px 13px;font-size:13px;
+    font-weight:600;color:var(--ink-muted);background:transparent;cursor:pointer;margin-bottom:-1px;font-family:inherit}
+  .tab.active{background:var(--card);border-color:var(--border);color:var(--ink);font-weight:700}
+  .tab .count{margin-left:5px;color:var(--ink-muted);font-weight:600;font-variant-numeric:tabular-nums}
+
+  .strip{display:flex;gap:10px;align-items:flex-start;margin-top:14px;border:1px solid var(--border);
+    border-radius:8px;padding:10px 12px;font-size:13px;background:var(--card)}
+  .strip.ok{background:var(--ok-bg);color:var(--ok-fg);border-color:var(--ok-fg)}
+  .strip.danger{background:var(--danger-bg);color:var(--danger-fg);border-color:var(--danger-fg)}
+  .strip.warn{background:var(--warn-bg);color:var(--warn-fg);border-color:var(--warn-fg)}
+  .strip .tag{font-size:10px;font-weight:800;letter-spacing:.06em;text-transform:uppercase;border:1px solid currentColor;
+    border-radius:4px;padding:1px 6px;flex:0 0 auto;margin-top:1px}
+
+  .panel{margin-top:14px;background:var(--card);border:1px solid var(--border);border-radius:12px;overflow:hidden;box-shadow:var(--shadow)}
+  .panel-head{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:10px 14px;border-bottom:1px solid var(--border);flex-wrap:wrap}
+  .panel-head h3{margin:0;font-size:16px;font-weight:700}
+  .panel-tools{display:flex;align-items:center;gap:12px;flex-wrap:wrap}
+  .meta{font-size:12.5px;color:var(--ink-muted);font-variant-numeric:tabular-nums}
+
+  .table-wrap{overflow-x:auto}
+  table{width:100%;border-collapse:collapse}
+  thead th{text-align:left;padding:8px 14px;border-bottom:1px solid var(--border);background:var(--surface);
+    font-size:11px;font-weight:700;text-transform:uppercase;letter-spacing:.04em;color:var(--ink-muted);white-space:nowrap}
+  tbody td{padding:10px 14px;border-bottom:1px solid var(--border);font-size:13px;vertical-align:middle}
+  tbody tr:last-child td{border-bottom:none}
+  tbody tr.sel{background:var(--muted);box-shadow:inset 3px 0 0 var(--primary)}
+  tbody tr.inactive{background:var(--surface);color:var(--ink-muted)}
+  tbody tr.inactive .mono{color:var(--ink-muted)}
+  .cell-sub{display:block;font-size:11.5px;color:var(--ink-muted);margin-top:2px;font-weight:400}
+  .cell-sub.warn{color:var(--warn-fg);font-weight:600}
+
+  .btn{display:inline-flex;align-items:center;justify-content:center;gap:6px;min-height:36px;padding:0 12px;
+    border-radius:8px;border:1px solid var(--border);background:var(--card);color:var(--ink);
+    font-size:13px;font-weight:600;cursor:pointer;font-family:inherit;white-space:nowrap}
+  .btn.sm{min-height:30px;font-size:12px;padding:0 10px}
+  .btn.primary{background:var(--primary);border-color:var(--primary);color:var(--primary-fg)}
+  .btn.ghost{background:var(--surface)}
+  .btn.danger{background:var(--danger-bg);border-color:var(--danger-fg);color:var(--danger-fg)}
+  .btn[disabled]{opacity:.55;cursor:not-allowed}
+  .row-actions{display:flex;gap:6px;flex-wrap:wrap}
+
+  .pill{display:inline-block;border-radius:999px;padding:2px 9px;font-size:11.5px;font-weight:700;white-space:nowrap}
+  .pill.ok{background:var(--ok-bg);color:var(--ok-fg)}
+  .pill.warn{background:var(--warn-bg);color:var(--warn-fg)}
+  .pill.neutral{background:var(--muted);color:var(--ink);border:1px dashed var(--border)}
+
+  .drawer{border-left:4px solid var(--primary);background:var(--surface);padding:14px 16px;border-top:1px solid var(--border)}
+  .drawer-head{display:flex;align-items:flex-start;justify-content:space-between;gap:12px;margin-bottom:12px;flex-wrap:wrap}
+  .drawer-head h4{margin:0;font-size:16px;font-weight:700}
+  .drawer-head .who{font-size:12px;color:var(--ink-muted);font-variant-numeric:tabular-nums}
+  .form-grid{display:grid;grid-template-columns:1fr 1fr;gap:12px}
+  .form-grid.three{grid-template-columns:1fr 1fr 1fr}
+  @media (max-width:760px){.form-grid,.form-grid.three{grid-template-columns:1fr}}
+  .field{display:flex;flex-direction:column;gap:5px}
+  .field label{font-size:12px;font-weight:600;color:var(--ink)}
+  .field label .opt{font-weight:400;color:var(--ink-muted)}
+  .input{min-height:36px;display:flex;align-items:center;gap:6px;padding:0 10px;border:1px solid var(--border);
+    border-radius:8px;background:var(--card);color:var(--ink);font-size:13.5px;font-family:inherit}
+  .input.mono{font-size:13px}
+  .input.invalid{border:2px solid var(--danger-fg);background:var(--danger-bg)}
+  .input .unit{padding-left:8px;border-left:1px solid var(--border);font-size:11.5px;color:var(--ink-muted);font-weight:600}
+  .hint{font-size:12px;color:var(--ink-muted)}
+  .field-error{font-size:12px;font-weight:600;color:var(--danger-fg);border-left:3px solid var(--danger-fg);padding-left:7px}
+  .foot{display:flex;align-items:center;gap:8px;margin-top:14px;padding-top:12px;border-top:1px solid var(--border);flex-wrap:wrap}
+  .foot .left{margin-right:auto;font-size:12px;color:var(--ink-muted)}
+  .notice{border:1px solid var(--border);background:var(--card);border-radius:8px;padding:9px 11px;font-size:12px;color:var(--ink-muted)}
+  .notice.warn{background:var(--warn-bg);color:var(--warn-fg);border-color:var(--warn-fg)}
+
+  .empty{padding:34px 16px;text-align:center}
+  .empty .big{font-size:14px;font-weight:700}
+  .empty .small{font-size:13px;color:var(--ink-muted);margin-top:4px}
+  .empty .btn{margin-top:14px}
+  .skeleton{height:10px;border-radius:4px;background:var(--muted)}
+
+  .caption{max-width:1240px;margin:10px auto 0;font-size:12px;color:var(--ink-muted);line-height:1.5;padding-bottom:14px}
+  .caption b{color:var(--ink)}
+  .caption .ids{font-family:ui-monospace,Consolas,monospace;font-size:11px}
+</style>
+</head>
+<body>
+
+<div class="review" role="group" aria-label="Estados del mockup de referencia por unidad">
+  <b>Mockup E04 · Unidades</b>
+  <button type="button" data-target="unidades" aria-pressed="true">Unidades</button>
+  <button type="button" data-target="alta" aria-pressed="false">Alta</button>
+  <button type="button" data-target="editar" aria-pressed="false">Editar</button>
+  <button type="button" data-target="sin-referencia" aria-pressed="false">Sin referencia</button>
+  <button type="button" data-target="error" aria-pressed="false">Error de rango</button>
+  <button type="button" data-target="guardado" aria-pressed="false">Guardado</button>
+  <button type="button" data-target="cargando" aria-pressed="false">Cargando</button>
+  <button type="button" data-target="vacio" aria-pressed="false">Vacío</button>
+  <span class="spacer"></span>
+  <button type="button" class="theme" id="theme-toggle" aria-pressed="false">Modo Noche</button>
+</div>
+
+<div id="root"></div>
+
+<script>
+const TABS = [
+  ['unidades','Unidades',5],
+  ['operadores','Operadores',6],
+  ['ayudantes','Ayudantes',2],
+  ['gasolineras','Gasolineras',3],
+  ['almacenes','Almacenes',2],
+  ['parametros','Parámetros del despacho',null]
+];
+
+function tabsHtml(active, counts){
+  return TABS.map(([id,label,count]) => {
+    const n = counts && counts[id] !== undefined ? counts[id] : count;
+    const c = n === null || n === undefined ? '' : `<span class="count">${n}</span>`;
+    return `<button type="button" class="tab${id===active?' active':''}" role="tab" aria-selected="${id===active}"${counts ? ' aria-disabled="true"' : ''}>${label}${c}</button>`;
+  }).join('');
+}
+
+function shell(active, counts, body, opts){
+  const o = opts || {};
+  return `
+  <div class="wrap">
+    <div class="app" id="frame">
+      <header class="top">
+        <div class="top-left">
+          <button type="button" class="icon-btn focusable" id="toggle-side" aria-label="Ocultar o mostrar el menú lateral">☰</button>
+          <span class="badge">G</span>
+          <span class="brand">Geokontrol</span>
+          <span class="muted" style="font-size:12.5px">Administrador › Catálogos operativos › Unidades</span>
+        </div>
+        <div class="top-right">
+          <span class="role-chip">Administrador</span>
+          <span class="tnum">Martes 15 dic · 18:24</span>
+          <span>admin: <b>r.ortega</b></span>
+          <button type="button" class="btn sm ghost focusable">Cerrar sesión</button>
+        </div>
+      </header>
+      <div class="layout">
+        <aside class="side" aria-label="Menú del administrador">
+          <h2>Administración</h2>
+          <span class="nav">Cuentas y roles</span>
+          <span class="nav">Empresa y centro</span>
+          <span class="nav active">Catálogos operativos</span>
+          <div class="side-note">Sin permisos operativos ni de auditoría de viajes (AD-14). La referencia de rendimiento se administra aquí y solo la edita el administrador.</div>
+        </aside>
+        <main>
+          <div class="page-head">
+            <h1>Catálogos operativos</h1>
+            <p>Lo que el despacho puede armar. La referencia de rendimiento de la unidad se administra en litros por 100 km (L/100 km); solo el administrador la fija o la edita.</p>
+          </div>
+          <div class="tabs" role="tablist" aria-label="Catálogos operativos">${tabsHtml(active, counts)}</div>
+          ${body}
+        </main>
+      </div>
+    </div>
+  </div>`;
+}
+
+const FILA_UNIDADES = (opts) => {
+  const o = opts || {};
+  return `
+  <tr${o.sel === 'U-01' ? ' class="sel"' : ''}>
+    <td class="mono">U-01</td><td class="mono">JHM-2481-A</td>
+    <td class="tnum">${o.guardado ? '12.35 L/100 km<span class="cell-sub">r.ortega · 15 dic 18:24</span>' : '12.35 L/100 km<span class="cell-sub">r.ortega · 14 dic 10:32</span>'}</td>
+    <td><span class="pill ok">Activa</span></td>
+    <td class="tnum">${o.guardado ? 'r.ortega · 15 dic 18:24' : 'r.ortega · 14 dic 10:32'}</td>
+    <td><div class="row-actions"><button type="button" class="btn sm focusable">Editar</button><button type="button" class="btn sm danger focusable">Desactivar</button></div></td>
+  </tr>
+  <tr${o.sel === 'U-02' ? ' class="sel"' : ''}>
+    <td class="mono">U-02</td><td class="mono">GTO-7742-B</td>
+    <td><span class="pill warn">sin referencia</span><span class="cell-sub">Sin captura</span></td>
+    <td><span class="pill ok">Activa</span></td>
+    <td class="tnum">r.ortega · 09 dic 14:32</td>
+    <td><div class="row-actions"><button type="button" class="btn sm focusable">Editar</button><button type="button" class="btn sm danger focusable">Desactivar</button></div></td>
+  </tr>
+  <tr class="inactive">
+    <td class="mono">U-03</td><td class="mono">—</td>
+    <td class="tnum">12.66 L/100 km<span class="cell-sub">a.gutierrez · 01 dic 17:45</span></td>
+    <td><span class="pill neutral">Inactiva</span></td>
+    <td class="tnum">r.ortega · 02 dic 09:10</td>
+    <td><div class="row-actions"><button type="button" class="btn sm focusable">Editar</button><button type="button" class="btn sm ghost focusable">Reactivar</button></div></td>
+  </tr>
+  <tr>
+    <td class="mono">U-04</td><td class="mono">JHM-1190-C</td>
+    <td><span class="pill warn">sin referencia</span><span class="cell-sub">Sin captura</span></td>
+    <td><span class="pill ok">Activa</span></td>
+    <td class="tnum">r.ortega · 01 dic 17:45</td>
+    <td><div class="row-actions"><button type="button" class="btn sm focusable">Editar</button><button type="button" class="btn sm danger focusable">Desactivar</button></div></td>
+  </tr>
+  <tr>
+    <td class="mono">U-05</td><td class="mono">JHM-3350-D</td>
+    <td class="tnum">13.16 L/100 km<span class="cell-sub">r.ortega · 14 dic 11:10</span></td>
+    <td><span class="pill ok">Activa</span></td>
+    <td class="tnum">r.ortega · 14 dic 11:10</td>
+    <td><div class="row-actions"><button type="button" class="btn sm focusable">Editar</button><button type="button" class="btn sm danger focusable">Desactivar</button></div></td>
+  </tr>`;
+};
+
+const CABECERA_UNIDADES = `<thead><tr><th>Código</th><th>Placa</th><th>Referencia (L/100 km)</th><th>Estado</th><th>Último cambio</th><th>Acciones</th></tr></thead>`;
+
+const renderUnidades = (opts) => {
+  const o = opts || {};
+  return `
+  <div class="panel">
+    <div class="panel-head">
+      <h3>Unidades</h3>
+      <div class="panel-tools"><span class="meta">4 activas · 1 inactiva</span><button type="button" class="btn primary focusable">+ Nueva unidad</button></div>
+    </div>
+    <div class="table-wrap">
+      <table>${CABECERA_UNIDADES}<tbody>${FILA_UNIDADES(o)}</tbody></table>
+    </div>
+  </div>`;
+};
+
+function drawerEditar(opts){
+  const o = opts || {};
+  const error = o.error;
+  return `
+  <div class="drawer">
+    <div class="drawer-head">
+      <div>
+        <h4>Editar unidad <span class="mono" style="font-size:15px">${o.sinRef ? 'U-02' : 'U-01'}</span></h4>
+        <div class="hint">Guarda primero los campos de la unidad si cambiaron y después la referencia si cambió.</div>
+      </div>
+      <span class="who">Último cambio de referencia: <b>${o.sinRef ? 'Sin captura' : 'r.ortega · 14 dic 10:32'}</b></span>
+    </div>
+    <div class="form-grid three">
+      <div class="field">
+        <label>Código *</label>
+        <div class="input mono">${o.sinRef ? 'U-02' : 'U-01'}</div>
+        <div class="hint">El código no se puede repetir.</div>
+      </div>
+      <div class="field">
+        <label>Placa <span class="opt">(opcional)</span></label>
+        <div class="input mono">${o.sinRef ? 'GTO-7742-B' : 'JHM-2481-A'}</div>
+      </div>
+      <div class="field">
+        <label for="ref-${o.sinRef ? '2' : '1'}">Rendimiento de referencia <span class="opt">(opcional)</span></label>
+        <div class="input mono tnum${error ? ' invalid' : ''}" id="ref-${o.sinRef ? '2' : '1'}" aria-invalid="${error ? 'true' : 'false'}" aria-describedby="ref-hint-${o.sinRef ? '2' : '1'}">
+          ${error ? '120.00' : (o.sinRef ? '' : '12.35')}
+          <span class="unit">L/100 km</span>
+        </div>
+        ${error ? '<div class="field-error">Captura un valor entre 0.01 y 100.00 L/100 km.</div>' : ''}
+        <div class="hint" id="ref-hint-${o.sinRef ? '2' : '1'}">De 0.01 a 100.00 L/100 km · hasta dos decimales. Vacío = sin referencia: la comparación de sus tramos quedará incompleta.</div>
+      </div>
+    </div>
+    ${o.sinRef ? `
+      <div class="notice warn" style="margin-top:12px">Sin referencia: la unidad queda marcada y sus comparaciones de tramo serán incompletas (INV-9) hasta que se fije una referencia. El consumo del tramo se puede mostrar, pero no hay desviación.</div>
+    ` : `
+      <div class="notice" style="margin-top:12px">Cambiar la referencia no toca las comparaciones ya guardadas: las comparaciones nuevas usan la nueva referencia y cada tramo conserva la suya. Solo el administrador edita este campo.</div>
+    `}
+    <div class="foot">
+      <span class="left">${o.sinRef ? 'Dejar el campo vacío y guardar retira la referencia.' : 'La referencia se guarda en L/100 km y se muestra como 12.35 L/100 km.'}</span>
+      <button type="button" class="btn focusable">Cancelar</button>
+      <button type="button" class="btn primary focusable">Guardar cambios</button>
+    </div>
+  </div>`;
+}
+
+function altaForm(){
+  return `
+  <div class="drawer">
+    <div class="drawer-head">
+      <div>
+        <h4>Nueva unidad</h4>
+        <div class="hint">El alta crea la unidad y después fija la referencia si la capturaste.</div>
+      </div>
+      <span class="who">Último cambio de referencia: <b>Sin captura</b></span>
+    </div>
+    <div class="form-grid three">
+      <div class="field">
+        <label>Código *</label>
+        <div class="input mono">U-06</div>
+        <div class="hint">El código no se puede repetir.</div>
+      </div>
+      <div class="field">
+        <label>Placa <span class="opt">(opcional)</span></label>
+        <div class="input mono">GTO-9001-E</div>
+      </div>
+      <div class="field">
+        <label for="ref-alta">Rendimiento de referencia <span class="opt">(opcional)</span></label>
+        <div class="input mono tnum" id="ref-alta">12.50<span class="unit">L/100 km</span></div>
+        <div class="hint">De 0.01 a 100.00 L/100 km · hasta dos decimales. Vacío = sin referencia.</div>
+      </div>
+    </div>
+    <div class="notice" style="margin-top:12px">Si la unidad se guarda y la referencia falla, la unidad permanece creada y el formulario sigue abierto para reintentar la referencia.</div>
+    <div class="foot">
+      <span class="left">Se guarda como <b>r.ortega</b> · ahora. La referencia solo la edita el administrador.</span>
+      <button type="button" class="btn focusable">Cancelar</button>
+      <button type="button" class="btn primary focusable">Guardar unidad</button>
+    </div>
+  </div>`;
+}
+
+const VIEWS = {
+  unidades: () => shell('unidades', null, renderUnidades({})),
+
+  alta: () => shell('unidades', null, `
+    <div class="panel">
+      <div class="panel-head"><h3>Unidades</h3><div class="panel-tools"><span class="meta">4 activas · 1 inactiva</span><button type="button" class="btn primary focusable">+ Nueva unidad</button></div></div>
+      <div class="table-wrap"><table>${CABECERA_UNIDADES}<tbody>${FILA_UNIDADES({})}</tbody></table></div>
+      ${altaForm()}
+    </div>`),
+
+  editar: () => shell('unidades', null, `
+    <div class="panel">
+      <div class="panel-head"><h3>Unidades</h3><div class="panel-tools"><span class="meta">4 activas · 1 inactiva</span><button type="button" class="btn primary focusable">+ Nueva unidad</button></div></div>
+      <div class="table-wrap"><table>${CABECERA_UNIDADES}<tbody>${FILA_UNIDADES({sel:'U-01'})}</tbody></table></div>
+      ${drawerEditar({})}
+    </div>`),
+
+  'sin-referencia': () => shell('unidades', null, `
+    <div class="panel">
+      <div class="panel-head"><h3>Unidades</h3><div class="panel-tools"><span class="meta">4 activas · 1 inactiva</span><button type="button" class="btn primary focusable">+ Nueva unidad</button></div></div>
+      <div class="table-wrap"><table>${CABECERA_UNIDADES}<tbody>${FILA_UNIDADES({sel:'U-02'})}</tbody></table></div>
+      ${drawerEditar({sinRef:true})}
+    </div>`),
+
+  error: () => shell('unidades', null, `
+    <div class="strip danger" role="alert">
+      <span class="tag">Error</span>
+      <span><b>No se guardó la referencia de U-01:</b> revisa el campo marcado. La placa y el resto de la unidad se conservan; el formulario sigue abierto.</span>
+    </div>
+    <div class="panel">
+      <div class="panel-head"><h3>Unidades</h3><div class="panel-tools"><span class="meta">4 activas · 1 inactiva</span><button type="button" class="btn primary focusable">+ Nueva unidad</button></div></div>
+      <div class="table-wrap"><table>${CABECERA_UNIDADES}<tbody>${FILA_UNIDADES({sel:'U-01'})}</tbody></table></div>
+      ${drawerEditar({error:true})}
+    </div>`),
+
+  guardado: () => shell('unidades', null, `
+    <div class="strip ok" role="status">
+      <span class="tag">Guardado</span>
+      <span>Referencia de <b>U-01</b> actualizada: 12.35 L/100 km. Las comparaciones nuevas usarán esta referencia; los tramos ya cerrados conservan la suya.</span>
+    </div>
+    ${renderUnidades({guardado:true, sel:'U-01'})}`),
+
+  cargando: () => shell('unidades', {unidades:'—',operadores:'—',ayudantes:'—',gasolineras:'—',almacenes:'—'}, `
+    <div class="panel">
+      <div class="panel-head"><h3>Unidades</h3>
+        <div class="panel-tools"><span class="meta">Cargando…</span><button type="button" class="btn primary focusable" disabled>+ Nueva unidad</button></div>
+      </div>
+      <div class="table-wrap"><table>${CABECERA_UNIDADES}<tbody>
+        ${[0,1,2,3].map(()=>`<tr>${[52,72,84,44,78,66].map(w=>`<td><div class="skeleton" style="width:${w}%"></div></td>`).join('')}</tr>`).join('')}
+      </tbody></table></div>
+    </div>`),
+
+  vacio: () => shell('unidades', {unidades:0}, `
+    <div class="panel">
+      <div class="panel-head"><h3>Unidades</h3><div class="panel-tools"><span class="meta">0 unidades</span><button type="button" class="btn primary focusable">+ Nueva unidad</button></div></div>
+      <div class="empty">
+        <div class="big">Sin unidades en el catálogo.</div>
+        <div class="small">Da de alta la primera unidad para que el despacho pueda asignarla y el administrador pueda fijar su referencia de rendimiento.</div>
+        <button type="button" class="btn primary focusable">+ Dar de alta la primera unidad</button>
+      </div>
+    </div>`)
+};
+
+const CAPTIONS = {
+  unidades: '<b>R1.</b> Pestaña <b>Unidades</b> del catálogo de E09: la columna de referencia habla solo en <b>L/100 km</b> (valor con dos decimales o píldora <b>sin referencia</b>) y muestra autor y hora del último cambio de referencia. <span class="ids">E04-REQ-58 · 59 · 60 · 62 · 67 · E09 tabla de catálogo</span>',
+  alta: '<b>R2.</b> Alta de unidad: campo opcional <b>Rendimiento de referencia (L/100 km)</b> con rango visible y ayuda de vacío = sin referencia. El alta guarda la unidad y luego envía la referencia; si falla, la unidad queda creada y se reintenta. <span class="ids">E04-REQ-58 · 62 · 67</span>',
+  editar: '<b>R3.</b> Edición en línea (<b>detail-drawer</b>) con el valor actual, rango 0.01..100.00, dos decimales, ayuda y <b>Último cambio de referencia</b>. La pantalla del administrador no mezcla otra unidad de rendimiento. <span class="ids">E04-REQ-58 · 59 · 60 · 62 · 66</span>',
+  'sin-referencia': '<b>R4.</b> Sin referencia: campo vacío con ayuda explícita de que la comparación de sus tramos quedará incompleta; el estado de la celda y del aviso usa la píldora heredada <b>warn</b>. <span class="ids">E04-REQ-67 · 68 · INV-9</span>',
+  error: '<b>R5.</b> Error de rango: franja de operación y mensaje bajo el campo con <span class="mono">aria-invalid</span>; el valor capturado se conserva y el formulario sigue abierto. Más de dos decimales se marca con «Usa hasta dos decimales.». <span class="ids">E04-REQ-62 · E04 validación 0.01..100.00</span>',
+  guardado: '<b>R6.</b> Guardado con éxito: franja <b>ok</b> con la referencia nueva y la aclaración de que las comparaciones nuevas la usan mientras los tramos cerrados conservan su referencia; la celda y la auditoría se actualizan en el lugar. <span class="ids">E04-REQ-59 · 60 · 66</span>',
+  cargando: '<b>R7.</b> Carga inicial heredada de E09: pestañas con <b>—</b>, esqueletos por fila y botón de alta deshabilitado; la barra lateral sigue operable. <span class="ids">estado «carga inicial» del sistema</span>',
+  vacio: '<b>R8.</b> Vacío heredado de E09: el conteo es 0 y el siguiente paso es dar de alta la primera unidad. <span class="ids">estado «vacío operativo» · E04-REQ-58</span>'
+};
+
+let current = 'unidades';
+function render(key){
+  current = key;
+  document.getElementById('root').innerHTML = `<div class="wrap">${VIEWS[key]()}</div><p class="caption">${CAPTIONS[key]}</p>`;
+  document.querySelectorAll('.review button[data-target]').forEach(b => b.setAttribute('aria-pressed', String(b.dataset.target === key)));
+  const frame = document.getElementById('frame');
+  const toggle = document.getElementById('toggle-side');
+  if (toggle && frame) toggle.addEventListener('click', () => frame.classList.toggle('collapsed'));
+  window.scrollTo({top:0});
+}
+document.querySelectorAll('.review button[data-target]').forEach(b => b.addEventListener('click', () => render(b.dataset.target)));
+document.getElementById('theme-toggle').addEventListener('click', (event) => {
+  const night = document.documentElement.getAttribute('data-theme') === 'night';
+  document.documentElement.setAttribute('data-theme', night ? 'day' : 'night');
+  event.currentTarget.textContent = night ? 'Modo Noche' : 'Modo Día';
+  event.currentTarget.setAttribute('aria-pressed', String(!night));
+});
+render('unidades');
+</script>
+</body>
+</html>

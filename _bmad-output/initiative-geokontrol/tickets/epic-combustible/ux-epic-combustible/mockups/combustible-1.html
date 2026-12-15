@@ -1,0 +1,1332 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Geokontrol — Combustible E04</title>
+<style>
+  :root{
+    --surface:#F4F7FA; --card:#FFFFFF; --muted:#E6ECF2;
+    --ink:#0F172A; --ink-muted:#475569;
+    --primary:#0B4F8A; --primary-fg:#FFFFFF;
+    --accent:#0B6E6D; --accent-fg:#FFFFFF;
+    --border:#CBD5E1; --focus:#0B4F8A;
+    --ok-bg:#D1FAE5; --ok-fg:#065F46;
+    --warn-bg:#FEF3C7; --warn-fg:#78350F;
+    --danger-bg:#FEE2E2; --danger-fg:#991B1B;
+    --shadow:0 1px 0 rgba(15,23,42,.04);
+  }
+  [data-theme="night"]{
+    --surface:#0B121B; --card:#121C29; --muted:#192638;
+    --ink:#E8EEF5; --ink-muted:#9FB0C4;
+    --primary:#5AA9F0; --primary-fg:#091624;
+    --accent:#2EC4B6; --accent-fg:#081C1A;
+    --border:#233246; --focus:#5AA9F0;
+    --ok-bg:#0E2E24; --ok-fg:#6EE7B7;
+    --warn-bg:#2B200B; --warn-fg:#FCD34D;
+    --danger-bg:#321318; --danger-fg:#FCA5A5;
+    --shadow:none;
+  }
+  *{box-sizing:border-box}
+  body{margin:0;background:var(--surface);color:var(--ink);
+    font-family:Inter,system-ui,"Segoe UI",sans-serif;font-size:14px;line-height:1.45}
+  .tnum{font-variant-numeric:tabular-nums}
+  .mono{font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-weight:600;font-size:13px}
+  .muted{color:var(--ink-muted)}
+  .focusable:focus-visible,button:focus-visible{outline:2px solid var(--focus);outline-offset:1px;border-radius:8px}
+  .hidden{display:none !important}
+
+  /* review chrome */
+  .review{background:#0B121B;color:#D7E2EE;padding:8px 12px;display:flex;flex-wrap:wrap;gap:6px;align-items:center;position:sticky;top:0;z-index:60}
+  .review b{font-size:10.5px;letter-spacing:.08em;text-transform:uppercase;opacity:.7;margin-right:4px}
+  .review button{font:inherit;font-size:12px;cursor:pointer;border:1px solid #2B3A4C;background:#16222F;color:#D7E2EE;border-radius:6px;padding:4px 9px}
+  .review button[aria-pressed="true"]{background:#E8EEF5;color:#0B121B;border-color:#E8EEF5;font-weight:700}
+  .review .spacer{flex:1}
+  .review .theme{border-color:#3B5A78;background:#12222F}
+
+  /* shell */
+  .wrap{max-width:1380px;margin:0 auto}
+  .app{min-height:100vh;display:flex;flex-direction:column;background:var(--surface);border:1px solid var(--border);border-radius:0 0 12px 12px;overflow:hidden}
+  header.top{height:52px;flex:0 0 52px;display:flex;align-items:center;justify-content:space-between;gap:12px;
+    background:var(--card);border-bottom:1px solid var(--border);padding:0 16px}
+  .top-left{display:flex;align-items:center;gap:10px;min-width:0}
+  .icon-btn{width:32px;height:32px;border:1px solid var(--border);background:var(--card);color:var(--ink);
+    border-radius:8px;cursor:pointer;font-size:12px}
+  .badge{width:26px;height:26px;border-radius:8px;background:var(--primary);color:var(--primary-fg);
+    display:grid;place-items:center;font-weight:800;font-size:13px}
+  .brand{font-weight:700;font-size:15px;letter-spacing:-.01em}
+  .crumb{font-size:12.5px;color:var(--ink-muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .role-chip{background:var(--muted);color:var(--ink);border-radius:999px;padding:2px 10px;font-size:11px;
+    font-weight:700;text-transform:uppercase;letter-spacing:.04em;white-space:nowrap}
+  .top-right{display:flex;align-items:center;gap:12px;font-size:12.5px;color:var(--ink-muted);white-space:nowrap}
+  .top-right b{color:var(--ink);font-family:ui-monospace,Consolas,monospace;font-weight:600}
+
+  .layout{display:flex;flex:1;min-height:0}
+  aside.side{width:205px;flex:0 0 205px;background:var(--card);border-right:1px solid var(--border);padding:14px 10px;
+    display:flex;flex-direction:column;gap:2px;transition:flex-basis .15s ease,width .15s ease,padding .15s ease}
+  .app.collapsed aside.side{width:0;flex-basis:0;padding:0;overflow:hidden;border-right:0}
+  .side h2{margin:0 0 8px 10px;font-size:11px;text-transform:uppercase;letter-spacing:.04em;color:var(--ink-muted)}
+  .nav{display:flex;align-items:center;padding:8px 10px;border-radius:8px;font-size:13.5px;font-weight:600;color:var(--ink)}
+  .nav.active{background:var(--muted);color:var(--primary);box-shadow:inset 3px 0 0 var(--primary)}
+  .side-note{margin-top:auto;border:1px solid var(--border);background:var(--surface);border-radius:8px;
+    padding:10px;font-size:11.5px;color:var(--ink-muted);line-height:1.35}
+  main{flex:1;min-width:0;padding:20px 24px 28px}
+
+  .page-head{display:flex;align-items:flex-start;justify-content:space-between;gap:16px;flex-wrap:wrap}
+  .page-head h1{margin:0;font-size:22px;font-weight:700;letter-spacing:-.02em}
+  .page-head p{margin:3px 0 0;font-size:13px;color:var(--ink-muted);max-width:82ch}
+  .head-meta{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+
+  .tabs{display:flex;flex-wrap:wrap;gap:2px;border-bottom:1px solid var(--border);margin:16px 0 0}
+  .tab{border:1px solid transparent;border-bottom:none;border-radius:8px 8px 0 0;padding:8px 13px;font-size:13px;
+    font-weight:600;color:var(--ink-muted);background:transparent;cursor:pointer;margin-bottom:-1px;font-family:inherit}
+  .tab.active{background:var(--card);border-color:var(--border);color:var(--ink);font-weight:700}
+  .tab .count{margin-left:5px;color:var(--ink-muted);font-weight:600;font-variant-numeric:tabular-nums}
+
+  .strip{display:flex;gap:10px;align-items:flex-start;margin-top:14px;border:1px solid var(--border);
+    border-radius:8px;padding:10px 12px;font-size:13px;background:var(--card)}
+  .strip.ok{background:var(--ok-bg);color:var(--ok-fg);border-color:var(--ok-fg)}
+  .strip.danger{background:var(--danger-bg);color:var(--danger-fg);border-color:var(--danger-fg)}
+  .strip.warn{background:var(--warn-bg);color:var(--warn-fg);border-color:var(--warn-fg)}
+  .strip .tag{font-size:10px;font-weight:800;letter-spacing:.06em;text-transform:uppercase;border:1px solid currentColor;
+    border-radius:4px;padding:1px 6px;flex:0 0 auto;margin-top:1px}
+
+  .filters{display:flex;flex-wrap:wrap;gap:10px;align-items:flex-end;padding:12px 14px;border-bottom:1px solid var(--border);background:var(--card)}
+  .filter{display:flex;flex-direction:column;gap:4px}
+  .filter label{font-size:11px;font-weight:700;text-transform:uppercase;letter-spacing:.04em;color:var(--ink-muted)}
+  .input,select.input{min-height:36px;display:flex;align-items:center;gap:6px;padding:0 10px;border:1px solid var(--border);
+    border-radius:8px;background:var(--card);color:var(--ink);font-size:13.5px;font-family:inherit}
+  .input.mono{font-size:13px}
+  .input.invalid,textarea.invalid{border:2px solid var(--danger-fg);background:var(--danger-bg)}
+  .input.disabled,textarea.disabled,select.input.disabled{background:var(--muted);color:var(--ink-muted);border-style:dashed}
+  .input .unit{padding-left:8px;border-left:1px solid var(--border);font-size:11.5px;color:var(--ink-muted);font-weight:600}
+  textarea.input{min-height:68px;padding:8px 10px;resize:vertical;width:100%;line-height:1.4}
+
+  .panel{margin-top:14px;background:var(--card);border:1px solid var(--border);border-radius:12px;overflow:hidden;box-shadow:var(--shadow)}
+  .panel-head{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:10px 14px;border-bottom:1px solid var(--border);flex-wrap:wrap}
+  .panel-head h3{margin:0;font-size:16px;font-weight:700}
+  .panel-tools{display:flex;align-items:center;gap:12px;flex-wrap:wrap}
+  .meta{font-size:12.5px;color:var(--ink-muted);font-variant-numeric:tabular-nums}
+  .panel-note{padding:9px 14px;border-bottom:1px solid var(--border);background:var(--surface);font-size:12px;color:var(--ink-muted)}
+  .panel-note.warn{background:var(--warn-bg);color:var(--warn-fg);border-bottom-color:var(--border)}
+
+  .table-wrap{overflow-x:auto}
+  table{width:100%;border-collapse:collapse}
+  thead th{text-align:left;padding:8px 14px;border-bottom:1px solid var(--border);background:var(--surface);
+    font-size:11px;font-weight:700;text-transform:uppercase;letter-spacing:.04em;color:var(--ink-muted);white-space:nowrap}
+  thead th.r, tbody td.r{text-align:right}
+  tbody td{padding:9px 14px;border-bottom:1px solid var(--border);font-size:13px;vertical-align:middle}
+  tbody tr:last-child td{border-bottom:none}
+  tbody tr.sel{background:var(--muted);box-shadow:inset 3px 0 0 var(--primary)}
+  tbody tr.inactive{background:var(--surface);color:var(--ink-muted)}
+  tbody tr.inactive .mono{color:var(--ink-muted)}
+  .cell-sub{display:block;font-size:11.5px;color:var(--ink-muted);margin-top:2px;font-weight:400}
+  .cell-sub.warn{color:var(--warn-fg);font-weight:600}
+  .cell-sub.ok{color:var(--ok-fg);font-weight:600}
+
+  .btn{display:inline-flex;align-items:center;justify-content:center;gap:6px;min-height:36px;padding:0 12px;
+    border-radius:8px;border:1px solid var(--border);background:var(--card);color:var(--ink);
+    font-size:13px;font-weight:600;cursor:pointer;font-family:inherit;white-space:nowrap}
+  .btn.sm{min-height:30px;font-size:12px;padding:0 10px}
+  .btn.primary{background:var(--primary);border-color:var(--primary);color:var(--primary-fg)}
+  .btn.ghost{background:var(--surface)}
+  .btn.danger{background:var(--danger-bg);border-color:var(--danger-fg);color:var(--danger-fg)}
+  .btn[disabled]{opacity:.55;cursor:not-allowed}
+  .row-actions{display:flex;gap:6px;flex-wrap:wrap}
+  .link{color:var(--primary);font-weight:700;text-decoration:underline;cursor:pointer;background:none;border:0;font:inherit;padding:0}
+
+  .pill{display:inline-block;border-radius:999px;padding:2px 9px;font-size:11.5px;font-weight:700;white-space:nowrap}
+  .pill.ok{background:var(--ok-bg);color:var(--ok-fg)}
+  .pill.warn{background:var(--warn-bg);color:var(--warn-fg)}
+  .pill.danger{background:var(--danger-bg);color:var(--danger-fg)}
+  .pill.neutral{background:var(--muted);color:var(--ink);border:1px dashed var(--border)}
+  .pill + .pill{margin-left:4px}
+  .pills{display:flex;flex-wrap:wrap;gap:4px}
+
+  .drawer{border-left:4px solid var(--primary);background:var(--surface);padding:14px 16px;border-top:1px solid var(--border)}
+  .drawer-head{display:flex;align-items:flex-start;justify-content:space-between;gap:12px;margin-bottom:12px;flex-wrap:wrap}
+  .drawer-head h4{margin:0;font-size:16px;font-weight:700}
+  .drawer-head .who{font-size:12px;color:var(--ink-muted);font-variant-numeric:tabular-nums}
+  .drawer h5{margin:16px 0 8px;font-size:13px;font-weight:700;text-transform:uppercase;letter-spacing:.04em;color:var(--ink-muted)}
+  .drawer h5:first-child{margin-top:0}
+
+  .metric-grid{display:grid;grid-template-columns:repeat(6,minmax(120px,1fr));gap:10px}
+  @media (max-width:1100px){.metric-grid{grid-template-columns:repeat(3,1fr)}}
+  @media (max-width:640px){.metric-grid{grid-template-columns:1fr 1fr}}
+  .metric{border:1px solid var(--border);border-radius:10px;background:var(--card);padding:10px 12px}
+  .metric .k{font-size:10.5px;font-weight:700;text-transform:uppercase;letter-spacing:.04em;color:var(--ink-muted)}
+  .metric .v{font-size:20px;font-weight:700;margin-top:3px;font-variant-numeric:tabular-nums;letter-spacing:-.01em}
+  .metric .v.sm{font-size:16px}
+  .metric .s{font-size:11.5px;color:var(--ink-muted);margin-top:3px}
+  .metric .s.warn{color:var(--warn-fg);font-weight:600}
+  .metric .s.ok{color:var(--ok-fg);font-weight:600}
+
+  .box{border:1px solid var(--border);border-radius:10px;background:var(--card);padding:10px 12px;font-size:12.5px}
+  .box.warn{background:var(--warn-bg);color:var(--warn-fg);border-color:var(--warn-fg)}
+  .box.ok{background:var(--ok-bg);color:var(--ok-fg);border-color:var(--ok-fg)}
+  .box.danger{background:var(--danger-bg);color:var(--danger-fg);border-color:var(--danger-fg)}
+  .box ul{margin:5px 0 0;padding-left:18px}
+  .box li{margin:2px 0}
+
+  .form-card{border-bottom:1px solid var(--border);background:var(--surface);border-left:4px solid var(--primary);padding:14px 16px}
+  .form-grid{display:grid;grid-template-columns:1fr 1fr;gap:12px}
+  .form-grid.three{grid-template-columns:1fr 1fr 1fr}
+  @media (max-width:760px){.form-grid,.form-grid.three{grid-template-columns:1fr}}
+  .field{display:flex;flex-direction:column;gap:5px}
+  .field label,.field .label{font-size:12px;font-weight:600;color:var(--ink)}
+  .field label .opt,.field .label .opt{font-weight:400;color:var(--ink-muted)}
+  .hint{font-size:12px;color:var(--ink-muted)}
+  .field-error{font-size:12px;font-weight:600;color:var(--danger-fg);border-left:3px solid var(--danger-fg);padding-left:7px}
+  .foot{display:flex;align-items:center;gap:8px;margin-top:14px;padding-top:12px;border-top:1px solid var(--border);flex-wrap:wrap}
+  .foot .left{margin-right:auto;font-size:12px;color:var(--ink-muted)}
+
+  .radio-row{display:flex;gap:8px;flex-wrap:wrap}
+  .radio{display:inline-flex;align-items:center;gap:7px;min-height:36px;padding:0 11px;border:1px solid var(--border);border-radius:8px;background:var(--card);font-size:13px;font-weight:600}
+  .radio .dot{width:14px;height:14px;border-radius:50%;border:2px solid var(--border);display:inline-block}
+  .radio.on{border-color:var(--primary);background:var(--muted)}
+  .radio.on .dot{border-color:var(--primary);background:radial-gradient(circle,var(--primary) 0 42%,transparent 45%)}
+  .radio.invalid-group .radio{border-color:var(--danger-fg)}
+
+  .filebox{display:flex;align-items:center;gap:10px;flex-wrap:wrap;min-height:36px}
+  .filebox .name{font-size:12.5px;color:var(--ink-muted)}
+
+  .photo-box{display:grid;grid-template-columns:180px 1fr;gap:12px;align-items:start;border:1px solid var(--border);border-radius:10px;background:var(--card);padding:10px}
+  @media (max-width:640px){.photo-box{grid-template-columns:1fr}}
+  .photo-thumb{height:112px;border:1px dashed var(--border);border-radius:8px;background:var(--surface);display:grid;place-items:center;color:var(--ink-muted);font-size:11.5px;text-align:center;padding:8px}
+  .photo-meta{font-size:12px;color:var(--ink-muted);line-height:1.5}
+  .actions{display:flex;gap:6px;flex-wrap:wrap;margin-top:8px}
+
+  .timeline{list-style:none;margin:0;padding:0;display:grid;gap:7px}
+  .timeline li{border:1px solid var(--border);border-radius:8px;background:var(--card);padding:8px 10px;font-size:12.5px;display:flex;gap:8px;flex-wrap:wrap;align-items:baseline}
+  .timeline .rev{font-family:ui-monospace,Consolas,monospace;font-weight:700;font-size:11.5px;color:var(--ink-muted)}
+  .timeline .act{font-weight:700;text-transform:uppercase;font-size:11px;letter-spacing:.04em}
+
+  .empty{padding:34px 16px;text-align:center}
+  .empty .big{font-size:14px;font-weight:700}
+  .empty .small{font-size:13px;color:var(--ink-muted);margin-top:4px;max-width:62ch;margin-left:auto;margin-right:auto}
+  .empty .btn{margin-top:14px}
+  .skeleton{height:10px;border-radius:4px;background:var(--muted)}
+
+  .caption{max-width:1240px;margin:10px auto 0;font-size:12px;color:var(--ink-muted);line-height:1.5;padding-bottom:14px}
+  .caption b{color:var(--ink)}
+  .caption .ids{font-family:ui-monospace,Consolas,monospace;font-size:11px}
+  .review + #root{padding:0 10px}
+  .shell-pad{padding-top:10px}
+
+  .gap-note{margin-top:8px;border:1px dashed var(--border);border-radius:8px;padding:8px 10px;font-size:12px;color:var(--ink-muted);background:var(--card)}
+  .gap-note b{color:var(--ink)}
+  .strip + .panel{margin-top:12px}
+</style>
+</head>
+<body>
+
+<div class="review" role="group" aria-label="Estados del mockup de Combustible">
+  <b>Mockup E04</b>
+  <button type="button" data-target="tramos" aria-pressed="true">Tramos</button>
+  <button type="button" data-target="detalle-completo" aria-pressed="false">Detalle completo</button>
+  <button type="button" data-target="detalle-incompleto" aria-pressed="false">Incompleto</button>
+  <button type="button" data-target="sin-referencia" aria-pressed="false">Sin referencia</button>
+  <button type="button" data-target="cargas" aria-pressed="false">Cargas</button>
+  <button type="button" data-target="capturar" aria-pressed="false">Capturar</button>
+  <button type="button" data-target="errores" aria-pressed="false">Errores captura</button>
+  <button type="button" data-target="corregir" aria-pressed="false">Corregir</button>
+  <button type="button" data-target="firme" aria-pressed="false">Tramo firme</button>
+  <button type="button" data-target="global" aria-pressed="false">Vista global</button>
+  <button type="button" data-target="dueno" aria-pressed="false">Dueño (lectura)</button>
+  <button type="button" data-target="cargando" aria-pressed="false">Cargando</button>
+  <button type="button" data-target="vacio" aria-pressed="false">Vacío</button>
+  <button type="button" data-target="sin-permiso" aria-pressed="false">Sin permiso</button>
+  <span class="spacer"></span>
+  <button type="button" class="theme" id="theme-toggle" aria-pressed="false">Modo Noche</button>
+</div>
+
+<div id="root"></div>
+
+<script>
+const TABS = [
+  ['tramos','Tramos',null],
+  ['cargas','Cargas',8],
+  ['global','Vista global',null]
+];
+
+function tabsHtml(active, counts, clickable){
+  return TABS.map(([id,label,count]) => {
+    const n = counts && counts[id] !== undefined ? counts[id] : count;
+    const c = n === null || n === undefined ? '' : `<span class="count">${n}</span>`;
+    const dis = clickable === false ? ' aria-disabled="true"' : ` data-tab="${id}"`;
+    return `<button type="button" class="tab${id===active?' active':''}" role="tab" aria-selected="${id===active}"${dis}>${label}${c}</button>`;
+  }).join('');
+}
+
+function sideNav(role){
+  if(role === 'dueño'){
+    return `
+      <h2>Operación</h2>
+      <span class="nav">◈ Mapa en vivo</span>
+      <span class="nav">◎ Planeado contra real</span>
+      <span class="nav">▤ Comparación histórica</span>
+      <span class="nav active">⛽ Combustible</span>
+      <div class="side-note">Consulta en solo lectura. No captura ni corrige cargas ni fotos; la referencia se administra en Catálogos operativos.</div>`;
+  }
+  if(role === 'administrador'){
+    return `
+      <h2>Administración</h2>
+      <span class="nav">Cuentas y roles</span>
+      <span class="nav">Empresa y centro</span>
+      <span class="nav">Catálogos operativos</span>
+      <div class="side-note">Sin permisos operativos ni de auditoría de viajes (AD-14). La referencia de rendimiento se edita en Catálogos operativos › Unidades.</div>`;
+  }
+  return `
+    <h2>Operación</h2>
+    <span class="nav">◎ Despacho</span>
+    <span class="nav">◈ Mapa en vivo</span>
+    <span class="nav active">⛽ Combustible</span>
+    <span class="nav">▤ Mostrador sin teléfono</span>
+    <span class="nav">▣ Dispositivos</span>
+    <div class="side-note">Los avisos viven solo en el tablero (D-8). Combustible no tiene mapa: usa ancho completo.</div>`;
+}
+
+function shell(opts){
+  const role = opts.role || 'Supervisor';
+  const crumb = opts.crumb || `${role} › Combustible`;
+  const user = opts.user || (role === 'Supervisor' ? 'm.lopez' : role === 'Dueño' ? 'd.ramirez' : 'r.ortega');
+  const clock = opts.clock || 'Martes 15 dic · 18:20';
+  const roleKey = role === 'Supervisor' ? 'supervisor' : role === 'Dueño' ? 'dueño' : role === 'Administrador' ? 'administrador' : role.toLowerCase();
+  return `
+  <div class="wrap shell-pad">
+    <div class="app" id="frame">
+      <header class="top">
+        <div class="top-left">
+          <button type="button" class="icon-btn focusable" id="toggle-side" aria-label="Ocultar o mostrar el menú lateral">☰</button>
+          <span class="badge">G</span>
+          <span class="brand">Geokontrol</span>
+          <span class="crumb">${crumb}</span>
+        </div>
+        <div class="top-right">
+          <span class="role-chip">${role}</span>
+          <span class="tnum">${clock}</span>
+          <span>${user.split('.').map(s=>`<b>${s}</b>`).join('.')}</span>
+          <button type="button" class="btn sm ghost focusable">Cerrar sesión</button>
+        </div>
+      </header>
+      <div class="layout">
+        <aside class="side" aria-label="Menú del rol">${sideNav(roleKey)}</aside>
+        <main>${opts.body}</main>
+      </div>
+    </div>
+  </div>`;
+}
+
+function pageHead(role, extra){
+  const sub = role === 'Dueño'
+    ? 'Consulta en solo lectura el consumo de cada unidad contra su referencia. La vista global y el detalle de tramo son los mismos; no hay acciones de captura ni corrección.'
+    : 'Captura cargas de tus unidades y revisa el consumo de cada tramo contra su referencia. La captura no exige un viaje previo y no se captura kilometraje.';
+  return `
+    <div class="page-head">
+      <div>
+        <h1>Combustible</h1>
+        <p>${sub}</p>
+      </div>
+      <div class="head-meta">${extra || ''}</div>
+    </div>`;
+}
+
+function tabsRow(active, counts, clickable){
+  return `<div class="tabs" role="tablist" aria-label="Combustible">${tabsHtml(active, counts, clickable)}</div>`;
+}
+
+const FILTROS_TRAMOS = `
+  <div class="filters" role="group" aria-label="Filtros de tramos">
+    <div class="filter"><label>Unidad</label><div class="input">Todas</div></div>
+    <div class="filter"><label>Estado</label><div class="input">Todos</div></div>
+    <div class="filter"><label>Completitud</label><div class="input">Todas</div></div>
+    <div class="filter"><label>Desde</label><div class="input mono">14 dic 2026</div></div>
+    <div class="filter"><label>Hasta</label><div class="input mono">15 dic 2026</div></div>
+    <div style="margin-left:auto"><button type="button" class="btn sm ghost focusable">Limpiar filtros</button></div>
+  </div>`;
+
+const FILTROS_CARGAS = `
+  <div class="filters" role="group" aria-label="Filtros de cargas">
+    <div class="filter"><label>Unidad</label><div class="input">Todas</div></div>
+    <div class="filter"><label>Tipo de carga</label><div class="input">Todas</div></div>
+    <div class="filter"><label>Desde</label><div class="input mono">14 dic 2026</div></div>
+    <div class="filter"><label>Hasta</label><div class="input mono">15 dic 2026</div></div>
+    <div style="margin-left:auto"><button type="button" class="btn sm ghost focusable">Limpiar filtros</button></div>
+  </div>`;
+
+const FILTROS_GLOBAL = `
+  <div class="filters" role="group" aria-label="Filtros de la vista global">
+    <div class="filter"><label>Unidad</label><div class="input">Todas</div></div>
+    <div class="filter"><label>Desde</label><div class="input mono">16 nov 2026</div></div>
+    <div class="filter"><label>Hasta</label><div class="input mono">15 dic 2026</div></div>
+    <div class="meta" style="align-self:center">Rango inicial: últimos 30 días</div>
+    <div style="margin-left:auto"><button type="button" class="btn sm ghost focusable">Limpiar filtros</button></div>
+  </div>`;
+
+const ROW_TRAMOS = `
+  <tr>
+    <td class="mono">U-03<span class="cell-sub">GTO-9031-C</span></td>
+    <td class="tnum">15 dic 08:15<span class="cell-sub">desde 15 dic 08:15 · abierto</span></td>
+    <td class="tnum">31.20 L</td>
+    <td class="tnum">$780.00</td>
+    <td class="tnum muted">—<span class="cell-sub">Se calcula al cerrar</span></td>
+    <td class="tnum muted">—</td>
+    <td class="tnum muted">—</td>
+    <td class="muted">Se calcula al cerrar</td>
+    <td><span class="pill neutral">abierto</span></td>
+  </tr>
+  <tr class="sel">
+    <td class="mono">U-01<span class="cell-sub">JHM-2481-A</span></td>
+    <td class="tnum">14 dic 09:10 → 15 dic 18:05</td>
+    <td class="tnum">78.85 L<span class="cell-sub">parciales + cierre</span></td>
+    <td class="tnum">$1,971.25</td>
+    <td class="tnum">619.0 km<span class="cell-sub warn">incluye 13.6 km estimados</span></td>
+    <td class="tnum">7.85 km/L</td>
+    <td class="tnum">8.10 km/L</td>
+    <td class="tnum">+3.14 %<span class="cell-sub warn">consume más</span></td>
+    <td><div class="pills"><span class="pill neutral">cerrado</span><span class="pill ok">completo</span><span class="pill neutral">en conciliación</span></div></td>
+  </tr>
+  <tr>
+    <td class="mono">U-03<span class="cell-sub">GTO-9031-C</span></td>
+    <td class="tnum">13 dic 08:00 → 14 dic 07:20</td>
+    <td class="tnum">58.54 L</td>
+    <td class="tnum">$1,463.50</td>
+    <td class="tnum">480.0 km</td>
+    <td class="tnum">8.20 km/L</td>
+    <td class="tnum">7.90 km/L</td>
+    <td class="tnum">−3.66 %<span class="cell-sub ok">consume menos</span></td>
+    <td><div class="pills"><span class="pill neutral">cerrado</span><span class="pill ok">completo</span><span class="pill neutral">firme</span></div></td>
+  </tr>
+  <tr>
+    <td class="mono">U-04<span class="cell-sub">JHM-1190-C</span></td>
+    <td class="tnum">13 dic 07:30 → 14 dic 16:10</td>
+    <td class="tnum">52.15 L</td>
+    <td class="tnum">$1,303.75</td>
+    <td class="tnum">359.8 km</td>
+    <td class="tnum">6.90 km/L</td>
+    <td><span class="pill warn">sin referencia</span></td>
+    <td class="muted">Comparación incompleta</td>
+    <td><div class="pills"><span class="pill neutral">cerrado</span><span class="pill ok">completo</span><span class="pill warn">sin referencia</span></div></td>
+  </tr>`;
+
+const TABLA_TRAMOS = `
+  <div class="panel">
+    <div class="panel-head">
+      <h3>Tramos de consumo</h3>
+      <div class="panel-tools"><span class="meta">Abiertos y cerrados · 4 visibles</span></div>
+    </div>
+    ${FILTROS_TRAMOS}
+    <div class="table-wrap">
+      <table>
+        <thead><tr>
+          <th>Unidad</th><th>Periodo</th><th class="r">Litros</th><th class="r">Costo</th><th>Kilómetros</th><th>Consumo</th><th>Referencia</th><th>Desviación</th><th>Estado</th>
+        </tr></thead>
+        <tbody>${ROW_TRAMOS}</tbody>
+      </table>
+    </div>
+  </div>`;
+
+const PANEL_INCOMPLETOS = (opts) => {
+  const o = opts || {};
+  return `
+  <div class="panel"${o.style ? ` style="${o.style}"` : ''}>
+    <div class="panel-head">
+      <h3>Tramos incompletos</h3>
+      <div class="panel-tools"><span class="meta">2 tramos · fuera del promedio de flota</span></div>
+    </div>
+    <div class="panel-note warn">Se calculan, pero no son comparables a un tramo completo ni entran al promedio de flota (INV-9). Se listan aparte.</div>
+    <div class="table-wrap">
+      <table>
+        <thead><tr>
+          <th>Unidad</th><th>Periodo</th><th class="r">Litros</th><th class="r">Costo</th><th>Kilómetros</th><th>Consumo</th><th>Motivos</th><th>Estado</th>
+        </tr></thead>
+        <tbody>
+          <tr${o.selected === 'U-02' ? ' class="sel"' : ''}>
+            <td class="mono">U-02<span class="cell-sub">GTO-7742-B</span></td>
+            <td class="tnum">14 dic 07:30 → 14 dic 17:45</td>
+            <td class="tnum">56.40 L</td>
+            <td class="tnum">$1,410.00</td>
+            <td class="tnum">301.2 km<span class="cell-sub warn">incluye 53.2 km estimados · 12.2 km sin estimar</span></td>
+            <td class="tnum">5.34 km/L</td>
+            <td>Viaje V-51 con veredicto incompleto · hueco sin estimar</td>
+            <td><div class="pills"><span class="pill neutral">cerrado</span><span class="pill warn">incompleto</span><span class="pill neutral">en conciliación</span></div></td>
+          </tr>
+          <tr>
+            <td class="mono">U-03<span class="cell-sub">GTO-9031-C</span></td>
+            <td class="tnum">12 dic 07:40 → 12 dic 18:20</td>
+            <td class="tnum">49.80 L</td>
+            <td class="tnum">$1,245.00</td>
+            <td class="tnum">322.0 km</td>
+            <td class="tnum">6.47 km/L</td>
+            <td>Viaje sin veredicto de continuidad</td>
+            <td><div class="pills"><span class="pill neutral">cerrado</span><span class="pill warn">incompleto</span><span class="pill neutral">firme</span></div></td>
+          </tr>
+        </tbody>
+      </table>
+    </div>
+  </div>`;
+};
+
+function drawerCompleto(role){
+  return `
+  <div class="drawer">
+    <div class="drawer-head">
+      <div>
+        <h4>Tramo <span class="mono">U-01 · JHM-2481-A</span></h4>
+        <div class="tnum muted" style="font-size:12.5px">14 dic 09:10 → 15 dic 18:05 · <span class="link">Abrir ficha de unidad</span></div>
+      </div>
+      <div class="pills">
+        <span class="pill neutral">cerrado</span>
+        <span class="pill ok">completo</span>
+        <span class="pill neutral">en conciliación</span>
+        <span class="muted tnum" style="font-size:11.5px;margin-left:6px">comparación v2 · evaluada 15 dic 18:06</span>
+      </div>
+    </div>
+
+    <div class="metric-grid">
+      <div class="metric"><div class="k">Litros del tramo</div><div class="v">78.85 L</div><div class="s">parciales + llena de cierre; sin la llena de apertura</div></div>
+      <div class="metric"><div class="k">Costo</div><div class="v">$1,971.25</div><div class="s">MXN · misma composición</div></div>
+      <div class="metric"><div class="k">Kilómetros</div><div class="v">619.0 km</div><div class="s">605.4 observados + 13.6 <b>estimados</b></div></div>
+      <div class="metric"><div class="k">Consumo del tramo</div><div class="v">7.85 km/L</div><div class="s">calculado en L/100 km y mostrado en km/L</div></div>
+      <div class="metric"><div class="k">Referencia usada</div><div class="v">8.10 km/L</div><div class="s">conservada al evaluar este tramo</div></div>
+      <div class="metric"><div class="k">Desviación</div><div class="v">+3.14 %</div><div class="s warn">consume más que la referencia</div></div>
+    </div>
+
+    <div class="box" style="margin-top:10px">
+      <b>La desviación es sobre consumo (L/100 km) frente a la referencia:</b> positiva = consume más combustible por distancia. Un cambio posterior de la referencia no reescribe este tramo; la comparación conserva la suya.
+    </div>
+
+    <h5>Cargas del tramo (4)</h5>
+    <div class="table-wrap" style="border:1px solid var(--border);border-radius:10px;background:var(--card)">
+      <table>
+        <thead><tr><th>Rol</th><th>Fecha y hora</th><th class="r">Litros</th><th class="r">Costo</th><th>Captura</th><th>Foto</th></tr></thead>
+        <tbody>
+          <tr>
+            <td><span class="pill neutral">apertura</span></td>
+            <td class="tnum">14 dic 09:10</td><td class="tnum">42.00 L</td><td class="tnum">$1,050.00</td>
+            <td>m.lopez · 14 dic 09:12</td><td>con foto</td>
+          </tr>
+          <tr>
+            <td><span class="pill neutral">parcial</span></td>
+            <td class="tnum">14 dic 18:20</td><td class="tnum">24.60 L</td><td class="tnum">$615.00</td>
+            <td>m.lopez · 14 dic 18:20<span class="cell-sub">Corregida 14 dic 18:32</span></td><td>con foto</td>
+          </tr>
+          <tr>
+            <td><span class="pill neutral">parcial</span></td>
+            <td class="tnum">15 dic 08:40</td><td class="tnum">20.25 L</td><td class="tnum">$506.25</td>
+            <td>m.lopez · 15 dic 08:42</td><td class="muted">sin foto</td>
+          </tr>
+          <tr>
+            <td><span class="pill neutral">cierre</span></td>
+            <td class="tnum">15 dic 18:05</td><td class="tnum">34.00 L</td><td class="tnum">$850.00</td>
+            <td>m.lopez · 15 dic 18:07</td><td>con foto</td>
+          </tr>
+        </tbody>
+      </table>
+    </div>
+    <div class="hint" style="margin-top:5px">La carga de <b>apertura</b> no suma litros ni costo del tramo. Las parciales intermedias se acumulan en cualquier número y cantidad.</div>
+
+    <h5>Reparto del tramo</h5>
+    <div class="box">
+      Los litros y el costo se reparten entre los viajes en proporción a sus kilómetros de telemetría. Es un <b>reparto</b>, no una medición directa de consumo (INV-7).
+    </div>
+    <div class="table-wrap" style="border:1px solid var(--border);border-radius:10px;background:var(--card);margin-top:8px">
+      <table>
+        <thead><tr>
+          <th>Viaje</th><th>Porción</th><th>Distancia</th><th class="r">Participación</th><th>Reparto del tramo · litros</th><th>Reparto del tramo · costo</th><th>Veredicto</th>
+        </tr></thead>
+        <tbody>
+          <tr>
+            <td class="mono">V-41</td>
+            <td>Viaje completo</td>
+            <td class="tnum">218.0 km</td>
+            <td class="tnum">35.22 %</td>
+            <td class="tnum">27.77 L <span class="muted">(reparto del tramo)</span></td>
+            <td class="tnum">$694.33 <span class="muted">(reparto del tramo)</span></td>
+            <td><span class="pill ok">completo</span></td>
+          </tr>
+          <tr>
+            <td class="mono">V-42</td>
+            <td><b>Pieza anterior al corte</b><span class="cell-sub">El viaje siguió abierto cuando la carga llena cerró este tramo; esta pieza cubre solo su parte anterior.</span></td>
+            <td class="tnum">124.5 km<span class="cell-sub warn">+ 4.2 km estimados · <span class="link">Ver huecos</span></span></td>
+            <td class="tnum">20.11 %</td>
+            <td class="tnum">15.86 L <span class="muted">(reparto del tramo)</span></td>
+            <td class="tnum">$396.78 <span class="muted">(reparto del tramo)</span></td>
+            <td><span class="pill ok">completo</span></td>
+          </tr>
+          <tr>
+            <td class="mono">V-43</td>
+            <td>Viaje completo</td>
+            <td class="tnum">176.8 km<span class="cell-sub warn">+ 9.4 km estimados · <span class="link">Ver huecos</span></span></td>
+            <td class="tnum">28.56 %</td>
+            <td class="tnum">22.52 L <span class="muted">(reparto del tramo)</span></td>
+            <td class="tnum">$563.00 <span class="muted">(reparto del tramo)</span></td>
+            <td><span class="pill ok">completo</span></td>
+          </tr>
+          <tr>
+            <td class="mono">V-44</td>
+            <td>Viaje completo<span class="cell-sub">Solo carga de combustible (sin entregas)</span></td>
+            <td class="tnum">99.7 km</td>
+            <td class="tnum">16.11 %</td>
+            <td class="tnum">12.70 L <span class="muted">(reparto del tramo)</span></td>
+            <td class="tnum">$317.14 <span class="muted">(reparto del tramo)</span></td>
+            <td><span class="pill ok">completo</span></td>
+          </tr>
+        </tbody>
+      </table>
+    </div>
+    <div class="gap-note">
+      <b>Huecos estimados con OSRM entre puntos reales:</b> V-42 · 14 dic 16:10 → 16:40 · 4.2 km · <b>estimado</b>; V-43 · 15 dic 12:05 → 12:35 · 9.4 km · <b>estimado</b>. La suma de las atribuciones coincide con los 78.85 L y $1,971.25 del tramo.
+    </div>
+
+    <div class="foot">
+      <span class="left">Recalculado 15 dic 18:06 · En conciliación: puede recalcularse si llegan puntos atrasados; queda firme al congelarse los veredictos.</span>
+      ${role === 'Supervisor' ? '<button type="button" class="btn sm ghost focusable">Ver cargas del tramo</button>' : '<span class="pill neutral">solo lectura</span>'}
+    </div>
+  </div>`;
+}
+
+function drawerIncompleto(){
+  return `
+  <div class="drawer">
+    <div class="drawer-head">
+      <div>
+        <h4>Tramo <span class="mono">U-02 · GTO-7742-B</span></h4>
+        <div class="tnum muted" style="font-size:12.5px">14 dic 07:30 → 14 dic 17:45</div>
+      </div>
+      <div class="pills">
+        <span class="pill neutral">cerrado</span>
+        <span class="pill warn">incompleto</span>
+        <span class="pill neutral">en conciliación</span>
+        <span class="muted tnum" style="font-size:11.5px;margin-left:6px">comparación v3 · evaluada 14 dic 17:47</span>
+      </div>
+    </div>
+
+    <div class="box warn" style="margin-bottom:10px">
+      <b>Incompleto: no comparable a un tramo completo · fuera del promedio de flota (INV-9).</b>
+      <ul>
+        <li>Viaje <span class="mono">V-51</span> con veredicto incompleto.</li>
+        <li>Hueco de telemetría sin estimar en <span class="mono">V-51</span>: fuera de cobertura de ruteo.</li>
+      </ul>
+    </div>
+
+    <div class="metric-grid">
+      <div class="metric"><div class="k">Litros del tramo</div><div class="v">56.40 L</div><div class="s">parciales + llena de cierre</div></div>
+      <div class="metric"><div class="k">Costo</div><div class="v">$1,410.00</div><div class="s">MXN</div></div>
+      <div class="metric"><div class="k">Kilómetros</div><div class="v">301.2 km</div><div class="s">248.0 observados + 53.2 <b>estimados</b></div></div>
+      <div class="metric"><div class="k">Consumo del tramo</div><div class="v">5.34 km/L</div><div class="s">se muestra, no se compara</div></div>
+      <div class="metric"><div class="k">Referencia usada</div><div class="v">7.60 km/L</div><div class="s">conservada al evaluar</div></div>
+      <div class="metric"><div class="k">Desviación</div><div class="v muted">—</div><div class="s warn">No comparable</div></div>
+    </div>
+
+    <h5>Reparto del tramo</h5>
+    <div class="table-wrap" style="border:1px solid var(--border);border-radius:10px;background:var(--card)">
+      <table>
+        <thead><tr>
+          <th>Viaje</th><th>Porción</th><th>Distancia</th><th class="r">Participación</th><th>Reparto del tramo · litros</th><th>Reparto del tramo · costo</th><th>Veredicto</th>
+        </tr></thead>
+        <tbody>
+          <tr>
+            <td class="mono">V-51</td>
+            <td>Viaje completo</td>
+            <td class="tnum">176.2 km<span class="cell-sub warn">+ 41.0 km estimados · 12.2 km sin estimar</span></td>
+            <td class="tnum">67.10 %</td>
+            <td class="tnum">37.84 L <span class="muted">(reparto del tramo)</span></td>
+            <td class="tnum">$946.11 <span class="muted">(reparto del tramo)</span></td>
+            <td><span class="pill warn">incompleto</span></td>
+          </tr>
+          <tr>
+            <td class="mono">V-52</td>
+            <td>Viaje completo</td>
+            <td class="tnum">125.0 km</td>
+            <td class="tnum">32.90 %</td>
+            <td class="tnum">18.56 L <span class="muted">(reparto del tramo)</span></td>
+            <td class="tnum">$463.89 <span class="muted">(reparto del tramo)</span></td>
+            <td><span class="pill ok">completo</span></td>
+          </tr>
+        </tbody>
+      </table>
+    </div>
+    <div class="gap-note">
+      <b>Huecos de V-51:</b> 14 dic 12:10 → 12:50 · 41.0 km · <b>estimado</b> (OSRM entre puntos reales) · 14 dic 15:05 → 15:35 · <b>sin estimar</b> · fuera de cobertura de ruteo. El hueco no estimado no suma distancia y el tramo conserva <b>incompleto</b>; nunca se estima a mano.
+    </div>
+
+    <div class="foot">
+      <span class="left">El tramo se calcula igual y se recalcula mientras los veredictos no estén congelados. No se presenta como comparable a uno completo.</span>
+    </div>
+  </div>`;
+}
+
+function drawerSinReferencia(){
+  return `
+  <div class="drawer">
+    <div class="drawer-head">
+      <div>
+        <h4>Tramo <span class="mono">U-04 · JHM-1190-C</span></h4>
+        <div class="tnum muted" style="font-size:12.5px">13 dic 07:30 → 14 dic 16:10</div>
+      </div>
+      <div class="pills">
+        <span class="pill neutral">cerrado</span>
+        <span class="pill ok">completo</span>
+        <span class="pill warn">sin referencia</span>
+        <span class="pill neutral">firme</span>
+        <span class="muted tnum" style="font-size:11.5px;margin-left:6px">comparación v1 · evaluada 14 dic 16:12</span>
+      </div>
+    </div>
+
+    <div class="box warn" style="margin-bottom:10px">
+      <b>Sin referencia: comparación incompleta.</b> La unidad no tiene rendimiento de referencia; el administrador debe fijarlo en <b>Catálogos operativos › Unidades</b>. El consumo del tramo se muestra, pero no hay desviación calculable.
+    </div>
+
+    <div class="metric-grid">
+      <div class="metric"><div class="k">Litros del tramo</div><div class="v">52.15 L</div><div class="s">parciales + llena de cierre</div></div>
+      <div class="metric"><div class="k">Costo</div><div class="v">$1,303.75</div><div class="s">MXN</div></div>
+      <div class="metric"><div class="k">Kilómetros</div><div class="v">359.8 km</div><div class="s">observados</div></div>
+      <div class="metric"><div class="k">Consumo del tramo</div><div class="v">6.90 km/L</div><div class="s">sin comparación válida</div></div>
+      <div class="metric"><div class="k">Referencia usada</div><div class="v muted">—</div><div class="s warn">sin referencia</div></div>
+      <div class="metric"><div class="k">Desviación</div><div class="v muted">—</div><div class="s">la unidad no tiene referencia</div></div>
+    </div>
+
+    <h5>Reparto del tramo</h5>
+    <div class="table-wrap" style="border:1px solid var(--border);border-radius:10px;background:var(--card)">
+      <table>
+        <thead><tr><th>Viaje</th><th>Porción</th><th>Distancia</th><th class="r">Participación</th><th>Reparto del tramo · litros</th><th>Reparto del tramo · costo</th><th>Veredicto</th></tr></thead>
+        <tbody>
+          <tr>
+            <td class="mono">V-61</td><td>Viaje completo</td><td class="tnum">201.3 km</td><td class="tnum">55.95 %</td>
+            <td class="tnum">29.18 L <span class="muted">(reparto del tramo)</span></td>
+            <td class="tnum">$729.45 <span class="muted">(reparto del tramo)</span></td>
+            <td><span class="pill ok">completo</span></td>
+          </tr>
+          <tr>
+            <td class="mono">V-62</td><td>Viaje completo</td><td class="tnum">158.5 km</td><td class="tnum">44.05 %</td>
+            <td class="tnum">22.97 L <span class="muted">(reparto del tramo)</span></td>
+            <td class="tnum">$574.30 <span class="muted">(reparto del tramo)</span></td>
+            <td><span class="pill ok">completo</span></td>
+          </tr>
+        </tbody>
+      </table>
+    </div>
+
+    <div class="foot">
+      <span class="left">Firme desde 17 dic 16:15 · La comparación queda incompleta hasta que la unidad tenga referencia; los tramos nuevos usarán la referencia que fije el administrador.</span>
+    </div>
+  </div>`;
+}
+
+const ROWS_CARGAS = `
+  <tr>
+    <td class="mono">U-01</td>
+    <td class="tnum">15 dic 18:05</td>
+    <td class="tnum">34.00 L</td>
+    <td class="tnum">$850.00</td>
+    <td><span class="pill ok">lleno</span></td>
+    <td>Tramo 14 dic 09:10 → 15 dic 18:05</td>
+    <td>con foto</td>
+    <td>m.lopez · 15 dic 18:07</td>
+    <td><div class="row-actions"><button type="button" class="btn sm focusable">Corregir</button></div></td>
+  </tr>
+  <tr>
+    <td class="mono">U-01</td>
+    <td class="tnum">15 dic 08:40</td>
+    <td class="tnum">20.25 L</td>
+    <td class="tnum">$506.25</td>
+    <td><span class="pill neutral">parcial</span></td>
+    <td>En tramo</td>
+    <td class="muted">sin foto</td>
+    <td>m.lopez · 15 dic 08:42</td>
+    <td><div class="row-actions"><button type="button" class="btn sm focusable">Corregir</button></div></td>
+  </tr>
+  <tr class="sel">
+    <td class="mono">U-01</td>
+    <td class="tnum">14 dic 18:20</td>
+    <td class="tnum">24.60 L</td>
+    <td class="tnum">$615.00</td>
+    <td><span class="pill neutral">parcial</span></td>
+    <td>En tramo</td>
+    <td>con foto</td>
+    <td>m.lopez · 14 dic 18:20<span class="cell-sub">Corregida 14 dic 18:32</span></td>
+    <td><div class="row-actions"><button type="button" class="btn sm focusable">Corregir</button></div></td>
+  </tr>
+  <tr>
+    <td class="mono">U-01</td>
+    <td class="tnum">14 dic 09:10</td>
+    <td class="tnum">42.00 L</td>
+    <td class="tnum">$1,050.00</td>
+    <td><span class="pill ok">lleno</span></td>
+    <td>Tramo 14 dic 09:10 → 15 dic 18:05<span class="cell-sub">apertura · no suma al tramo</span></td>
+    <td>con foto</td>
+    <td>m.lopez · 14 dic 09:12</td>
+    <td><div class="row-actions"><button type="button" class="btn sm focusable">Corregir</button></div></td>
+  </tr>
+  <tr>
+    <td class="mono">U-05</td>
+    <td class="tnum">14 dic 07:50</td>
+    <td class="tnum">18.40 L</td>
+    <td class="tnum">$460.00</td>
+    <td><span class="pill neutral">parcial</span></td>
+    <td><span class="pill neutral">fuera de tramo</span><span class="cell-sub">parcial antes de la primera carga llena</span></td>
+    <td class="muted">sin foto</td>
+    <td>a.gutierrez · 14 dic 07:55</td>
+    <td><div class="row-actions"><button type="button" class="btn sm focusable">Corregir</button></div></td>
+  </tr>
+  <tr>
+    <td class="mono">U-02</td>
+    <td class="tnum">14 dic 06:55</td>
+    <td class="tnum">30.00 L</td>
+    <td class="tnum">$750.00</td>
+    <td><span class="pill ok">lleno</span></td>
+    <td>Tramo 14 dic 07:30 → 14 dic 17:45</td>
+    <td>con foto</td>
+    <td>m.lopez · 14 dic 06:58</td>
+    <td><div class="row-actions"><button type="button" class="btn sm focusable">Corregir</button></div></td>
+  </tr>`;
+
+const TABLA_CARGAS = (opts) => {
+  const o = opts || {};
+  return `
+  <div class="panel">
+    <div class="panel-head">
+      <h3>Cargas de combustible</h3>
+      <div class="panel-tools">
+        <span class="meta">8 cargas</span>
+        ${o.owner ? '' : '<button type="button" class="btn primary focusable">＋ Capturar carga</button>'}
+      </div>
+    </div>
+    ${FILTROS_CARGAS}
+    <div class="table-wrap">
+      <table>
+        <thead><tr>
+          <th>Unidad</th><th>Hora de la carga</th><th class="r">Litros</th><th class="r">Costo</th><th>Tanque</th><th>Tramo</th><th>Foto</th><th>Captura</th><th>Acciones</th>
+        </tr></thead>
+        <tbody>${o.rows || ROWS_CARGAS}</tbody>
+      </table>
+    </div>
+    ${o.footer || `<div class="filters" style="border-bottom:0;border-top:1px solid var(--border);justify-content:center"><button type="button" class="btn sm ghost focusable">Cargar más</button></div>`}
+  </div>`;
+};
+
+const FORM_CAPTURA = (errors) => {
+  const e = errors || {};
+  return `
+  <div class="form-card">
+    <div class="drawer-head">
+      <div>
+        <h4>Nueva carga de combustible</h4>
+        <div class="hint">La captura no exige un viaje previo. No hay campo de kilometraje.</div>
+      </div>
+      <span class="who">se guardará como <b>m.lopez</b> · hora de captura del servidor</span>
+    </div>
+    <div class="form-grid">
+      <div class="field">
+        <label for="f-unit">Unidad *</label>
+        <div class="input${e.unit ? ' invalid' : ''}" id="f-unit">U-02 · GTO-7742-B</div>
+        <div class="hint">Unidades activas del catálogo.</div>
+      </div>
+      <div class="field">
+        <label for="f-time">Hora de la carga <span class="opt">(opcional)</span></label>
+        <div class="input mono${e.time ? ' invalid' : ''}" id="f-time">${e.time || 'Ahora (hora de captura)'}</div>
+        ${e.time ? `<div class="field-error">La fecha de la carga no puede ser anterior a su captura.</div>` : '<div class="hint">No puede ser anterior a la hora de captura (INV-18).</div>'}
+      </div>
+      <div class="field">
+        <label for="f-liters">Litros *</label>
+        <div class="input mono tnum${e.liters ? ' invalid' : ''}" id="f-liters" aria-invalid="${e.liters ? 'true' : 'false'}">${e.liters ? '0.00' : '42.50'}<span class="unit">L</span></div>
+        ${e.liters ? `<div class="field-error">${e.liters}</div>` : '<div class="hint">Mayor que 0 · hasta dos decimales.</div>'}
+      </div>
+      <div class="field">
+        <label for="f-cost">Costo *</label>
+        <div class="input mono tnum${e.cost ? ' invalid' : ''}" id="f-cost" aria-invalid="${e.cost ? 'true' : 'false'}">${e.cost ? '1062.505' : '1062.50'}<span class="unit">MXN</span></div>
+        ${e.cost ? `<div class="field-error">${e.cost}</div>` : '<div class="hint">Mayor que 0 en MXN · hasta dos decimales.</div>'}
+      </div>
+      <div class="field" style="grid-column:1 / -1">
+        <span class="label" id="f-full-label">Tanque lleno *</span>
+        <div class="radio-row${e.full ? ' invalid-group' : ''}" role="radiogroup" aria-labelledby="f-full-label">
+          <span class="radio${e.full ? '' : ''}" role="radio" aria-checked="false" tabindex="0"><span class="dot"></span>Lleno</span>
+          <span class="radio" role="radio" aria-checked="false" tabindex="-1"><span class="dot"></span>Parcial</span>
+        </div>
+        ${e.full ? `<div class="field-error">${e.full}</div>` : '<div class="hint">Marca si el tanque quedó lleno. No hay opción por defecto: una llena abre o cierra un tramo; una parcial se acumula en el tramo abierto.</div>'}
+      </div>
+      <div class="field">
+        <label for="f-note">Nota <span class="opt">(opcional)</span></label>
+        <textarea class="input" id="f-note" rows="3">Comprobante físico entregado por el operador.</textarea>
+        <div class="hint">Opcional · hasta 1000 caracteres. 42 / 1000</div>
+      </div>
+      <div class="field">
+        <span class="label">Fotografía del comprobante <span class="opt">(opcional)</span></span>
+        <div class="filebox">
+          <button type="button" class="btn sm focusable">Seleccionar archivo</button>
+          <span class="name">${e.photo ? 'comprobante.jpg · 1.1 MiB' : 'Ningún archivo seleccionado'}</span>
+        </div>
+        <div class="hint">JPEG, PNG o WebP · máximo 5 MiB · se adjunta después de guardar la carga. Si la foto falla, la carga se conserva.</div>
+      </div>
+    </div>
+    <div class="foot">
+      <span class="left">La hora de captura, el autor y la unidad quedan registrados. La carga no exige un viaje previo.</span>
+      <button type="button" class="btn focusable">Cancelar</button>
+      <button type="button" class="btn primary focusable">${e.saving ? 'Guardando…' : 'Guardar carga'}</button>
+    </div>
+  </div>`;
+};
+
+function drawerCorregir(frozen){
+  const lockCls = frozen ? ' disabled' : '';
+  return `
+  <div class="drawer">
+    <div class="drawer-head">
+      <div>
+        <h4>${frozen ? 'Carga de combustible' : 'Corregir carga'} <span class="mono">${frozen ? 'U-03 · GTO-9031-C' : 'U-01 · JHM-2481-A'}</span></h4>
+        <div class="who">${frozen ? 'Carga de la apertura del tramo · 13 dic 08:00' : 'Carga del 14 dic 18:20 · versión 3'}</div>
+      </div>
+      <div class="pills">
+        <span class="pill ${frozen ? 'ok' : 'neutral'}">lleno</span>
+        ${frozen ? '<span class="pill neutral">tramo firme</span>' : '<span class="pill neutral">en tramo</span>'}
+      </div>
+    </div>
+
+    ${frozen ? `
+      <div class="strip warn" style="margin-top:0;margin-bottom:12px" role="status">
+        <span class="tag">Aviso</span>
+        <span>El tramo de esta carga ya quedó firme: los litros, el costo, el tanque lleno y la hora no se pueden cambiar. La nota y la foto sí.</span>
+      </div>` : ''}
+
+    <div class="form-grid three">
+      <div class="field">
+        <label>Unidad</label>
+        <div class="input mono disabled">${frozen ? 'U-03 · GTO-9031-C' : 'U-01 · JHM-2481-A'}</div>
+        <div class="hint">La unidad de una carga no se corrige.</div>
+      </div>
+      <div class="field">
+        <label>Hora de la carga</label>
+        <div class="input mono${lockCls}">${frozen ? '13 dic 2026 08:00' : '14 dic 2026 18:20'}</div>
+      </div>
+      <div class="field">
+        <label>Litros *</label>
+        <div class="input mono tnum${lockCls}">${frozen ? '40.00' : '24.60'}<span class="unit">L</span></div>
+      </div>
+      <div class="field">
+        <label>Costo *</label>
+        <div class="input mono tnum${lockCls}">${frozen ? '1000.00' : '615.00'}<span class="unit">MXN</span></div>
+      </div>
+      <div class="field">
+        <label>Tanque lleno *</label>
+        <div class="radio-row">
+          <span class="radio on${frozen ? ' disabled' : ''}"><span class="dot"></span>Lleno</span>
+          <span class="radio${frozen ? ' disabled' : ''}"><span class="dot"></span>Parcial</span>
+        </div>
+      </div>
+      <div class="field">
+        <label>Nota <span class="opt">(opcional)</span></label>
+        <div class="input${frozen ? '' : ''}">${frozen ? 'Comprobante archivado en caja.' : 'Cargó en la salida sur.'}</div>
+        <div class="hint">${frozen ? 'La nota sí se puede corregir con autor y hora.' : 'Se conserva si no cambia.'}</div>
+      </div>
+    </div>
+
+    <h5>Fotografía del comprobante (opcional)</h5>
+    <div class="photo-box">
+      <div class="photo-thumb">Comprobante<br/><b>JPEG · 1.2 MiB</b><br/>vista previa por API autenticada</div>
+      <div>
+        <div class="photo-meta">Adjunta por <b>m.lopez · 14 dic 18:21</b> · una sola foto por carga · se sirve con sesión, sin URL pública.<br/>La foto no altera las métricas del tramo y se puede cambiar aunque el tramo esté firme.</div>
+        <div class="actions">
+          <button type="button" class="btn sm focusable">${frozen ? 'Reemplazar foto' : 'Reemplazar foto'}</button>
+          <button type="button" class="btn sm danger focusable">Retirar foto</button>
+        </div>
+      </div>
+    </div>
+
+    <h5>Revisiones</h5>
+    <ul class="timeline">
+      <li><span class="rev">v1</span><span class="act">captura</span><span>m.lopez · ${frozen ? '13 dic 08:02' : '14 dic 18:20'}</span></li>
+      ${frozen ? '' : '<li><span class="rev">v2</span><span class="act">correccion</span><span>m.lopez · 14 dic 18:32</span><span class="muted">litros 24.10 → 24.60</span></li>'}
+      <li><span class="rev">${frozen ? 'v2' : 'v3'}</span><span class="act">foto_adjuntada</span><span>m.lopez · ${frozen ? '13 dic 08:05' : '14 dic 18:34'}</span><span class="muted">hash registrado</span></li>
+    </ul>
+
+    ${frozen ? `
+    <div class="box warn" style="margin-top:12px">
+      Si una corrección intenta cambiar una métrica de un tramo firme, el servidor responde <span class="mono">409 FUEL_SEGMENT_FROZEN</span>: <b>No se guardó la corrección: el tramo al que afecta esta carga ya quedó firme. Los litros, el costo, la marca de tanque y la hora no se pueden cambiar; la nota y la foto sí.</b>
+    </div>` : `
+    <div class="strip ok" style="margin-top:12px" role="status">
+      <span class="tag">Guardado</span>
+      <span>Carga corregida: se registraron autor y hora; el tramo afectado se recalculó.</span>
+    </div>`}
+
+    <div class="foot">
+      <span class="left">${frozen ? 'Tramo firme: solo nota y foto siguen editables. La carga no se elimina.' : 'Solo se envían los campos cambiados. Guardar corrección queda deshabilitado si no hay cambios.'}</span>
+      <button type="button" class="btn focusable">Cancelar</button>
+      <button type="button" class="btn primary focusable">Guardar corrección</button>
+    </div>
+  </div>`;
+}
+
+function fleetCard(){
+  return `
+  <div class="panel">
+    <div class="panel-head">
+      <div>
+        <h3>Promedio de flota</h3>
+        <div class="meta">Contexto ponderado por kilómetros de los tramos cerrados completos</div>
+      </div>
+      <span class="pill neutral">contexto</span>
+    </div>
+    <div style="padding:14px">
+      <div style="display:flex;align-items:flex-end;gap:18px;flex-wrap:wrap">
+        <div>
+          <div class="metric k" style="border:0;padding:0;background:none;font-size:10.5px;font-weight:700;text-transform:uppercase;letter-spacing:.04em;color:var(--ink-muted)">Promedio de flota</div>
+          <div class="tnum" style="font-size:30px;font-weight:700;letter-spacing:-.02em;line-height:1.1">7.54 km/L</div>
+        </div>
+        <div class="muted" style="max-width:70ch;font-size:12.5px">Contexto ponderado por kilómetros de los tramos cerrados completos. <b>No es la vara de comparación:</b> cada unidad se compara contra su referencia.</div>
+      </div>
+      <div class="metric-grid" style="grid-template-columns:repeat(4,minmax(120px,1fr));margin-top:12px">
+        <div class="metric"><div class="k">Tramos completos</div><div class="v sm tnum">4</div><div class="s">con distancia &gt; 0</div></div>
+        <div class="metric"><div class="k">Tramos incompletos</div><div class="v sm tnum">2</div><div class="s warn">fuera del promedio · listados aparte</div></div>
+        <div class="metric"><div class="k">Kilómetros ponderados</div><div class="v sm tnum">1,794.5 km</div><div class="s">suma de tramos completos</div></div>
+        <div class="metric"><div class="k">Litros ponderados</div><div class="v sm tnum">237.84 L</div><div class="s">suma de tramos completos</div></div>
+      </div>
+    </div>
+  </div>`;
+}
+
+function tablaGlobal(){
+  return `
+  <div class="panel">
+    <div class="panel-head">
+      <h3>Por unidad</h3>
+      <div class="panel-tools"><span class="meta">5 unidades · último tramo cerrado</span></div>
+    </div>
+    ${FILTROS_GLOBAL}
+    <div class="table-wrap">
+      <table>
+        <thead><tr>
+          <th>Unidad</th><th>Referencia</th><th>Último tramo cerrado</th><th class="r">Consumo del último tramo</th><th class="r">Consumo acumulado</th><th>Desviación</th><th>Estado</th>
+        </tr></thead>
+        <tbody>
+          <tr class="sel">
+            <td class="mono">U-01<span class="cell-sub">JHM-2481-A</span></td>
+            <td class="tnum">8.10 km/L</td>
+            <td class="tnum">15 dic 18:05</td>
+            <td class="tnum">7.85 km/L</td>
+            <td class="tnum">7.85 km/L<span class="cell-sub">1 completo · 0 incompletos</span></td>
+            <td class="tnum">+3.14 %<span class="cell-sub warn">consume más</span></td>
+            <td><div class="pills"><span class="pill ok">completo</span></div></td>
+          </tr>
+          <tr>
+            <td class="mono">U-02<span class="cell-sub">GTO-7742-B</span></td>
+            <td class="tnum">7.60 km/L</td>
+            <td class="tnum">14 dic 17:45</td>
+            <td class="tnum">5.34 km/L</td>
+            <td class="muted">Sin tramos completos<span class="cell-sub">0 completos · 1 incompleto</span></td>
+            <td class="muted">No comparable<span class="cell-sub warn">tramo incompleto</span></td>
+            <td><div class="pills"><span class="pill warn">incompleto</span></div></td>
+          </tr>
+          <tr>
+            <td class="mono">U-03<span class="cell-sub">GTO-9031-C</span></td>
+            <td class="tnum">7.90 km/L</td>
+            <td class="tnum">14 dic 07:20</td>
+            <td class="tnum">8.20 km/L</td>
+            <td class="tnum">8.20 km/L<span class="cell-sub">1 completo · 1 incompleto</span></td>
+            <td class="tnum">−3.66 %<span class="cell-sub ok">consume menos</span></td>
+            <td><div class="pills"><span class="pill ok">completo</span></div></td>
+          </tr>
+          <tr>
+            <td class="mono">U-04<span class="cell-sub">JHM-1190-C</span></td>
+            <td><span class="pill warn">sin referencia</span></td>
+            <td class="tnum">14 dic 16:10</td>
+            <td class="tnum">6.90 km/L</td>
+            <td class="tnum">6.90 km/L<span class="cell-sub">1 completo · 0 incompletos</span></td>
+            <td class="muted">—<span class="cell-sub warn">comparación incompleta</span></td>
+            <td><div class="pills"><span class="pill ok">completo</span><span class="pill warn">sin referencia</span></div></td>
+          </tr>
+          <tr class="inactive">
+            <td class="mono">U-05<span class="cell-sub">JHM-3350-D</span></td>
+            <td class="tnum">7.60 km/L</td>
+            <td class="tnum">14 dic 19:10</td>
+            <td class="tnum">6.95 km/L</td>
+            <td class="tnum">6.95 km/L<span class="cell-sub">1 completo · 0 incompletos</span></td>
+            <td class="tnum">+9.35 %<span class="cell-sub warn">consume más</span></td>
+            <td><div class="pills"><span class="pill ok">completo</span><span class="pill neutral">inactiva</span></div></td>
+          </tr>
+        </tbody>
+      </table>
+    </div>
+    <div class="panel-note">Selecciona una unidad para abrir el resumen de su último tramo con <b>Abrir tramo</b>. El <b>consumo acumulado</b> es de los tramos completos de cada unidad y no se compara con la referencia ni con el promedio de flota; el promedio de flota no se copia en las filas como referencia.</div>
+  </div>`;
+}
+
+function incompletosGlobal(){
+  return `
+  <div class="panel">
+    <div class="panel-head">
+      <h3>Tramos incompletos</h3>
+      <div class="panel-tools"><span class="meta">2 tramos · fuera del promedio de flota</span></div>
+    </div>
+    <div class="panel-note warn">Se calculan, pero no son comparables a un tramo completo ni suman al promedio de flota (INV-9).</div>
+    <div class="table-wrap">
+      <table>
+        <thead><tr><th>Unidad</th><th>Periodo</th><th class="r">Litros</th><th class="r">Costo</th><th>Kilómetros</th><th>Consumo</th><th>Motivos</th><th>Estado</th></tr></thead>
+        <tbody>
+          <tr>
+            <td class="mono">U-02</td><td class="tnum">14 dic 07:30 → 14 dic 17:45</td><td class="tnum">56.40 L</td><td class="tnum">$1,410.00</td>
+            <td class="tnum">301.2 km<span class="cell-sub warn">incluye 53.2 km estimados</span></td><td class="tnum">5.34 km/L</td>
+            <td>Viaje V-51 incompleto · hueco sin estimar</td>
+            <td><span class="pill warn">incompleto</span></td>
+          </tr>
+          <tr>
+            <td class="mono">U-03</td><td class="tnum">12 dic 07:40 → 12 dic 18:20</td><td class="tnum">49.80 L</td><td class="tnum">$1,245.00</td>
+            <td class="tnum">322.0 km</td><td class="tnum">6.47 km/L</td>
+            <td>Viaje sin veredicto de continuidad</td>
+            <td><span class="pill warn">incompleto</span></td>
+          </tr>
+        </tbody>
+      </table>
+    </div>
+  </div>`;
+}
+
+const VIEWS = {
+  tramos: () => shell({
+    role:'Supervisor', crumb:'Supervisor › Combustible › Tramos',
+    body: `${pageHead('Supervisor')}${tabsRow('tramos')}${TABLA_TRAMOS}${PANEL_INCOMPLETOS({style:'margin-top:14px'})}`
+  }),
+
+  'detalle-completo': () => shell({
+    role:'Supervisor', crumb:'Supervisor › Combustible › Tramos',
+    body: `${pageHead('Supervisor')}${tabsRow('tramos')}
+      <div class="panel">
+        <div class="panel-head"><h3>Tramos de consumo</h3><div class="panel-tools"><span class="meta">Abiertos y cerrados · 4 visibles</span></div></div>
+        ${FILTROS_TRAMOS}
+        <div class="table-wrap"><table>
+          <thead><tr><th>Unidad</th><th>Periodo</th><th class="r">Litros</th><th class="r">Costo</th><th>Kilómetros</th><th>Consumo</th><th>Referencia</th><th>Desviación</th><th>Estado</th></tr></thead>
+          <tbody>${ROW_TRAMOS}</tbody>
+        </table></div>
+        ${drawerCompleto('Supervisor')}
+      </div>`
+  }),
+
+  'detalle-incompleto': () => shell({
+    role:'Supervisor', crumb:'Supervisor › Combustible › Tramos',
+    body: `${pageHead('Supervisor')}${tabsRow('tramos')}
+      <div class="panel">
+        <div class="panel-head"><h3>Tramos incompletos</h3><div class="panel-tools"><span class="meta">2 tramos · fuera del promedio de flota</span></div></div>
+        <div class="panel-note warn">Se calculan, pero no son comparables a un tramo completo ni entran al promedio de flota (INV-9). Se listan aparte.</div>
+        <div class="table-wrap"><table>
+          <thead><tr><th>Unidad</th><th>Periodo</th><th class="r">Litros</th><th class="r">Costo</th><th>Kilómetros</th><th>Consumo</th><th>Motivos</th><th>Estado</th></tr></thead>
+          <tbody>
+            <tr class="sel">
+              <td class="mono">U-02<span class="cell-sub">GTO-7742-B</span></td>
+              <td class="tnum">14 dic 07:30 → 14 dic 17:45</td><td class="tnum">56.40 L</td><td class="tnum">$1,410.00</td>
+              <td class="tnum">301.2 km<span class="cell-sub warn">incluye 53.2 km estimados · 12.2 km sin estimar</span></td>
+              <td class="tnum">5.34 km/L</td><td>Viaje V-51 con veredicto incompleto · hueco sin estimar</td>
+              <td><div class="pills"><span class="pill neutral">cerrado</span><span class="pill warn">incompleto</span><span class="pill neutral">en conciliación</span></div></td>
+            </tr>
+            <tr>
+              <td class="mono">U-03<span class="cell-sub">GTO-9031-C</span></td>
+              <td class="tnum">12 dic 07:40 → 12 dic 18:20</td><td class="tnum">49.80 L</td><td class="tnum">$1,245.00</td><td class="tnum">322.0 km</td><td class="tnum">6.47 km/L</td>
+              <td>Viaje sin veredicto de continuidad</td><td><div class="pills"><span class="pill neutral">cerrado</span><span class="pill warn">incompleto</span><span class="pill neutral">firme</span></div></td>
+            </tr>
+          </tbody>
+        </table></div>
+        ${drawerIncompleto()}
+      </div>`
+  }),
+
+  'sin-referencia': () => shell({
+    role:'Supervisor', crumb:'Supervisor › Combustible › Tramos',
+    body: `${pageHead('Supervisor')}${tabsRow('tramos')}
+      <div class="panel">
+        <div class="panel-head"><h3>Tramos de consumo</h3><div class="panel-tools"><span class="meta">Abiertos y cerrados · 4 visibles</span></div></div>
+        ${FILTROS_TRAMOS}
+        <div class="table-wrap"><table>
+          <thead><tr><th>Unidad</th><th>Periodo</th><th class="r">Litros</th><th class="r">Costo</th><th>Kilómetros</th><th>Consumo</th><th>Referencia</th><th>Desviación</th><th>Estado</th></tr></thead>
+          <tbody>
+            <tr>
+              <td class="mono">U-03<span class="cell-sub">GTO-9031-C</span></td><td class="tnum">15 dic 08:15<span class="cell-sub">desde 15 dic 08:15 · abierto</span></td>
+              <td class="tnum">31.20 L</td><td class="tnum">$780.00</td><td class="tnum muted">—</td><td class="tnum muted">—</td><td class="tnum muted">—</td><td class="muted">Se calcula al cerrar</td><td><span class="pill neutral">abierto</span></td>
+            </tr>
+            <tr>
+              <td class="mono">U-01<span class="cell-sub">JHM-2481-A</span></td><td class="tnum">14 dic 09:10 → 15 dic 18:05</td><td class="tnum">78.85 L</td><td class="tnum">$1,971.25</td>
+              <td class="tnum">619.0 km<span class="cell-sub warn">incluye 13.6 km estimados</span></td><td class="tnum">7.85 km/L</td><td class="tnum">8.10 km/L</td><td class="tnum">+3.14 %<span class="cell-sub warn">consume más</span></td>
+              <td><div class="pills"><span class="pill neutral">cerrado</span><span class="pill ok">completo</span><span class="pill neutral">en conciliación</span></div></td>
+            </tr>
+            <tr class="sel">
+              <td class="mono">U-04<span class="cell-sub">JHM-1190-C</span></td><td class="tnum">13 dic 07:30 → 14 dic 16:10</td><td class="tnum">52.15 L</td><td class="tnum">$1,303.75</td>
+              <td class="tnum">359.8 km</td><td class="tnum">6.90 km/L</td><td><span class="pill warn">sin referencia</span></td><td class="muted">Comparación incompleta</td>
+              <td><div class="pills"><span class="pill neutral">cerrado</span><span class="pill ok">completo</span><span class="pill warn">sin referencia</span></div></td>
+            </tr>
+          </tbody>
+        </table></div>
+        ${drawerSinReferencia()}
+      </div>`
+  }),
+
+  cargas: () => shell({
+    role:'Supervisor', crumb:'Supervisor › Combustible › Cargas',
+    body: `${pageHead('Supervisor')}${tabsRow('cargas')}${TABLA_CARGAS()}`
+  }),
+
+  capturar: () => shell({
+    role:'Supervisor', crumb:'Supervisor › Combustible › Cargas',
+    body: `${pageHead('Supervisor')}${tabsRow('cargas')}
+      <div class="panel">
+        <div class="panel-head"><h3>Cargas de combustible</h3><div class="panel-tools"><span class="meta">8 cargas</span><button type="button" class="btn primary focusable" aria-pressed="true">＋ Capturar carga</button></div></div>
+        ${FORM_CAPTURA({})}
+        <div class="table-wrap"><table>
+          <thead><tr><th>Unidad</th><th>Hora de la carga</th><th class="r">Litros</th><th class="r">Costo</th><th>Tanque</th><th>Tramo</th><th>Foto</th><th>Captura</th><th>Acciones</th></tr></thead>
+          <tbody>
+            <tr><td class="mono">U-01</td><td class="tnum">15 dic 18:05</td><td class="tnum">34.00 L</td><td class="tnum">$850.00</td><td><span class="pill ok">lleno</span></td><td>En tramo</td><td>con foto</td><td>m.lopez · 15 dic 18:07</td><td><button type="button" class="btn sm focusable">Corregir</button></td></tr>
+            <tr><td class="mono">U-01</td><td class="tnum">15 dic 08:40</td><td class="tnum">20.25 L</td><td class="tnum">$506.25</td><td><span class="pill neutral">parcial</span></td><td>En tramo</td><td class="muted">sin foto</td><td>m.lopez · 15 dic 08:42</td><td><button type="button" class="btn sm focusable">Corregir</button></td></tr>
+          </tbody>
+        </table></div>
+      </div>`
+  }),
+
+  errores: () => shell({
+    role:'Supervisor', crumb:'Supervisor › Combustible › Cargas',
+    body: `${pageHead('Supervisor')}${tabsRow('cargas')}
+      <div class="strip danger" role="alert" style="margin-top:14px">
+        <span class="tag">Error</span>
+        <span><b>No se guardó la carga:</b> revisa los campos marcados. La fecha de la carga es anterior a su captura; los valores capturados y la foto seleccionada se conservan.</span>
+      </div>
+      <div class="panel" style="margin-top:12px">
+        <div class="panel-head"><h3>Cargas de combustible</h3><div class="panel-tools"><span class="meta">8 cargas</span><button type="button" class="btn primary focusable">＋ Capturar carga</button></div></div>
+        ${FORM_CAPTURA({
+          liters:'Los litros deben ser mayores que cero.',
+          cost:'Usa hasta dos decimales en el costo.',
+          full:'Marca si el tanque quedó lleno o parcial.',
+          time:'14 dic 2026 08:10',
+          photo:true
+        })}
+        <div class="table-wrap"><table><thead><tr><th>Unidad</th><th>Hora de la carga</th><th class="r">Litros</th><th class="r">Costo</th><th>Tanque</th><th>Tramo</th><th>Foto</th><th>Captura</th><th>Acciones</th></tr></thead>
+        <tbody><tr><td class="mono">U-01</td><td class="tnum">15 dic 18:05</td><td class="tnum">34.00 L</td><td class="tnum">$850.00</td><td><span class="pill ok">lleno</span></td><td>En tramo</td><td>con foto</td><td>m.lopez · 15 dic 18:07</td><td><button type="button" class="btn sm focusable">Corregir</button></td></tr></tbody></table></div>
+      </div>`
+  }),
+
+  corregir: () => shell({
+    role:'Supervisor', crumb:'Supervisor › Combustible › Cargas',
+    body: `${pageHead('Supervisor')}${tabsRow('cargas')}
+      <div class="panel" style="margin-top:14px">
+        <div class="panel-head"><h3>Cargas de combustible</h3><div class="panel-tools"><span class="meta">8 cargas</span><button type="button" class="btn primary focusable">＋ Capturar carga</button></div></div>
+        ${FILTROS_CARGAS}
+        <div class="table-wrap"><table>
+          <thead><tr><th>Unidad</th><th>Hora de la carga</th><th class="r">Litros</th><th class="r">Costo</th><th>Tanque</th><th>Tramo</th><th>Foto</th><th>Captura</th><th>Acciones</th></tr></thead>
+          <tbody>
+            <tr><td class="mono">U-01</td><td class="tnum">15 dic 18:05</td><td class="tnum">34.00 L</td><td class="tnum">$850.00</td><td><span class="pill ok">lleno</span></td><td>En tramo</td><td>con foto</td><td>m.lopez · 15 dic 18:07</td><td><button type="button" class="btn sm focusable">Corregir</button></td></tr>
+            <tr class="sel"><td class="mono">U-01</td><td class="tnum">14 dic 18:20</td><td class="tnum">24.60 L</td><td class="tnum">$615.00</td><td><span class="pill neutral">parcial</span></td><td>En tramo</td><td>con foto</td><td>m.lopez · 14 dic 18:20<span class="cell-sub">Corregida 14 dic 18:32</span></td><td><button type="button" class="btn sm focusable">Corregir</button></td></tr>
+            <tr><td class="mono">U-01</td><td class="tnum">14 dic 09:10</td><td class="tnum">42.00 L</td><td class="tnum">$1,050.00</td><td><span class="pill ok">lleno</span></td><td>En tramo</td><td>con foto</td><td>m.lopez · 14 dic 09:12</td><td><button type="button" class="btn sm focusable">Corregir</button></td></tr>
+          </tbody>
+        </table></div>
+        ${drawerCorregir(false)}
+      </div>`
+  }),
+
+  firme: () => shell({
+    role:'Supervisor', crumb:'Supervisor › Combustible › Cargas',
+    body: `${pageHead('Supervisor')}${tabsRow('cargas')}
+      <div class="panel" style="margin-top:14px">
+        <div class="panel-head"><h3>Cargas de combustible</h3><div class="panel-tools"><span class="meta">8 cargas</span><button type="button" class="btn primary focusable">＋ Capturar carga</button></div></div>
+        ${FILTROS_CARGAS}
+        <div class="table-wrap"><table>
+          <thead><tr><th>Unidad</th><th>Hora de la carga</th><th class="r">Litros</th><th class="r">Costo</th><th>Tanque</th><th>Tramo</th><th>Foto</th><th>Captura</th><th>Acciones</th></tr></thead>
+          <tbody>
+            <tr class="sel"><td class="mono">U-03</td><td class="tnum">13 dic 08:00</td><td class="tnum">40.00 L</td><td class="tnum">$1,000.00</td><td><span class="pill ok">lleno</span></td><td>Tramo 13 dic 08:00 → 14 dic 07:20<span class="cell-sub">firme</span></td><td>con foto</td><td>m.lopez · 13 dic 08:02</td><td><button type="button" class="btn sm focusable">Corregir</button></td></tr>
+            <tr><td class="mono">U-01</td><td class="tnum">15 dic 18:05</td><td class="tnum">34.00 L</td><td class="tnum">$850.00</td><td><span class="pill ok">lleno</span></td><td>En tramo</td><td>con foto</td><td>m.lopez · 15 dic 18:07</td><td><button type="button" class="btn sm focusable">Corregir</button></td></tr>
+          </tbody>
+        </table></div>
+        ${drawerCorregir(true)}
+      </div>`
+  }),
+
+  global: () => shell({
+    role:'Supervisor', crumb:'Supervisor › Combustible › Vista global',
+    body: `${pageHead('Supervisor')}${tabsRow('global')}${fleetCard()}${tablaGlobal()}${incompletosGlobal()}`
+  }),
+
+  dueno: () => shell({
+    role:'Dueño', crumb:'Dueño › Combustible › Vista global', user:'d.ramirez',
+    body: `${pageHead('Dueño','<span class="pill neutral">solo lectura</span>')}${tabsRow('global', null, false)}${fleetCard()}${tablaGlobal()}${incompletosGlobal()}`
+  }),
+
+  cargando: () => shell({
+    role:'Supervisor', crumb:'Supervisor › Combustible › Tramos',
+    body: `${pageHead('Supervisor')}${tabsRow('tramos', null, false)}
+      <div class="panel">
+        <div class="panel-head"><h3>Tramos de consumo</h3><div class="panel-tools"><span class="meta">Cargando…</span></div></div>
+        ${FILTROS_TRAMOS}
+        <div class="table-wrap"><table>
+          <thead><tr><th>Unidad</th><th>Periodo</th><th class="r">Litros</th><th class="r">Costo</th><th>Kilómetros</th><th>Consumo</th><th>Referencia</th><th>Desviación</th><th>Estado</th></tr></thead>
+          <tbody>
+            ${[0,1,2,3].map(()=>`<tr>${[46,72,42,46,56,44,48,44,54].map(w=>`<td><div class="skeleton" style="width:${w}%"></div></td>`).join('')}</tr>`).join('')}
+          </tbody>
+        </table></div>
+      </div>`
+  }),
+
+  vacio: () => shell({
+    role:'Supervisor', crumb:'Supervisor › Combustible › Cargas',
+    body: `${pageHead('Supervisor')}${tabsRow('cargas', {cargas:0})}
+      <div class="panel">
+        <div class="panel-head"><h3>Cargas de combustible</h3><div class="panel-tools"><span class="meta">0 cargas</span><button type="button" class="btn primary focusable">＋ Capturar carga</button></div></div>
+        <div class="empty">
+          <div class="big">Sin cargas de combustible.</div>
+          <div class="small">Captura la primera carga cuando la unidad llene el tanque; no necesita un viaje previo. La captura registra litros, costo en MXN, marca de tanque lleno y hora; la foto y la nota son opcionales.</div>
+          <button type="button" class="btn primary focusable">＋ Capturar carga</button>
+        </div>
+      </div>`
+  }),
+
+  'sin-permiso': () => shell({
+    role:'Administrador', crumb:'Administrador › Combustible', user:'r.ortega',
+    body: `<div class="page-head">
+        <div>
+          <h1>Combustible</h1>
+          <p>El administrador no captura ni consulta cargas operativas; solo administra la referencia de rendimiento por unidad en Catálogos operativos › Unidades.</p>
+        </div>
+        <div class="head-meta"><span class="pill neutral">acceso restringido por rol</span></div>
+      </div>
+      <div class="panel" style="margin-top:16px">
+        <div class="empty">
+          <div class="big">Esta sección no está disponible para tu rol.</div>
+          <div class="small">La URL directa de <span class="mono">/combustible</span> redirige al inicio del rol. La referencia de rendimiento se captura en <b>Catálogos operativos › Unidades</b> en litros por 100 km; ningún otro rol la edita.</div>
+          <button type="button" class="btn primary focusable">Ir a Catálogos operativos</button>
+        </div>
+      </div>`
+  })
+};
+
+const CAPTIONS = {
+  tramos: '<b>W1.</b> Lista de tramos con estado <b>abierto</b>/<b>cerrado</b> y completitud; los <b>incompletos se listan aparte</b>, con la nota de que no son comparables ni entran al promedio de flota. Consumo y referencia en <b>km/L</b>; desviación con dirección; km estimados marcados. <span class="ids">E04-REQ-56 · 63 · 64 · 65 · 69..72 · 73</span>',
+  'detalle-completo': '<b>W2.</b> Detalle de tramo: totales sin la llena de apertura, cargas por rol, <b>Reparto del tramo</b> por viaje con <b>(reparto del tramo)</b> en litros y costo, pieza de viaje partido por carga llena, km estimados y huecos. Referencia conservada al evaluar. <span class="ids">E04-REQ-30..33 · 40..45 · 48..49 · 66 · 75 · INV-7</span>',
+  'detalle-incompleto': '<b>W3.</b> Tramo incompleto: píldora con motivos, <b>No comparable</b> sin desviación, fuera del promedio y listado aparte; hueco estimado marcado y hueco sin estimar explícito. <span class="ids">E04-REQ-46..52 · 71 · 72 · INV-9</span>',
+  'sin-referencia': '<b>W4.</b> Unidad sin referencia: píldora <b>sin referencia</b>, comparación incompleta y sin desviación; el consumo puede mostrarse. <span class="ids">E04-REQ-67 · 68 · INV-9</span>',
+  cargas: '<b>W5.</b> Lista de cargas: marca lleno/parcial, pertenencia al tramo, parcial <b>fuera de tramo</b>, foto, captura y corrección; el botón de captura solo existe para el supervisor. <span class="ids">E04-REQ-04 · 12..25 · 34</span>',
+  capturar: '<b>W6.</b> Captura en línea sin viaje previo ni kilometraje: litros y costo con dos decimales, <b>tanque lleno sin opción por defecto</b>, hora opcional no retroactiva, nota y foto opcionales; la foto se adjunta después de guardar. <span class="ids">E04-REQ-04 · 12..21 · INV-18</span>',
+  errores: '<b>W7.</b> Errores de campo simultáneos y franja de operación: litros, decimales del costo, tanque sin marcar y fecha retroactiva (<span class="mono">FUEL_LOAD_RETROACTIVE</span>); nada se vacía y el archivo se conserva. <span class="ids">E04-REQ-13 · 14 · 15 · 19 · INV-18</span>',
+  corregir: '<b>W8.</b> Detalle y corrección de carga: unidad solo lectura, campos parciales, foto opcional con adjuntar/reemplazar/retirar y línea de tiempo de revisiones; al guardar se registra autor y hora y recalcula el tramo. <span class="ids">E04-REQ-16 · 22..25</span>',
+  firme: '<b>W9.</b> Tramo firme: hora, litros, costo y tanque bloqueados; la nota y la foto sí se editan. El <span class="mono">409 FUEL_SEGMENT_FROZEN</span> es la última defensa. <span class="ids">E04-REQ-22 · 23 · 24 · 55 · AD-44</span>',
+  global: '<b>W10.</b> Vista global con <b>últimos 30 días</b> por defecto (editables; Limpiar filtros muestra todo): promedio de flota como <b>contexto</b> ponderado por km, nunca como vara; por unidad el último tramo cerrado contra su referencia y el <b>consumo acumulado</b> de sus tramos completos con conteos; tramos incompletos listados aparte y fuera del promedio. <span class="ids">E04-REQ-57 · 69..72 · 74 · decisiones dueño 2026-12-15</span>',
+  dueno: '<b>W11.</b> Dueño: entrada <b>Combustible</b> en su navegación y <b>Vista global</b> por defecto (últimos 30 días, con consumo acumulado); promedio de flota como contexto, último tramo cerrado por unidad contra su referencia, incompletos aparte. Las tres pestañas y el detalle son los mismos en <b>solo lectura</b>, sin captura, corrección ni foto ni edición de referencia. <span class="ids">E04-REQ-57 · 10 · 61 · 69..72</span>',
+  cargando: '<b>W12.</b> Carga inicial: esqueletos por fila, pestañas y barra lateral operables, sin bloquear la navegación. <span class="ids">estado «carga inicial» del sistema</span>',
+  vacio: '<b>W13.</b> Vacío: el conteo es 0, explica qué es una carga y ofrece el siguiente paso del supervisor sin exigir viaje previo. El vacío de Tramos explica que una llena abre y la siguiente cierra. <span class="ids">estado «vacío operativo» · E04-REQ-04</span>',
+  'sin-permiso': '<b>W14.</b> Sin permiso: el administrador no ve Combustible en su navegación y la URL directa lo redirige; solo administra la referencia en Catálogos operativos › Unidades. El operador no tiene ruta web. <span class="ids">E04-REQ-10 · 11 · 61</span>'
+};
+
+let current = 'tramos';
+function render(key){
+  current = key;
+  document.getElementById('root').innerHTML = `<div class="wrap">${VIEWS[key]()}</div><p class="caption">${CAPTIONS[key]}</p>`;
+  document.querySelectorAll('.review button[data-target]').forEach(b => b.setAttribute('aria-pressed', String(b.dataset.target === key)));
+  const frame = document.getElementById('frame');
+  const toggle = document.getElementById('toggle-side');
+  if (toggle && frame) toggle.addEventListener('click', () => frame.classList.toggle('collapsed'));
+  document.querySelectorAll('[data-tab]').forEach(btn => btn.addEventListener('click', () => render(btn.dataset.tab)));
+  window.scrollTo({top:0});
+}
+document.querySelectorAll('.review button[data-target]').forEach(b => b.addEventListener('click', () => render(b.dataset.target)));
+document.getElementById('theme-toggle').addEventListener('click', (event) => {
+  const night = document.documentElement.getAttribute('data-theme') === 'night';
+  document.documentElement.setAttribute('data-theme', night ? 'day' : 'night');
+  event.currentTarget.textContent = night ? 'Modo Noche' : 'Modo Día';
+  event.currentTarget.setAttribute('aria-pressed', String(!night));
+});
+render('tramos');
+</script>
+</body>
+</html>

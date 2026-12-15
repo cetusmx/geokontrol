@@ -6,7 +6,7 @@ version: 1.0.0
 category: ux-product
 status: final
 created: "2026-12-06"
-updated: "2026-12-06"
+updated: "2026-12-15"
 sources:
   - "_bmad-output/initiative-geokontrol/initiative-geokontrol.md"
   - "_bmad-output/initiative-geokontrol/prd-geokontrol/prd-geokontrol.md"
@@ -42,11 +42,11 @@ sources:
 
 ## Information architecture
 
-- Arquitectura separada por permisos de rol (`AD-14` / `D-11`) con proporción unificada **40% panel operativo / 60% mapa** para los roles operativos/auditoría, menú lateral ocultable en Supervisor y Dueño, y vista administrativa dedicada sin mapa para Administrador — contrato completo en [EXPERIENCE.md#information-architecture](EXPERIENCE.md#information-architecture).
+- Arquitectura separada por permisos de rol (`AD-14` / `D-11`) con proporción unificada **40% panel operativo / 60% mapa** para los roles operativos/auditoría, menú lateral ocultable en Supervisor y Dueño, superficies sin mapa a ancho completo con barra lateral ocultable (Combustible, `E04`), y vista administrativa dedicada sin mapa para Administrador, con el campo de referencia de rendimiento por unidad en la pestaña `Unidades` del catálogo (`E09`/`E04`) — contrato completo en [EXPERIENCE.md#information-architecture](EXPERIENCE.md#information-architecture).
 
 ## Component and state patterns
 
-- Patrón Maestro-Detalle desplegable en línea, franja de avisos exclusiva en tablero (`D-8`), tres resultados excluyentes de pin (`AD-12`), cola offline móvil (`INV-14`) y marcación explícita de reparto (`INV-7`) e incompletitud (`INV-9`) — ver [EXPERIENCE.md#component-patterns](EXPERIENCE.md#component-patterns) y [EXPERIENCE.md#state-patterns](EXPERIENCE.md#state-patterns).
+- Patrón Maestro-Detalle desplegable en línea, franja de avisos exclusiva en tablero (`D-8`), tres resultados excluyentes de pin (`AD-12`), cola offline móvil (`INV-14`), marcación explícita de reparto (`INV-7`) e incompletitud (`INV-9`), captura independiente de carga con marca de tanque lleno y comprobante opcional, `sin referencia` y kilómetros estimados (`E04`) — ver [EXPERIENCE.md#component-patterns](EXPERIENCE.md#component-patterns) y [EXPERIENCE.md#state-patterns](EXPERIENCE.md#state-patterns).
 
 ## Interaction and accessibility
 
@@ -68,4 +68,4 @@ sources:
 | Tema pendiente | Responsable | Cuándo se retoma |
 |---|---|---|
 | Logotipo corporativo e identidad completa de marca | Usuario / Diseño (`brand-identity`) | Cuando se decida crear la marca definitiva; mientras tanto opera con *Geokontrol*. |
-| Confirmar en detalle qué vistas secundarias de `E02`, `E04`, `E06` y `E07` sin mapa ocupan ancho completo vs `40/60` | Diseño (`ux-epic`) | Al abrir cada épica correspondiente. |
+| Confirmar en detalle qué vistas secundarias de `E02`, `E06` y `E07` sin mapa ocupan ancho completo vs `40/60` | Diseño (`ux-epic`) | Al abrir cada épica correspondiente; `E04` queda resuelto en `ux-epic-combustible`: Combustible sin mapa usa ancho completo con barra lateral ocultable. |

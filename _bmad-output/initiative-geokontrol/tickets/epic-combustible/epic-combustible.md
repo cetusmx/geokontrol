@@ -14,6 +14,9 @@ companions:
   - "_bmad-output/initiative-geokontrol/arch-spine-geokontrol/arch-spine-geokontrol.md"
   - "_bmad-output/initiative-geokontrol/tickets/epic-combustible/arch-epic-combustible/arch-epic-combustible.md"
   - "_bmad-output/initiative-geokontrol/tickets/epic-combustible/arch-epic-combustible/contract.yaml"
+  - "_bmad-output/initiative-geokontrol/tickets/epic-combustible/ux-epic-combustible/ux-epic-combustible.md"
+  - "_bmad-output/initiative-geokontrol/tickets/epic-combustible/ux-epic-combustible/EXPERIENCE.md"
+  - "_bmad-output/initiative-geokontrol/ux-system-geokontrol/DESIGN.md"
 after: []
 refined: true
 risk: medium
@@ -155,3 +158,9 @@ El dueño y el supervisor cuentan con tramos cerrados entre cargas llenas y cons
 - [contract - `_bmad-output/initiative-geokontrol/tickets/epic-combustible/arch-epic-combustible/contract.yaml`, 24 DTOs y 14 endpoints]
 
 - Decision: 2026-12-15 — Adoptado rch-epic-combustible (v1, final) con su contract.yaml (24 DTOs, 14 endpoints): decisiones AD-42..AD-54, migraciones propuestas 202612150001..005 y nueve códigos FUEL_* nuevos; el diseño cubre los 75 requisitos y el sustrato de OKR-2. Quedan como supuestos no bloqueantes A-E04-1..7 en el diseño. Las enmiendas a la espina (AD-6, AD-25, Contract Index, nota AD-11/AD-13) y la nota obsoleta de E02 quedan pendientes del arquitecto y anotadas en deferred-work.md.
+
+- [ux-epic - `_bmad-output/initiative-geokontrol/tickets/epic-combustible/ux-epic-combustible/ux-epic-combustible.md`, pantallas, flujos, estados y preguntas cerradas]
+- [experience - `_bmad-output/initiative-geokontrol/tickets/epic-combustible/ux-epic-combustible/EXPERIENCE.md`, contrato de experiencia y mapa de requisitos]
+- [mockups - `_bmad-output/initiative-geokontrol/tickets/epic-combustible/ux-epic-combustible/mockups/combustible-1.html` y `unidades-referencia.html`]
+
+- Decision: 2026-12-15 - Adoptado `ux-epic-combustible` (final) con su `EXPERIENCE.md` y dos mockups promovidos; el sistema UX quedó actualizado (superficie Combustible para supervisor y dueño, dos unidades en dos pantallas, fuera la captura de odómetro y las salidas encadenadas). Preguntas del dueño cerradas en el UX: Vista global abre en últimos 30 días (Mexico/Mexico_City), columna Consumo acumulado por unidad, el supervisor conserva la Vista global completa y la hora de carga opcional admite una hora posterior a la captura sin tope (solo se rechaza la anterior, INV-18).
