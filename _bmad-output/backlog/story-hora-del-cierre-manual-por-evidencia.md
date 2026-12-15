@@ -59,3 +59,5 @@ Verify: un viaje que vuelve a las 17:03 y se cierra a mano a las 23:00 sin indic
 - Decisión del dueño del 2026-12-14 (H-28, opción A): la hora por defecto del cierre manual es la del regreso evidenciado; la explícita manda.
 - La hora del evento de despacho (`trip_closed`) sigue siendo la del acto: el autor del cierre y el momento en que lo hizo no se pierden.
 - Cierre por el operador desde la app del conductor: idea del dueño del 2026-12-14, anotada como pregunta abierta de E03, fuera de esta historia.
+
+- Decision: 2026-12-14 — cerrado en `done` sobre `5ec7944`. Verificación propia: `loadLatestCorralonReturn` dentro de `closeTrip` solo para cierre manual sin `closedAt` (última `entrada` con `origin_time > started_at` y `<= now`, o `now`); el diff fuera de `closing.ts` son comentarios actualizados en esquema, ruta, web y despacho, sin cambio de contrato; `@geokontrol/telemetry` 194/194, `@geokontrol/worker` 60/60 y `@geokontrol/api` 302/302 a las 18:5x, con la comparación de veredicto contra el cierre automático en verde. Sin diferidos nuevos.

@@ -3,7 +3,7 @@ title: 'El cierre manual sin hora usa la hora del regreso'
 type: feature
 ticket: 'story-hora-del-cierre-manual-por-evidencia'
 created: '2026-12-14'
-status: built
+status: done
 baseline_revision: '398dcdea986e65c4e60ee4156d480b6edc28747c'
 route: oneshot
 route_source: auto
