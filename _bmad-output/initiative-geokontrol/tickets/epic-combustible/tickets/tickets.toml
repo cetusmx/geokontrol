@@ -1,0 +1,137 @@
+# Desglose de E04: Combustible (`tickets/tickets.toml`)
+# Orden de la tabla = orden de construcción (1 -> 4). El corte sale verbatim del
+# "Chunky story slice map" de `prd-epic-combustible` v1.3.0 y del diseño
+# `arch-epic-combustible` (AD-42 a AD-54): cuatro historias por recorrido de punta a punta.
+# La numeración `E04-REQ-01..75` vive en el ticket de la épica y cada entrada apunta a los suyos.
+# La 1 captura cargas; la 2 calcula tramos y reparto; la 3 cubre viajes incompletos y
+# reconciliación; la 4 referencia, comparación y vistas por rol.
+
+[[entry]]
+id = 1
+type = "story"
+title = "Salida a cargar, captura y corrección de la carga"
+description = "El supervisor crea desde despacho el viaje sin entregas con una única parada de gasolinera del catálogo y su ciclo normal, y captura cargas de combustible cuando lo decide sin exigir viaje previo, con litros, costo en MXN, marca de tanque lleno, foto y nota opcionales y corrección con autor y hora; el operador y el administrador no capturan."
+verify = "Una carga capturada por el supervisor sin viaje previo queda guardada con autor y hora; una fecha anterior a la captura se rechaza; la corrección guarda autor y hora y recalcula el tramo; un rol sin permiso recibe rechazo."
+covers = ["E04-REQ-01", "E04-REQ-02", "E04-REQ-03", "E04-REQ-04", "E04-REQ-05", "E04-REQ-06", "E04-REQ-07", "E04-REQ-08", "E04-REQ-09", "E04-REQ-10", "E04-REQ-11", "E04-REQ-12", "E04-REQ-13", "E04-REQ-14", "E04-REQ-15", "E04-REQ-16", "E04-REQ-17", "E04-REQ-18", "E04-REQ-19", "E04-REQ-20", "E04-REQ-21", "E04-REQ-22", "E04-REQ-23", "E04-REQ-24", "E04-REQ-25"]
+invariants = ["INV-15", "INV-18"]
+context = [
+  "_bmad-output/initiative-geokontrol/tickets/epic-combustible/epic-combustible.md",
+  "_bmad-output/initiative-geokontrol/tickets/epic-combustible/prd-epic-combustible/prd-epic-combustible.md",
+  "_bmad-output/initiative-geokontrol/tickets/epic-combustible/arch-epic-combustible/arch-epic-combustible.md",
+  "_bmad-output/initiative-geokontrol/tickets/epic-combustible/arch-epic-combustible/contract.yaml",
+  "_bmad-output/initiative-geokontrol/tickets/epic-combustible/ux-epic-combustible/EXPERIENCE.md",
+  "_bmad-output/initiative-geokontrol/tickets/epic-combustible/ux-epic-combustible/mockups/combustible-1.html",
+  "_bmad-output/initiative-geokontrol/ux-system-geokontrol/DESIGN.md",
+  "_bmad-output/initiative-geokontrol/ux-system-geokontrol/EXPERIENCE.md",
+]
+references = [
+  "parent - _bmad-output/initiative-geokontrol/tickets/epic-combustible/epic-combustible.md, section Requirements (E04-REQ-01..25)",
+  "prd-epic - _bmad-output/initiative-geokontrol/tickets/epic-combustible/prd-epic-combustible/prd-epic-combustible.md, sections E04-UJ-1 y Requirements",
+  "architecture - _bmad-output/initiative-geokontrol/tickets/epic-combustible/arch-epic-combustible/arch-epic-combustible.md, sections story-seam-contracts, invariants-and-decisions (AD-42, AD-43, AD-51)",
+  "contract - _bmad-output/initiative-geokontrol/tickets/epic-combustible/arch-epic-combustible/contract.yaml, grupos de cargas, fotos y constants",
+  "design - _bmad-output/initiative-geokontrol/tickets/epic-combustible/ux-epic-combustible/EXPERIENCE.md, sections Screens and surfaces, State patterns",
+  "mockup - _bmad-output/initiative-geokontrol/tickets/epic-combustible/ux-epic-combustible/mockups/combustible-1.html (Cargas, captura, corrección, errores)",
+]
+after = ["epic-agrupacion-y-asignacion"]
+hitl = false
+risk = "medium"
+refine = true
+
+[[entry]]
+id = 2
+type = "story"
+title = "Tramo de llena a llena y reparto por viaje"
+description = "Una carga llena abre un tramo y la siguiente lo cierra acumulando las parciales intermedias; sus litros y su costo se reparten entre los viajes con arranque real en el intervalo, de todos los tipos, en proporción a sus kilómetros de telemetría, con viaje partido si una llena ocurre a mitad y la atribución marcada como reparto del tramo."
+verify = "Dos cargas llenas cierran un tramo con la suma de parciales más la llena de cierre sin la de apertura, reparten sus litros y costo entre los viajes del intervalo en proporción a sus kilómetros y la atribución se muestra como «reparto del tramo»."
+covers = ["E04-REQ-26", "E04-REQ-27", "E04-REQ-28", "E04-REQ-29", "E04-REQ-30", "E04-REQ-31", "E04-REQ-32", "E04-REQ-33", "E04-REQ-34", "E04-REQ-35", "E04-REQ-36", "E04-REQ-37", "E04-REQ-38", "E04-REQ-39", "E04-REQ-40", "E04-REQ-41", "E04-REQ-42", "E04-REQ-43", "E04-REQ-44", "E04-REQ-45", "E04-REQ-46", "E04-REQ-75"]
+okrs = ["OKR-2"]
+invariants = ["INV-7", "INV-9", "INV-15"]
+context = [
+  "_bmad-output/initiative-geokontrol/tickets/epic-combustible/epic-combustible.md",
+  "_bmad-output/initiative-geokontrol/tickets/epic-combustible/prd-epic-combustible/prd-epic-combustible.md",
+  "_bmad-output/initiative-geokontrol/tickets/epic-combustible/arch-epic-combustible/arch-epic-combustible.md",
+  "_bmad-output/initiative-geokontrol/tickets/epic-combustible/arch-epic-combustible/contract.yaml",
+  "_bmad-output/initiative-geokontrol/tickets/epic-combustible/ux-epic-combustible/EXPERIENCE.md",
+  "_bmad-output/initiative-geokontrol/tickets/epic-combustible/ux-epic-combustible/mockups/combustible-1.html",
+  "_bmad-output/initiative-geokontrol/ux-system-geokontrol/DESIGN.md",
+  "_bmad-output/initiative-geokontrol/ux-system-geokontrol/EXPERIENCE.md",
+  "_bmad-output/initiative-geokontrol/tickets/epic-seguimiento-en-vivo/arch-epic-seguimiento-en-vivo/contract.yaml",
+]
+references = [
+  "parent - _bmad-output/initiative-geokontrol/tickets/epic-combustible/epic-combustible.md, section Requirements (E04-REQ-26..46, 75)",
+  "prd-epic - _bmad-output/initiative-geokontrol/tickets/epic-combustible/prd-epic-combustible/prd-epic-combustible.md, sections E04-UJ-2 y Requirements",
+  "architecture - _bmad-output/initiative-geokontrol/tickets/epic-combustible/arch-epic-combustible/arch-epic-combustible.md, sections story-seam-contracts, data-schema-and-migrations, invariants-and-decisions (AD-44, AD-45, AD-47, AD-48)",
+  "contract - _bmad-output/initiative-geokontrol/tickets/epic-combustible/arch-epic-combustible/contract.yaml, grupos de tramos, atribución y constants",
+  "design - _bmad-output/initiative-geokontrol/tickets/epic-combustible/ux-epic-combustible/EXPERIENCE.md, sections Screens and surfaces, State patterns",
+  "mockup - _bmad-output/initiative-geokontrol/tickets/epic-combustible/ux-epic-combustible/mockups/combustible-1.html (Tramos, detalle completo, reparto del tramo)",
+  "contract - _bmad-output/initiative-geokontrol/tickets/epic-seguimiento-en-vivo/arch-epic-seguimiento-en-vivo/contract.yaml, lectura de trayectoria y veredicto guardado",
+]
+after = [1, "epic-seguimiento-en-vivo"]
+hitl = false
+risk = "high"
+refine = true
+
+[[entry]]
+id = 3
+type = "story"
+title = "Viaje incompleto, huecos estimados y reconciliación"
+description = "Un viaje con veredicto incompleto o sin veredicto no se descarta: sus kilómetros observados suman y cada hueco se estima con OSRM entre los puntos reales que lo rodean, marcado como estimado; el tramo se marca incompleto, queda fuera del promedio de flota y recalcula con la ventana heredada de 72 horas hasta el congelamiento."
+verify = "Un tramo con un viaje incompleto se calcula con los kilómetros observados y los huecos estimados marcados, se muestra incompleto y no comparable; un punto atrasado que cambia el veredicto lo recalcula antes del congelamiento y al congelarse queda firme."
+covers = ["E04-REQ-47", "E04-REQ-48", "E04-REQ-49", "E04-REQ-50", "E04-REQ-51", "E04-REQ-52", "E04-REQ-53", "E04-REQ-54", "E04-REQ-55", "E04-REQ-75"]
+okrs = ["OKR-2"]
+invariants = ["INV-9", "INV-15"]
+context = [
+  "_bmad-output/initiative-geokontrol/tickets/epic-combustible/epic-combustible.md",
+  "_bmad-output/initiative-geokontrol/tickets/epic-combustible/prd-epic-combustible/prd-epic-combustible.md",
+  "_bmad-output/initiative-geokontrol/tickets/epic-combustible/arch-epic-combustible/arch-epic-combustible.md",
+  "_bmad-output/initiative-geokontrol/tickets/epic-combustible/arch-epic-combustible/contract.yaml",
+  "_bmad-output/initiative-geokontrol/tickets/epic-combustible/ux-epic-combustible/EXPERIENCE.md",
+  "_bmad-output/initiative-geokontrol/tickets/epic-combustible/ux-epic-combustible/mockups/combustible-1.html",
+  "_bmad-output/initiative-geokontrol/tickets/epic-seguimiento-en-vivo/arch-epic-seguimiento-en-vivo/contract.yaml",
+]
+references = [
+  "parent - _bmad-output/initiative-geokontrol/tickets/epic-combustible/epic-combustible.md, section Requirements (E04-REQ-47..55, 75)",
+  "prd-epic - _bmad-output/initiative-geokontrol/tickets/epic-combustible/prd-epic-combustible/prd-epic-combustible.md, sections E04-UJ-2 (4-5) y Requirements",
+  "architecture - _bmad-output/initiative-geokontrol/tickets/epic-combustible/arch-epic-combustible/arch-epic-combustible.md, sections component-and-state-flows, invariants-and-decisions (AD-46, AD-48, AD-49, AD-50)",
+  "contract - _bmad-output/initiative-geokontrol/tickets/epic-combustible/arch-epic-combustible/contract.yaml, grupos de reconciliación, automation y constants",
+  "design - _bmad-output/initiative-geokontrol/tickets/epic-combustible/ux-epic-combustible/EXPERIENCE.md, sections State patterns, Key flows",
+  "mockup - _bmad-output/initiative-geokontrol/tickets/epic-combustible/ux-epic-combustible/mockups/combustible-1.html (incompleto, en conciliación, firme)",
+]
+after = [2]
+hitl = false
+risk = "high"
+refine = true
+
+[[entry]]
+id = 4
+type = "story"
+title = "Referencia, comparación y vistas por rol"
+description = "El administrador fija y edita el rendimiento de referencia por unidad en litros por 100 km con autor y hora; el consumo del tramo se compara contra la referencia en km/L con su desviación, el promedio de flota es contexto ponderado por kilómetros y el supervisor y el dueño consultan la sección Combustible en sus vistas."
+verify = "El administrador guarda la referencia con autor y hora; el tramo cerrado muestra su consumo en km/L contra la referencia con la referencia conservada; una unidad sin referencia se marca y su comparación queda incompleta; el promedio de flota excluye los tramos incompletos."
+covers = ["E04-REQ-56", "E04-REQ-57", "E04-REQ-58", "E04-REQ-59", "E04-REQ-60", "E04-REQ-61", "E04-REQ-62", "E04-REQ-63", "E04-REQ-64", "E04-REQ-65", "E04-REQ-66", "E04-REQ-67", "E04-REQ-68", "E04-REQ-69", "E04-REQ-70", "E04-REQ-71", "E04-REQ-72", "E04-REQ-73", "E04-REQ-74"]
+okrs = ["OKR-2"]
+invariants = ["INV-9", "INV-15"]
+context = [
+  "_bmad-output/initiative-geokontrol/tickets/epic-combustible/epic-combustible.md",
+  "_bmad-output/initiative-geokontrol/tickets/epic-combustible/prd-epic-combustible/prd-epic-combustible.md",
+  "_bmad-output/initiative-geokontrol/tickets/epic-combustible/arch-epic-combustible/arch-epic-combustible.md",
+  "_bmad-output/initiative-geokontrol/tickets/epic-combustible/arch-epic-combustible/contract.yaml",
+  "_bmad-output/initiative-geokontrol/tickets/epic-combustible/ux-epic-combustible/EXPERIENCE.md",
+  "_bmad-output/initiative-geokontrol/tickets/epic-combustible/ux-epic-combustible/mockups/combustible-1.html",
+  "_bmad-output/initiative-geokontrol/tickets/epic-combustible/ux-epic-combustible/mockups/unidades-referencia.html",
+  "_bmad-output/initiative-geokontrol/ux-system-geokontrol/DESIGN.md",
+  "_bmad-output/initiative-geokontrol/ux-system-geokontrol/EXPERIENCE.md",
+]
+references = [
+  "parent - _bmad-output/initiative-geokontrol/tickets/epic-combustible/epic-combustible.md, section Requirements (E04-REQ-56..74)",
+  "prd-epic - _bmad-output/initiative-geokontrol/tickets/epic-combustible/prd-epic-combustible/prd-epic-combustible.md, sections E04-UJ-3, E04-UJ-4 y Requirements",
+  "architecture - _bmad-output/initiative-geokontrol/tickets/epic-combustible/arch-epic-combustible/arch-epic-combustible.md, sections story-seam-contracts, invariants-and-decisions (AD-52, AD-53, AD-54)",
+  "contract - _bmad-output/initiative-geokontrol/tickets/epic-combustible/arch-epic-combustible/contract.yaml, grupos de referencia, comparación y overview",
+  "design - _bmad-output/initiative-geokontrol/tickets/epic-combustible/ux-epic-combustible/EXPERIENCE.md, sections Screens and surfaces, Key flows",
+  "mockup - _bmad-output/initiative-geokontrol/tickets/epic-combustible/ux-epic-combustible/mockups/combustible-1.html (Vista global, sin referencia, dueño solo lectura)",
+  "mockup - _bmad-output/initiative-geokontrol/tickets/epic-combustible/ux-epic-combustible/mockups/unidades-referencia.html (campo Rendimiento de referencia)",
+]
+after = [2, 3]
+hitl = false
+risk = "medium"
+refine = true
