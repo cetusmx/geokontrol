@@ -12,6 +12,7 @@ import { AdminCatalogosPage } from './pages/AdminCatalogosPage.js';
 import { AdminCompanyPage } from './pages/AdminCompanyPage.js';
 import { AdminUsersPage } from './pages/AdminUsersPage.js';
 import { ChangePasswordPage } from './pages/ChangePasswordPage.js';
+import { CombustiblePage } from './pages/CombustiblePage.js';
 import { DispatchPage } from './pages/DispatchPage.js';
 import { LoginPage } from './pages/LoginPage.js';
 import { MonitoreoPage } from './pages/MonitoreoPage.js';
@@ -138,6 +139,22 @@ export function AppRoutes() {
         element={
           <RequireRole roles={['supervisor', 'dueno']}>
             <MonitoreoPage />
+          </RequireRole>
+        }
+      />
+      <Route
+        path="/combustible"
+        element={
+          <RequireRole roles={['supervisor', 'dueno']}>
+            <Navigate to="/combustible/cargas" replace />
+          </RequireRole>
+        }
+      />
+      <Route
+        path="/combustible/:tab"
+        element={
+          <RequireRole roles={['supervisor', 'dueno']}>
+            <CombustiblePage />
           </RequireRole>
         }
       />

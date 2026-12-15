@@ -1,0 +1,144 @@
+import { Navigate, useNavigate, useParams } from 'react-router-dom';
+import { ROLE_LABELS } from '@geokontrol/core';
+import { useAuth } from '../auth/AuthContext.js';
+import { ThemeToggle } from '../components/ThemeToggle.js';
+import { CargasPanel } from './combustible/CargasPanel.js';
+
+const TABS = [
+  { id: 'tramos', label: 'Tramos' },
+  { id: 'cargas', label: 'Cargas' },
+  { id: 'global', label: 'Vista global' },
+] as const;
+
+type FuelTab = (typeof TABS)[number]['id'];
+
+function isFuelTab(value: string | undefined): value is FuelTab {
+  return value === 'tramos' || value === 'cargas' || value === 'global';
+}
+
+export function CombustiblePage() {
+  const { user, logout } = useAuth();
+  const navigate = useNavigate();
+  const { tab } = useParams<{ tab?: string }>();
+  const activeTab: FuelTab = isFuelTab(tab) ? tab : 'cargas';
+  const role = user?.role;
+  const isOwner = role === 'dueno';
+  const canWrite = role === 'supervisor';
+
+  if (tab !== undefined && !isFuelTab(tab)) {
+    return <Navigate to="/combustible/cargas" replace />;
+  }
+
+  const subtitle = isOwner
+    ? 'Consulta en solo lectura el consumo de cada unidad contra su referencia.'
+    : 'Captura cargas y revisa el consumo de cada tramo contra su referencia.';
+
+  const handleLogout = async () => {
+    await logout();
+    navigate('/login', { replace: true });
+  };
+
+  return (
+    <div className="flex min-h-screen flex-col bg-[var(--surface)] text-[var(--ink)]">
+      <header className="flex h-[52px] shrink-0 items-center justify-between gap-3 border-b border-[var(--border)] bg-[var(--card)] px-4">
+        <div className="flex items-center gap-2.5">
+          <div className="grid h-[26px] w-[26px] place-items-center rounded-[8px] bg-[var(--primary)] text-[13px] font-extrabold text-[var(--primary-fg)]">
+            G
+          </div>
+          <span className="text-[15px] font-bold tracking-[-0.01em]">Geokontrol</span>
+          <span className="rounded-full bg-[var(--muted)] px-2.5 py-0.5 text-[11px] font-bold uppercase tracking-[0.04em] text-[var(--ink)]">
+            {role ? `${ROLE_LABELS[role]} · Combustible` : 'Combustible'}
+          </span>
+        </div>
+
+        <div className="flex items-center gap-3 text-[12.5px] text-[var(--ink-muted)]">
+          <button
+            type="button"
+            onClick={() => navigate('/despacho')}
+            className="gk-focus rounded-[8px] border border-[var(--border)] bg-[var(--card)] px-2.5 py-1 font-semibold text-[var(--ink)]"
+          >
+            Ir al despacho
+          </button>
+          <button
+            type="button"
+            onClick={() => navigate('/monitoreo')}
+            className="gk-focus rounded-[8px] border border-[var(--border)] bg-[var(--card)] px-2.5 py-1 font-semibold text-[var(--ink)]"
+          >
+            Mapa en vivo
+          </button>
+          <ThemeToggle />
+          <span>
+            usuario: <strong className="font-mono text-[var(--ink)]">{user?.username}</strong>
+          </span>
+          <button
+            type="button"
+            onClick={() => void handleLogout()}
+            className="gk-focus h-8 cursor-pointer rounded-[8px] border border-[var(--border)] bg-[var(--card)] px-2.5 text-[12.5px] font-semibold text-[var(--ink)]"
+          >
+            Cerrar sesión
+          </button>
+        </div>
+      </header>
+
+      <main className="mx-auto flex w-full max-w-[1380px] flex-1 flex-col gap-3 px-4 py-5">
+        <div>
+          <h1 className="m-0 text-[22px] font-bold tracking-[-0.02em]">Combustible</h1>
+          <p className="mt-1 mb-0 max-w-[82ch] text-[13px] text-[var(--ink-muted)]">{subtitle}</p>
+        </div>
+
+        <div
+          role="tablist"
+          aria-label="Combustible"
+          className="flex flex-wrap gap-0.5 border-b border-[var(--border)]"
+        >
+          {TABS.map((entry) => {
+            const selected = entry.id === activeTab;
+            return (
+              <button
+                key={entry.id}
+                type="button"
+                role="tab"
+                id={`fuel-tab-${entry.id}`}
+                aria-selected={selected}
+                tabIndex={selected ? 0 : -1}
+                onClick={() => navigate(`/combustible/${entry.id}`)}
+                className={`gk-focus -mb-px cursor-pointer rounded-t-[8px] border border-transparent px-3.5 py-2 text-[13px] font-semibold ${
+                  selected
+                    ? 'border-[var(--border)] border-b-[var(--card)] bg-[var(--card)] font-bold text-[var(--ink)]'
+                    : 'text-[var(--ink-muted)]'
+                }`}
+              >
+                {entry.label}
+              </button>
+            );
+          })}
+        </div>
+
+        <div role="tabpanel" id={`fuel-panel-${activeTab}`} aria-labelledby={`fuel-tab-${activeTab}`}>
+          {activeTab === 'cargas' && (
+            <CargasPanel
+              canWrite={canWrite}
+              username={user?.username ?? ''}
+            />
+          )}
+          {activeTab === 'tramos' && (
+            <section className="rounded-[12px] border border-[var(--border)] bg-[var(--card)] p-6">
+              <h3 className="m-0 text-[16px] font-bold">Tramos de consumo</h3>
+              <p className="mt-1 mb-0 text-[13px] text-[var(--ink-muted)]">
+                Los tramos de llena a llena y su reparto se habilitan en la historia 4.2.
+              </p>
+            </section>
+          )}
+          {activeTab === 'global' && (
+            <section className="rounded-[12px] border border-[var(--border)] bg-[var(--card)] p-6">
+              <h3 className="m-0 text-[16px] font-bold">Vista global</h3>
+              <p className="mt-1 mb-0 text-[13px] text-[var(--ink-muted)]">
+                La comparación contra la referencia y la vista global se habilitan en la historia 4.4.
+              </p>
+            </section>
+          )}
+        </div>
+      </main>
+    </div>
+  );
+}

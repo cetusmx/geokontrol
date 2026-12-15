@@ -1,0 +1,641 @@
+import { useCallback, useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react';
+import {
+  type CatalogUnit,
+  type FuelLoadDetail,
+  type FuelLoadPhotoMeta,
+  type FuelLoadSummary,
+} from '@geokontrol/core';
+import { api, formatApiError } from '../../lib/api.js';
+import { formatDateTime } from '../../lib/datetime.js';
+import { formatMoney } from './format.js';
+import { LoadDetailDrawer } from './LoadDetailDrawer.js';
+import { LoadForm, type FuelStrip } from './LoadForm.js';
+
+export interface CargasPanelProps {
+  canWrite: boolean;
+  username: string;
+}
+
+interface AppliedFilters {
+  unitId?: string;
+  isFull?: boolean;
+  from?: string;
+  to?: string;
+}
+
+function sortLoads(items: FuelLoadSummary[]): FuelLoadSummary[] {
+  return [...items].sort((a, b) => {
+    const occurred = new Date(b.occurredAt).getTime() - new Date(a.occurredAt).getTime();
+    if (occurred !== 0) return occurred;
+    const captured = new Date(b.capturedAt).getTime() - new Date(a.capturedAt).getTime();
+    if (captured !== 0) return captured;
+    return a.id < b.id ? 1 : a.id > b.id ? -1 : 0;
+  });
+}
+
+export function CargasPanel(props: CargasPanelProps) {
+  const { canWrite, username } = props;
+
+  const [units, setUnits] = useState<CatalogUnit[]>([]);
+  const [unitsLoading, setUnitsLoading] = useState(true);
+
+  const [items, setItems] = useState<FuelLoadSummary[]>([]);
+  const [total, setTotal] = useState<number | null>(null);
+  const [nextCursor, setNextCursor] = useState<string | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [loadingMore, setLoadingMore] = useState(false);
+  const [loadError, setLoadError] = useState(false);
+  const [strip, setStrip] = useState<FuelStrip>(null);
+
+  const [filterUnit, setFilterUnit] = useState('');
+  const [filterType, setFilterType] = useState<'' | 'true' | 'false'>('');
+  const [filterFrom, setFilterFrom] = useState('');
+  const [filterTo, setFilterTo] = useState('');
+  const [appliedFilters, setAppliedFilters] = useState<AppliedFilters>({});
+
+  const [captureOpen, setCaptureOpen] = useState(false);
+  const [selectedId, setSelectedId] = useState<string | null>(null);
+  const [detail, setDetail] = useState<FuelLoadDetail | null>(null);
+  const [detailLoading, setDetailLoading] = useState(false);
+  const [detailError, setDetailError] = useState(false);
+  const [requestEdit, setRequestEdit] = useState(false);
+  const [highlightId, setHighlightId] = useState<string | null>(null);
+  const detailSeqRef = useRef(0);
+
+  const loadLoads = useCallback(async (filters: AppliedFilters, cursor?: string) => {
+    setLoading(cursor === undefined);
+    setLoadingMore(cursor !== undefined);
+    if (cursor === undefined) setLoadError(false);
+    try {
+      const res = await api.listFuelLoads({
+        ...filters,
+        ...(cursor ? { cursor } : {}),
+      });
+      if (cursor) {
+        setItems((prev) => {
+          const seen = new Set(prev.map((item) => item.id));
+          return [...prev, ...res.items.filter((item) => !seen.has(item.id))];
+        });
+      } else {
+        setItems(res.items);
+      }
+      setTotal(res.counts?.total ?? res.items.length);
+      setNextCursor(res.nextCursor ?? null);
+      setLoadError(false);
+    } catch {
+      setLoadError(true);
+    } finally {
+      setLoading(false);
+      setLoadingMore(false);
+    }
+  }, []);
+
+  const loadUnits = useCallback(async () => {
+    setUnitsLoading(true);
+    try {
+      const catalogs = await api.getDispatchCatalogs();
+      setUnits(catalogs.units);
+    } catch {
+      setUnits([]);
+    } finally {
+      setUnitsLoading(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    void loadUnits();
+    void loadLoads({});
+  }, [loadLoads, loadUnits]);
+
+  const appliedActive =
+    appliedFilters.unitId !== undefined ||
+    appliedFilters.isFull !== undefined ||
+    appliedFilters.from !== undefined ||
+    appliedFilters.to !== undefined;
+
+  const applyFilters = (event?: FormEvent) => {
+    event?.preventDefault();
+    const next: AppliedFilters = {};
+    if (filterUnit) next.unitId = filterUnit;
+    if (filterType === 'true') next.isFull = true;
+    if (filterType === 'false') next.isFull = false;
+    if (filterFrom) next.from = filterFrom;
+    if (filterTo) next.to = filterTo;
+    setAppliedFilters(next);
+    setSelectedId(null);
+    setDetail(null);
+    void loadLoads(next);
+  };
+
+  const clearFilters = () => {
+    setFilterUnit('');
+    setFilterType('');
+    setFilterFrom('');
+    setFilterTo('');
+    setAppliedFilters({});
+    setSelectedId(null);
+    setDetail(null);
+    void loadLoads({});
+  };
+
+  const loadMore = () => {
+    if (!nextCursor || loadingMore) return;
+    void loadLoads(appliedFilters, nextCursor);
+  };
+
+  const openDetail = async (loadId: string, edit = false) => {
+    if (!edit && selectedId === loadId && detail) {
+      setSelectedId(null);
+      setDetail(null);
+      setDetailError(false);
+      return;
+    }
+    setCaptureOpen(false);
+    setSelectedId(loadId);
+    setDetailLoading(true);
+    setDetailError(false);
+    setRequestEdit(edit);
+    const seq = detailSeqRef.current + 1;
+    detailSeqRef.current = seq;
+    try {
+      const res = await api.getFuelLoad(loadId);
+      if (detailSeqRef.current !== seq) return;
+      setDetail(res);
+    } catch (err) {
+      if (detailSeqRef.current !== seq) return;
+      setDetail(null);
+      setDetailError(true);
+      setStrip({
+        kind: 'danger',
+        text:
+          err instanceof Error && err.message
+            ? formatApiError(err, 'La carga ya no está disponible.')
+            : 'La carga ya no está disponible.',
+      });
+    } finally {
+      if (detailSeqRef.current === seq) setDetailLoading(false);
+    }
+  };
+
+  const handleCreated = async (
+    created: FuelLoadDetail,
+    photoFailure: string | null,
+    photoMeta: FuelLoadPhotoMeta | null,
+  ) => {
+    setCaptureOpen(false);
+    setHighlightId(created.load.id);
+    setItems((prev) => {
+      const exists = prev.some((item) => item.id === created.load.id);
+      const next = exists
+        ? prev.map((item) => (item.id === created.load.id ? created.load : item))
+        : [created.load, ...prev];
+      return sortLoads(next);
+    });
+    if (!items.some((item) => item.id === created.load.id)) {
+      setTotal((value) => (value ?? 0) + 1);
+    }
+
+    const summaryText = `Carga registrada: ${created.load.unitCode} · ${created.load.liters} L · ${formatMoney(
+      created.load.costMxn,
+    )} · tanque ${created.load.isFull ? 'lleno' : 'parcial'}.${
+      created.load.outsideSegment
+        ? ' Parcial fuera de tramo: aún no hay una carga llena que abra tramo.'
+        : ''
+    }`;
+
+    if (photoFailure) {
+      setStrip({
+        kind: 'warn',
+        text: `Carga guardada, pero la foto no se adjuntó: ${photoFailure}. Puedes reintentarla desde la carga.`,
+      });
+      setSelectedId(created.load.id);
+      setDetail(created);
+      setRequestEdit(false);
+      try {
+        const fresh = await api.getFuelLoad(created.load.id);
+        setDetail(fresh);
+      } catch {
+        // La carga guardada sigue visible aunque la relectura falle.
+      }
+      return;
+    }
+
+    if (photoMeta) {
+      const fallback: FuelLoadDetail = {
+        ...created,
+        load: {
+          ...created.load,
+          hasPhoto: true,
+          version: created.load.version + 1,
+        },
+        photo: photoMeta,
+      };
+      setSelectedId(created.load.id);
+      setDetail(fallback);
+      setRequestEdit(false);
+      setItems((prev) =>
+        sortLoads(
+          prev.map((item) => (item.id === fallback.load.id ? fallback.load : item)),
+        ),
+      );
+      try {
+        const fresh = await api.getFuelLoad(created.load.id);
+        setDetail(fresh);
+        setItems((prev) =>
+          sortLoads(
+            prev.map((item) => (item.id === fresh.load.id ? fresh.load : item)),
+          ),
+        );
+      } catch {
+        // Se conserva la carga recién creada con sus metadatos de foto.
+      }
+      setStrip({ kind: 'ok', text: summaryText });
+      return;
+    }
+
+    setStrip({ kind: 'ok', text: summaryText });
+  };
+
+  const handleDetailChanged = (updated: FuelLoadDetail) => {
+    setDetail(updated);
+    setItems((prev) =>
+      sortLoads(prev.map((item) => (item.id === updated.load.id ? updated.load : item))),
+    );
+  };
+
+  const countText = total === null ? '—' : `${total} ${total === 1 ? 'carga' : 'cargas'}`;
+  const showEmpty = !loading && !loadError && items.length === 0;
+  const showFilterEmpty = showEmpty && appliedActive;
+
+  const renderRow = (load: FuelLoadSummary) => {
+    const selected = selectedId === load.id;
+    return (
+      <FragmentRow
+        key={load.id}
+        load={load}
+        selected={selected}
+        highlighted={highlightId === load.id}
+        canWrite={canWrite}
+        onSelect={() => void openDetail(load.id)}
+        onEdit={() => void openDetail(load.id, true)}
+      >
+        {selected && (
+          <tr>
+            <td colSpan={9} className="p-0">
+              {detailLoading ? (
+                <div className="border-l-4 border-[var(--primary)] bg-[var(--surface)] px-4 py-4 text-[12.5px] text-[var(--ink-muted)]">
+                  Cargando carga…
+                </div>
+              ) : detailError ? (
+                <div
+                  role="alert"
+                  className="border-l-4 border-[var(--danger-fg)] bg-[var(--danger-bg)] px-4 py-4 text-[12.5px] text-[var(--danger-fg)]"
+                >
+                  La carga ya no está disponible.
+                </div>
+              ) : detail && detail.load.id === load.id ? (
+                <LoadDetailDrawer
+                  detail={detail}
+                  canWrite={canWrite}
+                  requestEdit={requestEdit}
+                  onEditConsumed={() => setRequestEdit(false)}
+                  onDetailChanged={handleDetailChanged}
+                  onStrip={setStrip}
+                />
+              ) : null}
+            </td>
+          </tr>
+        )}
+      </FragmentRow>
+    );
+  };
+
+  return (
+    <div className="flex flex-col gap-3">
+      {strip && (
+        <div
+          role={strip.kind === 'danger' ? 'alert' : 'status'}
+          className={`flex flex-wrap items-start gap-2.5 rounded-[8px] border px-3.5 py-2.5 text-[13px] ${
+            strip.kind === 'ok'
+              ? 'border-[var(--ok-fg)] bg-[var(--ok-bg)] text-[var(--ok-fg)]'
+              : strip.kind === 'warn'
+                ? 'border-[var(--warn-fg)] bg-[var(--warn-bg)] text-[var(--warn-fg)]'
+                : 'border-[var(--danger-fg)] bg-[var(--danger-bg)] text-[var(--danger-fg)]'
+          }`}
+        >
+          <span className="mt-px rounded-[4px] border border-current px-1.5 text-[10px] font-extrabold uppercase tracking-[0.06em]">
+            {strip.kind === 'ok' ? 'Guardado' : strip.kind === 'warn' ? 'Aviso' : 'Error'}
+          </span>
+          <span>{strip.text}</span>
+        </div>
+      )}
+
+      {loadError && (
+        <div
+          role="alert"
+          className="flex flex-wrap items-center gap-3 rounded-[8px] border border-[var(--border)] bg-[var(--danger-bg)] px-3.5 py-2.5 text-[13px] text-[var(--danger-fg)]"
+        >
+          <span className="mr-auto">No se pudieron cargar las cargas.</span>
+          <button
+            type="button"
+            onClick={() => void loadLoads(appliedFilters)}
+            className="gk-focus min-h-[36px] cursor-pointer rounded-[8px] border border-[var(--danger-fg)] bg-[var(--card)] px-2.5 text-[12px] font-semibold text-[var(--danger-fg)]"
+          >
+            Reintentar
+          </button>
+        </div>
+      )}
+
+      <section className="overflow-hidden rounded-[12px] border border-[var(--border)] bg-[var(--card)]">
+        <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[var(--border)] px-4 py-2.5">
+          <h3 className="m-0 text-[16px] font-bold">Cargas de combustible</h3>
+          <div className="flex flex-wrap items-center gap-3">
+            <span className="tnum text-[12.5px] text-[var(--ink-muted)]">{countText}</span>
+            {canWrite && items.length > 0 && (
+              <button
+                type="button"
+                aria-pressed={captureOpen}
+                onClick={() => {
+                  setCaptureOpen((open) => !open);
+                  setSelectedId(null);
+                  setDetail(null);
+                }}
+                className="gk-focus min-h-[36px] rounded-[8px] border border-[var(--primary)] bg-[var(--primary)] px-3 text-[13px] font-semibold text-[var(--primary-fg)]"
+              >
+                ＋ Capturar carga
+              </button>
+            )}
+          </div>
+        </div>
+
+        <form
+          onSubmit={applyFilters}
+          aria-label="Filtros de cargas"
+          className="flex flex-wrap items-end gap-2.5 border-b border-[var(--border)] bg-[var(--card)] px-4 py-3"
+        >
+          <div className="flex flex-col gap-1">
+            <label htmlFor="fuel-filter-unit" className="text-[11px] font-bold uppercase tracking-[0.04em] text-[var(--ink-muted)]">
+              Unidad
+            </label>
+            <select
+              id="fuel-filter-unit"
+              value={filterUnit}
+              onChange={(event) => setFilterUnit(event.target.value)}
+              className="min-h-[36px] rounded-[8px] border border-[var(--border)] bg-[var(--card)] px-2 text-[13px]"
+            >
+              <option value="">Todas</option>
+              {units.map((unit) => (
+                <option key={unit.id} value={unit.id}>
+                  {unit.code}
+                </option>
+              ))}
+            </select>
+          </div>
+          <div className="flex flex-col gap-1">
+            <label htmlFor="fuel-filter-type" className="text-[11px] font-bold uppercase tracking-[0.04em] text-[var(--ink-muted)]">
+              Tipo de carga
+            </label>
+            <select
+              id="fuel-filter-type"
+              value={filterType}
+              onChange={(event) => setFilterType(event.target.value as '' | 'true' | 'false')}
+              className="min-h-[36px] rounded-[8px] border border-[var(--border)] bg-[var(--card)] px-2 text-[13px]"
+            >
+              <option value="">Todas</option>
+              <option value="true">Llenas</option>
+              <option value="false">Parciales</option>
+            </select>
+          </div>
+          <div className="flex flex-col gap-1">
+            <label htmlFor="fuel-filter-from" className="text-[11px] font-bold uppercase tracking-[0.04em] text-[var(--ink-muted)]">
+              Desde
+            </label>
+            <input
+              id="fuel-filter-from"
+              type="date"
+              value={filterFrom}
+              onChange={(event) => setFilterFrom(event.target.value)}
+              className="tnum min-h-[36px] rounded-[8px] border border-[var(--border)] bg-[var(--card)] px-2 font-mono text-[12.5px]"
+            />
+          </div>
+          <div className="flex flex-col gap-1">
+            <label htmlFor="fuel-filter-to" className="text-[11px] font-bold uppercase tracking-[0.04em] text-[var(--ink-muted)]">
+              Hasta
+            </label>
+            <input
+              id="fuel-filter-to"
+              type="date"
+              value={filterTo}
+              onChange={(event) => setFilterTo(event.target.value)}
+              className="tnum min-h-[36px] rounded-[8px] border border-[var(--border)] bg-[var(--card)] px-2 font-mono text-[12.5px]"
+            />
+          </div>
+          <button
+            type="submit"
+            className="gk-focus min-h-[36px] rounded-[8px] border border-[var(--border)] bg-[var(--surface)] px-3 text-[12.5px] font-semibold"
+          >
+            Aplicar filtros
+          </button>
+          {(appliedActive || filterUnit || filterType || filterFrom || filterTo) && (
+            <button
+              type="button"
+              onClick={clearFilters}
+              className="gk-focus min-h-[36px] rounded-[8px] border border-[var(--border)] bg-[var(--card)] px-3 text-[12.5px] font-semibold"
+            >
+              Limpiar filtros
+            </button>
+          )}
+        </form>
+
+        {captureOpen && canWrite && (
+          <LoadForm
+            units={units}
+            unitsLoading={unitsLoading}
+            username={username}
+            onCreated={(created, photoFailure, photoMeta) => {
+              void handleCreated(created, photoFailure, photoMeta);
+            }}
+            onClose={() => setCaptureOpen(false)}
+            onStrip={setStrip}
+          />
+        )}
+
+        {showEmpty ? (
+          <div className="px-4 py-8 text-center">
+            <div className="text-[14px] font-bold">
+              {showFilterEmpty ? 'Sin resultados con estos filtros.' : 'Sin cargas de combustible.'}
+            </div>
+            {!showFilterEmpty && (
+              <p className="mx-auto mt-1 mb-0 max-w-[62ch] text-[13px] text-[var(--ink-muted)]">
+                Captura la primera carga cuando la unidad llene el tanque; no necesita un viaje
+                previo.
+              </p>
+            )}
+            {canWrite && !captureOpen && !showFilterEmpty && (
+              <button
+                type="button"
+                onClick={() => {
+                  setCaptureOpen(true);
+                  setSelectedId(null);
+                  setDetail(null);
+                }}
+                className="gk-focus mt-3 min-h-[36px] rounded-[8px] border border-[var(--primary)] bg-[var(--primary)] px-3 text-[13px] font-semibold text-[var(--primary-fg)]"
+              >
+                ＋ Capturar carga
+              </button>
+            )}
+          </div>
+        ) : (
+          <div className="overflow-x-auto">
+            <table className="w-full border-collapse">
+              <caption className="sr-only">Cargas de combustible</caption>
+              <thead>
+                <tr>
+                  {['Unidad', 'Hora de la carga', 'Litros', 'Costo', 'Tanque', 'Tramo', 'Foto', 'Captura', 'Acciones'].map(
+                    (header) => (
+                      <th
+                        key={header}
+                        scope="col"
+                        className="whitespace-nowrap border-b border-[var(--border)] bg-[var(--surface)] px-3.5 py-2 text-left text-[11px] font-bold uppercase tracking-[0.04em] text-[var(--ink-muted)]"
+                      >
+                        {header}
+                      </th>
+                    ),
+                  )}
+                </tr>
+              </thead>
+              <tbody>
+                {items.length === 0
+                  ? (
+                      <tr>
+                        <td colSpan={9} className="px-4 py-6 text-center text-[13px] text-[var(--ink-muted)]">
+                          Cargando cargas…
+                        </td>
+                      </tr>
+                    )
+                  : items.flatMap(renderRow)}
+              </tbody>
+            </table>
+          </div>
+        )}
+
+        {nextCursor !== null && (
+          <div className="flex justify-center border-t border-[var(--border)] px-4 py-3">
+            <button
+              type="button"
+              onClick={loadMore}
+              disabled={loadingMore}
+              className="gk-focus min-h-[36px] rounded-[8px] border border-[var(--border)] bg-[var(--surface)] px-3 text-[12.5px] font-semibold disabled:opacity-55"
+            >
+              {loadingMore ? 'Cargando…' : 'Cargar más'}
+            </button>
+          </div>
+        )}
+      </section>
+    </div>
+  );
+}
+
+interface FragmentRowProps {
+  load: FuelLoadSummary;
+  selected: boolean;
+  highlighted: boolean;
+  canWrite: boolean;
+  onSelect: () => void;
+  onEdit: () => void;
+  children?: ReactNode;
+}
+
+function FragmentRow(props: FragmentRowProps) {
+  const { load, selected, highlighted, canWrite, onSelect, onEdit, children } = props;
+  return (
+    <>
+      <tr
+        tabIndex={0}
+        aria-selected={selected}
+        onClick={onSelect}
+        onKeyDown={(event) => {
+          if (event.key === 'Enter' || event.key === ' ') {
+            event.preventDefault();
+            onSelect();
+          }
+        }}
+        data-testid={`fuel-load-row-${load.id}`}
+        className={`cursor-pointer border-b border-[var(--border)] ${
+          selected
+            ? 'bg-[var(--muted)] shadow-[inset_3px_0_0_var(--primary)]'
+            : highlighted
+              ? 'bg-[var(--ok-bg)]'
+              : 'bg-[var(--card)]'
+        }`}
+      >
+        <td className="px-3.5 py-2 align-middle text-[13px]">
+          <span className="font-mono text-[13px] font-semibold">{load.unitCode}</span>
+          {load.unitPlate && (
+            <span className="block text-[11.5px] text-[var(--ink-muted)]">{load.unitPlate}</span>
+          )}
+        </td>
+        <td className="tnum px-3.5 py-2 align-middle text-[13px]">
+          {formatDateTime(load.occurredAt)}
+        </td>
+        <td className="tnum px-3.5 py-2 align-middle text-[13px]">{load.liters} L</td>
+        <td className="tnum px-3.5 py-2 align-middle text-[13px]">{formatMoney(load.costMxn)}</td>
+        <td className="px-3.5 py-2 align-middle text-[13px]">
+          <span
+            className={`inline-block whitespace-nowrap rounded-full px-2.5 py-0.5 text-[11.5px] font-bold ${
+              load.isFull
+                ? 'bg-[var(--ok-bg)] text-[var(--ok-fg)]'
+                : 'border border-dashed border-[var(--border)] bg-[var(--muted)] text-[var(--ink)]'
+            }`}
+          >
+            {load.isFull ? 'lleno' : 'parcial'}
+          </span>
+        </td>
+        <td className="px-3.5 py-2 align-middle text-[13px]">
+          {load.segmentId ? (
+            'En tramo'
+          ) : load.outsideSegment ? (
+            <>
+              <span className="inline-block whitespace-nowrap rounded-full border border-dashed border-[var(--border)] bg-[var(--muted)] px-2.5 py-0.5 text-[11.5px] font-bold text-[var(--ink)]">
+                fuera de tramo
+              </span>
+              <span className="mt-0.5 block text-[11.5px] text-[var(--ink-muted)]">
+                parcial antes de la primera carga llena
+              </span>
+            </>
+          ) : (
+            '—'
+          )}
+        </td>
+        <td className="px-3.5 py-2 align-middle text-[13px] text-[var(--ink-muted)]">
+          {load.hasPhoto ? 'con foto' : 'sin foto'}
+        </td>
+        <td className="px-3.5 py-2 align-middle text-[13px]">
+          {load.capturedByName} · <span className="tnum">{formatDateTime(load.capturedAt)}</span>
+          {load.correctedAt && (
+            <span className="mt-0.5 block text-[11.5px] text-[var(--ink-muted)]">
+              Corregida <span className="tnum">{formatDateTime(load.correctedAt)}</span>
+            </span>
+          )}
+        </td>
+        <td className="px-3.5 py-2 align-middle text-[13px]">
+          {canWrite ? (
+            <button
+              type="button"
+              onClick={(event) => {
+                event.stopPropagation();
+                onEdit();
+              }}
+              className="gk-focus min-h-[36px] rounded-[8px] border border-[var(--border)] bg-[var(--card)] px-3 text-[12.5px] font-semibold"
+            >
+              Corregir
+            </button>
+          ) : (
+            <span className="text-[12px] text-[var(--ink-muted)]">solo lectura</span>
+          )}
+        </td>
+      </tr>
+      {children}
+    </>
+  );
+}

@@ -21,6 +21,7 @@ import {
   type CreateCatalogWarehouseRequest,
   type CreateOrderRequest,
   type CreateOrderResponse,
+  type CreateFuelLoadRequest,
   type CreateUserRequest,
   type CrewAvailability,
   type CustomerSearchResponse,
@@ -28,6 +29,9 @@ import {
   type DispatchShipmentRouteResponse,
   type DispatchCatalogs,
   type ErrorEnvelope,
+  type FuelLoadDetail,
+  type FuelLoadListResponse,
+  type FuelLoadPhotoMeta,
   type GetOrderDetailResponse,
   type ListDispatchShipmentsResponse,
   type ListOrdersResponse,
@@ -59,6 +63,7 @@ import {
   type UpdateCompanyRequest,
   type UpdateCorralonRequest,
   type UpdateDispatchSettingsRequest,
+  type UpdateFuelLoadRequest,
   type UpdateTrackingSettingsRequest,
   type UpdateUserRequest,
   type UnitList,
@@ -715,5 +720,67 @@ export const api = {
       method: 'GET',
       signal: options?.signal,
     });
+  },
+
+  /* ------------------------------------------------------------------ *
+   * Combustible (E04-S1)
+   * ------------------------------------------------------------------ */
+
+  listFuelLoads(
+    params: {
+      unitId?: string;
+      isFull?: boolean;
+      from?: string;
+      to?: string;
+      limit?: number;
+      cursor?: string;
+    } = {},
+    options?: { signal?: AbortSignal },
+  ): Promise<FuelLoadListResponse> {
+    const search = new URLSearchParams();
+    if (params.unitId) search.set('unitId', params.unitId);
+    if (params.isFull !== undefined) search.set('isFull', params.isFull ? 'true' : 'false');
+    if (params.from) search.set('from', params.from);
+    if (params.to) search.set('to', params.to);
+    if (params.limit !== undefined) search.set('limit', String(params.limit));
+    if (params.cursor) search.set('cursor', params.cursor);
+    const qs = search.toString();
+    return requestJson<FuelLoadListResponse>(`/fuel/loads${qs ? `?${qs}` : ''}`, {
+      method: 'GET',
+      signal: options?.signal,
+    });
+  },
+
+  createFuelLoad(body: CreateFuelLoadRequest): Promise<FuelLoadDetail> {
+    return requestJson<FuelLoadDetail>('/fuel/loads', {
+      method: 'POST',
+      body: JSON.stringify(body),
+    });
+  },
+
+  getFuelLoad(id: string, options?: { signal?: AbortSignal }): Promise<FuelLoadDetail> {
+    return requestJson<FuelLoadDetail>(`/fuel/loads/${id}`, {
+      method: 'GET',
+      signal: options?.signal,
+    });
+  },
+
+  updateFuelLoad(id: string, body: UpdateFuelLoadRequest): Promise<FuelLoadDetail> {
+    return requestJson<FuelLoadDetail>(`/fuel/loads/${id}`, {
+      method: 'PATCH',
+      body: JSON.stringify(body),
+    });
+  },
+
+  uploadFuelLoadPhoto(id: string, file: Blob & { type: string }): Promise<FuelLoadPhotoMeta> {
+    return requestJson<FuelLoadPhotoMeta>(`/fuel/loads/${id}/photo`, {
+      method: 'PUT',
+      headers: { 'Content-Type': file.type },
+      body: file,
+    });
+  },
+
+  deleteFuelLoadPhoto(id: string): Promise<void> {
+    return requestJson<void>(`/fuel/loads/${id}/photo`, { method: 'DELETE' });
   },
 };

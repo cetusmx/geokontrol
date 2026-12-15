@@ -2141,3 +2141,251 @@ export const UpdateTrackingSettingsRequestSchema = z
   .strict();
 export type UpdateTrackingSettingsRequest = z.infer<typeof UpdateTrackingSettingsRequestSchema>;
 
+
+/* ------------------------------------------------------------------ *
+ * Combustible (E04-S1)
+ * ------------------------------------------------------------------ */
+
+export const FUEL_LITERS_DECIMALS = 2;
+export const FUEL_COST_DECIMALS = 2;
+export const FUEL_CONSUMPTION_DECIMALS = 4;
+export const FUEL_SHARE_DECIMALS = 8;
+export const FUEL_DEVIATION_DECIMALS = 2;
+export const FUEL_PHOTO_MAX_BYTES = 5_242_880;
+export const FUEL_PHOTO_MEDIA_TYPES = ['image/jpeg', 'image/png', 'image/webp'] as const;
+
+/**
+ * Las cantidades de combustible cruzan la API como cadenas decimales exactas
+ * (`AD-54`), nunca como coma flotante. En entrada se admiten hasta dos
+ * decimales y la salida se normaliza a dos.
+ */
+export function parseFuelDecimalCents(raw: string): bigint | null {
+  const match = /^(\d+)(?:\.(\d{1,2}))?$/.exec(raw.trim());
+  if (!match) return null;
+  const whole = BigInt(match[1]!);
+  const fraction = BigInt((match[2] ?? '').padEnd(2, '0'));
+  return whole * 100n + fraction;
+}
+
+export function formatFuelDecimalCents(cents: bigint): string {
+  const sign = cents < 0n ? '-' : '';
+  const abs = cents < 0n ? -cents : cents;
+  const whole = abs / 100n;
+  const fraction = (abs % 100n).toString().padStart(2, '0');
+  return `${sign}${whole}.${fraction}`;
+}
+
+const MAX_LITERS_CENTS = 999_999_999n;
+const MAX_COST_CENTS = 999_999_999_999n;
+
+function decimal2InputSchema(options: {
+  label: string;
+  missing: string;
+  positive: string;
+  decimals: string;
+  maxCents: bigint;
+}) {
+  return z
+    .string({ error: options.missing })
+    .trim()
+    .superRefine((value, ctx) => {
+      if (value.length === 0) {
+        ctx.addIssue({ code: 'custom', message: options.missing });
+        return;
+      }
+      if (!/^[+-]?\d+(?:\.\d+)?$/.test(value)) {
+        ctx.addIssue({ code: 'custom', message: options.missing });
+        return;
+      }
+      const fraction = value.split('.')[1];
+      if (fraction !== undefined && fraction.length > 2) {
+        ctx.addIssue({ code: 'custom', message: options.decimals });
+        return;
+      }
+      if (value.startsWith('-')) {
+        ctx.addIssue({ code: 'custom', message: options.positive });
+        return;
+      }
+      const cents = parseFuelDecimalCents(value.replace(/^\+/, ''));
+      if (cents === null) {
+        ctx.addIssue({ code: 'custom', message: options.missing });
+        return;
+      }
+      if (cents <= 0n) {
+        ctx.addIssue({ code: 'custom', message: options.positive });
+        return;
+      }
+      if (cents > options.maxCents) {
+        ctx.addIssue({ code: 'custom', message: `${options.label} excede el máximo permitido.` });
+      }
+    })
+    .transform((value) => {
+      const normalized = value.replace(/^\+/, '');
+      const cents = parseFuelDecimalCents(normalized);
+      return cents === null ? normalized : formatFuelDecimalCents(cents);
+    });
+}
+
+export const FuelLitersSchema = decimal2InputSchema({
+  label: 'Los litros',
+  missing: 'Captura los litros.',
+  positive: 'Los litros deben ser mayores que cero.',
+  decimals: 'Usa hasta dos decimales en los litros.',
+  maxCents: MAX_LITERS_CENTS,
+});
+
+export const FuelCostMxnSchema = decimal2InputSchema({
+  label: 'El costo',
+  missing: 'Captura el costo en MXN.',
+  positive: 'El costo debe ser mayor que cero.',
+  decimals: 'Usa hasta dos decimales en el costo.',
+  maxCents: MAX_COST_CENTS,
+});
+
+const FuelNoteSchema = z
+  .union([
+    z.string().trim().max(1000, 'La nota no puede exceder 1000 caracteres.'),
+    z.null(),
+  ])
+  .optional()
+  .transform((value) => {
+    if (value === undefined) return undefined;
+    if (value === null) return null;
+    const trimmed = value.trim();
+    return trimmed.length === 0 ? null : trimmed;
+  });
+
+export const FuelPhotoMediaTypeSchema = z.enum(FUEL_PHOTO_MEDIA_TYPES);
+export type FuelPhotoMediaType = z.infer<typeof FuelPhotoMediaTypeSchema>;
+
+export const FuelLoadRevisionActionSchema = z.enum([
+  'captura',
+  'correccion',
+  'foto_adjuntada',
+  'foto_retirada',
+]);
+export type FuelLoadRevisionAction = z.infer<typeof FuelLoadRevisionActionSchema>;
+
+export const FuelSegmentStatusSchema = z.enum(['abierto', 'cerrado']);
+export type FuelSegmentStatus = z.infer<typeof FuelSegmentStatusSchema>;
+
+export const FuelLoadPhotoMetaSchema = z.object({
+  fuelLoadId: z.string().uuid(),
+  mediaType: FuelPhotoMediaTypeSchema,
+  byteSize: z.number().int().nonnegative(),
+  sha256Hex: z.string(),
+  uploadedById: z.string().uuid(),
+  uploadedByName: z.string(),
+  uploadedAt: z.string(),
+});
+export type FuelLoadPhotoMeta = z.infer<typeof FuelLoadPhotoMetaSchema>;
+
+export const FuelLoadRevisionSchema = z.object({
+  id: z.string().uuid(),
+  revision: z.number().int().min(1),
+  action: FuelLoadRevisionActionSchema,
+  actorId: z.string().uuid(),
+  actorName: z.string(),
+  recordedAt: z.string(),
+  changedFields: z.array(z.string()),
+  snapshot: z.record(z.string(), z.unknown()),
+});
+export type FuelLoadRevision = z.infer<typeof FuelLoadRevisionSchema>;
+
+export const FuelSegmentRefSchema = z.object({
+  id: z.string().uuid(),
+  status: FuelSegmentStatusSchema,
+  openedAt: z.string(),
+  closedAt: z.string().nullable(),
+});
+export type FuelSegmentRef = z.infer<typeof FuelSegmentRefSchema>;
+
+export const FuelLoadSummarySchema = z.object({
+  id: z.string().uuid(),
+  unitId: z.string().uuid(),
+  unitCode: z.string(),
+  unitPlate: z.string().nullable(),
+  occurredAt: z.string(),
+  capturedAt: z.string(),
+  capturedById: z.string().uuid(),
+  capturedByName: z.string(),
+  liters: z.string().regex(/^\d+\.\d{2}$/),
+  costMxn: z.string().regex(/^\d+\.\d{2}$/),
+  isFull: z.boolean(),
+  note: z.string().nullable(),
+  hasPhoto: z.boolean(),
+  correctedAt: z.string().nullable(),
+  correctedById: z.string().uuid().nullable(),
+  version: z.number().int().min(1),
+  segmentId: z.string().uuid().nullable(),
+  outsideSegment: z.boolean(),
+});
+export type FuelLoadSummary = z.infer<typeof FuelLoadSummarySchema>;
+
+export const FuelLoadDetailSchema = z.object({
+  load: FuelLoadSummarySchema,
+  revisions: z.array(FuelLoadRevisionSchema),
+  photo: FuelLoadPhotoMetaSchema.nullable(),
+  segment: FuelSegmentRefSchema.nullable(),
+});
+export type FuelLoadDetail = z.infer<typeof FuelLoadDetailSchema>;
+
+export const CreateFuelLoadRequestSchema = z
+  .object({
+    unitId: z.string().uuid('Selecciona la unidad.'),
+    occurredAt: IsoDateTimeSchema.optional(),
+    liters: FuelLitersSchema,
+    costMxn: FuelCostMxnSchema,
+    isFull: z.boolean({ error: 'Marca si el tanque quedó lleno o parcial.' }),
+    note: FuelNoteSchema,
+  })
+  .strict();
+export type CreateFuelLoadRequest = z.input<typeof CreateFuelLoadRequestSchema>;
+
+export const UpdateFuelLoadRequestSchema = z
+  .object({
+    occurredAt: IsoDateTimeSchema.optional(),
+    liters: FuelLitersSchema.optional(),
+    costMxn: FuelCostMxnSchema.optional(),
+    isFull: z.boolean({ error: 'Marca si el tanque quedó lleno o parcial.' }).optional(),
+    note: FuelNoteSchema,
+  })
+  .strict();
+export type UpdateFuelLoadRequest = z.input<typeof UpdateFuelLoadRequestSchema>;
+
+const BooleanQuerySchema = z.preprocess(
+  (value) => {
+    if (value === true || value === 'true') return true;
+    if (value === false || value === 'false') return false;
+    return value;
+  },
+  z.boolean({ error: 'El valor debe ser true o false.' }),
+);
+
+const FuelCalendarDateSchema = z
+  .string()
+  .trim()
+  .regex(/^\d{4}-\d{2}-\d{2}$/, 'La fecha debe tener formato YYYY-MM-DD.')
+  .refine(isValidCalendarDate, 'La fecha no es válida.');
+
+export const FuelLoadListQuerySchema = z.object({
+  unitId: z.string().uuid('unitId inválido.').optional(),
+  isFull: BooleanQuerySchema.optional(),
+  from: FuelCalendarDateSchema.optional(),
+  to: FuelCalendarDateSchema.optional(),
+  limit: z.coerce.number().int().min(1).max(200).optional().default(50),
+  cursor: z.string().uuid('cursor inválido.').optional(),
+});
+export type FuelLoadListQuery = z.input<typeof FuelLoadListQuerySchema>;
+
+export const FuelLoadListResponseSchema = z.object({
+  items: z.array(FuelLoadSummarySchema),
+  counts: z.object({ total: z.number().int().nonnegative() }),
+  nextCursor: z.string().uuid().nullable(),
+});
+export type FuelLoadListResponse = z.infer<typeof FuelLoadListResponseSchema>;
+
+export const FuelLoadIdParamsSchema = z.object({
+  id: z.string().uuid('ID de carga inválido.'),
+});
+export type FuelLoadIdParams = z.infer<typeof FuelLoadIdParamsSchema>;

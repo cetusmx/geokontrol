@@ -35,6 +35,11 @@ export const MIGRATION_FILES = [
   { version: '202612110009', file: '202612110009_alerts_unit_time.sql' },
   { version: '202612110010', file: '202612110010_trip_verdicts.sql' },
   { version: '202612140001', file: '202612140001_telemetry_settings_audit.sql' },
+  { version: '202612150001', file: '202612150001_unit_fuel_reference.sql' },
+  { version: '202612150002', file: '202612150002_fuel_loads.sql' },
+  { version: '202612150003', file: '202612150003_fuel_load_photos.sql' },
+  { version: '202612150004', file: '202612150004_fuel_segments.sql' },
+  { version: '202612150005', file: '202612150005_fuel_reconciliation.sql' },
 ] as const;
 
 function extractMigrationSection(sql: string, section: 'up' | 'down'): string {

@@ -1762,6 +1762,12 @@ export function DispatchPage() {
           >
             Mapa en vivo
           </Link>
+          <Link
+            to="/combustible/cargas"
+            className="gk-focus rounded-[8px] border border-[var(--border)] bg-[var(--card)] px-2.5 py-1 font-semibold text-[var(--ink)]"
+          >
+            Combustible
+          </Link>
           <ThemeToggle />
           <span>
             usuario: <strong className="font-mono text-[var(--ink)]">{user?.username}</strong>

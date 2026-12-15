@@ -92,6 +92,73 @@ function timezoneOffsetMs(date: Date, timeZone: string): number {
   return asUtc - date.getTime();
 }
 
+/** `15 dic 18:05` en la zona de la aplicación. */
+export function formatDateTime(
+  iso: string | null | undefined,
+  timeZone: string = DEFAULT_TIMEZONE,
+): string {
+  if (!iso) return '—';
+  const date = new Date(iso);
+  if (Number.isNaN(date.getTime())) return '—';
+  return new Intl.DateTimeFormat('es-MX', {
+    day: '2-digit',
+    month: 'short',
+    hour: '2-digit',
+    minute: '2-digit',
+    hourCycle: 'h23',
+    timeZone,
+  }).format(date);
+}
+
+/** `2026-12-15T18:05` en la zona de la aplicación, para un input datetime-local. */
+export function toLocalDateTimeInput(
+  iso: string | null | undefined,
+  timeZone: string = DEFAULT_TIMEZONE,
+): string {
+  if (!iso) return '';
+  const date = new Date(iso);
+  if (Number.isNaN(date.getTime())) return '';
+  const parts = new Intl.DateTimeFormat('en-US', {
+    timeZone,
+    hourCycle: 'h23',
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+    hour: '2-digit',
+    minute: '2-digit',
+  }).formatToParts(date);
+  const value = (type: string) => parts.find((part) => part.type === type)?.value ?? '';
+  return `${value('year')}-${value('month')}-${value('day')}T${value('hour')}:${value('minute')}`;
+}
+
+/** Convierte `YYYY-MM-DDTHH:mm` de la zona de la aplicación al ISO UTC de la API. */
+export function localDateTimeToIso(
+  value: string,
+  timeZone: string = DEFAULT_TIMEZONE,
+): string | null {
+  const match = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})$/.exec(value.trim());
+  if (!match) return null;
+  const year = Number(match[1]);
+  const month = Number(match[2]);
+  const day = Number(match[3]);
+  const hours = Number(match[4]);
+  const minutes = Number(match[5]);
+  if (hours > 23 || minutes > 59) return null;
+  const calendar = new Date(Date.UTC(year, month - 1, day));
+  if (
+    calendar.getUTCFullYear() !== year ||
+    calendar.getUTCMonth() !== month - 1 ||
+    calendar.getUTCDate() !== day
+  ) {
+    return null;
+  }
+  const wallUtcMs = Date.UTC(year, month - 1, day, hours, minutes, 0, 0);
+  let guess = wallUtcMs - timezoneOffsetMs(new Date(wallUtcMs), timeZone);
+  guess = wallUtcMs - timezoneOffsetMs(new Date(guess), timeZone);
+  const result = new Date(guess);
+  return Number.isNaN(result.getTime()) ? null : result.toISOString();
+}
+
 /**
  * Convierte una hora de reloj `HH:MM` de la zona de la empresa al instante ISO
  * que entiende la API. Dos pasadas para resolver el horario de verano.
