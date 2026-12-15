@@ -344,7 +344,7 @@ E05 sostiene tres capacidades y mueve cuatro key results: es la más pesada y la
 **CAP-6.** Lo usan el supervisor y el dueño. Entrega el registro de la salida y de la carga, y la atribución del consumo por tramo y por viaje.
 **Se comprueba:** dos cargas consecutivas definen un tramo, y el consumo del tramo se reparte entre los viajes que contiene, marcado como reparto.
 **Mueve:** KR-2.1. **Depende de E02 y de E05**, porque los kilómetros salen de la telemetría.
-**Guardado para esta épica:** la salida se registra antes de cargar y la captura el supervisor, no el operador; la carga se captura al regreso con el comprobante; no hay fechas retroactivas; la salida es un viaje propio que sale y vuelve al centro, sin encadenarse con un viaje de reparto; cada unidad tiene un rendimiento de referencia configurable en litros por 100 km, cuyo origen se decide en OQ-11.
+**Guardado para esta épica:** la salida se registra antes de cargar y la captura el supervisor, no el operador; la carga se captura al regreso con el comprobante; no hay fechas retroactivas; la salida es un viaje propio que sale y vuelve al centro, sin encadenarse con un viaje de reparto; cada unidad tiene un rendimiento de referencia configurable en litros por 100 km, fijado por gerencia y administrado por el administrador en el catálogo de unidades (decisión del 2026-12-14; OQ-11 cerrada).
 
 ### E05: Seguimiento en vivo
 
@@ -408,7 +408,6 @@ El brief pedía "combustible primero". La dependencia de la telemetría lo reord
 | OQ-8 | Ancho del corredor de la ruta planeada y sus alertas | Dueño (gerencia) | Antes de E05 |
 | OQ-9 | Validación de la cadena de hardware del registro de decisiones en `bmad-party-mode` | Dueño y arquitecto | Antes de E07 |
 | OQ-10 | Plazo tras el cual una métrica sin reconciliar queda como incompleta | Dueño (gerencia) | Antes de E05 |
-| OQ-11 | Origen del rendimiento de referencia de cada unidad: ficha, promedio de flota o valor del dueño | Dueño (gerencia) | Antes de E04 |
 | OQ-12 | Horario esperado en el corralón y su tolerancia | Dueño (gerencia) | Antes de E05 |
 | OQ-14 | Cobertura mínima que vuelve "completo" un veredicto de continuidad | Dueño y arquitecto | Antes de E05 |
 | OQ-15 | Plazo de retención de telemetría y su fuente normativa (hoy: tres años, propuesta del PM) | Dueño y arquitecto | Antes de E05 |
