@@ -350,7 +350,7 @@
 - source_plan: `_bmad-output/initiative-geokontrol/tickets/epic-combustible/tickets/story-referencia-comparacion-y-vistas-por-rol-plan.md`
   summary: Unificar la validación/normalización de la referencia L/100 km y el formateo decimal entre `@geokontrol/core`, `apps/api` y `apps/web`.
   evidence: revisión `bmad-review` del 2026-12-15; `normalizeFuelReference` se reimplementa en `AdminCatalogosPage.tsx` y `formatFixed` se repite en `fuel-reference-routes.ts`, `overview.ts` y `segments.ts`. Es deuda de mantenimiento sin defecto funcional actual; un helper puro compartido evitaría deriva de reglas y mensajes.
-  follow_up: 2026-12-16 — en curso en `story-fix-now-de-la-retrospectiva-de-combustible.md`.
+  resolved: 2026-12-16 — aplicado en `7549655`: `divRound`/`formatScaled` en `packages/fuel/src/decimal.ts`, `formatFixed`/`iso`/`isoOrNull`/`parseJsonArray` y rango en `apps/api/src/fuel/shared.ts`, `normalizeFuelReferenceL100km` en `@geokontrol/core`, y `segmentStatus.tsx` compartido en la web.
 
 - source_plan: `_bmad-output/initiative-geokontrol/tickets/epic-combustible/tickets/story-referencia-comparacion-y-vistas-por-rol-plan.md`
   summary: Etiquetar en Vista global cuando el último tramo cerrado de una unidad es `sin_calcular` y `latestSegment` apunta a un cerrado anterior con comparación vigente.

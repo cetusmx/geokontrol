@@ -3,7 +3,7 @@ title: 'Aplicar los arreglos fix-now de la retrospectiva de combustible'
 type: refactor
 ticket: story-fix-now-de-la-retrospectiva-de-combustible
 created: '2026-12-16'
-status: built
+status: done
 baseline_revision: '0c42c2a36e69a0a23c8f39e48b5b5de02fee08a5'
 route: full
 route_source: auto
