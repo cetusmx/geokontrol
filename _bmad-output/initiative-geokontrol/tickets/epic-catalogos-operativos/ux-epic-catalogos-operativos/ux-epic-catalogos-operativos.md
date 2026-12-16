@@ -6,13 +6,16 @@ version: 1.1.0
 category: ux-product
 status: final
 created: "2026-12-10"
-updated: "2026-12-11"
+updated: "2026-12-15"
 sources:
   - "../epic-catalogos-operativos.md"
   - "../tickets/tickets.toml"
   - "../../../ux-system-geokontrol/DESIGN.md"
   - "../../../ux-system-geokontrol/EXPERIENCE.md"
   - "../../epic-agrupacion-y-asignacion/arch-epic-agrupacion-y-asignacion/contract.yaml"
+  - "../../epic-combustible/ux-epic-combustible/EXPERIENCE.md"
+  - "../../epic-combustible/arch-epic-combustible/contract.yaml"
+  - "../../epic-combustible/ux-epic-combustible/mockups/unidades-referencia.html"
   - "../../../../../infra/migrations/202612090001_dispatch_catalogs.sql"
   - "../../../../../apps/web/src/pages/AdminUsersPage.tsx"
   - "../../../../../apps/web/src/pages/AdminCompanyPage.tsx"
@@ -31,7 +34,7 @@ sources:
 - [Context and inherited system](#context-and-inherited-system) — épica, sistema heredado y patrones de código reutilizados
 - [Screens and IA](#screens-and-ia) — una pantalla con seis pestañas que son rutas
 - [Flows and journeys](#flows-and-journeys) — alta, pin y parámetros
-- [States and edge cases](#states-and-edge-cases) — 22 estados, del vacío al 409 y al respaldo SVG
+- [States and edge cases](#states-and-edge-cases) - estados, del vacío al 409, la referencia en L/100 km y el respaldo SVG
 - [Component and visual deltas](#component-and-visual-deltas) — seis piezas de épica, cero tokens nuevos
 - [Microcopy and accessibility](#microcopy-and-accessibility) — textos y recorrido por teclado
 - [Mockups and visual references](#mockups-and-visual-references) — mockup estilizado y wireframe aprobado
@@ -46,12 +49,12 @@ sources:
 - **Hueco declarado:** el `EXPERIENCE.md` del sistema ubica al `Administrador` solo en cuentas, roles y datos de empresa. Esta épica abre la administración de catálogos y deja el ajuste anotado en [System impact](#system-impact-and-deferred).
 - **Contrato técnico que manda:** grupo `catalogos` del [contract.yaml](../../epic-agrupacion-y-asignacion/arch-epic-agrupacion-y-asignacion/contract.yaml) (`DispatchCatalogs` y los cinco DTO de catálogo) y la migración [202612090001_dispatch_catalogs.sql](../../../../../infra/migrations/202612090001_dispatch_catalogs.sql): código único, placa y teléfono opcionales, `loading_minutes` `1..480` con `30` por defecto, parámetros `1..240` con `15` y `20` por defecto.
 - **Código reutilizado:** [AdminUsersPage.tsx](../../../../../apps/web/src/pages/AdminUsersPage.tsx) aporta la tabla densa, la franja `ok`/`danger` y las acciones `Desactivar`/`Reactivar`; [AdminCompanyPage.tsx](../../../../../apps/web/src/pages/AdminCompanyPage.tsx) aporta el mapa con coordenadas enlazadas, el límite de error, `gm_authFailure` y el respaldo SVG clicable; [AdminLayout.tsx](../../../../../apps/web/src/components/AdminLayout.tsx) aporta la barra lateral y el `NavLink` activo.
-- **Cambio pedido el 2026-12-11 (rendimiento de la unidad):** el alta y la edición de unidades llevan un campo **opcional** de rendimiento de referencia, en **kilómetros por litro**, que es como lo pidió el dueño el 2026-12-11. `E04` compara contra litros por 100 km, así que la equivalencia se resuelve fuera de la pantalla. No está en los 25 requisitos ni en la migración `202612090001`: la pantalla lo dibuja pero no puede persistirlo hasta que John agregue el requisito y Winston la columna. Ver [Open questions](#open-questions).
+- **Referencia de rendimiento de la unidad (alineada el 2026-12-15 con `E04`):** el alta y la edición de unidades llevan un campo **opcional** `Rendimiento de referencia (L/100 km)`, y la tabla la columna `Referencia (L/100 km)`. `E09` sigue administrando el catálogo; la semántica y los endpoints de la referencia son de `E04` (`AD-52`/`AD-53`, `E04-REQ-58`..`62`, `E04-REQ-66`..`68`, `GET /api/v1/admin/combustible/referencias` y `PUT /api/v1/admin/combustible/unidades/:id/referencia`). La pantalla del administrador habla solo en `L/100 km`, con los textos de [unidades-referencia.html](../../epic-combustible/ux-epic-combustible/mockups/unidades-referencia.html); `Combustible` (`E04`) es la que muestra `km/L`. Ver [Open questions](#open-questions).
 
 ## Screens and IA
 
 - **Una pantalla, seis rutas.** `/admin/catalogos` redirige a `/admin/catalogos/unidades`; las pestañas son rutas hijas (`unidades`, `operadores`, `ayudantes`, `gasolineras`, `almacenes`, `parametros`). Recargar conserva la pestaña, atrás y adelante funcionan y cada pestaña se enlaza.
-- **`Unidades` incluye el rendimiento opcional:** el alta y la edición suman `Rendimiento de referencia` (km/L, opcional) y la tabla una columna con `Sin captura` cuando falta.
+- **`Unidades` incluye la referencia de rendimiento opcional:** el alta y la edición suman `Rendimiento de referencia (L/100 km)` (rango `0.01..100.00`, hasta dos decimales; vacío = `sin referencia`) y la tabla la columna `Referencia (L/100 km)` con el valor o la píldora `sin referencia` y `Sin captura` cuando nunca se fijó; debajo del valor va el autor y hora del último cambio de referencia.
 - **Entrada nueva** en la barra lateral de `AdminLayout`, debajo de `Empresa y centro`.
 - **Anatomía fija:** título con subtítulo de alcance → tira de pestañas con conteos → una sola franja de resultado → panel con barra de conteo, tabla y formulario en línea.
 - **Formulario en línea, nunca modal:** el alta abre un renglón sobre la tabla; la edición despliega `detail-drawer` bajo la fila. Solo un formulario abierto a la vez. `Gasolineras` y `Almacenes` meten una rejilla `42%` campos / `58%` mapa dentro del formulario.
@@ -64,7 +67,7 @@ Contrato completo, superficie por superficie, en [EXPERIENCE.md#screens-and-surf
 - Lectura de las cinco listas **con activas e inactivas** y los dos parámetros.
 - `updatedAt` y el nombre de quien cambió cada fila, ya resuelto, no el `updatedBy` crudo.
 - Escritura de alta, edición, desactivación y reactivación por lista, y guardado de los dos parámetros con su autor y hora.
-- El rendimiento de referencia de la unidad, nullable, en `km/L`, para poder guardarlo desde el formulario.
+- La referencia de rendimiento de la unidad, nullable, en `L/100 km` (`fuelReferenceL100km`, rango `0.01..100.00`, hasta dos decimales) y su auditoría (`updatedByName · updatedAt`), mediante los endpoints propios de `E04` (`GET /api/v1/admin/combustible/referencias` y `PUT /api/v1/admin/combustible/unidades/:id/referencia`, solo `administrador`); `E09` administra el catálogo y `E04` la semántica y endpoints de la referencia.
 - Respuestas de error legibles para `409 UNIT_CODE_TAKEN` y `400 VALIDATION_ERROR`, que son las dos que la franja traduce.
 
 Dueño de confirmarlos: Winston al diseñar la épica técnica de `E09`. Si no llegan, la columna `Último cambio` y las filas inactivas no se pueden pintar y `9.1` no arranca. Anotado en [Open questions](#open-questions).
@@ -88,7 +91,7 @@ Veintidós estados resueltos en [EXPERIENCE.md#state-patterns](EXPERIENCE.md#sta
 | **Lista vacía** | El vacío nombra la consecuencia en el despacho (`El supervisor no puede sumar ayudantes a un viaje hasta que exista al menos uno.`) y lleva al alta |
 | **Fila inactiva** | Se queda mezclada en la tabla, atenuada, con `Reactivar` a la mano; no se esconde tras un filtro |
 | **Código repetido** | Franja `danger` con el código culpable y marca bajo el campo; el formulario sigue abierto y conserva la placa |
-| **Rendimiento opcional** | Vacío se guarda como sin dato y la celda dice `Sin captura`; cero o negativo se marca bajo el campo sin bloquear el resto del formulario |
+| **Referencia opcional** | Vacío guarda `null` (`sin referencia`) y la celda muestra la píldora `sin referencia` con `Sin captura`; fuera de `0.01..100.00`, no numérico o con más de dos decimales se marca bajo el campo (`Captura un valor entre 0.01 y 100.00 L/100 km.` / `Usa hasta dos decimales.`) y en franja `danger` sin bloquear el resto del formulario; si falla la referencia tras crear la unidad, la unidad permanece creada y el formulario sigue abierto para reintentar |
 | **Pin faltante** | El formulario envía y el `400` vuelve como `Falta el pin: marca el punto en el mapa.`; `Guardar` sigue disponible |
 | **Cambios sin guardar** | Cambiar de pestaña con el formulario sucio no navega: pide un segundo clic. No se abre un modal de confirmación |
 | **Mapa sin Google Maps** | Respaldo SVG con el mismo clic de captura y encuadre calculado sobre el pin de la fila |
@@ -99,9 +102,9 @@ Veintidós estados resueltos en [EXPERIENCE.md#state-patterns](EXPERIENCE.md#sta
 Siete piezas de épica, todas sobre tokens heredados:
 
 - **`catalog-tabs`:** tira de pestañas con conteo por lista, borde inferior abierto en la activa y semántica de `tablist`.
-- **`catalog-table`:** `data-table` con la columna `Último cambio` en las cinco listas, la columna `Rendimiento` solo en unidades y `row-inactive` para las filas desactivadas.
+- **`catalog-table`:** `data-table` con la columna `Último cambio` en las cinco listas, la columna `Referencia (L/100 km)` solo en unidades y `row-inactive` para las filas desactivadas.
 - **`inline-form-row`:** alta sobre la tabla, con encabezados a la vista.
-- **`fuel-efficiency-field`:** campo numérico opcional de rendimiento de referencia en el alta y la edición de unidades, en km/L, con `Sin captura` cuando falta. No aparece en las otras cuatro listas.
+- **`fuel-reference-field` (antes `fuel-efficiency-field`):** campo numérico opcional `Rendimiento de referencia (L/100 km)` en el alta y la edición de unidades, con rango visible `De 0.01 a 100.00 L/100 km · hasta dos decimales.`, ayuda `Vacío = sin referencia: la comparación de sus tramos quedará incompleta.`, errores de rango/decimales, `Último cambio de referencia: r.ortega · 14 dic 10:32` o `Sin captura`, y textos de `unidades-referencia.html`. No aparece en las otras cuatro listas; la pantalla habla solo en `L/100 km` y no mezcla `km/L`.
 - **`pin-capture-block`:** rejilla `42/58`, franja de pin con `Capturado`/`Pendiente` y encuadre sobre el pin de la fila.
 - **`map-fallback-svg`:** cuadrícula, vialidades y pin desplazado por lat/lng, con clic activo y nota al pie.
 - **`params-form`:** dos tarjetas con rango, valor vigente, efecto en el próximo viaje y pie de autor y hora.
@@ -136,6 +139,8 @@ El mockup no sustituye al contrato: si el prototipo y [EXPERIENCE.md](EXPERIENCE
 - El respaldo SVG del mapa ya está duplicado en `AdminCompanyPage`, `MostradorPage` y `DispatchPage`; `9.2` lo reutiliza, así que conviene extraer un `MapFallback` único en esa historia en lugar de una cuarta copia.
 - `inline-form-row` y `catalog-tabs` son candidatos a patrón compartido de `/admin` si una épica futura repite la mecánica.
 
+**Decisión cerrada el 2026-12-15:** la referencia de rendimiento de la unidad quedó en `L/100 km` en todos los documentos y mockups de `E09` (`EXPERIENCE.md` y `catalogos-1.html`), alineada con `E04` (`AD-52`/`AD-53`, `E04-REQ-58`..`62`, `66`..`68`) y con los textos de `unidades-referencia.html`; ya no hay campo aparcado en `km/L`.
+
 **Diferido (fuera de `E09`):**
 
 - Buscador y filtro por estado cuando una lista pase de ~50 filas.
@@ -146,7 +151,7 @@ El mockup no sustituye al contrato: si el prototipo y [EXPERIENCE.md](EXPERIENCE
 ## Open questions
 
 - **Endpoints de administración de `E09` (bloqueante para `9.1`).** La pantalla exige lectura de filas activas e inactivas, autor y hora resueltos, y escritura por lista; el contrato de `E02` solo trae lectura de activos para `supervisor` y `dueño`. Decisor: Winston al diseñar la épica técnica de `E09`. Condición de revisión: si el diseño técnico de la épica no incluye esos endpoints, la columna `Último cambio` y las filas inactivas salen del alcance de `9.1` y el requisito `E09-REQ-01` queda a medias.
-- **Rendimiento de la unidad: requisito y columna (bloqueante para guardarlo).** Pedido del dueño el 2026-12-11, en **km/L**. El PRD y el brief declaran la referencia en litros por 100 km y `E04` compara en esa unidad, así que la conversión (L/100 km = 100 ÷ km/L) debe vivir en un solo lugar, decidido por Winston: columna canónica en L/100 km con conversión al guardar, o columna en km/L con conversión al comparar. La pantalla nunca muestra las dos. `OQ-11` sigue abierto en el origen del valor. Falta también el `E09-REQ` que lo cubra —John—. Mientras no existan requisito y columna, el campo se puede dibujar pero no guardar; `9.1` no lo incluye.
+- **Rendimiento de la unidad: requisito y columna — resuelta el 2026-12-15.** `E04` fijó la columna canónica `units.fuel_reference_l100km` (`NUMERIC(5,2)`, `0.01..100.00`, `NULL` = sin referencia) con auditoría propia y endpoints `administrador`; `E09` administra el catálogo y muestra la referencia en `L/100 km` con los textos de `unidades-referencia.html`, mientras `Combustible` (`E04`) muestra `km/L`. No queda campo aparcado ni pregunta abierta de UX por este tema.
 - **¿El pin de gasolinera y almacén pasa por validación vial de OSRM como el pin de entrega?** Hoy no: `E09-REQ-13`/`REQ-14` solo exigen coordenadas y la migración no guarda validación. Decisor: Winston, si `E02` necesita garantía vial para paradas de combustible y almacén. Historia: `9.2`. No bloquea la interfaz.
 - **¿Los parámetros del despacho necesitan historial visible además del último autor y hora?** Decisor: el dueño o John, si auditoría lo pide. Historia: `9.3`. No bloquea.
 - **¿Cuántas filas tolera una lista sin buscador?** Es el disparador del diferido de búsqueda; lo decide Sofia al detallar `9.1` si el catálogo crece. No bloquea.

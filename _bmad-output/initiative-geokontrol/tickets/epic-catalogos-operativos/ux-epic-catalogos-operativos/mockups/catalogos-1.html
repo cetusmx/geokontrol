@@ -132,9 +132,10 @@
   .field{display:flex;flex-direction:column;gap:5px}
   .field label{font-size:12px;font-weight:600;color:var(--ink)}
   .field label .opt{font-weight:400;color:var(--ink-muted)}
-  .input{min-height:36px;display:flex;align-items:center;padding:0 10px;border:1px solid var(--border);
+  .input{min-height:36px;display:flex;align-items:center;gap:6px;padding:0 10px;border:1px solid var(--border);
     border-radius:8px;background:var(--card);color:var(--ink);font-size:13.5px}
   .input.mono{font-size:13px}
+  .input .unit{padding-left:8px;border-left:1px solid var(--border);font-size:11.5px;color:var(--ink-muted);font-weight:600}
   .input.invalid{border:2px solid var(--danger-fg);background:var(--danger-bg)}
   .hint{font-size:12px;color:var(--ink-muted)}
   .field-error{font-size:12px;font-weight:600;color:var(--danger-fg);border-left:3px solid var(--danger-fg);padding-left:7px}
@@ -175,6 +176,8 @@
   <button type="button" data-target="cargando" aria-pressed="false">Cargando</button>
   <button type="button" data-target="alta" aria-pressed="false">Alta</button>
   <button type="button" data-target="edicion" aria-pressed="false">Edición + 409</button>
+  <button type="button" data-target="referencia-error" aria-pressed="false">Ref. inválida</button>
+  <button type="button" data-target="referencia-guardada" aria-pressed="false">Ref. guardada</button>
   <button type="button" data-target="pin" aria-pressed="false">Gasolinera con pin</button>
   <button type="button" data-target="sinpin" aria-pressed="false">Sin pin (400)</button>
   <button type="button" data-target="almacen" aria-pressed="false">Almacén</button>
@@ -269,23 +272,23 @@ function mapSvg(lat, lng, label, letter, hasPin){
 
 const ROW_UNITS = `
   <tr>
-    <td class="mono">U-01</td><td class="mono">JHM-2481-A</td><td class="tnum">8.1 km/L</td><td><span class="pill ok">Activa</span></td>
-    <td class="tnum">r.ortega · 09 dic 14:32</td>
+    <td class="mono">U-01</td><td class="mono">JHM-2481-A</td><td class="tnum">12.35 L/100 km<span class="cell-sub">r.ortega · 14 dic 10:32</span></td><td><span class="pill ok">Activa</span></td>
+    <td class="tnum">r.ortega · 14 dic 10:32</td>
     <td><div class="row-actions"><button class="btn sm focusable">Editar</button><button class="btn sm danger focusable">Desactivar</button></div></td>
   </tr>
   <tr>
-    <td class="mono">U-02</td><td class="mono">GTO-7742-B</td><td class="muted-cell">Sin captura</td><td><span class="pill ok">Activa</span></td>
+    <td class="mono">U-02</td><td class="mono">GTO-7742-B</td><td><span class="pill warn">sin referencia</span><span class="cell-sub">Sin captura</span></td><td><span class="pill ok">Activa</span></td>
     <td class="tnum">r.ortega · 09 dic 14:32</td>
     <td><div class="row-actions"><button class="btn sm focusable">Editar</button><button class="btn sm danger focusable">Desactivar</button></div></td>
   </tr>
   <tr class="inactive">
-    <td class="mono">U-03</td><td class="mono">—</td><td class="muted-cell">Sin captura</td><td><span class="pill neutral">Inactiva</span></td>
+    <td class="mono">U-03</td><td class="mono">—</td><td class="tnum">12.66 L/100 km<span class="cell-sub">a.gutierrez · 01 dic 17:45</span></td><td><span class="pill neutral">Inactiva</span></td>
     <td class="tnum">r.ortega · 02 dic 09:10</td>
     <td><div class="row-actions"><button class="btn sm focusable">Editar</button><button class="btn sm ghost focusable">Reactivar</button></div></td>
   </tr>
   <tr>
-    <td class="mono">U-04</td><td class="mono">JHM-1190-C</td><td class="tnum">8.5 km/L</td><td><span class="pill ok">Activa</span></td>
-    <td class="tnum">a.gutierrez · 01 dic 17:45</td>
+    <td class="mono">U-04</td><td class="mono">JHM-1190-C</td><td><span class="pill warn">sin referencia</span><span class="cell-sub">Sin captura</span></td><td><span class="pill ok">Activa</span></td>
+    <td class="tnum">r.ortega · 01 dic 17:45</td>
     <td><div class="row-actions"><button class="btn sm focusable">Editar</button><button class="btn sm danger focusable">Desactivar</button></div></td>
   </tr>`;
 
@@ -300,7 +303,7 @@ const VIEWS = {
     <div class="panel">
       ${panelHead('Unidades','3 activas · 1 inactiva','+ Nueva unidad')}
       <table>
-        <thead><tr><th>Código</th><th>Placa</th><th>Rendimiento</th><th>Estado</th><th>Último cambio</th><th>Acciones</th></tr></thead>
+        <thead><tr><th>Código</th><th>Placa</th><th>Referencia (L/100 km)</th><th>Estado</th><th>Último cambio</th><th>Acciones</th></tr></thead>
         <tbody>${ROW_UNITS}</tbody>
       </table>
     </div>`),
@@ -322,7 +325,7 @@ const VIEWS = {
         <div class="panel-tools"><span class="meta">Cargando…</span>
           <button class="btn primary focusable" disabled>+ Nueva unidad</button></div></div>
       <table>
-        <thead><tr><th>Código</th><th>Placa</th><th>Rendimiento</th><th>Estado</th><th>Último cambio</th><th>Acciones</th></tr></thead>
+        <thead><tr><th>Código</th><th>Placa</th><th>Referencia (L/100 km)</th><th>Estado</th><th>Último cambio</th><th>Acciones</th></tr></thead>
         <tbody>
           ${[58,72,52,44,80,66].length? `<tr>${[58,72,52,44,80,66].map(w=>`<td><div class="skeleton" style="width:${w}%"></div></td>`).join('')}</tr>`:''}
           ${[66,58,60,44,74,60].length? `<tr>${[66,58,60,44,74,60].map(w=>`<td><div class="skeleton" style="width:${w}%"></div></td>`).join('')}</tr>`:''}
@@ -334,17 +337,18 @@ const VIEWS = {
   alta: () => shell('unidades', null, `
     <div class="panel">
       ${panelHead('Unidades','3 activas · 1 inactiva','+ Nueva unidad')}
-      <table><thead><tr><th>Código</th><th>Placa</th><th>Rendimiento</th><th>Estado</th><th>Último cambio</th><th>Acciones</th></tr></thead></table>
+      <table><thead><tr><th>Código</th><th>Placa</th><th>Referencia (L/100 km)</th><th>Estado</th><th>Último cambio</th><th>Acciones</th></tr></thead></table>
       <div class="drawer">
-        <div class="drawer-head"><h4>Nueva unidad</h4><span class="who">se guardará como <b>r.ortega</b> · ahora</span></div>
+        <div class="drawer-head"><h4>Nueva unidad</h4><span class="who">se guardará como <b>r.ortega</b> · ahora · Último cambio de referencia: <b>Sin captura</b></span></div>
         <div class="form-grid" style="grid-template-columns:1fr 1fr 1fr">
           <div class="field"><label for="a1">Código *</label><div class="input mono" id="a1">U-05</div></div>
           <div class="field"><label for="a2">Placa <span class="opt">(opcional)</span></label><div class="input mono" id="a2">JHM-3350-D</div></div>
-          <div class="field"><label for="a3">Rendimiento <span class="opt">(opcional)</span></label><div class="input mono tnum" id="a3"></div>
-            <div class="hint">Kilómetros por litro (km/L)</div></div>
+          <div class="field"><label for="a3">Rendimiento de referencia (L/100 km) <span class="opt">(opcional)</span></label><div class="input mono tnum" id="a3">12.50<span class="unit">L/100 km</span></div>
+            <div class="hint">De 0.01 a 100.00 L/100 km · hasta dos decimales. Vacío = sin referencia: la comparación de sus tramos quedará incompleta.</div></div>
         </div>
+        <div class="notice" style="margin-top:12px">Si la unidad se guarda y la referencia falla, la unidad permanece creada y el formulario sigue abierto para reintentar la referencia.</div>
         <div class="foot">
-          <span class="left">El código no se puede repetir. La placa y el rendimiento pueden quedar vacíos.</span>
+          <span class="left">El código no se puede repetir. La placa y la referencia pueden quedar vacías; la referencia se guarda en L/100 km y solo la edita el administrador.</span>
           <button class="btn focusable">Cancelar</button>
           <button class="btn primary focusable">Guardar unidad</button>
         </div>
@@ -360,38 +364,91 @@ const VIEWS = {
     <div class="panel">
       ${panelHead('Unidades','3 activas · 1 inactiva','+ Nueva unidad')}
       <table>
-        <thead><tr><th>Código</th><th>Placa</th><th>Rendimiento</th><th>Estado</th><th>Último cambio</th><th>Acciones</th></tr></thead>
+        <thead><tr><th>Código</th><th>Placa</th><th>Referencia (L/100 km)</th><th>Estado</th><th>Último cambio</th><th>Acciones</th></tr></thead>
         <tbody>
-          <tr><td class="mono">U-01</td><td class="mono">JHM-2481-A</td><td class="tnum">8.1 km/L</td><td><span class="pill ok">Activa</span></td><td class="tnum">r.ortega · 09 dic 14:32</td>
+          <tr><td class="mono">U-01</td><td class="mono">JHM-2481-A</td><td class="tnum">12.35 L/100 km<span class="cell-sub">r.ortega · 14 dic 10:32</span></td><td><span class="pill ok">Activa</span></td><td class="tnum">r.ortega · 14 dic 10:32</td>
             <td><div class="row-actions"><button class="btn sm focusable">Editar</button></div></td></tr>
-          <tr class="sel"><td class="mono">U-02</td><td class="mono">GTO-7742-B</td><td class="muted-cell">Sin captura</td><td><span class="pill ok">Activa</span></td><td class="tnum">r.ortega · 09 dic 14:32</td>
+          <tr class="sel"><td class="mono">U-02</td><td class="mono">GTO-7742-B</td><td><span class="pill warn">sin referencia</span><span class="cell-sub">Sin captura</span></td><td><span class="pill ok">Activa</span></td><td class="tnum">r.ortega · 09 dic 14:32</td>
             <td><div class="row-actions"><button class="btn sm focusable">Editar</button></div></td></tr>
         </tbody>
       </table>
       <div class="drawer">
         <div class="drawer-head"><h4>Editar unidad <span class="mono" style="font-size:15px">U-02</span></h4>
-          <span class="who">último cambio: r.ortega · 09 dic 14:32</span></div>
+          <span class="who">último cambio: r.ortega · 09 dic 14:32 · Último cambio de referencia: <b>Sin captura</b></span></div>
         <div class="form-grid" style="grid-template-columns:1fr 1fr 1fr">
           <div class="field"><label for="e1">Código *</label>
             <div class="input mono invalid" id="e1" aria-invalid="true" aria-describedby="e1err">U-01</div>
             <div class="field-error" id="e1err">El código U-01 ya existe en otra unidad.</div></div>
           <div class="field"><label for="e2">Placa</label><div class="input mono" id="e2">GTO-7742-B</div></div>
-          <div class="field"><label for="e3">Rendimiento <span class="opt">(opcional)</span></label>
-            <div class="input mono tnum" id="e3" aria-describedby="e3hint">8.1</div>
-            <div class="hint" id="e3hint">Kilómetros por litro (km/L) · vacío se guarda como sin dato</div></div>
+          <div class="field"><label for="e3">Rendimiento de referencia (L/100 km) <span class="opt">(opcional)</span></label>
+            <div class="input mono tnum" id="e3" aria-describedby="e3hint"><span class="unit">L/100 km</span></div>
+            <div class="hint" id="e3hint">De 0.01 a 100.00 L/100 km · hasta dos decimales. Vacío = sin referencia: la comparación de sus tramos quedará incompleta.</div></div>
         </div>
+        <div class="notice" style="margin-top:12px">Sin referencia: la unidad queda marcada y sus comparaciones de tramo serán incompletas (INV-9) hasta que se fije una referencia. El consumo del tramo se puede mostrar, pero no hay desviación. Cambiar la referencia no toca las comparaciones ya guardadas; solo el administrador edita este campo.</div>
         <div class="foot">
-          <span class="left">Cambiar el código no cambia el identificador: los viajes abiertos siguen apuntando a esta unidad.</span>
+          <span class="left">Cambiar el código no cambia el identificador: los viajes abiertos siguen apuntando a esta unidad. La referencia se guarda en L/100 km.</span>
           <button class="btn focusable">Cancelar</button>
           <button class="btn primary focusable">Guardar cambios</button>
         </div>
       </div>
       <table><tbody>
-        <tr class="inactive"><td class="mono">U-03</td><td class="mono">—</td><td class="muted-cell">Sin captura</td><td><span class="pill neutral">Inactiva</span></td><td class="tnum">r.ortega · 02 dic 09:10</td>
+        <tr class="inactive"><td class="mono">U-03</td><td class="mono">—</td><td class="tnum">12.66 L/100 km<span class="cell-sub">a.gutierrez · 01 dic 17:45</span></td><td><span class="pill neutral">Inactiva</span></td><td class="tnum">r.ortega · 02 dic 09:10</td>
           <td><div class="row-actions"><button class="btn sm focusable">Editar</button><button class="btn sm ghost focusable">Reactivar</button></div></td></tr>
-        <tr><td class="mono">U-04</td><td class="mono">JHM-1190-C</td><td class="tnum">8.5 km/L</td><td><span class="pill ok">Activa</span></td><td class="tnum">a.gutierrez · 01 dic 17:45</td>
+        <tr><td class="mono">U-04</td><td class="mono">JHM-1190-C</td><td><span class="pill warn">sin referencia</span><span class="cell-sub">Sin captura</span></td><td><span class="pill ok">Activa</span></td><td class="tnum">r.ortega · 01 dic 17:45</td>
           <td><div class="row-actions"><button class="btn sm focusable">Editar</button></div></td></tr>
       </tbody></table>
+    </div>`),
+
+  'referencia-error': () => shell('unidades', null, `
+    <div class="strip danger" role="alert">
+      <span class="tag">Error</span>
+      <span><b>No se guardó la referencia de U-01:</b> revisa el campo marcado. La placa y el resto de la unidad se conservan; el formulario sigue abierto.</span>
+    </div>
+    <div class="panel">
+      ${panelHead('Unidades','3 activas · 1 inactiva','+ Nueva unidad')}
+      <table>
+        <thead><tr><th>Código</th><th>Placa</th><th>Referencia (L/100 km)</th><th>Estado</th><th>Último cambio</th><th>Acciones</th></tr></thead>
+        <tbody>
+          <tr class="sel"><td class="mono">U-01</td><td class="mono">JHM-2481-A</td><td class="tnum">12.35 L/100 km<span class="cell-sub">r.ortega · 14 dic 10:32</span></td><td><span class="pill ok">Activa</span></td><td class="tnum">r.ortega · 14 dic 10:32</td>
+            <td><div class="row-actions"><button class="btn sm focusable">Editar</button></div></td></tr>
+        </tbody>
+      </table>
+      <div class="drawer">
+        <div class="drawer-head"><h4>Editar unidad <span class="mono" style="font-size:15px">U-01</span></h4>
+          <span class="who">Último cambio de referencia: r.ortega · 14 dic 10:32</span></div>
+        <div class="form-grid" style="grid-template-columns:1fr 1fr 1fr">
+          <div class="field"><label for="r1">Código *</label><div class="input mono" id="r1">U-01</div></div>
+          <div class="field"><label for="r2">Placa <span class="opt">(opcional)</span></label><div class="input mono" id="r2">JHM-2481-A</div></div>
+          <div class="field"><label for="r3">Rendimiento de referencia (L/100 km) <span class="opt">(opcional)</span></label>
+            <div class="input mono tnum invalid" id="r3" aria-invalid="true" aria-describedby="r3err">120.00<span class="unit">L/100 km</span></div>
+            <div class="field-error" id="r3err">Captura un valor entre 0.01 y 100.00 L/100 km.</div>
+            <div class="hint">De 0.01 a 100.00 L/100 km · hasta dos decimales. Vacío = sin referencia: la comparación de sus tramos quedará incompleta.</div></div>
+        </div>
+        <div class="notice" style="margin-top:12px">Cambiar la referencia no toca las comparaciones ya guardadas: las comparaciones nuevas usan la nueva referencia y cada tramo conserva la suya. Solo el administrador edita este campo.</div>
+        <div class="foot">
+          <span class="left">La referencia se guarda en L/100 km y se muestra como 12.35 L/100 km.</span>
+          <button class="btn focusable">Cancelar</button>
+          <button class="btn primary focusable">Guardar cambios</button>
+        </div>
+      </div>
+    </div>`),
+
+  'referencia-guardada': () => shell('unidades', null, `
+    <div class="strip ok" role="status">
+      <span class="tag">Guardado</span>
+      <span>Referencia de <b>U-01</b> actualizada: 12.35 L/100 km. Las comparaciones nuevas usarán esta referencia; los tramos ya cerrados conservan la suya.</span>
+    </div>
+    <div class="panel">
+      ${panelHead('Unidades','3 activas · 1 inactiva','+ Nueva unidad')}
+      <table>
+        <thead><tr><th>Código</th><th>Placa</th><th>Referencia (L/100 km)</th><th>Estado</th><th>Último cambio</th><th>Acciones</th></tr></thead>
+        <tbody>
+          <tr class="sel"><td class="mono">U-01</td><td class="mono">JHM-2481-A</td><td class="tnum">12.35 L/100 km<span class="cell-sub">r.ortega · 15 dic 18:24</span></td><td><span class="pill ok">Activa</span></td><td class="tnum">r.ortega · 15 dic 18:24</td>
+            <td><div class="row-actions"><button class="btn sm focusable">Editar</button><button class="btn sm danger focusable">Desactivar</button></div></td></tr>
+          <tr><td class="mono">U-02</td><td class="mono">GTO-7742-B</td><td><span class="pill warn">sin referencia</span><span class="cell-sub">Sin captura</span></td><td><span class="pill ok">Activa</span></td><td class="tnum">r.ortega · 09 dic 14:32</td>
+            <td><div class="row-actions"><button class="btn sm focusable">Editar</button><button class="btn sm danger focusable">Desactivar</button></div></td></tr>
+        </tbody>
+      </table>
     </div>`),
 
   pin: () => shell('gasolineras', null, `
@@ -547,14 +604,14 @@ const VIEWS = {
   sucio: () => shell('unidades', null, `
     <div class="panel">
       ${panelHead('Unidades','3 activas · 1 inactiva','+ Nueva unidad')}
-      <table><thead><tr><th>Código</th><th>Placa</th><th>Rendimiento</th><th>Estado</th><th>Último cambio</th><th>Acciones</th></tr></thead></table>
+      <table><thead><tr><th>Código</th><th>Placa</th><th>Referencia (L/100 km)</th><th>Estado</th><th>Último cambio</th><th>Acciones</th></tr></thead></table>
       <div class="drawer">
         <div class="drawer-head"><h4>Nueva unidad</h4><span class="who">cambios sin guardar</span></div>
         <div class="form-grid" style="grid-template-columns:1fr 1fr 1fr">
           <div class="field"><label for="d1">Código *</label><div class="input mono" id="d1">U-06</div></div>
           <div class="field"><label for="d2">Placa <span class="opt">(opcional)</span></label><div class="input mono" id="d2">GTO-9001-E</div></div>
-          <div class="field"><label for="d3">Rendimiento <span class="opt">(opcional)</span></label><div class="input mono tnum" id="d3">9.2</div>
-            <div class="hint">Kilómetros por litro (km/L)</div></div>
+          <div class="field"><label for="d3">Rendimiento de referencia (L/100 km) <span class="opt">(opcional)</span></label><div class="input mono tnum" id="d3">12.50<span class="unit">L/100 km</span></div>
+            <div class="hint">De 0.01 a 100.00 L/100 km · hasta dos decimales. Vacío = sin referencia.</div></div>
         </div>
         <div class="strip warn" role="status" style="margin-top:12px">
           <span class="tag">Aviso</span>
@@ -574,8 +631,10 @@ const CAPTIONS = {
   filas: '<b>W1.</b> Activas e inactivas mezcladas; la inactiva se atenúa con <b>Reactivar</b>. La columna Último cambio da autor y hora sin abrir nada. <span class="ids">E09-REQ-01 · REQ-03 · REQ-04</span>',
   vacio: '<b>W2.</b> El vacío nombra la consecuencia en el despacho y lleva al siguiente paso del rol. <span class="ids">E09-REQ-01</span>',
   cargando: '<b>W3.</b> Esqueletos por fila y pestañas con <b>—</b>; la barra lateral no se bloquea. <span class="ids">estado «carga inicial» del sistema</span>',
-  alta: '<b>W4.</b> El alta vive en un renglón sobre la tabla, con los encabezados a la vista. El rendimiento es opcional y se puede capturar después. Sin modales. <span class="ids">E09-REQ-05 · REQ-06 · REQ-07 · rendimiento (2026-12-11)</span>',
+  alta: '<b>W4.</b> El alta vive en un renglón sobre la tabla, con los encabezados a la vista. La referencia de rendimiento es opcional, en <b>L/100 km</b> (rango 0.01..100.00, hasta dos decimales; vacío = sin referencia) y se puede capturar después; el alta guarda la unidad y luego la referencia. Sin modales. <span class="ids">E09-REQ-05 · REQ-06 · REQ-07 · E04-REQ-58 · 62 · 67 · 2026-12-15</span>',
   edicion: '<b>W5.</b> Error en dos niveles: franja de la operación y campo marcado bajo el input; nada se recarga ni se vacía. <span class="ids">E09-REQ-06</span>',
+  'referencia-error': '<b>W11.</b> Error de rango de la referencia: franja <b>danger</b> y mensaje bajo el campo con <span class="mono">aria-invalid</span>; el valor capturado se conserva y el formulario sigue abierto. Más de dos decimales se marca con «Usa hasta dos decimales.». La pantalla habla solo en <b>L/100 km</b>. <span class="ids">E04-REQ-62 · validación 0.01..100.00 · 2026-12-15</span>',
+  'referencia-guardada': '<b>W12.</b> Referencia guardada: franja <b>ok</b> con el valor nuevo y la aclaración de que las comparaciones nuevas la usan mientras los tramos cerrados conservan su referencia; la celda y la auditoría se actualizan en el lugar. <span class="ids">E04-REQ-59 · 60 · 66 · 2026-12-15</span>',
   pin: '<b>W6.</b> Bloque de pin <b>42/58</b> dentro del formulario; coordenadas y mapa enlazados; respaldo SVG con clic activo. <span class="ids">E09-REQ-13 · patrón de AdminCompanyPage</span>',
   sinpin: '<b>W7.</b> El 400 se lee como pin faltante; el nombre se conserva y Guardar sigue disponible tras el aviso. <span class="ids">E09-REQ-14</span>',
   almacen: '<b>W8.</b> Minutos de carga con rango y 30 por defecto; el aviso repite que los viajes guardados no cambian. <span class="ids">E09-REQ-15 · REQ-16 · REQ-17 · REQ-18</span>',

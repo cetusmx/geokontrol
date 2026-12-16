@@ -405,7 +405,7 @@ const ROW_TRAMOS = `
     <td class="tnum">359.8 km</td>
     <td class="tnum">6.90 km/L</td>
     <td><span class="pill warn">sin referencia</span></td>
-    <td class="muted">Comparación incompleta</td>
+    <td class="muted">No comparable<span class="cell-sub warn">sin referencia</span></td>
     <td><div class="pills"><span class="pill neutral">cerrado</span><span class="pill ok">completo</span><span class="pill warn">sin referencia</span></div></td>
   </tr>`;
 
@@ -448,7 +448,7 @@ const PANEL_INCOMPLETOS = (opts) => {
             <td class="tnum">$1,410.00</td>
             <td class="tnum">301.2 km<span class="cell-sub warn">incluye 53.2 km estimados · 12.2 km sin estimar</span></td>
             <td class="tnum">5.34 km/L</td>
-            <td>Viaje V-51 con veredicto incompleto · hueco sin estimar</td>
+            <td>Viaje con veredicto incompleto · Hueco de telemetría sin estimar</td>
             <td><div class="pills"><span class="pill neutral">cerrado</span><span class="pill warn">incompleto</span><span class="pill neutral">en conciliación</span></div></td>
           </tr>
           <tr>
@@ -684,7 +684,7 @@ function drawerSinReferencia(){
       <div class="metric"><div class="k">Kilómetros</div><div class="v">359.8 km</div><div class="s">observados</div></div>
       <div class="metric"><div class="k">Consumo del tramo</div><div class="v">6.90 km/L</div><div class="s">sin comparación válida</div></div>
       <div class="metric"><div class="k">Referencia usada</div><div class="v muted">—</div><div class="s warn">sin referencia</div></div>
-      <div class="metric"><div class="k">Desviación</div><div class="v muted">—</div><div class="s">la unidad no tiene referencia</div></div>
+      <div class="metric"><div class="k">Desviación</div><div class="v muted">—</div><div class="s warn">No comparable · sin referencia</div></div>
     </div>
 
     <h5>Reparto del tramo</h5>
@@ -709,7 +709,7 @@ function drawerSinReferencia(){
     </div>
 
     <div class="foot">
-      <span class="left">Firme desde 17 dic 16:15 · La comparación queda incompleta hasta que la unidad tenga referencia; los tramos nuevos usarán la referencia que fije el administrador.</span>
+      <span class="left">Firme desde 15 dic 16:15 · La comparación queda incompleta hasta que la unidad tenga referencia; los tramos nuevos usarán la referencia que fije el administrador.</span>
     </div>
   </div>`;
 }
@@ -879,7 +879,7 @@ function drawerCorregir(frozen){
       </div>
       <div class="pills">
         <span class="pill ${frozen ? 'ok' : 'neutral'}">lleno</span>
-        ${frozen ? '<span class="pill neutral">tramo firme</span>' : '<span class="pill neutral">en tramo</span>'}
+        ${frozen ? '<span class="pill neutral">firme</span>' : '<span class="pill neutral">en tramo</span>'}
       </div>
     </div>
 
@@ -1032,17 +1032,17 @@ function tablaGlobal(){
             <td class="tnum">14 dic 16:10</td>
             <td class="tnum">6.90 km/L</td>
             <td class="tnum">6.90 km/L<span class="cell-sub">1 completo · 0 incompletos</span></td>
-            <td class="muted">—<span class="cell-sub warn">comparación incompleta</span></td>
+            <td class="muted">No comparable<span class="cell-sub warn">sin referencia</span></td>
             <td><div class="pills"><span class="pill ok">completo</span><span class="pill warn">sin referencia</span></div></td>
           </tr>
           <tr class="inactive">
-            <td class="mono">U-05<span class="cell-sub">JHM-3350-D</span></td>
+            <td class="mono">U-05<span class="cell-sub">JHM-3350-D · <span class="pill neutral">inactiva</span></span></td>
             <td class="tnum">7.60 km/L</td>
             <td class="tnum">14 dic 19:10</td>
             <td class="tnum">6.95 km/L</td>
             <td class="tnum">6.95 km/L<span class="cell-sub">1 completo · 0 incompletos</span></td>
             <td class="tnum">+9.35 %<span class="cell-sub warn">consume más</span></td>
-            <td><div class="pills"><span class="pill ok">completo</span><span class="pill neutral">inactiva</span></div></td>
+            <td><div class="pills"><span class="pill ok">completo</span></div></td>
           </tr>
         </tbody>
       </table>
@@ -1066,7 +1066,7 @@ function incompletosGlobal(){
           <tr>
             <td class="mono">U-02</td><td class="tnum">14 dic 07:30 → 14 dic 17:45</td><td class="tnum">56.40 L</td><td class="tnum">$1,410.00</td>
             <td class="tnum">301.2 km<span class="cell-sub warn">incluye 53.2 km estimados</span></td><td class="tnum">5.34 km/L</td>
-            <td>Viaje V-51 incompleto · hueco sin estimar</td>
+            <td>Viaje con veredicto incompleto · Hueco de telemetría sin estimar</td>
             <td><span class="pill warn">incompleto</span></td>
           </tr>
           <tr>
@@ -1114,7 +1114,7 @@ const VIEWS = {
               <td class="mono">U-02<span class="cell-sub">GTO-7742-B</span></td>
               <td class="tnum">14 dic 07:30 → 14 dic 17:45</td><td class="tnum">56.40 L</td><td class="tnum">$1,410.00</td>
               <td class="tnum">301.2 km<span class="cell-sub warn">incluye 53.2 km estimados · 12.2 km sin estimar</span></td>
-              <td class="tnum">5.34 km/L</td><td>Viaje V-51 con veredicto incompleto · hueco sin estimar</td>
+              <td class="tnum">5.34 km/L</td><td>Viaje con veredicto incompleto · Hueco de telemetría sin estimar</td>
               <td><div class="pills"><span class="pill neutral">cerrado</span><span class="pill warn">incompleto</span><span class="pill neutral">en conciliación</span></div></td>
             </tr>
             <tr>
@@ -1148,7 +1148,7 @@ const VIEWS = {
             </tr>
             <tr class="sel">
               <td class="mono">U-04<span class="cell-sub">JHM-1190-C</span></td><td class="tnum">13 dic 07:30 → 14 dic 16:10</td><td class="tnum">52.15 L</td><td class="tnum">$1,303.75</td>
-              <td class="tnum">359.8 km</td><td class="tnum">6.90 km/L</td><td><span class="pill warn">sin referencia</span></td><td class="muted">Comparación incompleta</td>
+              <td class="tnum">359.8 km</td><td class="tnum">6.90 km/L</td><td><span class="pill warn">sin referencia</span></td><td class="muted">No comparable<span class="cell-sub warn">sin referencia</span></td>
               <td><div class="pills"><span class="pill neutral">cerrado</span><span class="pill ok">completo</span><span class="pill warn">sin referencia</span></div></td>
             </tr>
           </tbody>
@@ -1292,16 +1292,16 @@ const VIEWS = {
 };
 
 const CAPTIONS = {
-  tramos: '<b>W1.</b> Lista de tramos con estado <b>abierto</b>/<b>cerrado</b> y completitud; los <b>incompletos se listan aparte</b>, con la nota de que no son comparables ni entran al promedio de flota. Consumo y referencia en <b>km/L</b>; desviación con dirección; km estimados marcados. <span class="ids">E04-REQ-56 · 63 · 64 · 65 · 69..72 · 73</span>',
+  tramos: '<b>W1.</b> Lista de tramos con estado <b>abierto</b>/<b>cerrado</b> y completitud; los <b>incompletos se listan aparte</b>, con la nota de que no son comparables ni entran al promedio de flota y motivos genéricos (sin número de viaje en la lista). Consumo y referencia en <b>km/L</b>; desviación con dirección; km estimados marcados. El selector <b>Unidad</b> incluye inactivas etiquetadas <b>· inactiva</b> cuando el contrato las expone (decisión 2026-12-15). <span class="ids">E04-REQ-56 · 63 · 64 · 65 · 69..72 · 73</span>',
   'detalle-completo': '<b>W2.</b> Detalle de tramo: totales sin la llena de apertura, cargas por rol, <b>Reparto del tramo</b> por viaje con <b>(reparto del tramo)</b> en litros y costo, pieza de viaje partido por carga llena, km estimados y huecos. Referencia conservada al evaluar. <span class="ids">E04-REQ-30..33 · 40..45 · 48..49 · 66 · 75 · INV-7</span>',
   'detalle-incompleto': '<b>W3.</b> Tramo incompleto: píldora con motivos, <b>No comparable</b> sin desviación, fuera del promedio y listado aparte; hueco estimado marcado y hueco sin estimar explícito. <span class="ids">E04-REQ-46..52 · 71 · 72 · INV-9</span>',
-  'sin-referencia': '<b>W4.</b> Unidad sin referencia: píldora <b>sin referencia</b>, comparación incompleta y sin desviación; el consumo puede mostrarse. <span class="ids">E04-REQ-67 · 68 · INV-9</span>',
+  'sin-referencia': '<b>W4.</b> Unidad sin referencia: píldora <b>sin referencia</b>, comparación incompleta (<b>No comparable</b>) y sin cifra de desviación; el consumo puede mostrarse. <span class="ids">E04-REQ-67 · 68 · INV-9</span>',
   cargas: '<b>W5.</b> Lista de cargas: marca lleno/parcial, pertenencia al tramo, parcial <b>fuera de tramo</b>, foto, captura y corrección; el botón de captura solo existe para el supervisor. <span class="ids">E04-REQ-04 · 12..25 · 34</span>',
   capturar: '<b>W6.</b> Captura en línea sin viaje previo ni kilometraje: litros y costo con dos decimales, <b>tanque lleno sin opción por defecto</b>, hora opcional no retroactiva, nota y foto opcionales; la foto se adjunta después de guardar. <span class="ids">E04-REQ-04 · 12..21 · INV-18</span>',
   errores: '<b>W7.</b> Errores de campo simultáneos y franja de operación: litros, decimales del costo, tanque sin marcar y fecha retroactiva (<span class="mono">FUEL_LOAD_RETROACTIVE</span>); nada se vacía y el archivo se conserva. <span class="ids">E04-REQ-13 · 14 · 15 · 19 · INV-18</span>',
   corregir: '<b>W8.</b> Detalle y corrección de carga: unidad solo lectura, campos parciales, foto opcional con adjuntar/reemplazar/retirar y línea de tiempo de revisiones; al guardar se registra autor y hora y recalcula el tramo. <span class="ids">E04-REQ-16 · 22..25</span>',
   firme: '<b>W9.</b> Tramo firme: hora, litros, costo y tanque bloqueados; la nota y la foto sí se editan. El <span class="mono">409 FUEL_SEGMENT_FROZEN</span> es la última defensa. <span class="ids">E04-REQ-22 · 23 · 24 · 55 · AD-44</span>',
-  global: '<b>W10.</b> Vista global con <b>últimos 30 días</b> por defecto (editables; Limpiar filtros muestra todo): promedio de flota como <b>contexto</b> ponderado por km, nunca como vara; por unidad el último tramo cerrado contra su referencia y el <b>consumo acumulado</b> de sus tramos completos con conteos; tramos incompletos listados aparte y fuera del promedio. <span class="ids">E04-REQ-57 · 69..72 · 74 · decisiones dueño 2026-12-15</span>',
+  global: '<b>W10.</b> Vista global con <b>últimos 30 días</b> por defecto (editables; Limpiar filtros muestra todo): promedio de flota como <b>contexto</b> ponderado por km, nunca como vara; por unidad el último tramo cerrado contra su referencia y el <b>consumo acumulado</b> de sus tramos completos con conteos; la unidad inactiva va atenuada con píldora <b>inactiva</b> en la columna <b>Unidad</b> y el selector <b>Unidad</b> la incluye etiquetada <b>· inactiva</b> cuando el contrato expone el listado; tramos incompletos listados aparte y fuera del promedio con motivos genéricos. <span class="ids">E04-REQ-57 · 69..72 · 74 · decisiones dueño 2026-12-15</span>',
   dueno: '<b>W11.</b> Dueño: entrada <b>Combustible</b> en su navegación y <b>Vista global</b> por defecto (últimos 30 días, con consumo acumulado); promedio de flota como contexto, último tramo cerrado por unidad contra su referencia, incompletos aparte. Las tres pestañas y el detalle son los mismos en <b>solo lectura</b>, sin captura, corrección ni foto ni edición de referencia. <span class="ids">E04-REQ-57 · 10 · 61 · 69..72</span>',
   cargando: '<b>W12.</b> Carga inicial: esqueletos por fila, pestañas y barra lateral operables, sin bloquear la navegación. <span class="ids">estado «carga inicial» del sistema</span>',
   vacio: '<b>W13.</b> Vacío: el conteo es 0, explica qué es una carga y ofrece el siguiente paso del supervisor sin exigir viaje previo. El vacío de Tramos explica que una llena abre y la siguiente cierra. <span class="ids">estado «vacío operativo» · E04-REQ-04</span>',

@@ -6,12 +6,17 @@ sources:
   - ../../../ux-system-geokontrol/EXPERIENCE.md
   - ../epic-catalogos-operativos.md
   - ../tickets/tickets.toml
-updated: "2026-12-11"
+  - ../../epic-combustible/ux-epic-combustible/EXPERIENCE.md
+  - ../../epic-combustible/arch-epic-combustible/contract.yaml
+  - ../../epic-combustible/ux-epic-combustible/mockups/unidades-referencia.html
+updated: "2026-12-15"
 ---
 
 # E09 — Contrato de experiencia (`EXPERIENCE.md` de la épica)
 
 > Hereda [DESIGN.md](../../../ux-system-geokontrol/DESIGN.md) y el [EXPERIENCE.md del sistema](../../../ux-system-geokontrol/EXPERIENCE.md) sin copiar tokens ni IA global. En caso de conflicto prevalecen el `DESIGN.md` del sistema y este documento. Referencias visuales: [mockup estilizado](mockups/catalogos-1.html) y [wireframe de trabajo](.working/wireframe-catalogos-1.html).
+
+> **Decisión 2026-12-15 (alineación con `E04`):** `E09` sigue administrando el catálogo de unidades y muestra el campo de referencia en `Unidades`; la semántica de la referencia de rendimiento y sus endpoints son de `E04` (`GET /api/v1/admin/combustible/referencias`, `PUT /api/v1/admin/combustible/unidades/:id/referencia`, `AD-52`/`AD-53`). La pantalla del administrador captura, muestra y valida la referencia solo en **litros por 100 km (`L/100 km`)**, con los textos de [unidades-referencia.html](../../epic-combustible/ux-epic-combustible/mockups/unidades-referencia.html); `Combustible` (`E04`) es la única pantalla que muestra `km/L`.
 
 ## Screens and surfaces
 
@@ -23,7 +28,7 @@ updated: "2026-12-11"
 | Superficie | Ruta o disparador | Propósito | Requisitos |
 |---|---|---|---|
 | Pantalla de catálogos | `/admin/catalogos` | Contenedor, pestañas, franja de resultado | `E09-REQ-01`, `02` |
-| `Unidades` | `/admin/catalogos/unidades` | Código único y placa opcional | `E09-REQ-01`, `03`–`08` |
+| `Unidades` | `/admin/catalogos/unidades` | Código único, placa opcional y referencia de rendimiento en `L/100 km` (semántica y endpoints de `E04`) | `E09-REQ-01`, `03`–`08`; `E04-REQ-58`–`62`, `66`–`68` |
 | `Operadores` | `/admin/catalogos/operadores` | Nombre y teléfono opcional | `E09-REQ-09`, `10` |
 | `Ayudantes` | `/admin/catalogos/ayudantes` | Solo nombre | `E09-REQ-11`, `12` |
 | `Gasolineras` | `/admin/catalogos/gasolineras` | Nombre y pin obligatorio | `E09-REQ-13`, `14` |
@@ -37,7 +42,7 @@ updated: "2026-12-11"
 
 - **Tira de pestañas (`catalog-tabs`):** una pestaña por lista más `Parámetros del despacho`. El conteo de cada lista es el **total de filas, activas e inactivas**; `Parámetros del despacho` no lleva conteo. Las cifras usan tabulares. La pestaña activa usa borde inferior abierto sobre `{colors.card}` y tinta `{colors.ink}`; las inactivas usan `{colors.ink-muted}`. Se comporta como `tablist`: flechas izquierda/derecha mueven el foco, `Enter` o `Espacio` abre.
 - **Tabla de catálogo (`catalog-table`):** `data-table` con una fila por registro y estas columnas por lista: `Unidades` código, placa, rendimiento, estado, último cambio, acciones; `Operadores` nombre, teléfono, estado, último cambio, acciones; `Ayudantes` nombre, estado, último cambio, acciones; `Gasolineras` nombre, pin, estado, último cambio, acciones; `Almacenes` nombre, pin, minutos de carga, estado, último cambio, acciones. Códigos, placas y coordenadas usan `{typography.mono}`; minutos y conteos, `tabular-nums`. **Orden fijo:** `Unidades` por `code` ascendente y las demás listas por `name` ascendente, sin control de orden visible. Tras guardar, la fila queda resaltada en su lugar del orden, no al principio.
-- **Rendimiento de la unidad (`fuel-efficiency-field`, opcional):** campo numérico `Rendimiento de referencia` en el alta y la edición de unidades, con un decimal y la unidad **kilómetros por litro (`km/L`)**. Vacío se guarda como "sin dato" y la celda de la tabla dice `Sin captura` con tinta `{colors.ink-muted}`; no bloquea el alta ni la edición. Un valor menor o igual a cero se marca bajo el campo con `El rendimiento debe ser mayor que cero.` El campo no aparece en operadores, ayudantes, gasolineras ni almacenes. La interfaz nunca mezcla unidades: captura, tabla y detalle hablan en `km/L`; la equivalencia con litros por 100 km que usa `E04` se resuelve al guardar o al comparar, no en la pantalla.
+- **Referencia de rendimiento de la unidad (`fuel-reference-field`; antes `fuel-efficiency-field`, opcional):** `E09` administra el catálogo y muestra el campo en el alta en línea y el `detail-drawer` de edición de `Unidades`; la semántica y los endpoints de la referencia son de `E04` (`E04-REQ-58`..`E04-REQ-62`, `E04-REQ-66`..`E04-REQ-68`, `AD-52`/`AD-53`, `GET /api/v1/admin/combustible/referencias` y `PUT /api/v1/admin/combustible/unidades/:id/referencia`, rol `administrador` únicamente). Columna `Referencia (L/100 km)` en la tabla: valor con dos decimales (`12.35 L/100 km`) o píldora `sin referencia` (`warn`), y debajo el autor y hora del último cambio de referencia (`updatedByName · updatedAt`) o `Sin captura` si nunca se fijó. El campo visible se llama `Rendimiento de referencia (L/100 km)`, es opcional, numérico decimal (`inputmode="decimal"`, `tabular-nums`, sufijo `L/100 km`), con rango visible `De 0.01 a 100.00 L/100 km · hasta dos decimales.` y ayuda `Vacío = sin referencia: la comparación de sus tramos quedará incompleta.`; la cabecera del formulario muestra `Último cambio de referencia: r.ortega · 14 dic 10:32` o `Sin captura`. Vacío guarda `null` (`sin referencia`) y no bloquea el alta ni la edición; valor fuera de rango o no numérico se marca bajo el campo con `Captura un valor entre 0.01 y 100.00 L/100 km.`; más de dos decimales con `Usa hasta dos decimales.`; `400 VALIDATION_ERROR` con `fields.fuelReferenceL100km` repite el mensaje bajo el campo y en franja `danger`. Guardado: primero se guardan los campos de `E09` si cambiaron y luego se envía la referencia si cambió (en el alta, primero se crea la unidad y después se fija la referencia); si falla la referencia, la unidad queda guardada y el drawer sigue abierto para reintentar. Franja `ok` al actualizar: `Referencia de U-01 actualizada: 12.35 L/100 km. Las comparaciones nuevas usarán esta referencia; los tramos ya cerrados conservan la suya.`; al retirar: `Referencia de U-01 retirada: la unidad queda sin referencia y sus comparaciones de tramo serán incompletas hasta fijar una nueva.` La pantalla del administrador habla solo en **litros por 100 km (`L/100 km`)**; no muestra `km/L` en ningún campo, columna, ayuda ni mensaje y no pinta `referenceKmPerL` del DTO. `Combustible` (`E04`) es la pantalla que muestra `km/L`. El campo no aparece en operadores, ayudantes, gasolineras ni almacenes y solo el `administrador` lo ve y lo edita.
 - **Celda de último cambio (`last-change-cell`):** muestra `usuario · dd mmm hh:mm` y nada más. Es la lectura visible de `E09-REQ-03` y `E09-REQ-21`; el formulario repite el dato en su cabecera.
 - **Fila inactiva (`row-inactive`):** la fila se queda en la tabla, con tinta `{colors.ink-muted}`, `status-pill` `neutral` con borde discontinuo y la acción `Reactivar` en lugar de `Desactivar`. El estado no se esconde tras un filtro.
 - **Alta en línea (`inline-form-row`):** el botón `+ Nuevo…` abre un renglón de formulario arriba de la tabla y conserva los encabezados a la vista. El foco entra al primer campo. `Escape` y `Cancelar` lo cierran sin guardar.
@@ -67,8 +72,13 @@ updated: "2026-12-11"
 | **Código repetido** | `Unidades` | Franja `danger` con `El código <X> ya existe en otra unidad.` y marca bajo el campo `Código`. Los demás valores se conservan y el formulario sigue abierto (`E09-REQ-06`). |
 | **Pin faltante** | `Gasolineras`, `Almacenes` | El envío llega al backend y vuelve como `400`. Franja `danger` con `Falta el pin: marca el punto en el mapa.`, campos de coordenadas marcados y el nombre conservado (`E09-REQ-14`). |
 | **Minutos fuera de rango** | `Almacenes`, `Parámetros` | Marca bajo el campo con el rango (`1 a 480` o `1 a 240`) y el valor sin corregir a la vista. |
-| **Rendimiento sin capturar** | `Unidades` | El campo queda vacío, el alta guarda igual y la celda de la tabla dice `Sin captura`. La edición permite capturarlo después. |
-| **Rendimiento inválido** | `Unidades` | Cero, negativo o texto se marca bajo el campo con `El rendimiento debe ser mayor que cero.`; el resto del formulario se conserva. |
+| **Referencia sin capturar** | `Unidades` | El campo `Rendimiento de referencia (L/100 km)` queda vacío, el alta guarda igual y la celda muestra la píldora `sin referencia` con `Sin captura`; la edición permite fijarla después. Ayuda visible `Vacío = sin referencia: la comparación de sus tramos quedará incompleta.`. |
+| **Referencia con valor** | `Unidades` | La celda muestra `12.35 L/100 km` con autor y hora del último cambio de referencia; el campo se abre con el valor actual y la cabecera `Último cambio de referencia: r.ortega · 14 dic 10:32`. |
+| **Referencia fuera de rango o inválida** | `Unidades` | Cero, `120.00`, texto o valor fuera de `0.01..100.00` se marca bajo el campo con `Captura un valor entre 0.01 y 100.00 L/100 km.` y franja `danger` `No se guardó la referencia de U-01: revisa el campo.`; el resto del formulario se conserva. |
+| **Referencia con decimales inválidos** | `Unidades` | `12.355` se marca bajo el campo con `Usa hasta dos decimales.`; no se envía. |
+| **Referencia guardando / guardada** | `Unidades` | `Guardando…`; al guardar, franja `ok` con `Referencia de U-01 actualizada: 12.35 L/100 km. Las comparaciones nuevas usarán esta referencia; los tramos ya cerrados conservan la suya.`; la celda, el autor y la hora se actualizan en el lugar. |
+| **Referencia retirada** | `Unidades` | Dejar el campo vacío y guardar envía `null`; franja `ok` `Referencia de U-01 retirada: la unidad queda sin referencia y sus comparaciones de tramo serán incompletas hasta fijar una nueva.`; la celda pasa a `sin referencia` con `Sin captura`. |
+| **Referencia: error de red o fallo tras crear la unidad** | `Unidades` | Franja `danger` `No se guardó la referencia: el servicio no respondió.` y valor conservado. Si el alta de la unidad ya se guardó, la unidad permanece creada y el formulario sigue abierto para reintentar la referencia. |
 | **Error de red o 5xx** | Todas las superficies | Franja `danger` con `No se guardó: el servicio no respondió.` y los valores conservados; se puede reintentar sin recapturar. |
 | **Cambios sin guardar al cambiar de pestaña** | Tira de pestañas | El primer clic en otra pestaña no navega: muestra bajo el formulario `Cambios sin guardar. Pulsa otra vez la pestaña para descartarlos.` El segundo clic navega y descarta. |
 | **Rol ajeno** | Navegación de `apps/web` | `Catálogos operativos` no aparece para otros roles; una URL directa redirige al inicio del rol (`E09-REQ-02`). |
@@ -81,11 +91,11 @@ updated: "2026-12-11"
 ### UJ-1 — El administrador da de alta una unidad y el despacho la ve
 
 1. **Entrada:** el administrador abre `Catálogos operativos` desde la barra lateral. La pestaña `Unidades` carga con sus conteos.
-2. **Alta:** pulsa `+ Nueva unidad`, captura `U-05` y la placa `JHM-3350-D`, y guarda.
-3. **Clímax:** la franja confirma `Unidad U-05 creada.`, la fila aparece en su lugar del orden por código y el supervisor la encuentra en el armado sin reiniciar el sistema (`E09-REQ-24`).
+2. **Alta:** pulsa `+ Nueva unidad`, captura `U-05` y la placa `JHM-3350-D`; opcionalmente captura `Rendimiento de referencia (L/100 km)` entre `0.01` y `100.00` con hasta dos decimales (vacío = `sin referencia`), y guarda.
+3. **Clímax:** la franja confirma `Unidad U-05 creada.`, la fila aparece en su lugar del orden por código y el supervisor la encuentra en el armado sin reiniciar el sistema (`E09-REQ-24`). Si capturó referencia, primero se crea la unidad y después se envía a `PUT /api/v1/admin/combustible/unidades/:id/referencia`; la franja confirma `Referencia de U-05 actualizada: 12.35 L/100 km. Las comparaciones nuevas usarán esta referencia; los tramos ya cerrados conservan la suya.` y la celda muestra el valor con autor y hora. Si la referencia falla después de crear la unidad, la unidad permanece creada y el formulario sigue abierto para reintentar.
 4. **Desactivación:** el administrador pulsa `Desactivar` en `U-01`. La fila queda atenuada con `Inactiva`, el armado deja de ofrecerla y un viaje abierto que la usa sigue cerrable (`E09-REQ-04`, `E09-REQ-25`).
 5. **Reactivación:** `Reactivar` devuelve la fila al armado (`E09-REQ-08`).
-- **Rutas de fallo:** un código repetido devuelve `409` y marca el campo sin cerrar el formulario. Un fallo de red conserva los valores. Cambiar de pestaña con el formulario sucio pide un segundo clic.
+- **Rutas de fallo:** un código repetido devuelve `409` y marca el campo sin cerrar el formulario. Referencia fuera de `0.01..100.00` o no numérica → `Captura un valor entre 0.01 y 100.00 L/100 km.`; más de dos decimales → `Usa hasta dos decimales.`; `400 VALIDATION_ERROR` con `fields.fuelReferenceL100km` repite el mensaje bajo el campo y en franja `danger`. Un fallo de red conserva los valores. Cambiar de pestaña con el formulario sucio pide un segundo clic.
 
 ### UJ-2 — Gasolinera y almacén con pin
 
@@ -114,9 +124,14 @@ updated: "2026-12-11"
 | `Sin captura se guardan 30 minutos.` | `Default: 30.` |
 | `Cambiar los minutos no toca las paradas de los viajes ya guardados.` | `Los cambios pueden afectar viajes.` |
 | `3 activas · 1 inactiva` | `Total: 4` |
-| `Rendimiento de referencia (opcional) · km/L` | `L/100 km` mezclado con `km/L`, o la unidad sin decir cuál es |
-| `Sin captura` | `—` o `N/A` |
-| `El rendimiento debe ser mayor que cero.` | `Valor inválido.` |
+| `Rendimiento de referencia (L/100 km)` | `L/100 km` mezclado con `km/L`, o la unidad sin decir cuál es |
+| `De 0.01 a 100.00 L/100 km · hasta dos decimales.` | `Cualquier valor positivo.` |
+| `Vacío = sin referencia: la comparación de sus tramos quedará incompleta.` | `Opcional.` |
+| `Captura un valor entre 0.01 y 100.00 L/100 km.` | `Valor inválido.` |
+| `Usa hasta dos decimales.` | `Demasiados decimales.` |
+| `Referencia de U-01 actualizada: 12.35 L/100 km. Las comparaciones nuevas usarán esta referencia; los tramos ya cerrados conservan la suya.` | `Guardado.` |
+| `Referencia de U-01 retirada: la unidad queda sin referencia y sus comparaciones de tramo serán incompletas hasta fijar una nueva.` | `Referencia eliminada.` |
+| `Sin captura` (solo para el último cambio de referencia no registrado y para minutos sin captura) | `—` o `N/A` como estado de la referencia; el estado es `sin referencia` |
 | `Cambios sin guardar. Pulsa otra vez la pestaña para descartarlos.` | `¿Seguro que quieres salir?` |
 
 - Los botones nombran el objeto: `Guardar unidad`, `Guardar gasolinera`, `Guardar almacén`, `Guardar parámetros`.
@@ -143,12 +158,12 @@ updated: "2026-12-11"
 | `E09-REQ-15`–`18` | [Component patterns](#component-patterns) medidor de minutos, `UJ-2` |
 | `E09-REQ-19`–`22` | [Screens and surfaces](#screens-and-surfaces), [State patterns](#state-patterns), `UJ-3` |
 | `E09-REQ-23`–`25` | No-UI, comunicados en [State patterns](#state-patterns) y [Microcopy](#microcopy) |
-| Rendimiento opcional de la unidad (solicitud del dueño, 2026-12-11) | [Component patterns](#component-patterns) campo de rendimiento y [State patterns](#state-patterns). Sin `E09-REQ` propio todavía: falta que John lo agregue a la épica y que Winston confirme la columna |
+| Referencia de rendimiento de la unidad (administrada en la pestaña `Unidades` de `E09`; semántica y endpoints de `E04`, alineada 2026-12-15) | [Component patterns](#component-patterns) `fuel-reference-field` y [State patterns](#state-patterns). Regida por `E04-REQ-58`..`62` y `E04-REQ-66`..`68`, `AD-52`/`AD-53`; `E09` sigue administrando el catálogo y `E04` es dueño de la semántica y los endpoints |
 
 ## Story anchors
 
 | Historia | Secciones que la fijan | Requisitos |
 |---|---|---|
-| `9.1` Unidades, operadores y ayudantes | [Screens and surfaces](#screens-and-surfaces), [Component patterns](#component-patterns), [State patterns](#state-patterns), [Microcopy](#microcopy), `UJ-1`; incluye el rendimiento opcional de la unidad | `REQ-01`–`12`, `23`–`25` |
+| `9.1` Unidades, operadores y ayudantes | [Screens and surfaces](#screens-and-surfaces), [Component patterns](#component-patterns), [State patterns](#state-patterns), [Microcopy](#microcopy), `UJ-1`; incluye el campo de referencia de la unidad en `L/100 km` (semántica/endpoints de `E04`, historia 4.4) | `REQ-01`–`12`, `23`–`25` |
 | `9.2` Gasolineras y almacenes con pin | [Component patterns](#component-patterns) bloque de pin y respaldo SVG, [State patterns](#state-patterns), `UJ-2` | `REQ-13`–`18` |
 | `9.3` Parámetros del despacho | [Screens and surfaces](#screens-and-surfaces), [Component patterns](#component-patterns) formulario de parámetros, `UJ-3` | `REQ-19`–`22` |
