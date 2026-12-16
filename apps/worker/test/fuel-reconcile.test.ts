@@ -63,6 +63,24 @@ describe('createFuelReconcileCaller', () => {
     expect(JSON.parse(String(calls[0]!.init.body))).toEqual({});
   });
 
+  it('aborts a hung request when the timeout expires', async () => {
+    let aborted = false;
+    const caller = createFuelReconcileCaller({
+      baseUrl: 'http://api:3000',
+      token: 'x',
+      timeoutMs: 10,
+      fetch: ((_input: RequestInfo | URL, init?: RequestInit) =>
+        new Promise<Response>((_resolve, reject) => {
+          init?.signal?.addEventListener('abort', () => {
+            aborted = true;
+            reject(new DOMException('Aborted', 'AbortError'));
+          });
+        })) as typeof fetch,
+    });
+    await expect(caller()).rejects.toThrow();
+    expect(aborted).toBe(true);
+  });
+
   it('stays disabled without base url or token and throws on API/invalid body failures', async () => {
     expect(createFuelReconcileCallerFromEnv({})).toBeNull();
     expect(createFuelReconcileCallerFromEnv({ API_BASE_URL: 'http://api:3000' })).toBeNull();

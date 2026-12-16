@@ -39,6 +39,7 @@ export async function enqueueFuelRecalcForPoint(
        reason = EXCLUDED.reason,
        requested_at = now(),
        next_attempt_at = now(),
+       attempts = 0,
        last_error = NULL`,
     [options.unitId, options.originTime],
   );

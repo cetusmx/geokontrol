@@ -298,3 +298,15 @@
 - source_plan: `_bmad-output/initiative-geokontrol/tickets/epic-combustible/tickets/story-viaje-incompleto-huecos-estimados-y-reconciliacion-plan.md`
   summary: Administración del rendimiento de referencia por unidad (endpoints de administrador), vista global con promedio de flota ponderado, entrada por defecto por rol en `/combustible` y presentación/pruebas de comparación por rol (historia 4.4).
   evidence: la 4.3 escribe la versión vigente de comparación del tramo cerrado y al congelar con la referencia actual de `units`, la expone en el resumen y el detalle del tramo y la fija con su referencia conservada; la administración de la referencia, `/api/v1/fuel/overview`, el promedio de flota, la entrada por defecto de supervisor/dueño y los estados de comparación por rol quedan expresamente fuera de esta historia y se atienden en la 4.4.
+
+- source_plan: `_bmad-output/initiative-geokontrol/tickets/epic-combustible/tickets/story-viaje-incompleto-huecos-estimados-y-reconciliacion-plan.md`
+  summary: Endurecer la ejecución del trabajo `fuel-reconcile`: el timeout HTTP del worker (10 s) puede vencer mientras la API sigue procesando hasta 50 tramos secuenciales con OSRM, y no hay candado de instancia única del lado del servidor ni cancelación de la petición.
+  evidence: la revisión adversarial de 4.3 señaló que `withAdvisoryLock` libera el lock del worker al abortar el fetch aunque el handler siga escribiendo; el siguiente ciclo podría solapar otra reconciliación. No es un requisito funcional de la 4.3 y amerita presupuesto/async job o candado en la costura interna.
+
+- source_plan: `_bmad-output/initiative-geokontrol/tickets/epic-combustible/tickets/story-viaje-incompleto-huecos-estimados-y-reconciliacion-plan.md`
+  summary: Definir invalidación de la caché `fuel_gap_estimates` cuando se reconstruye el extracto de OSRM o cambia el perfil de ruteo, y política de retry/dead-letter para fallos permanentes de OSRM.
+  evidence: la caché se indexa solo por par de puntos reales sin versión del extracto (el diseño lo trata como estable), y los reintentos de `ruteo_no_disponible` no tienen tope de intentos ni estado terminal; una avería prolongada deja el tramo bloqueado para congelamiento y agrega versiones de comparación en cada reintento. La 4.3 cumple 15/30/60 min y el bloqueo al congelar, pero no define la operación de recuperación.
+
+- source_plan: `_bmad-output/initiative-geokontrol/tickets/epic-combustible/tickets/story-viaje-incompleto-huecos-estimados-y-reconciliacion-plan.md`
+  summary: Evaluar mover el recálculo posterior a captura/corrección a la cola o acotar su presupuesto de OSRM, y mostrar en la UI que un hueco partido entre dos tramos es una porción del intervalo completo.
+  evidence: la captura/corrección espera el recálculo síncrono antes de responder, por lo que un OSRM lento con varios viajes alarga la petición; además, un hueco partido por una llena se lista en ambos tramos con el intervalo completo y la distancia asignada a cada porción. Son mejoras de latencia y presentación detectadas en la revisión de 4.3, no incumplimientos de sus requisitos.

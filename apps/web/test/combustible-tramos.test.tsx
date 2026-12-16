@@ -463,6 +463,8 @@ describe('E04-S2 Combustible — pestaña Tramos y detalle', () => {
     expect(screen.getByText('+ 2.2 km estimados')).toBeInTheDocument();
     const detailSection = screen.getByLabelText('Detalle del tramo');
     expect(within(detailSection).queryByText(/Desviación/)).not.toBeInTheDocument();
+    expect(within(detailSection).getByText('No comparable')).toBeInTheDocument();
+    expect(within(detailSection).getByText('12.1951 km/L')).toBeInTheDocument();
 
     await user.click(screen.getByRole('button', { name: 'Ver huecos' }));
     expect(screen.getByText('Huecos de telemetría')).toBeInTheDocument();
@@ -489,5 +491,36 @@ describe('E04-S2 Combustible — pestaña Tramos y detalle', () => {
     await user.click(firmRow);
     const detailSection = await screen.findByLabelText('Detalle del tramo');
     expect(within(detailSection).getByText(/Firme desde .*\d{2}:\d{2}/)).toBeInTheDocument();
+  });
+
+  it('muestra la desviación de un tramo completo con referencia', async () => {
+    const completeComparison: FuelSegmentComparison = {
+      id: COMPARISON_ID,
+      version: 1,
+      evaluatedAt: '2026-12-15T21:00:05.000Z',
+      referenceL100km: '10.00',
+      referenceKmPerL: '10.0000',
+      consumptionL100km: '8.0000',
+      consumptionKmPerL: '12.5000',
+      deviationPct: '-20.00',
+      isComplete: true,
+      incompleteReasons: [],
+      isCurrent: true,
+    };
+    const completeSummary = makeSummary({ comparison: completeComparison });
+    mockApi({
+      role: 'supervisor',
+      segments: [completeSummary],
+    });
+    const user = userEvent.setup();
+    renderAt('/combustible/tramos');
+    const row = await screen.findByTestId(`fuel-segment-row-${CLOSED_ID}`);
+    expect(within(row).getByText('12.5000 km/L')).toBeInTheDocument();
+    expect(within(row).getByText('10.0000 km/L')).toBeInTheDocument();
+    await user.click(row);
+    const detailSection = await screen.findByLabelText('Detalle del tramo');
+    expect(
+      within(detailSection).getByText(/Desviación -20\.00 % · consume menos que la referencia/),
+    ).toBeInTheDocument();
   });
 });

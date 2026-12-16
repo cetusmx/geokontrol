@@ -630,7 +630,9 @@ export async function createFuelLoad(
 
   // El recálculo consulta OSRM fuera de la transacción que escribe el tramo
   // (`AD-50`); la captura ya quedó confirmada y el detalle devuelve su estado.
-  await recalculateSegments(pool, result.affected, input.osrm);
+  await recalculateSegments(pool, result.affected, input.osrm, {
+    failureReason: 'carga',
+  });
   return loadFuelLoadDetail(pool, result.id);
 }
 
@@ -991,7 +993,9 @@ export async function updateFuelLoad(
   });
 
   if (affectedSegments.length > 0) {
-    await recalculateSegments(pool, affectedSegments, input.osrm);
+    await recalculateSegments(pool, affectedSegments, input.osrm, {
+      failureReason: 'correccion',
+    });
   }
   return loadFuelLoadDetail(pool, loadId);
 }

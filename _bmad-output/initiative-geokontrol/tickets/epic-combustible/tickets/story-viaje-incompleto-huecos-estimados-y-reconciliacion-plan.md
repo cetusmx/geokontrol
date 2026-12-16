@@ -96,7 +96,7 @@ context:
 
 ## Review Triage Log
 
-- Pendiente de revisión posterior; no se ejecutó lente de revisión en esta sesión por la instrucción de dejar la historia en `built`.
+- 2026-12-15 — Revisión `bmad-review` con lentes adversarial, edge-case-hunter y verification-gap sobre `e2209bf`. Parches críticos aplicados: (1) el congelamiento de tramos sin piezas exige que no existan viajes no cancelados que solapen el intervalo, evitando congelar como `sin_viajes` un tramo con viajes aún sin pieza; (2) el recálculo captura una instantánea temporal de la base y solo borra la solicitud de cola anterior a ella, y valida `updated_at` bajo lock para no pisar cambios concurrentes; (3) un fallo de recálculo posterior a captura/corrección deja solicitud de reintento `carga`/`correccion`; (4) la cuerda de un hueco de borde ya no se suma como observada y los huecos fuera de la pieza no consultan OSRM ni activan `routeUnavailable`; (5) `enqueueFuelRecalcForPoint` reinicia `attempts` en una señal nueva, se usa la constante `FUEL_RECONCILE_SEGMENT_IDS_MAX`, y la UI dejó de mostrar `+ 0.0 km estimados` en tramos completos y eliminó copy duplicado de incompleto. Pruebas nuevas: escalada 15/30/60/tope, bloqueo de congelamiento por cola y veredicto no congelado, backfill real sin cola, encolado desde el barrido del worker, congelamiento de tramo sin calcular con comparación versión 1, huecos de borde/pieza en `@geokontrol/fuel`, timeout del cliente del worker y comparación web completa/incompleta. Diferidos registrados en `deferred-work.md`: timeout/lock servidor del worker, invalidación/versión de caché OSRM y dead-letter de reintentos, presupuesto síncrono de captura y presentación de hueco parcial.
 
 ## Design Notes
 
@@ -114,3 +114,10 @@ context:
 - `pnpm --filter @geokontrol/worker test` — 2026-12-15 20:42:44–20:43:37: 66/66 (6 archivos, incluido `fuel-reconcile.test.ts`).
 - `pnpm --filter @geokontrol/web test` — 2026-12-15 20:42:44–20:43:50: 212/212 (10 archivos, incluido `combustible-tramos.test.tsx` 8/8).
 - `pnpm --filter @geokontrol/api test` con `TEST_DATABASE_URL=postgres://geokontrol:change_me_local_dev_password@localhost:55432/gktest?sslmode=disable` — 2026-12-15 20:43:54–20:46:46: 22 archivos, 336/336; incluye `integration/e04-fuel-reconcile.test.ts` (8/8) y `integration/e04-fuel-segments.test.ts`; no apareció el fallo conocido de reloj de E02-S5.
+
+**Post-review patches (2026-12-15):**
+- `pnpm -r typecheck` — 20:58:50–20:59:15: limpio (6 proyectos).
+- `pnpm --filter @geokontrol/fuel test` — 20:59:01–20:59:04: 13/13.
+- `pnpm --filter @geokontrol/worker test` — 20:59:22–20:59:26: 67/67.
+- `pnpm --filter @geokontrol/web test -- combustible-tramos.test.tsx` — 20:59:01–20:59:18: 9/9.
+- `pnpm --filter @geokontrol/api test` con PostgreSQL desechable 55432 — 21:00:06–21:02:54: 22 archivos, 338/338 (incluye `e04-fuel-reconcile.test.ts` 10/10).

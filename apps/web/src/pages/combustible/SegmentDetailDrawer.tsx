@@ -137,8 +137,10 @@ export function SegmentDetailDrawer({ detail }: SegmentDetailDrawerProps) {
           </div>
           {!isOpen && segment.distanceM > 0 && (
             <div className="mt-0.5 text-[11px] text-[var(--ink-muted)]">
-              {formatKm(segment.observedDistanceM)} observados +{' '}
-              {formatKm(segment.estimatedDistanceM)} estimados
+              {formatKm(segment.observedDistanceM)} observados
+              {segment.estimatedDistanceM > 0
+                ? ` + ${formatKm(segment.estimatedDistanceM)} estimados`
+                : ''}
             </div>
           )}
         </div>
@@ -156,7 +158,7 @@ export function SegmentDetailDrawer({ detail }: SegmentDetailDrawerProps) {
 
       {segment.incompleteReasons.length > 0 && (
         <div className="mt-3 rounded-[8px] border border-[var(--warn-fg)] bg-[var(--warn-bg)] px-3 py-2 text-[12.5px] text-[var(--warn-fg)]">
-          <div className="font-bold">Tramo incompleto · no comparable a un tramo completo</div>
+          <div className="font-bold">Tramo incompleto</div>
           <div>No comparable a un tramo completo · fuera del promedio de flota</div>
           <ul className="mt-1 mb-0 list-disc pl-5">
             {segment.incompleteReasons.map((reason, index) => (

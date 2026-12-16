@@ -12,6 +12,7 @@ import {
 import { l100kmToKmPerL } from '@geokontrol/fuel';
 import { haversineMeters, ensureTelemetryPartitions } from '@geokontrol/telemetry';
 import { runFuelReconcileCheck } from '../../../worker/src/daily.js';
+import { runSweepOnce } from '../../../worker/src/sweep.js';
 import {
   TEST_DB_URL,
   cookieFor,
@@ -567,6 +568,31 @@ describe.skipIf(!TEST_DB_URL)(
       });
       expect(Number(queueRow.rows[0]!.delay_minutes)).toBe(15);
 
+      // Reintentos fallidos consecutivos: 30, 60 y tope 60 minutos.
+      for (const [expectedAttempts, expectedDelay] of [
+        [2, 30],
+        [3, 60],
+        [4, 60],
+      ] as const) {
+        const failedRetry = await reconcile({ segmentIds: [segmentId], includeFreeze: false });
+        expect(failedRetry.statusCode, failedRetry.body).toBe(200);
+        expect(failedRetry.json()).toMatchObject({ recalculated: 0, retried: 1 });
+        const retryRow = await pool.query<{ attempts: number; delay_minutes: string }>(
+          `SELECT attempts,
+                  EXTRACT(EPOCH FROM (next_attempt_at - requested_at)) / 60 AS delay_minutes
+             FROM fuel_segment_recalc_requests WHERE segment_id = $1`,
+          [segmentId],
+        );
+        expect(retryRow.rows[0]!.attempts).toBe(expectedAttempts);
+        expect(Number(retryRow.rows[0]!.delay_minutes)).toBe(expectedDelay);
+      }
+
+      // Una solicitud pendiente bloquea el congelamiento.
+      const blockedFreeze = await reconcile({});
+      expect(blockedFreeze.statusCode, blockedFreeze.body).toBe(200);
+      expect(blockedFreeze.json()).toMatchObject({ frozen: 0 });
+      expect((await getSegmentSummary(segmentId)).frozenAt).toBeNull();
+
       // 401 sin token interno.
       const unauthorized = await app.inject({
         method: 'POST',
@@ -699,6 +725,8 @@ describe.skipIf(!TEST_DB_URL)(
       expect(frozenDetail.segment.isFrozen).toBe(true);
       expect(frozenDetail.segment.comparison?.referenceL100km).toBe('9.50');
       expect(frozenDetail.segment.comparison?.isCurrent).toBe(true);
+      // Un tramo con viaje aún reconciliable no se congela en el mismo pase.
+      expect((await getSegmentSummary(noRefSegment)).frozenAt).toBeNull();
 
       await expect(
         pool.query(`UPDATE fuel_segment_trips SET distance_m = distance_m + 1 WHERE segment_id = $1`, [
@@ -832,6 +860,19 @@ describe.skipIf(!TEST_DB_URL)(
       );
       expect(verdictQueue.rows).toEqual([{ reason: 'veredicto' }]);
 
+      // Tramo viejo sin cola ni solicitud: solo el backfill lo puede calcular.
+      const backfillUnit = await makeUnit('R-U10');
+      const backfillSegment = await insertPastLoadsAndSegment({
+        unitId: backfillUnit,
+        openedAt: new Date(now - 12 * 3_600_000),
+        closedAt: new Date(now - 9 * 3_600_000),
+      });
+      const beforeBackfill = await pool.query<{ calculated_at: Date | null }>(
+        `SELECT calculated_at FROM fuel_segments WHERE id = $1`,
+        [backfillSegment],
+      );
+      expect(beforeBackfill.rows[0]!.calculated_at).toBeNull();
+
       // Backfill vía trabajo del worker con costura interna real.
       env.osrmMockHandler = () => osrmOk(1500);
       const workerResult = await runFuelReconcileCheck({
@@ -854,7 +895,94 @@ describe.skipIf(!TEST_DB_URL)(
         [segmentId],
       );
       expect(cleared.rows).toHaveLength(0);
+      const backfilled = await getSegmentDetail(backfillSegment);
+      expect(backfilled.segment.calculatedAt).not.toBeNull();
+      expect(backfilled.segment.completeness).toBe('incompleto');
+      expect(backfilled.segment.incompleteReasons).toEqual([
+        { code: 'sin_viajes', tripId: null, detail: null },
+      ]);
+      const backfillQueue = await pool.query(
+        `SELECT 1 FROM fuel_segment_recalc_requests WHERE segment_id = $1`,
+        [backfillSegment],
+      );
+      expect(backfillQueue.rows).toHaveLength(0);
       expect(trip).toBeTruthy();
+    });
+
+    it('el barrido del worker encola un punto atrasado en un tramo cerrado', async () => {
+      const now = Date.now();
+      const unitId = await makeUnit('R-U11');
+      const imei = `3569380398${String(now).slice(-5)}`;
+      await pool.query(`INSERT INTO devices (imei, unit_id) VALUES ($1, $2)`, [imei, unitId]);
+      const openedAt = new Date(now - 5 * 3_600_000);
+      const closedAt = new Date(now - 1 * 3_600_000);
+      const segmentId = await insertPastLoadsAndSegment({ unitId, openedAt, closedAt });
+      await insertTrip({
+        unitId,
+        startedAt: new Date(now - 4 * 3_600_000),
+        closedAt: new Date(now - 2 * 3_600_000),
+      });
+      const pointTime = new Date(now - 3 * 3_600_000);
+
+      const client = await pool.connect();
+      try {
+        await ensureTelemetryPartitions(client, { now: pointTime, ahead: 2 });
+      } finally {
+        client.release();
+      }
+
+      const result = await runSweepOnce({
+        pool,
+        traccar: {
+          async listDevices() {
+            return [{ id: 42, uniqueId: imei }];
+          },
+          async listPositions() {
+            return [
+              {
+                id: 90210,
+                deviceId: 42,
+                fixTime: pointTime.toISOString(),
+                latitude: 21.11,
+                longitude: -101.61,
+                speed: 30,
+                course: 90,
+                valid: true,
+                attributes: { ignition: true },
+              },
+            ];
+          },
+        },
+      });
+      expect(result.accepted).toBeGreaterThanOrEqual(1);
+      const queued = await pool.query<{ reason: string }>(
+        `SELECT reason FROM fuel_segment_recalc_requests WHERE segment_id = $1`,
+        [segmentId],
+      );
+      expect(queued.rows).toEqual([{ reason: 'punto_atrasado' }]);
+    });
+
+    it('congela un tramo sin viajes sin calcular y registra su comparación al congelar', async () => {
+      const now = Date.now();
+      const unitId = await makeUnit('R-U12');
+      const segmentId = await insertPastLoadsAndSegment({
+        unitId,
+        openedAt: new Date(now - 100 * 3_600_000),
+        closedAt: new Date(now - 99 * 3_600_000),
+      });
+      const res = await reconcile({
+        segmentIds: ['01950000-0000-7000-8000-000000009999'],
+      });
+      expect(res.statusCode, res.body).toBe(200);
+      expect((res.json() as ReconcileFuelResponse).frozen).toBeGreaterThanOrEqual(1);
+      const detail = await getSegmentDetail(segmentId);
+      expect(detail.segment.frozenAt).not.toBeNull();
+      expect(detail.segment.completeness).toBe('incompleto');
+      expect(detail.segment.incompleteReasons).toEqual([
+        { code: 'sin_viajes', tripId: null, detail: null },
+      ]);
+      expect(detail.segment.comparison?.version).toBe(1);
+      expect(detail.segment.comparison?.evaluatedAt).toBe(detail.segment.frozenAt);
     });
 
     it('devuelve 401 sin token interno y acepta cuerpo omitido en la costura', async () => {

@@ -56,6 +56,7 @@ interface SegmentRecalcRow {
   incomplete_reasons: unknown;
   frozen_at: Date | string | null;
   calculated_at: Date | string | null;
+  updated_at: Date | string;
   fuel_reference_l100km: string | null;
 }
 
@@ -153,6 +154,7 @@ async function loadSegmentRowForRecalc(
             s.incomplete_reasons,
             s.frozen_at,
             s.calculated_at,
+            s.updated_at,
             u.fuel_reference_l100km
        FROM fuel_segments s
        JOIN units u ON u.id = s.unit_id
@@ -162,7 +164,7 @@ async function loadSegmentRowForRecalc(
   return res.rows[0] ?? null;
 }
 
-export async function insertComparisonVersion(
+async function insertComparisonVersion(
   client: DbClient,
   input: {
     segmentId: string;
@@ -269,11 +271,19 @@ export async function recalculateSegment(
   const breaker = options.breaker ?? { unavailable: false };
   const id = segmentId.toLowerCase();
 
+  // Marca de tiempo de la base para no borrar una solicitud que llegue
+  // mientras se consulta OSRM (se preserva para el siguiente ciclo).
+  const snapshotRes = await pool.query<{ snapshot: Date | string }>(
+    'SELECT now() AS snapshot',
+  );
+  const signalSnapshotAt = new Date(snapshotRes.rows[0]?.snapshot ?? now);
+
   // Fase de lectura: sin locks ni transacción abierta durante OSRM (AD-50).
   const initial = await loadSegmentRowForRecalc(pool, id);
   if (!initial) return 'skipped';
   if (initial.frozen_at !== null) return 'skipped';
   if (initial.status !== 'cerrado' || initial.closed_at === null) return 'skipped';
+  const initialUpdatedMs = new Date(initial.updated_at).getTime();
 
   const openedAt = new Date(initial.opened_at);
   const closedAt = new Date(initial.closed_at);
@@ -407,7 +417,8 @@ export async function recalculateSegment(
     if (locked.status !== 'cerrado' || locked.closed_at === null) return 'skipped';
     if (
       new Date(locked.opened_at).getTime() !== openedMs ||
-      new Date(locked.closed_at).getTime() !== closedMs
+      new Date(locked.closed_at).getTime() !== closedMs ||
+      new Date(locked.updated_at).getTime() !== initialUpdatedMs
     ) {
       return 'skipped';
     }
@@ -577,9 +588,12 @@ export async function recalculateSegment(
       );
       return 'retried';
     }
-    await client.query(`DELETE FROM fuel_segment_recalc_requests WHERE segment_id = $1`, [
-      locked.id,
-    ]);
+    await client.query(
+      `DELETE FROM fuel_segment_recalc_requests
+        WHERE segment_id = $1
+          AND requested_at <= $2`,
+      [locked.id, signalSnapshotAt],
+    );
     return 'recalculated';
   });
 }
@@ -594,7 +608,11 @@ export async function recalculateSegments(
   pool: Pool,
   segmentIds: string[],
   osrm: FuelOsrmClient,
-  options: { now?: Date; breaker?: FuelRouteBreaker } = {},
+  options: {
+    now?: Date;
+    breaker?: FuelRouteBreaker;
+    failureReason?: 'carga' | 'correccion';
+  } = {},
 ): Promise<RecalculateSegmentsResult> {
   const result: RecalculateSegmentsResult = { recalculated: 0, retried: 0, failed: 0 };
   const breaker = options.breaker ?? { unavailable: false };
@@ -607,6 +625,23 @@ export async function recalculateSegments(
       else if (outcome === 'retried') result.retried += 1;
     } catch {
       result.failed += 1;
+      if (options.failureReason !== undefined) {
+        await pool
+          .query(
+            `INSERT INTO fuel_segment_recalc_requests (
+               segment_id, reason, requested_at, next_attempt_at, attempts, last_error
+             )
+             VALUES ($1, $2, now(), now(), 0, 'recalculo_fallido')
+             ON CONFLICT (segment_id) DO UPDATE SET
+               reason = EXCLUDED.reason,
+               requested_at = now(),
+               next_attempt_at = now(),
+               attempts = 0,
+               last_error = EXCLUDED.last_error`,
+            [segmentId, options.failureReason],
+          )
+          .catch(() => undefined);
+      }
     }
   }
   return result;
@@ -673,6 +708,22 @@ async function segmentFreezeEligible(
   const unfrozen = Number(pieces.rows[0]?.unfrozen ?? 0);
   if (total > 0) return unfrozen === 0;
 
+  const overlappingTrips = await client.query<{ exists: boolean }>(
+    `SELECT EXISTS (
+       SELECT 1
+         FROM trips t
+        WHERE t.unit_id = $1
+          AND t.status <> 'cancelado'
+          AND t.started_at IS NOT NULL
+          AND (
+            (t.started_at >= $2 AND t.started_at < $3)
+            OR (t.started_at < $2 AND (t.closed_at IS NULL OR t.closed_at > $2))
+          )
+     ) AS exists`,
+    [segment.unit_id, new Date(segment.opened_at), new Date(segment.closed_at)],
+  );
+  if (overlappingTrips.rows[0]?.exists === true) return false;
+
   const closedMs = new Date(segment.closed_at).getTime();
   return closedMs <= now.getTime() - reconciliationHours * 3_600_000;
 }
@@ -705,6 +756,17 @@ export async function freezeEligibleSegments(
           OR (
             NOT EXISTS (SELECT 1 FROM fuel_segment_trips st WHERE st.segment_id = s.id)
             AND s.closed_at <= $1::timestamptz - ($2::int * interval '1 hour')
+            AND NOT EXISTS (
+              SELECT 1
+                FROM trips t
+               WHERE t.unit_id = s.unit_id
+                 AND t.status <> 'cancelado'
+                 AND t.started_at IS NOT NULL
+                 AND (
+                   (t.started_at >= s.opened_at AND t.started_at < s.closed_at)
+                   OR (t.started_at < s.opened_at AND (t.closed_at IS NULL OR t.closed_at > s.opened_at))
+                 )
+            )
           )
         )
       ORDER BY s.closed_at ASC, s.id ASC`,

@@ -2626,7 +2626,10 @@ export const ReconcileFuelRequestSchema = z.preprocess(
       segmentIds: z
         .array(z.string().uuid('ID de tramo inválido.'))
         .min(1, 'Envía al menos un tramo.')
-        .max(100, 'Envía como máximo 100 tramos.')
+        .max(
+          FUEL_RECONCILE_SEGMENT_IDS_MAX,
+          `Envía como máximo ${FUEL_RECONCILE_SEGMENT_IDS_MAX} tramos.`,
+        )
         .optional(),
       includeFreeze: z.boolean().optional(),
     })

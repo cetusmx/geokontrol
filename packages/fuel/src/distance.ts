@@ -384,7 +384,12 @@ export async function computePieceDistance(
     };
   }
 
-  const gaps = options.gaps ?? detectTripGaps(points, tripStartedAt, tripEnd);
+  const pieceFromMs = pieceFrom.getTime();
+  const pieceToMs = pieceTo.getTime();
+  const gaps = (options.gaps ?? detectTripGaps(points, tripStartedAt, tripEnd)).filter(
+    (gap) =>
+      Math.min(pieceToMs, gap.toAt.getTime()) > Math.max(pieceFromMs, gap.fromAt.getTime()),
+  );
   const cacheWrites: FuelGapCacheWrite[] = [];
   let routeUnavailable = false;
   const resolved: ResolvedGap[] = [];
@@ -486,8 +491,6 @@ export async function computePieceDistance(
     });
   }
 
-  const pieceFromMs = pieceFrom.getTime();
-  const pieceToMs = pieceTo.getTime();
   const estimatedGaps: FuelEstimatedGap[] = [];
   const unestimatedGaps: FuelUnestimatedGap[] = [];
   let distanceEstimatedM = 0;
@@ -533,9 +536,9 @@ export async function computePieceDistance(
 
   const effective = orderedEffectivePoints(points);
   const nodes = buildPieceNodes(effective, pieceFromMs, pieceToMs);
-  const excluded = gaps
-    .filter((gap) => gap.from !== null && gap.to !== null)
-    .map((gap) => [gap.from!.originTime.getTime(), gap.to!.originTime.getTime()] as const);
+  const excluded = gaps.map(
+    (gap) => [gap.fromAt.getTime(), gap.toAt.getTime()] as const,
+  );
   let meters = 0;
   for (let index = 1; index < nodes.length; index += 1) {
     const previous = nodes[index - 1]!;

@@ -272,6 +272,88 @@ describe('E04-S3 @geokontrol/fuel — huecos, estimación y comparación', () =>
     expect(result.routeUnavailable).toBe(false);
   });
 
+  it('excluye la cuerda de un hueco de borde aunque haya puntos vecinos fuera del viaje', async () => {
+    const points = [
+      gapPoint('p-before', -1, 21.1),
+      gapPoint('p-first', 25, 21.11),
+    ];
+    const result = await computePieceDistance({
+      points,
+      tripStartedAt: at(0),
+      tripEnd: at(45),
+      pieceFrom: at(0),
+      pieceTo: at(45),
+      verdict: 'incompleto',
+    });
+    expect(result.distanceObservedM).toBe(0);
+    expect(result.unestimatedGaps).toEqual([
+      {
+        fromAt: at(0).toISOString(),
+        toAt: at(25).toISOString(),
+        reason: 'sin_punto_antes',
+        fromPointId: null,
+        toPointId: 'p-first',
+      },
+      {
+        fromAt: at(25).toISOString(),
+        toAt: at(45).toISOString(),
+        reason: 'sin_punto_despues',
+        fromPointId: 'p-first',
+        toPointId: null,
+      },
+    ]);
+  });
+
+  it('no consulta OSRM ni marca reintento por huecos fuera de la pieza', async () => {
+    const points = [
+      gapPoint('p-0', 0, 21.1),
+      gapPoint('p-10', 10, 21.11),
+      gapPoint('p-35', 35, 21.13),
+      gapPoint('p-40', 40, 21.14),
+      gapPoint('p-45', 45, 21.15),
+      gapPoint('p-70', 70, 21.16),
+      gapPoint('p-80', 80, 21.17),
+    ];
+    let calls = 0;
+    const result = await computePieceDistance({
+      points,
+      tripStartedAt: at(0),
+      tripEnd: at(80),
+      pieceFrom: at(0),
+      pieceTo: at(45),
+      verdict: 'incompleto',
+      route: {
+        async route() {
+          calls += 1;
+          return { outcome: 'ruteo_no_disponible', distanceMeters: null };
+        },
+      },
+    });
+    expect(calls).toBe(1);
+    expect(result.routeUnavailable).toBe(true);
+    expect(result.unestimatedGaps).toHaveLength(1);
+    expect(result.unestimatedGaps[0]?.reason).toBe('ruteo_no_disponible');
+
+    let cleanCalls = 0;
+    const clean = await computePieceDistance({
+      points,
+      tripStartedAt: at(0),
+      tripEnd: at(80),
+      pieceFrom: at(0),
+      pieceTo: at(45),
+      verdict: 'incompleto',
+      route: {
+        async route() {
+          cleanCalls += 1;
+          return { outcome: 'ruta_disponible', distanceMeters: 2000 };
+        },
+      },
+    });
+    expect(cleanCalls).toBe(1);
+    expect(clean.unestimatedGaps).toEqual([]);
+    expect(clean.estimatedGaps).toHaveLength(1);
+  });
+
   it('un viaje completo no estima huecos y usa solo la distancia observada', async () => {
     const points = [
       gapPoint('p-0', 0, 21.1),
