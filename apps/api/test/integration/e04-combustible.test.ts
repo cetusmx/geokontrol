@@ -837,20 +837,28 @@ describe.skipIf(!TEST_DB_URL)('PostgreSQL 18 integration suite — E04-S1 combus
         [supervisorId],
       )
     ).rows[0]!.id;
+    const tieUnitId = (
+      await pool.query<{ id: string }>(
+        `INSERT INTO units (code, plate, created_by, updated_by)
+         VALUES ('F-FILTRO3', 'F-FILTRO3-PL', $1, $1) RETURNING id`,
+        [supervisorId],
+      )
+    ).rows[0]!.id;
 
     const insertLoad = async (
       targetUnitId: string,
       occurredAt: string,
       isFull: boolean,
+      id?: string,
     ): Promise<string> =>
       (
         await pool.query<{ id: string }>(
           `INSERT INTO fuel_loads (
-             unit_id, occurred_at, captured_at, captured_by, liters, cost_mxn, is_full, version
+             id, unit_id, occurred_at, captured_at, captured_by, liters, cost_mxn, is_full, version
            )
-           VALUES ($1, $2, $2, $3, 10.00, 250.00, $4, 1)
+           VALUES (COALESCE($5::uuid, uuidv7()), $1, $2, $2, $3, 10.00, 250.00, $4, 1)
            RETURNING id`,
-          [targetUnitId, occurredAt, supervisorId, isFull],
+          [targetUnitId, occurredAt, supervisorId, isFull, id ?? null],
         )
       ).rows[0]!.id;
 
@@ -862,6 +870,12 @@ describe.skipIf(!TEST_DB_URL)('PostgreSQL 18 integration suite — E04-S1 combus
     const l5 = await insertLoad(unitId, '2026-12-20T06:00:00.000Z', true);
     const l6 = await insertLoad(unitId, '2026-12-20T12:00:00.000Z', false);
     const otherLoad = await insertLoad(otherUnitId, '2026-12-19T12:00:00.000Z', true);
+    const tieLow =
+      '01950000-0000-7000-8000-000000000001';
+    const tieHigh =
+      '01950000-0000-7000-8000-000000000002';
+    await insertLoad(tieUnitId, '2026-12-20T12:00:00.000Z', false, tieLow);
+    await insertLoad(tieUnitId, '2026-12-20T12:00:00.000Z', false, tieHigh);
 
     type LoadList = {
       items: Array<{ id: string }>;
@@ -889,6 +903,23 @@ describe.skipIf(!TEST_DB_URL)('PostgreSQL 18 integration suite — E04-S1 combus
 
     const fullOnly = await list(`unitId=${unitId}&isFull=true`);
     expect(fullOnly.items.map((item) => item.id)).toEqual([l5, l1]);
+    expect(fullOnly.counts.total).toBe(2);
+
+    const fullDay20 = await list(
+      `unitId=${unitId}&isFull=true&from=2026-12-20&to=2026-12-20`,
+    );
+    expect(fullDay20.items.map((item) => item.id)).toEqual([l5]);
+    expect(fullDay20.counts.total).toBe(1);
+
+    const tieAll = await list(`unitId=${tieUnitId}`);
+    expect(tieAll.items.map((item) => item.id)).toEqual([tieHigh, tieLow]);
+    expect(tieAll.counts.total).toBe(2);
+    const tieFirst = await list(`unitId=${tieUnitId}&limit=1`);
+    expect(tieFirst.items.map((item) => item.id)).toEqual([tieHigh]);
+    expect(tieFirst.nextCursor).toBe(tieHigh);
+    const tieSecond = await list(`unitId=${tieUnitId}&limit=1&cursor=${tieFirst.nextCursor}`);
+    expect(tieSecond.items.map((item) => item.id)).toEqual([tieLow]);
+    expect(tieSecond.nextCursor).toBeNull();
 
     const day18 = await list(`unitId=${unitId}&from=2026-12-18&to=2026-12-18`);
     expect(day18.items.map((item) => item.id)).toEqual([l1]);
@@ -908,23 +939,31 @@ describe.skipIf(!TEST_DB_URL)('PostgreSQL 18 integration suite — E04-S1 combus
     expect(combinedSecond.counts.total).toBe(3);
     expect(combinedSecond.nextCursor).toBeNull();
 
-    const snapshotLoads = async () =>
-      (
-        await pool.query<{
-          id: string;
-          unit_id: string;
-          occurred_at: Date;
-          captured_at: Date;
-          is_full: boolean;
-          version: number;
-        }>(
-          `SELECT id, unit_id, occurred_at, captured_at, is_full, version
-             FROM fuel_loads
-            WHERE unit_id = ANY($1::uuid[])
-            ORDER BY id`,
-          [[unitId, otherUnitId]],
-        )
-      ).rows;
+    const cursorAtFrom = await list(`unitId=${unitId}&from=2026-12-19&cursor=${l2}`);
+    expect(cursorAtFrom.items).toEqual([]);
+    expect(cursorAtFrom.counts.total).toBe(5);
+    const cursorBeforeTo = await list(`unitId=${unitId}&to=2026-12-19&cursor=${l4}`);
+    expect(cursorBeforeTo.items.map((item) => item.id)).toEqual([l3, l2, l1]);
+    expect(cursorBeforeTo.counts.total).toBe(4);
+
+    const snapshotLoads = async () => {
+      const unitIds = [unitId, otherUnitId, tieUnitId];
+      const rows = await pool.query<{ row: unknown }>(
+        `SELECT to_jsonb(fl) AS row
+           FROM fuel_loads fl
+          WHERE fl.unit_id = ANY($1::uuid[])
+          ORDER BY fl.id`,
+        [unitIds],
+      );
+      const revisions = await pool.query<{ count: number }>(
+        `SELECT count(*)::int AS count
+           FROM fuel_load_revisions r
+           JOIN fuel_loads fl ON fl.id = r.fuel_load_id
+          WHERE fl.unit_id = ANY($1::uuid[])`,
+        [unitIds],
+      );
+      return { rows: rows.rows, revisions: revisions.rows[0]!.count };
+    };
     const rowsBefore = await snapshotLoads();
     const invalidCases: Array<[string, string, string[]]> = [
       ['cursor mal formado', 'cursor=no-es-uuid', ['cursor']],
@@ -934,6 +973,10 @@ describe.skipIf(!TEST_DB_URL)('PostgreSQL 18 integration suite — E04-S1 combus
       ['cursor fuera de from', `unitId=${unitId}&from=2026-12-20&cursor=${l4}`, ['cursor']],
       ['cursor fuera de to', `unitId=${unitId}&to=2026-12-19&cursor=${l5}`, ['cursor']],
       ['rango invertido', 'from=2026-12-20&to=2026-12-19', ['from', 'to']],
+      ['fecha con formato inválido', 'from=2026-2-3', ['from']],
+      ['fecha de calendario inválida', 'from=2026-13-40', ['from']],
+      ['to con calendario inválido', 'to=2026-02-30', ['to']],
+      ['unitId inválido', 'unitId=no-es-uuid', ['unitId']],
       ['límite cero', 'limit=0', ['limit']],
       ['límite excesivo', 'limit=201', ['limit']],
       ['isFull inválido', 'isFull=si', ['isFull']],

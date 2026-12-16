@@ -1180,15 +1180,22 @@ describe.skipIf(!TEST_DB_URL)(
         startedAt: new Date(openedAt.getTime() + 10 * 60_000),
         closedAt: new Date(openedAt.getTime() + 40 * 60_000),
       });
+      const otherTripId = await insertTrip({
+        unitId,
+        startedAt: new Date(openedAt.getTime() + 10 * 60_000),
+        closedAt: new Date(openedAt.getTime() + 40 * 60_000),
+      });
       // La pieza del viaje existe en dos cerrados no congelados, uno congelado y uno abierto.
       for (const segmentId of [targetA, targetB, frozenSeg]) {
         await insertSegmentPiece(segmentId, tripId);
       }
       await insertSegmentPiece(openSeg, tripId);
+      // otherSeg tiene una pieza de otro viaje, no de tripId.
+      await insertSegmentPiece(otherSeg, otherTripId);
       // Se congela después de insertar la pieza (el trigger de hijos bloquea cambios en congelados).
       await pool.query(`UPDATE fuel_segments SET frozen_at = closed_at WHERE id = $1`, [frozenSeg]);
 
-      // otherSeg es cerrado no congelado pero no tiene pieza de este viaje.
+      // otherSeg es cerrado no congelado pero sin pieza de este viaje.
       // Una solicitud previa en targetA debe coalescerse.
       const oldTime = new Date(now - 5 * 3_600_000);
       await pool.query(
@@ -1273,13 +1280,13 @@ describe.skipIf(!TEST_DB_URL)(
         signalAfter.getTime() + 1000,
       );
 
-      // Un UPDATE de veredicto vuelve a coalescer sin modificar el resto de la fila.
+      // Un UPDATE de veredicto vuelve a coalescer ambas solicitudes sin modificar el resto de la fila.
       await pool.query(
         `UPDATE fuel_segment_recalc_requests
             SET reason = 'reintento_osrm', attempts = 2, last_error = 'ruteo_no_disponible',
                 requested_at = $2, next_attempt_at = $2
-          WHERE segment_id = $1`,
-        [targetA, oldTime],
+          WHERE segment_id = ANY($1::uuid[])`,
+        [[targetA, targetB], oldTime],
       );
       const updateBefore = new Date();
       await pool.query(`UPDATE trip_verdicts SET verdict = 'incompleto' WHERE trip_id = $1`, [
@@ -1313,21 +1320,82 @@ describe.skipIf(!TEST_DB_URL)(
         [[targetA, targetB, frozenSeg, openSeg, otherSeg]],
       );
       expect(queueAfterUpdate.rows).toHaveLength(2);
-      const updatedA = queueAfterUpdate.rows.find((row) => row.segment_id === targetA)!;
-      expect(updatedA.reason).toBe('veredicto');
-      expect(updatedA.attempts).toBe(0);
-      expect(updatedA.last_error).toBeNull();
-      expect(new Date(updatedA.next_attempt_at).getTime()).toBe(
-        new Date(updatedA.requested_at).getTime(),
+      expect(new Set(queueAfterUpdate.rows.map((queueRow) => queueRow.segment_id))).toEqual(
+        new Set([targetA, targetB]),
       );
-      expect(new Date(updatedA.requested_at).getTime()).toBeGreaterThanOrEqual(
-        updateBefore.getTime() - 1000,
-      );
-      expect(new Date(updatedA.requested_at).getTime()).toBeLessThanOrEqual(
-        updateAfter.getTime() + 1000,
-      );
+      for (const queueRow of queueAfterUpdate.rows) {
+        expect(queueRow.reason).toBe('veredicto');
+        expect(queueRow.attempts).toBe(0);
+        expect(queueRow.last_error).toBeNull();
+        expect(new Date(queueRow.next_attempt_at).getTime()).toBe(
+          new Date(queueRow.requested_at).getTime(),
+        );
+        expect(new Date(queueRow.requested_at).getTime()).toBeGreaterThanOrEqual(
+          updateBefore.getTime() - 1000,
+        );
+        expect(new Date(queueRow.requested_at).getTime()).toBeLessThanOrEqual(
+          updateAfter.getTime() + 1000,
+        );
+      }
       for (const segmentId of [frozenSeg, openSeg, otherSeg]) {
-        expect(queueAfterUpdate.rows.some((row) => row.segment_id === segmentId)).toBe(false);
+        expect(queueAfterUpdate.rows.some((queueRow) => queueRow.segment_id === segmentId)).toBe(
+          false,
+        );
+      }
+
+      // Un UPDATE con la cola vacía inserta las solicitudes sin tocar el resto de la fila.
+      await pool.query(
+        `DELETE FROM fuel_segment_recalc_requests WHERE segment_id = ANY($1::uuid[])`,
+        [[targetA, targetB]],
+      );
+      const updateClearBefore = new Date();
+      await pool.query(`UPDATE trip_verdicts SET verdict = 'completo' WHERE trip_id = $1`, [
+        tripId,
+      ]);
+      const updateClearAfter = new Date();
+      const verdictAfterClearUpdate = await pool.query(
+        `SELECT trip_id, verdict, coverage_ratio, threshold, rule_version, evidence,
+                evaluated_at, frozen_at, excluded_by, exclusion_reason
+           FROM trip_verdicts WHERE trip_id = $1`,
+        [tripId],
+      );
+      expect(verdictAfterClearUpdate.rows).toHaveLength(1);
+      expect(verdictAfterClearUpdate.rows[0]).toEqual({
+        ...verdictAfterInsert.rows[0]!,
+        verdict: 'completo',
+        coverage_ratio: '1.0000',
+      });
+      const queueAfterClearUpdate = await pool.query<{
+        segment_id: string;
+        reason: string;
+        attempts: number;
+        last_error: string | null;
+        requested_at: Date;
+        next_attempt_at: Date;
+      }>(
+        `SELECT segment_id, reason, attempts, last_error, requested_at, next_attempt_at
+           FROM fuel_segment_recalc_requests
+          WHERE segment_id = ANY($1::uuid[])
+          ORDER BY segment_id`,
+        [[targetA, targetB, frozenSeg, openSeg, otherSeg]],
+      );
+      expect(queueAfterClearUpdate.rows).toHaveLength(2);
+      expect(new Set(queueAfterClearUpdate.rows.map((queueRow) => queueRow.segment_id))).toEqual(
+        new Set([targetA, targetB]),
+      );
+      for (const queueRow of queueAfterClearUpdate.rows) {
+        expect(queueRow.reason).toBe('veredicto');
+        expect(queueRow.attempts).toBe(0);
+        expect(queueRow.last_error).toBeNull();
+        expect(new Date(queueRow.next_attempt_at).getTime()).toBe(
+          new Date(queueRow.requested_at).getTime(),
+        );
+        expect(new Date(queueRow.requested_at).getTime()).toBeGreaterThanOrEqual(
+          updateClearBefore.getTime() - 1000,
+        );
+        expect(new Date(queueRow.requested_at).getTime()).toBeLessThanOrEqual(
+          updateClearAfter.getTime() + 1000,
+        );
       }
 
       // Un UPDATE que no toca `verdict` no dispara el trigger.
@@ -1416,6 +1484,109 @@ describe.skipIf(!TEST_DB_URL)(
         closedAt,
       });
 
+      const activeUnit = await makeUnit('R-PT6');
+      const activeSeg = await insertPastLoadsAndSegment({
+        unitId: activeUnit,
+        openedAt,
+        closedAt,
+      });
+      await insertTrip({
+        unitId: activeUnit,
+        startedAt: new Date(openedAt.getTime() + 10 * 60_000),
+        closedAt: null,
+        status: 'en_curso',
+      });
+
+      const futureTripUnit = await makeUnit('R-PT7');
+      const futureTripSeg = await insertPastLoadsAndSegment({
+        unitId: futureTripUnit,
+        openedAt,
+        closedAt,
+      });
+      await insertTrip({
+        unitId: futureTripUnit,
+        startedAt: new Date(originTime.getTime() + 60_000),
+        closedAt,
+      });
+
+      const spanUnit = await makeUnit('R-PT8');
+      const spanSeg = await insertPastLoadsAndSegment({ unitId: spanUnit, openedAt, closedAt });
+      await insertTrip({
+        unitId: spanUnit,
+        startedAt: new Date(openedAt.getTime() - 10 * 60_000),
+        closedAt,
+      });
+
+      const boundaryOpenUnit = await makeUnit('R-PT9');
+      const boundaryOpenSeg = await insertPastLoadsAndSegment({
+        unitId: boundaryOpenUnit,
+        openedAt: originTime,
+        closedAt,
+      });
+      await insertTrip({
+        unitId: boundaryOpenUnit,
+        startedAt: new Date(openedAt.getTime() - 10 * 60_000),
+        closedAt,
+      });
+
+      const boundaryCloseUnit = await makeUnit('R-PT10');
+      const boundaryCloseSeg = await insertPastLoadsAndSegment({
+        unitId: boundaryCloseUnit,
+        openedAt,
+        closedAt: originTime,
+      });
+      await insertTrip({
+        unitId: boundaryCloseUnit,
+        startedAt: openedAt,
+        closedAt,
+      });
+
+      const boundaryTripStartUnit = await makeUnit('R-PT11');
+      const boundaryTripStartSeg = await insertPastLoadsAndSegment({
+        unitId: boundaryTripStartUnit,
+        openedAt,
+        closedAt,
+      });
+      await insertTrip({
+        unitId: boundaryTripStartUnit,
+        startedAt: originTime,
+        closedAt,
+      });
+
+      const boundaryTripCloseUnit = await makeUnit('R-PT12');
+      const boundaryTripCloseSeg = await insertPastLoadsAndSegment({
+        unitId: boundaryTripCloseUnit,
+        openedAt,
+        closedAt,
+      });
+      await insertTrip({
+        unitId: boundaryTripCloseUnit,
+        startedAt: openedAt,
+        closedAt: originTime,
+      });
+
+      const multiUnit = await makeUnit('R-PT13');
+      const multiSeg1 = await insertPastLoadsAndSegment({
+        unitId: multiUnit,
+        openedAt,
+        closedAt,
+      });
+      const multiSeg2 = await insertPastLoadsAndSegment({
+        unitId: multiUnit,
+        openedAt: new Date(openedAt.getTime() - 3_600_000),
+        closedAt,
+      });
+      await insertTrip({
+        unitId: multiUnit,
+        startedAt: new Date(openedAt.getTime() + 10 * 60_000),
+        closedAt,
+      });
+      await insertTrip({
+        unitId: multiUnit,
+        startedAt: new Date(openedAt.getTime() + 15 * 60_000),
+        closedAt,
+      });
+
       const oldTime = new Date(now - 6 * 3_600_000);
       await pool.query(
         `INSERT INTO fuel_segment_recalc_requests (
@@ -1488,6 +1659,62 @@ describe.skipIf(!TEST_DB_URL)(
           [segmentId],
         );
         expect(queued.rows).toHaveLength(0);
+      }
+
+      // Viajes activos o que cruzan la apertura del tramo sí se encolan; los bordes
+      // del tramo y del viaje respetan [opened_at, closed_at) y [started_at, closed_at].
+      for (const [unit, segment] of [
+        [activeUnit, activeSeg],
+        [spanUnit, spanSeg],
+        [boundaryOpenUnit, boundaryOpenSeg],
+        [boundaryTripStartUnit, boundaryTripStartSeg],
+        [boundaryTripCloseUnit, boundaryTripCloseSeg],
+      ] as const) {
+        expect(
+          await enqueueFuelRecalcForPoint(pool, { unitId: unit, originTime }),
+          `unidad ${unit}`,
+        ).toBe(1);
+        const queued = await pool.query<{ reason: string; attempts: number }>(
+          `SELECT reason, attempts FROM fuel_segment_recalc_requests WHERE segment_id = $1`,
+          [segment],
+        );
+        expect(queued.rows).toEqual([{ reason: 'punto_atrasado', attempts: 0 }]);
+      }
+      for (const [unit, segment] of [
+        [futureTripUnit, futureTripSeg],
+        [boundaryCloseUnit, boundaryCloseSeg],
+      ] as const) {
+        expect(
+          await enqueueFuelRecalcForPoint(pool, { unitId: unit, originTime }),
+          `unidad ${unit}`,
+        ).toBe(0);
+        const queued = await pool.query(
+          `SELECT 1 FROM fuel_segment_recalc_requests WHERE segment_id = $1`,
+          [segment],
+        );
+        expect(queued.rows).toHaveLength(0);
+      }
+
+      // Varios tramos y varios viajes afectados: una fila por tramo y cuenta exacta.
+      expect(await enqueueFuelRecalcForPoint(pool, { unitId: multiUnit, originTime })).toBe(2);
+      const multiQueue = await pool.query<{
+        segment_id: string;
+        reason: string;
+        attempts: number;
+      }>(
+        `SELECT segment_id, reason, attempts
+           FROM fuel_segment_recalc_requests
+          WHERE segment_id = ANY($1::uuid[])
+          ORDER BY segment_id`,
+        [[multiSeg1, multiSeg2]],
+      );
+      expect(multiQueue.rows).toHaveLength(2);
+      expect(new Set(multiQueue.rows.map((queueRow) => queueRow.segment_id))).toEqual(
+        new Set([multiSeg1, multiSeg2]),
+      );
+      for (const queueRow of multiQueue.rows) {
+        expect(queueRow.reason).toBe('punto_atrasado');
+        expect(queueRow.attempts).toBe(0);
       }
 
       // La misma llamada para otra unidad sí encola su tramo afectado.

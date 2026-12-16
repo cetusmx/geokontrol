@@ -81,9 +81,10 @@ context:
 ## Implementation Notes
 
 - Solo se modificaron los tres archivos de integración E04 y este plan; ningún archivo de producción, migración o contrato cambió.
-- Se añadieron fixtures SQL deterministas por prueba (unidades y fechas fijas de diciembre de 2026) para no depender del reloj ni de OSRM; el trigger y `enqueueFuelRecalcForPoint` se verifican contra `fuel_segment_recalc_requests` y `trip_verdicts` reales.
+- Los listados usan fixtures SQL con fechas fijas de diciembre de 2026 (incluidos empates de orden y bordes locales); el trigger y `enqueueFuelRecalcForPoint` usan instantes relativos al reloj con una tolerancia de 1 s frente a `now()` de PostgreSQL, sin depender de OSRM; ambos se verifican contra `fuel_segment_recalc_requests` y `trip_verdicts` reales.
 - No se descubrió ningún defecto de producción: todas las pruebas pasan contra el comportamiento vigente.
 - Verificación inicial: typecheck limpio; build 13:26:07–13:27:29; suite de API con PostgreSQL 18 desechable en 55432 en verde 352/352 (13:28:02–13:32:58). Corrida previa completa 352/352 (13:08:48–13:16:08) y subconjunto E04 32/32 (13:07:01–13:08:01).
+- Parches de `bmad-review`: typecheck limpio; subconjunto E04 32/32 (13:50:42–13:51:17); build 13:51:26–13:52:47; suite de API completa 352/352 (13:53:22–13:58:07).
 
 ## Plan Change Log
 
@@ -94,6 +95,7 @@ context:
 - **F2 · `e04-fuel-reconcile.test.ts` — la integridad de `trip_verdicts` tras INSERT no se verificaba:** verdicto `low`, ruta `patch`; se assertan los campos de la fila insertada (`verdict`, `coverage_ratio`, `threshold`, `rule_version`, `evidence`, `frozen_at`, `excluded_by`, `exclusion_reason`) y `evaluated_at` dentro de la ventana de la señal.
 - **F3 · Plan — nota de zona horaria incorrecta en Design Notes:** verdicto `low`, ruta `patch`; se corrigió la nota (`2026-12-19T05:59:59Z` es 2026-12-18 local); las pruebas y aserciones ya eran correctas.
 - **F4 · `e04-combustible.test.ts` y `e04-fuel-segments.test.ts` — «sin mutar filas» solo comparaba el conteo global:** verdicto `low`, ruta `patch`; se reemplazó por una instantánea de columnas relevantes de las filas de las unidades de la prueba antes y después de las peticiones inválidas, con igualdad estricta.
+- **Revisión `bmad-review` (lentes adversarial, edge-case-hunter y verification-gap), 2026-12-16 — parches críticos aplicados:** se cubrieron totales con `isFull`, empates de orden por `id` en ambos listados, cursores válidos en bordes locales, fechas/UUID inválidos, `sin_calcular`, pieza de otro viaje en el trigger, upsert del trigger con cola vacía y con ambas filas obsoletas, viaje activo, viaje que cruza la apertura, bordes de intervalo, viaje futuro, viaje ausente, múltiples tramos/viajes (`DISTINCT`) y instantáneas completas (`to_jsonb`) con tablas hijas; la lente verification-gap no reportó hallazgos.
 
 ## Design Notes
 

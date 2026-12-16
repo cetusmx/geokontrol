@@ -1029,6 +1029,7 @@ describe.skipIf(!TEST_DB_URL)('PostgreSQL 18 integration suite — E04-S2 tramos
   it('filtra tramos por combinación de unidad, estado, completitud, fecha local, límite y cursor', async () => {
     const unitId = await makeUnit('S-FILTRO1');
     const otherUnitId = await makeUnit('S-FILTRO2');
+    const tieUnitId = await makeUnit('S-FILTRO3');
 
     const insertLoad = async (targetUnitId: string, at: string): Promise<string> =>
       (
@@ -1048,6 +1049,7 @@ describe.skipIf(!TEST_DB_URL)('PostgreSQL 18 integration suite — E04-S2 tramos
       closedAt: string | null;
       status: 'abierto' | 'cerrado';
       completeness: 'sin_calcular' | 'completo' | 'incompleto';
+      id?: string;
     }): Promise<string> => {
       const openedBy = await insertLoad(input.targetUnitId, input.openedAt);
       const closedBy = input.closedAt ? await insertLoad(input.targetUnitId, input.closedAt) : null;
@@ -1055,10 +1057,10 @@ describe.skipIf(!TEST_DB_URL)('PostgreSQL 18 integration suite — E04-S2 tramos
       return (
         await pool.query<{ id: string }>(
           `INSERT INTO fuel_segments (
-             unit_id, opened_by_load_id, closed_by_load_id, opened_at, closed_at,
+             id, unit_id, opened_by_load_id, closed_by_load_id, opened_at, closed_at,
              status, liters, cost_mxn, completeness
            )
-           VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
+           VALUES (COALESCE($10::uuid, uuidv7()), $1, $2, $3, $4, $5, $6, $7, $8, $9)
            RETURNING id`,
           [
             input.targetUnitId,
@@ -1070,6 +1072,7 @@ describe.skipIf(!TEST_DB_URL)('PostgreSQL 18 integration suite — E04-S2 tramos
             closed ? '20.00' : '0.00',
             closed ? '500.00' : '0.00',
             input.completeness,
+            input.id ?? null,
           ],
         )
       ).rows[0]!.id;
@@ -1132,6 +1135,24 @@ describe.skipIf(!TEST_DB_URL)('PostgreSQL 18 integration suite — E04-S2 tramos
       status: 'cerrado',
       completeness: 'completo',
     });
+    const tieLow = '01950000-0000-7000-8000-000000000101';
+    const tieHigh = '01950000-0000-7000-8000-000000000102';
+    await insertSegment({
+      targetUnitId: tieUnitId,
+      openedAt: '2026-12-20T12:00:00.000Z',
+      closedAt: '2026-12-20T13:00:00.000Z',
+      status: 'cerrado',
+      completeness: 'completo',
+      id: tieLow,
+    });
+    await insertSegment({
+      targetUnitId: tieUnitId,
+      openedAt: '2026-12-20T12:00:00.000Z',
+      closedAt: '2026-12-20T13:00:00.000Z',
+      status: 'cerrado',
+      completeness: 'completo',
+      id: tieHigh,
+    });
 
     type SegmentList = {
       items: Array<{ id: string }>;
@@ -1161,6 +1182,17 @@ describe.skipIf(!TEST_DB_URL)('PostgreSQL 18 integration suite — E04-S2 tramos
     expect(incompleteOnly.items.map((item) => item.id)).toEqual([s6, s2]);
     const completeOnly = await list(`unitId=${unitId}&completeness=completo`);
     expect(completeOnly.items.map((item) => item.id)).toEqual([s7, s4, s1]);
+    const pendingOnly = await list(`unitId=${unitId}&completeness=sin_calcular`);
+    expect(pendingOnly.items.map((item) => item.id)).toEqual([s5, s3]);
+
+    const tieAll = await list(`unitId=${tieUnitId}`);
+    expect(tieAll.items.map((item) => item.id)).toEqual([tieHigh, tieLow]);
+    const tieFirst = await list(`unitId=${tieUnitId}&limit=1`);
+    expect(tieFirst.items.map((item) => item.id)).toEqual([tieHigh]);
+    expect(tieFirst.nextCursor).toBe(tieHigh);
+    const tieSecond = await list(`unitId=${tieUnitId}&limit=1&cursor=${tieFirst.nextCursor}`);
+    expect(tieSecond.items.map((item) => item.id)).toEqual([tieLow]);
+    expect(tieSecond.nextCursor).toBeNull();
 
     const day18 = await list(`unitId=${unitId}&from=2026-12-18&to=2026-12-18`);
     expect(day18.items.map((item) => item.id)).toEqual([s1]);
@@ -1178,28 +1210,50 @@ describe.skipIf(!TEST_DB_URL)('PostgreSQL 18 integration suite — E04-S2 tramos
     expect(combinedSecond.items.map((item) => item.id)).toEqual([s4]);
     expect(combinedSecond.nextCursor).toBeNull();
 
-    const snapshotSegments = async () =>
-      (
-        await pool.query<{
-          id: string;
-          unit_id: string;
-          status: string;
-          completeness: string;
-          opened_at: Date;
-          closed_at: Date | null;
-          frozen_at: Date | null;
-          updated_at: Date;
-          liters: string;
-          cost_mxn: string;
-        }>(
-          `SELECT id, unit_id, status, completeness, opened_at, closed_at,
-                  frozen_at, updated_at, liters, cost_mxn
-             FROM fuel_segments
-            WHERE unit_id = ANY($1::uuid[])
-            ORDER BY id`,
-          [[unitId, otherUnitId]],
-        )
-      ).rows;
+    const cursorAtFrom = await list(`unitId=${unitId}&from=2026-12-19&cursor=${s2}`);
+    expect(cursorAtFrom.items).toEqual([]);
+    expect(cursorAtFrom.nextCursor).toBeNull();
+    const cursorBeforeTo = await list(`unitId=${unitId}&to=2026-12-19&cursor=${s4}`);
+    expect(cursorBeforeTo.items.map((item) => item.id)).toEqual([s3, s2, s1]);
+    expect(cursorBeforeTo.nextCursor).toBeNull();
+
+    const snapshotSegments = async () => {
+      const unitIds = [unitId, otherUnitId, tieUnitId];
+      const rows = await pool.query<{ row: unknown }>(
+        `SELECT to_jsonb(s) AS row
+           FROM fuel_segments s
+          WHERE s.unit_id = ANY($1::uuid[])
+          ORDER BY s.id`,
+        [unitIds],
+      );
+      const trips = await pool.query<{ count: number }>(
+        `SELECT count(*)::int AS count
+           FROM fuel_segment_trips st
+           JOIN fuel_segments s ON s.id = st.segment_id
+          WHERE s.unit_id = ANY($1::uuid[])`,
+        [unitIds],
+      );
+      const comparisons = await pool.query<{ count: number }>(
+        `SELECT count(*)::int AS count
+           FROM fuel_segment_comparisons c
+           JOIN fuel_segments s ON s.id = c.segment_id
+          WHERE s.unit_id = ANY($1::uuid[])`,
+        [unitIds],
+      );
+      const requests = await pool.query<{ count: number }>(
+        `SELECT count(*)::int AS count
+           FROM fuel_segment_recalc_requests r
+           JOIN fuel_segments s ON s.id = r.segment_id
+          WHERE s.unit_id = ANY($1::uuid[])`,
+        [unitIds],
+      );
+      return {
+        rows: rows.rows,
+        trips: trips.rows[0]!.count,
+        comparisons: comparisons.rows[0]!.count,
+        requests: requests.rows[0]!.count,
+      };
+    };
     const rowsBefore = await snapshotSegments();
     const invalidCases: Array<[string, string, string[]]> = [
       ['cursor mal formado', 'cursor=no-es-uuid', ['cursor']],
@@ -1213,7 +1267,16 @@ describe.skipIf(!TEST_DB_URL)('PostgreSQL 18 integration suite — E04-S2 tramos
       ],
       ['cursor fuera de from', `unitId=${unitId}&from=2026-12-20&cursor=${s2}`, ['cursor']],
       ['cursor fuera de to', `unitId=${unitId}&to=2026-12-19&cursor=${s7}`, ['cursor']],
+      [
+        'cursor en el borde superior de to',
+        `unitId=${unitId}&to=2026-12-19&cursor=${s5}`,
+        ['cursor'],
+      ],
       ['rango invertido', 'from=2026-12-20&to=2026-12-19', ['from', 'to']],
+      ['fecha con formato inválido', 'from=2026-2-3', ['from']],
+      ['fecha de calendario inválida', 'from=2026-13-40', ['from']],
+      ['to con calendario inválido', 'to=2026-02-30', ['to']],
+      ['unitId inválido', 'unitId=no-es-uuid', ['unitId']],
       ['estado inválido', 'status=otro', ['status']],
       ['completitud inválida', 'completeness=otro', ['completeness']],
       ['límite cero', 'limit=0', ['limit']],
