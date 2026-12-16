@@ -82,7 +82,7 @@ context:
 
 Implementado directamente tras la investigación (el subagente no estaba disponible por autenticación del entorno); el dueño del encargo pre-autorizó construir, verificar y confirmar en `main`.
 
-- Módulos creados: `reconciliation-read.ts` (301 líneas), `reconciliation-write.ts` (275), `reconciliation-freeze.ts` (155) y `reconciliation-batch.ts` (168); `reconciliation.ts` quedó con 8 líneas de reexportaciones y `routes.ts`/`load-write.ts` sin cambios. Los cuerpos, SQL, transacciones, bloqueos y textos se movieron sin cambios funcionales; `withTransaction` solo queda en escritura y congelamiento, y OSRM solo en lectura.
+- Módulos creados: `reconciliation-read.ts` (320 líneas), `reconciliation-write.ts` (286), `reconciliation-freeze.ts` (162) y `reconciliation-batch.ts` (179); `reconciliation.ts` quedó con 8 líneas de reexportaciones y `routes.ts`/`load-write.ts` sin cambios. Los cuerpos, SQL, transacciones, bloqueos y textos se movieron sin cambios funcionales; `withTransaction` solo queda en escritura y congelamiento, y OSRM solo en lectura.
 - Verificación (2026-12-16, hora local): `pnpm -r typecheck` limpio 15:03:20–15:04:20; `pnpm build` limpio 15:04:23–15:05:46; suite E04 de reconciliación y segmentos 21/21 en 2 archivos 15:05:57–15:06:27 contra PostgreSQL 18 desechable `gktest-pg` en 55432; suite completa de API 352/352 en 25 archivos 15:06:31–15:11:52; worker 67/67 en 6 archivos 15:11:57–15:12:31. Sin fallos y sin diferidos nuevos; contenedor desechable retirado.
 - Revisión quick por inspección: superficie pública idéntica (4 funciones y 3 tipos), mismo conjunto de SQL, grafo de imports acíclico y OSRM fuera de la transacción y del worker; sin hallazgos de código.
 
@@ -91,6 +91,7 @@ Implementado directamente tras la investigación (el subagente no estaba disponi
 ## Review Triage Log
 
 - Review quick, 2026-12-16: sin hallazgos (inspección del diff; la lente como subagente no pudo lanzarse por autenticación no disponible del entorno). Se comprobó que `reconciliation.ts` reexporta 4 funciones y 3 tipos como antes, el conjunto de consultas SQL es idéntico, los imports son acíclicos y `withTransaction`/OSRM quedaron en escritura/lectura respectivamente.
+- Revisión `bmad-review`, 2026-12-16: la lente adversarial reportó mejoras estructurales y de navegación (nombres de tipos, comentarios duplicados, acoplamiento entre módulos) sin defectos funcionales; edge-case-hunter encontró una afirmación falsa en este plan (conteo de líneas de los módulos) que se corrigió en Implementation Notes; verification-gap no encontró huecos por ser un refactor sin cambio de comportamiento. Sin parches de código críticos.
 
 ## Design Notes
 
