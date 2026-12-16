@@ -4,18 +4,17 @@ import {
   getTodayInTimezone,
   type FleetFuelSummary,
   type FleetUnitFuelSummary,
-  type FuelSegmentSummary,
   type FuelUnitOption,
 } from '@geokontrol/core';
 import { ApiError, api } from '../../lib/api.js';
 import { APP_TIMEZONE, formatDateTime } from '../../lib/datetime.js';
 import {
-  SEGMENT_REASON_LABELS,
   deviationDirection,
   formatKm,
   formatMoney,
   fuelUnitLabel,
 } from './format.js';
+import { noComparableDetail, segmentReasonsText } from './segmentStatus.js';
 
 interface AppliedFilters {
   unitId?: string;
@@ -36,39 +35,6 @@ function shiftCalendarDate(date: string, days: number): string {
 function defaultRange(): { from: string; to: string } {
   const today = getTodayInTimezone(APP_TIMEZONE);
   return { from: shiftCalendarDate(today, -29), to: today };
-}
-
-function noComparableDetail(unit: FleetUnitFuelSummary): string {
-  const comparison = unit.latestSegment?.comparison;
-  if (!comparison) return 'incompleto';
-  const codes = new Set(comparison.incompleteReasons.map((reason) => reason.code));
-  const noReference =
-    comparison.referenceKmPerL === null || codes.has('sin_referencia');
-  const incomplete = [...codes].some((code) => code !== 'sin_referencia');
-  return (
-    [noReference ? 'sin referencia' : null, incomplete ? 'incompleto' : null]
-      .filter(Boolean)
-      .join(' · ') || 'incompleto'
-  );
-}
-
-function segmentReasonsText(segment: FuelSegmentSummary): string {
-  const seen = new Set<string>();
-  const reasons = [...segment.incompleteReasons, ...(segment.comparison?.incompleteReasons ?? [])];
-  return reasons
-    .filter((reason) => {
-      const key = `${reason.code}|${reason.tripId ?? ''}|${reason.detail ?? ''}`;
-      if (seen.has(key)) return false;
-      seen.add(key);
-      return true;
-    })
-    .map(
-      (reason) =>
-        reason.detail ??
-        SEGMENT_REASON_LABELS[reason.code] ??
-        reason.code,
-    )
-    .join(' · ');
 }
 
 function UnitStatusPill({ unit }: { unit: FleetUnitFuelSummary }) {
@@ -428,12 +394,6 @@ export function VistaGlobalPanel() {
                     const comparison = latest?.comparison ?? null;
                     const noLatestLabel =
                       unit.closedSegmentCount > 0 ? 'Sin tramo evaluado' : 'Sin tramo cerrado';
-                    const codes = new Set(
-                      comparison?.incompleteReasons.map((reason) => reason.code) ?? [],
-                    );
-                    const noReference =
-                      comparison !== null &&
-                      (comparison.referenceKmPerL === null || codes.has('sin_referencia'));
                     const comparable =
                       comparison !== null &&
                       comparison.isComplete &&
@@ -519,7 +479,7 @@ export function VistaGlobalPanel() {
                               <>
                                 No comparable
                                 <span className="mt-0.5 block text-[11px] text-[var(--ink-muted)]">
-                                  {noComparableDetail(unit)}
+                                  {noComparableDetail(comparison)}
                                 </span>
                               </>
                             )}

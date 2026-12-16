@@ -6,7 +6,7 @@ import {
   type FuelLoadSummary,
   type FuelUnitOption,
 } from '@geokontrol/core';
-import { api, formatApiError } from '../../lib/api.js';
+import { ApiError, api, formatApiError } from '../../lib/api.js';
 import { APP_TIMEZONE, formatDateTime } from '../../lib/datetime.js';
 import { formatMoney, fuelUnitLabel } from './format.js';
 import { LoadDetailDrawer } from './LoadDetailDrawer.js';
@@ -67,6 +67,7 @@ export function CargasPanel(props: CargasPanelProps) {
   const [loading, setLoading] = useState(true);
   const [loadingMore, setLoadingMore] = useState(false);
   const [loadError, setLoadError] = useState(false);
+  const [filterError, setFilterError] = useState<string | null>(null);
   const [strip, setStrip] = useState<FuelStrip>(null);
 
   const [filterUnit, setFilterUnit] = useState('');
@@ -108,8 +109,25 @@ export function CargasPanel(props: CargasPanelProps) {
       setTotal(res.counts?.total ?? res.items.length);
       setNextCursor(res.nextCursor ?? null);
       setLoadError(false);
-    } catch {
-      if (seq === listSeqRef.current) setLoadError(true);
+      setFilterError(null);
+    } catch (err) {
+      if (seq === listSeqRef.current) {
+        if (
+          err instanceof ApiError &&
+          err.status === 400 &&
+          (err.fields?.from !== undefined || err.fields?.to !== undefined)
+        ) {
+          setFilterError(
+            err.fields?.from?.[0] ??
+              err.fields?.to?.[0] ??
+              err.message ??
+              'La fecha Desde no puede ser posterior a Hasta.',
+          );
+          setLoadError(false);
+        } else {
+          setLoadError(true);
+        }
+      }
     } finally {
       if (seq === listSeqRef.current) {
         setLoading(false);
@@ -153,6 +171,15 @@ export function CargasPanel(props: CargasPanelProps) {
 
   const applyFilters = (event?: FormEvent) => {
     event?.preventDefault();
+    if (filterFrom && filterTo && filterFrom > filterTo) {
+      listSeqRef.current += 1;
+      setLoading(false);
+      setLoadingMore(false);
+      setLoadError(false);
+      setFilterError('La fecha Desde no puede ser posterior a Hasta.');
+      return;
+    }
+    setFilterError(null);
     const next: AppliedFilters = {};
     if (filterUnit) next.unitId = filterUnit;
     if (filterType === 'true') next.isFull = true;
@@ -171,6 +198,7 @@ export function CargasPanel(props: CargasPanelProps) {
     setFilterType('');
     setFilterFrom('');
     setFilterTo('');
+    setFilterError(null);
     setAppliedFilters({});
     setSelectedId(null);
     setDetail(null);
@@ -502,6 +530,15 @@ export function CargasPanel(props: CargasPanelProps) {
             </button>
           )}
         </form>
+
+        {filterError && (
+          <div
+            role="alert"
+            className="border-b border-[var(--border)] bg-[var(--danger-bg)] px-4 py-2.5 text-[12.5px] text-[var(--danger-fg)]"
+          >
+            {filterError}
+          </div>
+        )}
 
         {captureOpen && canWrite && (
           <LoadForm

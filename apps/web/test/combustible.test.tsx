@@ -428,6 +428,26 @@ describe('E04-S1 Combustible — Cargas, captura y corrección web', () => {
     expect(screen.getByRole('button', { name: 'Guardar corrección' })).toBeDisabled();
   });
 
+  it('bloquea la consulta y muestra el error específico cuando Desde supera Hasta', async () => {
+    const mock = mockApi({ role: 'supervisor' });
+    const user = userEvent.setup();
+    renderAt('/combustible/cargas');
+    await screen.findByText('Sin cargas de combustible.');
+
+    const beforeCalls = mock.calls.filter((call) => call.url.includes('/fuel/loads')).length;
+    await user.type(screen.getByLabelText('Desde'), '2026-12-20');
+    await user.type(screen.getByLabelText('Hasta'), '2026-12-10');
+    await user.click(screen.getByRole('button', { name: 'Aplicar filtros' }));
+
+    expect(
+      await screen.findByText('La fecha Desde no puede ser posterior a Hasta.'),
+    ).toBeInTheDocument();
+    expect(mock.calls.filter((call) => call.url.includes('/fuel/loads')).length).toBe(
+      beforeCalls,
+    );
+    expect(screen.queryByText('No se pudieron cargar las cargas.')).not.toBeInTheDocument();
+  });
+
   it('muestra el error de carga inicial y permite reintentar sin dejar Cargando…', async () => {
     mockApi({ role: 'supervisor', failList: true });
     renderAt('/combustible/cargas');

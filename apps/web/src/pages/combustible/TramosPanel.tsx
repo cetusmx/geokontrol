@@ -10,13 +10,17 @@ import {
 import { ApiError, api } from '../../lib/api.js';
 import { formatDateTime } from '../../lib/datetime.js';
 import {
-  SEGMENT_REASON_LABELS,
   deviationDirection,
   formatKm,
   formatMoney,
   fuelUnitLabel,
 } from './format.js';
 import { SegmentDetailDrawer } from './SegmentDetailDrawer.js';
+import {
+  SegmentStatusPills,
+  noComparableDetail,
+  reasonText,
+} from './segmentStatus.js';
 
 export interface TramosPanelProps {
   canWrite?: boolean;
@@ -43,50 +47,6 @@ function sortSegments(items: FuelSegmentSummary[]): FuelSegmentSummary[] {
   });
 }
 
-function SegmentStatusPills({ segment }: { segment: FuelSegmentSummary }) {
-  const pills: Array<{ label: string; className: string }> = [
-    {
-      label: segment.status,
-      className: 'bg-[var(--muted)] text-[var(--ink)]',
-    },
-  ];
-  if (segment.status === 'cerrado') {
-    pills.push({
-      label: segment.completeness === 'sin_calcular' ? 'sin calcular' : segment.completeness,
-      className:
-        segment.completeness === 'completo'
-          ? 'bg-[var(--ok-bg)] text-[var(--ok-fg)]'
-          : segment.completeness === 'incompleto'
-            ? 'bg-[var(--warn-bg)] text-[var(--warn-fg)]'
-            : 'bg-[var(--muted)] text-[var(--ink)]',
-    });
-    if (
-      segment.comparison &&
-      (segment.comparison.referenceKmPerL === null ||
-        segment.comparison.incompleteReasons.some((reason) => reason.code === 'sin_referencia'))
-    ) {
-      pills.push({ label: 'sin referencia', className: 'bg-[var(--warn-bg)] text-[var(--warn-fg)]' });
-    }
-    if (segment.isFrozen) {
-      pills.push({ label: 'firme', className: 'bg-[var(--muted)] text-[var(--ink)]' });
-    } else {
-      pills.push({ label: 'en conciliación', className: 'bg-[var(--muted)] text-[var(--ink)]' });
-    }
-  }
-  return (
-    <span className="flex flex-wrap gap-1.5">
-      {pills.map((pill) => (
-        <span
-          key={pill.label}
-          className={`inline-block whitespace-nowrap rounded-full px-2.5 py-0.5 text-[11.5px] font-bold ${pill.className}`}
-        >
-          {pill.label}
-        </span>
-      ))}
-    </span>
-  );
-}
-
 function SegmentRow(props: {
   segment: FuelSegmentSummary;
   selected: boolean;
@@ -96,18 +56,7 @@ function SegmentRow(props: {
   const { segment, selected, onSelect, children } = props;
   const isOpen = segment.status === 'abierto';
   const comparison = segment.comparison;
-  const reasonCodes = new Set(comparison?.incompleteReasons.map((reason) => reason.code) ?? []);
-  const noReference =
-    comparison !== null &&
-    (comparison.referenceKmPerL === null || reasonCodes.has('sin_referencia'));
-  const incompleteComparison =
-    comparison !== null &&
-    (segment.completeness === 'incompleto' ||
-      [...reasonCodes].some((code) => code !== 'sin_referencia'));
-  const noComparableDetail =
-    [noReference ? 'sin referencia' : null, incompleteComparison ? 'incompleto' : null]
-      .filter(Boolean)
-      .join(' · ') || 'incompleto';
+  const noComparable = noComparableDetail(comparison, segment.completeness);
   return (
     <>
       <tr
@@ -196,7 +145,7 @@ function SegmentRow(props: {
             <>
               No comparable
               <span className="mt-0.5 block text-[11px] text-[var(--ink-muted)]">
-                {noComparableDetail}
+                {noComparable}
               </span>
             </>
           )}
@@ -210,12 +159,7 @@ function SegmentRow(props: {
           )}
           {!isOpen && segment.completeness === 'incompleto' && segment.incompleteReasons.length > 0 && (
             <span className="mt-0.5 block text-[10.5px] text-[var(--warn-fg)]">
-              {segment.incompleteReasons
-                .map(
-                  (reason) =>
-                    reason.detail ?? SEGMENT_REASON_LABELS[reason.code] ?? reason.code,
-                )
-                .join(' · ')}
+              {segment.incompleteReasons.map(reasonText).join(' · ')}
             </span>
           )}
         </td>
@@ -237,6 +181,7 @@ export function TramosPanel(props: TramosPanelProps) {
   const [loading, setLoading] = useState(true);
   const [loadingMore, setLoadingMore] = useState(false);
   const [loadError, setLoadError] = useState(false);
+  const [filterError, setFilterError] = useState<string | null>(null);
   const [strip, setStrip] = useState<StripMessage | null>(null);
 
   const [filterUnit, setFilterUnit] = useState('');
@@ -276,10 +221,25 @@ export function TramosPanel(props: TramosPanelProps) {
       }
       setNextCursor(res.nextCursor ?? null);
       setLoadError(false);
-    } catch {
+      setFilterError(null);
+    } catch (err) {
       if (seq === listSeqRef.current) {
         if (cursor === undefined) {
-          setLoadError(true);
+          if (
+            err instanceof ApiError &&
+            err.status === 400 &&
+            (err.fields?.from !== undefined || err.fields?.to !== undefined)
+          ) {
+            setFilterError(
+              err.fields?.from?.[0] ??
+                err.fields?.to?.[0] ??
+                err.message ??
+                'La fecha Desde no puede ser posterior a Hasta.',
+            );
+            setLoadError(false);
+          } else {
+            setLoadError(true);
+          }
         } else {
           setStrip({ kind: 'danger', text: 'No se pudo cargar la página siguiente.' });
         }
@@ -352,6 +312,15 @@ export function TramosPanel(props: TramosPanelProps) {
 
   const applyFilters = (event?: FormEvent) => {
     event?.preventDefault();
+    if (filterFrom && filterTo && filterFrom > filterTo) {
+      listSeqRef.current += 1;
+      setLoading(false);
+      setLoadingMore(false);
+      setLoadError(false);
+      setFilterError('La fecha Desde no puede ser posterior a Hasta.');
+      return;
+    }
+    setFilterError(null);
     const next: AppliedFilters = {};
     if (filterUnit) next.unitId = filterUnit;
     if (filterStatus) next.status = filterStatus;
@@ -375,6 +344,7 @@ export function TramosPanel(props: TramosPanelProps) {
     setFilterCompleteness('');
     setFilterFrom('');
     setFilterTo('');
+    setFilterError(null);
     detailSeqRef.current += 1;
     setAppliedFilters({});
     setSelectedId(null);
@@ -649,6 +619,15 @@ export function TramosPanel(props: TramosPanelProps) {
             </button>
           )}
         </form>
+
+        {filterError && (
+          <div
+            role="alert"
+            className="border-b border-[var(--border)] bg-[var(--danger-bg)] px-4 py-2.5 text-[12.5px] text-[var(--danger-fg)]"
+          >
+            {filterError}
+          </div>
+        )}
 
         {showEmpty ? (
           <div className="px-4 py-8 text-center">

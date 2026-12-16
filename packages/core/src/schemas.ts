@@ -2656,6 +2656,43 @@ export const FUEL_REFERENCE_DECIMALS = 2;
 const FuelReferenceRangeMessage = 'Captura un valor entre 0.01 y 100.00 L/100 km.';
 const FuelReferenceDecimalsMessage = 'Usa hasta dos decimales.';
 
+export interface NormalizedFuelReference {
+  value: string | null;
+  error: string | null;
+}
+
+/**
+ * Regla única de validación y normalización de la referencia en L/100 km:
+ * vacío es `null` solo cuando quien captura lo permite (catálogo web); el
+ * contrato HTTP exige un valor decimal en ese campo.
+ */
+export function normalizeFuelReferenceL100km(
+  raw: string,
+  options: { allowEmpty?: boolean } = {},
+): NormalizedFuelReference {
+  const trimmed = raw.trim();
+  if (trimmed === '') {
+    return options.allowEmpty
+      ? { value: null, error: null }
+      : { value: null, error: FuelReferenceRangeMessage };
+  }
+  if (!/^[+-]?\d+(?:\.\d+)?$/.test(trimmed)) {
+    return { value: null, error: FuelReferenceRangeMessage };
+  }
+  const fraction = trimmed.split('.')[1];
+  if (fraction !== undefined && fraction.length > 2) {
+    return { value: null, error: FuelReferenceDecimalsMessage };
+  }
+  if (trimmed.startsWith('-')) {
+    return { value: null, error: FuelReferenceRangeMessage };
+  }
+  const cents = parseFuelDecimalCents(trimmed.replace(/^\+/, ''));
+  if (cents === null || cents < 1n || cents > 10_000n) {
+    return { value: null, error: FuelReferenceRangeMessage };
+  }
+  return { value: formatFuelDecimalCents(cents), error: null };
+}
+
 /**
  * La referencia se captura y se muestra en L/100 km (`AD-52`, `E04-REQ-62`):
  * `null` = sin referencia; en entrada se admiten hasta dos decimales y la
@@ -2665,29 +2702,10 @@ export const FuelReferenceL100kmSchema = z
   .string({ error: FuelReferenceRangeMessage })
   .trim()
   .superRefine((value, ctx) => {
-    if (value.length === 0 || !/^[+-]?\d+(?:\.\d+)?$/.test(value)) {
-      ctx.addIssue({ code: 'custom', message: FuelReferenceRangeMessage });
-      return;
-    }
-    const fraction = value.split('.')[1];
-    if (fraction !== undefined && fraction.length > 2) {
-      ctx.addIssue({ code: 'custom', message: FuelReferenceDecimalsMessage });
-      return;
-    }
-    if (value.startsWith('-')) {
-      ctx.addIssue({ code: 'custom', message: FuelReferenceRangeMessage });
-      return;
-    }
-    const cents = parseFuelDecimalCents(value.replace(/^\+/, ''));
-    if (cents === null || cents < 1n || cents > 10_000n) {
-      ctx.addIssue({ code: 'custom', message: FuelReferenceRangeMessage });
-    }
+    const result = normalizeFuelReferenceL100km(value);
+    if (result.error) ctx.addIssue({ code: 'custom', message: result.error });
   })
-  .transform((value) => {
-    const normalized = value.replace(/^\+/, '');
-    const cents = parseFuelDecimalCents(normalized);
-    return cents === null ? normalized : formatFuelDecimalCents(cents);
-  });
+  .transform((value) => normalizeFuelReferenceL100km(value).value ?? value.replace(/^\+/, ''));
 
 export const UpdateUnitFuelReferenceRequestSchema = z
   .object({

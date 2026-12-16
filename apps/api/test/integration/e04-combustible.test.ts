@@ -810,5 +810,15 @@ describe.skipIf(!TEST_DB_URL)('PostgreSQL 18 integration suite — E04-S1 combus
     });
     expect(fromFuture.statusCode).toBe(200);
     expect((fromFuture.json() as { items: unknown[] }).items).toHaveLength(0);
+
+    const invertedRange = await app.inject({
+      method: 'GET',
+      url: '/api/v1/fuel/loads?from=2026-12-20&to=2026-12-10',
+      cookies: supervisorCookie,
+    });
+    expect(invertedRange.statusCode).toBe(400);
+    expect(invertedRange.json().code).toBe('VALIDATION_ERROR');
+    expect(invertedRange.json().fields.from).toBeTruthy();
+    expect(invertedRange.json().fields.to).toBeTruthy();
   });
 });

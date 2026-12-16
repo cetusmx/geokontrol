@@ -13,6 +13,7 @@ import {
 } from '@geokontrol/core';
 import { l100kmToKmPerL } from '@geokontrol/fuel';
 import { withTransaction } from '../db.js';
+import { formatFixed, isoOrNull } from '../fuel/shared.js';
 
 export interface AdminFuelReferenceRoutesOptions {
   pool: Pool;
@@ -26,20 +27,6 @@ interface UnitReferenceRow {
   fuel_reference_l100km: string | null;
   fuel_reference_updated_at: Date | string | null;
   updated_by_name?: string | null;
-}
-
-function formatFixed(value: string | number, scale: number): string {
-  const raw = String(value).trim();
-  const match = /^(-?)(\d+)(?:\.(\d+))?$/.exec(raw);
-  if (!match) return raw;
-  const sign = match[1] ?? '';
-  const whole = match[2]!;
-  const fraction = ((match[3] ?? '') + '0'.repeat(scale)).slice(0, scale);
-  return scale === 0 ? `${sign}${whole}` : `${sign}${whole}.${fraction}`;
-}
-
-function isoOrNull(value: Date | string | null): string | null {
-  return value === null ? null : new Date(value).toISOString();
 }
 
 function mapReference(

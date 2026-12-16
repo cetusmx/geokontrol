@@ -38,6 +38,7 @@ import {
   isPastDateInTimezone,
   isValidCalendarDate,
   normalizeCustomerName,
+  normalizeFuelReferenceL100km,
   validatePasswordPolicy,
 } from '../src/index.js';
 
@@ -59,6 +60,36 @@ describe('roles and redirects', () => {
     expect(getPostLoginRedirect({ role: 'administrador', mustChangePassword: false })).toBe(
       '/admin/cuentas',
     );
+  });
+});
+
+describe('fuel reference normalization', () => {
+  it('normaliza a dos decimales, acepta vacío solo cuando se permite y conserva mensajes', () => {
+    expect(normalizeFuelReferenceL100km('8.5')).toEqual({ value: '8.50', error: null });
+    expect(normalizeFuelReferenceL100km('+008.20')).toEqual({
+      value: '8.20',
+      error: null,
+    });
+    expect(normalizeFuelReferenceL100km('', { allowEmpty: true })).toEqual({
+      value: null,
+      error: null,
+    });
+    expect(normalizeFuelReferenceL100km('')).toEqual({
+      value: null,
+      error: 'Captura un valor entre 0.01 y 100.00 L/100 km.',
+    });
+    expect(normalizeFuelReferenceL100km('8.555')).toEqual({
+      value: null,
+      error: 'Usa hasta dos decimales.',
+    });
+    expect(normalizeFuelReferenceL100km('-1')).toEqual({
+      value: null,
+      error: 'Captura un valor entre 0.01 y 100.00 L/100 km.',
+    });
+    expect(normalizeFuelReferenceL100km('100.01')).toEqual({
+      value: null,
+      error: 'Captura un valor entre 0.01 y 100.00 L/100 km.',
+    });
   });
 });
 

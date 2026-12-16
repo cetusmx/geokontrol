@@ -30,6 +30,7 @@ import {
 import { PHONE_MATCH_SECONDS, loadTrackingSettings } from '@geokontrol/telemetry';
 import type { OsrmRouteParams, OsrmRouteResult } from '../routing/osrm-client.js';
 import { withTransaction, type DbClient } from '../db.js';
+import { parseJsonArray } from './shared.js';
 
 export interface FuelOsrmClient {
   route(params: OsrmRouteParams): Promise<Pick<OsrmRouteResult, 'outcome' | 'distanceMeters'>>;
@@ -96,19 +97,6 @@ interface ComputedPiece {
   estimatedGaps: FuelEstimatedGap[];
   unestimatedGaps: FuelUnestimatedGap[];
   verdict: TripVerdict | null;
-}
-
-function parseJsonArray<T>(value: unknown): T[] {
-  if (Array.isArray(value)) return value as T[];
-  if (typeof value === 'string') {
-    try {
-      const parsed = JSON.parse(value) as unknown;
-      return Array.isArray(parsed) ? (parsed as T[]) : [];
-    } catch {
-      return [];
-    }
-  }
-  return [];
 }
 
 function createRouteAdapter(

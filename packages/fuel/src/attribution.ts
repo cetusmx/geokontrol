@@ -1,4 +1,5 @@
 import type { FuelTripPortionValue } from '@geokontrol/core';
+import { formatScaled } from './decimal.js';
 
 export type FuelTripPortion = FuelTripPortionValue;
 
@@ -17,12 +18,6 @@ export interface AttributionResult {
 }
 
 const SHARE_SCALE = 100_000_000n;
-
-function formatScaled(value: bigint, scale: bigint, decimals: number): string {
-  const whole = value / scale;
-  const fraction = (value % scale).toString().padStart(decimals, '0');
-  return `${whole}.${fraction}`;
-}
 
 function splitCents(totalCents: bigint, weights: bigint[]): bigint[] {
   const totalWeight = weights.reduce((sum, weight) => sum + weight, 0n);
@@ -96,7 +91,7 @@ export function distributeAttribution(
     return {
       tripId: piece.tripId,
       portion: piece.portion,
-      shareRatio: formatScaled(shareScaled, SHARE_SCALE, 8),
+      shareRatio: formatScaled(shareScaled, 8),
       litersCents: liters[index]!,
       costCents: costs[index]!,
     };

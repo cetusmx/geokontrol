@@ -20,6 +20,7 @@ import {
 } from '@geokontrol/core';
 import { l100kmToKmPerL, type FuelTripPortion } from '@geokontrol/fuel';
 import type { DbClient } from '../db.js';
+import { assertValidFuelDateRange, formatFixed, iso, isoOrNull, parseJsonArray } from './shared.js';
 
 export interface SegmentDbRow {
   id: string;
@@ -84,37 +85,6 @@ export interface ComparisonDbRow {
   is_complete: boolean;
   incomplete_reasons: unknown;
   is_current: boolean;
-}
-
-function iso(value: Date | string): string {
-  return new Date(value).toISOString();
-}
-
-function isoOrNull(value: Date | string | null): string | null {
-  return value === null ? null : iso(value);
-}
-
-function formatFixed(value: string | number, scale: number): string {
-  const raw = String(value).trim();
-  const match = /^(-?)(\d+)(?:\.(\d+))?$/.exec(raw);
-  if (!match) return raw;
-  const sign = match[1] ?? '';
-  const whole = match[2]!;
-  const fraction = ((match[3] ?? '') + '0'.repeat(scale)).slice(0, scale);
-  return scale === 0 ? `${sign}${whole}` : `${sign}${whole}.${fraction}`;
-}
-
-function parseJsonArray<T>(value: unknown): T[] {
-  if (Array.isArray(value)) return value as T[];
-  if (typeof value === 'string') {
-    try {
-      const parsed = JSON.parse(value) as unknown;
-      return Array.isArray(parsed) ? (parsed as T[]) : [];
-    } catch {
-      return [];
-    }
-  }
-  return [];
 }
 
 function decimalCents(value: string): bigint {
@@ -250,13 +220,7 @@ export async function listFuelSegments(
   pool: Pool,
   options: ListFuelSegmentsOptions,
 ): Promise<FuelSegmentListResponse> {
-  if (options.from && options.to && options.from > options.to) {
-    const message = 'La fecha Desde no puede ser posterior a Hasta.';
-    throw new AppError(400, ERROR_CODES.VALIDATION_ERROR, message, {
-      from: [message],
-      to: [message],
-    });
-  }
+  assertValidFuelDateRange(options.from, options.to);
   const filters: string[] = [];
   const params: unknown[] = [];
   const push = (value: unknown): string => {

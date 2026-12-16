@@ -392,6 +392,26 @@ describe('E04-S2 Combustible — pestaña Tramos y detalle', () => {
     expect(screen.getByRole('heading', { name: 'Tramos incompletos (1)' })).toBeInTheDocument();
   });
 
+  it('bloquea la consulta y muestra el error específico cuando Desde supera Hasta', async () => {
+    const api = mockApi({ role: 'supervisor', segments: [] });
+    const user = userEvent.setup();
+    renderAt('/combustible/tramos');
+    await screen.findByText('Sin tramos de consumo todavía.');
+
+    const beforeCalls = api.calls.filter((call) => call.url.includes('/fuel/segments')).length;
+    await user.type(screen.getByLabelText('Desde'), '2026-12-20');
+    await user.type(screen.getByLabelText('Hasta'), '2026-12-10');
+    await user.click(screen.getByRole('button', { name: 'Aplicar filtros' }));
+
+    expect(
+      await screen.findByText('La fecha Desde no puede ser posterior a Hasta.'),
+    ).toBeInTheDocument();
+    expect(api.calls.filter((call) => call.url.includes('/fuel/segments')).length).toBe(
+      beforeCalls,
+    );
+    expect(screen.queryByText('No se pudieron cargar los tramos.')).not.toBeInTheDocument();
+  });
+
   it('muestra el error de carga y permite reintentar', async () => {
     mockApi({
       role: 'supervisor',

@@ -25,6 +25,7 @@ import {
 import { withTransaction, type DbClient } from '../db.js';
 import { validatePhoto } from './photo.js';
 import { recalculateSegments, type FuelOsrmClient } from './reconciliation.js';
+import { assertValidFuelDateRange, iso, isoOrNull } from './shared.js';
 
 export interface FuelAuthActor {
   id: string;
@@ -113,14 +114,6 @@ interface SnapshotLoad {
   correctedAt: string | null;
   version: number;
   photo: SnapshotPhoto | null;
-}
-
-function iso(value: Date | string): string {
-  return new Date(value).toISOString();
-}
-
-function isoOrNull(value: Date | string | null): string | null {
-  return value === null ? null : iso(value);
 }
 
 function sha256Of(value: Buffer | string): string {
@@ -452,6 +445,7 @@ export async function listFuelLoads(
   pool: Pool,
   options: ListFuelLoadsOptions,
 ): Promise<FuelLoadListResponse> {
+  assertValidFuelDateRange(options.from, options.to);
   const filters: string[] = [];
   const params: unknown[] = [];
   const push = (value: unknown): string => {

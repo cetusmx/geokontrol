@@ -1,14 +1,15 @@
 import { useCallback, useEffect, useRef, useState, type KeyboardEvent } from 'react';
 import { Navigate, useNavigate, useParams } from 'react-router-dom';
-import type {
-  AdminAssistant,
-  AdminCatalogs,
-  AdminDispatchSettings,
-  AdminFuelStation,
-  AdminOperator,
-  AdminUnit,
-  AdminUnitFuelReference,
-  AdminWarehouse,
+import {
+  normalizeFuelReferenceL100km,
+  type AdminAssistant,
+  type AdminCatalogs,
+  type AdminDispatchSettings,
+  type AdminFuelStation,
+  type AdminOperator,
+  type AdminUnit,
+  type AdminUnitFuelReference,
+  type AdminWarehouse,
 } from '@geokontrol/core';
 import { AdminLayout } from '../components/AdminLayout.js';
 import { ApiError, api, formatApiError, type AdminCatalogEntry } from '../lib/api.js';
@@ -99,39 +100,6 @@ function numberOrNull(value: string | undefined): number | null {
  */
 function savedLoadingMinutes(entry: AdminCatalogEntry): number {
   return 'loadingMinutes' in entry ? entry.loadingMinutes : 30;
-}
-
-const FUEL_REFERENCE_RANGE_MESSAGE = 'Captura un valor entre 0.01 y 100.00 L/100 km.';
-const FUEL_REFERENCE_DECIMALS_MESSAGE = 'Usa hasta dos decimales.';
-
-/**
- * La referencia se captura en L/100 km y la valida la pantalla antes de
- * escribir: vacío = `null` (sin referencia), hasta dos decimales y rango
- * `0.01..100.00`. Devuelve el valor normalizado a dos decimales.
- */
-function normalizeFuelReference(raw: string): { value: string | null; error: string | null } {
-  const trimmed = raw.trim();
-  if (trimmed === '') return { value: null, error: null };
-  if (!/^[+-]?\d+(?:\.\d+)?$/.test(trimmed)) {
-    return { value: null, error: FUEL_REFERENCE_RANGE_MESSAGE };
-  }
-  const fraction = trimmed.split('.')[1];
-  if (fraction !== undefined && fraction.length > 2) {
-    return { value: null, error: FUEL_REFERENCE_DECIMALS_MESSAGE };
-  }
-  if (trimmed.startsWith('-')) {
-    return { value: null, error: FUEL_REFERENCE_RANGE_MESSAGE };
-  }
-  const match = /^\+?(\d+)(?:\.(\d{1,2}))?$/.exec(trimmed);
-  if (!match) return { value: null, error: FUEL_REFERENCE_RANGE_MESSAGE };
-  const cents = BigInt(match[1]!) * 100n + BigInt((match[2] ?? '').padEnd(2, '0'));
-  if (cents < 1n || cents > 10_000n) {
-    return { value: null, error: FUEL_REFERENCE_RANGE_MESSAGE };
-  }
-  return {
-    value: `${cents / 100n}.${(cents % 100n).toString().padStart(2, '0')}`,
-    error: null,
-  };
 }
 
 function unitRow(unit: AdminUnit): CatalogRowView {
@@ -470,7 +438,9 @@ export function AdminCatalogosPage() {
     }),
     validate: (values) => {
       if (referenceError) return null;
-      const parsed = normalizeFuelReference(values.fuelReferenceL100km ?? '');
+      const parsed = normalizeFuelReferenceL100km(values.fuelReferenceL100km ?? '', {
+        allowEmpty: true,
+      });
       if (!parsed.error) return null;
       const code = (values.code ?? '').trim() || 'la unidad';
       return {
@@ -480,7 +450,9 @@ export function AdminCatalogosPage() {
     },
     afterSave: async ({ entryId, values }) => {
       if (referenceError) return { ok: true, stripText: '' };
-      const target = normalizeFuelReference(values.fuelReferenceL100km ?? '');
+      const target = normalizeFuelReferenceL100km(values.fuelReferenceL100km ?? '', {
+        allowEmpty: true,
+      });
       if (target.error) {
         return {
           ok: false,

@@ -1,7 +1,5 @@
 import type { Pool } from 'pg';
 import {
-  AppError,
-  ERROR_CODES,
   dayRangeInTimezone,
   type FleetContext,
   type FleetFuelSummary,
@@ -21,6 +19,7 @@ import {
   type ComparisonDbRow,
   type SegmentDbRow,
 } from './segments.js';
+import { assertValidFuelDateRange, formatFixed, iso } from './shared.js';
 
 export interface ListFuelOverviewOptions {
   unitId?: string;
@@ -35,20 +34,6 @@ interface UnitOverviewRow {
   plate: string | null;
   is_active: boolean;
   fuel_reference_l100km: string | null;
-}
-
-function iso(value: Date | string): string {
-  return new Date(value).toISOString();
-}
-
-function formatFixed(value: string | number, scale: number): string {
-  const raw = String(value).trim();
-  const match = /^(-?)(\d+)(?:\.(\d+))?$/.exec(raw);
-  if (!match) return raw;
-  const sign = match[1] ?? '';
-  const whole = match[2]!;
-  const fraction = ((match[3] ?? '') + '0'.repeat(scale)).slice(0, scale);
-  return scale === 0 ? `${sign}${whole}` : `${sign}${whole}.${fraction}`;
 }
 
 /**
@@ -87,13 +72,7 @@ export async function loadFuelOverview(
   pool: Pool,
   options: ListFuelOverviewOptions,
 ): Promise<FleetFuelSummary> {
-  if (options.from && options.to && options.from > options.to) {
-    const message = 'La fecha Desde no puede ser posterior a Hasta.';
-    throw new AppError(400, ERROR_CODES.VALIDATION_ERROR, message, {
-      from: [message],
-      to: [message],
-    });
-  }
+  assertValidFuelDateRange(options.from, options.to);
 
   const filters: string[] = [];
   const params: unknown[] = [];

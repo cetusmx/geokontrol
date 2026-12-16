@@ -1,63 +1,24 @@
 import { Fragment, useState } from 'react';
-import type { FuelSegmentDetail, FuelSegmentSummary } from '@geokontrol/core';
+import type { FuelSegmentDetail } from '@geokontrol/core';
 import { formatDateTime } from '../../lib/datetime.js';
 import {
   GAP_REASON_LABELS,
   SEGMENT_PORTION_LABELS,
   SEGMENT_PORTION_NOTES,
-  SEGMENT_REASON_LABELS,
   deviationDirection,
   formatKm,
   formatMoney,
   formatPercentRatio,
 } from './format.js';
+import {
+  SegmentStatusPills,
+  comparisonNoReference,
+  dedupeReasons,
+  reasonText,
+} from './segmentStatus.js';
 
 export interface SegmentDetailDrawerProps {
   detail: FuelSegmentDetail;
-}
-
-function StatusPills({ segment }: { segment: FuelSegmentSummary }) {
-  const pills: Array<{ label: string; className: string }> = [
-    {
-      label: segment.status,
-      className: 'bg-[var(--muted)] text-[var(--ink)]',
-    },
-  ];
-  if (segment.status === 'cerrado') {
-    pills.push({
-      label: segment.completeness === 'sin_calcular' ? 'sin calcular' : segment.completeness,
-      className:
-        segment.completeness === 'completo'
-          ? 'bg-[var(--ok-bg)] text-[var(--ok-fg)]'
-          : segment.completeness === 'incompleto'
-            ? 'bg-[var(--warn-bg)] text-[var(--warn-fg)]'
-            : 'bg-[var(--muted)] text-[var(--ink)]',
-    });
-    if (
-      segment.comparison &&
-      (segment.comparison.referenceKmPerL === null ||
-        segment.comparison.incompleteReasons.some((reason) => reason.code === 'sin_referencia'))
-    ) {
-      pills.push({ label: 'sin referencia', className: 'bg-[var(--warn-bg)] text-[var(--warn-fg)]' });
-    }
-    if (segment.isFrozen) {
-      pills.push({ label: 'firme', className: 'bg-[var(--muted)] text-[var(--ink)]' });
-    } else {
-      pills.push({ label: 'en conciliación', className: 'bg-[var(--muted)] text-[var(--ink)]' });
-    }
-  }
-  return (
-    <span className="flex flex-wrap gap-1.5">
-      {pills.map((pill) => (
-        <span
-          key={pill.label}
-          className={`inline-block whitespace-nowrap rounded-full px-2.5 py-0.5 text-[11.5px] font-bold ${pill.className}`}
-        >
-          {pill.label}
-        </span>
-      ))}
-    </span>
-  );
 }
 
 function verdictPill(verdict: string | null) {
@@ -79,20 +40,13 @@ export function SegmentDetailDrawer({ detail }: SegmentDetailDrawerProps) {
   const comparison = segment.comparison;
   const comparisonReasons = comparison?.incompleteReasons ?? [];
   const comparisonReasonCodes = new Set(comparisonReasons.map((reason) => reason.code));
-  const comparisonNoReference =
-    comparison !== null &&
-    (comparison.referenceKmPerL === null || comparisonReasonCodes.has('sin_referencia'));
+  const comparisonHasNoReference =
+    comparison !== null && comparisonNoReference(comparison);
   const comparisonIncomplete =
     comparison !== null &&
     (segment.completeness === 'incompleto' ||
       [...comparisonReasonCodes].some((code) => code !== 'sin_referencia'));
-  const reasonSeen = new Set<string>();
-  const mergedReasons = [...segment.incompleteReasons, ...comparisonReasons].filter((reason) => {
-    const key = `${reason.code}|${reason.tripId ?? ''}|${reason.detail ?? ''}`;
-    if (reasonSeen.has(key)) return false;
-    reasonSeen.add(key);
-    return true;
-  });
+  const mergedReasons = dedupeReasons([...segment.incompleteReasons, ...comparisonReasons]);
   const [expandedTrips, setExpandedTrips] = useState<Set<string>>(() => new Set());
   const toggleTripGaps = (tripId: string) => {
     setExpandedTrips((previous) => {
@@ -127,7 +81,7 @@ export function SegmentDetailDrawer({ detail }: SegmentDetailDrawerProps) {
             <h4 className="m-0 text-[14px] font-bold">
               {segment.unitCode} · {isOpen ? `desde ${formatDateTime(segment.openedAt)}` : `${formatDateTime(segment.openedAt)} → ${formatDateTime(segment.closedAt)}`}
             </h4>
-            <StatusPills segment={segment} />
+            <SegmentStatusPills segment={segment} />
           </div>
           {segment.calculatedAt && (
             <p className="mt-1 mb-0 text-[11.5px] text-[var(--ink-muted)]">
@@ -195,7 +149,7 @@ export function SegmentDetailDrawer({ detail }: SegmentDetailDrawerProps) {
           <ul className="mt-1 mb-0 list-disc pl-5">
             {mergedReasons.map((reason, index) => (
               <li key={`${reason.code}-${reason.tripId ?? 'none'}-${index}`}>
-                {reason.detail ?? SEGMENT_REASON_LABELS[reason.code] ?? reason.code}
+                {reasonText(reason)}
                 {reason.tripId && trips.length > 0
                   ? ` · Viaje V-${trips.find((trip) => trip.tripId === reason.tripId)?.tripNumber ?? ''}`
                   : ''}
@@ -229,7 +183,7 @@ export function SegmentDetailDrawer({ detail }: SegmentDetailDrawerProps) {
                 <span>No comparable</span>
                 <span>
                   {' · '}
-                  {comparisonNoReference ? 'sin referencia' : 'incompleto'}
+                  {comparisonHasNoReference ? 'sin referencia' : 'incompleto'}
                 </span>
               </span>
             )}
@@ -238,12 +192,12 @@ export function SegmentDetailDrawer({ detail }: SegmentDetailDrawerProps) {
             <ul className="mt-1.5 mb-0 list-disc pl-5 text-[12px] text-[var(--warn-fg)]">
               {comparisonReasons.map((reason, index) => (
                 <li key={`${reason.code}-${reason.tripId ?? 'none'}-${index}`}>
-                  {reason.detail ?? SEGMENT_REASON_LABELS[reason.code] ?? reason.code}
+                  {reasonText(reason)}
                 </li>
               ))}
             </ul>
           )}
-          {comparisonNoReference && !comparisonIncomplete && (
+          {comparisonHasNoReference && !comparisonIncomplete && (
             <p className="mt-1.5 mb-0 text-[12px] text-[var(--warn-fg)]">
               Comparación incompleta: la unidad no tiene rendimiento de referencia.
             </p>
