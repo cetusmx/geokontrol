@@ -622,6 +622,118 @@ describe.skipIf(!TEST_DB_URL)(
       expect(queueAfter.rows).toHaveLength(0);
     });
 
+    it('un cambio de veredicto reinicia attempts y la espera a 15 minutos tras un fallo de OSRM', async () => {
+      const unitId = await makeUnit('R-U13');
+      const base = futureBase(35);
+      const trip = await insertTrip({
+        unitId,
+        startedAt: at(base, 10),
+        closedAt: at(base, 50),
+      });
+      await insertVerdict(trip, 'excluido');
+      await addPoint(unitId, at(base, 10), 21.1);
+      await addPoint(unitId, at(base, 20), 21.11);
+      await addPoint(unitId, at(base, 45), 21.13);
+
+      env.osrmMockHandler = () => Promise.resolve(new Response('{}', { status: 500 }));
+      await createLoad({
+        unitId,
+        liters: '20.00',
+        costMxn: '500.00',
+        isFull: true,
+        occurredAt: at(base, 0).toISOString(),
+      });
+      const closing = await createLoad({
+        unitId,
+        liters: '20.00',
+        costMxn: '500.00',
+        isFull: true,
+        occurredAt: at(base, 60).toISOString(),
+      });
+      expect(closing.statusCode, closing.body).toBe(201);
+      const segmentId = (closing.json() as FuelLoadDetail).load.segmentId!;
+
+      const failed = await reconcile({ segmentIds: [segmentId], includeFreeze: false });
+      expect(failed.statusCode, failed.body).toBe(200);
+      expect(failed.json()).toMatchObject({ recalculated: 0, retried: 1 });
+      const waiting = await pool.query<{ attempts: number; last_error: string | null }>(
+        `SELECT attempts, last_error
+           FROM fuel_segment_recalc_requests WHERE segment_id = $1`,
+        [segmentId],
+      );
+      expect(waiting.rows).toEqual([{ attempts: 2, last_error: 'ruteo_no_disponible' }]);
+
+      const signalBefore = new Date();
+      const changed = await pool.query<{ verdict: string }>(
+        `UPDATE trip_verdicts
+            SET verdict = 'incompleto',
+                frozen_at = NULL,
+                excluded_by = NULL,
+                exclusion_reason = NULL
+          WHERE trip_id = $1
+          RETURNING verdict`,
+        [trip],
+      );
+      const signalAfter = new Date();
+      expect(changed.rows).toEqual([{ verdict: 'incompleto' }]);
+
+      const queue = await pool.query<{
+        reason: string;
+        attempts: number;
+        last_error: string | null;
+        requested_at: Date;
+        next_attempt_at: Date;
+        total: string;
+      }>(
+        `SELECT reason, attempts, last_error, requested_at, next_attempt_at,
+                COUNT(*) OVER () AS total
+           FROM fuel_segment_recalc_requests WHERE segment_id = $1`,
+        [segmentId],
+      );
+      expect(queue.rows).toHaveLength(1);
+      const row = queue.rows[0]!;
+      expect(Number(row.total)).toBe(1);
+      expect(row.reason).toBe('veredicto');
+      expect(row.attempts).toBe(0);
+      expect(row.last_error).toBeNull();
+      expect(new Date(row.next_attempt_at).getTime()).toBe(
+        new Date(row.requested_at).getTime(),
+      );
+      expect(new Date(row.next_attempt_at).getTime()).toBeGreaterThanOrEqual(
+        signalBefore.getTime() - 1000,
+      );
+      expect(new Date(row.next_attempt_at).getTime()).toBeLessThanOrEqual(
+        signalAfter.getTime() + 1000,
+      );
+
+      const verdictAfter = await pool.query<{ verdict: string }>(
+        `SELECT verdict FROM trip_verdicts WHERE trip_id = $1`,
+        [trip],
+      );
+      expect(verdictAfter.rows).toEqual([{ verdict: 'incompleto' }]);
+
+      const retry = await reconcile({ segmentIds: [segmentId], includeFreeze: false });
+      expect(retry.statusCode, retry.body).toBe(200);
+      expect(retry.json()).toMatchObject({ recalculated: 0, retried: 1 });
+      const retryRow = await pool.query<{
+        reason: string;
+        attempts: number;
+        last_error: string | null;
+        delay_minutes: string;
+      }>(
+        `SELECT reason, attempts, last_error,
+                EXTRACT(EPOCH FROM (next_attempt_at - requested_at)) / 60 AS delay_minutes
+           FROM fuel_segment_recalc_requests WHERE segment_id = $1`,
+        [segmentId],
+      );
+      expect(retryRow.rows[0]).toMatchObject({
+        reason: 'reintento_osrm',
+        attempts: 1,
+        last_error: 'ruteo_no_disponible',
+      });
+      expect(Number(retryRow.rows[0]!.delay_minutes)).toBe(15);
+    });
+
     it('recalcula la comparación vigente, congela elegibles y bloquea cambios posteriores', async () => {
       const unitId = await makeUnit('R-U6', '8.20');
       const base = futureBase(25);
