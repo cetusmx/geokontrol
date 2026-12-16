@@ -6,6 +6,7 @@ import {
   SEGMENT_PORTION_LABELS,
   SEGMENT_PORTION_NOTES,
   SEGMENT_REASON_LABELS,
+  deviationDirection,
   formatKm,
   formatMoney,
   formatPercentRatio,
@@ -24,12 +25,21 @@ function StatusPills({ segment }: { segment: FuelSegmentSummary }) {
   ];
   if (segment.status === 'cerrado') {
     pills.push({
-      label: segment.completeness,
+      label: segment.completeness === 'sin_calcular' ? 'sin calcular' : segment.completeness,
       className:
         segment.completeness === 'completo'
           ? 'bg-[var(--ok-bg)] text-[var(--ok-fg)]'
-          : 'bg-[var(--warn-bg)] text-[var(--warn-fg)]',
+          : segment.completeness === 'incompleto'
+            ? 'bg-[var(--warn-bg)] text-[var(--warn-fg)]'
+            : 'bg-[var(--muted)] text-[var(--ink)]',
     });
+    if (
+      segment.comparison &&
+      (segment.comparison.referenceKmPerL === null ||
+        segment.comparison.incompleteReasons.some((reason) => reason.code === 'sin_referencia'))
+    ) {
+      pills.push({ label: 'sin referencia', className: 'bg-[var(--warn-bg)] text-[var(--warn-fg)]' });
+    }
     if (segment.isFrozen) {
       pills.push({ label: 'firme', className: 'bg-[var(--muted)] text-[var(--ink)]' });
     } else {
@@ -66,6 +76,23 @@ function verdictPill(verdict: string | null) {
 export function SegmentDetailDrawer({ detail }: SegmentDetailDrawerProps) {
   const { segment, loads, trips } = detail;
   const isOpen = segment.status === 'abierto';
+  const comparison = segment.comparison;
+  const comparisonReasons = comparison?.incompleteReasons ?? [];
+  const comparisonReasonCodes = new Set(comparisonReasons.map((reason) => reason.code));
+  const comparisonNoReference =
+    comparison !== null &&
+    (comparison.referenceKmPerL === null || comparisonReasonCodes.has('sin_referencia'));
+  const comparisonIncomplete =
+    comparison !== null &&
+    (segment.completeness === 'incompleto' ||
+      [...comparisonReasonCodes].some((code) => code !== 'sin_referencia'));
+  const reasonSeen = new Set<string>();
+  const mergedReasons = [...segment.incompleteReasons, ...comparisonReasons].filter((reason) => {
+    const key = `${reason.code}|${reason.tripId ?? ''}|${reason.detail ?? ''}`;
+    if (reasonSeen.has(key)) return false;
+    reasonSeen.add(key);
+    return true;
+  });
   const [expandedTrips, setExpandedTrips] = useState<Set<string>>(() => new Set());
   const toggleTripGaps = (tripId: string) => {
     setExpandedTrips((previous) => {
@@ -105,6 +132,12 @@ export function SegmentDetailDrawer({ detail }: SegmentDetailDrawerProps) {
           {segment.calculatedAt && (
             <p className="mt-1 mb-0 text-[11.5px] text-[var(--ink-muted)]">
               Recalculado <span className="tnum">{formatDateTime(segment.calculatedAt)}</span>
+            </p>
+          )}
+          {comparison && (
+            <p className="mt-0.5 mb-0 text-[11.5px] text-[var(--ink-muted)]">
+              comparación v{comparison.version} · evaluada{' '}
+              <span className="tnum">{formatDateTime(comparison.evaluatedAt)}</span>
             </p>
           )}
         </div>
@@ -149,19 +182,18 @@ export function SegmentDetailDrawer({ detail }: SegmentDetailDrawerProps) {
             Consumo
           </div>
           <div className="tnum text-[16px] font-bold">
-            {segment.comparison?.consumptionKmPerL
-              ? `${segment.comparison.consumptionKmPerL} km/L`
-              : '—'}
+            {comparison?.consumptionKmPerL ? `${comparison.consumptionKmPerL} km/L` : '—'}
           </div>
         </div>
       </div>
 
-      {segment.incompleteReasons.length > 0 && (
+      {(segment.incompleteReasons.length > 0 ||
+        (comparison !== null && !comparison.isComplete && comparisonIncomplete)) && (
         <div className="mt-3 rounded-[8px] border border-[var(--warn-fg)] bg-[var(--warn-bg)] px-3 py-2 text-[12.5px] text-[var(--warn-fg)]">
           <div className="font-bold">Tramo incompleto</div>
           <div>No comparable a un tramo completo · fuera del promedio de flota</div>
           <ul className="mt-1 mb-0 list-disc pl-5">
-            {segment.incompleteReasons.map((reason, index) => (
+            {mergedReasons.map((reason, index) => (
               <li key={`${reason.code}-${reason.tripId ?? 'none'}-${index}`}>
                 {reason.detail ?? SEGMENT_REASON_LABELS[reason.code] ?? reason.code}
                 {reason.tripId && trips.length > 0
@@ -173,30 +205,54 @@ export function SegmentDetailDrawer({ detail }: SegmentDetailDrawerProps) {
         </div>
       )}
 
-      {!isOpen && segment.comparison && (
+      {!isOpen && comparison && (
         <div className="mt-3 rounded-[8px] border border-[var(--border)] bg-[var(--card)] px-3 py-2 text-[12.5px]">
           <div className="flex flex-wrap items-center gap-x-4 gap-y-1">
             <span>
               <span className="text-[var(--ink-muted)]">Referencia usada: </span>
               <span className="tnum font-semibold">
-                {segment.comparison.referenceKmPerL
-                  ? `${segment.comparison.referenceKmPerL} km/L`
+                {comparison.referenceKmPerL
+                  ? `${comparison.referenceKmPerL} km/L`
                   : 'sin referencia'}
               </span>
+              <span className="block text-[11px] text-[var(--ink-muted)]">
+                conservada al evaluar este tramo
+              </span>
             </span>
-            {segment.comparison.isComplete && segment.comparison.deviationPct !== null ? (
+            {comparison.isComplete && comparison.deviationPct !== null ? (
               <span className="tnum">
-                Desviación {segment.comparison.deviationPct} % ·{' '}
-                {segment.comparison.deviationPct.startsWith('-')
-                  ? 'consume menos que la referencia'
-                  : Number(segment.comparison.deviationPct) === 0
-                    ? 'igual que la referencia'
-                    : 'consume más que la referencia'}
+                Desviación {comparison.deviationPct} % ·{' '}
+                {deviationDirection(comparison.deviationPct)}
               </span>
             ) : (
-              <span className="text-[var(--warn-fg)]">No comparable</span>
+              <span className="text-[var(--warn-fg)]">
+                <span>No comparable</span>
+                <span>
+                  {' · '}
+                  {comparisonNoReference ? 'sin referencia' : 'incompleto'}
+                </span>
+              </span>
             )}
           </div>
+          {!comparison.isComplete && comparisonReasons.length > 0 && !comparisonIncomplete && (
+            <ul className="mt-1.5 mb-0 list-disc pl-5 text-[12px] text-[var(--warn-fg)]">
+              {comparisonReasons.map((reason, index) => (
+                <li key={`${reason.code}-${reason.tripId ?? 'none'}-${index}`}>
+                  {reason.detail ?? SEGMENT_REASON_LABELS[reason.code] ?? reason.code}
+                </li>
+              ))}
+            </ul>
+          )}
+          {comparisonNoReference && comparisonIncomplete && (
+            <p className="mt-1.5 mb-0 text-[12px] text-[var(--warn-fg)]">
+              No comparable · sin referencia
+            </p>
+          )}
+          {comparisonNoReference && !comparisonIncomplete && (
+            <p className="mt-1.5 mb-0 text-[12px] text-[var(--warn-fg)]">
+              Comparación incompleta: la unidad no tiene rendimiento de referencia.
+            </p>
+          )}
         </div>
       )}
 

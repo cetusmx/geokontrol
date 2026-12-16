@@ -1,4 +1,4 @@
-import { Fragment, useEffect, useRef, useState, type FormEvent } from 'react';
+import { Fragment, useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react';
 import { ERROR_CODES } from '@geokontrol/core';
 import {
   ApiError,
@@ -31,7 +31,16 @@ export interface CatalogRowView {
 }
 
 export interface CatalogFormField {
-  name: 'code' | 'plate' | 'fullName' | 'phone' | 'name' | 'loadingMinutes' | 'lat' | 'lng';
+  name:
+    | 'code'
+    | 'plate'
+    | 'fullName'
+    | 'phone'
+    | 'name'
+    | 'loadingMinutes'
+    | 'fuelReferenceL100km'
+    | 'lat'
+    | 'lng';
   label: string;
   required: boolean;
   optional?: boolean;
@@ -39,8 +48,8 @@ export interface CatalogFormField {
   maxLength: number;
   mono?: boolean;
   placeholder?: string;
-  /** `number` captura cifras; `pin` delega en el bloque de pin del catálogo. */
-  kind?: 'text' | 'number' | 'pin';
+  /** `number` captura cifras; `decimal` admite punto decimal; `pin` delega en el bloque de pin. */
+  kind?: 'text' | 'number' | 'decimal' | 'pin';
   min?: number;
   max?: number;
 }
@@ -49,7 +58,12 @@ export interface CatalogExtraColumn {
   key: string;
   header: string;
   mono?: boolean;
+  render?: (row: CatalogRowView) => ReactNode;
 }
+
+export type CatalogAfterSaveResult =
+  | { ok: true; stripText: string }
+  | { ok: false; fieldErrors?: Record<string, string>; stripText: string };
 
 export interface CatalogListSpec {
   list: AdminCatalogList;
@@ -93,6 +107,26 @@ export interface CatalogListSpec {
   deactivatedMessage: (name: string) => string;
   reactivatedMessage: (name: string) => string;
   duplicateMessage: (value: string) => string;
+  /** Campos que forman el `PATCH` de la lista; vacío/undefined = todos los campos. */
+  primaryFields?: CatalogFormField['name'][];
+  /** Validación local opcional antes de cualquier escritura (no envía nada si falla). */
+  validate?: (values: Record<string, string>) => {
+    fieldErrors: Record<string, string>;
+    message: string;
+  } | null;
+  /**
+   * Segunda escritura de una lista (por ejemplo, la referencia de E04):
+   * recibe la entrada ya guardada y puede dejar el formulario abierto si falla.
+   */
+  afterSave?: (input: {
+    mode: 'create' | 'edit';
+    entry: AdminCatalogEntry | null;
+    entryId: string;
+    values: Record<string, string>;
+    initialValues: Record<string, string>;
+  }) => Promise<CatalogAfterSaveResult>;
+  /** Línea adicional de auditoría en la cabecera del formulario. */
+  formHeaderNote?: (mode: 'create' | 'edit', row: CatalogRowView | null) => string | null;
 }
 
 export interface CatalogStrip {
@@ -123,6 +157,10 @@ function entryName(entry: AdminCatalogEntry): string {
 
 function countLabel(count: number, word: string): string {
   return `${count} ${count === 1 ? word : `${word}s`}`;
+}
+
+function strippingEmpty(value: string): boolean {
+  return value.trim().length === 0;
 }
 
 /**
@@ -260,6 +298,15 @@ export function CatalogListPanel(props: CatalogListPanelProps) {
     event.preventDefault();
     if (inFlightRef.current || formMode === null) return;
 
+    if (spec.validate) {
+      const validation = spec.validate(values);
+      if (validation) {
+        setFieldErrors(validation.fieldErrors);
+        onStrip({ kind: 'danger', text: validation.message });
+        return;
+      }
+    }
+
     const token = formTokenRef.current;
     inFlightRef.current = true;
     setSaving(true);
@@ -267,19 +314,71 @@ export function CatalogListPanel(props: CatalogListPanelProps) {
     onStrip(null);
 
     try {
+      let savedEntry: AdminCatalogEntry | null = null;
+      let stripText = '';
+      const editingRow =
+        formMode === 'edit' && editingId
+          ? (spec.rows.find((row) => row.id === editingId) ?? null)
+          : null;
       if (formMode === 'create') {
         const entry = await api.createCatalogEntry(spec.list, spec.createBody(values));
+        savedEntry = entry;
         props.onEntryCreated(entry);
-        onStrip({ kind: 'ok', text: spec.createdMessage(entryName(entry), entry) });
+        stripText = spec.createdMessage(entryName(entry), entry);
       } else if (editingId) {
-        const entry = await api.updateCatalogEntry(
-          spec.list,
-          editingId,
-          spec.updateBody(values),
-        );
-        props.onEntryUpdated(entry);
-        onStrip({ kind: 'ok', text: spec.updatedMessage(entryName(entry), entry) });
+        const primaryChanged =
+          spec.primaryFields === undefined ||
+          spec.primaryFields.some(
+            (name) => (values[name] ?? '') !== (initialValues[name] ?? ''),
+          );
+        if (primaryChanged) {
+          const entry = await api.updateCatalogEntry(
+            spec.list,
+            editingId,
+            spec.updateBody(values),
+          );
+          savedEntry = entry;
+          props.onEntryUpdated(entry);
+          stripText = spec.updatedMessage(entryName(entry), entry);
+        }
       }
+
+      if (spec.afterSave) {
+        const entryId = savedEntry?.id ?? editingId;
+        if (entryId) {
+          const result = await spec.afterSave({
+            mode: formMode,
+            entry: savedEntry,
+            entryId,
+            values,
+            initialValues,
+          });
+          if (!result.ok) {
+            if (formTokenRef.current === token) {
+              // En alta la unidad ya quedó guardada: el formulario sigue abierto
+              // sobre ella para reintentar sólo la escritura que falló.
+              if (formMode === 'create' && savedEntry) {
+                setFormMode('edit');
+                setEditingId(savedEntry.id);
+                setInitialValues({ ...values });
+              }
+              setFieldErrors(result.fieldErrors ?? {});
+              onStrip({ kind: 'danger', text: result.stripText });
+            }
+            return;
+          }
+          stripText = result.stripText || stripText;
+        }
+      }
+
+      if (!savedEntry && formMode === 'edit' && strippingEmpty(stripText)) {
+        stripText = spec.updatedMessage(
+          editingRow?.primary ?? values.code ?? '',
+          editingRow as unknown as AdminCatalogEntry,
+        );
+      }
+
+      onStrip({ kind: 'ok', text: stripText });
       // Si el formulario cambió mientras la petición volaba (Escape, otra fila),
       // no se cierra el que el usuario tiene abierto ahora.
       if (formTokenRef.current === token) {
@@ -370,11 +469,18 @@ export function CatalogListPanel(props: CatalogListPanelProps) {
               <span className="ml-2 font-mono text-[15px]">{row.primary}</span>
             ) : null}
           </h4>
-          <span className="text-[12px] text-[var(--ink-muted)]">
-            {mode === 'edit' && row
-              ? `último cambio: ${formatLastChange(row.updatedByName, row.updatedAt, APP_TIMEZONE)}`
-              : 'se guardará a tu nombre'}
-          </span>
+          <div className="flex flex-col items-end text-right">
+            <span className="text-[12px] text-[var(--ink-muted)]">
+              {mode === 'edit' && row
+                ? `último cambio: ${formatLastChange(row.updatedByName, row.updatedAt, APP_TIMEZONE)}`
+                : 'se guardará a tu nombre'}
+            </span>
+            {spec.formHeaderNote?.(mode, row) && (
+              <span className="text-[12px] text-[var(--ink-muted)]">
+                {spec.formHeaderNote(mode, row)}
+              </span>
+            )}
+          </div>
         </div>
 
         <form onSubmit={handleSubmit} noValidate>
@@ -397,6 +503,7 @@ export function CatalogListPanel(props: CatalogListPanelProps) {
                     id={inputId}
                     ref={index === 0 ? firstFieldRef : undefined}
                     type={field.kind === 'number' ? 'number' : 'text'}
+                    inputMode={field.kind === 'decimal' ? 'decimal' : undefined}
                     step={field.kind === 'number' ? 1 : undefined}
                     min={field.min}
                     max={field.max}
@@ -412,7 +519,7 @@ export function CatalogListPanel(props: CatalogListPanelProps) {
                     placeholder={field.placeholder}
                     className={`min-h-[36px] rounded-[8px] border px-2.5 text-[13.5px] text-[var(--ink)] ${
                       field.mono ? 'font-mono' : ''
-                    } ${field.kind === 'number' ? 'tnum' : ''} ${
+                    } ${field.kind === 'number' || field.kind === 'decimal' ? 'tnum' : ''} ${
                       error
                         ? 'border-2 border-[var(--danger-fg)] bg-[var(--danger-bg)]'
                         : 'border-[var(--border)] bg-[var(--card)]'
@@ -585,10 +692,10 @@ export function CatalogListPanel(props: CatalogListPanelProps) {
                           <td
                             key={column.key}
                             className={`px-4 py-2.5 ${column.mono ? 'tnum font-mono' : ''} ${
-                              value ? '' : 'text-[var(--ink-muted)]'
+                              !column.render && !value ? 'text-[var(--ink-muted)]' : ''
                             }`}
                           >
-                            {value ?? '—'}
+                            {column.render ? column.render(row) : (value ?? '—')}
                           </td>
                         );
                       })}

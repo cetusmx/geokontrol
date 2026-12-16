@@ -149,7 +149,7 @@ export function MonitoreoPage() {
             Ir al despacho
           </Link>
           <Link
-            to="/combustible/cargas"
+            to="/combustible"
             className="gk-focus rounded-[8px] border border-[var(--border)] bg-[var(--card)] px-2.5 py-1 font-semibold text-[var(--ink)]"
           >
             Combustible

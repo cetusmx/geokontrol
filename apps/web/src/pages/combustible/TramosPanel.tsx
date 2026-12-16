@@ -1,15 +1,21 @@
 import { useCallback, useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import {
-  type CatalogUnit,
   type FuelSegmentCompleteness,
   type FuelSegmentDetail,
   type FuelSegmentStatus,
   type FuelSegmentSummary,
+  type FuelUnitOption,
 } from '@geokontrol/core';
 import { ApiError, api } from '../../lib/api.js';
 import { formatDateTime } from '../../lib/datetime.js';
-import { SEGMENT_REASON_LABELS, formatKm, formatMoney } from './format.js';
+import {
+  SEGMENT_REASON_LABELS,
+  deviationDirection,
+  formatKm,
+  formatMoney,
+  fuelUnitLabel,
+} from './format.js';
 import { SegmentDetailDrawer } from './SegmentDetailDrawer.js';
 
 export interface TramosPanelProps {
@@ -46,12 +52,21 @@ function SegmentStatusPills({ segment }: { segment: FuelSegmentSummary }) {
   ];
   if (segment.status === 'cerrado') {
     pills.push({
-      label: segment.completeness,
+      label: segment.completeness === 'sin_calcular' ? 'sin calcular' : segment.completeness,
       className:
         segment.completeness === 'completo'
           ? 'bg-[var(--ok-bg)] text-[var(--ok-fg)]'
-          : 'bg-[var(--warn-bg)] text-[var(--warn-fg)]',
+          : segment.completeness === 'incompleto'
+            ? 'bg-[var(--warn-bg)] text-[var(--warn-fg)]'
+            : 'bg-[var(--muted)] text-[var(--ink)]',
     });
+    if (
+      segment.comparison &&
+      (segment.comparison.referenceKmPerL === null ||
+        segment.comparison.incompleteReasons.some((reason) => reason.code === 'sin_referencia'))
+    ) {
+      pills.push({ label: 'sin referencia', className: 'bg-[var(--warn-bg)] text-[var(--warn-fg)]' });
+    }
     if (segment.isFrozen) {
       pills.push({ label: 'firme', className: 'bg-[var(--muted)] text-[var(--ink)]' });
     } else {
@@ -81,6 +96,18 @@ function SegmentRow(props: {
   const { segment, selected, onSelect, children } = props;
   const isOpen = segment.status === 'abierto';
   const comparison = segment.comparison;
+  const reasonCodes = new Set(comparison?.incompleteReasons.map((reason) => reason.code) ?? []);
+  const noReference =
+    comparison !== null &&
+    (comparison.referenceKmPerL === null || reasonCodes.has('sin_referencia'));
+  const incompleteComparison =
+    comparison !== null &&
+    (segment.completeness === 'incompleto' ||
+      [...reasonCodes].some((code) => code !== 'sin_referencia'));
+  const noComparableDetail =
+    [noReference ? 'sin referencia' : null, incompleteComparison ? 'incompleto' : null]
+      .filter(Boolean)
+      .join(' · ') || 'incompleto';
   return (
     <>
       <tr
@@ -133,7 +160,7 @@ function SegmentRow(props: {
         </td>
         <td className="tnum px-3.5 py-2 align-middle text-[13px]">
           {isOpen ? (
-            <span className="text-[var(--ink-muted)]">Se calcula al cerrar</span>
+            <span className="text-[var(--ink-muted)]">—</span>
           ) : comparison?.consumptionKmPerL ? (
             `${comparison.consumptionKmPerL} km/L`
           ) : (
@@ -142,9 +169,13 @@ function SegmentRow(props: {
         </td>
         <td className="tnum px-3.5 py-2 align-middle text-[13px]">
           {isOpen ? (
-            <span className="text-[var(--ink-muted)]">Se calcula al cerrar</span>
+            <span className="text-[var(--ink-muted)]">—</span>
           ) : comparison?.referenceKmPerL ? (
             `${comparison.referenceKmPerL} km/L`
+          ) : comparison ? (
+            <span className="inline-block whitespace-nowrap rounded-full bg-[var(--warn-bg)] px-2.5 py-0.5 text-[11.5px] font-bold text-[var(--warn-fg)]">
+              sin referencia
+            </span>
           ) : (
             '—'
           )}
@@ -154,10 +185,20 @@ function SegmentRow(props: {
             <span className="text-[var(--ink-muted)]">Se calcula al cerrar</span>
           ) : comparison === null ? (
             '—'
-          ) : comparison.deviationPct !== null ? (
-            `${comparison.deviationPct} %`
+          ) : comparison.isComplete && comparison.deviationPct !== null ? (
+            <>
+              {`${comparison.deviationPct} %`}
+              <span className="mt-0.5 block text-[11px] text-[var(--ink-muted)]">
+                {deviationDirection(comparison.deviationPct)}
+              </span>
+            </>
           ) : (
-            'No comparable'
+            <>
+              No comparable
+              <span className="mt-0.5 block text-[11px] text-[var(--ink-muted)]">
+                {noComparableDetail}
+              </span>
+            </>
           )}
         </td>
         <td className="px-3.5 py-2 align-middle text-[13px]">
@@ -190,7 +231,7 @@ export function TramosPanel(props: TramosPanelProps) {
   const [searchParams] = useSearchParams();
   const deepLinkSegment = searchParams.get('segment');
 
-  const [units, setUnits] = useState<CatalogUnit[]>([]);
+  const [units, setUnits] = useState<FuelUnitOption[]>([]);
   const [items, setItems] = useState<FuelSegmentSummary[]>([]);
   const [nextCursor, setNextCursor] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
@@ -253,8 +294,8 @@ export function TramosPanel(props: TramosPanelProps) {
 
   const loadUnits = useCallback(async () => {
     try {
-      const catalogs = await api.getDispatchCatalogs();
-      setUnits(catalogs.units);
+      const res = await api.listFuelUnits();
+      setUnits(res.items);
     } catch {
       setUnits([]);
     }
@@ -512,8 +553,13 @@ export function TramosPanel(props: TramosPanelProps) {
             >
               <option value="">Todas</option>
               {units.map((unit) => (
-                <option key={unit.id} value={unit.id}>
-                  {unit.code}
+                <option
+                  key={unit.id}
+                  value={unit.id}
+                  className={unit.isActive ? undefined : 'text-[var(--ink-muted)]'}
+                  data-unit-active={unit.isActive ? 'true' : 'false'}
+                >
+                  {fuelUnitLabel(unit)}
                 </option>
               ))}
             </select>

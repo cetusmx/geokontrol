@@ -7,10 +7,12 @@ import type {
   AdminFuelStation,
   AdminOperator,
   AdminUnit,
+  AdminUnitFuelReference,
   AdminWarehouse,
 } from '@geokontrol/core';
 import { AdminLayout } from '../components/AdminLayout.js';
-import { api, type AdminCatalogEntry } from '../lib/api.js';
+import { ApiError, api, formatApiError, type AdminCatalogEntry } from '../lib/api.js';
+import { APP_TIMEZONE, formatLastChange } from '../lib/datetime.js';
 import {
   CatalogListPanel,
   type CatalogListSpec,
@@ -99,6 +101,39 @@ function savedLoadingMinutes(entry: AdminCatalogEntry): number {
   return 'loadingMinutes' in entry ? entry.loadingMinutes : 30;
 }
 
+const FUEL_REFERENCE_RANGE_MESSAGE = 'Captura un valor entre 0.01 y 100.00 L/100 km.';
+const FUEL_REFERENCE_DECIMALS_MESSAGE = 'Usa hasta dos decimales.';
+
+/**
+ * La referencia se captura en L/100 km y la valida la pantalla antes de
+ * escribir: vacío = `null` (sin referencia), hasta dos decimales y rango
+ * `0.01..100.00`. Devuelve el valor normalizado a dos decimales.
+ */
+function normalizeFuelReference(raw: string): { value: string | null; error: string | null } {
+  const trimmed = raw.trim();
+  if (trimmed === '') return { value: null, error: null };
+  if (!/^[+-]?\d+(?:\.\d+)?$/.test(trimmed)) {
+    return { value: null, error: FUEL_REFERENCE_RANGE_MESSAGE };
+  }
+  const fraction = trimmed.split('.')[1];
+  if (fraction !== undefined && fraction.length > 2) {
+    return { value: null, error: FUEL_REFERENCE_DECIMALS_MESSAGE };
+  }
+  if (trimmed.startsWith('-')) {
+    return { value: null, error: FUEL_REFERENCE_RANGE_MESSAGE };
+  }
+  const match = /^\+?(\d+)(?:\.(\d{1,2}))?$/.exec(trimmed);
+  if (!match) return { value: null, error: FUEL_REFERENCE_RANGE_MESSAGE };
+  const cents = BigInt(match[1]!) * 100n + BigInt((match[2] ?? '').padEnd(2, '0'));
+  if (cents < 1n || cents > 10_000n) {
+    return { value: null, error: FUEL_REFERENCE_RANGE_MESSAGE };
+  }
+  return {
+    value: `${cents / 100n}.${(cents % 100n).toString().padStart(2, '0')}`,
+    error: null,
+  };
+}
+
 function unitRow(unit: AdminUnit): CatalogRowView {
   return {
     id: unit.id,
@@ -185,8 +220,10 @@ export function AdminCatalogosPage() {
   const activeTab: CatalogTab = isCatalogTab(tab) ? tab : 'unidades';
 
   const [catalogs, setCatalogs] = useState<AdminCatalogs | null>(null);
+  const [references, setReferences] = useState<Record<string, AdminUnitFuelReference>>({});
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState(false);
+  const [referenceError, setReferenceError] = useState(false);
   const [strip, setStrip] = useState<CatalogStrip | null>(null);
   const [dirty, setDirty] = useState(false);
   const [pendingTab, setPendingTab] = useState<CatalogTab | null>(null);
@@ -196,11 +233,24 @@ export function AdminCatalogosPage() {
   const load = useCallback(async () => {
     setLoading(true);
     try {
-      const next = await api.getAdminCatalogs();
-      setCatalogs(next);
-      setLoadError(false);
-    } catch {
-      setLoadError(true);
+      const [catalogResult, referenceResult] = await Promise.allSettled([
+        api.getAdminCatalogs(),
+        api.getAdminFuelReferences(),
+      ]);
+      if (catalogResult.status === 'fulfilled') {
+        setCatalogs(catalogResult.value);
+        setLoadError(false);
+      } else {
+        setLoadError(true);
+      }
+      if (referenceResult.status === 'fulfilled') {
+        setReferences(
+          Object.fromEntries(referenceResult.value.items.map((item) => [item.unitId, item])),
+        );
+        setReferenceError(false);
+      } else {
+        setReferenceError(true);
+      }
     } finally {
       setLoading(false);
     }
@@ -322,6 +372,32 @@ export function AdminCatalogosPage() {
     secondaryColumn: 'Placa',
     primaryMono: true,
     secondaryMono: true,
+    extraColumns: [
+      {
+        key: 'fuelReference',
+        header: 'Referencia (L/100 km)',
+        render: (row) => {
+          const reference = references[row.id] ?? null;
+          const value = reference?.fuelReferenceL100km ?? null;
+          return (
+            <div>
+              {value ? (
+                <span className="tnum font-mono font-semibold">{value} L/100 km</span>
+              ) : (
+                <span className="inline-block whitespace-nowrap rounded-full bg-[var(--warn-bg)] px-2.5 py-0.5 text-[11.5px] font-bold text-[var(--warn-fg)]">
+                  sin referencia
+                </span>
+              )}
+              <span className="mt-0.5 block text-[11.5px] text-[var(--ink-muted)]">
+                {reference?.updatedAt
+                  ? formatLastChange(reference.updatedByName, reference.updatedAt, APP_TIMEZONE)
+                  : 'Sin captura'}
+              </span>
+            </div>
+          );
+        },
+      },
+    ],
     newLabel: '+ Nueva unidad',
     createTitle: 'Nueva unidad',
     editTitle: 'Editar unidad',
@@ -352,9 +428,24 @@ export function AdminCatalogosPage() {
         mono: true,
         placeholder: 'JHM-3350-D',
       },
+      {
+        name: 'fuelReferenceL100km',
+        label: 'Rendimiento de referencia (L/100 km)',
+        required: false,
+        optional: true,
+        maxLength: 10,
+        kind: 'decimal',
+        placeholder: '8.20',
+        hint: 'De 0.01 a 100.00 L/100 km · hasta dos decimales. Vacío = sin referencia: la comparación de sus tramos quedará incompleta.',
+      },
     ],
     rows: (catalogs ? sortedBy(catalogs.units, (unit) => unit.code) : []).map(unitRow),
-    toValues: (row) => ({ code: row.primary, plate: row.secondary ?? '' }),
+    toValues: (row) => ({
+      code: row.primary,
+      plate: row.secondary ?? '',
+      fuelReferenceL100km: references[row.id]?.fuelReferenceL100km ?? '',
+    }),
+    primaryFields: ['code', 'plate'],
     createBody: (values) => ({
       code: values.code ?? '',
       plate: (values.plate ?? '').trim() || null,
@@ -363,6 +454,81 @@ export function AdminCatalogosPage() {
       code: values.code ?? '',
       plate: (values.plate ?? '').trim() || null,
     }),
+    validate: (values) => {
+      const parsed = normalizeFuelReference(values.fuelReferenceL100km ?? '');
+      if (!parsed.error) return null;
+      const code = (values.code ?? '').trim() || 'la unidad';
+      return {
+        fieldErrors: { fuelReferenceL100km: parsed.error },
+        message: `No se guardó la referencia de ${code}: revisa el campo.`,
+      };
+    },
+    afterSave: async ({ entryId, values }) => {
+      const target = normalizeFuelReference(values.fuelReferenceL100km ?? '');
+      if (target.error) {
+        return {
+          ok: false,
+          fieldErrors: { fuelReferenceL100km: target.error },
+          stripText: target.error,
+        };
+      }
+      const current = references[entryId]?.fuelReferenceL100km ?? null;
+      if (target.value === current) return { ok: true, stripText: '' };
+      try {
+        const updated = await api.updateUnitFuelReference(entryId, {
+          fuelReferenceL100km: target.value,
+        });
+        setReferences((previous) => ({ ...previous, [updated.unitId]: updated }));
+        setCatalogs((previous) => {
+          if (!previous) return previous;
+          const currentUnit = previous.units.find((unit) => unit.id === entryId);
+          if (!currentUnit) return previous;
+          const nextUnit = {
+            ...currentUnit,
+            updatedAt: updated.updatedAt ?? currentUnit.updatedAt,
+            updatedByName: updated.updatedByName ?? currentUnit.updatedByName,
+          };
+          return {
+            ...previous,
+            units: sortedBy(replaceOrAppend(previous.units, nextUnit), (unit) => unit.code),
+          };
+        });
+        const savedValue = updated.fuelReferenceL100km;
+        return {
+          ok: true,
+          stripText:
+            savedValue === null
+              ? `Referencia de ${updated.code} retirada: la unidad queda sin referencia y sus comparaciones de tramo serán incompletas hasta fijar una nueva.`
+              : `Referencia de ${updated.code} actualizada: ${savedValue} L/100 km. Las comparaciones nuevas usarán esta referencia; los tramos ya cerrados conservan la suya.`,
+        };
+      } catch (err) {
+        if (err instanceof ApiError) {
+          const message =
+            err.fields?.fuelReferenceL100km?.[0] ??
+            formatApiError(err, 'No se guardó la referencia.');
+          return {
+            ok: false,
+            fieldErrors: { fuelReferenceL100km: message },
+            stripText: message,
+          };
+        }
+        return {
+          ok: false,
+          fieldErrors: {
+            fuelReferenceL100km: 'No se guardó la referencia: el servicio no respondió.',
+          },
+          stripText: 'No se guardó la referencia: el servicio no respondió.',
+        };
+      }
+    },
+    formHeaderNote: (mode, row) => {
+      const reference = mode === 'edit' && row ? (references[row.id] ?? null) : null;
+      return `Último cambio de referencia: ${
+        reference?.updatedAt
+          ? formatLastChange(reference.updatedByName, reference.updatedAt, APP_TIMEZONE)
+          : 'Sin captura'
+      }`;
+    },
     createdMessage: (name) => `Unidad ${name} creada.`,
     updatedMessage: (name) => `Unidad ${name} actualizada.`,
     deactivatedMessage: (name) =>
@@ -690,6 +856,22 @@ export function AdminCatalogosPage() {
               className="flex flex-wrap items-center gap-3 rounded-[8px] border border-[var(--border)] bg-[var(--danger-bg)] px-3.5 py-2.5 text-[13px] text-[var(--danger-fg)]"
             >
               <span className="mr-auto">No se pudieron cargar los catálogos.</span>
+              <button
+                type="button"
+                onClick={() => void load()}
+                className="gk-focus min-h-[30px] cursor-pointer rounded-[8px] border border-[var(--danger-fg)] bg-[var(--card)] px-2.5 text-[12px] font-semibold text-[var(--danger-fg)]"
+              >
+                Reintentar
+              </button>
+            </div>
+          )}
+
+          {activeTab === 'unidades' && referenceError && (
+            <div
+              role="alert"
+              className="flex flex-wrap items-center gap-3 rounded-[8px] border border-[var(--border)] bg-[var(--danger-bg)] px-3.5 py-2.5 text-[13px] text-[var(--danger-fg)]"
+            >
+              <span className="mr-auto">No se pudieron cargar las referencias de combustible.</span>
               <button
                 type="button"
                 onClick={() => void load()}

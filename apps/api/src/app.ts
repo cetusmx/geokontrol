@@ -15,6 +15,7 @@ import { adminUsersRoutes } from './admin/users-routes.js';
 import { adminCompanyRoutes } from './admin/company-routes.js';
 import { adminCatalogRoutes } from './admin/catalog-routes.js';
 import { adminTrackingRoutes } from './admin/tracking-settings-routes.js';
+import { adminFuelReferenceRoutes } from './admin/fuel-reference-routes.js';
 import { ordersRoutes } from './commercial/orders-routes.js';
 import { dispatchRoutes } from './dispatch/shipment-routes.js';
 import { tripRoutes } from './dispatch/trip-routes.js';
@@ -166,6 +167,10 @@ export async function buildApp(options: BuildAppOptions): Promise<FastifyInstanc
   });
 
   await app.register(adminTrackingRoutes, {
+    pool: options.pool,
+  });
+
+  await app.register(adminFuelReferenceRoutes, {
     pool: options.pool,
   });
 

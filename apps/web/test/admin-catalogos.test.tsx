@@ -173,6 +173,10 @@ function setupFetch(options: MockOptions = {}) {
       });
     }
 
+    if (url.includes('/admin/combustible/referencias') && method === 'GET') {
+      return jsonResponse({ items: [] });
+    }
+
     if (url.includes('/admin/catalogos')) {
       const tail = (url.split('/admin/catalogos')[1] ?? '').split('?')[0]!;
       const segments = tail.split('/').filter(Boolean);

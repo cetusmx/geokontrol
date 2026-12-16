@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { render, screen, within } from '@testing-library/react';
+import { render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { createMemoryRouter, RouterProvider } from 'react-router-dom';
 import type {
@@ -237,10 +237,12 @@ interface MockOptions {
   failOnce?: boolean;
   deferList?: boolean;
   emptyAfterRetry?: boolean;
+  units?: Array<{ id: string; code: string; plate: string | null; isActive: boolean }>;
 }
 
 function mockApi(options: MockOptions = {}) {
   const role = options.role ?? 'supervisor';
+  const calls: Array<{ url: string; method: string }> = [];
   let listFailure = options.failList ?? false;
   let releaseList: (() => void) | null = null;
   const listReady = new Promise<void>((resolve) => {
@@ -250,11 +252,19 @@ function mockApi(options: MockOptions = {}) {
   vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
     const url = String(input);
     const method = (init?.method ?? 'GET').toUpperCase();
+    calls.push({ url, method });
     if (url.endsWith('/auth/me')) {
       return jsonResponse({
         user: roleUser(role),
         companyConfigured: true,
         distributionCenter: { lat: 21.1, lng: -101.6 },
+      });
+    }
+    if (url.endsWith('/fuel/units')) {
+      return jsonResponse({
+        items: options.units ?? [
+          { id: UNIT_ID, code: 'U-01', plate: 'JHM-2481-A', isActive: true },
+        ],
       });
     }
     if (url.endsWith('/dispatch/catalogs')) {
@@ -291,6 +301,7 @@ function mockApi(options: MockOptions = {}) {
   });
 
   return {
+    calls,
     releaseList() {
       releaseList?.();
     },
@@ -448,7 +459,7 @@ describe('E04-S2 Combustible — pestaña Tramos y detalle', () => {
     renderAt('/combustible/tramos');
 
     const row = await screen.findByTestId(`fuel-segment-row-${GAP_ID}`);
-    expect(within(row).getByText('incompleto')).toBeInTheDocument();
+    expect(within(row).getAllByText('incompleto').length).toBeGreaterThanOrEqual(1);
     expect(
       within(row).getByText(/Hueco de telemetría sin estimar/),
     ).toBeInTheDocument();
@@ -522,5 +533,144 @@ describe('E04-S2 Combustible — pestaña Tramos y detalle', () => {
     expect(
       within(detailSection).getByText(/Desviación -20\.00 % · consume menos que la referencia/),
     ).toBeInTheDocument();
+  });
+
+  it('muestra dirección de desviación, abierto sin comparación y sin referencia con ambos motivos', async () => {
+    const moreComparison: FuelSegmentComparison = {
+      id: COMPARISON_ID,
+      version: 1,
+      evaluatedAt: '2026-12-15T21:00:05.000Z',
+      referenceL100km: '8.20',
+      referenceKmPerL: '12.1951',
+      consumptionL100km: '8.4600',
+      consumptionKmPerL: '11.8203',
+      deviationPct: '3.17',
+      isComplete: true,
+      incompleteReasons: [],
+      isCurrent: true,
+    };
+    const noRefComparison: FuelSegmentComparison = {
+      id: '04950000-0000-7000-8000-000000000602',
+      version: 1,
+      evaluatedAt: '2026-12-15T21:00:05.000Z',
+      referenceL100km: null,
+      referenceKmPerL: null,
+      consumptionL100km: '8.4600',
+      consumptionKmPerL: '11.8203',
+      deviationPct: null,
+      isComplete: false,
+      incompleteReasons: [{ code: 'sin_referencia', tripId: null, detail: null }],
+      isCurrent: true,
+    };
+    const noRefAndIncomplete: FuelSegmentComparison = {
+      ...noRefComparison,
+      id: '04950000-0000-7000-8000-000000000603',
+      incompleteReasons: [
+        { code: 'viaje_incompleto', tripId: TRIP_ID, detail: null },
+        { code: 'sin_referencia', tripId: null, detail: null },
+      ],
+    };
+    const moreSummary = makeSummary({
+      id: '04950000-0000-7000-8000-000000000306',
+      comparison: moreComparison,
+    });
+    const noRefSummary = makeSummary({
+      id: '04950000-0000-7000-8000-000000000307',
+      unitCode: 'U-06',
+      comparison: noRefComparison,
+    });
+    const bothSummary = makeSummary({
+      id: '04950000-0000-7000-8000-000000000308',
+      unitCode: 'U-07',
+      completeness: 'incompleto',
+      incompleteReasons: [{ code: 'viaje_incompleto', tripId: TRIP_ID, detail: null }],
+      comparison: noRefAndIncomplete,
+    });
+
+    mockApi({
+      role: 'supervisor',
+      segments: [openSummary, moreSummary, noRefSummary, bothSummary],
+    });
+    const user = userEvent.setup();
+    renderAt('/combustible/tramos');
+
+    const openRow = await screen.findByTestId(`fuel-segment-row-${OPEN_ID}`);
+    expect(within(openRow).getAllByText('—').length).toBeGreaterThanOrEqual(2);
+    expect(within(openRow).getByText('Se calcula al cerrar')).toBeInTheDocument();
+
+    const moreRow = await screen.findByTestId(`fuel-segment-row-${moreSummary.id}`);
+    expect(within(moreRow).getByText('3.17 %')).toBeInTheDocument();
+    expect(within(moreRow).getByText('consume más que la referencia')).toBeInTheDocument();
+    await user.click(moreRow);
+    const moreDetail = await screen.findByLabelText('Detalle del tramo');
+    expect(within(moreDetail).getByText(/conservada al evaluar este tramo/)).toBeInTheDocument();
+    expect(
+      within(moreDetail).getByText(/Desviación 3\.17 % · consume más que la referencia/),
+    ).toBeInTheDocument();
+
+    const noRefRow = await screen.findByTestId(`fuel-segment-row-${noRefSummary.id}`);
+    expect(within(noRefRow).getAllByText('sin referencia').length).toBeGreaterThanOrEqual(1);
+    expect(within(noRefRow).getByText('No comparable')).toBeInTheDocument();
+    await user.click(noRefRow);
+    const noRefDetail = await screen.findByLabelText('Detalle del tramo');
+    expect(within(noRefDetail).getAllByText('sin referencia').length).toBeGreaterThanOrEqual(1);
+    expect(
+      within(noRefDetail).getByText(
+        'Comparación incompleta: la unidad no tiene rendimiento de referencia.',
+      ),
+    ).toBeInTheDocument();
+    expect(within(noRefDetail).queryByText(/Desviación/)).not.toBeInTheDocument();
+    expect(within(noRefDetail).getByText('11.8203 km/L')).toBeInTheDocument();
+
+    const bothRow = await screen.findByTestId(`fuel-segment-row-${bothSummary.id}`);
+    expect(within(bothRow).getByText('incompleto')).toBeInTheDocument();
+    expect(within(bothRow).getAllByText('sin referencia').length).toBeGreaterThanOrEqual(1);
+    await user.click(bothRow);
+    const bothDetail = await screen.findByLabelText('Detalle del tramo');
+    expect(within(bothDetail).getAllByText('sin referencia').length).toBeGreaterThanOrEqual(1);
+    expect(within(bothDetail).getAllByText('incompleto').length).toBeGreaterThanOrEqual(1);
+    expect(within(bothDetail).getByText(/Viaje con veredicto incompleto/)).toBeInTheDocument();
+    expect(
+      within(bothDetail).getByText('La unidad no tiene rendimiento de referencia'),
+    ).toBeInTheDocument();
+    expect(within(bothDetail).getByText('No comparable · sin referencia')).toBeInTheDocument();
+  });
+
+  it('usa /fuel/units en el selector con inactivas y filtra por inactiva', async () => {
+    const inactiveId = '04950000-0000-7000-8000-000000000901';
+    const api = mockApi({
+      role: 'supervisor',
+      segments: [],
+      units: [
+        { id: UNIT_ID, code: 'U-01', plate: 'JHM-2481-A', isActive: true },
+        { id: inactiveId, code: 'U-05', plate: 'JHM-3350-D', isActive: false },
+      ],
+    });
+    const user = userEvent.setup();
+    renderAt('/combustible/tramos');
+    await screen.findByText('Sin tramos de consumo todavía.');
+
+    const select = screen.getByLabelText('Unidad');
+    const options = within(select).getAllByRole('option');
+    expect(options.map((option) => option.textContent)).toEqual([
+      'Todas',
+      'U-01 · JHM-2481-A',
+      'U-05 · JHM-3350-D · inactiva',
+    ]);
+    expect(options[2]).toHaveAttribute('data-unit-active', 'false');
+    expect(options[2]).toHaveClass('text-[var(--ink-muted)]');
+
+    await user.selectOptions(select, inactiveId);
+    await user.click(screen.getByRole('button', { name: 'Aplicar filtros' }));
+    await waitFor(() =>
+      expect(
+        api.calls.some(
+          (call) =>
+            call.method === 'GET' &&
+            call.url.includes('/fuel/segments') &&
+            call.url.includes(`unitId=${inactiveId}`),
+        ),
+      ).toBe(true),
+    );
   });
 });

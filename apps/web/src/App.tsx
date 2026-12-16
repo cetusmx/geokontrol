@@ -71,6 +71,12 @@ function RootRedirect() {
   return <Navigate to={getPostLoginRedirect(user)} replace />;
 }
 
+function CombustibleHomeRedirect() {
+  const { user } = useAuth();
+  const target = user?.role === 'dueno' ? '/combustible/global' : '/combustible/tramos';
+  return <Navigate to={target} replace />;
+}
+
 export function AppRoutes() {
   return (
     <Routes>
@@ -146,7 +152,7 @@ export function AppRoutes() {
         path="/combustible"
         element={
           <RequireRole roles={['supervisor', 'dueno']}>
-            <Navigate to="/combustible/cargas" replace />
+            <CombustibleHomeRedirect />
           </RequireRole>
         }
       />

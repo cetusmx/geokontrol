@@ -9,6 +9,8 @@ import {
   type AdminTracking,
   type AdminTrackingSettings,
   type AdminUnit,
+  type AdminUnitFuelReference,
+  type AdminUnitFuelReferenceListResponse,
   type AdminWarehouse,
   type AlertList,
   type AuthMeResponse,
@@ -29,6 +31,7 @@ import {
   type DispatchShipmentRouteResponse,
   type DispatchCatalogs,
   type ErrorEnvelope,
+  type FleetFuelSummary,
   type FuelLoadDetail,
   type FuelLoadListResponse,
   type FuelLoadPhotoMeta,
@@ -36,6 +39,7 @@ import {
   type FuelSegmentListResponse,
   type FuelSegmentStatus,
   type FuelSegmentCompleteness,
+  type FuelUnitListResponse,
   type TripFuelAttribution,
   type GetOrderDetailResponse,
   type ListDispatchShipmentsResponse,
@@ -70,6 +74,7 @@ import {
   type UpdateDispatchSettingsRequest,
   type UpdateFuelLoadRequest,
   type UpdateTrackingSettingsRequest,
+  type UpdateUnitFuelReferenceRequest,
   type UpdateUserRequest,
   type UnitList,
   type UserSummary,
@@ -827,5 +832,52 @@ export const api = {
     return requestJson<TripFuelAttribution>(`/fuel/trips/${id}/attribution`, {
       method: 'GET',
     });
+  },
+
+  /** Unidades para filtros históricos (AD-55): activas primero y luego inactivas. */
+  listFuelUnits(
+    options?: { signal?: AbortSignal },
+  ): Promise<FuelUnitListResponse> {
+    return requestJson<FuelUnitListResponse>('/fuel/units', {
+      method: 'GET',
+      signal: options?.signal,
+    });
+  },
+
+  getFuelOverview(
+    params: { unitId?: string; from?: string; to?: string } = {},
+    options?: { signal?: AbortSignal },
+  ): Promise<FleetFuelSummary> {
+    const search = new URLSearchParams();
+    if (params.unitId) search.set('unitId', params.unitId);
+    if (params.from) search.set('from', params.from);
+    if (params.to) search.set('to', params.to);
+    const qs = search.toString();
+    return requestJson<FleetFuelSummary>(`/fuel/overview${qs ? `?${qs}` : ''}`, {
+      method: 'GET',
+      signal: options?.signal,
+    });
+  },
+
+  getAdminFuelReferences(
+    options?: { signal?: AbortSignal },
+  ): Promise<AdminUnitFuelReferenceListResponse> {
+    return requestJson<AdminUnitFuelReferenceListResponse>('/admin/combustible/referencias', {
+      method: 'GET',
+      signal: options?.signal,
+    });
+  },
+
+  updateUnitFuelReference(
+    id: string,
+    body: UpdateUnitFuelReferenceRequest,
+  ): Promise<AdminUnitFuelReference> {
+    return requestJson<AdminUnitFuelReference>(
+      `/admin/combustible/unidades/${id}/referencia`,
+      {
+        method: 'PUT',
+        body: JSON.stringify(body),
+      },
+    );
   },
 };

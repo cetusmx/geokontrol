@@ -4,10 +4,11 @@ import {
   type FuelLoadDetail,
   type FuelLoadPhotoMeta,
   type FuelLoadSummary,
+  type FuelUnitOption,
 } from '@geokontrol/core';
 import { api, formatApiError } from '../../lib/api.js';
 import { APP_TIMEZONE, formatDateTime } from '../../lib/datetime.js';
-import { formatMoney } from './format.js';
+import { formatMoney, fuelUnitLabel } from './format.js';
 import { LoadDetailDrawer } from './LoadDetailDrawer.js';
 import { LoadForm, type FuelStrip } from './LoadForm.js';
 
@@ -58,6 +59,7 @@ export function CargasPanel(props: CargasPanelProps) {
 
   const [units, setUnits] = useState<CatalogUnit[]>([]);
   const [unitsLoading, setUnitsLoading] = useState(true);
+  const [filterUnits, setFilterUnits] = useState<FuelUnitOption[]>([]);
 
   const [items, setItems] = useState<FuelLoadSummary[]>([]);
   const [total, setTotal] = useState<number | null>(null);
@@ -128,10 +130,20 @@ export function CargasPanel(props: CargasPanelProps) {
     }
   }, []);
 
+  const loadFilterUnits = useCallback(async () => {
+    try {
+      const res = await api.listFuelUnits();
+      setFilterUnits(res.items);
+    } catch {
+      setFilterUnits([]);
+    }
+  }, []);
+
   useEffect(() => {
     void loadUnits();
+    void loadFilterUnits();
     void loadLoads({});
-  }, [loadLoads, loadUnits]);
+  }, [loadLoads, loadFilterUnits, loadUnits]);
 
   const appliedActive =
     appliedFilters.unitId !== undefined ||
@@ -423,9 +435,14 @@ export function CargasPanel(props: CargasPanelProps) {
               className="min-h-[36px] rounded-[8px] border border-[var(--border)] bg-[var(--card)] px-2 text-[13px]"
             >
               <option value="">Todas</option>
-              {units.map((unit) => (
-                <option key={unit.id} value={unit.id}>
-                  {unit.code}
+              {filterUnits.map((unit) => (
+                <option
+                  key={unit.id}
+                  value={unit.id}
+                  className={unit.isActive ? undefined : 'text-[var(--ink-muted)]'}
+                  data-unit-active={unit.isActive ? 'true' : 'false'}
+                >
+                  {fuelUnitLabel(unit)}
                 </option>
               ))}
             </select>

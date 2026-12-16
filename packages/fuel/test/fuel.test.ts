@@ -4,6 +4,8 @@ import {
   buildLoadSegmentAssignment,
   computeObservedDistance,
   computePieceDistance,
+  computeAccumulatedConsumption,
+  computeFleetContext,
   computeSegmentComparison,
   deriveUnitSegments,
   detectTripGaps,
@@ -591,5 +593,60 @@ describe('E04-S3 @geokontrol/fuel — huecos, estimación y comparación', () =>
       'sin_km',
       'sin_consumo',
     ]);
+  });
+
+  it('pondera el promedio de flota por kilómetros y deja el acumulado por unidad fuera del promedio', () => {
+    const fleet = computeFleetContext(
+      [
+        { liters: '8.00', distanceM: 100_000 },
+        { liters: '12.00', distanceM: 100_000 },
+      ],
+      2,
+    );
+    expect(fleet).toMatchObject({
+      totalDistanceM: 200_000,
+      totalLiters: '20.00',
+      segmentCount: 2,
+      incompleteSegmentCount: 2,
+    });
+    expect(fleet.averageL100km).toBe('10.0000');
+    expect(fleet.averageKmPerL).toBe(l100kmToKmPerL('10.0000'));
+
+    const weighted = computeFleetContext(
+      [
+        { liters: '8.00', distanceM: 100_000 },
+        { liters: '9.00', distanceM: 50_000 },
+      ],
+      0,
+    );
+    // (8 + 9) L / 150 km * 100 = 11.3333 L/100 km, no el promedio simple 10.25.
+    expect(weighted.averageL100km).toBe('11.3333');
+    expect(weighted.averageKmPerL).toBe(l100kmToKmPerL('11.3333'));
+
+    expect(computeFleetContext([], 3)).toMatchObject({
+      averageL100km: null,
+      averageKmPerL: null,
+      totalDistanceM: 0,
+      totalLiters: '0.00',
+      segmentCount: 0,
+      incompleteSegmentCount: 3,
+    });
+  });
+
+  it('calcula el consumo acumulado de una unidad solo con sus tramos completos', () => {
+    const accumulated = computeAccumulatedConsumption([
+      { liters: '45.50', distanceM: 15_000 },
+      { liters: '30.00', distanceM: 10_000 },
+    ]);
+    expect(accumulated.totalDistanceM).toBe(25_000);
+    expect(accumulated.totalLiters).toBe('75.50');
+    expect(accumulated.consumptionL100km).toBe('302.0000');
+    expect(accumulated.consumptionKmPerL).toBe(l100kmToKmPerL('302.0000'));
+    expect(computeAccumulatedConsumption([])).toEqual({
+      totalDistanceM: 0,
+      totalLiters: '0.00',
+      consumptionL100km: null,
+      consumptionKmPerL: null,
+    });
   });
 });

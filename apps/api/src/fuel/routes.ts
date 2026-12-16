@@ -5,15 +5,18 @@ import {
   CreateFuelLoadRequestSchema,
   FUEL_PHOTO_MAX_BYTES,
   FUEL_PHOTO_MEDIA_TYPES,
+  FleetFuelSummarySchema,
   FuelLoadDetailSchema,
   FuelLoadIdParamsSchema,
   FuelLoadListQuerySchema,
   FuelLoadListResponseSchema,
   FuelLoadPhotoMetaSchema,
+  FuelOverviewQuerySchema,
   FuelSegmentDetailSchema,
   FuelSegmentIdParamsSchema,
   FuelSegmentListQuerySchema,
   FuelSegmentListResponseSchema,
+  FuelUnitListResponseSchema,
   ReconcileFuelRequestSchema,
   ReconcileFuelResponseSchema,
   TripFuelAttributionParamsSchema,
@@ -35,6 +38,7 @@ import {
   loadFuelSegmentDetail,
   loadTripFuelAttribution,
 } from './segments.js';
+import { listFuelUnits, loadFuelOverview } from './overview.js';
 import {
   photoInvalidError,
   photoTooLargeError,
@@ -89,6 +93,36 @@ export async function fuelRoutes(
     }
     return payload;
   });
+
+  app.get(
+    '/api/v1/fuel/units',
+    {
+      config: { roles: ['supervisor', 'dueno'] },
+      schema: {
+        response: { 200: FuelUnitListResponseSchema },
+      },
+    },
+    async () => listFuelUnits(options.pool),
+  );
+
+  app.get(
+    '/api/v1/fuel/overview',
+    {
+      config: { roles: ['supervisor', 'dueno'] },
+      schema: {
+        querystring: FuelOverviewQuerySchema,
+        response: { 200: FleetFuelSummarySchema },
+      },
+    },
+    async (request) => {
+      return loadFuelOverview(options.pool, {
+        unitId: request.query.unitId,
+        from: request.query.from,
+        to: request.query.to,
+        appTimezone: options.appTimezone,
+      });
+    },
+  );
 
   app.get(
     '/api/v1/fuel/loads',

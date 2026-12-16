@@ -1,5 +1,21 @@
 import { FUEL_PHOTO_MAX_BYTES, FUEL_PHOTO_MEDIA_TYPES } from '@geokontrol/core';
 
+export function fuelUnitLabel(unit: {
+  code: string;
+  plate: string | null;
+  isActive: boolean;
+}): string {
+  const base = unit.plate ? `${unit.code} · ${unit.plate}` : unit.code;
+  return unit.isActive ? base : `${base} · inactiva`;
+}
+
+export function deviationDirection(deviationPct: string): string {
+  if (deviationPct.startsWith('-')) return 'consume menos que la referencia';
+  return Number(deviationPct) === 0
+    ? 'igual que la referencia'
+    : 'consume más que la referencia';
+}
+
 export function formatMoney(decimal: string): string {
   const [wholeRaw = '0', fractionRaw = ''] = decimal.split('.');
   const whole = wholeRaw.replace(/\B(?=(\d{3})+(?!\d))/g, ',');

@@ -5,6 +5,7 @@ import { useAuth } from '../auth/AuthContext.js';
 import { ThemeToggle } from '../components/ThemeToggle.js';
 import { CargasPanel } from './combustible/CargasPanel.js';
 import { TramosPanel } from './combustible/TramosPanel.js';
+import { VistaGlobalPanel } from './combustible/VistaGlobalPanel.js';
 
 const TABS = [
   { id: 'tramos', label: 'Tramos' },
@@ -22,13 +23,14 @@ export function CombustiblePage() {
   const { user, logout } = useAuth();
   const navigate = useNavigate();
   const { tab } = useParams<{ tab?: string }>();
-  const activeTab: FuelTab = isFuelTab(tab) ? tab : 'cargas';
   const role = user?.role;
   const isOwner = role === 'dueno';
   const canWrite = role === 'supervisor';
+  const defaultTab: FuelTab = isOwner ? 'global' : 'tramos';
+  const activeTab: FuelTab = isFuelTab(tab) ? tab : defaultTab;
 
-  if (tab !== undefined && !isFuelTab(tab)) {
-    return <Navigate to="/combustible/cargas" replace />;
+  if (tab === undefined || !isFuelTab(tab)) {
+    return <Navigate to={`/combustible/${defaultTab}`} replace />;
   }
 
   const subtitle = isOwner
@@ -138,14 +140,7 @@ export function CombustiblePage() {
             />
           )}
           {activeTab === 'tramos' && <TramosPanel canWrite={canWrite} />}
-          {activeTab === 'global' && (
-            <section className="rounded-[12px] border border-[var(--border)] bg-[var(--card)] p-6">
-              <h3 className="m-0 text-[16px] font-bold">Vista global</h3>
-              <p className="mt-1 mb-0 text-[13px] text-[var(--ink-muted)]">
-                La comparación contra la referencia y la vista global se habilitan en la historia 4.4.
-              </p>
-            </section>
-          )}
+          {activeTab === 'global' && <VistaGlobalPanel />}
         </div>
       </main>
     </div>

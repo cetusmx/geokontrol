@@ -1,4 +1,4 @@
-import { useNavigate } from 'react-router-dom';
+import { Link, useNavigate } from 'react-router-dom';
 import { ROLE_LABELS, type Role } from '@geokontrol/core';
 import { useAuth } from '../auth/AuthContext.js';
 import { ThemeToggle } from './ThemeToggle.js';
@@ -32,6 +32,14 @@ export function RoleShell({ expectedRole, title, subtitle }: RoleShellProps) {
         </div>
 
         <div className="flex items-center gap-3 text-[12.5px] text-[var(--ink-muted)]">
+          {(expectedRole === 'supervisor' || expectedRole === 'dueno') && (
+            <Link
+              to="/combustible"
+              className="gk-focus rounded-[8px] border border-[var(--border)] bg-[var(--card)] px-2.5 py-1 font-semibold text-[var(--ink)]"
+            >
+              Combustible
+            </Link>
+          )}
           <ThemeToggle />
           <span>
             usuario: <strong className="font-mono text-[var(--ink)]">{user?.username}</strong>

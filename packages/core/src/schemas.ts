@@ -2644,3 +2644,143 @@ export const ReconcileFuelResponseSchema = z.object({
   failed: z.number().int().nonnegative(),
 });
 export type ReconcileFuelResponse = z.infer<typeof ReconcileFuelResponseSchema>;
+
+/* ------------------------------------------------------------------ *
+ * Combustible: referencia, comparación y vista global (E04-S4)
+ * ------------------------------------------------------------------ */
+
+export const FUEL_REFERENCE_MIN_L100KM = '0.01';
+export const FUEL_REFERENCE_MAX_L100KM = '100.00';
+export const FUEL_REFERENCE_DECIMALS = 2;
+
+const FuelReferenceRangeMessage = 'Captura un valor entre 0.01 y 100.00 L/100 km.';
+const FuelReferenceDecimalsMessage = 'Usa hasta dos decimales.';
+
+/**
+ * La referencia se captura y se muestra en L/100 km (`AD-52`, `E04-REQ-62`):
+ * `null` = sin referencia; en entrada se admiten hasta dos decimales y la
+ * salida normaliza a dos.
+ */
+export const FuelReferenceL100kmSchema = z
+  .string({ error: FuelReferenceRangeMessage })
+  .trim()
+  .superRefine((value, ctx) => {
+    if (value.length === 0 || !/^[+-]?\d+(?:\.\d+)?$/.test(value)) {
+      ctx.addIssue({ code: 'custom', message: FuelReferenceRangeMessage });
+      return;
+    }
+    const fraction = value.split('.')[1];
+    if (fraction !== undefined && fraction.length > 2) {
+      ctx.addIssue({ code: 'custom', message: FuelReferenceDecimalsMessage });
+      return;
+    }
+    if (value.startsWith('-')) {
+      ctx.addIssue({ code: 'custom', message: FuelReferenceRangeMessage });
+      return;
+    }
+    const cents = parseFuelDecimalCents(value.replace(/^\+/, ''));
+    if (cents === null || cents < 1n || cents > 10_000n) {
+      ctx.addIssue({ code: 'custom', message: FuelReferenceRangeMessage });
+    }
+  })
+  .transform((value) => {
+    const normalized = value.replace(/^\+/, '');
+    const cents = parseFuelDecimalCents(normalized);
+    return cents === null ? normalized : formatFuelDecimalCents(cents);
+  });
+
+export const UpdateUnitFuelReferenceRequestSchema = z
+  .object({
+    fuelReferenceL100km: FuelReferenceL100kmSchema.nullable(),
+  })
+  .strict();
+export type UpdateUnitFuelReferenceRequest = z.infer<
+  typeof UpdateUnitFuelReferenceRequestSchema
+>;
+
+export const AdminUnitFuelReferenceSchema = z.object({
+  unitId: z.string().uuid(),
+  code: z.string(),
+  plate: z.string().nullable(),
+  isActive: z.boolean(),
+  fuelReferenceL100km: FuelDecimal2Schema.nullable(),
+  referenceKmPerL: FuelDecimal4Schema.nullable(),
+  updatedAt: z.string().nullable(),
+  updatedByName: z.string().nullable(),
+});
+export type AdminUnitFuelReference = z.infer<typeof AdminUnitFuelReferenceSchema>;
+
+export const AdminUnitFuelReferenceListResponseSchema = z.object({
+  items: z.array(AdminUnitFuelReferenceSchema),
+});
+export type AdminUnitFuelReferenceListResponse = z.infer<
+  typeof AdminUnitFuelReferenceListResponseSchema
+>;
+
+export const FuelUnitOptionSchema = z.object({
+  id: z.string().uuid(),
+  code: z.string(),
+  plate: z.string().nullable(),
+  isActive: z.boolean(),
+});
+export type FuelUnitOption = z.infer<typeof FuelUnitOptionSchema>;
+
+export const FuelUnitListResponseSchema = z.object({
+  items: z.array(FuelUnitOptionSchema),
+});
+export type FuelUnitListResponse = z.infer<typeof FuelUnitListResponseSchema>;
+
+export const FuelOverviewQuerySchema = z.object({
+  unitId: z.string().uuid('unitId inválido.').optional(),
+  from: FuelCalendarDateSchema.optional(),
+  to: FuelCalendarDateSchema.optional(),
+});
+export type FuelOverviewQuery = z.infer<typeof FuelOverviewQuerySchema>;
+
+export const FleetContextSchema = z.object({
+  averageL100km: FuelDecimal4Schema.nullable(),
+  averageKmPerL: FuelDecimal4Schema.nullable(),
+  totalDistanceM: z.number().int().nonnegative(),
+  totalLiters: FuelDecimal2Schema,
+  segmentCount: z.number().int().nonnegative(),
+  incompleteSegmentCount: z.number().int().nonnegative(),
+});
+export type FleetContext = z.infer<typeof FleetContextSchema>;
+
+const FleetLatestSegmentSchema = z.object({
+  segmentId: z.string().uuid(),
+  closedAt: z.string(),
+  comparison: FuelSegmentComparisonSchema,
+});
+
+export const FleetUnitFuelSummarySchema = z.object({
+  unitId: z.string().uuid(),
+  code: z.string(),
+  plate: z.string().nullable(),
+  isActive: z.boolean(),
+  referenceL100km: FuelDecimal2Schema.nullable(),
+  referenceKmPerL: FuelDecimal4Schema.nullable(),
+  hasReference: z.boolean(),
+  closedSegmentCount: z.number().int().nonnegative(),
+  completeSegmentCount: z.number().int().nonnegative(),
+  incompleteSegmentCount: z.number().int().nonnegative(),
+  totalDistanceM: z.number().int().nonnegative(),
+  totalLiters: FuelDecimal2Schema,
+  consumptionL100km: FuelDecimal4Schema.nullable(),
+  consumptionKmPerL: FuelDecimal4Schema.nullable(),
+  latestSegment: FleetLatestSegmentSchema.nullable(),
+});
+export type FleetUnitFuelSummary = z.infer<typeof FleetUnitFuelSummarySchema>;
+
+export const FleetFuelSummarySchema = z.object({
+  generatedAt: z.string(),
+  filters: z.object({
+    unitId: z.string().uuid().nullable(),
+    from: z.string().nullable(),
+    to: z.string().nullable(),
+  }),
+  fleet: FleetContextSchema,
+  units: z.array(FleetUnitFuelSummarySchema),
+  incompleteSegments: z.array(FuelSegmentSummarySchema),
+});
+export type FleetFuelSummary = z.infer<typeof FleetFuelSummarySchema>;

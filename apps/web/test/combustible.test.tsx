@@ -117,6 +117,7 @@ interface MockOptions {
   onPhotoPut?: (id: string) => Response;
   onPhotoDelete?: (id: string) => Response;
   onDetailGet?: (id: string) => FuelLoadDetail;
+  fuelUnits?: Array<{ id: string; code: string; plate: string | null; isActive: boolean }>;
 }
 
 function mockApi(options: MockOptions = {}) {
@@ -152,6 +153,13 @@ function mockApi(options: MockOptions = {}) {
         user: roleUser(role),
         companyConfigured: true,
         distributionCenter: { lat: 21.1, lng: -101.6 },
+      });
+    }
+    if (url.endsWith('/fuel/units')) {
+      return jsonResponse({
+        items: options.fuelUnits ?? [
+          { id: UNIT_ID, code: 'U-01', plate: 'JHM-2481-A', isActive: true },
+        ],
       });
     }
     if (url.endsWith('/dispatch/catalogs')) {
@@ -281,7 +289,7 @@ describe('E04-S1 Combustible — Cargas, captura y corrección web', () => {
   it('muestra la pestaña Cargas vacía, el formulario sin odómetro y valida campos antes de guardar', async () => {
     const mock = mockApi({ role: 'supervisor' });
     const user = userEvent.setup();
-    renderAt('/combustible');
+    renderAt('/combustible/cargas');
 
     await screen.findByText('Sin cargas de combustible.');
     expect(screen.getByRole('heading', { name: 'Combustible' })).toBeInTheDocument();
@@ -581,6 +589,44 @@ describe('E04-S1 Combustible — Cargas, captura y corrección web', () => {
     await user.click(screen.getByRole('button', { name: 'Retirar' }));
     await screen.findByText('Foto del comprobante retirada; la carga se conserva.');
     expect(screen.getByText('Sin foto del comprobante (opcional).')).toBeInTheDocument();
+  });
+
+  it('usa /fuel/units en el filtro con inactivas y mantiene la captura solo con activas', async () => {
+    const inactiveId = '04950000-0000-7000-8000-000000000902';
+    const mock = mockApi({
+      role: 'supervisor',
+      fuelUnits: [
+        { id: UNIT_ID, code: 'U-01', plate: 'JHM-2481-A', isActive: true },
+        { id: inactiveId, code: 'U-05', plate: 'JHM-3350-D', isActive: false },
+      ],
+    });
+    const user = userEvent.setup();
+    renderAt('/combustible/cargas');
+    await screen.findByText('Sin cargas de combustible.');
+
+    const filter = screen.getByLabelText('Unidad');
+    expect(
+      within(filter).getByRole('option', { name: 'U-05 · JHM-3350-D · inactiva' }),
+    ).toBeInTheDocument();
+    await user.selectOptions(filter, inactiveId);
+    await user.click(screen.getByRole('button', { name: 'Aplicar filtros' }));
+    await waitFor(() =>
+      expect(
+        mock.calls.some(
+          (call) =>
+            call.url.includes('/fuel/loads') && call.url.includes(`unitId=${inactiveId}`),
+        ),
+      ).toBe(true),
+    );
+    await user.click(screen.getByRole('button', { name: 'Limpiar filtros' }));
+    await user.click(await screen.findByRole('button', { name: /Capturar carga/ }));
+    const captureUnit = screen.getByLabelText('Unidad *');
+    expect(
+      within(captureUnit).queryByRole('option', { name: /U-05/ }),
+    ).not.toBeInTheDocument();
+    expect(
+      within(captureUnit).getByRole('option', { name: 'U-01 · JHM-2481-A' }),
+    ).toBeInTheDocument();
   });
 
   it('redirige al administrador fuera de /combustible', async () => {

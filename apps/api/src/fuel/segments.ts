@@ -21,7 +21,7 @@ import {
 import { l100kmToKmPerL, type FuelTripPortion } from '@geokontrol/fuel';
 import type { DbClient } from '../db.js';
 
-interface SegmentDbRow {
+export interface SegmentDbRow {
   id: string;
   unit_id: string;
   unit_code?: string;
@@ -73,7 +73,7 @@ interface SegmentTripRow {
   calculated_at: Date | string;
 }
 
-interface ComparisonDbRow {
+export interface ComparisonDbRow {
   id: string;
   segment_id: string;
   version: number | string;
@@ -125,7 +125,7 @@ function decimalCents(value: string): bigint {
   return cents;
 }
 
-function mapComparison(row: ComparisonDbRow): FuelSegmentComparison {
+export function mapComparison(row: ComparisonDbRow): FuelSegmentComparison {
   const referenceL100km =
     row.reference_l100km === null ? null : formatFixed(row.reference_l100km, 2);
   const consumptionL100km =
@@ -145,7 +145,7 @@ function mapComparison(row: ComparisonDbRow): FuelSegmentComparison {
   };
 }
 
-function mapSegmentSummary(
+export function mapSegmentSummary(
   row: SegmentDbRow,
   comparison: FuelSegmentComparison | null = null,
 ): FuelSegmentSummary {
