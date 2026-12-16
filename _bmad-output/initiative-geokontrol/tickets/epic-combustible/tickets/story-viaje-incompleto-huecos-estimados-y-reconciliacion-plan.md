@@ -3,7 +3,7 @@ title: 'Viaje incompleto, huecos estimados y reconciliación (E04-S3)'
 type: feature
 ticket: '3'
 created: '2026-12-15'
-status: built
+status: done
 baseline_revision: 'e84df8f5040ae6077835c7980669169e113478e7'
 route: full
 route_source: auto
