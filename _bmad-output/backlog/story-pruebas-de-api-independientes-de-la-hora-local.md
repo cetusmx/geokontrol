@@ -53,3 +53,4 @@ Verify: las pruebas E05 de medianoche y E02-S5 pasan completas sin importar la h
 
 - No debilitar aserciones: el objetivo es que la misma verificación pase a cualquier hora, idealmente congelando `Date.now` o inyectando reloj en las pruebas.
 - Al corregir E02-S5 puede actualizarse la nota de `AGENTS.md` solo si ya no queda fallo conocido; si no, dejar la nota como está y reportarlo.
+- Decision: 2026-12-16 - cerrado en `done`. La prueba E05 de medianoche ancla el viaje a un día operativo pasado y fijo con `closedAt` explícito; E02-S5 fija la salida tarde a `now() - 25 min` sin mover la fecha operativa; `dispatch-trips` elige la salida dentro del día operativo del viaje. Verificación: las tres suites afectadas pasaron 104/104 y la suite completa de API 347/347 (25 archivos) contra PostgreSQL 18 desechable en 55432 (01:06–01:11 locales); `AGENTS.md` actualizado.

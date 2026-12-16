@@ -11,7 +11,7 @@
 - Commands, from the repo root: `pnpm install`; `pnpm -r typecheck`; `pnpm build`; `pnpm test`; `pnpm --filter @geokontrol/<pkg> test`; `pnpm --filter @geokontrol/api dev`; `pnpm --filter @geokontrol/web dev`; `pnpm seed:admin`. There is no lint script wired yet.
 - Tests are Vitest everywhere. The API integration suite only runs with `TEST_DATABASE_URL`; without it those cases skip. Compose does **not** publish PostgreSQL to the host, so run a throwaway database instead: `docker run -d --rm --name gktest-pg -e POSTGRES_USER=geokontrol -e POSTGRES_PASSWORD=change_me_local_dev_password -e POSTGRES_DB=gktest -p 55432:5432 postgres:18-alpine`, then `TEST_DATABASE_URL=postgres://geokontrol:change_me_local_dev_password@localhost:55432/gktest?sslmode=disable`. The suite applies every migration down and up, so it resets that database.
 - `pnpm --filter @geokontrol/api test` compiles `core` and `telemetry` first through its `pretest`; if you run a package's suite directly after changing a shared schema, build `core` first or the API will use a stale `dist`.
-- Known pre-existing failure: `apps/api/test/dispatch-trips.test.ts > supports E02-S5 trip life cycle` depends on the wall clock and fails before roughly 12:20 local time. It is unrelated to telemetry and documented in the E05 plans.
+- The E02-S5 and E05 midnight API tests were made clock-independent on 2026-12-16; the full API suite should pass at any local time.
 - Planning artifacts, tickets and retrospectives live in `_bmad-output/`; accepted decision records live in `docs/decisions/`. Keep new planning files there, not at the repo root.
 
 ## BMAD setup

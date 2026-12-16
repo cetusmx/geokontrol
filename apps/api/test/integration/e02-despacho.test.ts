@@ -2208,9 +2208,10 @@ describe.skipIf(!TEST_DB_URL)('PostgreSQL 18 integration & concurrency suite —
       operatorId: operatorLate,
       orderIds: lateOrders.map((order) => order.id),
     });
-    // La salida se corre sin tocar la fecha operativa (E02-REQ-54).
+    // La salida se corre sin tocar la fecha operativa (E02-REQ-54) y sin
+    // depender de la hora del reloj: siempre queda 25 minutos tarde.
     await pool.query(
-      `UPDATE trips SET planned_departure_at = planned_departure_at - interval '25 minutes'
+      `UPDATE trips SET planned_departure_at = now() - interval '25 minutes'
        WHERE id = $1`,
       [lateTrip.trip.id],
     );

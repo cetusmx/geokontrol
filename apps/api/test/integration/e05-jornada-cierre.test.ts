@@ -2260,18 +2260,23 @@ describe.skipIf(!TEST_DB_URL)('PostgreSQL 18 integration & concurrency suite —
     });
 
     it('lee el cierre y el veredicto en la jornada y en el viaje en vivo (E05-REQ-56, E05-REQ-60)', async () => {
+      // Día operativo pasado y fijo: no depende de la hora local ni cruza la
+      // medianoche, y los dos viajes quedan en la misma fecha de jornada.
+      const journeyDay = getTodayInTimezone(TZ, new Date(Date.now() - 2 * 24 * HOUR));
+      const dayStart = new Date(dayRangeInTimezone(TZ, journeyDay).from);
       const { unitId } = await createUnitWithDevice(pool, { code: 'CIE-17' });
-      const startedAt = new Date(Date.now() - 2 * HOUR);
+      const startedAt = new Date(dayStart.getTime() + 8 * HOUR);
+      const closedAt = new Date(startedAt.getTime() + HOUR);
       const tripId = await createTrip(pool, {
         operatorId,
         authorId: userId,
         routeCenter: CENTER,
         unitId,
         plannedDepartureAt: startedAt,
-        plannedReturnAt: new Date(startedAt.getTime() + HOUR),
+        plannedReturnAt: closedAt,
         startedAt,
       });
-      expect((await close(tripId, {})).statusCode).toBe(200);
+      expect((await close(tripId, { closedAt: closedAt.toISOString() })).statusCode).toBe(200);
 
       // Un segundo viaje sin fila en `trip_verdicts`: la jornada lo muestra sin
       // juzgar, que es distinto de un incompleto (E05-REQ-60).
@@ -2281,12 +2286,12 @@ describe.skipIf(!TEST_DB_URL)('PostgreSQL 18 integration & concurrency suite —
         authorId: userId,
         routeCenter: CENTER,
         unitId: unjudgedUnit.unitId,
-        plannedDepartureAt: new Date(Date.now() + HOUR),
+        plannedDepartureAt: new Date(dayStart.getTime() + 10 * HOUR),
         withRoute: false,
         status: 'asignado',
       });
 
-      const date = getTodayInTimezone(TZ);
+      const date = journeyDay;
       const journey = await app.inject({
         method: 'GET',
         url: `/api/v1/telemetry/units/${unitId}/journey?date=${date}`,

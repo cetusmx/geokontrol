@@ -335,7 +335,7 @@
 - source_plan: `_bmad-output/initiative-geokontrol/tickets/epic-combustible/tickets/story-referencia-comparacion-y-vistas-por-rol-plan.md`
   summary: Hacer independiente de la hora del día la prueba E05 `lee el cierre y el veredicto en la jornada y en el viaje en vivo` (`apps/api/test/integration/e05-jornada-cierre.test.ts`), que crea un viaje con `plannedDepartureAt = Date.now() + 1h` y consulta la jornada con la fecha local de hoy; después de las 23:00 en `America/Mexico_City` el viaje cae en el día siguiente y no aparece en la respuesta.
   evidence: En la corrida de la suite de API del 2026-12-15 a las 23:09 hora local, la prueba falló (`unjudgedTrip` `undefined`) y el archivo E05 quedó 44/45; a las 22:44 la misma suite completa había pasado 342/342. El fallo es de la prueba E05, no de E04-S4, y no se corrigió por quedar fuera del alcance de esta historia.
-  follow_up: 2026-12-16 — pendiente en `story-pruebas-de-api-independientes-de-la-hora-local.md`.
+  resolved: 2026-12-16 — prueba anclada a un día operativo pasado y fijo con `closedAt` explícito; pasó en la suite completa de API 347/347 (story-pruebas-de-api-independientes-de-la-hora-local.md).
 
 - source_plan: `_bmad-output/initiative-geokontrol/tickets/epic-combustible/tickets/story-referencia-comparacion-y-vistas-por-rol-plan.md`
   summary: Acotar y hacer consistente `GET /api/v1/fuel/overview`: hoy carga todos los tramos cerrados y comparaciones en memoria en tres consultas independientes, sin paginación ni rango máximo.
@@ -360,4 +360,4 @@
 - source_plan: `_bmad-output/initiative-geokontrol/tickets/epic-combustible/tickets/story-referencia-comparacion-y-vistas-por-rol-plan.md`
   summary: Hacer independiente de la hora local la prueba E02-S5 `edita paradas y salida con una versión nueva y bloquea la edición tras el arranque` (`apps/api/test/dispatch-trips.test.ts`), que usa `departureAt = Date.now() + 30 min` y choca con el cambio de día local cuando se ejecuta pasadas las ~23:30.
   evidence: En la corrida de API del 2026-12-15 a las 23:44–23:47 hora local falló con 409 (antes había pasado en la corrida de las 23:10); junto con la prueba E05 dependiente de la hora, deja roja la suite nocturna por causas ajenas a E04-S4. AGENTS ya documenta el fallo de reloj antes de ~12:20; este es el mismo patrón al cruzar la medianoche local y no se corrigió por quedar fuera del alcance de esta historia.
-  follow_up: 2026-12-16 — pendiente en `story-pruebas-de-api-independientes-de-la-hora-local.md`.
+  resolved: 2026-12-16 — E02-S5 fija la salida tarde a `now() - 25 min` sin mover la fecha operativa y `dispatch-trips` elige la salida dentro del día operativo del viaje; pasó en la suite completa de API 347/347 (story-pruebas-de-api-independientes-de-la-hora-local.md).

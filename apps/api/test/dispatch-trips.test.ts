@@ -3652,7 +3652,10 @@ describe('E02-S5 vida del viaje y cancelación', () => {
           { lat: 21.2, lng: -101.7, folio: 'F-9002' },
         ],
       });
-      const departureAt = new Date(Date.now() + 30 * 60_000).toISOString();
+      // Salida dentro del día operativo del viaje: no debe cruzar la medianoche
+      // local cuando la prueba corre al final del día.
+      const tripDay = getTodayInTimezone(TZ, new Date(first.detail.trip.plannedDepartureAt));
+      const departureAt = new Date(`${tripDay}T12:00:00-06:00`).toISOString();
 
       const res = await patch(
         ctx,
