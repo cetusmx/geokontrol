@@ -52,14 +52,16 @@ jobs:
         run: |
           pnpm --filter @geokontrol/core build
           pnpm --filter @geokontrol/telemetry build
+          pnpm --filter @geokontrol/fuel build
           pnpm --filter @geokontrol/api build
           pnpm --filter @geokontrol/worker build
           pnpm --filter @geokontrol/web build
 
-      - name: Run core, telemetry, worker & web tests
+      - name: Run core, telemetry, fuel, worker & web tests
         run: |
           pnpm --filter @geokontrol/core test
           pnpm --filter @geokontrol/telemetry test
+          pnpm --filter @geokontrol/fuel test
           pnpm --filter @geokontrol/worker test
           pnpm --filter @geokontrol/web test
 
