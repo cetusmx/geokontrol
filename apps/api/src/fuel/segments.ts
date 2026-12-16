@@ -6,6 +6,7 @@ import {
   formatFuelDecimalCents,
   parseFuelDecimalCents,
   type FuelEstimatedGap,
+  type FuelSegmentComparison,
   type FuelSegmentCompleteness,
   type FuelSegmentDetail,
   type FuelSegmentListResponse,
@@ -17,15 +18,8 @@ import {
   type TripFuelAttribution,
   type TripVerdict,
 } from '@geokontrol/core';
-import {
-  computeObservedDistance,
-  distributeAttribution,
-  loadCents,
-  type FuelPoint,
-  type FuelTripPortion,
-} from '@geokontrol/fuel';
-import { PHONE_MATCH_SECONDS } from '@geokontrol/telemetry';
-import { withTransaction, type DbClient } from '../db.js';
+import { l100kmToKmPerL, type FuelTripPortion } from '@geokontrol/fuel';
+import type { DbClient } from '../db.js';
 
 interface SegmentDbRow {
   id: string;
@@ -79,21 +73,17 @@ interface SegmentTripRow {
   calculated_at: Date | string;
 }
 
-interface CandidateTripRow {
+interface ComparisonDbRow {
   id: string;
-  trip_number: number | string;
-  status: string;
-  started_at: Date | string | null;
-  closed_at: Date | string | null;
-  verdict: TripVerdict | null;
-}
-
-interface PointDbRow {
-  source: string;
-  origin_time: Date | string;
-  lat: string | number;
-  lng: string | number;
-  valid: boolean;
+  segment_id: string;
+  version: number | string;
+  evaluated_at: Date | string;
+  reference_l100km: string | null;
+  consumption_l100km: string | null;
+  deviation_pct: string | null;
+  is_complete: boolean;
+  incomplete_reasons: unknown;
+  is_current: boolean;
 }
 
 function iso(value: Date | string): string {
@@ -135,7 +125,30 @@ function decimalCents(value: string): bigint {
   return cents;
 }
 
-function mapSegmentSummary(row: SegmentDbRow): FuelSegmentSummary {
+function mapComparison(row: ComparisonDbRow): FuelSegmentComparison {
+  const referenceL100km =
+    row.reference_l100km === null ? null : formatFixed(row.reference_l100km, 2);
+  const consumptionL100km =
+    row.consumption_l100km === null ? null : formatFixed(row.consumption_l100km, 4);
+  return {
+    id: row.id,
+    version: Number(row.version),
+    evaluatedAt: iso(row.evaluated_at),
+    referenceL100km,
+    referenceKmPerL: l100kmToKmPerL(referenceL100km),
+    consumptionL100km,
+    consumptionKmPerL: l100kmToKmPerL(consumptionL100km),
+    deviationPct: row.deviation_pct === null ? null : formatFixed(row.deviation_pct, 2),
+    isComplete: row.is_complete,
+    incompleteReasons: parseJsonArray<FuelSegmentReason>(row.incomplete_reasons),
+    isCurrent: row.is_current,
+  };
+}
+
+function mapSegmentSummary(
+  row: SegmentDbRow,
+  comparison: FuelSegmentComparison | null = null,
+): FuelSegmentSummary {
   const reasons = parseJsonArray<FuelSegmentReason>(row.incomplete_reasons);
   return {
     id: row.id,
@@ -156,7 +169,7 @@ function mapSegmentSummary(row: SegmentDbRow): FuelSegmentSummary {
     frozenAt: isoOrNull(row.frozen_at),
     isFrozen: row.frozen_at !== null,
     calculatedAt: isoOrNull(row.calculated_at),
-    comparison: null,
+    comparison,
   };
 }
 
@@ -221,223 +234,6 @@ function tripNotFound(): never {
   throw new AppError(404, ERROR_CODES.TRIP_NOT_FOUND, 'El viaje no existe.');
 }
 
-/**
- * Recalcula un tramo cerrado no congelado a partir de sus viajes y puntos de
- * telemetría. Lee el veredicto guardado de `trip_verdicts` sin recalcularlo ni
- * escribirlo (`E04-REQ-46`, `AD-48`); el tramo abierto no se toca.
- */
-export async function recalculateSegmentWithClient(
-  client: DbClient,
-  segmentId: string,
-): Promise<void> {
-    const segment = await loadSegmentRow(client, segmentId, true);
-    if (!segment) return;
-    if (segment.frozen_at !== null) return;
-    if (segment.status !== 'cerrado' || segment.closed_at === null) return;
-
-    const openedAt = new Date(segment.opened_at);
-    const closedAt = new Date(segment.closed_at);
-    const openedMs = openedAt.getTime();
-    const closedMs = closedAt.getTime();
-
-    const tripsRes = await client.query<CandidateTripRow>(
-      `SELECT t.id, t.trip_number, t.status, t.started_at, t.closed_at, v.verdict
-         FROM trips t
-         LEFT JOIN trip_verdicts v ON v.trip_id = t.id
-        WHERE t.unit_id = $1
-          AND t.status <> 'cancelado'
-          AND t.started_at IS NOT NULL
-          AND (
-            (t.started_at >= $2 AND t.started_at < $3)
-            OR (t.started_at < $2 AND (t.closed_at IS NULL OR t.closed_at > $2))
-          )
-        ORDER BY t.started_at ASC, t.trip_number ASC, t.id ASC`,
-      [segment.unit_id, openedAt, closedAt],
-    );
-
-    const matchMs = PHONE_MATCH_SECONDS * 1000;
-    interface ComputedPiece {
-      tripId: string;
-      portion: FuelTripPortion;
-      distanceM: number;
-      verdict: TripVerdict | null;
-    }
-    const pieces: ComputedPiece[] = [];
-
-    for (const trip of tripsRes.rows) {
-      if (trip.started_at === null) continue;
-      const startedMs = new Date(trip.started_at).getTime();
-      const tripClosedMs = trip.closed_at === null ? null : new Date(trip.closed_at).getTime();
-      const startedBefore = startedMs < openedMs;
-      const pieceStartMs = Math.max(startedMs, openedMs);
-      const rawEnd = tripClosedMs === null ? closedMs : Math.min(tripClosedMs, closedMs);
-      const pieceEndMs = Math.max(pieceStartMs, rawEnd);
-      const pieceStart = new Date(pieceStartMs);
-      const pieceEnd = new Date(pieceEndMs);
-
-      let portion: FuelTripPortion;
-      const remainsOpenAtClose = tripClosedMs === null || tripClosedMs > closedMs;
-      if (startedBefore) {
-        portion = remainsOpenAtClose ? 'entre_cortes' : 'despues_de_apertura';
-      } else {
-        portion = remainsOpenAtClose ? 'antes_del_cierre' : 'completa';
-      }
-
-      // Los puntos se leen en la ventana del viaje con los vecinos de
-      // deduplicación a cada lado; así el corte en un borde del tramo puede
-      // interpolar con los puntos del otro lado del corte.
-      const tripWindowEndMs = tripClosedMs ?? closedMs;
-      const windowEnd = new Date(tripWindowEndMs + matchMs);
-      const pointsRes = await client.query<PointDbRow>(
-        `SELECT source, origin_time, lat, lng, valid
-           FROM telemetry_points
-          WHERE unit_id = $1
-            AND origin_time >= $2
-            AND origin_time <= $3
-          ORDER BY origin_time ASC, source ASC`,
-        [segment.unit_id, new Date(startedMs - matchMs), windowEnd],
-      );
-      const pointRows = [...pointsRes.rows];
-      if (tripClosedMs === null) {
-        // Un viaje todavía abierto al cerrar el tramo necesita puntos
-        // posteriores al corte para interpolar el borde de la pieza y para que
-        // classifyPreferred vea los vecinos de esos puntos.
-        const nextRes = await client.query<PointDbRow>(
-          `SELECT source, origin_time, lat, lng, valid
-             FROM telemetry_points
-            WHERE unit_id = $1
-              AND origin_time > $2
-            ORDER BY origin_time ASC, source ASC
-            LIMIT 20`,
-          [segment.unit_id, windowEnd],
-        );
-        pointRows.push(...nextRes.rows);
-      }
-      const points: FuelPoint[] = pointRows.map((row) => ({
-        source: row.source as FuelPoint['source'],
-        originTime: new Date(row.origin_time),
-        lat: Number(row.lat),
-        lng: Number(row.lng),
-        valid: row.valid,
-      }));
-      const distanceM = computeObservedDistance(points, pieceStart, pieceEnd);
-      pieces.push({
-        tripId: trip.id,
-        portion,
-        distanceM,
-        verdict: trip.verdict,
-      });
-    }
-
-    const totalDistance = pieces.reduce((sum, piece) => sum + piece.distanceM, 0);
-    const reasons: FuelSegmentReason[] = [];
-    if (pieces.length === 0) {
-      reasons.push({ code: 'sin_viajes', tripId: null, detail: null });
-    } else {
-      if (totalDistance === 0) {
-        reasons.push({ code: 'sin_km', tripId: null, detail: null });
-      }
-      for (const piece of pieces) {
-        if (piece.verdict === 'incompleto') {
-          reasons.push({ code: 'viaje_incompleto', tripId: piece.tripId, detail: null });
-        } else if (piece.verdict === 'excluido') {
-          reasons.push({ code: 'viaje_excluido', tripId: piece.tripId, detail: null });
-        } else if (piece.verdict === null) {
-          reasons.push({ code: 'viaje_sin_veredicto', tripId: piece.tripId, detail: null });
-        }
-      }
-    }
-    const completeness: FuelSegmentCompleteness =
-      reasons.length === 0 ? 'completo' : 'incompleto';
-
-    const totals = loadCents(segment.liters, segment.cost_mxn);
-    const attributed = distributeAttribution(
-      totals.litersCents,
-      totals.costCents,
-      pieces.map((piece) => ({
-        tripId: piece.tripId,
-        portion: piece.portion,
-        distanceM: piece.distanceM,
-      })),
-    );
-    const pieceByKey = new Map(
-      pieces.map((piece) => [`${piece.tripId}|${piece.portion}`, piece]),
-    );
-    const calculatedAt = new Date();
-
-    await client.query(`DELETE FROM fuel_segment_trips WHERE segment_id = $1`, [segment.id]);
-    for (const row of attributed) {
-      const piece = pieceByKey.get(`${row.tripId}|${row.portion}`)!;
-      await client.query(
-        `INSERT INTO fuel_segment_trips (
-           segment_id, trip_id, portion,
-           distance_observed_m, distance_estimated_m, distance_m,
-           estimated_gaps, unestimated_gaps, verdict,
-           share_ratio, liters_attributed, cost_mxn_attributed,
-           attribution_kind, calculated_at
-         )
-         VALUES (
-           $1, $2, $3,
-           $4, 0, $4,
-           '[]'::jsonb, '[]'::jsonb, $5,
-           $6, $7, $8,
-           'reparto_del_tramo', $9
-         )`,
-        [
-          segment.id,
-          row.tripId,
-          row.portion,
-          piece.distanceM,
-          piece.verdict,
-          row.shareRatio,
-          formatFuelDecimalCents(row.litersCents),
-          formatFuelDecimalCents(row.costCents),
-          calculatedAt,
-        ],
-      );
-    }
-
-    await client.query(
-      `UPDATE fuel_segments
-          SET observed_distance_m = $2,
-              estimated_distance_m = 0,
-              distance_m = $2,
-              completeness = $3,
-              incomplete_reasons = $4::jsonb,
-              calculated_at = $5,
-              updated_at = now()
-        WHERE id = $1 AND frozen_at IS NULL`,
-      [
-        segment.id,
-        totalDistance,
-        completeness,
-        JSON.stringify(reasons),
-        calculatedAt,
-      ],
-    );
-}
-
-export async function recalculateSegment(pool: Pool, segmentId: string): Promise<void> {
-  await withTransaction(pool, async (client) => {
-    await recalculateSegmentWithClient(client, segmentId);
-  });
-}
-
-export async function recalculateSegmentsWithClient(
-  client: DbClient,
-  segmentIds: string[],
-): Promise<void> {
-  const unique = [...new Set(segmentIds)];
-  for (const segmentId of unique) {
-    await recalculateSegmentWithClient(client, segmentId);
-  }
-}
-
-export async function recalculateSegments(pool: Pool, segmentIds: string[]): Promise<void> {
-  await withTransaction(pool, async (client) => {
-    await recalculateSegmentsWithClient(client, segmentIds);
-  });
-}
 
 export interface ListFuelSegmentsOptions {
   unitId?: string;
@@ -539,7 +335,31 @@ export async function listFuelSegments(
   );
   const hasMore = pageRes.rows.length > options.limit;
   const pageRows = hasMore ? pageRes.rows.slice(0, options.limit) : pageRes.rows;
-  const items = pageRows.map(mapSegmentSummary);
+  const comparisonBySegment = new Map<string, FuelSegmentComparison>();
+  if (pageRows.length > 0) {
+    const comparisonRes = await pool.query<ComparisonDbRow>(
+      `SELECT id,
+              segment_id,
+              version,
+              evaluated_at,
+              reference_l100km,
+              consumption_l100km,
+              deviation_pct,
+              is_complete,
+              incomplete_reasons,
+              is_current
+         FROM fuel_segment_comparisons
+        WHERE segment_id = ANY($1::uuid[])
+          AND is_current`,
+      [pageRows.map((row) => row.id)],
+    );
+    for (const row of comparisonRes.rows) {
+      comparisonBySegment.set(row.segment_id, mapComparison(row));
+    }
+  }
+  const items = pageRows.map((row) =>
+    mapSegmentSummary(row, comparisonBySegment.get(row.id) ?? null),
+  );
   const nextCursor = hasMore && pageRows.length > 0 ? pageRows[pageRows.length - 1]!.id : null;
   return { items, nextCursor };
 }
@@ -618,7 +438,7 @@ export async function loadFuelSegmentDetail(
   const segment = await loadSegmentRow(client, segmentId);
   if (!segment) segmentNotFound();
 
-  const [loads, tripsRes] = await Promise.all([
+  const [loads, tripsRes, comparisonRes] = await Promise.all([
     loadSegmentLoads(client, segment),
     client.query<SegmentTripRow>(
       `SELECT st.id,
@@ -643,10 +463,27 @@ export async function loadFuelSegmentDetail(
         ORDER BY t.started_at ASC NULLS LAST, t.trip_number ASC, st.id ASC`,
       [segment.id],
     ),
+    client.query<ComparisonDbRow>(
+      `SELECT id,
+              segment_id,
+              version,
+              evaluated_at,
+              reference_l100km,
+              consumption_l100km,
+              deviation_pct,
+              is_complete,
+              incomplete_reasons,
+              is_current
+         FROM fuel_segment_comparisons
+        WHERE segment_id = $1
+          AND is_current`,
+      [segment.id],
+    ),
   ]);
 
+  const comparisonRow = comparisonRes.rows[0];
   return {
-    segment: mapSegmentSummary(segment),
+    segment: mapSegmentSummary(segment, comparisonRow ? mapComparison(comparisonRow) : null),
     loads,
     trips: tripsRes.rows.map(mapTripAttribution),
   };

@@ -2153,6 +2153,11 @@ export const FUEL_SHARE_DECIMALS = 8;
 export const FUEL_DEVIATION_DECIMALS = 2;
 export const FUEL_PHOTO_MAX_BYTES = 5_242_880;
 export const FUEL_PHOTO_MEDIA_TYPES = ['image/jpeg', 'image/png', 'image/webp'] as const;
+export const FUEL_RECONCILE_INTERVAL_MINUTES = 5;
+export const FUEL_RECONCILE_BATCH_SIZE = 50;
+export const FUEL_RECONCILE_SEGMENT_IDS_MAX = 100;
+export const FUEL_GAP_RETRY_MINUTES = [15, 30, 60] as const;
+export const FUEL_GAP_RETRY_MAX_MINUTES = 60;
 
 /**
  * Las cantidades de combustible cruzan la API como cadenas decimales exactas
@@ -2609,3 +2614,30 @@ export const TripFuelAttributionParamsSchema = z.object({
   id: z.string().uuid('ID de viaje inválido.'),
 });
 export type TripFuelAttributionParams = z.infer<typeof TripFuelAttributionParamsSchema>;
+
+/* ------------------------------------------------------------------ *
+ * Combustible: reconciliación y huecos (E04-S3)
+ * ------------------------------------------------------------------ */
+
+export const ReconcileFuelRequestSchema = z.preprocess(
+  (value) => (value === null || value === undefined ? {} : value),
+  z
+    .object({
+      segmentIds: z
+        .array(z.string().uuid('ID de tramo inválido.'))
+        .min(1, 'Envía al menos un tramo.')
+        .max(100, 'Envía como máximo 100 tramos.')
+        .optional(),
+      includeFreeze: z.boolean().optional(),
+    })
+    .strict(),
+);
+export type ReconcileFuelRequest = z.infer<typeof ReconcileFuelRequestSchema>;
+
+export const ReconcileFuelResponseSchema = z.object({
+  recalculated: z.number().int().nonnegative(),
+  retried: z.number().int().nonnegative(),
+  frozen: z.number().int().nonnegative(),
+  failed: z.number().int().nonnegative(),
+});
+export type ReconcileFuelResponse = z.infer<typeof ReconcileFuelResponseSchema>;

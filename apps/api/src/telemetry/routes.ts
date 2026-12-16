@@ -41,6 +41,7 @@ import {
   storeQuarantine,
 } from '@geokontrol/telemetry';
 import { withTransaction } from '../db.js';
+import { enqueueFuelRecalcForPoint } from '@geokontrol/fuel';
 import { peekSession } from '../auth/session.js';
 import { startTripAndWarn } from '../dispatch/start-trip.js';
 import type { OsrmClient } from '../routing/osrm-client.js';
@@ -518,12 +519,16 @@ export async function telemetryRoutes(
         // registra y no cambia la respuesta del push.
         if (stored.outcome === 'accepted' && stored.unitId !== null && mapped.kind === 'event') {
           try {
-            await withTransaction(options.pool, (client) =>
-              recalculateVerdictsForPoint(client, {
+            await withTransaction(options.pool, async (client) => {
+              await recalculateVerdictsForPoint(client, {
                 unitId: stored.unitId!,
                 originTime: mapped.event.originTime,
-              }),
-            );
+              });
+              await enqueueFuelRecalcForPoint(client, {
+                unitId: stored.unitId!,
+                originTime: mapped.event.originTime,
+              });
+            });
           } catch (error) {
             request.log.warn(
               { err: error, unitId: stored.unitId },

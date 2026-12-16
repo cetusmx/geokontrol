@@ -48,6 +48,13 @@ export const SEGMENT_REASON_LABELS: Record<string, string> = {
   sin_consumo: 'Sin consumo calculable',
 };
 
+export const GAP_REASON_LABELS: Record<string, string> = {
+  sin_punto_antes: 'Hueco sin punto real antes',
+  sin_punto_despues: 'Hueco sin punto real después',
+  fuera_de_cobertura: 'Fuera de cobertura de ruteo',
+  ruteo_no_disponible: 'Ruteo no disponible: se reintenta',
+};
+
 export function formatBytes(bytes: number): string {
   if (bytes >= 1024 * 1024) return `${(bytes / (1024 * 1024)).toFixed(1)} MiB`;
   return `${(bytes / 1024).toFixed(0)} KB`;

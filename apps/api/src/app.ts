@@ -212,6 +212,7 @@ export async function buildApp(options: BuildAppOptions): Promise<FastifyInstanc
   await app.register(fuelRoutes, {
     pool: options.pool,
     appTimezone: options.appTimezone || process.env.APP_TIMEZONE || 'America/Mexico_City',
+    osrmClient,
   });
 
   await app.register(telemetryRoutes, {

@@ -297,7 +297,13 @@ describe.skipIf(!TEST_DB_URL)('PostgreSQL 18 integration suite — E04-S2 tramos
       completeness: 'completo',
       incompleteReasons: [],
       isFrozen: false,
-      comparison: null,
+      comparison: expect.objectContaining({
+        version: 1,
+        referenceL100km: null,
+        referenceKmPerL: null,
+        isComplete: false,
+        isCurrent: true,
+      }),
     });
     expect(summary.observedDistanceM).toBe(summary.distanceM);
     expect(summary.estimatedDistanceM).toBe(0);

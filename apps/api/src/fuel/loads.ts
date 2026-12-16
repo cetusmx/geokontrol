@@ -24,7 +24,7 @@ import {
 } from '@geokontrol/fuel';
 import { withTransaction, type DbClient } from '../db.js';
 import { validatePhoto } from './photo.js';
-import { recalculateSegmentsWithClient } from './segments.js';
+import { recalculateSegments, type FuelOsrmClient } from './reconciliation.js';
 
 export interface FuelAuthActor {
   id: string;
@@ -573,6 +573,7 @@ export async function createFuelLoad(
   input: {
     actor: FuelAuthActor;
     request: CreateFuelLoadRequest;
+    osrm: FuelOsrmClient;
   },
 ): Promise<FuelLoadDetail> {
   const { actor, request } = input;
@@ -624,11 +625,13 @@ export async function createFuelLoad(
     );
 
     const affectedSegmentIds = await rebuildUnitSegments(client, request.unitId);
-    await recalculateSegmentsWithClient(client, affectedSegmentIds);
-    return row.id;
+    return { id: row.id, affected: affectedSegmentIds };
   });
 
-  return loadFuelLoadDetail(pool, result);
+  // El recálculo consulta OSRM fuera de la transacción que escribe el tramo
+  // (`AD-50`); la captura ya quedó confirmada y el detalle devuelve su estado.
+  await recalculateSegments(pool, result.affected, input.osrm);
+  return loadFuelLoadDetail(pool, result.id);
 }
 
 async function loadAllUnitLoads(
@@ -865,9 +868,11 @@ export async function updateFuelLoad(
     loadId: string;
     actor: FuelAuthActor;
     request: UpdateFuelLoadRequest;
+    osrm: FuelOsrmClient;
   },
 ): Promise<FuelLoadDetail> {
   const { loadId, actor, request } = input;
+  let affectedSegments: string[] = [];
   const bodyKeys = Object.keys(request);
   if (bodyKeys.length === 0) {
     throw new AppError(
@@ -981,11 +986,13 @@ export async function updateFuelLoad(
     );
 
     if (metricsChanged) {
-      const affected = await rebuildUnitSegments(client, current.unit_id);
-      await recalculateSegmentsWithClient(client, affected);
+      affectedSegments = await rebuildUnitSegments(client, current.unit_id);
     }
   });
 
+  if (affectedSegments.length > 0) {
+    await recalculateSegments(pool, affectedSegments, input.osrm);
+  }
   return loadFuelLoadDetail(pool, loadId);
 }
 

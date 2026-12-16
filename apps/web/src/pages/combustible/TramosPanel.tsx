@@ -9,7 +9,7 @@ import {
 } from '@geokontrol/core';
 import { ApiError, api } from '../../lib/api.js';
 import { formatDateTime } from '../../lib/datetime.js';
-import { formatKm, formatMoney } from './format.js';
+import { SEGMENT_REASON_LABELS, formatKm, formatMoney } from './format.js';
 import { SegmentDetailDrawer } from './SegmentDetailDrawer.js';
 
 export interface TramosPanelProps {
@@ -162,6 +162,21 @@ function SegmentRow(props: {
         </td>
         <td className="px-3.5 py-2 align-middle text-[13px]">
           <SegmentStatusPills segment={segment} />
+          {!isOpen && segment.isFrozen && segment.frozenAt && (
+            <span className="mt-0.5 block text-[10.5px] text-[var(--ink-muted)]">
+              Firme desde <span className="tnum">{formatDateTime(segment.frozenAt)}</span>
+            </span>
+          )}
+          {!isOpen && segment.completeness === 'incompleto' && segment.incompleteReasons.length > 0 && (
+            <span className="mt-0.5 block text-[10.5px] text-[var(--warn-fg)]">
+              {segment.incompleteReasons
+                .map(
+                  (reason) =>
+                    reason.detail ?? SEGMENT_REASON_LABELS[reason.code] ?? reason.code,
+                )
+                .join(' · ')}
+            </span>
+          )}
         </td>
       </tr>
       {children}

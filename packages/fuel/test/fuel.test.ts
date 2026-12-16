@@ -3,9 +3,14 @@ import { formatFuelDecimalCents } from '@geokontrol/core';
 import {
   buildLoadSegmentAssignment,
   computeObservedDistance,
+  computePieceDistance,
+  computeSegmentComparison,
   deriveUnitSegments,
+  detectTripGaps,
   distributeAttribution,
+  fuelGapPairKey,
   l100kmToKmPerL,
+  type FuelGapCacheEntry,
   type FuelPoint,
   type SegmentLoadInput,
 } from '../src/index.js';
@@ -201,5 +206,308 @@ describe('E04-S2 @geokontrol/fuel — tramos, distancia y reparto', () => {
     expect(l100kmToKmPerL(10)).toBe('10.0000');
     expect(l100kmToKmPerL(null)).toBeNull();
     expect(l100kmToKmPerL(0)).toBeNull();
+  });
+});
+
+function gapPoint(id: string, minute: number, lat: number): FuelPoint {
+  return {
+    id,
+    source: 'localizador',
+    originTime: at(minute),
+    lat,
+    lng: -101.62,
+    valid: true,
+  };
+}
+
+describe('E04-S3 @geokontrol/fuel — huecos, estimación y comparación', () => {
+  it('estima con OSRM el hueco entre puntos reales y excluye la cuerda observada', async () => {
+    const points = [
+      gapPoint('p-0', 0, 21.1),
+      gapPoint('p-10', 10, 21.11),
+      gapPoint('p-35', 35, 21.13),
+    ];
+    const calls: Array<{ originLat: number; destLat: number }> = [];
+    const result = await computePieceDistance({
+      points,
+      tripStartedAt: at(0),
+      tripEnd: at(40),
+      pieceFrom: at(0),
+      pieceTo: at(40),
+      verdict: 'incompleto',
+      route: {
+        async route(input) {
+          calls.push({ originLat: input.originLat, destLat: input.destLat });
+          return { outcome: 'ruta_disponible', distanceMeters: 5000 };
+        },
+      },
+    });
+
+    expect(calls).toEqual([{ originLat: 21.11, destLat: 21.13 }]);
+    expect(result.estimatedGaps).toEqual([
+      {
+        fromAt: at(10).toISOString(),
+        toAt: at(35).toISOString(),
+        fromPointId: 'p-10',
+        fromOriginTime: at(10).toISOString(),
+        toPointId: 'p-35',
+        toOriginTime: at(35).toISOString(),
+        distanceM: 5000,
+        estimated: true,
+      },
+    ]);
+    expect(result.distanceEstimatedM).toBe(5000);
+    expect(result.distanceObservedM).toBe(
+      computeObservedDistance(points.slice(0, 2), at(0), at(10)),
+    );
+    expect(result.distanceM).toBe(result.distanceObservedM + 5000);
+    expect(result.cacheWrites).toHaveLength(1);
+    expect(result.cacheWrites[0]).toMatchObject({
+      fromPointId: 'p-10',
+      toPointId: 'p-35',
+      outcome: 'ruta_disponible',
+      distanceMeters: 5000,
+    });
+    expect(result.unestimatedGaps).toEqual([]);
+    expect(result.routeUnavailable).toBe(false);
+  });
+
+  it('un viaje completo no estima huecos y usa solo la distancia observada', async () => {
+    const points = [
+      gapPoint('p-0', 0, 21.1),
+      gapPoint('p-10', 10, 21.11),
+      gapPoint('p-35', 35, 21.13),
+    ];
+    let called = 0;
+    const result = await computePieceDistance({
+      points,
+      tripStartedAt: at(0),
+      tripEnd: at(40),
+      pieceFrom: at(0),
+      pieceTo: at(40),
+      verdict: 'completo',
+      route: {
+        async route() {
+          called += 1;
+          return { outcome: 'ruta_disponible', distanceMeters: 5000 };
+        },
+      },
+    });
+    expect(called).toBe(0);
+    expect(result.estimatedGaps).toEqual([]);
+    expect(result.unestimatedGaps).toEqual([]);
+    expect(result.distanceEstimatedM).toBe(0);
+    expect(result.distanceObservedM).toBe(computeObservedDistance(points, at(0), at(40)));
+    expect(result.distanceM).toBe(result.distanceObservedM);
+  });
+
+  it('parte la distancia estimada de un hueco entre las dos piezas por fracción temporal', async () => {
+    const points = [
+      gapPoint('p-0', 0, 21.1),
+      gapPoint('p-10', 10, 21.11),
+      gapPoint('p-35', 35, 21.13),
+    ];
+    const route = {
+      async route() {
+        return { outcome: 'ruta_disponible' as const, distanceMeters: 5000 };
+      },
+    };
+    const before = await computePieceDistance({
+      points,
+      tripStartedAt: at(0),
+      tripEnd: at(40),
+      pieceFrom: at(0),
+      pieceTo: at(22.5),
+      verdict: 'incompleto',
+      route,
+    });
+    const after = await computePieceDistance({
+      points,
+      tripStartedAt: at(0),
+      tripEnd: at(40),
+      pieceFrom: at(22.5),
+      pieceTo: at(40),
+      verdict: 'incompleto',
+      route,
+    });
+    expect(before.distanceEstimatedM).toBe(2500);
+    expect(after.distanceEstimatedM).toBe(2500);
+    expect(before.distanceEstimatedM + after.distanceEstimatedM).toBe(5000);
+    expect(before.estimatedGaps[0]?.distanceM).toBe(2500);
+    expect(after.estimatedGaps[0]?.distanceM).toBe(2500);
+  });
+
+  it('deja los huecos de borde sin estimar con su motivo y no llama OSRM', async () => {
+    let called = 0;
+    const route = {
+      async route() {
+        called += 1;
+        return { outcome: 'ruta_disponible' as const, distanceMeters: 1000 };
+      },
+    };
+    const leading = await computePieceDistance({
+      points: [gapPoint('p-25', 25, 21.1)],
+      tripStartedAt: at(0),
+      tripEnd: at(40),
+      pieceFrom: at(0),
+      pieceTo: at(40),
+      verdict: 'incompleto',
+      route,
+    });
+    expect(leading.unestimatedGaps).toEqual([
+      {
+        fromAt: at(0).toISOString(),
+        toAt: at(25).toISOString(),
+        reason: 'sin_punto_antes',
+        fromPointId: null,
+        toPointId: 'p-25',
+      },
+      {
+        fromAt: at(25).toISOString(),
+        toAt: at(40).toISOString(),
+        reason: 'sin_punto_despues',
+        fromPointId: 'p-25',
+        toPointId: null,
+      },
+    ]);
+    expect(leading.distanceEstimatedM).toBe(0);
+
+    const trailing = await computePieceDistance({
+      points: [gapPoint('p-0', 0, 21.1)],
+      tripStartedAt: at(0),
+      tripEnd: at(40),
+      pieceFrom: at(0),
+      pieceTo: at(40),
+      verdict: null,
+      route,
+    });
+    expect(trailing.unestimatedGaps).toEqual([
+      {
+        fromAt: at(0).toISOString(),
+        toAt: at(40).toISOString(),
+        reason: 'sin_punto_despues',
+        fromPointId: 'p-0',
+        toPointId: null,
+      },
+    ]);
+    expect(called).toBe(0);
+
+    const detected = detectTripGaps([gapPoint('p-0', 0, 21.1)], at(0), at(40));
+    expect(detected).toHaveLength(1);
+    expect(detected[0]?.boundaryReason).toBe('sin_punto_despues');
+  });
+
+  it('cachea ruta_disponible y fuera_de_cobertura, no cachea ruteo_no_disponible y corta las llamadas restantes', async () => {
+    const points = [
+      gapPoint('p-0', 0, 21.1),
+      gapPoint('p-10', 10, 21.11),
+      gapPoint('p-35', 35, 21.13),
+      gapPoint('p-40', 40, 21.14),
+      gapPoint('p-45', 45, 21.15),
+      gapPoint('p-70', 70, 21.16),
+      gapPoint('p-80', 80, 21.17),
+    ];
+    const cacheKey = fuelGapPairKey('p-10', at(10), 'p-35', at(35));
+    const cached = new Map<string, FuelGapCacheEntry>([
+      [cacheKey, { outcome: 'ruta_disponible', distanceMeters: 4200 }],
+    ]);
+    let calls = 0;
+    const cachedResult = await computePieceDistance({
+      points,
+      tripStartedAt: at(0),
+      tripEnd: at(80),
+      pieceFrom: at(0),
+      pieceTo: at(80),
+      verdict: 'incompleto',
+      cachedGaps: cached,
+      route: {
+        async route() {
+          calls += 1;
+          return { outcome: 'fuera_de_cobertura', distanceMeters: null };
+        },
+      },
+    });
+    expect(cachedResult.estimatedGaps[0]?.distanceM).toBe(4200);
+    expect(cachedResult.unestimatedGaps.some((gap) => gap.reason === 'fuera_de_cobertura')).toBe(
+      true,
+    );
+    expect(calls).toBe(1);
+
+    let failedCalls = 0;
+    const failed = await computePieceDistance({
+      points,
+      tripStartedAt: at(0),
+      tripEnd: at(80),
+      pieceFrom: at(0),
+      pieceTo: at(80),
+      verdict: 'incompleto',
+      route: {
+        async route() {
+          failedCalls += 1;
+          return { outcome: 'ruteo_no_disponible', distanceMeters: null };
+        },
+      },
+    });
+    expect(failedCalls).toBe(1);
+    expect(failed.routeUnavailable).toBe(true);
+    expect(failed.cacheWrites).toEqual([]);
+    expect(
+      failed.unestimatedGaps.filter((gap) => gap.reason === 'ruteo_no_disponible').length,
+    ).toBeGreaterThanOrEqual(2);
+  });
+
+  it('calcula consumo, desviación y motivos de la comparación vigente', () => {
+    const complete = computeSegmentComparison({
+      liters: '8.00',
+      distanceM: 100_000,
+      completeness: 'completo',
+      incompleteReasons: [],
+      referenceL100km: '10.00',
+    });
+    expect(complete).toEqual({
+      referenceL100km: '10.00',
+      consumptionL100km: '8.0000',
+      deviationPct: '-20.00',
+      isComplete: true,
+      incompleteReasons: [],
+    });
+
+    const noReference = computeSegmentComparison({
+      liters: '8.00',
+      distanceM: 100_000,
+      completeness: 'completo',
+      incompleteReasons: [],
+      referenceL100km: null,
+    });
+    expect(noReference.isComplete).toBe(false);
+    expect(noReference.deviationPct).toBeNull();
+    expect(noReference.incompleteReasons).toEqual([
+      { code: 'sin_referencia', tripId: null, detail: null },
+    ]);
+
+    const incomplete = computeSegmentComparison({
+      liters: '8.00',
+      distanceM: 100_000,
+      completeness: 'incompleto',
+      incompleteReasons: [{ code: 'viaje_incompleto', tripId: 't1', detail: null }],
+      referenceL100km: '10.00',
+    });
+    expect(incomplete.isComplete).toBe(false);
+    expect(incomplete.deviationPct).toBeNull();
+    expect(incomplete.consumptionL100km).toBe('8.0000');
+    expect(incomplete.incompleteReasons[0]?.code).toBe('viaje_incompleto');
+
+    const noConsumption = computeSegmentComparison({
+      liters: '8.00',
+      distanceM: 0,
+      completeness: 'incompleto',
+      incompleteReasons: [{ code: 'sin_km', tripId: null, detail: null }],
+      referenceL100km: '10.00',
+    });
+    expect(noConsumption.consumptionL100km).toBeNull();
+    expect(noConsumption.incompleteReasons.map((reason) => reason.code)).toEqual([
+      'sin_km',
+      'sin_consumo',
+    ]);
   });
 });

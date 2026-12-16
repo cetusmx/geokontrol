@@ -14,6 +14,8 @@ import {
   FuelSegmentIdParamsSchema,
   FuelSegmentListQuerySchema,
   FuelSegmentListResponseSchema,
+  ReconcileFuelRequestSchema,
+  ReconcileFuelResponseSchema,
   TripFuelAttributionParamsSchema,
   TripFuelAttributionSchema,
   UpdateFuelLoadRequestSchema,
@@ -38,10 +40,12 @@ import {
   photoTooLargeError,
   photoUnsupportedTypeError,
 } from './photo.js';
+import { reconcileFuel, type FuelOsrmClient } from './reconciliation.js';
 
 export interface FuelRoutesOptions {
   pool: Pool;
   appTimezone: string;
+  osrmClient: FuelOsrmClient;
 }
 
 function isPhotoMediaType(value: string): value is FuelPhotoMediaType {
@@ -122,6 +126,7 @@ export async function fuelRoutes(
       const detail = await createFuelLoad(options.pool, {
         actor: { id: actor.id, fullName: actor.fullName },
         request: request.body,
+        osrm: options.osrmClient,
       });
       return reply.status(201).send(detail);
     },
@@ -157,6 +162,7 @@ export async function fuelRoutes(
         loadId: request.params.id.toLowerCase(),
         actor: { id: actor.id, fullName: actor.fullName },
         request: request.body,
+        osrm: options.osrmClient,
       });
     },
   );
@@ -257,6 +263,23 @@ export async function fuelRoutes(
     },
     async (request) => {
       return loadTripFuelAttribution(options.pool, request.params.id.toLowerCase());
+    },
+  );
+
+  // Costura interna de E04: la llama `apps/worker` cada 5 min con
+  // `X-Internal-Token`; nunca por cookie ni por URL y sin tocar el contrato
+  // interno `start-by-unit` de E02 (AD-49, AD-50).
+  app.post(
+    '/api/v1/internal/fuel/reconcile',
+    {
+      config: { auth: 'internal' },
+      schema: {
+        body: ReconcileFuelRequestSchema,
+        response: { 200: ReconcileFuelResponseSchema },
+      },
+    },
+    async (request) => {
+      return reconcileFuel(options.pool, options.osrmClient, request.body ?? {});
     },
   );
 

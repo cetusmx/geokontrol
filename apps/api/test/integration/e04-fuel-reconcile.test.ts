@@ -1,0 +1,878 @@
+import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import type { FastifyInstance } from 'fastify';
+import type { Pool } from 'pg';
+import {
+  formatFuelDecimalCents,
+  parseFuelDecimalCents,
+  type FuelLoadDetail,
+  type FuelSegmentDetail,
+  type FuelSegmentSummary,
+  type ReconcileFuelResponse,
+} from '@geokontrol/core';
+import { l100kmToKmPerL } from '@geokontrol/fuel';
+import { haversineMeters, ensureTelemetryPartitions } from '@geokontrol/telemetry';
+import { runFuelReconcileCheck } from '../../../worker/src/daily.js';
+import {
+  TEST_DB_URL,
+  cookieFor,
+  createIntegrationEnvironment,
+  createSessionUser,
+  insertPoint,
+  type IntegrationEnvironment,
+} from '../support/index.js';
+
+const INTERNAL_TOKEN = 'itest-internal-token';
+
+function osrmOk(distanceMeters: number): Promise<Response> {
+  return Promise.resolve(
+    new Response(
+      JSON.stringify({
+        code: 'Ok',
+        routes: [{ duration: 1200, distance: distanceMeters }],
+        waypoints: [{ distance: 5 }, { distance: 6 }],
+      }),
+      { status: 200 },
+    ),
+  );
+}
+
+describe.skipIf(!TEST_DB_URL)(
+  'PostgreSQL 18 integration suite — E04-S3 huecos, reconciliación y congelamiento',
+  () => {
+    let env!: IntegrationEnvironment;
+    let pool: Pool;
+    let app: FastifyInstance;
+
+    let supervisorId: string;
+    let supervisorCookie: ReturnType<typeof cookieFor>;
+    let operatorId: string;
+    let tripCounter = 0;
+
+    beforeAll(async () => {
+      env = await createIntegrationEnvironment();
+      pool = env.pool;
+      app = env.app;
+
+      const client = await pool.connect();
+      try {
+        await ensureTelemetryPartitions(client, { now: new Date(), ahead: 3 });
+      } finally {
+        client.release();
+      }
+
+      const supervisor = await createSessionUser(pool, {
+        username: 's.reconcilia',
+        fullName: 'Supervisora Reconciliación',
+        role: 'supervisor',
+        password: 'ReconciliaPass123!',
+      });
+      supervisorId = supervisor.userId;
+      supervisorCookie = cookieFor(supervisor.cookie);
+
+      operatorId = (
+        await pool.query<{ id: string }>(
+          `INSERT INTO operators (full_name, created_by, updated_by)
+           VALUES ('Operador Reconciliación', $1, $1) RETURNING id`,
+          [supervisorId],
+        )
+      ).rows[0]!.id;
+    }, 120_000);
+
+    beforeEach(() => {
+      env.osrmMockHandler = () => osrmOk(1000);
+    });
+
+    afterAll(async () => {
+      await pool
+        ?.query(`UPDATE company_settings SET verdict_reconciliation_hours = 72 WHERE id = 1`)
+        .catch(() => undefined);
+      await env?.close();
+    }, 30_000);
+
+    async function makeUnit(code: string, reference: string | null = null): Promise<string> {
+      const unitId = (
+        await pool.query<{ id: string }>(
+          `INSERT INTO units (code, plate, created_by, updated_by)
+           VALUES ($1, $2, $3, $3) RETURNING id`,
+          [code, `${code}-PL`, supervisorId],
+        )
+      ).rows[0]!.id;
+      if (reference !== null) {
+        await pool.query(
+          `UPDATE units
+              SET fuel_reference_l100km = $2,
+                  fuel_reference_updated_by = $3,
+                  fuel_reference_updated_at = now()
+            WHERE id = $1`,
+          [unitId, reference, supervisorId],
+        );
+      }
+      return unitId;
+    }
+
+    async function createLoad(payload: Record<string, unknown>) {
+      return app.inject({
+        method: 'POST',
+        url: '/api/v1/fuel/loads',
+        cookies: supervisorCookie,
+        payload,
+      });
+    }
+
+    async function insertTrip(input: {
+      unitId: string;
+      startedAt: Date;
+      closedAt: Date | null;
+      status?: 'cerrado' | 'en_curso' | 'asignado' | 'cancelado';
+    }): Promise<string> {
+      tripCounter += 1;
+      const status = input.status ?? 'cerrado';
+      return (
+        await pool.query<{ id: string }>(
+          `INSERT INTO trips (
+             operational_date, trip_number, unit_id, operator_id, status,
+             planned_departure_at, planned_return_at, started_at, closed_at,
+             created_by, updated_by
+           )
+           VALUES ('2026-12-20', $1, $2, $3, $4, $5, $6, $5, $6, $7, $7)
+           RETURNING id`,
+          [
+            tripCounter,
+            input.unitId,
+            operatorId,
+            status,
+            input.startedAt,
+            input.closedAt,
+            supervisorId,
+          ],
+        )
+      ).rows[0]!.id;
+    }
+
+    async function insertVerdict(
+      tripId: string,
+      verdict: 'completo' | 'incompleto' | 'excluido',
+      options: { frozenAt?: Date; exclusionReason?: string } = {},
+    ): Promise<void> {
+      await pool.query(
+        `INSERT INTO trip_verdicts (
+           trip_id, verdict, coverage_ratio, threshold, rule_version, evidence,
+           evaluated_at, frozen_at, excluded_by, exclusion_reason
+         )
+         VALUES ($1, $2, 1.0000, 0.8000, 1, '{}'::jsonb, $3, $4, NULL, $5)`,
+        [
+          tripId,
+          verdict,
+          new Date(),
+          verdict === 'excluido' ? (options.frozenAt ?? new Date()) : (options.frozenAt ?? null),
+          verdict === 'excluido' ? (options.exclusionReason ?? 'cancelado') : null,
+        ],
+      );
+    }
+
+    async function addPoint(
+      unitId: string,
+      at: Date,
+      lat: number,
+      lng = -101.62,
+    ): Promise<string> {
+      return insertPoint(pool, { unitId, at, lat, lng });
+    }
+
+    function at(baseMs: number, minutes: number): Date {
+      return new Date(baseMs + minutes * 60_000);
+    }
+
+    function futureBase(offsetHours = 0): number {
+      return Date.now() + (24 + offsetHours) * 3_600_000;
+    }
+
+    function cents(value: string): bigint {
+      const parsed = parseFuelDecimalCents(value);
+      if (parsed === null) throw new Error(`decimal inválido: ${value}`);
+      return parsed;
+    }
+
+    async function getSegmentDetail(segmentId: string): Promise<FuelSegmentDetail> {
+      const res = await app.inject({
+        method: 'GET',
+        url: `/api/v1/fuel/segments/${segmentId}`,
+        cookies: supervisorCookie,
+      });
+      expect(res.statusCode, res.body).toBe(200);
+      return res.json() as FuelSegmentDetail;
+    }
+
+    async function getSegmentSummary(segmentId: string): Promise<FuelSegmentSummary> {
+      const res = await app.inject({
+        method: 'GET',
+        url: `/api/v1/fuel/segments/${segmentId}`,
+        cookies: supervisorCookie,
+      });
+      expect(res.statusCode, res.body).toBe(200);
+      return (res.json() as FuelSegmentDetail).segment;
+    }
+
+    async function reconcile(body: Record<string, unknown> = {}) {
+      return app.inject({
+        method: 'POST',
+        url: '/api/v1/internal/fuel/reconcile',
+        headers: { 'x-internal-token': INTERNAL_TOKEN },
+        payload: body,
+      });
+    }
+
+    async function insertPastLoadsAndSegment(input: {
+      unitId: string;
+      openedAt: Date;
+      closedAt: Date;
+      liters?: string;
+      costMxn?: string;
+    }): Promise<string> {
+      const opened = (
+        await pool.query<{ id: string }>(
+          `INSERT INTO fuel_loads (
+             unit_id, occurred_at, captured_at, captured_by, liters, cost_mxn, is_full, version
+           )
+           VALUES ($1, $2, $2, $3, 20.00, 500.00, true, 1) RETURNING id`,
+          [input.unitId, input.openedAt, supervisorId],
+        )
+      ).rows[0]!.id;
+      const closed = (
+        await pool.query<{ id: string }>(
+          `INSERT INTO fuel_loads (
+             unit_id, occurred_at, captured_at, captured_by, liters, cost_mxn, is_full, version
+           )
+           VALUES ($1, $2, $2, $3, $4, $5, true, 1) RETURNING id`,
+          [input.unitId, input.closedAt, supervisorId, input.liters ?? '20.00', input.costMxn ?? '500.00'],
+        )
+      ).rows[0]!.id;
+      return (
+        await pool.query<{ id: string }>(
+          `INSERT INTO fuel_segments (
+             unit_id, opened_by_load_id, closed_by_load_id, opened_at, closed_at,
+             status, liters, cost_mxn
+           )
+           VALUES ($1, $2, $3, $4, $5, 'cerrado', $6, $7)
+           RETURNING id`,
+          [
+            input.unitId,
+            opened,
+            closed,
+            input.openedAt,
+            input.closedAt,
+            input.liters ?? '20.00',
+            input.costMxn ?? '500.00',
+          ],
+        )
+      ).rows[0]!.id;
+    }
+
+    it('un viaje incompleto estima el hueco con OSRM, excluye la cuerda y guarda caché', async () => {
+      const unitId = await makeUnit('R-U1');
+      const base = futureBase(0);
+      const trip = await insertTrip({
+        unitId,
+        startedAt: at(base, 10),
+        closedAt: at(base, 50),
+      });
+      await insertVerdict(trip, 'incompleto');
+
+      const p1 = await addPoint(unitId, at(base, 10), 21.1);
+      const p2 = await addPoint(unitId, at(base, 20), 21.11);
+      const p3 = await addPoint(unitId, at(base, 45), 21.13);
+
+      let calls = 0;
+      env.osrmMockHandler = () => {
+        calls += 1;
+        return osrmOk(4321);
+      };
+
+      expect(
+        (
+          await createLoad({
+            unitId,
+            liters: '20.00',
+            costMxn: '500.00',
+            isFull: true,
+            occurredAt: at(base, 0).toISOString(),
+          })
+        ).statusCode,
+      ).toBe(201);
+      const closing = await createLoad({
+        unitId,
+        liters: '20.00',
+        costMxn: '500.00',
+        isFull: true,
+        occurredAt: at(base, 60).toISOString(),
+      });
+      expect(closing.statusCode, closing.body).toBe(201);
+      const segmentId = (closing.json() as FuelLoadDetail).load.segmentId!;
+
+      const detail = await getSegmentDetail(segmentId);
+      expect(calls).toBe(1);
+      expect(detail.trips).toHaveLength(1);
+      const piece = detail.trips[0]!;
+      const expectedObserved = Math.round(
+        haversineMeters({ lat: 21.1, lng: -101.62 }, { lat: 21.11, lng: -101.62 }),
+      );
+      expect(piece.verdict).toBe('incompleto');
+      expect(piece.distanceObservedM).toBe(expectedObserved);
+      expect(piece.distanceEstimatedM).toBe(4321);
+      expect(piece.distanceM).toBe(expectedObserved + 4321);
+      expect(piece.estimatedGaps).toEqual([
+        {
+          fromAt: at(base, 20).toISOString(),
+          toAt: at(base, 45).toISOString(),
+          fromPointId: p2,
+          fromOriginTime: at(base, 20).toISOString(),
+          toPointId: p3,
+          toOriginTime: at(base, 45).toISOString(),
+          distanceM: 4321,
+          estimated: true,
+        },
+      ]);
+      expect(piece.unestimatedGaps).toEqual([]);
+      expect(piece.attributionKind).toBe('reparto_del_tramo');
+      expect(p1).toBeTruthy();
+
+      expect(detail.segment.observedDistanceM).toBe(expectedObserved);
+      expect(detail.segment.estimatedDistanceM).toBe(4321);
+      expect(detail.segment.distanceM).toBe(expectedObserved + 4321);
+      expect(detail.segment.completeness).toBe('incompleto');
+      expect(detail.segment.incompleteReasons).toEqual([
+        { code: 'viaje_incompleto', tripId: trip, detail: null },
+      ]);
+      const litersSum = detail.trips.reduce(
+        (sum, item) => sum + cents(item.litersAttributed),
+        0n,
+      );
+      expect(formatFuelDecimalCents(litersSum)).toBe('20.00');
+
+      const cached = await pool.query<{ outcome: string; distance_m: number }>(
+        `SELECT outcome, distance_m FROM fuel_gap_estimates
+          WHERE from_point_id = $1 AND to_point_id = $2`,
+        [p2, p3],
+      );
+      expect(cached.rows).toEqual([{ outcome: 'ruta_disponible', distance_m: 4321 }]);
+
+      // El reintento posterior usa la caché y no vuelve a consultar OSRM.
+      const again = await reconcile({ segmentIds: [segmentId], includeFreeze: false });
+      expect(again.statusCode, again.body).toBe(200);
+      expect(calls).toBe(1);
+    });
+
+    it('un viaje completo no estima huecos y parte el estimado cuando el corte cae dentro', async () => {
+      const completeUnit = await makeUnit('R-U2');
+      const base = futureBase(5);
+      const completeTrip = await insertTrip({
+        unitId: completeUnit,
+        startedAt: at(base, 10),
+        closedAt: at(base, 50),
+      });
+      await insertVerdict(completeTrip, 'completo');
+      await addPoint(completeUnit, at(base, 10), 21.1);
+      await addPoint(completeUnit, at(base, 20), 21.11);
+      await addPoint(completeUnit, at(base, 45), 21.13);
+
+      let calls = 0;
+      env.osrmMockHandler = () => {
+        calls += 1;
+        return osrmOk(9999);
+      };
+      await createLoad({
+        unitId: completeUnit,
+        liters: '20.00',
+        costMxn: '500.00',
+        isFull: true,
+        occurredAt: at(base, 0).toISOString(),
+      });
+      const completeClosing = await createLoad({
+        unitId: completeUnit,
+        liters: '20.00',
+        costMxn: '500.00',
+        isFull: true,
+        occurredAt: at(base, 60).toISOString(),
+      });
+      const completeSegment = (completeClosing.json() as FuelLoadDetail).load.segmentId!;
+      const completeDetail = await getSegmentDetail(completeSegment);
+      expect(calls).toBe(0);
+      expect(completeDetail.trips[0]!.distanceEstimatedM).toBe(0);
+      expect(completeDetail.trips[0]!.estimatedGaps).toEqual([]);
+      expect(completeDetail.trips[0]!.distanceObservedM).toBe(
+        completeDetail.trips[0]!.distanceM,
+      );
+      expect(completeDetail.segment.completeness).toBe('completo');
+
+      // Corte de una llena dentro del hueco estimado del viaje incompleto.
+      const splitUnit = await makeUnit('R-U3');
+      const splitBase = futureBase(10);
+      const splitTrip = await insertTrip({
+        unitId: splitUnit,
+        startedAt: at(splitBase, 10),
+        closedAt: at(splitBase, 100),
+      });
+      await insertVerdict(splitTrip, 'incompleto');
+      await addPoint(splitUnit, at(splitBase, 10), 21.1);
+      await addPoint(splitUnit, at(splitBase, 20), 21.11);
+      await addPoint(splitUnit, at(splitBase, 50), 21.13);
+      await addPoint(splitUnit, at(splitBase, 60), 21.14);
+      await addPoint(splitUnit, at(splitBase, 75), 21.145);
+      await addPoint(splitUnit, at(splitBase, 80), 21.15);
+      await addPoint(splitUnit, at(splitBase, 95), 21.16);
+
+      env.osrmMockHandler = () => osrmOk(3000);
+      await createLoad({
+        unitId: splitUnit,
+        liters: '20.00',
+        costMxn: '500.00',
+        isFull: true,
+        occurredAt: at(splitBase, 0).toISOString(),
+      });
+      const cut1 = await createLoad({
+        unitId: splitUnit,
+        liters: '25.00',
+        costMxn: '625.00',
+        isFull: true,
+        occurredAt: at(splitBase, 35).toISOString(),
+      });
+      const segment1 = (cut1.json() as FuelLoadDetail).load.segmentId!;
+      const cut2 = await createLoad({
+        unitId: splitUnit,
+        liters: '30.00',
+        costMxn: '750.00',
+        isFull: true,
+        occurredAt: at(splitBase, 90).toISOString(),
+      });
+      const segment2 = (cut2.json() as FuelLoadDetail).load.segmentId!;
+      const detail1 = await getSegmentDetail(segment1);
+      const detail2 = await getSegmentDetail(segment2);
+      expect(detail1.trips[0]!.distanceEstimatedM).toBe(1500);
+      expect(detail2.trips[0]!.distanceEstimatedM).toBe(1500);
+      expect(detail1.trips[0]!.estimatedGaps[0]?.distanceM).toBe(1500);
+      expect(detail2.trips[0]!.estimatedGaps[0]?.distanceM).toBe(1500);
+    });
+
+    it('marca huecos sin punto o fuera de cobertura con 0 km y conserva atribuciones y comparación incompleta', async () => {
+      const unitId = await makeUnit('R-U4', '8.20');
+      const base = futureBase(15);
+      const trip = await insertTrip({
+        unitId,
+        startedAt: at(base, 10),
+        closedAt: at(base, 50),
+      });
+      await insertVerdict(trip, 'incompleto');
+      await addPoint(unitId, at(base, 10), 21.1);
+      await addPoint(unitId, at(base, 20), 21.11);
+      await addPoint(unitId, at(base, 45), 21.13);
+
+      env.osrmMockHandler = () =>
+        Promise.resolve(new Response(JSON.stringify({ code: 'NoRoute' }), { status: 400 }));
+      await createLoad({
+        unitId,
+        liters: '20.00',
+        costMxn: '500.00',
+        isFull: true,
+        occurredAt: at(base, 0).toISOString(),
+      });
+      const closing = await createLoad({
+        unitId,
+        liters: '20.00',
+        costMxn: '500.00',
+        isFull: true,
+        occurredAt: at(base, 60).toISOString(),
+      });
+      const segmentId = (closing.json() as FuelLoadDetail).load.segmentId!;
+      const detail = await getSegmentDetail(segmentId);
+      expect(detail.trips[0]!.verdict).toBe('incompleto');
+      expect(detail.trips[0]!.estimatedGaps).toEqual([]);
+      expect(detail.trips[0]!.unestimatedGaps).toEqual([
+        expect.objectContaining({ reason: 'fuera_de_cobertura' }),
+      ]);
+      expect(detail.trips[0]!.distanceEstimatedM).toBe(0);
+      expect(detail.segment.completeness).toBe('incompleto');
+      expect(detail.segment.incompleteReasons).toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({ code: 'hueco_sin_estimar', tripId: trip }),
+          expect.objectContaining({ code: 'viaje_incompleto', tripId: trip }),
+        ]),
+      );
+      expect(detail.segment.comparison).not.toBeNull();
+      expect(detail.segment.comparison?.isComplete).toBe(false);
+      expect(detail.segment.comparison?.deviationPct).toBeNull();
+      expect(detail.trips).toHaveLength(1);
+      expect(detail.trips[0]!.attributionKind).toBe('reparto_del_tramo');
+
+      // Fuera de cobertura se cachea con distance null.
+      const cached = await pool.query<{ outcome: string; distance_m: number | null }>(
+        `SELECT outcome, distance_m FROM fuel_gap_estimates
+          WHERE from_point_id = ANY($1::uuid[])`,
+        [
+          (
+            await pool.query<{ id: string }>(
+              `SELECT id FROM telemetry_points WHERE unit_id = $1 ORDER BY origin_time`,
+              [unitId],
+            )
+          ).rows.map((row) => row.id),
+        ],
+      );
+      expect(cached.rows).toEqual([{ outcome: 'fuera_de_cobertura', distance_m: null }]);
+    });
+
+    it('reintenta OSRM con espera creciente, cachea éxitos y limpia la cola al reconciliar', async () => {
+      const unitId = await makeUnit('R-U5');
+      const base = futureBase(20);
+      const trip = await insertTrip({
+        unitId,
+        startedAt: at(base, 10),
+        closedAt: at(base, 50),
+      });
+      await insertVerdict(trip, 'incompleto');
+      await addPoint(unitId, at(base, 10), 21.1);
+      await addPoint(unitId, at(base, 20), 21.11);
+      await addPoint(unitId, at(base, 45), 21.13);
+
+      env.osrmMockHandler = () => Promise.resolve(new Response('{}', { status: 500 }));
+      await createLoad({
+        unitId,
+        liters: '20.00',
+        costMxn: '500.00',
+        isFull: true,
+        occurredAt: at(base, 0).toISOString(),
+      });
+      const closing = await createLoad({
+        unitId,
+        liters: '20.00',
+        costMxn: '500.00',
+        isFull: true,
+        occurredAt: at(base, 60).toISOString(),
+      });
+      const segmentId = (closing.json() as FuelLoadDetail).load.segmentId!;
+
+      const queueRow = await pool.query<{
+        reason: string;
+        attempts: number;
+        last_error: string | null;
+        delay_minutes: string;
+      }>(
+        `SELECT reason, attempts, last_error,
+                EXTRACT(EPOCH FROM (next_attempt_at - requested_at)) / 60 AS delay_minutes
+           FROM fuel_segment_recalc_requests WHERE segment_id = $1`,
+        [segmentId],
+      );
+      expect(queueRow.rows[0]).toMatchObject({
+        reason: 'reintento_osrm',
+        attempts: 1,
+        last_error: 'ruteo_no_disponible',
+      });
+      expect(Number(queueRow.rows[0]!.delay_minutes)).toBe(15);
+
+      // 401 sin token interno.
+      const unauthorized = await app.inject({
+        method: 'POST',
+        url: '/api/v1/internal/fuel/reconcile',
+        payload: {},
+      });
+      expect(unauthorized.statusCode).toBe(401);
+      expect(unauthorized.json().code).toBe('UNAUTHORIZED');
+
+      env.osrmMockHandler = () => osrmOk(2500);
+      const retried = await reconcile({ segmentIds: [segmentId], includeFreeze: false });
+      expect(retried.statusCode, retried.body).toBe(200);
+      expect(retried.json()).toMatchObject({ recalculated: 1, retried: 0 });
+      const afterRetry = await getSegmentDetail(segmentId);
+      expect(afterRetry.trips[0]!.distanceEstimatedM).toBe(2500);
+      expect(afterRetry.segment.completeness).toBe('incompleto');
+      expect(afterRetry.segment.incompleteReasons.some((r) => r.code === 'hueco_sin_estimar')).toBe(
+        false,
+      );
+      expect(afterRetry.segment.incompleteReasons.some((r) => r.code === 'viaje_incompleto')).toBe(
+        true,
+      );
+      const queueAfter = await pool.query(
+        `SELECT 1 FROM fuel_segment_recalc_requests WHERE segment_id = $1`,
+        [segmentId],
+      );
+      expect(queueAfter.rows).toHaveLength(0);
+    });
+
+    it('recalcula la comparación vigente, congela elegibles y bloquea cambios posteriores', async () => {
+      const unitId = await makeUnit('R-U6', '8.20');
+      const base = futureBase(25);
+      const trip = await insertTrip({
+        unitId,
+        startedAt: at(base, 10),
+        closedAt: at(base, 40),
+      });
+      await insertVerdict(trip, 'completo');
+      await addPoint(unitId, at(base, 10), 21.1);
+      await addPoint(unitId, at(base, 40), 21.12);
+      await createLoad({
+        unitId,
+        liters: '20.00',
+        costMxn: '500.00',
+        isFull: true,
+        occurredAt: at(base, 0).toISOString(),
+      });
+      const closing = await createLoad({
+        unitId,
+        liters: '8.00',
+        costMxn: '200.00',
+        isFull: true,
+        occurredAt: at(base, 60).toISOString(),
+      });
+      const segmentId = (closing.json() as FuelLoadDetail).load.segmentId!;
+
+      const first = await getSegmentSummary(segmentId);
+      expect(first.comparison).toMatchObject({
+        version: 1,
+        referenceL100km: '8.20',
+        referenceKmPerL: l100kmToKmPerL('8.20'),
+        isComplete: true,
+        isCurrent: true,
+      });
+      expect(first.comparison?.consumptionL100km).toMatch(/^\d+\.\d{4}$/);
+      expect(first.comparison?.deviationPct).toMatch(/^-?\d+\.\d{2}$/);
+
+      const recalc1 = await reconcile({ segmentIds: [segmentId], includeFreeze: false });
+      expect(recalc1.statusCode, recalc1.body).toBe(200);
+      expect(recalc1.json()).toMatchObject({ recalculated: 1, frozen: 0 });
+      const summary2 = await getSegmentSummary(segmentId);
+      expect(summary2.comparison?.version).toBe(2);
+      const recalc2 = await reconcile({ segmentIds: [segmentId], includeFreeze: false });
+      expect(recalc2.json()).toMatchObject({ recalculated: 1 });
+      const detail3 = await getSegmentDetail(segmentId);
+      expect(detail3.segment.comparison?.version).toBe(3);
+      const versions = await pool.query<{ version: number; is_current: boolean }>(
+        `SELECT version, is_current FROM fuel_segment_comparisons
+          WHERE segment_id = $1 ORDER BY version`,
+        [segmentId],
+      );
+      expect(versions.rows.map((row) => row.is_current)).toEqual([false, false, true]);
+      expect(versions.rows).toHaveLength(3);
+
+      // La unidad sin referencia deja la comparación incompleta con motivo.
+      const noRefUnit = await makeUnit('R-U7', null);
+      const noRefTrip = await insertTrip({
+        unitId: noRefUnit,
+        startedAt: at(base, 10),
+        closedAt: at(base, 40),
+      });
+      await insertVerdict(noRefTrip, 'completo');
+      await addPoint(noRefUnit, at(base, 10), 21.1);
+      await addPoint(noRefUnit, at(base, 40), 21.12);
+      await createLoad({
+        unitId: noRefUnit,
+        liters: '20.00',
+        costMxn: '500.00',
+        isFull: true,
+        occurredAt: at(base, 0).toISOString(),
+      });
+      const noRefClosing = await createLoad({
+        unitId: noRefUnit,
+        liters: '8.00',
+        costMxn: '200.00',
+        isFull: true,
+        occurredAt: at(base, 60).toISOString(),
+      });
+      const noRefSegment = (noRefClosing.json() as FuelLoadDetail).load.segmentId!;
+      const noRefDetail = await getSegmentDetail(noRefSegment);
+      expect(noRefDetail.segment.comparison).toMatchObject({
+        referenceL100km: null,
+        referenceKmPerL: null,
+        deviationPct: null,
+        isComplete: false,
+      });
+      expect(
+        noRefDetail.segment.comparison?.incompleteReasons.some((r) => r.code === 'sin_referencia'),
+      ).toBe(true);
+
+      // Congelar con la referencia vigente de la unidad y fijar la comparación.
+      await pool.query(`UPDATE units SET fuel_reference_l100km = 9.50 WHERE id = $1`, [unitId]);
+      await pool.query(`UPDATE trip_verdicts SET frozen_at = now() WHERE trip_id = $1`, [trip]);
+      const frozenOut = await reconcile({ segmentIds: [segmentId] });
+      expect(frozenOut.statusCode, frozenOut.body).toBe(200);
+      const frozenBody = frozenOut.json() as ReconcileFuelResponse;
+      expect(frozenBody.frozen).toBeGreaterThanOrEqual(1);
+      const frozenDetail = await getSegmentDetail(segmentId);
+      expect(frozenDetail.segment.frozenAt).not.toBeNull();
+      expect(frozenDetail.segment.isFrozen).toBe(true);
+      expect(frozenDetail.segment.comparison?.referenceL100km).toBe('9.50');
+      expect(frozenDetail.segment.comparison?.isCurrent).toBe(true);
+
+      await expect(
+        pool.query(`UPDATE fuel_segment_trips SET distance_m = distance_m + 1 WHERE segment_id = $1`, [
+          segmentId,
+        ]),
+      ).rejects.toThrow(/congelado/);
+      await expect(
+        pool.query(
+          `INSERT INTO fuel_segment_comparisons (
+             segment_id, version, reference_l100km, consumption_l100km, is_complete
+           ) VALUES ($1, 99, 9.50, 8.0000, true)`,
+          [segmentId],
+        ),
+      ).rejects.toThrow(/congelado/);
+
+      const loadId = (closing.json() as FuelLoadDetail).load.id;
+      const patch = await app.inject({
+        method: 'PATCH',
+        url: `/api/v1/fuel/loads/${loadId}`,
+        cookies: supervisorCookie,
+        payload: { liters: '9.00' },
+      });
+      expect(patch.statusCode).toBe(409);
+      expect(patch.json().code).toBe('FUEL_SEGMENT_FROZEN');
+    });
+
+    it('congela tramos sin viajes solo al cumplirse verdict_reconciliation_hours y respeta includeFreeze=false', async () => {
+      await pool.query(
+        `INSERT INTO company_settings (id, verdict_reconciliation_hours)
+         VALUES (1, 5)
+         ON CONFLICT (id) DO UPDATE SET verdict_reconciliation_hours = 5`,
+      );
+      const unitId = await makeUnit('R-U8');
+      const now = Date.now();
+      // 4 h cumplidas, ventana de 5 h: no elegible todavía.
+      const segmentId = await insertPastLoadsAndSegment({
+        unitId,
+        openedAt: new Date(now - 10 * 3_600_000),
+        closedAt: new Date(now - 4 * 3_600_000),
+      });
+      const reconcileOpen = await reconcile({ segmentIds: [segmentId] });
+      expect(reconcileOpen.statusCode, reconcileOpen.body).toBe(200);
+      let summary = await getSegmentSummary(segmentId);
+      expect(summary.frozenAt).toBeNull();
+
+      // 6 h cumplidas: el backfill lo calcula y el pase congela.
+      await pool.query(
+        `UPDATE fuel_segments SET closed_at = $2 WHERE id = $1`,
+        [segmentId, new Date(now - 6 * 3_600_000)],
+      );
+      await pool.query(
+        `UPDATE fuel_loads SET occurred_at = $2, captured_at = $2
+          WHERE id = (SELECT closed_by_load_id FROM fuel_segments WHERE id = $1)`,
+        [segmentId, new Date(now - 6 * 3_600_000)],
+      );
+      const noFreeze = await reconcile({ segmentIds: [segmentId], includeFreeze: false });
+      expect(noFreeze.json()).toMatchObject({ frozen: 0 });
+      summary = await getSegmentSummary(segmentId);
+      expect(summary.frozenAt).toBeNull();
+
+      const frozen = await reconcile({ segmentIds: [segmentId] });
+      expect(frozen.statusCode, frozen.body).toBe(200);
+      expect((frozen.json() as ReconcileFuelResponse).frozen).toBeGreaterThanOrEqual(1);
+      summary = await getSegmentSummary(segmentId);
+      expect(summary.frozenAt).not.toBeNull();
+      expect(summary.completeness).toBe('incompleto');
+      await pool.query(`UPDATE company_settings SET verdict_reconciliation_hours = 72 WHERE id = 1`);
+    });
+
+    it('encola puntos atrasados y veredictos y el trabajo del worker reconcilia el backfill', async () => {
+      const unitId = await makeUnit('R-U9');
+      const now = Date.now();
+      const openedAt = new Date(now - 10 * 3_600_000);
+      const closedAt = new Date(now - 8 * 3_600_000);
+      const segmentId = await insertPastLoadsAndSegment({ unitId, openedAt, closedAt });
+      const trip = await insertTrip({
+        unitId,
+        startedAt: new Date(openedAt.getTime() + 10 * 60_000),
+        closedAt: new Date(openedAt.getTime() + 40 * 60_000),
+      });
+
+      // Push de un punto atrasado dentro del viaje y del tramo cerrado.
+      const imei = `3569380399${String(Date.now()).slice(-5)}`;
+      await pool.query(`INSERT INTO devices (imei, unit_id) VALUES ($1, $2)`, [imei, unitId]);
+      const pointTime = new Date(openedAt.getTime() + 20 * 60_000);
+      const pushed = await app.inject({
+        method: 'POST',
+        url: '/api/v1/internal/telemetry/positions',
+        headers: { 'x-internal-token': INTERNAL_TOKEN },
+        payload: {
+          device: { id: 77, uniqueId: imei },
+          position: {
+            id: 77,
+            deviceId: 77,
+            fixTime: pointTime.toISOString(),
+            latitude: 21.1,
+            longitude: -101.62,
+            valid: true,
+          },
+        } as never,
+      });
+      expect(pushed.statusCode, pushed.body).toBe(200);
+      const queued = await pool.query<{ reason: string }>(
+        `SELECT reason FROM fuel_segment_recalc_requests WHERE segment_id = $1`,
+        [segmentId],
+      );
+      expect(queued.rows).toEqual([{ reason: 'punto_atrasado' }]);
+
+      // El trigger de veredicto encola cuando el viaje tiene pieza.
+      const triggerSegment = await insertPastLoadsAndSegment({
+        unitId,
+        openedAt: new Date(now - 30 * 3_600_000),
+        closedAt: new Date(now - 25 * 3_600_000),
+      });
+      const triggerTrip = await insertTrip({
+        unitId,
+        startedAt: new Date(now - 29 * 3_600_000),
+        closedAt: new Date(now - 26 * 3_600_000),
+      });
+      await pool.query(
+        `INSERT INTO fuel_segment_trips (
+           segment_id, trip_id, portion, distance_observed_m, distance_estimated_m,
+           distance_m, share_ratio, liters_attributed, cost_mxn_attributed
+         ) VALUES ($1, $2, 'completa', 0, 0, 0, 0, 0, 0)`,
+        [triggerSegment, triggerTrip],
+      );
+      await insertVerdict(triggerTrip, 'completo');
+      const verdictQueue = await pool.query<{ reason: string }>(
+        `SELECT reason FROM fuel_segment_recalc_requests WHERE segment_id = $1`,
+        [triggerSegment],
+      );
+      expect(verdictQueue.rows).toEqual([{ reason: 'veredicto' }]);
+
+      // Backfill vía trabajo del worker con costura interna real.
+      env.osrmMockHandler = () => osrmOk(1500);
+      const workerResult = await runFuelReconcileCheck({
+        pool,
+        caller: async () => {
+          const res = await reconcile({});
+          expect(res.statusCode, res.body).toBe(200);
+          return res.json() as ReconcileFuelResponse;
+        },
+      });
+      expect(workerResult).toMatchObject({ skipped: false, called: true, error: null });
+      expect(workerResult.recalculated + workerResult.retried).toBeGreaterThanOrEqual(1);
+      const calculated = await pool.query<{ calculated_at: Date | null }>(
+        `SELECT calculated_at FROM fuel_segments WHERE id = $1`,
+        [segmentId],
+      );
+      expect(calculated.rows[0]!.calculated_at).not.toBeNull();
+      const cleared = await pool.query(
+        `SELECT 1 FROM fuel_segment_recalc_requests WHERE segment_id = $1`,
+        [segmentId],
+      );
+      expect(cleared.rows).toHaveLength(0);
+      expect(trip).toBeTruthy();
+    });
+
+    it('devuelve 401 sin token interno y acepta cuerpo omitido en la costura', async () => {
+      const res = await app.inject({
+        method: 'POST',
+        url: '/api/v1/internal/fuel/reconcile',
+        headers: { 'x-internal-token': 'incorrecto' },
+        payload: {},
+      });
+      expect(res.statusCode).toBe(401);
+      expect(res.json().code).toBe('UNAUTHORIZED');
+
+      const withoutBody = await app.inject({
+        method: 'POST',
+        url: '/api/v1/internal/fuel/reconcile',
+        headers: { 'x-internal-token': INTERNAL_TOKEN },
+      });
+      expect(withoutBody.statusCode, withoutBody.body).toBe(200);
+    });
+  },
+);

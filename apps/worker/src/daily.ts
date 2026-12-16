@@ -69,3 +69,11 @@ export type {
   VerdictFreezeOptions,
   VerdictFreezeResult,
 } from './jobs/verdict-freeze.js';
+export {
+  FUEL_RECONCILE_ADVISORY_LOCK_KEY,
+  runFuelReconcileCheck,
+} from './jobs/fuel-reconcile.js';
+export type {
+  FuelReconcileOptions,
+  FuelReconcileResult,
+} from './jobs/fuel-reconcile.js';

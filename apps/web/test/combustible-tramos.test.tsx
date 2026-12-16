@@ -3,6 +3,7 @@ import { render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { createMemoryRouter, RouterProvider } from 'react-router-dom';
 import type {
+  FuelSegmentComparison,
   FuelSegmentDetail,
   FuelSegmentSummary,
   Role,
@@ -15,6 +16,9 @@ const UNIT_ID = '01950000-0000-7000-8000-000000000101';
 const CLOSED_ID = '01950000-0000-7000-8000-000000000301';
 const OPEN_ID = '01950000-0000-7000-8000-000000000302';
 const INCOMPLETE_ID = '01950000-0000-7000-8000-000000000303';
+const GAP_ID = '01950000-0000-7000-8000-000000000304';
+const FIRM_ID = '01950000-0000-7000-8000-000000000305';
+const COMPARISON_ID = '01950000-0000-7000-8000-000000000601';
 const LOAD_OPEN_ID = '01950000-0000-7000-8000-000000000201';
 const LOAD_PARTIAL_ID = '01950000-0000-7000-8000-000000000202';
 const LOAD_CLOSE_ID = '01950000-0000-7000-8000-000000000203';
@@ -78,6 +82,44 @@ const incompleteSummary = makeSummary({
   incompleteReasons: [{ code: 'sin_km', tripId: null, detail: null }],
   distanceM: 0,
   observedDistanceM: 0,
+});
+
+const incompleteComparison: FuelSegmentComparison = {
+  id: COMPARISON_ID,
+  version: 2,
+  evaluatedAt: '2026-12-15T21:01:00.000Z',
+  referenceL100km: '8.20',
+  referenceKmPerL: '12.1951',
+  consumptionL100km: '7.5000',
+  consumptionKmPerL: '13.3333',
+  deviationPct: null,
+  isComplete: false,
+  incompleteReasons: [
+    { code: 'viaje_incompleto', tripId: TRIP_ID, detail: null },
+    { code: 'hueco_sin_estimar', tripId: TRIP_ID, detail: null },
+  ],
+  isCurrent: true,
+};
+
+const gapSummary = makeSummary({
+  id: GAP_ID,
+  unitCode: 'U-04',
+  completeness: 'incompleto',
+  incompleteReasons: [
+    { code: 'viaje_incompleto', tripId: TRIP_ID, detail: null },
+    { code: 'hueco_sin_estimar', tripId: TRIP_ID, detail: null },
+  ],
+  distanceM: 17150,
+  observedDistanceM: 15000,
+  estimatedDistanceM: 2150,
+  comparison: incompleteComparison,
+});
+
+const firmSummary = makeSummary({
+  id: FIRM_ID,
+  unitCode: 'U-05',
+  frozenAt: '2026-12-16T08:45:00.000Z',
+  isFrozen: true,
 });
 
 function makeDetail(segment: FuelSegmentSummary): FuelSegmentDetail {
@@ -228,7 +270,8 @@ function mockApi(options: MockOptions = {}) {
     if (url.includes('/fuel/segments/') && method === 'GET') {
       const id = url.split('/fuel/segments/')[1]!.split('?')[0]!;
       const segment =
-        id === OPEN_ID ? openSummary : closedSummary;
+        options.segments?.find((item) => item.id === id) ??
+        (id === OPEN_ID ? openSummary : closedSummary);
       const detail = options.details?.[id] ?? makeDetail(segment);
       return jsonResponse(detail);
     }
@@ -350,5 +393,101 @@ describe('E04-S2 Combustible — pestaña Tramos y detalle', () => {
     expect(await screen.findByText('No se pudieron cargar los tramos.')).toBeInTheDocument();
     await user.click(screen.getByRole('button', { name: 'Reintentar' }));
     expect(await screen.findByTestId(`fuel-segment-row-${CLOSED_ID}`)).toBeInTheDocument();
+  });
+
+  it('muestra huecos estimados y sin estimar, nota de incompleto y sin desviación', async () => {
+    const gapDetail: FuelSegmentDetail = {
+      segment: gapSummary,
+      loads: makeDetail(closedSummary).loads,
+      trips: [
+        {
+          id: TRIP_PIECE_ID,
+          segmentId: GAP_ID,
+          tripId: TRIP_ID,
+          tripNumber: 12,
+          portion: 'antes_del_cierre',
+          attributionKind: 'reparto_del_tramo',
+          distanceObservedM: 15000,
+          distanceEstimatedM: 2150,
+          distanceM: 17150,
+          estimatedGaps: [
+            {
+              fromAt: '2026-12-15T18:10:00.000Z',
+              toAt: '2026-12-15T18:40:00.000Z',
+              fromPointId: '01950000-0000-7000-8000-000000000701',
+              fromOriginTime: '2026-12-15T18:10:00.000Z',
+              toPointId: '01950000-0000-7000-8000-000000000702',
+              toOriginTime: '2026-12-15T18:40:00.000Z',
+              distanceM: 2150,
+              estimated: true,
+            },
+          ],
+          unestimatedGaps: [
+            {
+              fromAt: '2026-12-15T19:00:00.000Z',
+              toAt: '2026-12-15T19:20:00.000Z',
+              reason: 'ruteo_no_disponible',
+              fromPointId: null,
+              toPointId: null,
+            },
+          ],
+          verdict: 'incompleto',
+          shareRatio: '1.00000000',
+          litersAttributed: '25.00',
+          costMxnAttributed: '625.00',
+          calculatedAt: '2026-12-15T21:01:00.000Z',
+        },
+      ],
+    };
+    mockApi({
+      role: 'supervisor',
+      segments: [gapSummary],
+      details: { [GAP_ID]: gapDetail },
+    });
+    const user = userEvent.setup();
+    renderAt('/combustible/tramos');
+
+    const row = await screen.findByTestId(`fuel-segment-row-${GAP_ID}`);
+    expect(within(row).getByText('incompleto')).toBeInTheDocument();
+    expect(
+      within(row).getByText(/Hueco de telemetría sin estimar/),
+    ).toBeInTheDocument();
+    await user.click(row);
+
+    expect(
+      await screen.findByText(
+        'No comparable a un tramo completo · fuera del promedio de flota',
+      ),
+    ).toBeInTheDocument();
+    expect(screen.getByText(/15\.0 km observados \+ 2\.2 km estimados/)).toBeInTheDocument();
+    expect(screen.getByText('+ 2.2 km estimados')).toBeInTheDocument();
+    const detailSection = screen.getByLabelText('Detalle del tramo');
+    expect(within(detailSection).queryByText(/Desviación/)).not.toBeInTheDocument();
+
+    await user.click(screen.getByRole('button', { name: 'Ver huecos' }));
+    expect(screen.getByText('Huecos de telemetría')).toBeInTheDocument();
+    expect(screen.getAllByText(/\+ 2\.2 km/).length).toBeGreaterThanOrEqual(2);
+    expect(screen.getByText('estimado')).toBeInTheDocument();
+    expect(screen.getByText(/Ruteo no disponible: se reintenta/)).toBeInTheDocument();
+    expect(screen.getByText('sin estimar')).toBeInTheDocument();
+  });
+
+  it('distingue tramo cerrado en conciliación de tramo firme con Firme desde', async () => {
+    mockApi({
+      role: 'supervisor',
+      segments: [closedSummary, firmSummary],
+    });
+    const user = userEvent.setup();
+    renderAt('/combustible/tramos');
+
+    const closedRow = await screen.findByTestId(`fuel-segment-row-${CLOSED_ID}`);
+    const firmRow = await screen.findByTestId(`fuel-segment-row-${FIRM_ID}`);
+    expect(within(closedRow).getByText('en conciliación')).toBeInTheDocument();
+    expect(within(firmRow).getByText('firme')).toBeInTheDocument();
+    expect(within(firmRow).getByText(/Firme desde/)).toBeInTheDocument();
+
+    await user.click(firmRow);
+    const detailSection = await screen.findByLabelText('Detalle del tramo');
+    expect(within(detailSection).getByText(/Firme desde .*\d{2}:\d{2}/)).toBeInTheDocument();
   });
 });

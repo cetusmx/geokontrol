@@ -1,6 +1,8 @@
+import { Fragment, useState } from 'react';
 import type { FuelSegmentDetail, FuelSegmentSummary } from '@geokontrol/core';
 import { formatDateTime } from '../../lib/datetime.js';
 import {
+  GAP_REASON_LABELS,
   SEGMENT_PORTION_LABELS,
   SEGMENT_PORTION_NOTES,
   SEGMENT_REASON_LABELS,
@@ -64,6 +66,15 @@ function verdictPill(verdict: string | null) {
 export function SegmentDetailDrawer({ detail }: SegmentDetailDrawerProps) {
   const { segment, loads, trips } = detail;
   const isOpen = segment.status === 'abierto';
+  const [expandedTrips, setExpandedTrips] = useState<Set<string>>(() => new Set());
+  const toggleTripGaps = (tripId: string) => {
+    setExpandedTrips((previous) => {
+      const next = new Set(previous);
+      if (next.has(tripId)) next.delete(tripId);
+      else next.add(tripId);
+      return next;
+    });
+  };
   const noTripsReason = segment.incompleteReasons.find(
     (reason) => reason.code === 'sin_viajes' || reason.code === 'sin_km',
   );
@@ -126,10 +137,8 @@ export function SegmentDetailDrawer({ detail }: SegmentDetailDrawerProps) {
           </div>
           {!isOpen && segment.distanceM > 0 && (
             <div className="mt-0.5 text-[11px] text-[var(--ink-muted)]">
-              {formatKm(segment.observedDistanceM)} observados
-              {segment.estimatedDistanceM > 0
-                ? ` + ${formatKm(segment.estimatedDistanceM)} estimados`
-                : ''}
+              {formatKm(segment.observedDistanceM)} observados +{' '}
+              {formatKm(segment.estimatedDistanceM)} estimados
             </div>
           )}
         </div>
@@ -148,6 +157,7 @@ export function SegmentDetailDrawer({ detail }: SegmentDetailDrawerProps) {
       {segment.incompleteReasons.length > 0 && (
         <div className="mt-3 rounded-[8px] border border-[var(--warn-fg)] bg-[var(--warn-bg)] px-3 py-2 text-[12.5px] text-[var(--warn-fg)]">
           <div className="font-bold">Tramo incompleto · no comparable a un tramo completo</div>
+          <div>No comparable a un tramo completo · fuera del promedio de flota</div>
           <ul className="mt-1 mb-0 list-disc pl-5">
             {segment.incompleteReasons.map((reason, index) => (
               <li key={`${reason.code}-${reason.tripId ?? 'none'}-${index}`}>
@@ -158,6 +168,33 @@ export function SegmentDetailDrawer({ detail }: SegmentDetailDrawerProps) {
               </li>
             ))}
           </ul>
+        </div>
+      )}
+
+      {!isOpen && segment.comparison && (
+        <div className="mt-3 rounded-[8px] border border-[var(--border)] bg-[var(--card)] px-3 py-2 text-[12.5px]">
+          <div className="flex flex-wrap items-center gap-x-4 gap-y-1">
+            <span>
+              <span className="text-[var(--ink-muted)]">Referencia usada: </span>
+              <span className="tnum font-semibold">
+                {segment.comparison.referenceKmPerL
+                  ? `${segment.comparison.referenceKmPerL} km/L`
+                  : 'sin referencia'}
+              </span>
+            </span>
+            {segment.comparison.isComplete && segment.comparison.deviationPct !== null ? (
+              <span className="tnum">
+                Desviación {segment.comparison.deviationPct} % ·{' '}
+                {segment.comparison.deviationPct.startsWith('-')
+                  ? 'consume menos que la referencia'
+                  : Number(segment.comparison.deviationPct) === 0
+                    ? 'igual que la referencia'
+                    : 'consume más que la referencia'}
+              </span>
+            ) : (
+              <span className="text-[var(--warn-fg)]">No comparable</span>
+            )}
+          </div>
         </div>
       )}
 
@@ -273,41 +310,89 @@ export function SegmentDetailDrawer({ detail }: SegmentDetailDrawerProps) {
                   </tr>
                 </thead>
                 <tbody>
-                  {trips.map((trip) => (
-                    <tr key={trip.id} className="border-b border-[var(--border)] last:border-b-0">
-                      <td className="px-3 py-1.5 font-mono text-[12.5px] font-semibold">
-                        Viaje V-{trip.tripNumber}
-                      </td>
-                      <td className="px-3 py-1.5 text-[12.5px]">
-                        {SEGMENT_PORTION_LABELS[trip.portion] ?? trip.portion}
-                        {SEGMENT_PORTION_NOTES[trip.portion] && (
-                          <div className="mt-0.5 max-w-[42ch] text-[10.5px] text-[var(--ink-muted)]">
-                            {SEGMENT_PORTION_NOTES[trip.portion]}
-                          </div>
+                  {trips.map((trip) => {
+                    const hasGaps =
+                      trip.estimatedGaps.length > 0 || trip.unestimatedGaps.length > 0;
+                    const expanded = expandedTrips.has(trip.id);
+                    return (
+                      <Fragment key={trip.id}>
+                        <tr className="border-b border-[var(--border)] last:border-b-0">
+                          <td className="px-3 py-1.5 font-mono text-[12.5px] font-semibold">
+                            Viaje V-{trip.tripNumber}
+                          </td>
+                          <td className="px-3 py-1.5 text-[12.5px]">
+                            {SEGMENT_PORTION_LABELS[trip.portion] ?? trip.portion}
+                            {SEGMENT_PORTION_NOTES[trip.portion] && (
+                              <div className="mt-0.5 max-w-[42ch] text-[10.5px] text-[var(--ink-muted)]">
+                                {SEGMENT_PORTION_NOTES[trip.portion]}
+                              </div>
+                            )}
+                          </td>
+                          <td className="tnum px-3 py-1.5 text-[12.5px]">
+                            {formatKm(trip.distanceM)}
+                            {trip.distanceEstimatedM > 0 && (
+                              <span className="block text-[10.5px] text-[var(--warn-fg)]">
+                                + {formatKm(trip.distanceEstimatedM)} estimados
+                              </span>
+                            )}
+                            {hasGaps && (
+                              <button
+                                type="button"
+                                onClick={() => toggleTripGaps(trip.id)}
+                                aria-expanded={expanded}
+                                className="gk-focus mt-1 cursor-pointer text-[11px] font-semibold text-[var(--primary)] underline decoration-dotted"
+                              >
+                                Ver huecos
+                              </button>
+                            )}
+                          </td>
+                          <td className="tnum px-3 py-1.5 text-[12.5px]">
+                            {formatPercentRatio(trip.shareRatio)}
+                          </td>
+                          <td className="tnum px-3 py-1.5 text-[12.5px]">
+                            {trip.litersAttributed} L{' '}
+                            <span className="text-[var(--ink-muted)]">(reparto del tramo)</span>
+                          </td>
+                          <td className="tnum px-3 py-1.5 text-[12.5px]">
+                            {formatMoney(trip.costMxnAttributed)}{' '}
+                            <span className="text-[var(--ink-muted)]">(reparto del tramo)</span>
+                          </td>
+                          <td className="px-3 py-1.5 text-[12.5px]">{verdictPill(trip.verdict)}</td>
+                        </tr>
+                        {expanded && hasGaps && (
+                          <tr className="border-b border-[var(--border)] last:border-b-0">
+                            <td colSpan={7} className="bg-[var(--surface)] px-3 py-2">
+                              <div className="text-[11px] font-bold uppercase tracking-[0.04em] text-[var(--ink-muted)]">
+                                Huecos de telemetría
+                              </div>
+                              <ul className="mt-1 mb-0 list-disc pl-5 text-[12px]">
+                                {trip.estimatedGaps.map((gap, index) => (
+                                  <li key={`est-${gap.fromPointId}-${gap.toPointId}-${index}`}>
+                                    <span className="tnum">
+                                      {formatDateTime(gap.fromAt)} → {formatDateTime(gap.toAt)}
+                                    </span>{' '}
+                                    · + {formatKm(gap.distanceM)}{' '}
+                                    <span className="text-[var(--warn-fg)]">estimado</span>
+                                  </li>
+                                ))}
+                                {trip.unestimatedGaps.map((gap, index) => (
+                                  <li key={`unest-${gap.fromAt}-${gap.toAt}-${gap.reason}-${index}`}>
+                                    <span className="tnum">
+                                      {formatDateTime(gap.fromAt)} → {formatDateTime(gap.toAt)}
+                                    </span>{' '}
+                                    · {GAP_REASON_LABELS[gap.reason] ?? gap.reason} ·{' '}
+                                    <span className="font-semibold text-[var(--warn-fg)]">
+                                      sin estimar
+                                    </span>
+                                  </li>
+                                ))}
+                              </ul>
+                            </td>
+                          </tr>
                         )}
-                      </td>
-                      <td className="tnum px-3 py-1.5 text-[12.5px]">
-                        {formatKm(trip.distanceM)}
-                        {trip.distanceEstimatedM > 0 && (
-                          <span className="block text-[10.5px] text-[var(--warn-fg)]">
-                            + {formatKm(trip.distanceEstimatedM)} estimados
-                          </span>
-                        )}
-                      </td>
-                      <td className="tnum px-3 py-1.5 text-[12.5px]">
-                        {formatPercentRatio(trip.shareRatio)}
-                      </td>
-                      <td className="tnum px-3 py-1.5 text-[12.5px]">
-                        {trip.litersAttributed} L{' '}
-                        <span className="text-[var(--ink-muted)]">(reparto del tramo)</span>
-                      </td>
-                      <td className="tnum px-3 py-1.5 text-[12.5px]">
-                        {formatMoney(trip.costMxnAttributed)}{' '}
-                        <span className="text-[var(--ink-muted)]">(reparto del tramo)</span>
-                      </td>
-                      <td className="px-3 py-1.5 text-[12.5px]">{verdictPill(trip.verdict)}</td>
-                    </tr>
-                  ))}
+                      </Fragment>
+                    );
+                  })}
                 </tbody>
               </table>
             </div>

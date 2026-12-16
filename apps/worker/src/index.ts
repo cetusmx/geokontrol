@@ -1,9 +1,11 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { Pool } from 'pg';
+import { FUEL_RECONCILE_INTERVAL_MINUTES } from '@geokontrol/core';
 import { DEFAULT_APP_TIMEZONE, SWEEP_INTERVAL_MINUTES } from '@geokontrol/telemetry';
 import {
   runCorralonCheck,
+  runFuelReconcileCheck,
   runMuteStartCheck,
   runOpenShipmentsCheck,
   runPendingCloseCheck,
@@ -223,6 +225,25 @@ async function main(): Promise<void> {
     }
   };
 
+  /** Reconciliación de tramos de combustible cada cinco minutos (`E04-REQ-53`). */
+  const fuelReconcile = async (): Promise<void> => {
+    try {
+      await runFuelReconcileCheck({
+        pool,
+        log: (extra) => {
+          const level =
+            extra.level === 'warn' ? 'warn' : extra.level === 'error' ? 'error' : 'info';
+          const { level: _level, event, ...rest } = extra;
+          log(level, typeof event === 'string' ? event : 'fuel_reconcile', rest);
+        },
+      });
+    } catch (err) {
+      log('error', 'fuel_reconcile_crashed', {
+        message: err instanceof Error ? err.message : String(err),
+      });
+    }
+  };
+
   log('info', 'worker_started', {
     sweepEnabled: traccar !== null,
     sweepIntervalMinutes: SWEEP_INTERVAL_MINUTES,
@@ -251,7 +272,12 @@ async function main(): Promise<void> {
   void unclosedTrips();
   void openShipments();
   void freezeVerdicts();
+  void fuelReconcile();
   const sweepTimer = setInterval(() => void sweep(), SWEEP_INTERVAL_MINUTES * 60_000);
+  const fuelReconcileTimer = setInterval(
+    () => void fuelReconcile(),
+    FUEL_RECONCILE_INTERVAL_MINUTES * 60_000,
+  );
   const partitionTimer = setInterval(() => void ensurePartitions(), PARTITION_INTERVAL_MS);
   const corralonTimer = setInterval(() => void corralonCheck(), HOURLY_CHECK_INTERVAL_MS);
   const pendingStartTimer = setInterval(() => void pendingStarts(), HOURLY_CHECK_INTERVAL_MS);
@@ -267,6 +293,7 @@ async function main(): Promise<void> {
 
   const shutdown = async () => {
     clearInterval(sweepTimer);
+    clearInterval(fuelReconcileTimer);
     clearInterval(partitionTimer);
     clearInterval(corralonTimer);
     clearInterval(pendingStartTimer);

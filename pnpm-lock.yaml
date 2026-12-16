@@ -121,6 +121,9 @@ importers:
       '@geokontrol/core':
         specifier: workspace:*
         version: link:../../packages/core
+      '@geokontrol/fuel':
+        specifier: workspace:*
+        version: link:../../packages/fuel
       '@geokontrol/telemetry':
         specifier: workspace:*
         version: link:../../packages/telemetry

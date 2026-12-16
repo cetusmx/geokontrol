@@ -1,3 +1,4 @@
+import { enqueueFuelRecalcForPoint } from '@geokontrol/fuel';
 import {
   DEFAULT_APP_TIMEZONE,
   closeTrip,
@@ -294,12 +295,16 @@ async function sweepDevice(
     // el barrido si falla.
     if (stored.outcome === 'accepted' && stored.unitId !== null && originTime !== null) {
       try {
-        await withTransactionOnClient(client, (tx) =>
-          recalculateVerdictsForPoint(tx, {
+        await withTransactionOnClient(client, async (tx) => {
+          await recalculateVerdictsForPoint(tx, {
             unitId: stored.unitId!,
             originTime: originTime,
-          }),
-        );
+          });
+          await enqueueFuelRecalcForPoint(tx, {
+            unitId: stored.unitId!,
+            originTime: originTime,
+          });
+        });
       } catch (error) {
         options.log({
           event: 'telemetry_sweep_verdict_failed',
