@@ -1025,4 +1025,212 @@ describe.skipIf(!TEST_DB_URL)('PostgreSQL 18 integration suite — E04-S2 tramos
       distanceM: expected,
     });
   });
+
+  it('filtra tramos por combinación de unidad, estado, completitud, fecha local, límite y cursor', async () => {
+    const unitId = await makeUnit('S-FILTRO1');
+    const otherUnitId = await makeUnit('S-FILTRO2');
+
+    const insertLoad = async (targetUnitId: string, at: string): Promise<string> =>
+      (
+        await pool.query<{ id: string }>(
+          `INSERT INTO fuel_loads (
+             unit_id, occurred_at, captured_at, captured_by, liters, cost_mxn, is_full, version
+           )
+           VALUES ($1, $2, $2, $3, 20.00, 500.00, true, 1)
+           RETURNING id`,
+          [targetUnitId, at, supervisorId],
+        )
+      ).rows[0]!.id;
+
+    const insertSegment = async (input: {
+      targetUnitId: string;
+      openedAt: string;
+      closedAt: string | null;
+      status: 'abierto' | 'cerrado';
+      completeness: 'sin_calcular' | 'completo' | 'incompleto';
+    }): Promise<string> => {
+      const openedBy = await insertLoad(input.targetUnitId, input.openedAt);
+      const closedBy = input.closedAt ? await insertLoad(input.targetUnitId, input.closedAt) : null;
+      const closed = input.status === 'cerrado';
+      return (
+        await pool.query<{ id: string }>(
+          `INSERT INTO fuel_segments (
+             unit_id, opened_by_load_id, closed_by_load_id, opened_at, closed_at,
+             status, liters, cost_mxn, completeness
+           )
+           VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
+           RETURNING id`,
+          [
+            input.targetUnitId,
+            openedBy,
+            closedBy,
+            input.openedAt,
+            input.closedAt,
+            input.status,
+            closed ? '20.00' : '0.00',
+            closed ? '500.00' : '0.00',
+            input.completeness,
+          ],
+        )
+      ).rows[0]!.id;
+    };
+
+    // America/Mexico_City es UTC-6: la medianoche local del 2026-12-19 es 06:00Z.
+    const s1 = await insertSegment({
+      targetUnitId: unitId,
+      openedAt: '2026-12-19T05:59:59.000Z',
+      closedAt: '2026-12-19T08:00:00.000Z',
+      status: 'cerrado',
+      completeness: 'completo',
+    });
+    const s2 = await insertSegment({
+      targetUnitId: unitId,
+      openedAt: '2026-12-19T06:00:00.000Z',
+      closedAt: '2026-12-19T09:00:00.000Z',
+      status: 'cerrado',
+      completeness: 'incompleto',
+    });
+    const s3 = await insertSegment({
+      targetUnitId: unitId,
+      openedAt: '2026-12-19T07:00:00.000Z',
+      closedAt: '2026-12-19T10:00:00.000Z',
+      status: 'cerrado',
+      completeness: 'sin_calcular',
+    });
+    const s4 = await insertSegment({
+      targetUnitId: unitId,
+      openedAt: '2026-12-20T05:59:59.000Z',
+      closedAt: '2026-12-20T06:30:00.000Z',
+      status: 'cerrado',
+      completeness: 'completo',
+    });
+    const s5 = await insertSegment({
+      targetUnitId: unitId,
+      openedAt: '2026-12-20T06:00:00.000Z',
+      closedAt: null,
+      status: 'abierto',
+      completeness: 'sin_calcular',
+    });
+    const s6 = await insertSegment({
+      targetUnitId: unitId,
+      openedAt: '2026-12-20T07:00:00.000Z',
+      closedAt: '2026-12-20T08:00:00.000Z',
+      status: 'cerrado',
+      completeness: 'incompleto',
+    });
+    const s7 = await insertSegment({
+      targetUnitId: unitId,
+      openedAt: '2026-12-20T08:00:00.000Z',
+      closedAt: '2026-12-20T09:00:00.000Z',
+      status: 'cerrado',
+      completeness: 'completo',
+    });
+    const otherSegment = await insertSegment({
+      targetUnitId: otherUnitId,
+      openedAt: '2026-12-19T08:00:00.000Z',
+      closedAt: '2026-12-19T09:00:00.000Z',
+      status: 'cerrado',
+      completeness: 'completo',
+    });
+
+    type SegmentList = {
+      items: Array<{ id: string }>;
+      nextCursor: string | null;
+    };
+    const list = async (query: string): Promise<SegmentList> => {
+      const res = await app.inject({
+        method: 'GET',
+        url: `/api/v1/fuel/segments?${query}`,
+        cookies: duenoCookie,
+      });
+      expect(res.statusCode, res.body).toBe(200);
+      return res.json() as SegmentList;
+    };
+
+    const byUnit = await list(`unitId=${unitId}`);
+    expect(byUnit.items.map((item) => item.id)).toEqual([s7, s6, s5, s4, s3, s2, s1]);
+    expect(byUnit.nextCursor).toBeNull();
+
+    const byOtherUnit = await list(`unitId=${otherUnitId}`);
+    expect(byOtherUnit.items.map((item) => item.id)).toEqual([otherSegment]);
+
+    const openOnly = await list(`unitId=${unitId}&status=abierto`);
+    expect(openOnly.items.map((item) => item.id)).toEqual([s5]);
+
+    const incompleteOnly = await list(`unitId=${unitId}&completeness=incompleto`);
+    expect(incompleteOnly.items.map((item) => item.id)).toEqual([s6, s2]);
+    const completeOnly = await list(`unitId=${unitId}&completeness=completo`);
+    expect(completeOnly.items.map((item) => item.id)).toEqual([s7, s4, s1]);
+
+    const day18 = await list(`unitId=${unitId}&from=2026-12-18&to=2026-12-18`);
+    expect(day18.items.map((item) => item.id)).toEqual([s1]);
+    const day19 = await list(`unitId=${unitId}&from=2026-12-19&to=2026-12-19`);
+    expect(day19.items.map((item) => item.id)).toEqual([s4, s3, s2]);
+    const day20 = await list(`unitId=${unitId}&from=2026-12-20&to=2026-12-20`);
+    expect(day20.items.map((item) => item.id)).toEqual([s7, s6, s5]);
+
+    const combinedQuery = `unitId=${unitId}&status=cerrado&completeness=completo&from=2026-12-19&to=2026-12-20&limit=1`;
+    const combinedFirst = await list(combinedQuery);
+    expect(combinedFirst.items.map((item) => item.id)).toEqual([s7]);
+    expect(combinedFirst.nextCursor).toBe(s7);
+
+    const combinedSecond = await list(`${combinedQuery}&cursor=${combinedFirst.nextCursor}`);
+    expect(combinedSecond.items.map((item) => item.id)).toEqual([s4]);
+    expect(combinedSecond.nextCursor).toBeNull();
+
+    const snapshotSegments = async () =>
+      (
+        await pool.query<{
+          id: string;
+          unit_id: string;
+          status: string;
+          completeness: string;
+          opened_at: Date;
+          closed_at: Date | null;
+          frozen_at: Date | null;
+          updated_at: Date;
+          liters: string;
+          cost_mxn: string;
+        }>(
+          `SELECT id, unit_id, status, completeness, opened_at, closed_at,
+                  frozen_at, updated_at, liters, cost_mxn
+             FROM fuel_segments
+            WHERE unit_id = ANY($1::uuid[])
+            ORDER BY id`,
+          [[unitId, otherUnitId]],
+        )
+      ).rows;
+    const rowsBefore = await snapshotSegments();
+    const invalidCases: Array<[string, string, string[]]> = [
+      ['cursor mal formado', 'cursor=no-es-uuid', ['cursor']],
+      ['cursor inexistente', `cursor=${crypto.randomUUID()}`, ['cursor']],
+      ['cursor de unidad distinta', `unitId=${otherUnitId}&cursor=${s2}`, ['cursor']],
+      ['cursor con estado distinto', `unitId=${unitId}&status=cerrado&cursor=${s5}`, ['cursor']],
+      [
+        'cursor con completitud distinta',
+        `unitId=${unitId}&completeness=completo&cursor=${s2}`,
+        ['cursor'],
+      ],
+      ['cursor fuera de from', `unitId=${unitId}&from=2026-12-20&cursor=${s2}`, ['cursor']],
+      ['cursor fuera de to', `unitId=${unitId}&to=2026-12-19&cursor=${s7}`, ['cursor']],
+      ['rango invertido', 'from=2026-12-20&to=2026-12-19', ['from', 'to']],
+      ['estado inválido', 'status=otro', ['status']],
+      ['completitud inválida', 'completeness=otro', ['completeness']],
+      ['límite cero', 'limit=0', ['limit']],
+      ['límite excesivo', 'limit=201', ['limit']],
+    ];
+    for (const [label, query, fields] of invalidCases) {
+      const res = await app.inject({
+        method: 'GET',
+        url: `/api/v1/fuel/segments?${query}`,
+        cookies: duenoCookie,
+      });
+      expect(res.statusCode, `${label}: ${res.body}`).toBe(400);
+      expect(res.json().code, label).toBe('VALIDATION_ERROR');
+      for (const field of fields) {
+        expect(res.json().fields?.[field], `${label} field ${field}`).toBeTruthy();
+      }
+    }
+    expect(await snapshotSegments()).toEqual(rowsBefore);
+  });
 });

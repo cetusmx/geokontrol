@@ -9,7 +9,7 @@ import {
   type FuelSegmentSummary,
   type ReconcileFuelResponse,
 } from '@geokontrol/core';
-import { l100kmToKmPerL } from '@geokontrol/fuel';
+import { enqueueFuelRecalcForPoint, l100kmToKmPerL } from '@geokontrol/fuel';
 import { haversineMeters, ensureTelemetryPartitions } from '@geokontrol/telemetry';
 import { runFuelReconcileCheck } from '../../../worker/src/daily.js';
 import { runSweepOnce } from '../../../worker/src/sweep.js';
@@ -267,6 +267,38 @@ describe.skipIf(!TEST_DB_URL)(
           ],
         )
       ).rows[0]!.id;
+    }
+
+    async function insertOpenSegment(unitId: string, openedAt: Date): Promise<string> {
+      const opened = (
+        await pool.query<{ id: string }>(
+          `INSERT INTO fuel_loads (
+             unit_id, occurred_at, captured_at, captured_by, liters, cost_mxn, is_full, version
+           )
+           VALUES ($1, $2, $2, $3, 20.00, 500.00, true, 1) RETURNING id`,
+          [unitId, openedAt, supervisorId],
+        )
+      ).rows[0]!.id;
+      return (
+        await pool.query<{ id: string }>(
+          `INSERT INTO fuel_segments (
+             unit_id, opened_by_load_id, opened_at, status, liters, cost_mxn
+           )
+           VALUES ($1, $2, $3, 'abierto', 0.00, 0.00)
+           RETURNING id`,
+          [unitId, opened, openedAt],
+        )
+      ).rows[0]!.id;
+    }
+
+    async function insertSegmentPiece(segmentId: string, tripId: string): Promise<void> {
+      await pool.query(
+        `INSERT INTO fuel_segment_trips (
+           segment_id, trip_id, portion, distance_observed_m, distance_estimated_m,
+           distance_m, share_ratio, liters_attributed, cost_mxn_attributed
+         ) VALUES ($1, $2, 'completa', 0, 0, 0, 0, 0, 0)`,
+        [segmentId, tripId],
+      );
     }
 
     it('un viaje incompleto estima el hueco con OSRM, excluye la cuerda y guarda caché', async () => {
@@ -1113,6 +1145,360 @@ describe.skipIf(!TEST_DB_URL)(
         headers: { 'x-internal-token': INTERNAL_TOKEN },
       });
       expect(withoutBody.statusCode, withoutBody.body).toBe(200);
+    });
+
+    it('el trigger de veredicto encola solo cerrados no congelados con pieza y coalesce sin tocar trip_verdicts', async () => {
+      const unitId = await makeUnit('R-TG1');
+      const openUnitId = await makeUnit('R-TG2');
+      const now = Date.now();
+      const openedAt = new Date(now - 20 * 3_600_000);
+      const closedAt = new Date(now - 16 * 3_600_000);
+
+      const targetA = await insertPastLoadsAndSegment({ unitId, openedAt, closedAt });
+      const targetB = await insertPastLoadsAndSegment({
+        unitId,
+        openedAt: new Date(openedAt.getTime() - 2 * 3_600_000),
+        closedAt: new Date(openedAt.getTime() - 1 * 3_600_000),
+      });
+      const frozenSeg = await insertPastLoadsAndSegment({
+        unitId,
+        openedAt: new Date(openedAt.getTime() - 4 * 3_600_000),
+        closedAt: new Date(openedAt.getTime() - 3 * 3_600_000),
+      });
+      const openSeg = await insertOpenSegment(
+        openUnitId,
+        new Date(openedAt.getTime() + 1 * 3_600_000),
+      );
+      const otherSeg = await insertPastLoadsAndSegment({
+        unitId,
+        openedAt: new Date(closedAt.getTime()),
+        closedAt: new Date(closedAt.getTime() + 3_600_000),
+      });
+
+      const tripId = await insertTrip({
+        unitId,
+        startedAt: new Date(openedAt.getTime() + 10 * 60_000),
+        closedAt: new Date(openedAt.getTime() + 40 * 60_000),
+      });
+      // La pieza del viaje existe en dos cerrados no congelados, uno congelado y uno abierto.
+      for (const segmentId of [targetA, targetB, frozenSeg]) {
+        await insertSegmentPiece(segmentId, tripId);
+      }
+      await insertSegmentPiece(openSeg, tripId);
+      // Se congela después de insertar la pieza (el trigger de hijos bloquea cambios en congelados).
+      await pool.query(`UPDATE fuel_segments SET frozen_at = closed_at WHERE id = $1`, [frozenSeg]);
+
+      // otherSeg es cerrado no congelado pero no tiene pieza de este viaje.
+      // Una solicitud previa en targetA debe coalescerse.
+      const oldTime = new Date(now - 5 * 3_600_000);
+      await pool.query(
+        `INSERT INTO fuel_segment_recalc_requests (
+           segment_id, reason, requested_at, next_attempt_at, attempts, last_error
+         ) VALUES ($1, 'reintento_osrm', $2, $2, 3, 'ruteo_no_disponible')`,
+        [targetA, oldTime],
+      );
+
+      const signalBefore = new Date();
+      await insertVerdict(tripId, 'completo');
+      const signalAfter = new Date();
+
+      const queue = await pool.query<{
+        segment_id: string;
+        reason: string;
+        attempts: number;
+        last_error: string | null;
+        requested_at: Date;
+        next_attempt_at: Date;
+      }>(
+        `SELECT segment_id, reason, attempts, last_error, requested_at, next_attempt_at
+           FROM fuel_segment_recalc_requests
+          WHERE segment_id = ANY($1::uuid[])
+          ORDER BY segment_id`,
+        [[targetA, targetB, frozenSeg, openSeg, otherSeg]],
+      );
+      expect(queue.rows).toHaveLength(2);
+      const bySegment = new Map(queue.rows.map((row) => [row.segment_id, row]));
+      expect(new Set(bySegment.keys())).toEqual(new Set([targetA, targetB]));
+      for (const row of queue.rows) {
+        expect(row.reason).toBe('veredicto');
+        expect(row.attempts).toBe(0);
+        expect(row.last_error).toBeNull();
+        expect(new Date(row.next_attempt_at).getTime()).toBe(
+          new Date(row.requested_at).getTime(),
+        );
+        expect(new Date(row.requested_at).getTime()).toBeGreaterThanOrEqual(
+          signalBefore.getTime() - 1000,
+        );
+        expect(new Date(row.requested_at).getTime()).toBeLessThanOrEqual(
+          signalAfter.getTime() + 1000,
+        );
+      }
+      expect(new Date(bySegment.get(targetA)!.requested_at).getTime()).toBeGreaterThan(
+        oldTime.getTime(),
+      );
+
+      const verdictAfterInsert = await pool.query<{
+        trip_id: string;
+        verdict: string;
+        coverage_ratio: string;
+        threshold: string;
+        rule_version: number;
+        evidence: unknown;
+        evaluated_at: Date;
+        frozen_at: Date | null;
+        excluded_by: string | null;
+        exclusion_reason: string | null;
+      }>(
+        `SELECT trip_id, verdict, coverage_ratio, threshold, rule_version, evidence,
+                evaluated_at, frozen_at, excluded_by, exclusion_reason
+           FROM trip_verdicts WHERE trip_id = $1`,
+        [tripId],
+      );
+      expect(verdictAfterInsert.rows).toHaveLength(1);
+      expect(verdictAfterInsert.rows[0]).toMatchObject({
+        trip_id: tripId,
+        verdict: 'completo',
+        coverage_ratio: '1.0000',
+        threshold: '0.8000',
+        rule_version: 1,
+        evidence: {},
+        frozen_at: null,
+        excluded_by: null,
+        exclusion_reason: null,
+      });
+      expect(new Date(verdictAfterInsert.rows[0]!.evaluated_at).getTime()).toBeGreaterThanOrEqual(
+        signalBefore.getTime() - 1000,
+      );
+      expect(new Date(verdictAfterInsert.rows[0]!.evaluated_at).getTime()).toBeLessThanOrEqual(
+        signalAfter.getTime() + 1000,
+      );
+
+      // Un UPDATE de veredicto vuelve a coalescer sin modificar el resto de la fila.
+      await pool.query(
+        `UPDATE fuel_segment_recalc_requests
+            SET reason = 'reintento_osrm', attempts = 2, last_error = 'ruteo_no_disponible',
+                requested_at = $2, next_attempt_at = $2
+          WHERE segment_id = $1`,
+        [targetA, oldTime],
+      );
+      const updateBefore = new Date();
+      await pool.query(`UPDATE trip_verdicts SET verdict = 'incompleto' WHERE trip_id = $1`, [
+        tripId,
+      ]);
+      const updateAfter = new Date();
+      const verdictAfterUpdate = await pool.query(
+        `SELECT trip_id, verdict, coverage_ratio, threshold, rule_version, evidence,
+                evaluated_at, frozen_at, excluded_by, exclusion_reason
+           FROM trip_verdicts WHERE trip_id = $1`,
+        [tripId],
+      );
+      expect(verdictAfterUpdate.rows).toHaveLength(1);
+      expect(verdictAfterUpdate.rows[0]).toEqual({
+        ...verdictAfterInsert.rows[0]!,
+        verdict: 'incompleto',
+      });
+
+      const queueAfterUpdate = await pool.query<{
+        segment_id: string;
+        reason: string;
+        attempts: number;
+        last_error: string | null;
+        requested_at: Date;
+        next_attempt_at: Date;
+      }>(
+        `SELECT segment_id, reason, attempts, last_error, requested_at, next_attempt_at
+           FROM fuel_segment_recalc_requests
+          WHERE segment_id = ANY($1::uuid[])
+          ORDER BY segment_id`,
+        [[targetA, targetB, frozenSeg, openSeg, otherSeg]],
+      );
+      expect(queueAfterUpdate.rows).toHaveLength(2);
+      const updatedA = queueAfterUpdate.rows.find((row) => row.segment_id === targetA)!;
+      expect(updatedA.reason).toBe('veredicto');
+      expect(updatedA.attempts).toBe(0);
+      expect(updatedA.last_error).toBeNull();
+      expect(new Date(updatedA.next_attempt_at).getTime()).toBe(
+        new Date(updatedA.requested_at).getTime(),
+      );
+      expect(new Date(updatedA.requested_at).getTime()).toBeGreaterThanOrEqual(
+        updateBefore.getTime() - 1000,
+      );
+      expect(new Date(updatedA.requested_at).getTime()).toBeLessThanOrEqual(
+        updateAfter.getTime() + 1000,
+      );
+      for (const segmentId of [frozenSeg, openSeg, otherSeg]) {
+        expect(queueAfterUpdate.rows.some((row) => row.segment_id === segmentId)).toBe(false);
+      }
+
+      // Un UPDATE que no toca `verdict` no dispara el trigger.
+      await pool.query(
+        `DELETE FROM fuel_segment_recalc_requests WHERE segment_id = ANY($1::uuid[])`,
+        [[targetA, targetB]],
+      );
+      await pool.query(
+        `UPDATE trip_verdicts SET coverage_ratio = 0.9000 WHERE trip_id = $1`,
+        [tripId],
+      );
+      const queueAfterOtherUpdate = await pool.query(
+        `SELECT 1 FROM fuel_segment_recalc_requests WHERE segment_id = ANY($1::uuid[])`,
+        [[targetA, targetB, frozenSeg, openSeg, otherSeg]],
+      );
+      expect(queueAfterOtherUpdate.rows).toHaveLength(0);
+    });
+
+    it('enqueueFuelRecalcForPoint encola solo cerrados no congelados afectados y excluye abiertos y congelados', async () => {
+      const now = Date.now();
+      const openedAt = new Date(now - 20 * 3_600_000);
+      const closedAt = new Date(now - 15 * 3_600_000);
+      const originTime = new Date(openedAt.getTime() + 20 * 60_000);
+
+      const unitA = await makeUnit('R-PT1');
+      const affectedSeg = await insertPastLoadsAndSegment({ unitId: unitA, openedAt, closedAt });
+      const openSeg = await insertOpenSegment(unitA, new Date(openedAt.getTime() + 15 * 60_000));
+      const frozenSeg = await insertPastLoadsAndSegment({
+        unitId: unitA,
+        openedAt: new Date(openedAt.getTime() - 10 * 60_000),
+        closedAt: new Date(closedAt.getTime() + 10 * 60_000),
+      });
+      await pool.query(`UPDATE fuel_segments SET frozen_at = closed_at WHERE id = $1`, [frozenSeg]);
+      const outsideSeg = await insertPastLoadsAndSegment({
+        unitId: unitA,
+        openedAt: new Date(closedAt.getTime() + 60 * 60_000),
+        closedAt: new Date(closedAt.getTime() + 2 * 3_600_000),
+      });
+      await insertTrip({
+        unitId: unitA,
+        startedAt: new Date(openedAt.getTime() + 10 * 60_000),
+        closedAt: new Date(closedAt.getTime() + 3 * 3_600_000),
+      });
+
+      const otherUnit = await makeUnit('R-PT2');
+      const otherUnitSeg = await insertPastLoadsAndSegment({
+        unitId: otherUnit,
+        openedAt,
+        closedAt,
+      });
+      await insertTrip({
+        unitId: otherUnit,
+        startedAt: new Date(openedAt.getTime() + 10 * 60_000),
+        closedAt: new Date(openedAt.getTime() + 40 * 60_000),
+      });
+
+      const canceledUnit = await makeUnit('R-PT3');
+      const canceledSeg = await insertPastLoadsAndSegment({
+        unitId: canceledUnit,
+        openedAt,
+        closedAt,
+      });
+      await insertTrip({
+        unitId: canceledUnit,
+        startedAt: new Date(openedAt.getTime() + 10 * 60_000),
+        closedAt: null,
+        status: 'cancelado',
+      });
+
+      const tripOutUnit = await makeUnit('R-PT4');
+      const tripOutSeg = await insertPastLoadsAndSegment({
+        unitId: tripOutUnit,
+        openedAt,
+        closedAt,
+      });
+      await insertTrip({
+        unitId: tripOutUnit,
+        startedAt: new Date(openedAt.getTime() - 30 * 60_000),
+        closedAt: new Date(openedAt.getTime() + 10 * 60_000),
+      });
+
+      const noTripUnit = await makeUnit('R-PT5');
+      const noTripSeg = await insertPastLoadsAndSegment({
+        unitId: noTripUnit,
+        openedAt,
+        closedAt,
+      });
+
+      const oldTime = new Date(now - 6 * 3_600_000);
+      await pool.query(
+        `INSERT INTO fuel_segment_recalc_requests (
+           segment_id, reason, requested_at, next_attempt_at, attempts, last_error
+         ) VALUES ($1, 'veredicto', $2, $2, 2, 'ruteo_no_disponible')`,
+        [affectedSeg, oldTime],
+      );
+
+      const callBefore = new Date();
+      const affectedCount = await enqueueFuelRecalcForPoint(pool, { unitId: unitA, originTime });
+      const callAfter = new Date();
+      expect(affectedCount).toBe(1);
+
+      const unitAQueue = await pool.query<{
+        segment_id: string;
+        reason: string;
+        attempts: number;
+        last_error: string | null;
+        requested_at: Date;
+        next_attempt_at: Date;
+      }>(
+        `SELECT r.segment_id, r.reason, r.attempts, r.last_error,
+                r.requested_at, r.next_attempt_at
+           FROM fuel_segment_recalc_requests r
+           JOIN fuel_segments s ON s.id = r.segment_id
+          WHERE s.unit_id = $1`,
+        [unitA],
+      );
+      expect(unitAQueue.rows).toHaveLength(1);
+      const row = unitAQueue.rows[0]!;
+      expect(row.segment_id).toBe(affectedSeg);
+      expect(row.reason).toBe('punto_atrasado');
+      expect(row.attempts).toBe(0);
+      expect(row.last_error).toBeNull();
+      expect(new Date(row.next_attempt_at).getTime()).toBe(
+        new Date(row.requested_at).getTime(),
+      );
+      expect(new Date(row.requested_at).getTime()).toBeGreaterThanOrEqual(
+        callBefore.getTime() - 1000,
+      );
+      expect(new Date(row.requested_at).getTime()).toBeLessThanOrEqual(
+        callAfter.getTime() + 1000,
+      );
+      for (const segmentId of [openSeg, frozenSeg, outsideSeg]) {
+        const queued = await pool.query(
+          `SELECT 1 FROM fuel_segment_recalc_requests WHERE segment_id = $1`,
+          [segmentId],
+        );
+        expect(queued.rows).toHaveLength(0);
+      }
+      const otherQueued = await pool.query(
+        `SELECT 1 FROM fuel_segment_recalc_requests WHERE segment_id = $1`,
+        [otherUnitSeg],
+      );
+      expect(otherQueued.rows).toHaveLength(0);
+
+      // La unidad con viaje cancelado no se encola; el punto fuera del viaje tampoco.
+      expect(
+        await enqueueFuelRecalcForPoint(pool, { unitId: canceledUnit, originTime }),
+      ).toBe(0);
+      expect(
+        await enqueueFuelRecalcForPoint(pool, { unitId: tripOutUnit, originTime }),
+      ).toBe(0);
+      expect(
+        await enqueueFuelRecalcForPoint(pool, { unitId: noTripUnit, originTime }),
+      ).toBe(0);
+      for (const segmentId of [canceledSeg, tripOutSeg, noTripSeg]) {
+        const queued = await pool.query(
+          `SELECT 1 FROM fuel_segment_recalc_requests WHERE segment_id = $1`,
+          [segmentId],
+        );
+        expect(queued.rows).toHaveLength(0);
+      }
+
+      // La misma llamada para otra unidad sí encola su tramo afectado.
+      expect(
+        await enqueueFuelRecalcForPoint(pool, { unitId: otherUnit, originTime }),
+      ).toBe(1);
+      const otherRow = await pool.query<{ reason: string; attempts: number }>(
+        `SELECT reason, attempts FROM fuel_segment_recalc_requests WHERE segment_id = $1`,
+        [otherUnitSeg],
+      );
+      expect(otherRow.rows).toEqual([{ reason: 'punto_atrasado', attempts: 0 }]);
     });
   },
 );

@@ -821,4 +821,135 @@ describe.skipIf(!TEST_DB_URL)('PostgreSQL 18 integration suite — E04-S1 combus
     expect(invertedRange.json().fields.from).toBeTruthy();
     expect(invertedRange.json().fields.to).toBeTruthy();
   });
+
+  it('filtra cargas por combinación de unidad, lleno, fecha local, límite y cursor sin dejar estado inconsistente', async () => {
+    const unitId = (
+      await pool.query<{ id: string }>(
+        `INSERT INTO units (code, plate, created_by, updated_by)
+         VALUES ('F-FILTRO1', 'F-FILTRO1-PL', $1, $1) RETURNING id`,
+        [supervisorId],
+      )
+    ).rows[0]!.id;
+    const otherUnitId = (
+      await pool.query<{ id: string }>(
+        `INSERT INTO units (code, plate, created_by, updated_by)
+         VALUES ('F-FILTRO2', 'F-FILTRO2-PL', $1, $1) RETURNING id`,
+        [supervisorId],
+      )
+    ).rows[0]!.id;
+
+    const insertLoad = async (
+      targetUnitId: string,
+      occurredAt: string,
+      isFull: boolean,
+    ): Promise<string> =>
+      (
+        await pool.query<{ id: string }>(
+          `INSERT INTO fuel_loads (
+             unit_id, occurred_at, captured_at, captured_by, liters, cost_mxn, is_full, version
+           )
+           VALUES ($1, $2, $2, $3, 10.00, 250.00, $4, 1)
+           RETURNING id`,
+          [targetUnitId, occurredAt, supervisorId, isFull],
+        )
+      ).rows[0]!.id;
+
+    // America/Mexico_City es UTC-6: la medianoche local del 2026-12-19 es 06:00Z.
+    const l1 = await insertLoad(unitId, '2026-12-19T05:59:59.000Z', true);
+    const l2 = await insertLoad(unitId, '2026-12-19T06:00:00.000Z', false);
+    const l3 = await insertLoad(unitId, '2026-12-19T07:00:00.000Z', false);
+    const l4 = await insertLoad(unitId, '2026-12-20T05:59:59.000Z', false);
+    const l5 = await insertLoad(unitId, '2026-12-20T06:00:00.000Z', true);
+    const l6 = await insertLoad(unitId, '2026-12-20T12:00:00.000Z', false);
+    const otherLoad = await insertLoad(otherUnitId, '2026-12-19T12:00:00.000Z', true);
+
+    type LoadList = {
+      items: Array<{ id: string }>;
+      counts: { total: number };
+      nextCursor: string | null;
+    };
+    const list = async (query: string): Promise<LoadList> => {
+      const res = await app.inject({
+        method: 'GET',
+        url: `/api/v1/fuel/loads?${query}`,
+        cookies: duenoCookie,
+      });
+      expect(res.statusCode, res.body).toBe(200);
+      return res.json() as LoadList;
+    };
+
+    const byUnit = await list(`unitId=${unitId}`);
+    expect(byUnit.items.map((item) => item.id)).toEqual([l6, l5, l4, l3, l2, l1]);
+    expect(byUnit.counts.total).toBe(6);
+    expect(byUnit.nextCursor).toBeNull();
+
+    const byOtherUnit = await list(`unitId=${otherUnitId}`);
+    expect(byOtherUnit.items.map((item) => item.id)).toEqual([otherLoad]);
+    expect(byOtherUnit.counts.total).toBe(1);
+
+    const fullOnly = await list(`unitId=${unitId}&isFull=true`);
+    expect(fullOnly.items.map((item) => item.id)).toEqual([l5, l1]);
+
+    const day18 = await list(`unitId=${unitId}&from=2026-12-18&to=2026-12-18`);
+    expect(day18.items.map((item) => item.id)).toEqual([l1]);
+    const day19 = await list(`unitId=${unitId}&from=2026-12-19&to=2026-12-19`);
+    expect(day19.items.map((item) => item.id)).toEqual([l4, l3, l2]);
+    const day20 = await list(`unitId=${unitId}&from=2026-12-20&to=2026-12-20`);
+    expect(day20.items.map((item) => item.id)).toEqual([l6, l5]);
+
+    const combinedQuery = `unitId=${unitId}&isFull=false&from=2026-12-19&to=2026-12-19&limit=2`;
+    const combinedFirst = await list(combinedQuery);
+    expect(combinedFirst.items.map((item) => item.id)).toEqual([l4, l3]);
+    expect(combinedFirst.counts.total).toBe(3);
+    expect(combinedFirst.nextCursor).toBe(l3);
+
+    const combinedSecond = await list(`${combinedQuery}&cursor=${combinedFirst.nextCursor}`);
+    expect(combinedSecond.items.map((item) => item.id)).toEqual([l2]);
+    expect(combinedSecond.counts.total).toBe(3);
+    expect(combinedSecond.nextCursor).toBeNull();
+
+    const snapshotLoads = async () =>
+      (
+        await pool.query<{
+          id: string;
+          unit_id: string;
+          occurred_at: Date;
+          captured_at: Date;
+          is_full: boolean;
+          version: number;
+        }>(
+          `SELECT id, unit_id, occurred_at, captured_at, is_full, version
+             FROM fuel_loads
+            WHERE unit_id = ANY($1::uuid[])
+            ORDER BY id`,
+          [[unitId, otherUnitId]],
+        )
+      ).rows;
+    const rowsBefore = await snapshotLoads();
+    const invalidCases: Array<[string, string, string[]]> = [
+      ['cursor mal formado', 'cursor=no-es-uuid', ['cursor']],
+      ['cursor inexistente', `cursor=${crypto.randomUUID()}`, ['cursor']],
+      ['cursor de unidad distinta', `unitId=${unitId}&cursor=${otherLoad}`, ['cursor']],
+      ['cursor con isFull distinto', `unitId=${unitId}&isFull=true&cursor=${l4}`, ['cursor']],
+      ['cursor fuera de from', `unitId=${unitId}&from=2026-12-20&cursor=${l4}`, ['cursor']],
+      ['cursor fuera de to', `unitId=${unitId}&to=2026-12-19&cursor=${l5}`, ['cursor']],
+      ['rango invertido', 'from=2026-12-20&to=2026-12-19', ['from', 'to']],
+      ['límite cero', 'limit=0', ['limit']],
+      ['límite excesivo', 'limit=201', ['limit']],
+      ['isFull inválido', 'isFull=si', ['isFull']],
+    ];
+    for (const [label, query, fields] of invalidCases) {
+      const res = await app.inject({
+        method: 'GET',
+        url: `/api/v1/fuel/loads?${query}`,
+        cookies: duenoCookie,
+      });
+      expect(res.statusCode, `${label}: ${res.body}`).toBe(400);
+      expect(res.json().code, label).toBe('VALIDATION_ERROR');
+      for (const field of fields) {
+        expect(res.json().fields?.[field], `${label} field ${field}`).toBeTruthy();
+      }
+    }
+    expect(await snapshotLoads()).toEqual(rowsBefore);
+  });
 });
