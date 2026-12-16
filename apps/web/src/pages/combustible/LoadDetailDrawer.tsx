@@ -1,4 +1,4 @@
-import { useEffect, useState, type FormEvent } from 'react';
+import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { ERROR_CODES, type FuelLoadDetail, type FuelLoadRevision } from '@geokontrol/core';
 import { ApiError, api, apiUrl, formatApiError } from '../../lib/api.js';
 import {
@@ -94,6 +94,7 @@ export function LoadDetailDrawer(props: LoadDetailDrawerProps) {
   const { detail, canWrite, requestEdit, onEditConsumed, onDetailChanged, onStrip } = props;
   const load = detail.load;
 
+  const editSeqRef = useRef(0);
   const [editing, setEditing] = useState(false);
   const [fields, setFields] = useState<EditFields>({
     occurredAt: '',
@@ -106,6 +107,7 @@ export function LoadDetailDrawer(props: LoadDetailDrawerProps) {
   const [errors, setErrors] = useState<EditErrors>({});
   const [saving, setSaving] = useState(false);
   const [frozenLocked, setFrozenLocked] = useState(false);
+  const [segmentCheckPending, setSegmentCheckPending] = useState(false);
   const [cancelWarning, setCancelWarning] = useState(false);
 
   const [photoBusy, setPhotoBusy] = useState(false);
@@ -113,6 +115,8 @@ export function LoadDetailDrawer(props: LoadDetailDrawerProps) {
   const [confirmRemove, setConfirmRemove] = useState(false);
 
   const startEditing = () => {
+    const seq = editSeqRef.current + 1;
+    editSeqRef.current = seq;
     const next: EditFields = {
       occurredAt: toLocalDateTimeInput(load.occurredAt, APP_TIMEZONE),
       liters: load.liters,
@@ -126,7 +130,32 @@ export function LoadDetailDrawer(props: LoadDetailDrawerProps) {
     setFrozenLocked(false);
     setCancelWarning(false);
     setEditing(true);
+    const segmentId = load.segmentId ?? detail.segment?.id ?? null;
+    if (segmentId) {
+      setSegmentCheckPending(true);
+      void api
+        .getFuelSegment(segmentId)
+        .then((res) => {
+          if (editSeqRef.current !== seq) return;
+          if (res.segment.isFrozen) setFrozenLocked(true);
+        })
+        .catch(() => {
+          // Si la consulta preventiva falla, el 409 FUEL_SEGMENT_FROZEN sigue siendo la autoridad.
+        })
+        .finally(() => {
+          if (editSeqRef.current === seq) setSegmentCheckPending(false);
+        });
+    } else {
+      setSegmentCheckPending(false);
+    }
   };
+
+  useEffect(
+    () => () => {
+      editSeqRef.current += 1;
+    },
+    [],
+  );
 
   useEffect(() => {
     if (requestEdit && canWrite) {
@@ -152,15 +181,17 @@ export function LoadDetailDrawer(props: LoadDetailDrawerProps) {
       setCancelWarning(true);
       return;
     }
+    editSeqRef.current += 1;
     setEditing(false);
     setErrors({});
     setCancelWarning(false);
     setFrozenLocked(false);
+    setSegmentCheckPending(false);
   };
 
   const handleCorrection = async (event: FormEvent) => {
     event.preventDefault();
-    if (saving || !dirty) return;
+    if (saving || !dirty || segmentCheckPending) return;
     const nextErrors: EditErrors = {};
     const patch: {
       occurredAt?: string;
@@ -207,10 +238,12 @@ export function LoadDetailDrawer(props: LoadDetailDrawerProps) {
     onStrip(null);
     try {
       const updated = await api.updateFuelLoad(load.id, patch);
+      editSeqRef.current += 1;
       setSaving(false);
       onDetailChanged(updated);
       setEditing(false);
       setFrozenLocked(false);
+      setSegmentCheckPending(false);
       onStrip({
         kind: 'ok',
         text: 'Carga corregida: se registraron autor y hora; el tramo afectado se recalculó.',
@@ -435,7 +468,7 @@ export function LoadDetailDrawer(props: LoadDetailDrawerProps) {
                 id="fuel-edit-occurred"
                 type="datetime-local"
                 value={fields.occurredAt}
-                disabled={frozenLocked || saving}
+                disabled={frozenLocked || saving || segmentCheckPending}
                 aria-invalid={errors.occurredAt ? 'true' : 'false'}
                 aria-describedby={errors.occurredAt ? 'fuel-edit-error-occurredAt' : undefined}
                 onChange={(event) => {
@@ -455,7 +488,7 @@ export function LoadDetailDrawer(props: LoadDetailDrawerProps) {
                 id="fuel-edit-liters"
                 inputMode="decimal"
                 value={fields.liters}
-                disabled={frozenLocked || saving}
+                disabled={frozenLocked || saving || segmentCheckPending}
                 aria-invalid={errors.liters ? 'true' : 'false'}
                 aria-describedby={errors.liters ? 'fuel-edit-error-liters' : undefined}
                 onChange={(event) => {
@@ -475,7 +508,7 @@ export function LoadDetailDrawer(props: LoadDetailDrawerProps) {
                 id="fuel-edit-cost"
                 inputMode="decimal"
                 value={fields.costMxn}
-                disabled={frozenLocked || saving}
+                disabled={frozenLocked || saving || segmentCheckPending}
                 aria-invalid={errors.costMxn ? 'true' : 'false'}
                 aria-describedby={errors.costMxn ? 'fuel-edit-error-costMxn' : undefined}
                 onChange={(event) => {
@@ -498,7 +531,7 @@ export function LoadDetailDrawer(props: LoadDetailDrawerProps) {
                     name="fuel-edit-is-full"
                     value="true"
                     checked={fields.isFull === 'true'}
-                    disabled={frozenLocked || saving}
+                    disabled={frozenLocked || saving || segmentCheckPending}
                     onChange={() => {
                       setFields((prev) => ({ ...prev, isFull: 'true' }));
                       setCancelWarning(false);
@@ -512,7 +545,7 @@ export function LoadDetailDrawer(props: LoadDetailDrawerProps) {
                     name="fuel-edit-is-full"
                     value="false"
                     checked={fields.isFull === 'false'}
-                    disabled={frozenLocked || saving}
+                    disabled={frozenLocked || saving || segmentCheckPending}
                     onChange={() => {
                       setFields((prev) => ({ ...prev, isFull: 'false' }));
                       setCancelWarning(false);
@@ -560,7 +593,7 @@ export function LoadDetailDrawer(props: LoadDetailDrawerProps) {
             </button>
             <button
               type="submit"
-              disabled={saving || !dirty}
+              disabled={saving || !dirty || segmentCheckPending}
               className="gk-focus min-h-[36px] rounded-[8px] border border-[var(--primary)] bg-[var(--primary)] px-3 text-[13px] font-semibold text-[var(--primary-fg)] disabled:opacity-55"
             >
               {saving ? 'Guardando…' : 'Guardar corrección'}

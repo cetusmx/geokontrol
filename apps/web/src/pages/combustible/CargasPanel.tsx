@@ -1,5 +1,7 @@
 import { useCallback, useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react';
+import { useSearchParams } from 'react-router-dom';
 import {
+  ERROR_CODES,
   type CatalogUnit,
   type FuelLoadDetail,
   type FuelLoadPhotoMeta,
@@ -56,10 +58,14 @@ function matchesFilters(load: FuelLoadSummary, filters: AppliedFilters): boolean
 
 export function CargasPanel(props: CargasPanelProps) {
   const { canWrite, username } = props;
+  const [searchParams] = useSearchParams();
+  const deepLinkLoad = searchParams.get('load');
+  const lastDeepLinkRef = useRef<string | null>(null);
 
   const [units, setUnits] = useState<CatalogUnit[]>([]);
   const [unitsLoading, setUnitsLoading] = useState(true);
   const [filterUnits, setFilterUnits] = useState<FuelUnitOption[]>([]);
+  const [filterUnitsError, setFilterUnitsError] = useState(false);
 
   const [items, setItems] = useState<FuelLoadSummary[]>([]);
   const [total, setTotal] = useState<number | null>(null);
@@ -149,11 +155,13 @@ export function CargasPanel(props: CargasPanelProps) {
   }, []);
 
   const loadFilterUnits = useCallback(async () => {
+    setFilterUnitsError(false);
     try {
       const res = await api.listFuelUnits();
       setFilterUnits(res.items);
     } catch {
       setFilterUnits([]);
+      setFilterUnitsError(true);
     }
   }, []);
 
@@ -233,17 +241,27 @@ export function CargasPanel(props: CargasPanelProps) {
       if (detailSeqRef.current !== seq) return;
       setDetail(null);
       setDetailError(true);
+      const notFound =
+        err instanceof ApiError &&
+        err.status === 404 &&
+        err.code === ERROR_CODES.FUEL_LOAD_NOT_FOUND;
       setStrip({
         kind: 'danger',
-        text:
-          err instanceof Error && err.message
-            ? formatApiError(err, 'La carga ya no está disponible.')
-            : 'La carga ya no está disponible.',
+        text: notFound
+          ? 'La carga ya no está disponible.'
+          : formatApiError(err, 'No se pudo cargar la carga.'),
       });
     } finally {
       if (detailSeqRef.current === seq) setDetailLoading(false);
     }
   };
+
+  useEffect(() => {
+    if (deepLinkLoad === lastDeepLinkRef.current) return;
+    lastDeepLinkRef.current = deepLinkLoad;
+    if (deepLinkLoad) void openDetail(deepLinkLoad);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [deepLinkLoad]);
 
   const handleCreated = async (
     created: FuelLoadDetail,
@@ -343,7 +361,9 @@ export function CargasPanel(props: CargasPanelProps) {
   };
 
   const countText = total === null ? '—' : `${total} ${total === 1 ? 'carga' : 'cargas'}`;
-  const showEmpty = !loading && !loadError && items.length === 0;
+  const selectedInItems = selectedId !== null && items.some((item) => item.id === selectedId);
+  const standaloneDetail = selectedId !== null && !selectedInItems;
+  const showEmpty = !loading && !loadError && items.length === 0 && !standaloneDetail;
   const showFilterEmpty = showEmpty && appliedActive;
 
   const renderRow = (load: FuelLoadSummary) => {
@@ -370,7 +390,7 @@ export function CargasPanel(props: CargasPanelProps) {
                   role="alert"
                   className="border-l-4 border-[var(--danger-fg)] bg-[var(--danger-bg)] px-4 py-4 text-[12.5px] text-[var(--danger-fg)]"
                 >
-                  La carga ya no está disponible.
+                  No se pudo abrir la carga.
                 </div>
               ) : detail && detail.load.id === load.id ? (
                 <LoadDetailDrawer
@@ -474,6 +494,21 @@ export function CargasPanel(props: CargasPanelProps) {
                 </option>
               ))}
             </select>
+            {filterUnitsError && (
+              <div
+                role="alert"
+                className="flex flex-wrap items-center gap-2 rounded-[8px] border border-[var(--danger-fg)] bg-[var(--danger-bg)] px-2.5 py-1.5 text-[11.5px] text-[var(--danger-fg)]"
+              >
+                <span>No se pudieron cargar las unidades.</span>
+                <button
+                  type="button"
+                  onClick={() => void loadFilterUnits()}
+                  className="gk-focus min-h-[36px] cursor-pointer rounded-[8px] border border-[var(--danger-fg)] bg-[var(--card)] px-2 text-[11.5px] font-semibold text-[var(--danger-fg)]"
+                >
+                  Reintentar
+                </button>
+              </div>
+            )}
           </div>
           <div className="flex flex-col gap-1">
             <label htmlFor="fuel-filter-type" className="text-[11px] font-bold uppercase tracking-[0.04em] text-[var(--ink-muted)]">
@@ -578,7 +613,7 @@ export function CargasPanel(props: CargasPanelProps) {
               </button>
             )}
           </div>
-        ) : (
+        ) : standaloneDetail && items.length === 0 ? null : (
           <div className="overflow-x-auto">
             <table className="w-full border-collapse">
               <caption className="sr-only">Cargas de combustible</caption>
@@ -625,6 +660,25 @@ export function CargasPanel(props: CargasPanelProps) {
           </div>
         )}
       </section>
+
+      {standaloneDetail && (detailLoading || (detail && detail.load.id === selectedId)) && (
+        <section className="overflow-hidden rounded-[12px] border border-[var(--border)] bg-[var(--card)]">
+          {detailLoading ? (
+            <div className="border-l-4 border-[var(--primary)] bg-[var(--surface)] px-4 py-4 text-[12.5px] text-[var(--ink-muted)]">
+              Cargando carga…
+            </div>
+          ) : detail && detail.load.id === selectedId ? (
+            <LoadDetailDrawer
+              detail={detail}
+              canWrite={canWrite}
+              requestEdit={requestEdit}
+              onEditConsumed={() => setRequestEdit(false)}
+              onDetailChanged={handleDetailChanged}
+              onStrip={setStrip}
+            />
+          ) : null}
+        </section>
+      )}
     </div>
   );
 }

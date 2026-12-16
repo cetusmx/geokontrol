@@ -89,6 +89,7 @@ export function VistaGlobalPanel() {
   const initialRange = initialRangeRef.current;
 
   const [units, setUnits] = useState<FuelUnitOption[]>([]);
+  const [unitsError, setUnitsError] = useState(false);
   const [overview, setOverview] = useState<FleetFuelSummary | null>(null);
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState(false);
@@ -137,11 +138,13 @@ export function VistaGlobalPanel() {
   }, []);
 
   const loadUnits = useCallback(async () => {
+    setUnitsError(false);
     try {
       const res = await api.listFuelUnits();
       setUnits(res.items);
     } catch {
       setUnits([]);
+      setUnitsError(true);
     }
   }, []);
 
@@ -236,6 +239,21 @@ export function VistaGlobalPanel() {
                 </option>
               ))}
             </select>
+            {unitsError && (
+              <div
+                role="alert"
+                className="flex flex-wrap items-center gap-2 rounded-[8px] border border-[var(--danger-fg)] bg-[var(--danger-bg)] px-2.5 py-1.5 text-[11.5px] text-[var(--danger-fg)]"
+              >
+                <span>No se pudieron cargar las unidades.</span>
+                <button
+                  type="button"
+                  onClick={() => void loadUnits()}
+                  className="gk-focus min-h-[36px] cursor-pointer rounded-[8px] border border-[var(--danger-fg)] bg-[var(--card)] px-2 text-[11.5px] font-semibold text-[var(--danger-fg)]"
+                >
+                  Reintentar
+                </button>
+              </div>
+            )}
           </div>
           <div className="flex flex-col gap-1">
             <label
@@ -394,6 +412,16 @@ export function VistaGlobalPanel() {
                     const comparison = latest?.comparison ?? null;
                     const noLatestLabel =
                       unit.closedSegmentCount > 0 ? 'Sin tramo evaluado' : 'Sin tramo cerrado';
+                    const laterUnevaluated =
+                      latest !== null &&
+                      overview.incompleteSegments.some(
+                        (segment) =>
+                          segment.unitId === unit.unitId &&
+                          segment.comparison === null &&
+                          segment.closedAt !== null &&
+                          new Date(segment.closedAt).getTime() >
+                            new Date(latest.closedAt).getTime(),
+                      );
                     const comparable =
                       comparison !== null &&
                       comparison.isComplete &&
@@ -445,7 +473,23 @@ export function VistaGlobalPanel() {
                             )}
                           </td>
                           <td className="tnum px-3 py-2 align-middle">
-                            {latest ? formatDateTime(latest.closedAt) : noLatestLabel}
+                            {latest ? (
+                              <>
+                                {formatDateTime(latest.closedAt)}
+                                {laterUnevaluated && (
+                                  <>
+                                    <span className="mt-0.5 block text-[11px] font-semibold text-[var(--warn-fg)]">
+                                      Último tramo evaluado
+                                    </span>
+                                    <span className="block text-[11px] text-[var(--warn-fg)]">
+                                      Hay un tramo cerrado posterior sin calcular.
+                                    </span>
+                                  </>
+                                )}
+                              </>
+                            ) : (
+                              noLatestLabel
+                            )}
                           </td>
                           <td className="tnum px-3 py-2 align-middle">
                             {latest
@@ -497,10 +541,18 @@ export function VistaGlobalPanel() {
                                   {latest ? (
                                     <>
                                       {' '}
-                                      · Último tramo cerrado{' '}
+                                      ·{' '}
+                                      {laterUnevaluated
+                                        ? 'Último tramo evaluado'
+                                        : 'Último tramo cerrado'}{' '}
                                       <span className="tnum">
                                         {formatDateTime(latest.closedAt)}
                                       </span>
+                                      {laterUnevaluated && (
+                                        <span className="mt-0.5 block text-[11.5px] text-[var(--warn-fg)]">
+                                          Hay un tramo cerrado posterior sin calcular.
+                                        </span>
+                                      )}
                                     </>
                                   ) : (
                                     ` · ${noLatestLabel}`

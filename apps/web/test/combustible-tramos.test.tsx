@@ -235,6 +235,7 @@ interface MockOptions {
   details?: Record<string, FuelSegmentDetail>;
   failList?: boolean;
   failOnce?: boolean;
+  failUnitsOnce?: boolean;
   deferList?: boolean;
   emptyAfterRetry?: boolean;
   units?: Array<{ id: string; code: string; plate: string | null; isActive: boolean }>;
@@ -244,6 +245,7 @@ function mockApi(options: MockOptions = {}) {
   const role = options.role ?? 'supervisor';
   const calls: Array<{ url: string; method: string }> = [];
   let listFailure = options.failList ?? false;
+  let unitsFailures = options.failUnitsOnce ? 1 : 0;
   let releaseList: (() => void) | null = null;
   const listReady = new Promise<void>((resolve) => {
     releaseList = resolve;
@@ -261,6 +263,10 @@ function mockApi(options: MockOptions = {}) {
       });
     }
     if (url.endsWith('/fuel/units')) {
+      if (unitsFailures > 0) {
+        unitsFailures -= 1;
+        return jsonResponse({ code: 'INTERNAL_ERROR', message: 'Fallo de prueba.' }, 500);
+      }
       return jsonResponse({
         items: options.units ?? [
           { id: UNIT_ID, code: 'U-01', plate: 'JHM-2481-A', isActive: true },
@@ -493,6 +499,12 @@ describe('E04-S2 Combustible — pestaña Tramos y detalle', () => {
     expect(screen.getByText(/15\.0 km observados \+ 2\.2 km estimados/)).toBeInTheDocument();
     expect(screen.getByText('+ 2.2 km estimados')).toBeInTheDocument();
     const detailSection = screen.getByLabelText('Detalle del tramo');
+    expect(
+      within(detailSection).getByText(/Hueco partido entre tramos: .*porción del intervalo\s+completo/),
+    ).toBeInTheDocument();
+    expect(
+      within(detailSection).getByText(/distancia asignada es .* km/),
+    ).toBeInTheDocument();
     expect(within(detailSection).queryByText(/Desviación/)).not.toBeInTheDocument();
     expect(within(detailSection).getByText('No comparable')).toBeInTheDocument();
     expect(within(detailSection).getByText('12.1951 km/L')).toBeInTheDocument();
@@ -654,6 +666,43 @@ describe('E04-S2 Combustible — pestaña Tramos y detalle', () => {
       within(bothDetail).getByText('La unidad no tiene rendimiento de referencia'),
     ).toBeInTheDocument();
     expect(bothDetail).toHaveTextContent('No comparable · sin referencia');
+  });
+
+  it('muestra error de unidades y reintenta el selector con inactivas', async () => {
+    const inactiveId = '04950000-0000-7000-8000-000000000904';
+    const api = mockApi({
+      role: 'supervisor',
+      segments: [],
+      failUnitsOnce: true,
+      units: [
+        { id: UNIT_ID, code: 'U-01', plate: 'JHM-2481-A', isActive: true },
+        { id: inactiveId, code: 'U-05', plate: 'JHM-3350-D', isActive: false },
+      ],
+    });
+    const user = userEvent.setup();
+    renderAt('/combustible/tramos');
+    await screen.findByText('Sin tramos de consumo todavía.');
+    expect(
+      await screen.findByText('No se pudieron cargar las unidades.'),
+    ).toBeInTheDocument();
+    expect(
+      within(screen.getByLabelText('Unidad')).queryByRole('option', {
+        name: 'U-05 · JHM-3350-D · inactiva',
+      }),
+    ).not.toBeInTheDocument();
+
+    await user.click(screen.getByRole('button', { name: 'Reintentar' }));
+    await waitFor(() =>
+      expect(
+        within(screen.getByLabelText('Unidad')).getByRole('option', {
+          name: 'U-05 · JHM-3350-D · inactiva',
+        }),
+      ).toBeInTheDocument(),
+    );
+    expect(
+      screen.queryByText('No se pudieron cargar las unidades.'),
+    ).not.toBeInTheDocument();
+    expect(api.calls.filter((call) => call.url.endsWith('/fuel/units'))).toHaveLength(2);
   });
 
   it('usa /fuel/units en el selector con inactivas y filtra por inactiva', async () => {

@@ -248,6 +248,7 @@ interface MockOptions {
   segments?: FuelSegmentSummary[];
   details?: Record<string, FuelSegmentDetail>;
   failOverviewOnce?: boolean;
+  failUnitsOnce?: boolean;
   deferOverview?: boolean;
 }
 
@@ -255,6 +256,7 @@ function mockApi(options: MockOptions = {}) {
   const role = options.role ?? 'supervisor';
   const calls: Array<{ url: string; method: string }> = [];
   let overviewFailures = options.failOverviewOnce ? 1 : 0;
+  let unitsFailures = options.failUnitsOnce ? 1 : 0;
   let releaseOverview: (() => void) | null = null;
   const overviewReady = new Promise<void>((resolve) => {
     releaseOverview = resolve;
@@ -273,6 +275,10 @@ function mockApi(options: MockOptions = {}) {
       });
     }
     if (url.endsWith('/fuel/units')) {
+      if (unitsFailures > 0) {
+        unitsFailures -= 1;
+        return jsonResponse({ code: 'INTERNAL_ERROR', message: 'Fallo de prueba.' }, 500);
+      }
       return jsonResponse({
         items: [
           { id: UNIT_1, code: 'U-01', plate: 'JHM-2481-A', isActive: true },
@@ -656,6 +662,79 @@ describe('E04-S4 Combustible - vistas por rol, selector y Vista global', () => {
     expect(
       mock.calls.filter((call) => call.url.includes('/fuel/overview')).length,
     ).toBe(beforeCalls);
+  });
+
+  it('muestra error de unidades y reintenta el selector incluyendo inactivas', async () => {
+    const mock = mockApi({ role: 'supervisor', failUnitsOnce: true });
+    const user = userEvent.setup();
+    renderAt('/combustible/global');
+    await screen.findByTestId(`fuel-overview-unit-${UNIT_1}`);
+    expect(
+      await screen.findByText('No se pudieron cargar las unidades.'),
+    ).toBeInTheDocument();
+    expect(
+      within(screen.getByLabelText('Unidad')).queryByRole('option', {
+        name: 'U-05 · JHM-3350-D · inactiva',
+      }),
+    ).not.toBeInTheDocument();
+
+    await user.click(screen.getByRole('button', { name: 'Reintentar' }));
+    await waitFor(() =>
+      expect(
+        within(screen.getByLabelText('Unidad')).getByRole('option', {
+          name: 'U-05 · JHM-3350-D · inactiva',
+        }),
+      ).toBeInTheDocument(),
+    );
+    expect(
+      screen.queryByText('No se pudieron cargar las unidades.'),
+    ).not.toBeInTheDocument();
+    expect(mock.calls.filter((call) => call.url.endsWith('/fuel/units'))).toHaveLength(2);
+  });
+
+  it('rotula Último tramo evaluado y avisa del cerrado posterior sin calcular', async () => {
+    const laterUnevaluated: FuelSegmentSummary = {
+      id: '04950000-0000-7000-8000-000000000399',
+      unitId: UNIT_1,
+      unitCode: 'U-01',
+      status: 'cerrado',
+      openedAt: '2026-12-16T08:00:00.000Z',
+      closedAt: '2026-12-16T09:00:00.000Z',
+      openedByLoadId: '01950000-0000-7000-8000-000000000201',
+      closedByLoadId: '01950000-0000-7000-8000-000000000202',
+      liters: '30.00',
+      costMxn: '750.00',
+      distanceM: 0,
+      observedDistanceM: 0,
+      estimatedDistanceM: 0,
+      completeness: 'sin_calcular',
+      incompleteReasons: [],
+      frozenAt: null,
+      isFrozen: false,
+      calculatedAt: null,
+      comparison: null,
+    };
+    mockApi({
+      role: 'supervisor',
+      overview: () => makeOverview({ incompleteSegments: [laterUnevaluated] }),
+    });
+    const user = userEvent.setup();
+    renderAt('/combustible/global');
+
+    const row1 = await screen.findByTestId(`fuel-overview-unit-${UNIT_1}`);
+    expect(within(row1).getByText('Último tramo evaluado')).toBeInTheDocument();
+    expect(
+      within(row1).getByText(/cerrado posterior sin calcular/),
+    ).toBeInTheDocument();
+
+    const row2 = screen.getByTestId(`fuel-overview-unit-${UNIT_2}`);
+    expect(within(row2).queryByText('Último tramo evaluado')).not.toBeInTheDocument();
+
+    await user.click(row1);
+    expect(
+      within(row1).getByText('Último tramo evaluado'),
+    ).toBeInTheDocument();
+    expect(screen.getAllByText(/cerrado posterior sin calcular/).length).toBeGreaterThanOrEqual(2);
   });
 
   it('redirige al administrador fuera de /combustible', async () => {

@@ -334,6 +334,12 @@ export function SegmentDetailDrawer({ detail }: SegmentDetailDrawerProps) {
                                 {SEGMENT_PORTION_NOTES[trip.portion]}
                               </div>
                             )}
+                            {trip.portion !== 'completa' && hasGaps && (
+                              <div className="mt-0.5 max-w-[42ch] text-[10.5px] text-[var(--warn-fg)]">
+                                Hueco partido entre tramos: esta pieza lista la porción del intervalo
+                                completo y su distancia asignada es {formatKm(trip.distanceM)}.
+                              </div>
+                            )}
                           </td>
                           <td className="tnum px-3 py-1.5 text-[12.5px]">
                             {formatKm(trip.distanceM)}

@@ -176,6 +176,7 @@ export function TramosPanel(props: TramosPanelProps) {
   const deepLinkSegment = searchParams.get('segment');
 
   const [units, setUnits] = useState<FuelUnitOption[]>([]);
+  const [unitsError, setUnitsError] = useState(false);
   const [items, setItems] = useState<FuelSegmentSummary[]>([]);
   const [nextCursor, setNextCursor] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
@@ -253,11 +254,13 @@ export function TramosPanel(props: TramosPanelProps) {
   }, []);
 
   const loadUnits = useCallback(async () => {
+    setUnitsError(false);
     try {
       const res = await api.listFuelUnits();
       setUnits(res.items);
     } catch {
       setUnits([]);
+      setUnitsError(true);
     }
   }, []);
 
@@ -533,6 +536,21 @@ export function TramosPanel(props: TramosPanelProps) {
                 </option>
               ))}
             </select>
+            {unitsError && (
+              <div
+                role="alert"
+                className="flex flex-wrap items-center gap-2 rounded-[8px] border border-[var(--danger-fg)] bg-[var(--danger-bg)] px-2.5 py-1.5 text-[11.5px] text-[var(--danger-fg)]"
+              >
+                <span>No se pudieron cargar las unidades.</span>
+                <button
+                  type="button"
+                  onClick={() => void loadUnits()}
+                  className="gk-focus min-h-[36px] cursor-pointer rounded-[8px] border border-[var(--danger-fg)] bg-[var(--card)] px-2 text-[11.5px] font-semibold text-[var(--danger-fg)]"
+                >
+                  Reintentar
+                </button>
+              </div>
+            )}
           </div>
           <div className="flex flex-col gap-1">
             <label

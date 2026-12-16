@@ -5,6 +5,7 @@ import { createMemoryRouter, RouterProvider } from 'react-router-dom';
 import type {
   FuelLoadDetail,
   FuelLoadSummary,
+  FuelSegmentDetail,
   Role,
 } from '@geokontrol/core';
 import { AuthProvider } from '../src/auth/AuthContext.js';
@@ -80,6 +81,34 @@ function makeDetail(
   };
 }
 
+function makeSegmentDetail(isFrozen: boolean, id = SEGMENT_ID): FuelSegmentDetail {
+  return {
+    segment: {
+      id,
+      unitId: UNIT_ID,
+      unitCode: 'U-01',
+      status: 'cerrado',
+      openedAt: ISO,
+      closedAt: '2026-12-15T21:00:00.000Z',
+      openedByLoadId: '01950000-0000-7000-8000-000000000202',
+      closedByLoadId: LOAD_ID,
+      liters: '10.00',
+      costMxn: '250.00',
+      distanceM: 100_000,
+      observedDistanceM: 100_000,
+      estimatedDistanceM: 0,
+      completeness: 'completo',
+      incompleteReasons: [],
+      frozenAt: isFrozen ? '2026-12-16T08:45:00.000Z' : null,
+      isFrozen,
+      calculatedAt: '2026-12-15T21:00:05.000Z',
+      comparison: null,
+    },
+    loads: [],
+    trips: [],
+  };
+}
+
 function roleUser(role: Role) {
   const usernames: Record<Role, string> = {
     supervisor: 'm.lopez',
@@ -116,7 +145,9 @@ interface MockOptions {
   onPatch?: (id: string, body: Record<string, unknown>) => Response;
   onPhotoPut?: (id: string) => Response;
   onPhotoDelete?: (id: string) => Response;
-  onDetailGet?: (id: string) => FuelLoadDetail;
+  onDetailGet?: (id: string) => FuelLoadDetail | Response;
+  onSegmentGet?: (id: string) => FuelSegmentDetail | Response;
+  failUnitsOnce?: boolean;
   fuelUnits?: Array<{ id: string; code: string; plate: string | null; isActive: boolean }>;
 }
 
@@ -124,6 +155,7 @@ function mockApi(options: MockOptions = {}) {
   const role = options.role ?? 'supervisor';
   const calls: Array<{ url: string; method: string; body: unknown; contentType: string | null }> = [];
   let loads = options.loads ?? [];
+  let unitsFailures = options.failUnitsOnce ? 1 : 0;
   let detailFactory =
     options.detail ??
     ((id: string) => makeDetail(loads.find((item) => item.id === id) ?? {}));
@@ -156,11 +188,23 @@ function mockApi(options: MockOptions = {}) {
       });
     }
     if (url.endsWith('/fuel/units')) {
+      if (unitsFailures > 0) {
+        unitsFailures -= 1;
+        return jsonResponse({ code: 'INTERNAL_ERROR', message: 'Fallo de prueba.' }, 500);
+      }
       return jsonResponse({
         items: options.fuelUnits ?? [
           { id: UNIT_ID, code: 'U-01', plate: 'JHM-2481-A', isActive: true },
         ],
       });
+    }
+    if (url.includes('/fuel/segments/') && method === 'GET') {
+      const id = url.split('/fuel/segments/')[1]!.split('?')[0]!;
+      if (options.onSegmentGet) {
+        const result = options.onSegmentGet(id);
+        return result instanceof Response ? result : jsonResponse(result);
+      }
+      return jsonResponse({ code: 'FUEL_SEGMENT_NOT_FOUND', message: 'No existe.' }, 404);
     }
     if (url.endsWith('/dispatch/catalogs')) {
       return jsonResponse({
@@ -196,7 +240,8 @@ function mockApi(options: MockOptions = {}) {
     }
     if (url.includes('/fuel/loads/') && method === 'GET') {
       const id = url.split('/fuel/loads/')[1]!.split('?')[0]!;
-      return jsonResponse(detailGetHandler ? detailGetHandler(id) : detailFactory(id));
+      const result = detailGetHandler ? detailGetHandler(id) : detailFactory(id);
+      return result instanceof Response ? result : jsonResponse(result);
     }
     if (url.includes('/fuel/loads/') && method === 'PATCH') {
       const id = url.split('/fuel/loads/')[1]!.split('?')[0]!;
@@ -275,7 +320,7 @@ function mockApi(options: MockOptions = {}) {
     setLoads(next: FuelLoadSummary[]) {
       loads = next;
     },
-    setDetailGet(handler: (id: string) => FuelLoadDetail) {
+    setDetailGet(handler: (id: string) => FuelLoadDetail | Response) {
       detailGetHandler = handler;
     },
   };
@@ -509,6 +554,7 @@ describe('E04-S1 Combustible — Cargas, captura y corrección web', () => {
     await user.click(screen.getByRole('button', { name: 'Guardar corrección' }));
 
     await screen.findByText(/No se guardó la corrección: el tramo al que afecta esta carga ya quedó firme/);
+    expect(mock.calls.some((call) => call.url.includes(`/fuel/segments/${SEGMENT_ID}`))).toBe(true);
     expect(screen.getByLabelText('Litros *')).toBeDisabled();
     expect(screen.getByText(/El tramo de esta carga ya quedó firme/)).toBeInTheDocument();
 
@@ -647,6 +693,128 @@ describe('E04-S1 Combustible — Cargas, captura y corrección web', () => {
     expect(
       within(captureUnit).getByRole('option', { name: 'U-01 · JHM-2481-A' }),
     ).toBeInTheDocument();
+  });
+
+  it('muestra el error de unidades del filtro y reintenta incluyendo inactivas', async () => {
+    const inactiveId = '04950000-0000-7000-8000-000000000903';
+    const mock = mockApi({
+      role: 'supervisor',
+      failUnitsOnce: true,
+      fuelUnits: [
+        { id: UNIT_ID, code: 'U-01', plate: 'JHM-2481-A', isActive: true },
+        { id: inactiveId, code: 'U-05', plate: 'JHM-3350-D', isActive: false },
+      ],
+    });
+    const user = userEvent.setup();
+    renderAt('/combustible/cargas');
+    await screen.findByText('Sin cargas de combustible.');
+    expect(
+      await screen.findByText('No se pudieron cargar las unidades.'),
+    ).toBeInTheDocument();
+    expect(
+      within(screen.getByLabelText('Unidad')).queryByRole('option', {
+        name: 'U-05 · JHM-3350-D · inactiva',
+      }),
+    ).not.toBeInTheDocument();
+
+    await user.click(screen.getByRole('button', { name: 'Reintentar' }));
+    await waitFor(() =>
+      expect(
+        within(screen.getByLabelText('Unidad')).getByRole('option', {
+          name: 'U-05 · JHM-3350-D · inactiva',
+        }),
+      ).toBeInTheDocument(),
+    );
+    expect(
+      screen.queryByText('No se pudieron cargar las unidades.'),
+    ).not.toBeInTheDocument();
+    expect(mock.calls.filter((call) => call.url.endsWith('/fuel/units'))).toHaveLength(2);
+  });
+
+  it('abre el detalle de la carga desde el enlace profundo ?load=', async () => {
+    const load = makeLoad();
+    mockApi({
+      role: 'supervisor',
+      loads: [load],
+      detail: () => makeDetail(load),
+    });
+    renderAt(`/combustible/cargas?load=${LOAD_ID}`);
+    const detail = await screen.findByTestId('fuel-load-detail');
+    expect(
+      within(detail).getByRole('heading', { name: /Carga de combustible/ }),
+    ).toBeInTheDocument();
+    expect(detail).toHaveTextContent('Supervisora López');
+  });
+
+  it('abre una carga enlazada aunque no esté en la página listada ni haya filas', async () => {
+    const load = makeLoad();
+    mockApi({
+      role: 'supervisor',
+      loads: [],
+      detail: () => makeDetail(load),
+    });
+    renderAt(`/combustible/cargas?load=${LOAD_ID}`);
+    const detail = await screen.findByTestId('fuel-load-detail');
+    expect(detail).toHaveTextContent('Carga de combustible');
+    expect(screen.queryByText('Sin cargas de combustible.')).not.toBeInTheDocument();
+    expect(screen.queryByText('Cargando cargas…')).not.toBeInTheDocument();
+  });
+
+  it('muestra el mensaje exacto cuando el enlace profundo apunta a una carga inexistente', async () => {
+    mockApi({
+      role: 'supervisor',
+      loads: [makeLoad()],
+      onDetailGet: () =>
+        jsonResponse({ code: 'FUEL_LOAD_NOT_FOUND', message: 'La carga no existe.' }, 404),
+    });
+    renderAt(`/combustible/cargas?load=${LOAD_ID}`);
+    expect(await screen.findByText('La carga ya no está disponible.')).toBeInTheDocument();
+    expect(screen.getByTestId(`fuel-load-row-${LOAD_ID}`)).toBeInTheDocument();
+    expect(screen.getByRole('tab', { name: 'Cargas' })).toHaveAttribute(
+      'aria-selected',
+      'true',
+    );
+  });
+
+  it('bloquea las métricas antes de enviar cuando la consulta preventiva devuelve tramo firme', async () => {
+    const load = makeLoad();
+    const detail = makeDetail(load);
+    const mock = mockApi({
+      role: 'supervisor',
+      loads: [load],
+      detail: () => detail,
+      onSegmentGet: (id) => makeSegmentDetail(true, id),
+    });
+    const user = userEvent.setup();
+    renderAt('/combustible/cargas');
+    await user.click(await screen.findByTestId(`fuel-load-row-${LOAD_ID}`));
+    await screen.findByTestId('fuel-load-detail');
+    await user.click(screen.getByRole('button', { name: 'Corregir carga' }));
+
+    await waitFor(() =>
+      expect(screen.getByLabelText('Litros *')).toBeDisabled(),
+    );
+    expect(screen.getByLabelText(/Hora de la carga/)).toBeDisabled();
+    expect(screen.getByLabelText('Costo *')).toBeDisabled();
+    expect(screen.getByRole('radio', { name: 'Lleno' })).toBeDisabled();
+    expect(screen.getByRole('radio', { name: 'Parcial' })).toBeDisabled();
+    expect(
+      screen.getByText(/El tramo de esta carga ya quedó firme/),
+    ).toBeInTheDocument();
+    expect(screen.getByLabelText(/Nota/)).not.toBeDisabled();
+    expect(
+      mock.calls.some((call) => call.url.endsWith(`/fuel/segments/${SEGMENT_ID}`)),
+    ).toBe(true);
+    expect(mock.calls.some((call) => call.method === 'PATCH')).toBe(false);
+
+    await user.type(screen.getByLabelText(/Nota/), 'Nota permitida');
+    await user.click(screen.getByRole('button', { name: 'Guardar corrección' }));
+    await screen.findByText(
+      'Carga corregida: se registraron autor y hora; el tramo afectado se recalculó.',
+    );
+    const patches = mock.calls.filter((call) => call.method === 'PATCH');
+    expect(patches).toHaveLength(1);
+    expect(patches[0]?.body).toEqual({ note: 'Nota permitida' });
   });
 
   it('redirige al administrador fuera de /combustible', async () => {
