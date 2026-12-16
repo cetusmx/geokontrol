@@ -55,3 +55,4 @@ Verify: una señal nueva de veredicto reinicia los intentos de la cola a cero me
 
 - No editar la migración aplicada `202612150005`; agregar una nueva con fecha posterior.
 - Mantener el trigger de solo encolado; cualquier cambio de regla de veredicto está fuera de alcance.
+- Decision: 2026-12-16 - cerrado en `done`. Verificación de esta corrida sobre `25ffae2` (11:05–11:11 locales): `pnpm -r typecheck` limpio (11:05:00–11:06:00) y suite completa de API 348/348 (25 archivos) contra PostgreSQL 18 desechable en el puerto 55432, incluida la prueba nueva de fallo OSRM con `attempts = 2` → cambio de veredicto → cola reiniciada y siguiente fallo a 15 minutos. La migración `202612160001_fuel_reconciliation_verdict_attempts.sql` es nueva y reversible, actualiza solo `trip_verdicts_fuel_enqueue`, no toca `202612150005` y quedó registrada en las listas de migraciones de prueba; revisión quick sin hallazgos y sin diferidos nuevos.

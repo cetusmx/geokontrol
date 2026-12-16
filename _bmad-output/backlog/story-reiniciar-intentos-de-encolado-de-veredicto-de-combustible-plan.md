@@ -3,7 +3,7 @@ title: 'Reiniciar los intentos al encolar por cambio de veredicto'
 type: bugfix
 ticket: story-reiniciar-intentos-de-encolado-de-veredicto-de-combustible
 created: '2026-12-16'
-status: built
+status: done
 baseline_revision: '2f7f7893da9eaec1aae6231caff7a132281f510a'
 route: oneshot
 route_source: auto
