@@ -20,6 +20,7 @@ companions:
 after: []
 refined: true
 risk: medium
+status: done
 ---
 
 # E04: Combustible
@@ -166,3 +167,4 @@ El dueño y el supervisor cuentan con tramos cerrados entre cargas llenas y cons
 - Decision: 2026-12-15 - Adoptado `ux-epic-combustible` (final) con su `EXPERIENCE.md` y dos mockups promovidos; el sistema UX quedó actualizado (superficie Combustible para supervisor y dueño, dos unidades en dos pantallas, fuera la captura de odómetro y las salidas encadenadas). Preguntas del dueño cerradas en el UX: Vista global abre en últimos 30 días (Mexico/Mexico_City), columna Consumo acumulado por unidad, el supervisor conserva la Vista global completa y la hora de carga opcional admite una hora posterior a la captura sin tope (solo se rechaza la anterior, INV-18).
 
 - Decision: 2026-12-15 — Corte aprobado por el dueño: cuatro entradas en el orden del Chunky story slice map (4.1 salida, captura y corrección; 4.2 tramo y reparto; 4.3 viaje incompleto, huecos y reconciliación; 4.4 referencia, comparación y vistas por rol). La 4.1 y la 4.2 quedan detalladas como Refined Stories con sus casos de verificación; la 4.3 y la 4.4 permanecen delgadas con refine=true para detallarlas al recogerlas. Dependencias: 4.1 tras E02; 4.2 tras 4.1 y E05; 4.3 tras 4.2; 4.4 tras 4.2 y 4.3. El dueño decidió no fijar techos de tamaño por archivo en las historias.
+- Decision: 2026-12-16 — E04 cerrada en `done` con retrospectiva `accepted-with-open-items` (epic-combustible-retrospective.md, veredicto y ADR confirmados por el dueño), las cuatro historias 4.1–4.4 en `done`, las acciones fix-now aplicadas en `7549655` y cerradas en `d82d0b4`, y la deuda diferida repartida en 12 tickets de `_bmad-output/backlog/` (9 listos y 3 con decisión de arquitectura/producto pendiente); `deferred-work.md` quedó depurado con las entradas de E04 resueltas o enlazadas a su ticket.
