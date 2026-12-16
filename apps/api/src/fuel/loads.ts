@@ -14,8 +14,6 @@ import {
   type FuelPhotoMediaType,
   type UpdateFuelLoadRequest,
 } from '@geokontrol/core';
-import { withTransaction, type DbClient } from '../db.js';
-import { validatePhoto } from './photo.js';
 import {
   buildLoadSegmentAssignment,
   compareFuelLoadOrder,
@@ -23,7 +21,10 @@ import {
   loadCents,
   segmentTotals,
   type LoadSegmentAssignment,
-} from './segment-rebuild.js';
+} from '@geokontrol/fuel';
+import { withTransaction, type DbClient } from '../db.js';
+import { validatePhoto } from './photo.js';
+import { recalculateSegments } from './segments.js';
 
 export interface FuelAuthActor {
   id: string;
@@ -579,7 +580,7 @@ export async function createFuelLoad(
   if (occurredAt.getTime() < capturedAt.getTime()) throw retroactiveError();
   const note = request.note ?? null;
 
-  const loadId = await withTransaction(pool, async (client) => {
+  const result = await withTransaction(pool, async (client) => {
     const unitRes = await client.query<{ id: string }>(
       `SELECT id FROM units WHERE id = $1 AND is_active = true FOR UPDATE`,
       [request.unitId],
@@ -621,11 +622,12 @@ export async function createFuelLoad(
       ],
     );
 
-    await rebuildUnitSegments(client, request.unitId);
-    return row.id;
+    const affectedSegmentIds = await rebuildUnitSegments(client, request.unitId);
+    return { loadId: row.id, affectedSegmentIds };
   });
 
-  return loadFuelLoadDetail(pool, loadId);
+  await recalculateSegments(pool, result.affectedSegmentIds);
+  return loadFuelLoadDetail(pool, result.loadId);
 }
 
 async function loadAllUnitLoads(
@@ -685,7 +687,10 @@ async function loadUnitSegments(client: DbClient, unitId: string): Promise<Segme
  * de cargas. Los tramos con `frozen_at` no se tocan; los no congelados con las
  * mismas fronteras conservan su id y solo actualizan totales/fechas.
  */
-export async function rebuildUnitSegments(client: DbClient, unitId: string): Promise<void> {
+export async function rebuildUnitSegments(
+  client: DbClient,
+  unitId: string,
+): Promise<string[]> {
   const [loads, segments] = await Promise.all([
     loadAllUnitLoads(client, unitId),
     loadUnitSegments(client, unitId),
@@ -721,6 +726,7 @@ export async function rebuildUnitSegments(client: DbClient, unitId: string): Pro
       segment,
     ]),
   );
+  const affected = new Set<string>();
 
   for (const segment of existingNonFrozen) {
     if (!desiredKeys.has(keyOf(segment.opened_by_load_id, segment.closed_by_load_id))) {
@@ -734,6 +740,15 @@ export async function rebuildUnitSegments(client: DbClient, unitId: string): Pro
     const totals = segmentTotals(segment);
     const existing = existingByKey.get(keyOf(segment.openedByLoadId, segment.closedByLoadId));
     if (existing) {
+      const changed =
+        existing.status !== segment.status ||
+        existing.liters !== totals.liters ||
+        existing.cost_mxn !== totals.costMxn ||
+        new Date(existing.opened_at).getTime() !== segment.openedAt.getTime() ||
+        (existing.closed_at === null) !== (segment.closedAt === null) ||
+        (existing.closed_at !== null &&
+          segment.closedAt !== null &&
+          new Date(existing.closed_at).getTime() !== segment.closedAt.getTime());
       await client.query(
         `UPDATE fuel_segments
             SET opened_at = $2,
@@ -752,13 +767,15 @@ export async function rebuildUnitSegments(client: DbClient, unitId: string): Pro
           totals.costMxn,
         ],
       );
+      if (changed && segment.status === 'cerrado') affected.add(existing.id);
     } else {
-      await client.query(
+      const inserted = await client.query<{ id: string }>(
         `INSERT INTO fuel_segments (
            unit_id, opened_by_load_id, closed_by_load_id, opened_at, closed_at,
            status, liters, cost_mxn
          )
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8)`,
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
+         RETURNING id`,
         [
           unitId,
           segment.openedByLoadId,
@@ -770,8 +787,10 @@ export async function rebuildUnitSegments(client: DbClient, unitId: string): Pro
           totals.costMxn,
         ],
       );
+      if (segment.status === 'cerrado') affected.add(inserted.rows[0]!.id);
     }
   }
+  return [...affected];
 }
 
 async function correctionAffectsFrozen(
@@ -848,6 +867,7 @@ export async function updateFuelLoad(
     );
   }
 
+  const affectedSegmentIds: string[] = [];
   await withTransaction(pool, async (client) => {
     const initialRes = await client.query<LoadDbRow>(
       `SELECT id, unit_id, occurred_at, captured_at, captured_by, liters, cost_mxn,
@@ -952,10 +972,12 @@ export async function updateFuelLoad(
     );
 
     if (metricsChanged) {
-      await rebuildUnitSegments(client, current.unit_id);
+      const affected = await rebuildUnitSegments(client, current.unit_id);
+      affectedSegmentIds.push(...affected);
     }
   });
 
+  await recalculateSegments(pool, affectedSegmentIds);
   return loadFuelLoadDetail(pool, loadId);
 }
 

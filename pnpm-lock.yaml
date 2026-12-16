@@ -23,6 +23,9 @@ importers:
       '@geokontrol/core':
         specifier: workspace:*
         version: link:../../packages/core
+      '@geokontrol/fuel':
+        specifier: workspace:*
+        version: link:../../packages/fuel
       '@geokontrol/telemetry':
         specifier: workspace:*
         version: link:../../packages/telemetry
@@ -147,6 +150,25 @@ importers:
         specifier: ^4.6.7
         version: 4.6.7
     devDependencies:
+      typescript:
+        specifier: ^5.8.2
+        version: 5.9.3
+      vitest:
+        specifier: ^4.0.0
+        version: 4.1.12(@types/node@22.20.7)(jsdom@26.1.0)(vite@8.4.1(@types/node@22.20.7)(esbuild@0.28.2)(jiti@2.7.0)(tsx@4.23.15)(yaml@2.9.1))
+
+  packages/fuel:
+    dependencies:
+      '@geokontrol/core':
+        specifier: workspace:*
+        version: link:../core
+      '@geokontrol/telemetry':
+        specifier: workspace:*
+        version: link:../telemetry
+    devDependencies:
+      '@types/node':
+        specifier: ^22.15.0
+        version: 22.20.7
       typescript:
         specifier: ^5.8.2
         version: 5.9.3

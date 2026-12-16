@@ -2389,3 +2389,223 @@ export const FuelLoadIdParamsSchema = z.object({
   id: z.string().uuid('ID de carga inválido.'),
 });
 export type FuelLoadIdParams = z.infer<typeof FuelLoadIdParamsSchema>;
+/* ------------------------------------------------------------------ *
+ * Combustible: tramos, reparto y atribución (E04-S2)
+ * ------------------------------------------------------------------ */
+
+export const FUEL_SEGMENT_COMPLETENESS_VALUES = [
+  'sin_calcular',
+  'completo',
+  'incompleto',
+] as const;
+export const FuelSegmentCompletenessSchema = z.enum(FUEL_SEGMENT_COMPLETENESS_VALUES);
+export type FuelSegmentCompleteness = z.infer<typeof FuelSegmentCompletenessSchema>;
+
+export const FUEL_SEGMENT_REASON_CODES = [
+  'sin_viajes',
+  'sin_km',
+  'viaje_incompleto',
+  'viaje_sin_veredicto',
+  'viaje_excluido',
+  'hueco_sin_estimar',
+  'sin_referencia',
+  'sin_consumo',
+] as const;
+export const FuelSegmentReasonCodeSchema = z.enum(FUEL_SEGMENT_REASON_CODES);
+export type FuelSegmentReasonCode = z.infer<typeof FuelSegmentReasonCodeSchema>;
+
+export const FUEL_TRIP_PORTIONS = [
+  'completa',
+  'antes_del_cierre',
+  'despues_de_apertura',
+  'entre_cortes',
+] as const;
+export const FuelTripPortionSchema = z.enum(FUEL_TRIP_PORTIONS);
+export type FuelTripPortionValue = z.infer<typeof FuelTripPortionSchema>;
+
+export const FUEL_ATTRIBUTION_KINDS = ['reparto_del_tramo'] as const;
+export const FuelAttributionKindSchema = z.enum(FUEL_ATTRIBUTION_KINDS);
+export type FuelAttributionKind = z.infer<typeof FuelAttributionKindSchema>;
+
+export const FUEL_GAP_UNESTIMATED_REASONS = [
+  'sin_punto_antes',
+  'sin_punto_despues',
+  'fuera_de_cobertura',
+  'ruteo_no_disponible',
+] as const;
+export const FuelGapUnestimatedReasonSchema = z.enum(FUEL_GAP_UNESTIMATED_REASONS);
+export type FuelGapUnestimatedReason = z.infer<typeof FuelGapUnestimatedReasonSchema>;
+
+export const FuelSegmentLoadRoleSchema = z.enum(['apertura', 'parcial', 'cierre']);
+export type FuelSegmentLoadRole = z.infer<typeof FuelSegmentLoadRoleSchema>;
+
+const FuelDecimal2Schema = z.string().regex(/^\d+\.\d{2}$/);
+const FuelDecimal4Schema = z.string().regex(/^\d+\.\d{4}$/);
+const FuelShareRatioSchema = z.string().regex(/^\d+\.\d{8}$/);
+const FuelSignedDecimal2Schema = z.string().regex(/^-?\d+\.\d{2}$/);
+
+export const FuelSegmentReasonSchema = z.object({
+  code: FuelSegmentReasonCodeSchema,
+  tripId: z.string().uuid().nullable(),
+  detail: z.string().nullable(),
+});
+export type FuelSegmentReason = z.infer<typeof FuelSegmentReasonSchema>;
+
+export const FuelEstimatedGapSchema = z.object({
+  fromAt: z.string(),
+  toAt: z.string(),
+  fromPointId: z.string().uuid(),
+  fromOriginTime: z.string(),
+  toPointId: z.string().uuid(),
+  toOriginTime: z.string(),
+  distanceM: z.number().int().nonnegative(),
+  estimated: z.literal(true),
+});
+export type FuelEstimatedGap = z.infer<typeof FuelEstimatedGapSchema>;
+
+export const FuelUnestimatedGapSchema = z.object({
+  fromAt: z.string(),
+  toAt: z.string(),
+  reason: FuelGapUnestimatedReasonSchema,
+  fromPointId: z.string().uuid().nullable(),
+  toPointId: z.string().uuid().nullable(),
+});
+export type FuelUnestimatedGap = z.infer<typeof FuelUnestimatedGapSchema>;
+
+export const FuelSegmentComparisonSchema = z.object({
+  id: z.string().uuid(),
+  version: z.number().int().min(1),
+  evaluatedAt: z.string(),
+  referenceL100km: FuelDecimal2Schema.nullable(),
+  referenceKmPerL: FuelDecimal4Schema.nullable(),
+  consumptionL100km: FuelDecimal4Schema.nullable(),
+  consumptionKmPerL: FuelDecimal4Schema.nullable(),
+  deviationPct: FuelSignedDecimal2Schema.nullable(),
+  isComplete: z.boolean(),
+  incompleteReasons: z.array(FuelSegmentReasonSchema),
+  isCurrent: z.boolean(),
+});
+export type FuelSegmentComparison = z.infer<typeof FuelSegmentComparisonSchema>;
+
+export const FuelSegmentSummarySchema = z.object({
+  id: z.string().uuid(),
+  unitId: z.string().uuid(),
+  unitCode: z.string(),
+  status: FuelSegmentStatusSchema,
+  openedAt: z.string(),
+  closedAt: z.string().nullable(),
+  openedByLoadId: z.string().uuid(),
+  closedByLoadId: z.string().uuid().nullable(),
+  liters: FuelDecimal2Schema,
+  costMxn: FuelDecimal2Schema,
+  distanceM: z.number().int().nonnegative(),
+  observedDistanceM: z.number().int().nonnegative(),
+  estimatedDistanceM: z.number().int().nonnegative(),
+  completeness: FuelSegmentCompletenessSchema,
+  incompleteReasons: z.array(FuelSegmentReasonSchema),
+  frozenAt: z.string().nullable(),
+  isFrozen: z.boolean(),
+  calculatedAt: z.string().nullable(),
+  comparison: FuelSegmentComparisonSchema.nullable(),
+});
+export type FuelSegmentSummary = z.infer<typeof FuelSegmentSummarySchema>;
+
+export const FuelSegmentLoadSchema = z.object({
+  id: z.string().uuid(),
+  role: FuelSegmentLoadRoleSchema,
+  occurredAt: z.string(),
+  capturedAt: z.string(),
+  liters: FuelDecimal2Schema,
+  costMxn: FuelDecimal2Schema,
+  isFull: z.boolean(),
+  capturedById: z.string().uuid(),
+  capturedByName: z.string(),
+  hasPhoto: z.boolean(),
+  correctedAt: z.string().nullable(),
+});
+export type FuelSegmentLoad = z.infer<typeof FuelSegmentLoadSchema>;
+
+export const FuelTripAttributionSchema = z.object({
+  id: z.string().uuid(),
+  segmentId: z.string().uuid(),
+  tripId: z.string().uuid(),
+  tripNumber: z.number().int(),
+  portion: FuelTripPortionSchema,
+  attributionKind: FuelAttributionKindSchema,
+  distanceObservedM: z.number().int().nonnegative(),
+  distanceEstimatedM: z.number().int().nonnegative(),
+  distanceM: z.number().int().nonnegative(),
+  estimatedGaps: z.array(FuelEstimatedGapSchema),
+  unestimatedGaps: z.array(FuelUnestimatedGapSchema),
+  verdict: TripVerdictSchema.nullable(),
+  shareRatio: FuelShareRatioSchema,
+  litersAttributed: FuelDecimal2Schema,
+  costMxnAttributed: FuelDecimal2Schema,
+  calculatedAt: z.string(),
+});
+export type FuelTripAttribution = z.infer<typeof FuelTripAttributionSchema>;
+
+export const FuelSegmentDetailSchema = z.object({
+  segment: FuelSegmentSummarySchema,
+  loads: z.array(FuelSegmentLoadSchema),
+  trips: z.array(FuelTripAttributionSchema),
+});
+export type FuelSegmentDetail = z.infer<typeof FuelSegmentDetailSchema>;
+
+export const TripFuelAttributionItemSchema = z.object({
+  segmentId: z.string().uuid(),
+  segmentStatus: FuelSegmentStatusSchema,
+  openedAt: z.string(),
+  closedAt: z.string().nullable(),
+  segmentFrozenAt: z.string().nullable(),
+  portion: FuelTripPortionSchema,
+  attributionKind: FuelAttributionKindSchema,
+  distanceObservedM: z.number().int().nonnegative(),
+  distanceEstimatedM: z.number().int().nonnegative(),
+  distanceM: z.number().int().nonnegative(),
+  estimatedGaps: z.array(FuelEstimatedGapSchema),
+  unestimatedGaps: z.array(FuelUnestimatedGapSchema),
+  verdict: TripVerdictSchema.nullable(),
+  shareRatio: FuelShareRatioSchema,
+  litersAttributed: FuelDecimal2Schema,
+  costMxnAttributed: FuelDecimal2Schema,
+});
+export type TripFuelAttributionItem = z.infer<typeof TripFuelAttributionItemSchema>;
+
+export const TripFuelAttributionSchema = z.object({
+  tripId: z.string().uuid(),
+  tripNumber: z.number().int(),
+  items: z.array(TripFuelAttributionItemSchema),
+  totals: z.object({
+    liters: FuelDecimal2Schema,
+    costMxn: FuelDecimal2Schema,
+  }),
+});
+export type TripFuelAttribution = z.infer<typeof TripFuelAttributionSchema>;
+
+export const FuelSegmentListQuerySchema = z.object({
+  unitId: z.string().uuid('unitId inválido.').optional(),
+  status: FuelSegmentStatusSchema.optional(),
+  completeness: FuelSegmentCompletenessSchema.optional(),
+  from: FuelCalendarDateSchema.optional(),
+  to: FuelCalendarDateSchema.optional(),
+  limit: z.coerce.number().int().min(1).max(200).optional().default(50),
+  cursor: z.string().uuid('cursor inválido.').optional(),
+});
+export type FuelSegmentListQuery = z.input<typeof FuelSegmentListQuerySchema>;
+
+export const FuelSegmentListResponseSchema = z.object({
+  items: z.array(FuelSegmentSummarySchema),
+  nextCursor: z.string().uuid().nullable(),
+});
+export type FuelSegmentListResponse = z.infer<typeof FuelSegmentListResponseSchema>;
+
+export const FuelSegmentIdParamsSchema = z.object({
+  id: z.string().uuid('ID de tramo inválido.'),
+});
+export type FuelSegmentIdParams = z.infer<typeof FuelSegmentIdParamsSchema>;
+
+export const TripFuelAttributionParamsSchema = z.object({
+  id: z.string().uuid('ID de viaje inválido.'),
+});
+export type TripFuelAttributionParams = z.infer<typeof TripFuelAttributionParamsSchema>;

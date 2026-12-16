@@ -10,6 +10,12 @@ import {
   FuelLoadListQuerySchema,
   FuelLoadListResponseSchema,
   FuelLoadPhotoMetaSchema,
+  FuelSegmentDetailSchema,
+  FuelSegmentIdParamsSchema,
+  FuelSegmentListQuerySchema,
+  FuelSegmentListResponseSchema,
+  TripFuelAttributionParamsSchema,
+  TripFuelAttributionSchema,
   UpdateFuelLoadRequestSchema,
   type FuelPhotoMediaType,
 } from '@geokontrol/core';
@@ -22,6 +28,11 @@ import {
   storeFuelPhoto,
   updateFuelLoad,
 } from './loads.js';
+import {
+  listFuelSegments,
+  loadFuelSegmentDetail,
+  loadTripFuelAttribution,
+} from './segments.js';
 import {
   photoInvalidError,
   photoTooLargeError,
@@ -195,6 +206,57 @@ export async function fuelRoutes(
         .header('X-Content-Type-Options', 'nosniff')
         .header('Cache-Control', 'private, no-store')
         .send(photo.content);
+    },
+  );
+
+  app.get(
+    '/api/v1/fuel/segments',
+    {
+      config: { roles: ['supervisor', 'dueno'] },
+      schema: {
+        querystring: FuelSegmentListQuerySchema,
+        response: { 200: FuelSegmentListResponseSchema },
+      },
+    },
+    async (request) => {
+      return listFuelSegments(options.pool, {
+        unitId: request.query.unitId,
+        status: request.query.status,
+        completeness: request.query.completeness,
+        from: request.query.from,
+        to: request.query.to,
+        limit: request.query.limit,
+        cursor: request.query.cursor,
+        appTimezone: options.appTimezone,
+      });
+    },
+  );
+
+  app.get(
+    '/api/v1/fuel/segments/:id',
+    {
+      config: { roles: ['supervisor', 'dueno'] },
+      schema: {
+        params: FuelSegmentIdParamsSchema,
+        response: { 200: FuelSegmentDetailSchema },
+      },
+    },
+    async (request) => {
+      return loadFuelSegmentDetail(options.pool, request.params.id.toLowerCase());
+    },
+  );
+
+  app.get(
+    '/api/v1/fuel/trips/:id/attribution',
+    {
+      config: { roles: ['supervisor', 'dueno'] },
+      schema: {
+        params: TripFuelAttributionParamsSchema,
+        response: { 200: TripFuelAttributionSchema },
+      },
+    },
+    async (request) => {
+      return loadTripFuelAttribution(options.pool, request.params.id.toLowerCase());
     },
   );
 

@@ -7,6 +7,47 @@ export function formatMoney(decimal: string): string {
   return `$${whole}.${fraction}`;
 }
 
+export function formatKm(meters: number): string {
+  return `${(meters / 1000).toLocaleString('es-MX', {
+    minimumFractionDigits: 1,
+    maximumFractionDigits: 1,
+  })} km`;
+}
+
+export function formatPercentRatio(ratio: string): string {
+  const value = Number(ratio);
+  if (!Number.isFinite(value)) return '0.0 %';
+  return `${(value * 100).toLocaleString('es-MX', {
+    minimumFractionDigits: 1,
+    maximumFractionDigits: 1,
+  })} %`;
+}
+
+export const SEGMENT_PORTION_LABELS: Record<string, string> = {
+  completa: 'Viaje completo',
+  antes_del_cierre: 'Pieza anterior al corte',
+  despues_de_apertura: 'Pieza posterior a la apertura',
+  entre_cortes: 'Pieza entre cortes',
+};
+
+export const SEGMENT_PORTION_NOTES: Record<string, string> = {
+  antes_del_cierre:
+    'El viaje siguió abierto cuando la carga llena cerró este tramo; esta pieza cubre solo su parte anterior.',
+  despues_de_apertura:
+    'El viaje venía abierto cuando la carga llena abrió este tramo; esta pieza cubre su parte posterior.',
+};
+
+export const SEGMENT_REASON_LABELS: Record<string, string> = {
+  sin_viajes: 'Sin viajes con salida en el intervalo',
+  sin_km: 'Sin kilómetros de telemetría en los viajes',
+  viaje_incompleto: 'Viaje con veredicto incompleto',
+  viaje_sin_veredicto: 'Viaje sin veredicto de continuidad',
+  viaje_excluido: 'Viaje excluido de la comparación',
+  hueco_sin_estimar: 'Hueco de telemetría sin estimar',
+  sin_referencia: 'La unidad no tiene rendimiento de referencia',
+  sin_consumo: 'Sin consumo calculable',
+};
+
 export function formatBytes(bytes: number): string {
   if (bytes >= 1024 * 1024) return `${(bytes / (1024 * 1024)).toFixed(1)} MiB`;
   return `${(bytes / 1024).toFixed(0)} KB`;

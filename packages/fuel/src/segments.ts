@@ -30,10 +30,10 @@ export function compareFuelLoadOrder(
   return a.id < b.id ? -1 : a.id > b.id ? 1 : 0;
 }
 
-export function loadCents(liters: string, costMxn: string): {
-  litersCents: bigint;
-  costCents: bigint;
-} {
+export function loadCents(
+  liters: string,
+  costMxn: string,
+): { litersCents: bigint; costCents: bigint } {
   const litersCents = parseFuelDecimalCents(liters);
   const costCents = parseFuelDecimalCents(costMxn);
   if (litersCents === null || costCents === null) {

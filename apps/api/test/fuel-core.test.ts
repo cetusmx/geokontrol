@@ -5,12 +5,12 @@ import {
   FUEL_PHOTO_MAX_BYTES,
   UpdateFuelLoadRequestSchema,
 } from '@geokontrol/core';
-import { validatePhoto } from '../src/fuel/photo.js';
 import {
   buildLoadSegmentAssignment,
   deriveUnitSegments,
   type SegmentLoadInput,
-} from '../src/fuel/segment-rebuild.js';
+} from '@geokontrol/fuel';
+import { validatePhoto } from '../src/fuel/photo.js';
 
 const DAY = new Date('2026-12-15T12:00:00.000Z');
 const at = (minutes: number) => new Date(DAY.getTime() + minutes * 60_000);

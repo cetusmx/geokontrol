@@ -273,6 +273,7 @@
 - source_plan: `_bmad-output/initiative-geokontrol/tickets/epic-combustible/tickets/story-salida-a-cargar-captura-y-correccion-de-la-carga-plan.md`
   summary: Extraer la matemática pura de combustible al paquete workspace `@geokontrol/fuel` cuando lleguen el reparto, la geometría y las conversiones de la historia 4.2; la 4.1 dejó la derivación de tramos en `apps/api/src/fuel/segment-rebuild.ts`.
   evidence: `AD-49` propone que la matemática pura viva en `@geokontrol/fuel` y que `apps/api` la ejecute; la 4.1 solo necesita la secuencia determinista de tramos y sus totales, que hoy implementa `apps/api/src/fuel/segment-rebuild.ts` con pruebas propias, y no implementa todavía piezas de viaje, huecos, reparto ni comparación. Al crear el paquete habrá que actualizar el `pretest` de `apps/api` para compilarlo, como ya hace con `core` y `telemetry`.
+  resolved: 2026-12-15 — la historia 4.2 creó `packages/fuel` (`@geokontrol/fuel`) con derivación de tramos, distancia observada con interpolación de cortes, reparto en centésimas y conversión `l100kmToKmPerL`; `apps/api` la consume y `pretest`, el script `test` raíz y `infra/Dockerfile` la compilan.
 
 - source_plan: `_bmad-output/initiative-geokontrol/tickets/epic-combustible/tickets/story-salida-a-cargar-captura-y-correccion-de-la-carga-plan.md`
   summary: Completar las pestañas Tramos y Vista global de `/combustible`, la entrada por defecto por rol y el bloqueo preventivo de corrección sobre tramo firme cuando exista el detalle de tramo de la historia 4.2/4.4.

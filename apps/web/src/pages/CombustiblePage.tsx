@@ -4,6 +4,7 @@ import { ROLE_LABELS } from '@geokontrol/core';
 import { useAuth } from '../auth/AuthContext.js';
 import { ThemeToggle } from '../components/ThemeToggle.js';
 import { CargasPanel } from './combustible/CargasPanel.js';
+import { TramosPanel } from './combustible/TramosPanel.js';
 
 const TABS = [
   { id: 'tramos', label: 'Tramos' },
@@ -136,14 +137,7 @@ export function CombustiblePage() {
               username={user?.username ?? ''}
             />
           )}
-          {activeTab === 'tramos' && (
-            <section className="rounded-[12px] border border-[var(--border)] bg-[var(--card)] p-6">
-              <h3 className="m-0 text-[16px] font-bold">Tramos de consumo</h3>
-              <p className="mt-1 mb-0 text-[13px] text-[var(--ink-muted)]">
-                Los tramos de llena a llena y su reparto se habilitan en la historia 4.2.
-              </p>
-            </section>
-          )}
+          {activeTab === 'tramos' && <TramosPanel canWrite={canWrite} />}
           {activeTab === 'global' && (
             <section className="rounded-[12px] border border-[var(--border)] bg-[var(--card)] p-6">
               <h3 className="m-0 text-[16px] font-bold">Vista global</h3>

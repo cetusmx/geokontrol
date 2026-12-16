@@ -32,6 +32,11 @@ import {
   type FuelLoadDetail,
   type FuelLoadListResponse,
   type FuelLoadPhotoMeta,
+  type FuelSegmentDetail,
+  type FuelSegmentListResponse,
+  type FuelSegmentStatus,
+  type FuelSegmentCompleteness,
+  type TripFuelAttribution,
   type GetOrderDetailResponse,
   type ListDispatchShipmentsResponse,
   type ListOrdersResponse,
@@ -782,5 +787,45 @@ export const api = {
 
   deleteFuelLoadPhoto(id: string): Promise<void> {
     return requestJson<void>(`/fuel/loads/${id}/photo`, { method: 'DELETE' });
+  },
+
+  listFuelSegments(
+    params: {
+      unitId?: string;
+      status?: FuelSegmentStatus;
+      completeness?: FuelSegmentCompleteness;
+      from?: string;
+      to?: string;
+      limit?: number;
+      cursor?: string;
+    } = {},
+    options?: { signal?: AbortSignal },
+  ): Promise<FuelSegmentListResponse> {
+    const search = new URLSearchParams();
+    if (params.unitId) search.set('unitId', params.unitId);
+    if (params.status) search.set('status', params.status);
+    if (params.completeness) search.set('completeness', params.completeness);
+    if (params.from) search.set('from', params.from);
+    if (params.to) search.set('to', params.to);
+    if (params.limit !== undefined) search.set('limit', String(params.limit));
+    if (params.cursor) search.set('cursor', params.cursor);
+    const qs = search.toString();
+    return requestJson<FuelSegmentListResponse>(`/fuel/segments${qs ? `?${qs}` : ''}`, {
+      method: 'GET',
+      signal: options?.signal,
+    });
+  },
+
+  getFuelSegment(id: string, options?: { signal?: AbortSignal }): Promise<FuelSegmentDetail> {
+    return requestJson<FuelSegmentDetail>(`/fuel/segments/${id}`, {
+      method: 'GET',
+      signal: options?.signal,
+    });
+  },
+
+  getTripFuelAttribution(id: string): Promise<TripFuelAttribution> {
+    return requestJson<TripFuelAttribution>(`/fuel/trips/${id}/attribution`, {
+      method: 'GET',
+    });
   },
 };
