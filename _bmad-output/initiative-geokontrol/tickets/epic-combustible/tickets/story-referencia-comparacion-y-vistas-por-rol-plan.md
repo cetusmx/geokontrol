@@ -3,7 +3,7 @@ title: 'Referencia, comparación y vistas por rol (E04-S4)'
 type: feature
 ticket: '4'
 created: '2026-12-15'
-status: built
+status: done
 baseline_revision: '5f92dc4a8f2355962a7dd042a4b64ee0eccf5a51'
 route: full
 route_source: auto
