@@ -3,7 +3,7 @@ title: 'Cerrar los diferidos de UI de combustible'
 type: feature
 ticket: 'story-cerrar-diferidos-de-ui-de-combustible'
 created: '2026-12-16'
-status: 'built'
+status: done
 baseline_revision: '685a12ff5b55774b0d7777ee3e593b5cf5b3cb09'
 route: 'full'
 route_source: 'auto'
