@@ -317,3 +317,7 @@
 - source_plan: `_bmad-output/initiative-geokontrol/tickets/epic-combustible/tickets/story-viaje-incompleto-huecos-estimados-y-reconciliacion-plan.md`
   summary: Evaluar mover el recálculo posterior a captura/corrección a la cola o acotar su presupuesto de OSRM, y mostrar en la UI que un hueco partido entre dos tramos es una porción del intervalo completo.
   evidence: la captura/corrección espera el recálculo síncrono antes de responder, por lo que un OSRM lento con varios viajes alarga la petición; además, un hueco partido por una llena se lista en ambos tramos con el intervalo completo y la distancia asignada a cada porción. Son mejoras de latencia y presentación detectadas en la revisión de 4.3, no incumplimientos de sus requisitos.
+
+- source_plan: `_bmad-output/initiative-geokontrol/tickets/epic-combustible/arch-epic-combustible/arch-epic-combustible.md`
+  summary: Limpiar notas residuales de documentación tras la sincronización de E04: el diseño de E02 (md/html) aún menciona captura de odómetro sobre la parada de gasolinera, AD-14 de la espina no menciona E04 en la lectura del dueño, la portada de `ux-epic-combustible` dice 24 DTOs/14 endpoints y el texto de filtros de UX quedó redactado para antes de AD-55.
+  evidence: Winston y Sally lo detectaron al cerrar sus tareas del 2026-12-15; son cambios documentales sin efecto en código ni contrato y no bloquean la historia 4.4.
