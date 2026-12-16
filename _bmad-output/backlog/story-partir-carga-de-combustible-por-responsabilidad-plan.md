@@ -49,14 +49,12 @@ context:
 
 ## Code Map
 
-- `apps/api/src/fuel/loads.ts:30-219` — tipos de fila y helpers de snapshot/decimal/errores/mapeo (`FuelAuthActor`, `LoadDbRow`, `SegmentRow`, `PhotoMetaRow`, `PhotoRecordRow`, `RevisionRow`, `sha256Of`, `decimal2`, `loadNotFound`, `unitNotFound`, `photoNotFound`, `retroactiveError`, `segmentFrozenError`, `snapshotOf`, `snapshotPhoto`, `parseSnapshot`, `mapSummaryRow`).
-- `apps/api/src/fuel/loads.ts:222-337` — carga de foto meta/registro y `loadAssignmentsForUnits`.
-- `apps/api/src/fuel/loads.ts:339-432` — `loadFuelLoadDetail`: detalle con revisiones, foto meta y tramo.
-- `apps/api/src/fuel/loads.ts:434-563` — `ListFuelLoadsOptions` y `listFuelLoads`: filtros, cursor, total y página.
-- `apps/api/src/fuel/loads.ts:565-631` — `createFuelLoad`: captura transaccional, revisión `captura`, reconstrucción y recálculo OSRM fuera de transacción.
-- `apps/api/src/fuel/loads.ts:633-803` — `loadAllUnitLoads`, `loadUnitSegments` y `rebuildUnitSegments`: reconstrucción de cola no congelada.
-- `apps/api/src/fuel/loads.ts:805-995` — `correctionAffectsFrozen` y `updateFuelLoad`: corrección transaccional, revisión `correccion`, guarda de congelados y recálculo.
-- `apps/api/src/fuel/loads.ts:997-1170` — `storeFuelPhoto`, `removeFuelPhoto` y `loadFuelPhotoBinary`: fotos binarias y revisiones de foto.
+- `apps/api/src/fuel/load-shared.ts:16-285` — tipos de fila y helpers compartidos de snapshot/decimal/errores/mapeo (`FuelAuthActor`, `LoadDbRow`, `SegmentRow`, `PhotoMetaRow`, `PhotoRecordRow`, `RevisionRow`, `sha256Of`, `decimal2`, `loadNotFound`, `unitNotFound`, `photoNotFound`, `retroactiveError`, `segmentFrozenError`, `snapshotOf`, `snapshotPhoto`, `parseSnapshot`, `mapSummaryRow`, `loadAssignmentsForUnits`).
+- `apps/api/src/fuel/load-photo.ts:24-240` — `loadPhotoMetaByLoad`, `loadPhotoRecord`, `storeFuelPhoto`, `removeFuelPhoto` y `loadFuelPhotoBinary`: fotos binarias, metadatos y revisiones de foto.
+- `apps/api/src/fuel/load-detail.ts:14-107` — `loadFuelLoadDetail`: detalle con revisiones, foto meta y tramo.
+- `apps/api/src/fuel/load-list.ts:15-144` — `ListFuelLoadsOptions` y `listFuelLoads`: filtros, cursor, total y página.
+- `apps/api/src/fuel/load-write.ts:32-462` — `createFuelLoad`, `loadAllUnitLoads`, `loadUnitSegments`, `rebuildUnitSegments`, `correctionAffectsFrozen` y `updateFuelLoad`: captura/corrección con reconstrucción, guarda de congelados y recálculo OSRM fuera de transacción.
+- `apps/api/src/fuel/loads.ts:1-13` — compositor de reexportaciones de la misma superficie pública (7 funciones y 2 tipos); sin lógica. Líneas equivalentes en el estado base `e1c658c`: `apps/api/src/fuel/loads.ts:30-1170`.
 - `apps/api/src/fuel/routes.ts:27-35` — importa las siete funciones públicas desde `./loads.js`; no se toca.
 - `apps/api/src/fuel/photo.ts` — validación de firma/tamaño y errores de foto; se reutiliza sin cambios.
 - `apps/api/src/fuel/reconciliation.ts` — `recalculateSegments` y `FuelOsrmClient`; solo los consume el módulo de captura/corrección.
@@ -87,8 +85,11 @@ Implementado directamente tras la investigación; el dueño del encargo pre-auto
 - Módulos creados: `load-shared.ts`, `load-photo.ts`, `load-detail.ts`, `load-list.ts` y `load-write.ts`; `loads.ts` quedó con 13 líneas de reexportaciones y `routes.ts` sin cambios. Los cuerpos, SQL, transacciones, bloqueos, validaciones y textos se movieron sin cambios funcionales.
 - Verificación (2026-12-16, hora local): `pnpm -r typecheck` limpio 14:15:28–14:16:27; `pnpm build` limpio 14:16:32–14:17:56; subconjunto E04 + `fuel-core.test.ts` 41/41 en 6 archivos 14:18:11–14:19:37 contra PostgreSQL 18 desechable `gktest-pg` en 55432; suite completa de API 352/352 en 25 archivos 14:19:46–14:25:09 (incluye `e04-combustible.test.ts` y `fuel-core.test.ts`). Sin fallos y sin diferidos nuevos; contenedor desechable retirado.
 - Revisión quick: dos hallazgos solo documentales del plan (evidencia y conteo de imports), corregidos y sin defecto de código; sin diferidos.
+- Revisión `bmad-review`: adversarial 12 hallazgos estructurales/documentales y ninguno conductual; edge-case-hunter y verification-gap sin hallazgos. Se parchearon los documentales del plan (Code Map, Design Notes, Verification); el resto se rechazó por estar fuera del alcance del ticket o ser preferencias de estructura sin defecto. Superficie exportada verificada contra `e1c658c` (7 funciones y 2 tipos) y grafo de imports acíclico.
 
 ## Plan Change Log
+
+- 2026-12-16 — revisión `bmad-review` (adversarial, edge-case-hunter, verification-gap): se actualizaron Code Map, Design Notes y Verification a los módulos y resultados reales; sin cambios de código.
 
 ## Review Triage Log
 
@@ -98,11 +99,20 @@ Implementado directamente tras la investigación; el dueño del encargo pre-auto
 
 ## Design Notes
 
-La separación sigue la dirección de dependencias `load-shared.ts` ← `load-photo.ts` ← `load-detail.ts` ← `load-write.ts`; `load-list.ts` solo depende de `load-shared.ts` y `shared.ts`. `loads.ts` reexporta la misma superficie pública (funciones y tipos) para que `routes.ts` y cualquier consumidor sigan igual. No se consolidan helpers ni se reescribe SQL para no alterar comportamiento.
+Dependencias internas (A → B significa que A importa de B; grafo acíclico verificado):
+- `load-shared.ts` → `shared.ts`, `db.ts`, `@geokontrol/core`, `@geokontrol/fuel`.
+- `load-photo.ts` → `load-shared.ts`, `photo.ts`, `shared.ts`, `db.ts`.
+- `load-detail.ts` → `load-shared.ts`, `load-photo.ts`, `shared.ts`.
+- `load-list.ts` → `load-shared.ts`, `shared.ts`.
+- `load-write.ts` → `load-shared.ts`, `load-photo.ts`, `load-detail.ts`, `reconciliation.ts`, `db.ts`.
+- `loads.ts` → reexporta `load-shared.ts`, `load-photo.ts`, `load-detail.ts`, `load-list.ts` y `load-write.ts`.
+
+`loads.ts` reexporta la misma superficie pública (7 funciones y 2 tipos) para que `routes.ts` y cualquier consumidor sigan igual. No se consolidan helpers ni se reescribe SQL para no alterar comportamiento.
 
 ## Verification
 
 **Commands:**
-- `pnpm -r typecheck` — expected: limpio en todo el monorepo.
-- `pnpm build` — expected: compilación completa sin errores.
-- `docker run -d --rm --name gktest-pg -e POSTGRES_USER=geokontrol -e POSTGRES_PASSWORD=change_me_local_dev_password -e POSTGRES_DB=gktest -p 55432:5432 postgres:18-alpine` y `$env:TEST_DATABASE_URL='postgres://geokontrol:change_me_local_dev_password@localhost:55432/gktest?sslmode=disable'; pnpm --filter @geokontrol/api test` — expected: suite E04 y completa en verde (solo fallos preexistentes por reloj, reportando hora local).
+- `pnpm -r typecheck` — expected: limpio en todo el monorepo. Registrado 2026-12-16 14:15:28–14:16:27.
+- `pnpm build` — expected: compilación completa sin errores. Registrado 2026-12-16 14:16:32–14:17:56.
+- `docker run -d --rm --name gktest-pg -e POSTGRES_USER=geokontrol -e POSTGRES_PASSWORD=change_me_local_dev_password -e POSTGRES_DB=gktest -p 55432:5432 postgres:18-alpine` y `$env:TEST_DATABASE_URL='postgres://geokontrol:change_me_local_dev_password@localhost:55432/gktest?sslmode=disable'; pnpm --filter @geokontrol/api exec vitest run test/fuel-core.test.ts test/integration/e04-combustible.test.ts test/integration/e04-fuel-segments.test.ts test/integration/e04-fuel-reconcile.test.ts test/integration/e04-fuel-reference-overview.test.ts test/integration/e04-fuel-overview.test.ts` — expected: E04 + `fuel-core.test.ts` en verde. Registrado 41/41 en 6 archivos, 2026-12-16 14:18:11–14:19:37.
+- Mismo `TEST_DATABASE_URL` y `pnpm --filter @geokontrol/api test` — expected: suite completa de API en verde contra el PostgreSQL desechable en 55432; reportar hora y fallos. Registrado 352/352 en 25 archivos, 2026-12-16 14:19:46–14:25:09, sin fallos.
