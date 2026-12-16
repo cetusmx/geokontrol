@@ -285,64 +285,79 @@
 - source_plan: `_bmad-output/initiative-geokontrol/tickets/epic-combustible/tickets/story-tramo-de-llena-a-llena-y-reparto-por-viaje-plan.md`
   summary: Backfill masivo de tramos cerrados anteriores a 4.2 con `calculated_at IS NULL` y consumidor de la cola `fuel_segment_recalc_requests`/puntos atrasados/veredictos, más carga de detalle desde una instantánea de lectura consistente y consulta de telemetría agrupada por segmento.
   evidence: La revisión adversarial/edge-case/verification-gap de 4.2 dejó fuera por alcance de la historia 4.3 la reconciliación por puntos atrasados, cierres de viaje y veredictos, el drenado de `fuel_segment_recalc_requests` (el trigger `trip_verdicts_fuel_enqueue` de la migración `202612150005` ya encola pero nadie lo consume) y el backfill de tramos cerrados previos que no reciban una nueva carga/corrección en su unidad; 4.2 sí recalcula dentro de la transacción de captura/corrección y recupera los cerrados con `calculated_at IS NULL` cuando se toca la unidad.
+  resolved: 2026-12-16 — el consumidor de la cola, el encolado de puntos atrasados en push y barrido, el backfill de cerrados con `calculated_at IS NULL`, la costura interna y el trabajo `fuel-reconcile` quedaron entregados en la historia 4.3; la instantánea consistente del detalle y la telemetría agrupada pasan al ticket `story-endurecer-vista-global-y-detalle-de-tramo-de-combustible.md`.
 
 - source_plan: `_bmad-output/initiative-geokontrol/tickets/epic-combustible/tickets/story-salida-a-cargar-captura-y-correccion-de-la-carga-plan.md`
   summary: Completar las pestañas Tramos y Vista global de `/combustible`, la entrada por defecto por rol y el bloqueo preventivo de corrección sobre tramo firme cuando exista el detalle de tramo de la historia 4.2/4.4.
   evidence: la 4.1 entrega la pestaña `Cargas` con captura, detalle, corrección y foto; `/combustible` redirige a `/combustible/cargas` para supervisor y dueño y `Tramos`/`Vista global` son marcadores de posición. El UX pide por defecto `Tramos` para supervisor y `Vista global` para dueño, y el formulario de corrección solo puede bloquear las métricas de entrada si el detalle de carga expone el estado `isFrozen` del tramo; la 4.1 lo resuelve al recibir `409 FUEL_SEGMENT_FROZEN` del servidor.
+  resolved: 2026-12-16 — las pestañas Tramos y Vista global y la entrada por defecto por rol quedaron entregadas en 4.3 y 4.4; el bloqueo preventivo de tramo firme al abrir `Corregir carga` con `GET /api/v1/fuel/segments/:id` queda en `story-cerrar-diferidos-de-ui-de-combustible.md`, con el `409 FUEL_SEGMENT_FROZEN` como respaldo.
 
 - source_plan: `_bmad-output/initiative-geokontrol/tickets/epic-combustible/tickets/story-salida-a-cargar-captura-y-correccion-de-la-carga-plan.md`
   summary: Implementar los endpoints de tramos, atribución, vista global, referencia administrativa y la costura interna de reconciliación con el trabajo `fuel-reconcile` del worker (historias 4.2 a 4.4).
   evidence: la 4.1 creó las cinco migraciones del diseño y la reconstrucción de totales de tramos no congelados, pero deja fuera por corte de la épica `GET /fuel/segments`, `GET /fuel/segments/:id`, `GET /fuel/trips/:id/attribution`, `GET /fuel/overview`, `GET/PUT /admin/combustible/*`, `POST /internal/fuel/reconcile`, el reparto entre viajes, la comparación contra referencia y el encolado/reintento de OSRM; la cola y la tabla de caché ya existen en la base para esas historias.
+  resolved: 2026-12-16 — entregados en 4.2–4.4: tramos, detalle, atribución, vista global, referencia administrativa, costura interna, reparto, comparación, encolado y reintento de OSRM; `AD-55` agregó además `GET /api/v1/fuel/units` en el contrato v1.1.0.
 
 - source_plan: `_bmad-output/initiative-geokontrol/tickets/epic-combustible/tickets/story-salida-a-cargar-captura-y-correccion-de-la-carga-plan.md`
   summary: Atender los hallazgos no críticos de la revisión de 4.1: enlace profundo `/combustible/cargas?load=<id>`, invalidación de campos derivados y comparaciones al corregir, cascada de hijos de tramos al reconstruir (4.2/4.3), y pruebas de filtros del listado y de los triggers de encolado.
   evidence: la revisión adversarial/edge-case/verification-gap dejó estos puntos sin parchear por ser no críticos o pertenecer a historias posteriores; el plan de 4.1 los registra en `Review Triage Log`.
+  follow_up: 2026-12-16 — parcialmente pendiente: el enlace profundo `?load=<id>` y el bloqueo preventivo van en `story-cerrar-diferidos-de-ui-de-combustible.md`; las pruebas faltantes de filtros y triggers van en `story-pruebas-faltantes-de-filtros-y-triggers-de-combustible.md`; la cascada de hijos queda cubierta por `ON DELETE CASCADE` y las comparaciones derivadas se recalculan en 4.3/4.4.
 
 - source_plan: `_bmad-output/initiative-geokontrol/tickets/epic-combustible/tickets/story-viaje-incompleto-huecos-estimados-y-reconciliacion-plan.md`
   summary: Quedan pendientes del diferido de la revisión de 4.2 la carga del detalle de tramo desde una instantánea de lectura consistente y la consulta de telemetría agrupada por segmento; los puntos de reconciliación nombrados en la 4.3 (consumidor de la cola, `enqueueFuelRecalcForPoint` en push y barrido, backfill de `calculated_at IS NULL`, costura interna y trabajo `fuel-reconcile`) quedaron resueltos en esta historia.
   evidence: `recalculateSegment` lee el tramo, los viajes y los puntos de telemetría en consultas separadas fuera de la transacción de escritura, y el detalle de tramo carga cargas, viajes y comparación en paralelo; agrupar telemetría por segmento y tomar una instantánea consistente del detalle siguen sin implementarse porque no eran requisito de la 4.3 y quedan como optimización/endurecimiento de lectura para una pasada posterior.
+  follow_up: 2026-12-16 — pendiente en `story-endurecer-vista-global-y-detalle-de-tramo-de-combustible.md`.
 
 - source_plan: `_bmad-output/initiative-geokontrol/tickets/epic-combustible/tickets/story-viaje-incompleto-huecos-estimados-y-reconciliacion-plan.md`
   summary: Administración del rendimiento de referencia por unidad (endpoints de administrador), vista global con promedio de flota ponderado, entrada por defecto por rol en `/combustible` y presentación/pruebas de comparación por rol (historia 4.4).
   evidence: la 4.3 escribe la versión vigente de comparación del tramo cerrado y al congelar con la referencia actual de `units`, la expone en el resumen y el detalle del tramo y la fija con su referencia conservada; la administración de la referencia, `/api/v1/fuel/overview`, el promedio de flota, la entrada por defecto de supervisor/dueño y los estados de comparación por rol quedan expresamente fuera de esta historia y se atienden en la 4.4.
+  resolved: 2026-12-16 — entregado en 4.4 (commits `b7d7d2f` y `82409b7`): referencia administrativa, `GET /api/v1/fuel/overview`, `GET /api/v1/fuel/units`, promedio de flota como contexto, consumo acumulado, entrada por rol y presentación/pruebas de comparación por rol.
 
 - source_plan: `_bmad-output/initiative-geokontrol/tickets/epic-combustible/tickets/story-viaje-incompleto-huecos-estimados-y-reconciliacion-plan.md`
   summary: Endurecer la ejecución del trabajo `fuel-reconcile`: el timeout HTTP del worker (10 s) puede vencer mientras la API sigue procesando hasta 50 tramos secuenciales con OSRM, y no hay candado de instancia única del lado del servidor ni cancelación de la petición.
   evidence: la revisión adversarial de 4.3 señaló que `withAdvisoryLock` libera el lock del worker al abortar el fetch aunque el handler siga escribiendo; el siguiente ciclo podría solapar otra reconciliación. No es un requisito funcional de la 4.3 y amerita presupuesto/async job o candado en la costura interna.
+  follow_up: 2026-12-16 — pendiente en `story-endurecer-reconciliacion-de-combustible-frente-a-timeout.md`; requiere decisión de arquitectura (lease/trabajo asíncrono o presupuesto acotado).
 
 - source_plan: `_bmad-output/initiative-geokontrol/tickets/epic-combustible/tickets/story-viaje-incompleto-huecos-estimados-y-reconciliacion-plan.md`
   summary: Definir invalidación de la caché `fuel_gap_estimates` cuando se reconstruye el extracto de OSRM o cambia el perfil de ruteo, y política de retry/dead-letter para fallos permanentes de OSRM.
   evidence: la caché se indexa solo por par de puntos reales sin versión del extracto (el diseño lo trata como estable), y los reintentos de `ruteo_no_disponible` no tienen tope de intentos ni estado terminal; una avería prolongada deja el tramo bloqueado para congelamiento y agrega versiones de comparación en cada reintento. La 4.3 cumple 15/30/60 min y el bloqueo al congelar, pero no define la operación de recuperación.
+  follow_up: 2026-12-16 — pendiente en `story-versionar-cache-osrm-y-limitar-reintentos-de-combustible.md`; requiere decisión de arquitectura.
 
 - source_plan: `_bmad-output/initiative-geokontrol/tickets/epic-combustible/tickets/story-viaje-incompleto-huecos-estimados-y-reconciliacion-plan.md`
   summary: Evaluar mover el recálculo posterior a captura/corrección a la cola o acotar su presupuesto de OSRM, y mostrar en la UI que un hueco partido entre dos tramos es una porción del intervalo completo.
   evidence: la captura/corrección espera el recálculo síncrono antes de responder, por lo que un OSRM lento con varios viajes alarga la petición; además, un hueco partido por una llena se lista en ambos tramos con el intervalo completo y la distancia asignada a cada porción. Son mejoras de latencia y presentación detectadas en la revisión de 4.3, no incumplimientos de sus requisitos.
+  follow_up: 2026-12-16 — la parte de API/presupuesto va en `story-endurecer-reconciliacion-de-combustible-frente-a-timeout.md`; la nota de porción en UI va en `story-cerrar-diferidos-de-ui-de-combustible.md`.
 
 - source_plan: `_bmad-output/initiative-geokontrol/tickets/epic-combustible/arch-epic-combustible/arch-epic-combustible.md`
   summary: Limpiar notas residuales de documentación tras la sincronización de E04: el diseño de E02 (md/html) aún menciona captura de odómetro sobre la parada de gasolinera, AD-14 de la espina no menciona E04 en la lectura del dueño, la portada de `ux-epic-combustible` dice 24 DTOs/14 endpoints y el texto de filtros de UX quedó redactado para antes de AD-55.
   evidence: Winston y Sally lo detectaron al cerrar sus tareas del 2026-12-15; son cambios documentales sin efecto en código ni contrato y no bloquean la historia 4.4.
+  follow_up: 2026-12-16 — pendiente en `story-limpiar-notas-residuales-de-documentacion-de-e04.md`.
 
 - source_plan: `_bmad-output/initiative-geokontrol/tickets/epic-combustible/tickets/story-referencia-comparacion-y-vistas-por-rol-plan.md`
   summary: Hacer independiente de la hora del día la prueba E05 `lee el cierre y el veredicto en la jornada y en el viaje en vivo` (`apps/api/test/integration/e05-jornada-cierre.test.ts`), que crea un viaje con `plannedDepartureAt = Date.now() + 1h` y consulta la jornada con la fecha local de hoy; después de las 23:00 en `America/Mexico_City` el viaje cae en el día siguiente y no aparece en la respuesta.
   evidence: En la corrida de la suite de API del 2026-12-15 a las 23:09 hora local, la prueba falló (`unjudgedTrip` `undefined`) y el archivo E05 quedó 44/45; a las 22:44 la misma suite completa había pasado 342/342. El fallo es de la prueba E05, no de E04-S4, y no se corrigió por quedar fuera del alcance de esta historia.
+  follow_up: 2026-12-16 — pendiente en `story-pruebas-de-api-independientes-de-la-hora-local.md`.
 
 - source_plan: `_bmad-output/initiative-geokontrol/tickets/epic-combustible/tickets/story-referencia-comparacion-y-vistas-por-rol-plan.md`
   summary: Acotar y hacer consistente `GET /api/v1/fuel/overview`: hoy carga todos los tramos cerrados y comparaciones en memoria en tres consultas independientes, sin paginación ni rango máximo.
   evidence: revisión `bmad-review` del 2026-12-15 sobre `b7d7d2f`; con filtros limpios en un histórico maduro crece el payload y la latencia, y lecturas concurrentes entre las tres consultas pueden devolver totales que no cuadran en una misma instantánea. Para 20–40 unidades no bloquea E04-S4; conviene agregar en SQL o acotar rango y usar una transacción de lectura consistente.
-  resolved: no aplicado en los parches críticos de revisión; queda para optimización/endurecimiento posterior.
+  follow_up: 2026-12-16 — no aplicado en la revisión; queda abierto en `story-endurecer-vista-global-y-detalle-de-tramo-de-combustible.md` y requiere decisión de tope/rango de histórico.
 
 - source_plan: `_bmad-output/initiative-geokontrol/tickets/epic-combustible/tickets/story-referencia-comparacion-y-vistas-por-rol-plan.md`
   summary: Mostrar error y reintento cuando falla `GET /api/v1/fuel/units` en los selectores de Unidad de Tramos, Cargas y Vista global.
   evidence: revisión `bmad-review` del 2026-12-15; hoy los tres paneles hacen `catch { setUnits([]) }` y el selector queda silenciosamente sin opciones (incluidas las inactivas). Se decidió no ampliar los parches críticos de UI; conviene un estado de error/deshabilitado con reintento.
+  follow_up: 2026-12-16 — pendiente en `story-cerrar-diferidos-de-ui-de-combustible.md`.
 
 - source_plan: `_bmad-output/initiative-geokontrol/tickets/epic-combustible/tickets/story-referencia-comparacion-y-vistas-por-rol-plan.md`
   summary: Unificar la validación/normalización de la referencia L/100 km y el formateo decimal entre `@geokontrol/core`, `apps/api` y `apps/web`.
   evidence: revisión `bmad-review` del 2026-12-15; `normalizeFuelReference` se reimplementa en `AdminCatalogosPage.tsx` y `formatFixed` se repite en `fuel-reference-routes.ts`, `overview.ts` y `segments.ts`. Es deuda de mantenimiento sin defecto funcional actual; un helper puro compartido evitaría deriva de reglas y mensajes.
+  follow_up: 2026-12-16 — en curso en `story-fix-now-de-la-retrospectiva-de-combustible.md`.
 
 - source_plan: `_bmad-output/initiative-geokontrol/tickets/epic-combustible/tickets/story-referencia-comparacion-y-vistas-por-rol-plan.md`
   summary: Etiquetar en Vista global cuando el último tramo cerrado de una unidad es `sin_calcular` y `latestSegment` apunta a un cerrado anterior con comparación vigente.
   evidence: revisión `bmad-review` del 2026-12-15; el contrato `FleetUnitFuelSummary.latestSegment` exige comparación no nula, así que el API omite un cerrado más reciente sin comparación y la UI muestra «Último tramo cerrado» con fecha anterior. La lista de incompletos sí incluye el `sin_calcular`; falta una etiqueta que distinga «Último tramo evaluado» cuando hay cerrados posteriores pendientes.
+  follow_up: 2026-12-16 — pendiente en `story-cerrar-diferidos-de-ui-de-combustible.md`.
 
 - source_plan: `_bmad-output/initiative-geokontrol/tickets/epic-combustible/tickets/story-referencia-comparacion-y-vistas-por-rol-plan.md`
   summary: Hacer independiente de la hora local la prueba E02-S5 `edita paradas y salida con una versión nueva y bloquea la edición tras el arranque` (`apps/api/test/dispatch-trips.test.ts`), que usa `departureAt = Date.now() + 30 min` y choca con el cambio de día local cuando se ejecuta pasadas las ~23:30.
   evidence: En la corrida de API del 2026-12-15 a las 23:44–23:47 hora local falló con 409 (antes había pasado en la corrida de las 23:10); junto con la prueba E05 dependiente de la hora, deja roja la suite nocturna por causas ajenas a E04-S4. AGENTS ya documenta el fallo de reloj antes de ~12:20; este es el mismo patrón al cruzar la medianoche local y no se corrigió por quedar fuera del alcance de esta historia.
+  follow_up: 2026-12-16 — pendiente en `story-pruebas-de-api-independientes-de-la-hora-local.md`.
