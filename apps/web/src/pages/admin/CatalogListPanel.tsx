@@ -177,6 +177,7 @@ export function CatalogListPanel(props: CatalogListPanelProps) {
   const [initialValues, setInitialValues] = useState<Record<string, string>>({});
   const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({});
   const [saving, setSaving] = useState(false);
+  const [pendingAfterSave, setPendingAfterSave] = useState(false);
   const [busyId, setBusyId] = useState<string | null>(null);
 
   const triggerRef = useRef<HTMLElement | null>(null);
@@ -196,9 +197,10 @@ export function CatalogListPanel(props: CatalogListPanelProps) {
 
   const dirty =
     formMode !== null &&
-    Object.keys(initialValues).some(
-      (key) => (values[key] ?? '') !== (initialValues[key] ?? ''),
-    );
+    (pendingAfterSave ||
+      Object.keys(initialValues).some(
+        (key) => (values[key] ?? '') !== (initialValues[key] ?? ''),
+      ));
 
   useEffect(() => {
     onDirtyChange(dirty);
@@ -219,6 +221,7 @@ export function CatalogListPanel(props: CatalogListPanelProps) {
   const openCreate = (trigger: HTMLElement | null) => {
     triggerRef.current = trigger;
     formTokenRef.current += 1;
+    setPendingAfterSave(false);
     const blank = Object.fromEntries(spec.fields.map((field) => [field.name, ''])) as Record<
       string,
       string
@@ -237,6 +240,7 @@ export function CatalogListPanel(props: CatalogListPanelProps) {
   const openEdit = (row: CatalogRowView, trigger: HTMLElement | null) => {
     triggerRef.current = trigger;
     formTokenRef.current += 1;
+    setPendingAfterSave(false);
     const next = spec.toValues(row);
     setValues(next);
     setInitialValues(next);
@@ -251,6 +255,7 @@ export function CatalogListPanel(props: CatalogListPanelProps) {
     setEditingId(null);
     setFieldErrors({});
     setSaving(false);
+    setPendingAfterSave(false);
   };
 
   const handleWriteError = (err: unknown, options: { markFields?: boolean } = {}) => {
@@ -340,6 +345,15 @@ export function CatalogListPanel(props: CatalogListPanelProps) {
           savedEntry = entry;
           props.onEntryUpdated(entry);
           stripText = spec.updatedMessage(entryName(entry), entry);
+          if (spec.primaryFields) {
+            setInitialValues((previous) => {
+              const next = { ...previous };
+              for (const name of spec.primaryFields ?? []) {
+                next[name] = values[name] ?? '';
+              }
+              return next;
+            });
+          }
         }
       }
 
@@ -362,11 +376,13 @@ export function CatalogListPanel(props: CatalogListPanelProps) {
                 setEditingId(savedEntry.id);
                 setInitialValues({ ...values });
               }
+              setPendingAfterSave(true);
               setFieldErrors(result.fieldErrors ?? {});
               onStrip({ kind: 'danger', text: result.stripText });
             }
             return;
           }
+          setPendingAfterSave(false);
           stripText = result.stripText || stripText;
         }
       }
@@ -384,6 +400,7 @@ export function CatalogListPanel(props: CatalogListPanelProps) {
       if (formTokenRef.current === token) {
         setFormMode(null);
         setEditingId(null);
+        setPendingAfterSave(false);
       }
     } catch (err) {
       if (formTokenRef.current === token) {

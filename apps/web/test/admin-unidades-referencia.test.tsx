@@ -85,6 +85,7 @@ interface RecordedCall {
 interface MockOptions {
   catalogs?: AdminCatalogs;
   references?: AdminUnitFuelReference[];
+  failReferences?: number;
   onCreate?: (list: string, body: Record<string, unknown>) => WriteResult | Promise<WriteResult>;
   onUpdate?: (
     list: string,
@@ -101,6 +102,7 @@ function setupFetch(options: MockOptions = {}) {
   const calls: RecordedCall[] = [];
   let units = [...(options.catalogs?.units ?? [])];
   let references = [...(options.references ?? [])];
+  let remainingReferenceFailures = options.failReferences ?? 0;
 
   vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
     const url = String(input);
@@ -122,6 +124,13 @@ function setupFetch(options: MockOptions = {}) {
       });
     }
     if (url.includes('/admin/combustible/referencias') && method === 'GET') {
+      if (remainingReferenceFailures > 0) {
+        remainingReferenceFailures -= 1;
+        return jsonResponse(
+          { code: 'INTERNAL_ERROR', message: 'No se pudieron cargar las referencias.' },
+          500,
+        );
+      }
       return jsonResponse({ items: references });
     }
     if (url.includes('/admin/combustible/unidades/') && url.endsWith('/referencia') && method === 'PUT') {
@@ -403,6 +412,20 @@ describe('E04-S4 Unidades - administración de la referencia en L/100 km', () =>
     expect(
       await screen.findByText('Captura un valor entre 0.01 y 100.00 L/100 km.'),
     ).toBeInTheDocument();
+
+    await user.clear(reference);
+    await user.type(reference, '0');
+    await user.click(screen.getByRole('button', { name: 'Guardar unidad' }));
+    expect(
+      await screen.findByText('Captura un valor entre 0.01 y 100.00 L/100 km.'),
+    ).toBeInTheDocument();
+
+    await user.clear(reference);
+    await user.type(reference, '100.01');
+    await user.click(screen.getByRole('button', { name: 'Guardar unidad' }));
+    expect(
+      await screen.findByText('Captura un valor entre 0.01 y 100.00 L/100 km.'),
+    ).toBeInTheDocument();
     expect(calls.patches()).toHaveLength(0);
     expect(calls.referencePuts()).toHaveLength(0);
   });
@@ -441,8 +464,97 @@ describe('E04-S4 Unidades - administración de la referencia en L/100 km', () =>
     expect(calls.referencePuts()).toHaveLength(1);
     const row = rowElements()[0]!;
     expect(within(row).getByText('sin referencia')).toBeInTheDocument();
-    expect(within(row).getAllByText(/R\. Ortega/).length).toBeGreaterThanOrEqual(1);
+    expect(within(row).getAllByText(/R\. Ortega/).length).toBeGreaterThanOrEqual(2);
     expect(within(row).queryByText('Sin captura')).not.toBeInTheDocument();
+  });
+
+  it('si falla la referencia tras editar E09, el reintento no repite el PATCH', async () => {
+    const unit1 = makeUnit({ id: UNIT_1, code: 'U-01', plate: 'JHM-1' });
+    let attempts = 0;
+    const calls = setupFetch({
+      catalogs: makeCatalogs([unit1]),
+      references: [makeReference(unit1, { fuelReferenceL100km: '8.20' })],
+      onUpdate: (_list, id, body) => ({
+        status: 200,
+        body: {
+          ...unit1,
+          code: String(body.code),
+          plate: body.plate as string | null,
+          updatedAt: NEW_ISO,
+          updatedByName: 'R. Ortega',
+        },
+      }),
+      onReference: (id, body) => {
+        attempts += 1;
+        if (attempts === 1) throw new TypeError('Failed to fetch');
+        return {
+          status: 200,
+          body: makeReference(unit1, {
+            fuelReferenceL100km: body.fuelReferenceL100km as string | null,
+            updatedAt: NEW_ISO,
+            updatedByName: 'R. Ortega',
+          }),
+        };
+      },
+    });
+    const user = userEvent.setup();
+    renderRoute();
+    await screen.findByRole('tab', { name: 'Unidades 1' });
+    await user.click(screen.getByRole('button', { name: 'Editar' }));
+    const plate = await screen.findByLabelText(/^Placa/);
+    await user.clear(plate);
+    await user.type(plate, 'JHM-2');
+    await user.clear(screen.getByLabelText(/Rendimiento de referencia/));
+    await user.type(screen.getByLabelText(/Rendimiento de referencia/), '8.50');
+    await user.click(screen.getByRole('button', { name: 'Guardar unidad' }));
+
+    expect(
+      (await screen.findAllByText('No se guardó la referencia: el servicio no respondió.'))
+        .length,
+    ).toBeGreaterThanOrEqual(1);
+    expect(calls.patches()).toHaveLength(1);
+    expect(calls.referencePuts()).toHaveLength(1);
+    expect(screen.getByLabelText(/Rendimiento de referencia/)).toBeInTheDocument();
+
+    await user.click(screen.getByRole('button', { name: 'Guardar unidad' }));
+    expect(
+      await screen.findByText(
+        'Referencia de U-01 actualizada: 8.50 L/100 km. Las comparaciones nuevas usarán esta referencia; los tramos ya cerrados conservan la suya.',
+      ),
+    ).toBeInTheDocument();
+    expect(calls.patches()).toHaveLength(1);
+    expect(calls.referencePuts()).toHaveLength(2);
+  });
+
+  it('si fallan las referencias, el catálogo E09 sigue disponible y no muestra un falso sin referencia', async () => {
+    const unit1 = makeUnit({ id: UNIT_1, code: 'U-01', plate: 'JHM-1' });
+    const calls = setupFetch({
+      catalogs: makeCatalogs([unit1]),
+      references: [makeReference(unit1, { fuelReferenceL100km: '8.20' })],
+      failReferences: 1,
+    });
+    const user = userEvent.setup();
+    renderRoute();
+
+    expect(
+      await screen.findByText('No se pudieron cargar las referencias de combustible.'),
+    ).toBeInTheDocument();
+    const row = rowElements()[0]!;
+    expect(within(row).getByText('U-01')).toBeInTheDocument();
+    expect(within(row).getByText('No disponible')).toBeInTheDocument();
+    expect(within(row).queryByText('sin referencia')).not.toBeInTheDocument();
+
+    await user.click(within(row).getByRole('button', { name: 'Editar' }));
+    expect(screen.queryByLabelText(/Rendimiento de referencia/)).not.toBeInTheDocument();
+    expect(screen.getByText(/Último cambio de referencia: No disponible/)).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: 'Cancelar' }));
+
+    await user.click(screen.getAllByRole('button', { name: 'Reintentar' })[0]!);
+    await waitFor(() =>
+      expect(within(rowElements()[0]!).getByText('8.20 L/100 km')).toBeInTheDocument(),
+    );
+    expect(calls.calls.filter((call) => call.url.includes('/admin/combustible/referencias')))
+      .toHaveLength(2);
   });
 
   it('si falla la referencia tras el alta, la unidad queda guardada y el formulario sigue abierto para reintentar', async () => {

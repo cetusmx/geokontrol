@@ -377,6 +377,16 @@ export function AdminCatalogosPage() {
         key: 'fuelReference',
         header: 'Referencia (L/100 km)',
         render: (row) => {
+          if (referenceError) {
+            return (
+              <div>
+                <span className="text-[var(--ink-muted)]">—</span>
+                <span className="mt-0.5 block text-[11.5px] text-[var(--ink-muted)]">
+                  No disponible
+                </span>
+              </div>
+            );
+          }
           const reference = references[row.id] ?? null;
           const value = reference?.fuelReferenceL100km ?? null;
           return (
@@ -428,16 +438,20 @@ export function AdminCatalogosPage() {
         mono: true,
         placeholder: 'JHM-3350-D',
       },
-      {
-        name: 'fuelReferenceL100km',
-        label: 'Rendimiento de referencia (L/100 km)',
-        required: false,
-        optional: true,
-        maxLength: 10,
-        kind: 'decimal',
-        placeholder: '8.20',
-        hint: 'De 0.01 a 100.00 L/100 km · hasta dos decimales. Vacío = sin referencia: la comparación de sus tramos quedará incompleta.',
-      },
+      ...(referenceError
+        ? []
+        : [
+            {
+              name: 'fuelReferenceL100km' as const,
+              label: 'Rendimiento de referencia (L/100 km)',
+              required: false,
+              optional: true,
+              maxLength: 10,
+              kind: 'decimal' as const,
+              placeholder: '8.20',
+              hint: 'De 0.01 a 100.00 L/100 km · hasta dos decimales. Vacío = sin referencia: la comparación de sus tramos quedará incompleta.',
+            },
+          ]),
     ],
     rows: (catalogs ? sortedBy(catalogs.units, (unit) => unit.code) : []).map(unitRow),
     toValues: (row) => ({
@@ -455,6 +469,7 @@ export function AdminCatalogosPage() {
       plate: (values.plate ?? '').trim() || null,
     }),
     validate: (values) => {
+      if (referenceError) return null;
       const parsed = normalizeFuelReference(values.fuelReferenceL100km ?? '');
       if (!parsed.error) return null;
       const code = (values.code ?? '').trim() || 'la unidad';
@@ -464,6 +479,7 @@ export function AdminCatalogosPage() {
       };
     },
     afterSave: async ({ entryId, values }) => {
+      if (referenceError) return { ok: true, stripText: '' };
       const target = normalizeFuelReference(values.fuelReferenceL100km ?? '');
       if (target.error) {
         return {
@@ -522,7 +538,9 @@ export function AdminCatalogosPage() {
       }
     },
     formHeaderNote: (mode, row) => {
-      const reference = mode === 'edit' && row ? (references[row.id] ?? null) : null;
+      if (mode === 'create') return null;
+      if (referenceError) return 'Último cambio de referencia: No disponible';
+      const reference = row ? (references[row.id] ?? null) : null;
       return `Último cambio de referencia: ${
         reference?.updatedAt
           ? formatLastChange(reference.updatedByName, reference.updatedAt, APP_TIMEZONE)

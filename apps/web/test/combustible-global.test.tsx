@@ -439,6 +439,7 @@ describe('E04-S4 Combustible - vistas por rol, selector y Vista global', () => {
     expect(within(row3).getByText('Sin tramos completos')).toBeInTheDocument();
     expect(within(row3).getByText('0 completos · 1 incompletos')).toBeInTheDocument();
     expect(within(row3).getByText('No comparable')).toBeInTheDocument();
+    expect(within(row3).getAllByText('incompleto').length).toBeGreaterThanOrEqual(1);
 
     const row4 = screen.getByTestId(`fuel-overview-unit-${UNIT_4}`);
     expect(within(row4).getAllByText('Sin tramo cerrado').length).toBeGreaterThanOrEqual(2);
@@ -454,7 +455,7 @@ describe('E04-S4 Combustible - vistas por rol, selector y Vista global', () => {
     ).toBeInTheDocument();
     expect(within(incompleteSection).getByText('U-05')).toBeInTheDocument();
     expect(
-      within(incompleteSection).getByText(/Viaje con veredicto incompleto/),
+      within(incompleteSection).getByText('Viaje con veredicto incompleto'),
     ).toBeInTheDocument();
 
     expect(screen.queryByRole('button', { name: 'Abrir tramo' })).not.toBeInTheDocument();
@@ -580,6 +581,81 @@ describe('E04-S4 Combustible - vistas por rol, selector y Vista global', () => {
       await screen.findByText('Promedio de flota: sin tramos completos todavía'),
     ).toBeInTheDocument();
     expect(screen.getByText('Tramos incompletos (1)')).toBeInTheDocument();
+    const row4 = screen.getByTestId(`fuel-overview-unit-${UNIT_4}`);
+    expect(within(row4).getByText('sin tramos')).toBeInTheDocument();
+  });
+
+  it('deriva estado y desviación de la comparación conservada y valida el rango de fechas', async () => {
+    const mock = mockApi({
+      role: 'supervisor',
+      overview: () =>
+        makeOverview({
+          units: [
+            makeUnit({
+              unitId: UNIT_1,
+              code: 'U-01',
+              referenceL100km: null,
+              referenceKmPerL: null,
+              hasReference: false,
+              closedSegmentCount: 1,
+              completeSegmentCount: 1,
+              latestSegment: {
+                segmentId: SEG_1,
+                closedAt: '2026-12-15T17:30:00.000Z',
+                comparison: completeComparison,
+              },
+            }),
+            makeUnit({
+              unitId: UNIT_2,
+              code: 'U-02',
+              plate: null,
+              referenceL100km: '9.00',
+              referenceKmPerL: '11.1111',
+              hasReference: true,
+              closedSegmentCount: 1,
+              completeSegmentCount: 1,
+              latestSegment: {
+                segmentId: SEG_2,
+                closedAt: '2026-12-13T17:30:00.000Z',
+                comparison: noRefComparison,
+              },
+            }),
+            makeUnit({
+              unitId: UNIT_4,
+              code: 'U-06',
+              plate: 'JHM-9988-Z',
+            }),
+          ],
+          incompleteSegments: [],
+        }),
+    });
+    const user = userEvent.setup();
+    renderAt('/combustible/global');
+
+    const row1 = await screen.findByTestId(`fuel-overview-unit-${UNIT_1}`);
+    expect(within(row1).getAllByText('sin referencia').length).toBeGreaterThanOrEqual(1);
+    expect(within(row1).getByText('3.17 %')).toBeInTheDocument();
+    expect(within(row1).getByText('completo')).toBeInTheDocument();
+
+    const row2 = screen.getByTestId(`fuel-overview-unit-${UNIT_2}`);
+    expect(within(row2).getAllByText('sin referencia').length).toBeGreaterThanOrEqual(1);
+    expect(within(row2).getByText('No comparable')).toBeInTheDocument();
+
+    const row4 = screen.getByTestId(`fuel-overview-unit-${UNIT_4}`);
+    expect(within(row4).getByText('sin tramos')).toBeInTheDocument();
+
+    const beforeCalls = mock.calls.filter((call) => call.url.includes('/fuel/overview')).length;
+    await user.clear(screen.getByLabelText('Desde'));
+    await user.type(screen.getByLabelText('Desde'), '2026-12-20');
+    await user.clear(screen.getByLabelText('Hasta'));
+    await user.type(screen.getByLabelText('Hasta'), '2026-12-10');
+    await user.click(screen.getByRole('button', { name: 'Aplicar filtros' }));
+    expect(
+      await screen.findByText('La fecha Desde no puede ser posterior a Hasta.'),
+    ).toBeInTheDocument();
+    expect(
+      mock.calls.filter((call) => call.url.includes('/fuel/overview')).length,
+    ).toBe(beforeCalls);
   });
 
   it('redirige al administrador fuera de /combustible', async () => {

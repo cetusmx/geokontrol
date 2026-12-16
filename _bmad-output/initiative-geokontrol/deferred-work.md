@@ -325,3 +325,24 @@
 - source_plan: `_bmad-output/initiative-geokontrol/tickets/epic-combustible/tickets/story-referencia-comparacion-y-vistas-por-rol-plan.md`
   summary: Hacer independiente de la hora del día la prueba E05 `lee el cierre y el veredicto en la jornada y en el viaje en vivo` (`apps/api/test/integration/e05-jornada-cierre.test.ts`), que crea un viaje con `plannedDepartureAt = Date.now() + 1h` y consulta la jornada con la fecha local de hoy; después de las 23:00 en `America/Mexico_City` el viaje cae en el día siguiente y no aparece en la respuesta.
   evidence: En la corrida de la suite de API del 2026-12-15 a las 23:09 hora local, la prueba falló (`unjudgedTrip` `undefined`) y el archivo E05 quedó 44/45; a las 22:44 la misma suite completa había pasado 342/342. El fallo es de la prueba E05, no de E04-S4, y no se corrigió por quedar fuera del alcance de esta historia.
+
+- source_plan: `_bmad-output/initiative-geokontrol/tickets/epic-combustible/tickets/story-referencia-comparacion-y-vistas-por-rol-plan.md`
+  summary: Acotar y hacer consistente `GET /api/v1/fuel/overview`: hoy carga todos los tramos cerrados y comparaciones en memoria en tres consultas independientes, sin paginación ni rango máximo.
+  evidence: revisión `bmad-review` del 2026-12-15 sobre `b7d7d2f`; con filtros limpios en un histórico maduro crece el payload y la latencia, y lecturas concurrentes entre las tres consultas pueden devolver totales que no cuadran en una misma instantánea. Para 20–40 unidades no bloquea E04-S4; conviene agregar en SQL o acotar rango y usar una transacción de lectura consistente.
+  resolved: no aplicado en los parches críticos de revisión; queda para optimización/endurecimiento posterior.
+
+- source_plan: `_bmad-output/initiative-geokontrol/tickets/epic-combustible/tickets/story-referencia-comparacion-y-vistas-por-rol-plan.md`
+  summary: Mostrar error y reintento cuando falla `GET /api/v1/fuel/units` en los selectores de Unidad de Tramos, Cargas y Vista global.
+  evidence: revisión `bmad-review` del 2026-12-15; hoy los tres paneles hacen `catch { setUnits([]) }` y el selector queda silenciosamente sin opciones (incluidas las inactivas). Se decidió no ampliar los parches críticos de UI; conviene un estado de error/deshabilitado con reintento.
+
+- source_plan: `_bmad-output/initiative-geokontrol/tickets/epic-combustible/tickets/story-referencia-comparacion-y-vistas-por-rol-plan.md`
+  summary: Unificar la validación/normalización de la referencia L/100 km y el formateo decimal entre `@geokontrol/core`, `apps/api` y `apps/web`.
+  evidence: revisión `bmad-review` del 2026-12-15; `normalizeFuelReference` se reimplementa en `AdminCatalogosPage.tsx` y `formatFixed` se repite en `fuel-reference-routes.ts`, `overview.ts` y `segments.ts`. Es deuda de mantenimiento sin defecto funcional actual; un helper puro compartido evitaría deriva de reglas y mensajes.
+
+- source_plan: `_bmad-output/initiative-geokontrol/tickets/epic-combustible/tickets/story-referencia-comparacion-y-vistas-por-rol-plan.md`
+  summary: Etiquetar en Vista global cuando el último tramo cerrado de una unidad es `sin_calcular` y `latestSegment` apunta a un cerrado anterior con comparación vigente.
+  evidence: revisión `bmad-review` del 2026-12-15; el contrato `FleetUnitFuelSummary.latestSegment` exige comparación no nula, así que el API omite un cerrado más reciente sin comparación y la UI muestra «Último tramo cerrado» con fecha anterior. La lista de incompletos sí incluye el `sin_calcular`; falta una etiqueta que distinga «Último tramo evaluado» cuando hay cerrados posteriores pendientes.
+
+- source_plan: `_bmad-output/initiative-geokontrol/tickets/epic-combustible/tickets/story-referencia-comparacion-y-vistas-por-rol-plan.md`
+  summary: Hacer independiente de la hora local la prueba E02-S5 `edita paradas y salida con una versión nueva y bloquea la edición tras el arranque` (`apps/api/test/dispatch-trips.test.ts`), que usa `departureAt = Date.now() + 30 min` y choca con el cambio de día local cuando se ejecuta pasadas las ~23:30.
+  evidence: En la corrida de API del 2026-12-15 a las 23:44–23:47 hora local falló con 409 (antes había pasado en la corrida de las 23:10); junto con la prueba E05 dependiente de la hora, deja roja la suite nocturna por causas ajenas a E04-S4. AGENTS ya documenta el fallo de reloj antes de ~12:20; este es el mismo patrón al cruzar la medianoche local y no se corrigió por quedar fuera del alcance de esta historia.

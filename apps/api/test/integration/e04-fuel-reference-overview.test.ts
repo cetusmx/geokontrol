@@ -342,6 +342,23 @@ describe.skipIf(!TEST_DB_URL)(
       });
       expect(setBody.updatedAt).toEqual(expect.any(String));
 
+      const listedAfterSet = await app.inject({
+        method: 'GET',
+        url: '/api/v1/admin/combustible/referencias',
+        cookies: adminCookie,
+      });
+      expect(listedAfterSet.statusCode, listedAfterSet.body).toBe(200);
+      expect(
+        (listedAfterSet.json() as AdminUnitFuelReferenceListResponse).items.find(
+          (item) => item.unitId === unitB,
+        ),
+      ).toMatchObject({
+        fuelReferenceL100km: '8.20',
+        referenceKmPerL: l100kmToKmPerL('8.20'),
+        updatedAt: expect.any(String),
+        updatedByName: 'Admin Referencia',
+      });
+
       const dbRow = (
         await pool.query<{
           fuel_reference_l100km: string | null;
@@ -390,6 +407,23 @@ describe.skipIf(!TEST_DB_URL)(
       expect(auditAfterRemove.fuel_reference_l100km).toBeNull();
       expect(auditAfterRemove.fuel_reference_updated_by).toBe(adminId);
       expect(auditAfterRemove.fuel_reference_updated_at).not.toBeNull();
+
+      const listedAfterRemove = await app.inject({
+        method: 'GET',
+        url: '/api/v1/admin/combustible/referencias',
+        cookies: adminCookie,
+      });
+      expect(listedAfterRemove.statusCode, listedAfterRemove.body).toBe(200);
+      expect(
+        (listedAfterRemove.json() as AdminUnitFuelReferenceListResponse).items.find(
+          (item) => item.unitId === unitB,
+        ),
+      ).toMatchObject({
+        fuelReferenceL100km: null,
+        referenceKmPerL: null,
+        updatedAt: expect.any(String),
+        updatedByName: 'Admin Referencia',
+      });
 
       for (const cookie of [supervisorCookie, duenoCookie, vendorCookie]) {
         const deniedGet = await app.inject({

@@ -633,7 +633,7 @@ describe('E04-S2 Combustible — pestaña Tramos y detalle', () => {
     expect(
       within(bothDetail).getByText('La unidad no tiene rendimiento de referencia'),
     ).toBeInTheDocument();
-    expect(within(bothDetail).getByText('No comparable · sin referencia')).toBeInTheDocument();
+    expect(bothDetail).toHaveTextContent('No comparable · sin referencia');
   });
 
   it('usa /fuel/units en el selector con inactivas y filtra por inactiva', async () => {

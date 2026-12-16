@@ -7,7 +7,7 @@ import {
   type FuelSegmentSummary,
   type FuelUnitOption,
 } from '@geokontrol/core';
-import { api } from '../../lib/api.js';
+import { ApiError, api } from '../../lib/api.js';
 import { APP_TIMEZONE, formatDateTime } from '../../lib/datetime.js';
 import {
   SEGMENT_REASON_LABELS,
@@ -74,6 +74,13 @@ function segmentReasonsText(segment: FuelSegmentSummary): string {
 function UnitStatusPill({ unit }: { unit: FleetUnitFuelSummary }) {
   const latest = unit.latestSegment;
   if (!latest) {
+    if (unit.closedSegmentCount > 0) {
+      return (
+        <span className="inline-block whitespace-nowrap rounded-full bg-[var(--muted)] px-2.5 py-0.5 text-[11.5px] font-bold text-[var(--ink)]">
+          sin calcular
+        </span>
+      );
+    }
     if (!unit.hasReference) {
       return (
         <span className="inline-block whitespace-nowrap rounded-full bg-[var(--warn-bg)] px-2.5 py-0.5 text-[11.5px] font-bold text-[var(--warn-fg)]">
@@ -119,6 +126,7 @@ export function VistaGlobalPanel() {
   const [overview, setOverview] = useState<FleetFuelSummary | null>(null);
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState(false);
+  const [filterError, setFilterError] = useState<string | null>(null);
   const [selectedUnitId, setSelectedUnitId] = useState<string | null>(null);
 
   const [filterUnit, setFilterUnit] = useState('');
@@ -129,19 +137,34 @@ export function VistaGlobalPanel() {
     to: initialRange.to,
   });
   const seqRef = useRef(0);
+  const requestedFiltersRef = useRef<AppliedFilters>(initialRange);
 
   const loadOverview = useCallback(async (filters: AppliedFilters) => {
     const seq = seqRef.current + 1;
     seqRef.current = seq;
+    requestedFiltersRef.current = filters;
     setLoading(true);
     setLoadError(false);
+    setFilterError(null);
     try {
       const res = await api.getFuelOverview(filters);
       if (seq !== seqRef.current) return;
       setOverview(res);
+      setAppliedFilters(filters);
       setLoadError(false);
-    } catch {
-      if (seq === seqRef.current) setLoadError(true);
+    } catch (err) {
+      if (seq !== seqRef.current) return;
+      if (err instanceof ApiError && err.status === 400) {
+        const message =
+          err.fields?.from?.[0] ??
+          err.fields?.to?.[0] ??
+          err.message ??
+          'La fecha Desde no puede ser posterior a Hasta.';
+        setFilterError(message);
+        setLoadError(false);
+      } else {
+        setLoadError(true);
+      }
     } finally {
       if (seq === seqRef.current) setLoading(false);
     }
@@ -163,12 +186,15 @@ export function VistaGlobalPanel() {
 
   const applyFilters = (event?: FormEvent) => {
     event?.preventDefault();
+    if (filterFrom && filterTo && filterFrom > filterTo) {
+      setFilterError('La fecha Desde no puede ser posterior a Hasta.');
+      return;
+    }
     const next: AppliedFilters = {};
     if (filterUnit) next.unitId = filterUnit;
     if (filterFrom) next.from = filterFrom;
     if (filterTo) next.to = filterTo;
     setSelectedUnitId(null);
-    setAppliedFilters(next);
     void loadOverview(next);
   };
 
@@ -176,8 +202,8 @@ export function VistaGlobalPanel() {
     setFilterUnit('');
     setFilterFrom('');
     setFilterTo('');
+    setFilterError(null);
     setSelectedUnitId(null);
-    setAppliedFilters({});
     void loadOverview({});
   };
 
@@ -198,7 +224,7 @@ export function VistaGlobalPanel() {
           <span className="mr-auto">No se pudo cargar la vista global.</span>
           <button
             type="button"
-            onClick={() => void loadOverview(appliedFilters)}
+            onClick={() => void loadOverview(requestedFiltersRef.current)}
             className="gk-focus min-h-[36px] cursor-pointer rounded-[8px] border border-[var(--danger-fg)] bg-[var(--card)] px-2.5 text-[12px] font-semibold text-[var(--danger-fg)]"
           >
             Reintentar
@@ -292,13 +318,22 @@ export function VistaGlobalPanel() {
           )}
         </form>
 
+        {filterError && (
+          <div
+            role="alert"
+            className="border-b border-[var(--border)] bg-[var(--danger-bg)] px-4 py-2.5 text-[12.5px] text-[var(--danger-fg)]"
+          >
+            {filterError}
+          </div>
+        )}
+
         {loading && overview === null ? (
           <div className="px-4 py-8 text-center text-[13px] text-[var(--ink-muted)]">
             Cargando vista global…
           </div>
         ) : loadError && overview === null ? (
           <div className="px-4 py-8 text-center text-[13px] text-[var(--ink-muted)]">
-            Sin datos para mostrar.
+            No disponible.
           </div>
         ) : overview === null ? null : overview.units.length === 0 ? (
           <div className="px-4 py-8 text-center">
@@ -332,8 +367,9 @@ export function VistaGlobalPanel() {
                 </div>
               )}
               <p className="mt-1 mb-2 max-w-[86ch] text-[12.5px] text-[var(--ink-muted)]">
-                Contexto ponderado por kilómetros de los tramos cerrados completos. No es la vara de
-                comparación: cada unidad se compara contra su referencia.
+                {overview.filters.unitId
+                  ? 'Contexto ponderado por kilómetros de los tramos cerrados completos de la unidad filtrada. No es la vara de comparación: cada unidad se compara contra su referencia.'
+                  : 'Contexto ponderado por kilómetros de los tramos cerrados completos. No es la vara de comparación: cada unidad se compara contra su referencia.'}
               </p>
               <dl className="m-0 grid grid-cols-2 gap-2 text-[12px] md:grid-cols-4">
                 <div>
@@ -390,6 +426,8 @@ export function VistaGlobalPanel() {
                     const selected = selectedUnitId === unit.unitId;
                     const latest = unit.latestSegment;
                     const comparison = latest?.comparison ?? null;
+                    const noLatestLabel =
+                      unit.closedSegmentCount > 0 ? 'Sin tramo evaluado' : 'Sin tramo cerrado';
                     const codes = new Set(
                       comparison?.incompleteReasons.map((reason) => reason.code) ?? [],
                     );
@@ -447,14 +485,14 @@ export function VistaGlobalPanel() {
                             )}
                           </td>
                           <td className="tnum px-3 py-2 align-middle">
-                            {latest ? formatDateTime(latest.closedAt) : 'Sin tramo cerrado'}
+                            {latest ? formatDateTime(latest.closedAt) : noLatestLabel}
                           </td>
                           <td className="tnum px-3 py-2 align-middle">
                             {latest
                               ? comparison?.consumptionKmPerL
                                 ? `${comparison.consumptionKmPerL} km/L`
                                 : '—'
-                              : 'Sin tramo cerrado'}
+                              : noLatestLabel}
                           </td>
                           <td className="tnum px-3 py-2 align-middle">
                             {unit.consumptionKmPerL ? (
@@ -469,7 +507,7 @@ export function VistaGlobalPanel() {
                           </td>
                           <td className="tnum px-3 py-2 align-middle">
                             {!latest ? (
-                              'Sin tramo cerrado'
+                              noLatestLabel
                             ) : comparable && comparison ? (
                               <>
                                 {`${comparison.deviationPct} %`}
@@ -505,7 +543,7 @@ export function VistaGlobalPanel() {
                                       </span>
                                     </>
                                   ) : (
-                                    ' · Sin tramo cerrado'
+                                    ` · ${noLatestLabel}`
                                   )}
                                 </div>
                                 {latest && (
@@ -595,12 +633,21 @@ export function VistaGlobalPanel() {
                               : '—'}
                           </td>
                           <td className="tnum px-3 py-2">
-                            {segment.comparison?.referenceKmPerL
-                              ? `${segment.comparison.referenceKmPerL} km/L`
-                              : 'sin referencia'}
+                            {segment.comparison ? (
+                              segment.comparison.referenceKmPerL ? (
+                                `${segment.comparison.referenceKmPerL} km/L`
+                              ) : (
+                                'sin referencia'
+                              )
+                            ) : (
+                              '—'
+                            )}
                           </td>
                           <td className="px-3 py-2 text-[var(--warn-fg)]">
-                            {segmentReasonsText(segment)}
+                            {segmentReasonsText(segment) ||
+                              (segment.completeness === 'sin_calcular'
+                                ? 'Sin calcular'
+                                : '—')}
                           </td>
                         </tr>
                       ))}

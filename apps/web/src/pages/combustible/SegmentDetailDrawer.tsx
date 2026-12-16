@@ -243,11 +243,6 @@ export function SegmentDetailDrawer({ detail }: SegmentDetailDrawerProps) {
               ))}
             </ul>
           )}
-          {comparisonNoReference && comparisonIncomplete && (
-            <p className="mt-1.5 mb-0 text-[12px] text-[var(--warn-fg)]">
-              No comparable · sin referencia
-            </p>
-          )}
           {comparisonNoReference && !comparisonIncomplete && (
             <p className="mt-1.5 mb-0 text-[12px] text-[var(--warn-fg)]">
               Comparación incompleta: la unidad no tiene rendimiento de referencia.

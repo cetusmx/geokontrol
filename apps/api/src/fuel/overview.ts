@@ -182,6 +182,7 @@ export async function loadFuelOverview(
   }
 
   const segmentsByUnit = new Map<string, SegmentDbRow[]>();
+  const completeSegmentIds = new Set<string>();
   const completeForFleet: Array<{ liters: string; distanceM: number }> = [];
   const incompleteSegments: FuelSegmentSummary[] = [];
 
@@ -192,10 +193,12 @@ export async function loadFuelOverview(
 
     const distanceM = Number(segment.distance_m);
     const comparison = comparisonBySegment.get(segment.id) ?? null;
-    if (segment.completeness === 'completo' && distanceM > 0 && comparison !== null) {
+    const countedComplete =
+      segment.completeness === 'completo' && distanceM > 0 && comparison !== null;
+    if (countedComplete) {
+      completeSegmentIds.add(segment.id);
       completeForFleet.push({ liters: formatFixed(segment.liters, 2), distanceM });
-    }
-    if (segment.completeness !== 'completo') {
+    } else {
       incompleteSegments.push(mapSegmentSummary(segment, comparison));
     }
   }
@@ -212,15 +215,13 @@ export async function loadFuelOverview(
 
   const units: FleetUnitFuelSummary[] = unitsRes.rows.map((unit) => {
     const unitSegments = segmentsByUnit.get(unit.id) ?? [];
-    const completeSegments = unitSegments.filter(
-      (segment) => segment.completeness === 'completo',
+    const completeSegments = unitSegments.filter((segment) =>
+      completeSegmentIds.has(segment.id),
     );
-    const completeForAccumulated = completeSegments
-      .filter((segment) => Number(segment.distance_m) > 0)
-      .map((segment) => ({
-        liters: formatFixed(segment.liters, 2),
-        distanceM: Number(segment.distance_m),
-      }));
+    const completeForAccumulated = completeSegments.map((segment) => ({
+      liters: formatFixed(segment.liters, 2),
+      distanceM: Number(segment.distance_m),
+    }));
     const accumulated = computeAccumulatedConsumption(completeForAccumulated);
     const referenceL100km =
       unit.fuel_reference_l100km === null
@@ -241,9 +242,7 @@ export async function loadFuelOverview(
       hasReference: referenceL100km !== null,
       closedSegmentCount: unitSegments.length,
       completeSegmentCount: completeSegments.length,
-      incompleteSegmentCount: unitSegments.filter(
-        (segment) => segment.completeness !== 'completo',
-      ).length,
+      incompleteSegmentCount: unitSegments.length - completeSegments.length,
       totalDistanceM: accumulated.totalDistanceM,
       totalLiters: accumulated.totalLiters,
       consumptionL100km: accumulated.consumptionL100km,

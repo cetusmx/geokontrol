@@ -90,13 +90,14 @@ describe.skipIf(!TEST_DB_URL)(
       liters: string;
       costMxn?: string;
       distanceM: number;
-      completeness: 'completo' | 'incompleto';
+      completeness: 'completo' | 'incompleto' | 'sin_calcular';
       reasons?: unknown[];
       referenceL100km: string | null;
       consumptionL100km: string | null;
       deviationPct: string | null;
       isComplete: boolean;
       comparisonReasons?: unknown[];
+      skipComparison?: boolean;
     }): Promise<string> {
       const openedAt = new Date(input.closedAt.getTime() - 3_600_000);
       const opened = (
@@ -146,21 +147,23 @@ describe.skipIf(!TEST_DB_URL)(
           ],
         )
       ).rows[0]!.id;
-      await pool.query(
-        `INSERT INTO fuel_segment_comparisons (
-           segment_id, version, evaluated_at, reference_l100km, consumption_l100km,
-           deviation_pct, is_complete, incomplete_reasons, is_current
-         )
-         VALUES ($1, 1, now(), $2, $3, $4, $5, $6::jsonb, true)`,
-        [
-          segment,
-          input.referenceL100km,
-          input.consumptionL100km,
-          input.deviationPct,
-          input.isComplete,
-          JSON.stringify(input.comparisonReasons ?? input.reasons ?? []),
-        ],
-      );
+      if (!input.skipComparison) {
+        await pool.query(
+          `INSERT INTO fuel_segment_comparisons (
+             segment_id, version, evaluated_at, reference_l100km, consumption_l100km,
+             deviation_pct, is_complete, incomplete_reasons, is_current
+           )
+           VALUES ($1, 1, now(), $2, $3, $4, $5, $6::jsonb, true)`,
+          [
+            segment,
+            input.referenceL100km,
+            input.consumptionL100km,
+            input.deviationPct,
+            input.isComplete,
+            JSON.stringify(input.comparisonReasons ?? input.reasons ?? []),
+          ],
+        );
+      }
       return segment;
     }
 
@@ -170,7 +173,7 @@ describe.skipIf(!TEST_DB_URL)(
       const unit3 = await makeUnit('OV-03', { isActive: false, reference: '10.00' });
       const unit4 = await makeUnit('OV-04', { isActive: true });
 
-      const seg1 = await insertClosedSegment({
+      await insertClosedSegment({
         unitId: unit1,
         closedAt: new Date('2026-12-10T18:00:00.000Z'),
         liters: '40.00',
@@ -426,7 +429,86 @@ describe.skipIf(!TEST_DB_URL)(
       expect((localDay.json() as FleetFuelSummary).incompleteSegments.map((item) => item.id)).toEqual([
         seg4,
       ]);
-      expect(seg1).toBeTruthy();
+    });
+
+    it('aplica los filtros de fecha en la zona local y lista aparte los cerrados sin calcular', async () => {
+      const localUnit = await makeUnit('OV-05', { isActive: true, reference: '10.00' });
+      const localSegment = await insertClosedSegment({
+        unitId: localUnit,
+        // 03:00 UTC del día 13 = 21:00 local del día 12 en America/Mexico_City.
+        closedAt: new Date('2026-12-13T03:00:00.000Z'),
+        liters: '10.00',
+        distanceM: 100_000,
+        completeness: 'completo',
+        referenceL100km: '10.00',
+        consumptionL100km: '10.0000',
+        deviationPct: '0.00',
+        isComplete: true,
+      });
+
+      const localDay12 = await app.inject({
+        method: 'GET',
+        url: `/api/v1/fuel/overview?unitId=${localUnit}&from=2026-12-12&to=2026-12-12`,
+        cookies: supervisorCookie,
+      });
+      expect(localDay12.statusCode, localDay12.body).toBe(200);
+      const day12 = localDay12.json() as FleetFuelSummary;
+      expect(day12.fleet.segmentCount).toBe(1);
+      expect(day12.units[0]?.latestSegment?.segmentId).toBe(localSegment);
+
+      const localDay13 = await app.inject({
+        method: 'GET',
+        url: `/api/v1/fuel/overview?unitId=${localUnit}&from=2026-12-13&to=2026-12-13`,
+        cookies: supervisorCookie,
+      });
+      expect(localDay13.statusCode, localDay13.body).toBe(200);
+      const day13 = localDay13.json() as FleetFuelSummary;
+      expect(day13.fleet.segmentCount).toBe(0);
+      expect(day13.fleet.averageL100km).toBeNull();
+      expect(day13.units[0]?.latestSegment).toBeNull();
+
+      const pendingUnit = await makeUnit('OV-06', { isActive: true, reference: '9.00' });
+      const pendingSegment = await insertClosedSegment({
+        unitId: pendingUnit,
+        closedAt: new Date('2026-12-14T18:00:00.000Z'),
+        liters: '10.00',
+        distanceM: 100_000,
+        completeness: 'sin_calcular',
+        referenceL100km: null,
+        consumptionL100km: null,
+        deviationPct: null,
+        isComplete: false,
+        skipComparison: true,
+      });
+      const pending = await app.inject({
+        method: 'GET',
+        url: `/api/v1/fuel/overview?unitId=${pendingUnit}`,
+        cookies: supervisorCookie,
+      });
+      expect(pending.statusCode, pending.body).toBe(200);
+      const pendingOverview = pending.json() as FleetFuelSummary;
+      expect(pendingOverview.fleet).toEqual({
+        averageL100km: null,
+        averageKmPerL: null,
+        totalDistanceM: 0,
+        totalLiters: '0.00',
+        segmentCount: 0,
+        incompleteSegmentCount: 1,
+      });
+      expect(pendingOverview.incompleteSegments.map((segment) => segment.id)).toEqual([
+        pendingSegment,
+      ]);
+      expect(pendingOverview.incompleteSegments[0]).toMatchObject({
+        completeness: 'sin_calcular',
+        comparison: null,
+      });
+      expect(pendingOverview.units[0]).toMatchObject({
+        closedSegmentCount: 1,
+        completeSegmentCount: 0,
+        incompleteSegmentCount: 1,
+        consumptionL100km: null,
+        latestSegment: null,
+      });
     });
   },
 );
