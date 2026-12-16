@@ -3,7 +3,7 @@ title: 'Partir la reconciliación de combustible por responsabilidad'
 type: refactor
 ticket: 'story-partir-reconciliacion-de-combustible-por-responsabilidad'
 created: '2026-12-16'
-status: built
+status: done
 baseline_revision: '1b1db4247e969231cc1d7b4ef6f32ea400f1a75f'
 route: full
 route_source: auto
