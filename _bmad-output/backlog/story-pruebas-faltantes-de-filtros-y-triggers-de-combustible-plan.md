@@ -3,7 +3,7 @@ title: 'Agregar las pruebas faltantes de filtros y triggers de combustible'
 type: chore
 ticket: story-pruebas-faltantes-de-filtros-y-triggers-de-combustible
 created: '2026-12-16'
-status: built
+status: done
 baseline_revision: a01baea768a5d6c040418e514df9ebd94007dc7f
 route: full
 route_source: auto
