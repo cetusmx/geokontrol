@@ -95,6 +95,7 @@ export function LoadDetailDrawer(props: LoadDetailDrawerProps) {
   const load = detail.load;
 
   const editSeqRef = useRef(0);
+  const segmentCheckAbortRef = useRef<AbortController | null>(null);
   const [editing, setEditing] = useState(false);
   const [fields, setFields] = useState<EditFields>({
     occurredAt: '',
@@ -114,7 +115,13 @@ export function LoadDetailDrawer(props: LoadDetailDrawerProps) {
   const [photoError, setPhotoError] = useState<string | null>(null);
   const [confirmRemove, setConfirmRemove] = useState(false);
 
+  const cancelSegmentCheck = () => {
+    segmentCheckAbortRef.current?.abort();
+    segmentCheckAbortRef.current = null;
+  };
+
   const startEditing = () => {
+    cancelSegmentCheck();
     const seq = editSeqRef.current + 1;
     editSeqRef.current = seq;
     const next: EditFields = {
@@ -132,17 +139,24 @@ export function LoadDetailDrawer(props: LoadDetailDrawerProps) {
     setEditing(true);
     const segmentId = load.segmentId ?? detail.segment?.id ?? null;
     if (segmentId) {
+      const controller = new AbortController();
+      segmentCheckAbortRef.current = controller;
+      const timeoutId = setTimeout(() => controller.abort(), 5000);
       setSegmentCheckPending(true);
       void api
-        .getFuelSegment(segmentId)
+        .getFuelSegment(segmentId, { signal: controller.signal })
         .then((res) => {
           if (editSeqRef.current !== seq) return;
           if (res.segment.isFrozen) setFrozenLocked(true);
         })
         .catch(() => {
-          // Si la consulta preventiva falla, el 409 FUEL_SEGMENT_FROZEN sigue siendo la autoridad.
+          // Si la consulta preventiva falla o expira, el 409 FUEL_SEGMENT_FROZEN sigue siendo la autoridad.
         })
         .finally(() => {
+          clearTimeout(timeoutId);
+          if (segmentCheckAbortRef.current === controller) {
+            segmentCheckAbortRef.current = null;
+          }
           if (editSeqRef.current === seq) setSegmentCheckPending(false);
         });
     } else {
@@ -153,6 +167,7 @@ export function LoadDetailDrawer(props: LoadDetailDrawerProps) {
   useEffect(
     () => () => {
       editSeqRef.current += 1;
+      segmentCheckAbortRef.current?.abort();
     },
     [],
   );
@@ -182,6 +197,7 @@ export function LoadDetailDrawer(props: LoadDetailDrawerProps) {
       return;
     }
     editSeqRef.current += 1;
+    cancelSegmentCheck();
     setEditing(false);
     setErrors({});
     setCancelWarning(false);
@@ -239,6 +255,7 @@ export function LoadDetailDrawer(props: LoadDetailDrawerProps) {
     try {
       const updated = await api.updateFuelLoad(load.id, patch);
       editSeqRef.current += 1;
+      cancelSegmentCheck();
       setSaving(false);
       onDetailChanged(updated);
       setEditing(false);
@@ -444,6 +461,14 @@ export function LoadDetailDrawer(props: LoadDetailDrawerProps) {
 
       {editing ? (
         <form onSubmit={(event) => void handleCorrection(event)} noValidate aria-label="Corregir carga">
+          {segmentCheckPending && (
+            <div
+              role="status"
+              className="mb-3 rounded-[8px] border border-[var(--border)] bg-[var(--muted)] px-3 py-2 text-[12.5px] text-[var(--ink-muted)]"
+            >
+              Verificando si el tramo está firme…
+            </div>
+          )}
           {frozenLocked && (
             <div
               role="status"

@@ -346,6 +346,7 @@ describe('E04-S2 Combustible — pestaña Tramos y detalle', () => {
     expect(screen.getAllByText('cierre').length).toBeGreaterThan(0);
     expect(screen.getByText('Viaje V-12')).toBeInTheDocument();
     expect(screen.getByText('Pieza anterior al corte')).toBeInTheDocument();
+    expect(screen.queryByText(/Hueco partido entre tramos/)).not.toBeInTheDocument();
     expect(screen.getByText(/25\.00 L/)).toBeInTheDocument();
     expect(screen.getAllByText(/\(reparto del tramo\)/).length).toBeGreaterThanOrEqual(2);
 

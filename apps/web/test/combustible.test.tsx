@@ -146,7 +146,9 @@ interface MockOptions {
   onPhotoPut?: (id: string) => Response;
   onPhotoDelete?: (id: string) => Response;
   onDetailGet?: (id: string) => FuelLoadDetail | Response;
-  onSegmentGet?: (id: string) => FuelSegmentDetail | Response;
+  onSegmentGet?: (
+    id: string,
+  ) => FuelSegmentDetail | Response | Promise<FuelSegmentDetail | Response>;
   failUnitsOnce?: boolean;
   fuelUnits?: Array<{ id: string; code: string; plate: string | null; isActive: boolean }>;
 }
@@ -201,7 +203,7 @@ function mockApi(options: MockOptions = {}) {
     if (url.includes('/fuel/segments/') && method === 'GET') {
       const id = url.split('/fuel/segments/')[1]!.split('?')[0]!;
       if (options.onSegmentGet) {
-        const result = options.onSegmentGet(id);
+        const result = await options.onSegmentGet(id);
         return result instanceof Response ? result : jsonResponse(result);
       }
       return jsonResponse({ code: 'FUEL_SEGMENT_NOT_FOUND', message: 'No existe.' }, 404);
@@ -774,6 +776,62 @@ describe('E04-S1 Combustible — Cargas, captura y corrección web', () => {
       'aria-selected',
       'true',
     );
+  });
+
+  it('mantiene visible el estado vacío cuando el enlace profundo falla con la lista vacía', async () => {
+    mockApi({
+      role: 'supervisor',
+      loads: [],
+      onDetailGet: () =>
+        jsonResponse({ code: 'FUEL_LOAD_NOT_FOUND', message: 'La carga no existe.' }, 404),
+    });
+    renderAt(`/combustible/cargas?load=${LOAD_ID}`);
+    expect(await screen.findByText('La carga ya no está disponible.')).toBeInTheDocument();
+    expect(await screen.findByText('Sin cargas de combustible.')).toBeInTheDocument();
+    expect(screen.queryByTestId('fuel-load-detail')).not.toBeInTheDocument();
+  });
+
+  it('bloquea las métricas mientras verifica el tramo y las habilita si no está firme', async () => {
+    const load = makeLoad();
+    const detail = makeDetail(load);
+    let resolveSegment!: (value: FuelSegmentDetail) => void;
+    const segmentPromise = new Promise<FuelSegmentDetail>((resolve) => {
+      resolveSegment = resolve;
+    });
+    const mock = mockApi({
+      role: 'supervisor',
+      loads: [load],
+      detail: () => detail,
+      onSegmentGet: () => segmentPromise,
+    });
+    const user = userEvent.setup();
+    renderAt('/combustible/cargas');
+    await user.click(await screen.findByTestId(`fuel-load-row-${LOAD_ID}`));
+    await screen.findByTestId('fuel-load-detail');
+    await user.click(screen.getByRole('button', { name: 'Corregir carga' }));
+
+    expect(await screen.findByText('Verificando si el tramo está firme…')).toBeInTheDocument();
+    expect(screen.getByLabelText('Litros *')).toBeDisabled();
+    expect(screen.getByRole('button', { name: 'Guardar corrección' })).toBeDisabled();
+    expect(screen.getByLabelText(/Nota/)).not.toBeDisabled();
+
+    resolveSegment(makeSegmentDetail(false, SEGMENT_ID));
+    await waitFor(() =>
+      expect(screen.getByLabelText('Litros *')).not.toBeDisabled(),
+    );
+    expect(
+      screen.queryByText('Verificando si el tramo está firme…'),
+    ).not.toBeInTheDocument();
+
+    await user.clear(screen.getByLabelText('Litros *'));
+    await user.type(screen.getByLabelText('Litros *'), '12.50');
+    await user.click(screen.getByRole('button', { name: 'Guardar corrección' }));
+    await screen.findByText(
+      'Carga corregida: se registraron autor y hora; el tramo afectado se recalculó.',
+    );
+    expect(mock.calls.find((call) => call.method === 'PATCH')?.body).toEqual({
+      liters: '12.50',
+    });
   });
 
   it('bloquea las métricas antes de enviar cuando la consulta preventiva devuelve tramo firme', async () => {

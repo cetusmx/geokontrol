@@ -714,9 +714,18 @@ describe('E04-S4 Combustible - vistas por rol, selector y Vista global', () => {
       calculatedAt: null,
       comparison: null,
     };
+    const earlierUnevaluated: FuelSegmentSummary = {
+      ...laterUnevaluated,
+      id: '04950000-0000-7000-8000-000000000398',
+      unitId: UNIT_2,
+      unitCode: 'U-02',
+      openedAt: '2026-12-12T08:00:00.000Z',
+      closedAt: '2026-12-12T09:00:00.000Z',
+    };
     mockApi({
       role: 'supervisor',
-      overview: () => makeOverview({ incompleteSegments: [laterUnevaluated] }),
+      overview: () =>
+        makeOverview({ incompleteSegments: [laterUnevaluated, earlierUnevaluated] }),
     });
     const user = userEvent.setup();
     renderAt('/combustible/global');
@@ -729,12 +738,14 @@ describe('E04-S4 Combustible - vistas por rol, selector y Vista global', () => {
 
     const row2 = screen.getByTestId(`fuel-overview-unit-${UNIT_2}`);
     expect(within(row2).queryByText('Último tramo evaluado')).not.toBeInTheDocument();
+    expect(within(row2).queryByText(/cerrado posterior sin calcular/)).not.toBeInTheDocument();
 
     await user.click(row1);
+    const summaryRow = row1.nextElementSibling as HTMLElement;
+    expect(summaryRow).toHaveTextContent('Último tramo evaluado');
     expect(
-      within(row1).getByText('Último tramo evaluado'),
+      within(summaryRow).getByText(/cerrado posterior sin calcular/),
     ).toBeInTheDocument();
-    expect(screen.getAllByText(/cerrado posterior sin calcular/).length).toBeGreaterThanOrEqual(2);
   });
 
   it('redirige al administrador fuera de /combustible', async () => {

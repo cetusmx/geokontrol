@@ -66,6 +66,8 @@ export function CargasPanel(props: CargasPanelProps) {
   const [unitsLoading, setUnitsLoading] = useState(true);
   const [filterUnits, setFilterUnits] = useState<FuelUnitOption[]>([]);
   const [filterUnitsError, setFilterUnitsError] = useState(false);
+  const [filterUnitsRetrying, setFilterUnitsRetrying] = useState(false);
+  const filterUnitsSeqRef = useRef(0);
 
   const [items, setItems] = useState<FuelLoadSummary[]>([]);
   const [total, setTotal] = useState<number | null>(null);
@@ -155,13 +157,20 @@ export function CargasPanel(props: CargasPanelProps) {
   }, []);
 
   const loadFilterUnits = useCallback(async () => {
-    setFilterUnitsError(false);
+    const seq = filterUnitsSeqRef.current + 1;
+    filterUnitsSeqRef.current = seq;
+    setFilterUnitsRetrying(true);
     try {
       const res = await api.listFuelUnits();
+      if (seq !== filterUnitsSeqRef.current) return;
       setFilterUnits(res.items);
+      setFilterUnitsError(false);
     } catch {
+      if (seq !== filterUnitsSeqRef.current) return;
       setFilterUnits([]);
       setFilterUnitsError(true);
+    } finally {
+      if (seq === filterUnitsSeqRef.current) setFilterUnitsRetrying(false);
     }
   }, []);
 
@@ -226,6 +235,7 @@ export function CargasPanel(props: CargasPanelProps) {
       setDetailError(false);
       return;
     }
+    setStrip(null);
     setCaptureOpen(false);
     setSelectedId(loadId);
     setDetailLoading(true);
@@ -362,8 +372,11 @@ export function CargasPanel(props: CargasPanelProps) {
 
   const countText = total === null ? '—' : `${total} ${total === 1 ? 'carga' : 'cargas'}`;
   const selectedInItems = selectedId !== null && items.some((item) => item.id === selectedId);
-  const standaloneDetail = selectedId !== null && !selectedInItems;
-  const showEmpty = !loading && !loadError && items.length === 0 && !standaloneDetail;
+  const standaloneDetail = !loading && selectedId !== null && !selectedInItems;
+  const standaloneDetailActive =
+    standaloneDetail &&
+    (detailLoading || (detail !== null && detail.load.id === selectedId));
+  const showEmpty = !loading && !loadError && items.length === 0 && !standaloneDetailActive;
   const showFilterEmpty = showEmpty && appliedActive;
 
   const renderRow = (load: FuelLoadSummary) => {
@@ -503,9 +516,10 @@ export function CargasPanel(props: CargasPanelProps) {
                 <button
                   type="button"
                   onClick={() => void loadFilterUnits()}
-                  className="gk-focus min-h-[36px] cursor-pointer rounded-[8px] border border-[var(--danger-fg)] bg-[var(--card)] px-2 text-[11.5px] font-semibold text-[var(--danger-fg)]"
+                  disabled={filterUnitsRetrying}
+                  className="gk-focus min-h-[36px] cursor-pointer rounded-[8px] border border-[var(--danger-fg)] bg-[var(--card)] px-2 text-[11.5px] font-semibold text-[var(--danger-fg)] disabled:opacity-55"
                 >
-                  Reintentar
+                  {filterUnitsRetrying ? 'Reintentando…' : 'Reintentar'}
                 </button>
               </div>
             )}
@@ -613,7 +627,7 @@ export function CargasPanel(props: CargasPanelProps) {
               </button>
             )}
           </div>
-        ) : standaloneDetail && items.length === 0 ? null : (
+        ) : standaloneDetailActive && items.length === 0 ? null : (
           <div className="overflow-x-auto">
             <table className="w-full border-collapse">
               <caption className="sr-only">Cargas de combustible</caption>
@@ -661,7 +675,7 @@ export function CargasPanel(props: CargasPanelProps) {
         )}
       </section>
 
-      {standaloneDetail && (detailLoading || (detail && detail.load.id === selectedId)) && (
+      {standaloneDetailActive && (
         <section className="overflow-hidden rounded-[12px] border border-[var(--border)] bg-[var(--card)]">
           {detailLoading ? (
             <div className="border-l-4 border-[var(--primary)] bg-[var(--surface)] px-4 py-4 text-[12.5px] text-[var(--ink-muted)]">

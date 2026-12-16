@@ -90,6 +90,8 @@ export function VistaGlobalPanel() {
 
   const [units, setUnits] = useState<FuelUnitOption[]>([]);
   const [unitsError, setUnitsError] = useState(false);
+  const [unitsRetrying, setUnitsRetrying] = useState(false);
+  const unitsSeqRef = useRef(0);
   const [overview, setOverview] = useState<FleetFuelSummary | null>(null);
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState(false);
@@ -138,13 +140,20 @@ export function VistaGlobalPanel() {
   }, []);
 
   const loadUnits = useCallback(async () => {
-    setUnitsError(false);
+    const seq = unitsSeqRef.current + 1;
+    unitsSeqRef.current = seq;
+    setUnitsRetrying(true);
     try {
       const res = await api.listFuelUnits();
+      if (seq !== unitsSeqRef.current) return;
       setUnits(res.items);
+      setUnitsError(false);
     } catch {
+      if (seq !== unitsSeqRef.current) return;
       setUnits([]);
       setUnitsError(true);
+    } finally {
+      if (seq === unitsSeqRef.current) setUnitsRetrying(false);
     }
   }, []);
 
@@ -248,9 +257,10 @@ export function VistaGlobalPanel() {
                 <button
                   type="button"
                   onClick={() => void loadUnits()}
-                  className="gk-focus min-h-[36px] cursor-pointer rounded-[8px] border border-[var(--danger-fg)] bg-[var(--card)] px-2 text-[11.5px] font-semibold text-[var(--danger-fg)]"
+                  disabled={unitsRetrying}
+                  className="gk-focus min-h-[36px] cursor-pointer rounded-[8px] border border-[var(--danger-fg)] bg-[var(--card)] px-2 text-[11.5px] font-semibold text-[var(--danger-fg)] disabled:opacity-55"
                 >
-                  Reintentar
+                  {unitsRetrying ? 'Reintentando…' : 'Reintentar'}
                 </button>
               </div>
             )}
@@ -389,7 +399,7 @@ export function VistaGlobalPanel() {
                     {[
                       'Unidad',
                       'Referencia',
-                      'Último tramo cerrado',
+                      'Último tramo evaluado',
                       'Consumo del último tramo',
                       'Consumo acumulado',
                       'Desviación',
