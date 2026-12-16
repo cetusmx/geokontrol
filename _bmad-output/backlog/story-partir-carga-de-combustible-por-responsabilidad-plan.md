@@ -3,7 +3,7 @@ title: 'Partir la carga de combustible por responsabilidad'
 type: refactor
 ticket: 'story-partir-carga-de-combustible-por-responsabilidad'
 created: '2026-12-16'
-status: built
+status: done
 baseline_revision: 'e1c658c4f19edfcecec9a274f9c5c597aea347af'
 route: full
 route_source: auto

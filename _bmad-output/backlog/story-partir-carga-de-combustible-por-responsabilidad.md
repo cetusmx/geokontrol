@@ -55,3 +55,4 @@ Verify: las responsabilidades de cargas y fotos quedan separadas en módulos cla
 
 - Refactor de mantenimiento sin cambio funcional; no fijar techos de líneas por archivo, la separación es por responsabilidad.
 - Hacer antes o en paralelo con el ticket hermano de `reconciliation.ts`, sin mezclar ambos diffs si es posible.
+- Decision: 2026-12-16 - cerrado en `done`. Verificación de esta corrida sobre `f3511d0` (14:40–14:46 locales): `pnpm -r typecheck` limpio (14:40:40–14:41:52) y suite completa de API 352/352 (25 archivos) contra PostgreSQL 18 desechable en el puerto 55432. Se revisó la separación en `load-shared.ts`, `load-list.ts`, `load-detail.ts`, `load-write.ts` y `load-photo.ts` con `loads.ts` como fachada de reexportaciones; sin cambios en `routes.ts`, DTOs, SQL ni pruebas funcionales, y sin ciclos en el grafo de imports. Los dos hallazgos documentales de la revisión quedaron corregidos en `f3511d0`; sin diferidos nuevos.
