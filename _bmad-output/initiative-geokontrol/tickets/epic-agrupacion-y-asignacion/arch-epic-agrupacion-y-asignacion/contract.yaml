@@ -511,7 +511,7 @@ reserved_for_other_epics:
   - epic: E03
     item: "GET del viaje publicado con autenticación por dispositivo y cola sin conexión (INV-14, AD-5)."
   - epic: E04
-    item: "Captura de litros, costo y odómetro sobre la parada de tipo gasolinera; eventual tiempo de servicio por gasolinera."
+    item: "Combustible: la salida a cargar es el viaje sin entregas con una única parada gasolinera (E04-OQ-01); la captura de litros, costo MXN y marca de lleno es independiente del viaje (E04-OQ-04), sin odómetro ni kilometraje capturado a mano (E04-OQ-02). La parada de gasolinera no captura litros ni odómetro."
   - epic: E05
     item: "Cierre del viaje (status=cerrado), posición viva, alertas de corredor y la llamada al contrato interno start-by-unit."
   - epic: E08

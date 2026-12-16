@@ -2,7 +2,7 @@
 title: "E04: Combustible — Diseño Técnico de Épica"
 template: arch-epic
 label: "Epic Technical Design"
-version: 1.0.0
+version: 1.1.0
 category: delivery
 status: final
 created: "2026-12-15"
@@ -150,6 +150,19 @@ deviation_pct = (consumption_l100km - reference_l100km) / reference_l100km * 100
 La UI recibe ambas cifras ya convertidas (`consumptionL100km` y `consumptionKmPerL`) y **no** vuelve a convertir; `referenceL100km` y `referenceKmPerL` salen del mismo helper `l100kmToKmPerL` en `@geokontrol/fuel`. Desviación positiva = consume más litros por 100 km que la referencia (peor rendimiento). Sin referencia: `referenceL100km = null`, `referenceKmPerL = null`, `deviationPct = null`, `complete = false` con motivo `sin_referencia`, y la unidad se marca `hasReference: false` / «sin referencia». Si el segmento está incompleto, `deviationPct = null` y `complete = false`; el consumo y la referencia pueden mostrarse con la píldora `incompleto` pero no como comparación válida (`INV-9`).
 
 **Promedio de flota.** Se calcula al leer `GET /api/v1/fuel/overview` (no se persiste): incluye tramos `status='cerrado'`, `completeness='completo'`, `distance_m > 0` y con comparación actual; `average_l100km = Σ liters / Σ distance_km * 100` (ponderado por km), y `average_km_per_l` con la misma conversión única. Excluye los incompletos, que se devuelven en `incompleteSegments[]` con sus motivos. Una unidad sin referencia sigue aportando su consumo al promedio de flota si su tramo es completo (el promedio no necesita referencia); su comparación propia queda incompleta y se marca `sin_referencia`.
+
+### Unidades para filtros históricos
+
+`GET /api/v1/fuel/units` es el origen mínimo de unidades para el selector `Unidad` de `Tramos`, `Cargas` y `Vista global` (`supervisor` y `dueno`). Devuelve todas las unidades, activas e inactivas, ordenadas con las activas primero y luego por `code`, para que el filtro pueda elegir una unidad dada de baja y consultar su histórico en solo lectura. La captura de cargas sigue ofreciendo solo unidades activas desde `GET /api/v1/dispatch/catalogs`; elegir una inactiva en un filtro no la reactiva ni la habilita para captura. El listado lee solo `units(id, code, plate, is_active)`, que E04 ya lee, y no agrega columnas ni rutas a E02/E09: `GET /api/v1/dispatch/catalogs` sigue devolviendo solo activas para `supervisor`/`dueño`, `GET /api/v1/admin/catalogos` no cambia y `GET /api/v1/fuel/overview` conserva sus filtros (`unitId`, `from`, `to`) sin usarse como catálogo de filtros.
+
+| Operación | Método y ruta | Comportamiento clave |
+|---|---|---|
+| Listar unidades para filtros | `GET /api/v1/fuel/units` | `roles: [supervisor, dueno]`; devuelve `{ items: FuelUnitOption[] }` con `id`, `code`, `plate`, `isActive`, ordenadas por `is_active DESC, code ASC` (activas primero). Sin paginación: la flota es de 20–40 unidades. |
+
+### Decisiones de contrato del 2026-12-15
+
+- **Unidades inactivas para filtros históricos:** se resuelve con `GET /api/v1/fuel/units` (`AD-55`), sin cambiar E02/E09, `GET /api/v1/admin/catalogos` ni los filtros de `overview`. La UI usa este listado para el selector `Unidad` de `Tramos`, `Cargas` y `Vista global`; la historia 4.4 se realinea para incluirlo.
+- **Ampliaciones opcionales de DTO fuera del contrato:** `correctedByName` en `FuelLoadSummary`, `tripNumber` en `FuelSegmentReason` y `frozenAt`/`isFrozen` en `FuelSegmentRef` se mantienen fuera de la versión 1.1.0 por no ser necesarios. La UX ya tiene camino de lectura: `correctedAt` en listas y autor en `revisions[].actorName` del detalle; etiquetas genéricas en listas y resolución de `Viaje V-<tripNumber>` en el detalle contra `trips[]`; firmeza consultada con `GET /api/v1/fuel/segments/:id` (`isFrozen`/`frozenAt`) y `409 FUEL_SEGMENT_FROZEN` como última defensa. Si producto los pide en una lista, se amplía el DTO en una versión posterior; no bloquea 4.4.
 
 ### Administración de la referencia por unidad
 
@@ -699,6 +712,14 @@ sequenceDiagram
 - **Why:** la espina exige «dinero en decimal exacto, nunca coma flotante» y «combustible en litros con dos decimales»; el contrato debe fijar la representación para que tres capas no discrepen.
 - Cumple la convención de dinero y litros de la espina; sin dependencias nuevas.
 
+### AD-55 — Las unidades para filtros históricos salen de un listado propio de E04
+
+- **Binds:** filtros, UI de E04, E02, E09
+- **Prevents:** depender de `overview` con filtros para armar el selector de unidades, no poder elegir una unidad inactiva en un filtro histórico y tocar `GET /api/v1/dispatch/catalogs` o `GET /api/v1/admin/catalogos` para exponer inactivas a `supervisor`/`dueño`.
+- **Rule:** `GET /api/v1/fuel/units` (`supervisor`, `dueño`) devuelve todas las unidades con `id`, `code`, `plate`, `isActive`, activas primero y luego por `code`, leyendo solo `units(id, code, plate, is_active)`. El selector `Unidad` de `Tramos`, `Cargas` y `Vista global` usa ese listado y puede filtrar el histórico de una inactiva en solo lectura; la captura sigue usando `GET /api/v1/dispatch/catalogs` (solo activas) y una inactiva no se reactiva. `overview` conserva sus filtros y su respuesta; E02/E09 no cambian.
+- **Why:** decisión de arquitectura del 2026-12-15 para cerrar el hueco reportado por UX sin acoplar el catálogo de filtros al cálculo de `overview` ni ampliar contratos de E02/E09.
+- Cumple `E04-REQ-56`, `E04-REQ-57`; no cambia el contrato de E02/E09.
+
 ## Stack
 
 E04 no agrega dependencias externas ni servicios. Agrega un paquete workspace y una ruta de contenido binario sin biblioteca de multipart.
@@ -718,15 +739,15 @@ Variables de entorno: ninguna nueva obligatoria. Se reutilizan `OSRM_BASE_URL`, 
 
 ## Spine impact and deferred
 
-### Enmiendas propuestas a `arch-spine-geokontrol.md`
+### Enmiendas aplicadas a `arch-spine-geokontrol.md` (2026-12-15)
 
-No se edita la espina en este run; se proponen las enmiendas que el PRD de E04 pide expresamente y las que la costura nueva exige:
+Las enmiendas que el PRD de E04 pide expresamente y las que la costura nueva exige quedaron aplicadas en la espina el 2026-12-15 (versionado propio de este diseño: 1.1.0):
 
-1. **`AD-6` — Binds:** sumar `E04`: `Binds: E04, E05, E06, E08`. La regla del veredicto y su ventana de 72 h **no cambian**; E04 lo lee como puerta (`AD-48`) y lo enlaza en `E04-REQ-46`.
-2. **Contract Index, fila «Veredicto de continuidad por viaje (completo, incompleto, excluido)»:** cambiar `Owning epic` de `E05, E06` a `E04, E05, E06` y la ruta canónica a «se detalla en el diseño de E05 (AD-6); E04 lo lee sin recalcular (AD-48)».
-3. **Contract Index / `AD-25` — catálogo de unidades:** registrar que `units` suma `fuel_reference_l100km NUMERIC(5,2) NULL CHECK 0.01..100.00` y `fuel_reference_updated_by/at` (migración `202612150001`), que E09 lo administra en la pestaña de unidades mediante la API propia de E04 (`GET/PUT /api/v1/admin/combustible/...`), y que E02/E09 conservan sin cambio las columnas que ya leen. `units.fuel_reference_l100km = NULL` significa «sin referencia».
-4. **Contract Index, filas nuevas (propuesta):**
-   - «Cargas, tramos y atribución de combustible» — dueño `E04`; consumidores `E06` (informe mensual) y `E08` (ficha del viaje); ruta canónica: este documento y [contract.yaml](contract.yaml) (`AD-42`..`AD-54`).
+1. **`AD-6` — Binds:** se sumó `E04`: `Binds: E04, E05, E06, E08`. La regla del veredicto y su ventana de 72 h **no cambian**; E04 lo lee como puerta (`AD-48`) y lo enlaza en `E04-REQ-46`. El radar de acoplamientos también nombra a E04 como consumidor del veredicto.
+2. **Contract Index, fila «Veredicto de continuidad por viaje (completo, incompleto, excluido)»:** `Owning epic` es `E04, E05, E06` y la ruta canónica remite al diseño de E05 (AD-6) y a este diseño/contrato, con «E04 lo lee sin recalcular (AD-48)».
+3. **Contract Index / `AD-25` — catálogo de unidades:** registra que `units` suma `fuel_reference_l100km NUMERIC(5,2) NULL CHECK 0.01..100.00` y `fuel_reference_updated_by/at` (migración `202612150001`; `NULL` = sin referencia), que E04 lo administra por API propia (`GET/PUT /api/v1/admin/combustible/...`) para el `administrador`, y que E02/E09 conservan sin cambio las columnas que ya leen.
+4. **Contract Index, filas nuevas:**
+   - «Cargas, tramos y atribución de combustible» — dueño `E04`; consumidores `E06` (informe mensual) y `E08` (ficha del viaje); ruta canónica: este documento y [contract.yaml](contract.yaml) (`AD-42`..`AD-55`).
    - «Foto de comprobante de combustible» — dueño `E04`; almacenamiento en PostgreSQL y lectura autenticada por `/api/v1/fuel/loads/:id/photo` (`AD-51`).
    - «Rendimiento de referencia por unidad» — dueño `E04` sobre `units` con administración `administrador` (`AD-52`).
 5. **`AD-11` / `AD-13` — nota de proceso:** `apps/api` sigue siendo el único proceso con el cliente OSRM; para E04 el worker dispara el recálculo por `POST /api/v1/internal/fuel/reconcile` con `X-Internal-Token`, sin estado en memoria y sin cambiar el contrato interno `start-by-unit` de E02 (`AD-49`).
@@ -734,8 +755,9 @@ No se edita la espina en este run; se proponen las enmiendas que el PRD de E04 p
 
 ### Cambios que deben reflejarse fuera de este diseño
 
-- **Contrato de E02 (`reserved_for_other_epics`):** la línea que dice «Captura de litros, costo y odómetro sobre la parada de tipo gasolinera; eventual tiempo de servicio por gasolinera» quedó obsoleta con `E04-OQ-02` (sin odómetro) y `E04-OQ-04` (captura independiente del viaje). El contrato de E02 **no cambia en código ni en comportamiento**; solo se propone corregir esa nota en una próxima edición del `contract.yaml` de E02.
-- **UX (`EXPERIENCE.md`):** siguen pendientes las correcciones listadas en el PRD de épica: retirar «salidas encadenadas» y «al regresar al almacén», añadir la superficie Combustible al dueño en solo lectura, describir captura independiente, comprobante opcional, marca de lleno, corrección de carga y la sección Combustible completa. Este diseño fija rutas, roles y DTOs; los textos y la paleta son de UX/`bmad-build`.
+- **Contrato de E02 (`reserved_for_other_epics`):** la nota obsoleta que decía «Captura de litros, costo y odómetro sobre la parada de tipo gasolinera; eventual tiempo de servicio por gasolinera» se corrigió el 2026-12-15 en `contract.yaml` de E02, alineada con `E04-OQ-02` (sin odómetro) y `E04-OQ-04` (captura independiente del viaje). El contrato de E02 **no cambia en código, esquema ni comportamiento**.
+- **UX (`EXPERIENCE.md`):** las decisiones de UX del 2026-12-15 ya cerraron la conducta de filtros con inactivas, `correctedByName`, `tripNumber`, firmeza del tramo y coherencia de textos; el hueco de contrato de unidades inactivas se resuelve con `GET /api/v1/fuel/units` (`AD-55`) sin ampliar los DTOs opcionales.
+- **Sofía / historia 4.4:** debe realinear la historia 4.4 para consumir `GET /api/v1/fuel/units` como origen del selector `Unidad` de `Tramos`, `Cargas` y `Vista global` (activas e inactivas, activas primero, etiqueta `· inactiva`), manteniendo la captura sobre activas del catálogo de despacho y sin cambiar los DTOs opcionales.
 - **E06 / E08:** E06 lee `fuel_segments`, `fuel_segment_trips`, `fuel_segment_comparisons` y `trip_verdicts`; E08 lee `GET /api/v1/fuel/trips/:id/attribution` o `fuel_segment_trips`. Ninguna de las dos recalcula reparto ni veredicto.
 
 ### Diferido a `bmad-build`

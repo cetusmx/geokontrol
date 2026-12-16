@@ -4,7 +4,7 @@ template: arch-spine
 label: "Architecture Spine"
 status: final
 created: "2026-12-05"
-updated: "2026-12-09"
+updated: "2026-12-15"
 sources:
   - "_bmad-output/initiative-geokontrol/prd-geokontrol/prd-geokontrol.md"
   - "_bmad-output/architecture-geokontrol/decisiones-tecnicas.md"
@@ -58,7 +58,7 @@ Señales que atraviesan más de una épica y que un constructor aislado resolver
 | Fuente declarada en cada punto | INV-1, E05, E07 | El punto guarda su procedencia y la lectura puede preferir una fuente sin borrar la otra |
 | Orden por hora de origen | INV-2, INV-6, E05 | La línea de tiempo ordena por hora del equipo, no por hora de llegada al servidor |
 | Cierre único con reconciliación tardía | E05, E06, E08 | Un viaje cerrado sigue aceptando puntos; el veredicto se recalcula y la comparación espera |
-| Veredicto de continuidad como puerta | KR-1.2, E06, E08 | El umbral vive en un solo lugar (OQ-14) y todas las métricas lo consultan |
+| Veredicto de continuidad como puerta | KR-1.2, E04, E06, E08 | El umbral vive en un solo lugar (OQ-14) y todas las métricas lo consultan |
 | Geocerca como evidencia, no estado | INV-4, E05 | El arribo se registra y no mueve el pedido; la salida del corredor alerta sin cerrar |
 | Cierre manual como acto del supervisor | INV-3, INV-5, OQ-4 | Autor y hora en todo acto manual; ninguna métrica incompleta culpa al operador |
 | La unidad como sujeto | D-5, E04, E05, E08 | El equipo y el operador son procedencia, nunca llave del dato operativo |
@@ -145,7 +145,7 @@ flowchart TD
 
 ### AD-6 — El veredicto se guarda por viaje
 
-- **Binds:** E05, E06, E08
+- **Binds:** E04, E05, E06, E08
 - **Prevents:** que el mapa, la comparación y el reporte calculen «completo» cada uno a su manera, y que el mismo viaje sea completo en una pantalla e incompleto en otra.
 - **Rule:** Cada viaje guarda un veredicto de continuidad —completo, incompleto o excluido— que se recalcula al cerrar y cada vez que entra telemetría atrasada dentro del plazo de reconciliación. Toda métrica que dependa de la completitud lee ese veredicto.
 - **Why:** KR-1.2 y KR-2.1 se miden con él, y OQ-14 fija un solo umbral.
@@ -188,6 +188,7 @@ flowchart TD
 - **Prevents:** que un reporte mensual pesado retrase la ingesta de telemetría y que reiniciar el ingestor corte las sesiones del tablero.
 - **Rule:** La instalación corre dos contenedores desde la misma imagen: `api` y `worker`. El cursor del barrido y el estado de los trabajos viven en la base. No hay estado compartido en memoria.
 - **Why:** Aislamiento de fallos sin pagar un orquestador.
+- **Nota de proceso (E04, 2026-12-15):** `apps/api` sigue siendo el único proceso con el cliente OSRM; el `worker` dispara el recálculo de combustible por `POST /api/v1/internal/fuel/reconcile` con `X-Internal-Token`, sin estado en memoria y sin cambiar la costura interna `start-by-unit` de E02 (`AD-49`).
 
 ### AD-12 — La captura del pin no admite excepciones de cobertura
 
@@ -205,6 +206,7 @@ flowchart TD
 - **Why:** El corte mensual cuesta minutos y ~1 GB de pico, y el doble de radio mantiene los destinos servidos lejos del borde, donde las vías quedan cortadas y una ruta puede salir corta y falsa (D-10).
 - Cambio: se construye en un directorio nuevo, se valida con ~20 rutas fijas del centro a los poblados que atiende la operación comparadas contra el extracto vigente, y solo entonces se reapunta el volumen y se reinicia el contenedor. El directorio anterior se conserva para volver en un comando. Antes de reapuntar se comprueba además que `/trip` responde con una secuencia de tres paradas: con un extracto CH devuelve error y el despacho perdería el orden propuesto.
 - La cobertura se define por respuesta y no por distancia: «fuera de cobertura» (AD-12) es que OSRM no devuelve ruta. Un reinicio dentro de la ventana de madrugada cae en «ruteo no disponible», que sí es un incidente.
+- **Nota de proceso (E04, 2026-12-15):** el cálculo de tramos y huecos con OSRM vive en `apps/api` (`AD-49`); el worker no recibe `OSRM_BASE_URL` y solo programa el recálculo llamando a `POST /api/v1/internal/fuel/reconcile` con `X-Internal-Token`, sin estado en memoria y sin cambiar la costura `start-by-unit` de E02.
 
 ### AD-14 — Sesión opaca en PostgreSQL y cuatro roles web separados
 
@@ -305,8 +307,11 @@ Un viaje puede no tener paradas —un traslado, una carga de combustible— y si
 | Autenticación, sesiones y gestión de cuentas | decided | E01 | [Diseño de E01](../tickets/epic-pedido-con-pin-verificado/arch-epic-pedido-con-pin-verificado/arch-epic-pedido-con-pin-verificado.md#autenticación-cuentas-y-empresa-e01-s1) y [contract.yaml](../tickets/epic-pedido-con-pin-verificado/arch-epic-pedido-con-pin-verificado/contract.yaml) (`AD-14`, `D-11`) |
 | Ruta planeada del viaje y corredor de geocercas | decided | E02, E08 | [Diseño de E02](../tickets/epic-agrupacion-y-asignacion/arch-epic-agrupacion-y-asignacion/arch-epic-agrupacion-y-asignacion.md#data-schema-and-migrations) y [contract.yaml](../tickets/epic-agrupacion-y-asignacion/arch-epic-agrupacion-y-asignacion/contract.yaml) (`AD-22`, `AD-23`; `AD-10`) |
 | Ciclo de vida del viaje y arranque por telemetría | decided | E02, E05 | [Diseño de E02](../tickets/epic-agrupacion-y-asignacion/arch-epic-agrupacion-y-asignacion/arch-epic-agrupacion-y-asignacion.md#ciclo-de-vida-del-viaje) y [contract.yaml](../tickets/epic-agrupacion-y-asignacion/arch-epic-agrupacion-y-asignacion/contract.yaml) (`AD-21`, `AD-26`, `AD-28`). El arranque por telemetría es un contrato interno `apps/worker` → `apps/api` con `X-Internal-Token` (`INTERNAL_API_TOKEN`), idempotente. |
-| Catálogos operativos y parámetros de despacho | decided | E02, E09 | [Diseño de E02](../tickets/epic-agrupacion-y-asignacion/arch-epic-agrupacion-y-asignacion/arch-epic-agrupacion-y-asignacion.md#data-schema-and-migrations) y [contract.yaml](../tickets/epic-agrupacion-y-asignacion/arch-epic-agrupacion-y-asignacion/contract.yaml) (`AD-25`): el esquema lo fija `E02` y `E09` lo administra sin cambiar las columnas que el despacho lee. |
-| Veredicto de continuidad por viaje (completo, incompleto, excluido) | decided | E05, E06 | se detalla en el diseño de E05 (AD-6) |
+| Catálogos operativos y parámetros de despacho | decided | E02, E09 | [Diseño de E02](../tickets/epic-agrupacion-y-asignacion/arch-epic-agrupacion-y-asignacion/arch-epic-agrupacion-y-asignacion.md#data-schema-and-migrations) y [contract.yaml](../tickets/epic-agrupacion-y-asignacion/arch-epic-agrupacion-y-asignacion/contract.yaml) (`AD-25`): el esquema lo fija `E02` y `E09` lo administra sin cambiar las columnas que el despacho lee. `units` suma `fuel_reference_l100km NUMERIC(5,2) NULL` con rango `0.01..100.00` y auditoría `fuel_reference_updated_by/at` (migración `202612150001`; `NULL` = sin referencia), administrada por API propia de E04 para el `administrador` ([Diseño de E04](../tickets/epic-combustible/arch-epic-combustible/arch-epic-combustible.md), `AD-52`); E02/E09 conservan sin cambio las columnas que ya leen. |
+| Veredicto de continuidad por viaje (completo, incompleto, excluido) | decided | E04, E05, E06 | se detalla en el diseño de E05 (AD-6); E04 lo lee sin recalcular (AD-48) en el [Diseño de E04](../tickets/epic-combustible/arch-epic-combustible/arch-epic-combustible.md) y su [contract.yaml](../tickets/epic-combustible/arch-epic-combustible/contract.yaml) |
+| Cargas, tramos y atribución de combustible | decided | E04 | [Diseño de E04](../tickets/epic-combustible/arch-epic-combustible/arch-epic-combustible.md) y [contract.yaml](../tickets/epic-combustible/arch-epic-combustible/contract.yaml) (`AD-42`..`AD-55`); consumidores `E06` (informe mensual) y `E08` (ficha del viaje) leen sin recalcular |
+| Foto de comprobante de combustible | decided | E04 | [Diseño de E04](../tickets/epic-combustible/arch-epic-combustible/arch-epic-combustible.md) y [contract.yaml](../tickets/epic-combustible/arch-epic-combustible/contract.yaml) (`AD-51`): almacenada en PostgreSQL (`fuel_load_photos`) y servida por la API autenticada en `GET /api/v1/fuel/loads/:id/photo` |
+| Rendimiento de referencia por unidad | decided | E04 | [Diseño de E04](../tickets/epic-combustible/arch-epic-combustible/arch-epic-combustible.md) y [contract.yaml](../tickets/epic-combustible/arch-epic-combustible/contract.yaml) (`AD-52`): `units.fuel_reference_l100km` administrada por API propia de E04 para el `administrador` |
 | Folio del ERP como clave externa (no única, corrección y cancelación) | decided | E01, E02 | [Diseño de E01](../tickets/epic-pedido-con-pin-verificado/arch-epic-pedido-con-pin-verificado/arch-epic-pedido-con-pin-verificado.md#pedidos-entrega-conjunta-y-avisos-de-tablero-e01-s2e01-s4) y [contract.yaml](../tickets/epic-pedido-con-pin-verificado/arch-epic-pedido-con-pin-verificado/contract.yaml) (`OQ-3`, `AD-16`; tablero en E02, `AD-26`) |
 | Sincronización de la app y cola offline | open | E03 | se detalla en el diseño de E03 |
 | Estado del dispositivo y línea diaria | decided | E07 | [hoja de instalación](../E07-dispositivos/hoja-de-instalacion.md) |

@@ -1,9 +1,9 @@
 contract: geokontrol-e04-combustible
-version: 1.0.0
+version: 1.1.0
 epic: epic-combustible
 status: final
 design: arch-epic-combustible.md
-decisions: [AD-42, AD-43, AD-44, AD-45, AD-46, AD-47, AD-48, AD-49, AD-50, AD-51, AD-52, AD-53, AD-54]
+decisions: [AD-42, AD-43, AD-44, AD-45, AD-46, AD-47, AD-48, AD-49, AD-50, AD-51, AD-52, AD-53, AD-54, AD-55]
 owners:
   producer: "E04 (apps/api • módulo fuel; apps/api • admin/fuel-reference; packages/fuel • cálculo puro)"
   consumers:
@@ -369,6 +369,11 @@ dtos:
     referenceKmPerL: "decimal_string (4 decimales) | null"
     updatedAt: utc_iso8601 | null
     updatedByName: string | null
+  FuelUnitOption:
+    id: uuid
+    code: string
+    plate: string | null
+    isActive: boolean
   UpdateUnitFuelReferenceRequest:
     fuelReferenceL100km: "decimal_string (0.01..100.00, hasta 2 decimales) | null (null = sin referencia)"
     strict: true
@@ -465,6 +470,13 @@ endpoints:
       response_200: FleetFuelSummary
       errors: [400 VALIDATION_ERROR]
       notes: "Vista global del dueño y contexto del supervisor. fleet es el promedio ponderado por km de tramos cerrados completos (excluye incompletos; los incompletos se devuelven aparte en incompleteSegments[]). units[].latestSegment.comparison conserva la referencia usada. Una unidad sin referencia tiene hasReference=false y su comparación completa=false con motivo sin_referencia. El promedio de flota nunca es la vara de comparación de la unidad."
+  unidades:
+    - method: GET
+      path: /api/v1/fuel/units
+      roles: [supervisor, dueno]
+      response_200: "{ items: FuelUnitOption[] }"
+      errors: []
+      notes: "Origen de unidades para el selector Unidad de los filtros históricos de Tramos, Cargas y Vista global (AD-55): devuelve todas las unidades, activas e inactivas, ordenadas por is_active DESC, code ASC (activas primero). Lee units(id, code, plate, is_active); sin paginación (20–40 unidades). La captura sigue usando GET /api/v1/dispatch/catalogs (solo activas). No cambia E02/E09, ni GET /api/v1/admin/catalogos, ni los filtros de GET /api/v1/fuel/overview."
   administracion:
     - method: GET
       path: /api/v1/admin/combustible/referencias
@@ -605,10 +617,17 @@ reserved_for_other_epics:
   - epic: E08
     item: "Vista completa planeado contra real; muestra la atribución de combustible por viaje leída de GET /api/v1/fuel/trips/:id/attribution o fuel_segment_trips, con la marca reparto del tramo y el veredicto."
   - epic: E02
-    item: "La salida a cargar y la parada de gasolinera opcional del viaje de reparto siguen siendo de E02; el contrato de E02 no cambia. La nota obsoleta de su reserved_for_other_epics sobre odómetro puede corregirse en documentación, no en comportamiento."
+    item: "La salida a cargar y la parada de gasolinera opcional del viaje de reparto siguen siendo de E02; el contrato de E02 no cambia en comportamiento. Su nota reserved_for_other_epics sobre E04 se corrigió el 2026-12-15: sin odómetro (E04-OQ-02) y captura independiente del viaje (E04-OQ-04)."
   - epic: E03
     item: "La app del operador no captura combustible; el comprobante físico opcional se fotografía en E04 desde web."
   - epic: E09
     item: "Los catálogos existentes y sus rutas no cambian; la columna units.fuel_reference_l100km y su administración por endpoints E04 amplían la pantalla de unidades sin tocar GET /admin/catalogos ni AdminUnitSchema."
   - epic: E07
     item: "Dispositivos; sin cruce con E04."
+contract_notes:
+  - date: "2026-12-15"
+    decision: "Unidades inactivas para filtros históricos: GET /api/v1/fuel/units (AD-55) es el origen para supervisor/dueño en Tramos, Cargas y Vista global; no cambia E02/E09, GET /api/v1/admin/catalogos ni los filtros de overview. La captura sigue ofreciendo solo activas del catálogo de despacho. Historia 4.4 a realinear por Sofía."
+  - date: "2026-12-15"
+    decision: "Se mantienen fuera de este contrato correctedByName en FuelLoadSummary, tripNumber en FuelSegmentReason y frozenAt/isFrozen en FuelSegmentRef: la UX usa correctedAt + revisions[].actorName, etiquetas genéricas en listas con Viaje V-<tripNumber> resuelto por trips[] en el detalle, y GET /api/v1/fuel/segments/:id con 409 FUEL_SEGMENT_FROZEN como última defensa. Si producto los pide, se amplían en una versión posterior."
+  - date: "2026-12-15"
+    decision: "La espina de arquitectura se sincronizó con E04 (AD-6, Contract Index, AD-25/catálogo de unidades, AD-11/AD-13) y la nota obsoleta de reserved_for_other_epics del contrato de E02 quedó corregida sin cambiar su comportamiento."
