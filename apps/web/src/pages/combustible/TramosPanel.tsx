@@ -7,7 +7,7 @@ import {
   type FuelSegmentStatus,
   type FuelSegmentSummary,
 } from '@geokontrol/core';
-import { api } from '../../lib/api.js';
+import { ApiError, api } from '../../lib/api.js';
 import { formatDateTime } from '../../lib/datetime.js';
 import { formatKm, formatMoney } from './format.js';
 import { SegmentDetailDrawer } from './SegmentDetailDrawer.js';
@@ -152,7 +152,9 @@ function SegmentRow(props: {
         <td className="tnum px-3.5 py-2 align-middle text-[13px]">
           {isOpen ? (
             <span className="text-[var(--ink-muted)]">Se calcula al cerrar</span>
-          ) : comparison?.deviationPct ? (
+          ) : comparison === null ? (
+            '—'
+          ) : comparison.deviationPct !== null ? (
             `${comparison.deviationPct} %`
           ) : (
             'No comparable'
@@ -191,10 +193,10 @@ export function TramosPanel(props: TramosPanelProps) {
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [detail, setDetail] = useState<FuelSegmentDetail | null>(null);
   const [detailLoading, setDetailLoading] = useState(false);
-  const [detailError, setDetailError] = useState(false);
+  const [detailError, setDetailError] = useState<string | null>(null);
   const listSeqRef = useRef(0);
   const detailSeqRef = useRef(0);
-  const deepLinkDoneRef = useRef(false);
+  const lastDeepLinkRef = useRef<string | null>(null);
 
   const loadSegments = useCallback(async (filters: AppliedFilters, cursor?: string) => {
     const seq = listSeqRef.current + 1;
@@ -219,7 +221,13 @@ export function TramosPanel(props: TramosPanelProps) {
       setNextCursor(res.nextCursor ?? null);
       setLoadError(false);
     } catch {
-      if (seq === listSeqRef.current) setLoadError(true);
+      if (seq === listSeqRef.current) {
+        if (cursor === undefined) {
+          setLoadError(true);
+        } else {
+          setStrip({ kind: 'danger', text: 'No se pudo cargar la página siguiente.' });
+        }
+      }
     } finally {
       if (seq === listSeqRef.current) {
         setLoading(false);
@@ -241,12 +249,12 @@ export function TramosPanel(props: TramosPanelProps) {
     if (!force && selectedId === segmentId && detail) {
       setSelectedId(null);
       setDetail(null);
-      setDetailError(false);
+      setDetailError(null);
       return;
     }
     setSelectedId(segmentId);
     setDetailLoading(true);
-    setDetailError(false);
+    setDetailError(null);
     setStrip(null);
     const seq = detailSeqRef.current + 1;
     detailSeqRef.current = seq;
@@ -254,14 +262,15 @@ export function TramosPanel(props: TramosPanelProps) {
       const res = await api.getFuelSegment(segmentId);
       if (detailSeqRef.current !== seq) return;
       setDetail(res);
-    } catch {
+    } catch (error) {
       if (detailSeqRef.current !== seq) return;
       setDetail(null);
-      setDetailError(true);
-      setStrip({
-        kind: 'danger',
-        text: 'El tramo ya no está disponible.',
-      });
+      const message =
+        error instanceof ApiError && error.status === 404
+          ? 'El tramo ya no está disponible.'
+          : 'No se pudo cargar el tramo.';
+      setDetailError(message);
+      setStrip({ kind: 'danger', text: message });
     } finally {
       if (detailSeqRef.current === seq) setDetailLoading(false);
     }
@@ -273,9 +282,9 @@ export function TramosPanel(props: TramosPanelProps) {
   }, [loadSegments, loadUnits]);
 
   useEffect(() => {
-    if (!deepLinkSegment || deepLinkDoneRef.current) return;
-    deepLinkDoneRef.current = true;
-    void openDetail(deepLinkSegment, true);
+    if (deepLinkSegment === lastDeepLinkRef.current) return;
+    lastDeepLinkRef.current = deepLinkSegment;
+    if (deepLinkSegment) void openDetail(deepLinkSegment, true);
   }, [deepLinkSegment]);
 
   const appliedActive =
@@ -293,9 +302,13 @@ export function TramosPanel(props: TramosPanelProps) {
     if (filterCompleteness) next.completeness = filterCompleteness;
     if (filterFrom) next.from = filterFrom;
     if (filterTo) next.to = filterTo;
+    detailSeqRef.current += 1;
     setAppliedFilters(next);
     setSelectedId(null);
     setDetail(null);
+    setDetailError(null);
+    setDetailLoading(false);
+    setStrip(null);
     setNextCursor(null);
     void loadSegments(next);
   };
@@ -306,9 +319,13 @@ export function TramosPanel(props: TramosPanelProps) {
     setFilterCompleteness('');
     setFilterFrom('');
     setFilterTo('');
+    detailSeqRef.current += 1;
     setAppliedFilters({});
     setSelectedId(null);
     setDetail(null);
+    setDetailError(null);
+    setDetailLoading(false);
+    setStrip(null);
     setNextCursor(null);
     void loadSegments({});
   };
@@ -318,14 +335,14 @@ export function TramosPanel(props: TramosPanelProps) {
     void loadSegments(appliedFilters, nextCursor);
   };
 
-  const showEmpty = !loading && !loadError && items.length === 0;
+  const selectedInItems = selectedId !== null && items.some((item) => item.id === selectedId);
+  const standaloneDetail = selectedId !== null && !selectedInItems;
+  const showEmpty = !loading && !loadError && items.length === 0 && !standaloneDetail;
   const showFilterEmpty = showEmpty && appliedActive;
   const mainItems = items.filter((item) => item.completeness !== 'incompleto');
   const incompleteItems = items.filter((item) => item.completeness === 'incompleto');
   const onlyIncompleteFilter = appliedFilters.completeness === 'incompleto';
-  const selectedInItems = selectedId !== null && items.some((item) => item.id === selectedId);
-  const showMainTable =
-    !onlyIncompleteFilter && (loading || mainItems.length > 0 || (showEmpty && !loadError));
+  const showMainTable = !onlyIncompleteFilter && (loading || mainItems.length > 0);
   const tablePlaceholder = loading
     ? 'Cargando tramos…'
     : loadError
@@ -351,9 +368,18 @@ export function TramosPanel(props: TramosPanelProps) {
               ) : detailError ? (
                 <div
                   role="alert"
-                  className="border-l-4 border-[var(--danger-fg)] bg-[var(--danger-bg)] px-4 py-4 text-[12.5px] text-[var(--danger-fg)]"
+                  className="flex items-center justify-between gap-3 border-l-4 border-[var(--danger-fg)] bg-[var(--danger-bg)] px-4 py-4 text-[12.5px] text-[var(--danger-fg)]"
                 >
-                  El tramo ya no está disponible.
+                  <span>{detailError}</span>
+                  {detailError !== 'El tramo ya no está disponible.' && (
+                    <button
+                      type="button"
+                      onClick={() => void openDetail(segment.id, true)}
+                      className="gk-focus min-h-[36px] cursor-pointer rounded-[8px] border border-[var(--danger-fg)] bg-[var(--card)] px-2.5 text-[12px] font-semibold text-[var(--danger-fg)]"
+                    >
+                      Reintentar
+                    </button>
+                  )}
                 </div>
               ) : detail && detail.segment.id === segment.id ? (
                 <SegmentDetailDrawer detail={detail} />
@@ -645,9 +671,18 @@ export function TramosPanel(props: TramosPanelProps) {
           ) : detailError ? (
             <div
               role="alert"
-              className="border-l-4 border-[var(--danger-fg)] bg-[var(--danger-bg)] px-4 py-4 text-[12.5px] text-[var(--danger-fg)]"
+              className="flex items-center justify-between gap-3 border-l-4 border-[var(--danger-fg)] bg-[var(--danger-bg)] px-4 py-4 text-[12.5px] text-[var(--danger-fg)]"
             >
-              El tramo ya no está disponible.
+              <span>{detailError}</span>
+              {detailError !== 'El tramo ya no está disponible.' && (
+                <button
+                  type="button"
+                  onClick={() => void openDetail(selectedId, true)}
+                  className="gk-focus min-h-[36px] cursor-pointer rounded-[8px] border border-[var(--danger-fg)] bg-[var(--card)] px-2.5 text-[12px] font-semibold text-[var(--danger-fg)]"
+                >
+                  Reintentar
+                </button>
+              )}
             </div>
           ) : detail && detail.segment.id === selectedId ? (
             <SegmentDetailDrawer detail={detail} />

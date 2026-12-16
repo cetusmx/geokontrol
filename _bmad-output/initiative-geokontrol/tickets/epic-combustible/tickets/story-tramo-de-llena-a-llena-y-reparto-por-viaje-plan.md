@@ -60,28 +60,28 @@ context:
 - `apps/api/src/fuel/segment-rebuild.ts`, `loads.ts` — mover la derivación a `@geokontrol/fuel`; `rebuildUnitSegments` devuelve los tramos cerrados afectados y la captura/corrección dispara su recálculo fuera de la transacción.
 - `apps/api/src/fuel/segments.ts`, `routes.ts` — calcular/persistir piezas y atribución de tramos cerrados; listar tramos, detalle y atribución de viaje.
 - `packages/core/src/schemas.ts` — DTOs y schemas Zod de tramos, piezas, atribución y filtros.
-- `apps/api/test/fuel-core.test.ts`, `integration/e04-combustible.test.ts` — pruebas unitarias del paquete y de integración PostgreSQL.
+- `packages/fuel/test/fuel.test.ts`, `apps/api/test/fuel-core.test.ts`, `apps/api/test/integration/e04-fuel-segments.test.ts` — pruebas unitarias del paquete y de integración PostgreSQL.
 - `apps/web/src/lib/api.ts`, `pages/CombustiblePage.tsx`, `pages/combustible/TramosPanel.tsx`, `SegmentDetailDrawer.tsx`, `format.ts` — pestaña Tramos y detalle.
-- `apps/web/test/combustible-tramos.test.tsx` — estados, reparto y tramo abierto.
+- `apps/web/test/combustible-tramos.test.tsx` — estados, reparto, tramo abierto e incompletos.
 - `apps/api/package.json`, `package.json`, `infra/Dockerfile` — compilar y empaquetar `@geokontrol/fuel`.
 
 ## Tasks & Acceptance
 
 **Execution:**
-- [ ] `packages/fuel` — crear paquete y extraer derivación, distancia interpolada, reparto y conversión.
-- [ ] `packages/core/src/schemas.ts` — agregar schemas/DTOs de tramos y atribución.
-- [ ] `apps/api/src/fuel` y `routes.ts` — recalcular tramos cerrados, guardar atribución y exponer endpoints.
-- [ ] `apps/web/src` — implementar pestaña Tramos con lista, filtros, detalle y reparto.
-- [ ] Pruebas y configuración de workspace/Docker.
+- [x] `packages/fuel` — crear paquete y extraer derivación, distancia interpolada, reparto y conversión.
+- [x] `packages/core/src/schemas.ts` — agregar schemas/DTOs de tramos y atribución.
+- [x] `apps/api/src/fuel` y `routes.ts` — recalcular tramos cerrados, guardar atribución y exponer endpoints.
+- [x] `apps/web/src` — implementar pestaña Tramos con lista, filtros, detalle y reparto.
+- [x] Pruebas y configuración de workspace/Docker.
 
 **Acceptance Criteria:**
-- E04-REQ-26..34: WHEN se registran llenas y parciales, the system shall derivar los tramos con litros y costo de parciales + cierre sin apertura y parciales previas fuera.
-- E04-REQ-35..38: WHEN un tramo cerrado tiene viajes de la unidad con salida real en el intervalo, the system shall incluir todos los tipos y calcular sus km con puntos preferidos válidos.
-- E04-REQ-39: WHEN la ruta observada difiere de la planeada, the system shall usar solo la observada de telemetría.
-- E04-REQ-40..42: WHEN una llena parte un viaje abierto, the system shall interpolar el corte y asignar cada parte a su tramo.
-- E04-REQ-43..45,75: WHEN el tramo se cierra, the system shall guardar atribución proporcional a todos los viajes, exacta al centavo y marcada `reparto_del_tramo`.
-- E04-REQ-46: WHEN se calcula el reparto, the system shall leer el veredicto guardado sin recalcularlo ni escribir `trip_verdicts`.
-- E04-REQ-44: WHEN se consulta Tramos, the system shall mostrar totales, estado y «reparto del tramo», sin reparto en abiertos, con estados de carga, vacío y error.
+- [x] E04-REQ-26..34: WHEN se registran llenas y parciales, the system shall derivar los tramos con litros y costo de parciales + cierre sin apertura y parciales previas fuera.
+- [x] E04-REQ-35..38: WHEN un tramo cerrado tiene viajes de la unidad con salida real en el intervalo, the system shall incluir todos los tipos y calcular sus km con puntos preferidos válidos.
+- [x] E04-REQ-39: WHEN la ruta observada difiere de la planeada, the system shall usar solo la observada de telemetría.
+- [x] E04-REQ-40..42: WHEN una llena parte un viaje abierto, the system shall interpolar el corte y asignar cada parte a su tramo.
+- [x] E04-REQ-43..45,75: WHEN el tramo se cierra, the system shall guardar atribución proporcional a todos los viajes, exacta al centavo y marcada `reparto_del_tramo`.
+- [x] E04-REQ-46: WHEN se calcula el reparto, the system shall leer el veredicto guardado sin recalcularlo ni escribir `trip_verdicts`.
+- [x] E04-REQ-44: WHEN se consulta Tramos, the system shall mostrar totales, estado y «reparto del tramo», sin reparto en abiertos, con estados de carga, vacío y error.
 
 ## Implementation Notes
 
@@ -96,6 +96,7 @@ context:
 ## Review Triage Log
 
 - 2026-12-15 — Revisión `quick` sobre el diff (un solo lente). Hallazgos reales y parchados: (1) en viaje todavía abierto al cierre, la ventana de puntos no traía el primer punto posterior al corte si quedaba a más de 90 s, truncando la interpolación; se agrega la consulta del primer punto posterior y la prueba de integración usa un viaje `en_curso` con `closed_at = NULL`. (2) `TramosPanel` mostraba «Cargando tramos…» tras cargar una lista sin tramos principales (solo incompletos o error); se corrige el placeholder y se omite la tabla principal cuando corresponde. (3) El detalle sin viajes elegía `sin_km` por distancia 0 aunque el motivo persistido fuera `sin_viajes`; se prioriza el motivo guardado. (4) Un enlace profundo a un tramo fuera de la página listada no pintaba el detalle; se añade sección de detalle independiente. (5) Un tramo cerrado sin comparación mostraba «Se calcula al cerrar»; ahora muestra «—». (6) El mensaje de franja por tramo inexistente ahora es siempre «El tramo ya no está disponible.». (7) El estado vacío del supervisor ofrece «＋ Capturar carga». Sin diferidos nuevos.
+- 2026-12-15 — Segunda pasada `bmad-review` (adversarial, edge-case-hunter, verification-gap). Parches críticos aplicados: recálculo dentro de la misma transacción de captura/corrección (sin ventana post-commit inconsistente) y recálculo de tramos cerrados previos con `calculated_at IS NULL` cuando se toca la unidad; puntos posteriores acotados para viajes abiertos; filtro SQL de cargas del tramo y error de integridad si faltan fronteras; rechazo `400` de rango `from > to`; tipo único `FuelTripPortionValue`; enlaces profundos reactivos, detalle independiente sin vacío contradictorio, error 404 vs transitorio con reintento, fallo de paginación sin reiniciar la lista, y estados `sin_calcular`/comparación nula en UI. Pruebas nuevas: corrección de carga con regeneración de atribución, viajes cancelados, `sin_viajes`/`sin_km`, veredictos `incompleto`/`excluido`, `despues_de_apertura`, atribución multi-tramo, 403 en detalle/atribución, rango invertido, punto inválido y separación web de incompletos. Lo de reconciliación de puntos atrasados/veredictos, cola `fuel_segment_recalc_requests` y backfill masivo queda en la historia 4.3.
 
 ## Design Notes
 
@@ -106,11 +107,11 @@ context:
 ## Verification
 
 **Commands:**
-- `pnpm -r typecheck` — 2026-12-15 18:32:42–18:33:42: limpio (6 proyectos).
-- `pnpm build` — 2026-12-15 18:33:47–18:35:20: limpio (solo warnings conocidos de Zod/chunk de Vite).
-- `pnpm --filter @geokontrol/core test` — 2026-12-15 18:41:12–18:41:34: 23/23.
-- `pnpm --filter @geokontrol/telemetry test` — 2026-12-15 18:41:12–18:41:37: 200/200 (11 archivos).
-- `pnpm --filter @geokontrol/fuel test` — 2026-12-15 18:41:12–18:41:38: 5/5.
-- `pnpm --filter @geokontrol/worker test` — 2026-12-15 18:41:12–18:42:20: 60/60 (5 archivos).
-- `pnpm --filter @geokontrol/web test` — 2026-12-15 18:41:12–18:42:54: 209/209 (10 archivos, incluido `combustible-tramos.test.tsx`).
-- `pnpm --filter @geokontrol/api test` con `TEST_DATABASE_URL=postgres://geokontrol:change_me_local_dev_password@localhost:55432/gktest?sslmode=disable` — 2026-12-15 18:35:29–18:41:01: 21 archivos, 325/325; incluye `integration/e04-fuel-segments.test.ts` (4/4) y no apareció el fallo conocido de reloj de E02-S5.
+- `pnpm -r typecheck` — 2026-12-15 19:12:05–19:12:45: limpio (6 proyectos).
+- `pnpm build` — 2026-12-15 19:12:49–19:13:49: limpio (solo warnings conocidos de Zod/chunk de Vite).
+- `pnpm --filter @geokontrol/core test` — 2026-12-15 19:19:47–19:20:10: 23/23.
+- `pnpm --filter @geokontrol/telemetry test` — 2026-12-15 19:19:47–19:20:11: 200/200 (11 archivos).
+- `pnpm --filter @geokontrol/fuel test` — 2026-12-15 19:19:47–19:20:11: 5/5.
+- `pnpm --filter @geokontrol/worker test` — 2026-12-15 19:19:47–19:20:50: 60/60 (5 archivos).
+- `pnpm --filter @geokontrol/web test` — 2026-12-15 19:19:47–19:21:40: 210/210 (10 archivos, incluido `combustible-tramos.test.tsx`).
+- `pnpm --filter @geokontrol/api test` con `TEST_DATABASE_URL=postgres://geokontrol:change_me_local_dev_password@localhost:55432/gktest?sslmode=disable` — 2026-12-15 19:13:54–19:19:35: 21 archivos, 328/328; incluye `integration/e04-fuel-segments.test.ts` (7/7) y no apareció el fallo conocido de reloj de E02-S5.

@@ -397,6 +397,22 @@ describe.skipIf(!TEST_DB_URL)('PostgreSQL 18 integration suite — E04-S2 tramos
     });
     expect(adminList.statusCode).toBe(403);
 
+    const adminDetail = await app.inject({
+      method: 'GET',
+      url: `/api/v1/fuel/segments/${closedSegmentId}`,
+      cookies: adminCookie,
+    });
+    expect(adminDetail.statusCode).toBe(403);
+    expect(adminDetail.json().code).toBe('FORBIDDEN');
+
+    const adminTripAttribution = await app.inject({
+      method: 'GET',
+      url: `/api/v1/fuel/trips/${trip1}/attribution`,
+      cookies: adminCookie,
+    });
+    expect(adminTripAttribution.statusCode).toBe(403);
+    expect(adminTripAttribution.json().code).toBe('FORBIDDEN');
+
     const allSegments = await app.inject({
       method: 'GET',
       url: `/api/v1/fuel/segments?unitId=${unitId}&limit=1`,
@@ -581,6 +597,23 @@ describe.skipIf(!TEST_DB_URL)('PostgreSQL 18 integration suite — E04-S2 tramos
       ),
     );
 
+    const splitAttributionRes = await app.inject({
+      method: 'GET',
+      url: `/api/v1/fuel/trips/${trip}/attribution`,
+      cookies: supervisorCookie,
+    });
+    expect(splitAttributionRes.statusCode, splitAttributionRes.body).toBe(200);
+    const splitAttribution = splitAttributionRes.json() as TripFuelAttribution;
+    expect(splitAttribution.items).toHaveLength(2);
+    expect(new Set(splitAttribution.items.map((item) => item.segmentId))).toEqual(
+      new Set([segment1, segment2]),
+    );
+    expect(splitAttribution.items.map((item) => item.portion).sort()).toEqual([
+      'antes_del_cierre',
+      'entre_cortes',
+    ]);
+    expect(splitAttribution.totals).toEqual({ liters: '55.00', costMxn: '1375.00' });
+
     const openSegmentId = (
       await pool.query<{ id: string }>(
         `SELECT id FROM fuel_segments WHERE unit_id = $1 AND status = 'abierto'`,
@@ -609,21 +642,37 @@ describe.skipIf(!TEST_DB_URL)('PostgreSQL 18 integration suite — E04-S2 tramos
 
     const withVerdict = await insertTrip({
       unitId,
-      startedAt: at(base, 20),
-      closedAt: at(base, 50),
+      startedAt: at(base, 10),
+      closedAt: at(base, 20),
     });
     const withoutVerdict = await insertTrip({
       unitId,
-      startedAt: at(base, 60),
-      closedAt: at(base, 90),
+      startedAt: at(base, 25),
+      closedAt: at(base, 35),
+    });
+    const incompleteVerdict = await insertTrip({
+      unitId,
+      startedAt: at(base, 40),
+      closedAt: at(base, 50),
+    });
+    const excludedVerdict = await insertTrip({
+      unitId,
+      startedAt: at(base, 55),
+      closedAt: at(base, 65),
     });
     const evaluatedAt = new Date('2026-12-15T10:00:00.000Z');
     await insertVerdict(withVerdict, 'completo', { evaluatedAt });
+    await insertVerdict(incompleteVerdict, 'incompleto');
+    await insertVerdict(excludedVerdict, 'excluido', { exclusionReason: 'manual' });
 
-    await addPoint(unitId, at(base, 20), lat, lng);
-    await addPoint(unitId, at(base, 50), lat + 0.01, lng);
-    await addPoint(unitId, at(base, 60), lat, lng);
-    await addPoint(unitId, at(base, 90), lat + 0.02, lng);
+    await addPoint(unitId, at(base, 10), lat, lng);
+    await addPoint(unitId, at(base, 20), lat + 0.01, lng);
+    await addPoint(unitId, at(base, 25), lat, lng);
+    await addPoint(unitId, at(base, 35), lat + 0.02, lng);
+    await addPoint(unitId, at(base, 40), lat, lng);
+    await addPoint(unitId, at(base, 50), lat + 0.03, lng);
+    await addPoint(unitId, at(base, 55), lat, lng);
+    await addPoint(unitId, at(base, 65), lat + 0.04, lng);
 
     const opening = await createLoad({
       unitId,
@@ -643,6 +692,7 @@ describe.skipIf(!TEST_DB_URL)('PostgreSQL 18 integration suite — E04-S2 tramos
     expect(closing.statusCode, closing.body).toBe(201);
     const segmentId = (closing.json() as FuelLoadDetail).load.segmentId!;
 
+    const allTrips = [withVerdict, withoutVerdict, incompleteVerdict, excludedVerdict];
     const verdicts = await pool.query<{
       trip_id: string;
       verdict: string;
@@ -652,12 +702,16 @@ describe.skipIf(!TEST_DB_URL)('PostgreSQL 18 integration suite — E04-S2 tramos
          FROM trip_verdicts
         WHERE trip_id = ANY($1::uuid[])
         ORDER BY trip_id`,
-      [[withVerdict, withoutVerdict]],
+      [allTrips],
     );
-    expect(verdicts.rows).toHaveLength(1);
-    expect(verdicts.rows[0]!.trip_id).toBe(withVerdict);
-    expect(verdicts.rows[0]!.verdict).toBe('completo');
-    expect(new Date(verdicts.rows[0]!.evaluated_at).getTime()).toBe(evaluatedAt.getTime());
+    expect(verdicts.rows).toHaveLength(3);
+    const verdictByTrip = new Map(verdicts.rows.map((row) => [row.trip_id, row]));
+    expect(verdictByTrip.get(withVerdict)?.verdict).toBe('completo');
+    expect(new Date(verdictByTrip.get(withVerdict)!.evaluated_at).getTime()).toBe(
+      evaluatedAt.getTime(),
+    );
+    expect(verdictByTrip.get(incompleteVerdict)?.verdict).toBe('incompleto');
+    expect(verdictByTrip.get(excludedVerdict)?.verdict).toBe('excluido');
     const absent = await pool.query(
       `SELECT 1 FROM trip_verdicts WHERE trip_id = $1`,
       [withoutVerdict],
@@ -674,10 +728,14 @@ describe.skipIf(!TEST_DB_URL)('PostgreSQL 18 integration suite — E04-S2 tramos
     const pieceByTrip = new Map(detail.trips.map((trip) => [trip.tripId, trip]));
     expect(pieceByTrip.get(withVerdict)?.verdict).toBe('completo');
     expect(pieceByTrip.get(withoutVerdict)?.verdict).toBeNull();
-    expect(detail.trips).toHaveLength(2);
+    expect(pieceByTrip.get(incompleteVerdict)?.verdict).toBe('incompleto');
+    expect(pieceByTrip.get(excludedVerdict)?.verdict).toBe('excluido');
+    expect(detail.trips).toHaveLength(4);
     expect(detail.segment.completeness).toBe('incompleto');
     expect(detail.segment.incompleteReasons).toEqual([
       { code: 'viaje_sin_veredicto', tripId: withoutVerdict, detail: null },
+      { code: 'viaje_incompleto', tripId: incompleteVerdict, detail: null },
+      { code: 'viaje_excluido', tripId: excludedVerdict, detail: null },
     ]);
     const litersSum = detail.trips.reduce((sum, trip) => sum + cents(trip.litersAttributed), 0n);
     expect(formatFuelDecimalCents(litersSum)).toBe('20.00');
@@ -700,5 +758,265 @@ describe.skipIf(!TEST_DB_URL)('PostgreSQL 18 integration suite — E04-S2 tramos
     });
     expect(invalidFilter.statusCode).toBe(400);
     expect(invalidFilter.json().code).toBe('VALIDATION_ERROR');
+
+    const invertedRange = await app.inject({
+      method: 'GET',
+      url: '/api/v1/fuel/segments?from=2026-12-20&to=2026-12-10',
+      cookies: supervisorCookie,
+    });
+    expect(invertedRange.statusCode).toBe(400);
+    expect(invertedRange.json().code).toBe('VALIDATION_ERROR');
+    expect(invertedRange.json().fields.from).toBeTruthy();
+  });
+
+  it('corrige una carga de tramo cerrado y regenera la atribución en la misma transacción', async () => {
+    const unitId = await makeUnit('S-U5');
+    const base = futureBase(15);
+    const lat = 21.1;
+    const lng = -101.62;
+
+    const trip = await insertTrip({
+      unitId,
+      startedAt: at(base, 20),
+      closedAt: at(base, 80),
+    });
+    await insertVerdict(trip, 'completo');
+    await addPoint(unitId, at(base, 20), lat, lng);
+    await addPoint(unitId, at(base, 80), lat + 0.02, lng);
+
+    const opening = await createLoad({
+      unitId,
+      liters: '20.00',
+      costMxn: '500.00',
+      isFull: true,
+      occurredAt: at(base, 0).toISOString(),
+    });
+    expect(opening.statusCode, opening.body).toBe(201);
+    const partial = await createLoad({
+      unitId,
+      liters: '10.00',
+      costMxn: '250.00',
+      isFull: false,
+      occurredAt: at(base, 10).toISOString(),
+    });
+    expect(partial.statusCode, partial.body).toBe(201);
+    const partialId = (partial.json() as FuelLoadDetail).load.id;
+    const closing = await createLoad({
+      unitId,
+      liters: '20.00',
+      costMxn: '500.00',
+      isFull: true,
+      occurredAt: at(base, 100).toISOString(),
+    });
+    expect(closing.statusCode, closing.body).toBe(201);
+    const segmentId = (closing.json() as FuelLoadDetail).load.segmentId!;
+
+    const patch = await app.inject({
+      method: 'PATCH',
+      url: `/api/v1/fuel/loads/${partialId}`,
+      cookies: supervisorCookie,
+      payload: { liters: '12.50', costMxn: '312.50' },
+    });
+    expect(patch.statusCode, patch.body).toBe(200);
+
+    const detail = (
+      await app.inject({
+        method: 'GET',
+        url: `/api/v1/fuel/segments/${segmentId}`,
+        cookies: supervisorCookie,
+      })
+    ).json() as FuelSegmentDetail;
+    expect(detail.segment.id).toBe(segmentId);
+    expect(detail.segment.liters).toBe('32.50');
+    expect(detail.segment.costMxn).toBe('812.50');
+    expect(detail.trips).toHaveLength(1);
+    expect(detail.trips[0]!.litersAttributed).toBe('32.50');
+    expect(detail.trips[0]!.costMxnAttributed).toBe('812.50');
+  });
+
+  it('excluye viajes cancelados y registra los motivos sin_viajes y sin_km', async () => {
+    const unitId = await makeUnit('S-U6');
+    const base = futureBase(20);
+    const lat = 21.1;
+    const lng = -101.62;
+
+    const activeTrip = await insertTrip({
+      unitId,
+      startedAt: at(base, 20),
+      closedAt: at(base, 50),
+    });
+    const cancelledTrip = await insertTrip({
+      unitId,
+      startedAt: at(base, 60),
+      closedAt: null,
+      status: 'cancelado',
+    });
+    await insertVerdict(activeTrip, 'completo');
+    await addPoint(unitId, at(base, 20), lat, lng);
+    await addPoint(unitId, at(base, 50), lat + 0.01, lng);
+    await addPoint(unitId, at(base, 60), lat, lng);
+    await addPoint(unitId, at(base, 90), lat + 0.05, lng);
+
+    const opening = await createLoad({
+      unitId,
+      liters: '20.00',
+      costMxn: '500.00',
+      isFull: true,
+      occurredAt: at(base, 0).toISOString(),
+    });
+    expect(opening.statusCode, opening.body).toBe(201);
+    const closing = await createLoad({
+      unitId,
+      liters: '20.00',
+      costMxn: '500.00',
+      isFull: true,
+      occurredAt: at(base, 100).toISOString(),
+    });
+    expect(closing.statusCode, closing.body).toBe(201);
+    const segmentId = (closing.json() as FuelLoadDetail).load.segmentId!;
+
+    const detail = (
+      await app.inject({
+        method: 'GET',
+        url: `/api/v1/fuel/segments/${segmentId}`,
+        cookies: supervisorCookie,
+      })
+    ).json() as FuelSegmentDetail;
+    expect(detail.trips.map((item) => item.tripId)).toEqual([activeTrip]);
+    expect(detail.trips.some((item) => item.tripId === cancelledTrip)).toBe(false);
+    expect(detail.segment.completeness).toBe('completo');
+
+    const emptyUnit = await makeUnit('S-U7');
+    const emptyOpening = await createLoad({
+      unitId: emptyUnit,
+      liters: '10.00',
+      costMxn: '250.00',
+      isFull: true,
+      occurredAt: at(base, 0).toISOString(),
+    });
+    expect(emptyOpening.statusCode, emptyOpening.body).toBe(201);
+    const emptyClosing = await createLoad({
+      unitId: emptyUnit,
+      liters: '10.00',
+      costMxn: '250.00',
+      isFull: true,
+      occurredAt: at(base, 100).toISOString(),
+    });
+    expect(emptyClosing.statusCode, emptyClosing.body).toBe(201);
+    const emptySegmentId = (emptyClosing.json() as FuelLoadDetail).load.segmentId!;
+    const emptyDetail = (
+      await app.inject({
+        method: 'GET',
+        url: `/api/v1/fuel/segments/${emptySegmentId}`,
+        cookies: supervisorCookie,
+      })
+    ).json() as FuelSegmentDetail;
+    expect(emptyDetail.segment.distanceM).toBe(0);
+    expect(emptyDetail.segment.completeness).toBe('incompleto');
+    expect(emptyDetail.segment.incompleteReasons).toEqual([
+      { code: 'sin_viajes', tripId: null, detail: null },
+    ]);
+
+    const noKmUnit = await makeUnit('S-U8');
+    const noKmTrip = await insertTrip({
+      unitId: noKmUnit,
+      startedAt: at(base, 20),
+      closedAt: at(base, 50),
+    });
+    await insertVerdict(noKmTrip, 'completo');
+    const noKmOpening = await createLoad({
+      unitId: noKmUnit,
+      liters: '10.00',
+      costMxn: '250.00',
+      isFull: true,
+      occurredAt: at(base, 0).toISOString(),
+    });
+    expect(noKmOpening.statusCode, noKmOpening.body).toBe(201);
+    const noKmClosing = await createLoad({
+      unitId: noKmUnit,
+      liters: '10.00',
+      costMxn: '250.00',
+      isFull: true,
+      occurredAt: at(base, 100).toISOString(),
+    });
+    expect(noKmClosing.statusCode, noKmClosing.body).toBe(201);
+    const noKmSegmentId = (noKmClosing.json() as FuelLoadDetail).load.segmentId!;
+    const noKmDetail = (
+      await app.inject({
+        method: 'GET',
+        url: `/api/v1/fuel/segments/${noKmSegmentId}`,
+        cookies: supervisorCookie,
+      })
+    ).json() as FuelSegmentDetail;
+    expect(noKmDetail.segment.distanceM).toBe(0);
+    expect(noKmDetail.segment.completeness).toBe('incompleto');
+    expect(noKmDetail.segment.incompleteReasons).toEqual([
+      { code: 'sin_km', tripId: null, detail: null },
+    ]);
+  });
+
+  it('clasifica como despues_de_apertura un viaje que viene abierto y cierra dentro del tramo', async () => {
+    const unitId = await makeUnit('S-U9');
+    const base = futureBase(25);
+    const lat = 21.1;
+    const lng = -101.62;
+
+    const trip = await insertTrip({
+      unitId,
+      startedAt: at(base, -20),
+      closedAt: at(base, 30),
+    });
+    await insertVerdict(trip, 'completo');
+
+    const pBefore = { at: at(base, -10), lat, lng };
+    const pOpen = { at: at(base, 0), lat: lat + 0.01, lng };
+    const pMid = { at: at(base, 10), lat: lat + 0.02, lng };
+    const pNearClose = { at: at(base, 25), lat: lat + 0.03, lng };
+    const pAfterClose = { at: at(base, 31), lat: lat + 0.035, lng };
+    for (const point of [pBefore, pOpen, pMid, pNearClose, pAfterClose]) {
+      await addPoint(unitId, point.at, point.lat, point.lng);
+    }
+    const fraction = (at(base, 30).getTime() - pNearClose.at.getTime()) /
+      (pAfterClose.at.getTime() - pNearClose.at.getTime());
+    const cut = {
+      lat: pNearClose.lat + fraction * (pAfterClose.lat - pNearClose.lat),
+      lng,
+    };
+    const expected = Math.round(
+      haversineMeters(pOpen, pMid) +
+        haversineMeters(pMid, pNearClose) +
+        haversineMeters(pNearClose, cut),
+    );
+
+    const opening = await createLoad({
+      unitId,
+      liters: '20.00',
+      costMxn: '500.00',
+      isFull: true,
+      occurredAt: at(base, 0).toISOString(),
+    });
+    expect(opening.statusCode, opening.body).toBe(201);
+    const closing = await createLoad({
+      unitId,
+      liters: '25.00',
+      costMxn: '625.00',
+      isFull: true,
+      occurredAt: at(base, 60).toISOString(),
+    });
+    expect(closing.statusCode, closing.body).toBe(201);
+    const segmentId = (closing.json() as FuelLoadDetail).load.segmentId!;
+    const detail = (
+      await app.inject({
+        method: 'GET',
+        url: `/api/v1/fuel/segments/${segmentId}`,
+        cookies: supervisorCookie,
+      })
+    ).json() as FuelSegmentDetail;
+    expect(detail.trips).toHaveLength(1);
+    expect(detail.trips[0]).toMatchObject({
+      tripId: trip,
+      portion: 'despues_de_apertura',
+      distanceM: expected,
+    });
   });
 });

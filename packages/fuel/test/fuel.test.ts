@@ -115,6 +115,16 @@ describe('E04-S2 @geokontrol/fuel — tramos, distancia y reparto', () => {
 
     // Un corte antes del primer punto no extrapola hacia atrás.
     expect(computeObservedDistance(points, at(-10), at(-1))).toBe(0);
+
+    // Un punto sin fix lejano no se encadena a la trayectoria observada.
+    const validOnly: FuelPoint[] = [point(0, 21.1), point(10, 21.11)];
+    const withInvalidFar: FuelPoint[] = [
+      ...validOnly,
+      point(5, 21.6, -101.62, false),
+    ];
+    expect(computeObservedDistance(withInvalidFar, at(0), at(10))).toBe(
+      computeObservedDistance(validOnly, at(0), at(10)),
+    );
   });
 
   it('ignora un teléfono cubierto por localizador en la ventana de deduplicación', () => {

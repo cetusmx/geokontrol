@@ -1,8 +1,6 @@
-export type FuelTripPortion =
-  | 'completa'
-  | 'antes_del_cierre'
-  | 'despues_de_apertura'
-  | 'entre_cortes';
+import type { FuelTripPortionValue } from '@geokontrol/core';
+
+export type FuelTripPortion = FuelTripPortionValue;
 
 export interface AttributionPieceInput {
   tripId: string;

@@ -226,8 +226,10 @@ function tripNotFound(): never {
  * telemetría. Lee el veredicto guardado de `trip_verdicts` sin recalcularlo ni
  * escribirlo (`E04-REQ-46`, `AD-48`); el tramo abierto no se toca.
  */
-export async function recalculateSegment(pool: Pool, segmentId: string): Promise<void> {
-  await withTransaction(pool, async (client) => {
+export async function recalculateSegmentWithClient(
+  client: DbClient,
+  segmentId: string,
+): Promise<void> {
     const segment = await loadSegmentRow(client, segmentId, true);
     if (!segment) return;
     if (segment.frozen_at !== null) return;
@@ -297,19 +299,19 @@ export async function recalculateSegment(pool: Pool, segmentId: string): Promise
       );
       const pointRows = [...pointsRes.rows];
       if (tripClosedMs === null) {
-        // Un viaje todavía abierto al cerrar el tramo necesita el primer punto
-        // posterior al corte para interpolar el borde de la pieza, aunque la
-        // cadencia del equipo lo deje más allá de la ventana de deduplicación.
+        // Un viaje todavía abierto al cerrar el tramo necesita puntos
+        // posteriores al corte para interpolar el borde de la pieza y para que
+        // classifyPreferred vea los vecinos de esos puntos.
         const nextRes = await client.query<PointDbRow>(
           `SELECT source, origin_time, lat, lng, valid
              FROM telemetry_points
             WHERE unit_id = $1
               AND origin_time > $2
             ORDER BY origin_time ASC, source ASC
-            LIMIT 1`,
+            LIMIT 20`,
           [segment.unit_id, windowEnd],
         );
-        if (nextRes.rows[0]) pointRows.push(nextRes.rows[0]);
+        pointRows.push(...nextRes.rows);
       }
       const points: FuelPoint[] = pointRows.map((row) => ({
         source: row.source as FuelPoint['source'],
@@ -413,14 +415,28 @@ export async function recalculateSegment(pool: Pool, segmentId: string): Promise
         calculatedAt,
       ],
     );
+}
+
+export async function recalculateSegment(pool: Pool, segmentId: string): Promise<void> {
+  await withTransaction(pool, async (client) => {
+    await recalculateSegmentWithClient(client, segmentId);
   });
 }
 
-export async function recalculateSegments(pool: Pool, segmentIds: string[]): Promise<void> {
+export async function recalculateSegmentsWithClient(
+  client: DbClient,
+  segmentIds: string[],
+): Promise<void> {
   const unique = [...new Set(segmentIds)];
   for (const segmentId of unique) {
-    await recalculateSegment(pool, segmentId);
+    await recalculateSegmentWithClient(client, segmentId);
   }
+}
+
+export async function recalculateSegments(pool: Pool, segmentIds: string[]): Promise<void> {
+  await withTransaction(pool, async (client) => {
+    await recalculateSegmentsWithClient(client, segmentIds);
+  });
 }
 
 export interface ListFuelSegmentsOptions {
@@ -438,6 +454,13 @@ export async function listFuelSegments(
   pool: Pool,
   options: ListFuelSegmentsOptions,
 ): Promise<FuelSegmentListResponse> {
+  if (options.from && options.to && options.from > options.to) {
+    const message = 'La fecha Desde no puede ser posterior a Hasta.';
+    throw new AppError(400, ERROR_CODES.VALIDATION_ERROR, message, {
+      from: [message],
+      to: [message],
+    });
+  }
   const filters: string[] = [];
   const params: unknown[] = [];
   const push = (value: unknown): string => {
@@ -539,44 +562,53 @@ async function loadSegmentLoads(
        FROM fuel_loads fl
        JOIN users cb ON cb.id = fl.captured_by
       WHERE fl.unit_id = $1
+        AND (fl.occurred_at, fl.captured_at, fl.id) >= (
+          SELECT occurred_at, captured_at, id FROM fuel_loads WHERE id = $2
+        )
+        AND (
+          $3::uuid IS NULL
+          OR (fl.occurred_at, fl.captured_at, fl.id) <= (
+            SELECT occurred_at, captured_at, id FROM fuel_loads WHERE id = $3
+          )
+        )
       ORDER BY fl.occurred_at ASC, fl.captured_at ASC, fl.id ASC`,
-    [segment.unit_id],
+    [segment.unit_id, segment.opened_by_load_id, segment.closed_by_load_id],
   );
 
   const rows = loadsRes.rows;
-  const openIndex = rows.findIndex((row) => row.id === segment.opened_by_load_id);
-  if (openIndex === -1) return [];
-  const closeIndex =
-    segment.closed_by_load_id === null
-      ? -1
-      : rows.findIndex((row) => row.id === segment.closed_by_load_id);
-  const endIndex =
-    segment.status === 'cerrado' && closeIndex >= openIndex ? closeIndex : rows.length - 1;
-
-  const result: FuelSegmentLoad[] = [];
-  for (let index = openIndex; index <= endIndex; index += 1) {
-    const row = rows[index]!;
-    const role: FuelSegmentLoad['role'] =
-      index === openIndex
-        ? 'apertura'
-        : segment.status === 'cerrado' && index === closeIndex
-          ? 'cierre'
-          : 'parcial';
-    result.push({
-      id: row.id,
-      role,
-      occurredAt: iso(row.occurred_at),
-      capturedAt: iso(row.captured_at),
-      liters: formatFixed(row.liters, 2),
-      costMxn: formatFixed(row.cost_mxn, 2),
-      isFull: row.is_full,
-      capturedById: row.captured_by,
-      capturedByName: row.captured_by_name,
-      hasPhoto: row.has_photo === true,
-      correctedAt: isoOrNull(row.corrected_at),
-    });
+  if (!rows.some((row) => row.id === segment.opened_by_load_id)) {
+    throw new AppError(
+      500,
+      ERROR_CODES.INTERNAL_ERROR,
+      'El tramo no tiene su carga de apertura.',
+    );
   }
-  return result;
+  if (
+    segment.status === 'cerrado' &&
+    (segment.closed_by_load_id === null ||
+      !rows.some((row) => row.id === segment.closed_by_load_id))
+  ) {
+    throw new AppError(500, ERROR_CODES.INTERNAL_ERROR, 'El tramo no tiene su carga de cierre.');
+  }
+
+  return rows.map((row) => ({
+    id: row.id,
+    role:
+      row.id === segment.opened_by_load_id
+        ? 'apertura'
+        : segment.status === 'cerrado' && row.id === segment.closed_by_load_id
+          ? 'cierre'
+          : 'parcial',
+    occurredAt: iso(row.occurred_at),
+    capturedAt: iso(row.captured_at),
+    liters: formatFixed(row.liters, 2),
+    costMxn: formatFixed(row.cost_mxn, 2),
+    isFull: row.is_full,
+    capturedById: row.captured_by,
+    capturedByName: row.captured_by_name,
+    hasPhoto: row.has_photo === true,
+    correctedAt: isoOrNull(row.corrected_at),
+  }));
 }
 
 export async function loadFuelSegmentDetail(

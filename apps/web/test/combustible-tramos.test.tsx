@@ -14,6 +14,7 @@ const USER_ID = '01950000-0000-7000-8000-000000000001';
 const UNIT_ID = '01950000-0000-7000-8000-000000000101';
 const CLOSED_ID = '01950000-0000-7000-8000-000000000301';
 const OPEN_ID = '01950000-0000-7000-8000-000000000302';
+const INCOMPLETE_ID = '01950000-0000-7000-8000-000000000303';
 const LOAD_OPEN_ID = '01950000-0000-7000-8000-000000000201';
 const LOAD_PARTIAL_ID = '01950000-0000-7000-8000-000000000202';
 const LOAD_CLOSE_ID = '01950000-0000-7000-8000-000000000203';
@@ -68,6 +69,15 @@ const openSummary = makeSummary({
   completeness: 'sin_calcular',
   calculatedAt: null,
   openedByLoadId: LOAD_CLOSE_ID,
+});
+
+const incompleteSummary = makeSummary({
+  id: INCOMPLETE_ID,
+  unitCode: 'U-03',
+  completeness: 'incompleto',
+  incompleteReasons: [{ code: 'sin_km', tripId: null, detail: null }],
+  distanceM: 0,
+  observedDistanceM: 0,
 });
 
 function makeDetail(segment: FuelSegmentSummary): FuelSegmentDetail {
@@ -312,6 +322,20 @@ describe('E04-S2 Combustible — pestaña Tramos y detalle', () => {
     renderAt(`/combustible/tramos?segment=${CLOSED_ID}`);
     await screen.findByRole('heading', { name: 'Reparto del tramo' });
     expect(screen.getByText('Viaje V-12')).toBeInTheDocument();
+    expect(screen.queryByText('Sin tramos de consumo todavía.')).not.toBeInTheDocument();
+  });
+
+  it('separa los tramos incompletos de la tabla principal', async () => {
+    mockApi({
+      role: 'supervisor',
+      segments: [closedSummary, incompleteSummary],
+    });
+    renderAt('/combustible/tramos');
+    const closedRow = await screen.findByTestId(`fuel-segment-row-${CLOSED_ID}`);
+    const incompleteRow = await screen.findByTestId(`fuel-segment-row-${INCOMPLETE_ID}`);
+    expect(closedRow).toBeInTheDocument();
+    expect(incompleteRow).toBeInTheDocument();
+    expect(screen.getByRole('heading', { name: 'Tramos incompletos (1)' })).toBeInTheDocument();
   });
 
   it('muestra el error de carga y permite reintentar', async () => {

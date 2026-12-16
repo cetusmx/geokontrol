@@ -68,13 +68,15 @@ export function SegmentDetailDrawer({ detail }: SegmentDetailDrawerProps) {
     (reason) => reason.code === 'sin_viajes' || reason.code === 'sin_km',
   );
   const noTripsMessage =
-    noTripsReason?.code === 'sin_km'
-      ? 'Sin kilómetros de telemetría en los viajes'
-      : noTripsReason?.code === 'sin_viajes'
-        ? 'Sin viajes con salida en el intervalo'
-        : segment.distanceM === 0
-          ? 'Sin kilómetros de telemetría en los viajes'
-          : 'Sin viajes con salida en el intervalo';
+    segment.completeness === 'sin_calcular'
+      ? 'Tramo pendiente de cálculo.'
+      : noTripsReason?.code === 'sin_km'
+        ? 'Sin kilómetros de telemetría en los viajes'
+        : noTripsReason?.code === 'sin_viajes'
+          ? 'Sin viajes con salida en el intervalo'
+          : segment.distanceM === 0
+            ? 'Sin kilómetros de telemetría en los viajes'
+            : 'Sin viajes con salida en el intervalo';
 
   return (
     <section

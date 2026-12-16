@@ -24,7 +24,7 @@ import {
 } from '@geokontrol/fuel';
 import { withTransaction, type DbClient } from '../db.js';
 import { validatePhoto } from './photo.js';
-import { recalculateSegments } from './segments.js';
+import { recalculateSegmentsWithClient } from './segments.js';
 
 export interface FuelAuthActor {
   id: string;
@@ -61,6 +61,7 @@ interface SegmentRow {
   liters: string;
   cost_mxn: string;
   frozen_at: Date | string | null;
+  calculated_at?: Date | string | null;
 }
 
 interface PhotoMetaRow {
@@ -623,11 +624,11 @@ export async function createFuelLoad(
     );
 
     const affectedSegmentIds = await rebuildUnitSegments(client, request.unitId);
-    return { loadId: row.id, affectedSegmentIds };
+    await recalculateSegmentsWithClient(client, affectedSegmentIds);
+    return row.id;
   });
 
-  await recalculateSegments(pool, result.affectedSegmentIds);
-  return loadFuelLoadDetail(pool, result.loadId);
+  return loadFuelLoadDetail(pool, result);
 }
 
 async function loadAllUnitLoads(
@@ -673,7 +674,7 @@ async function loadAllUnitLoads(
 async function loadUnitSegments(client: DbClient, unitId: string): Promise<SegmentRow[]> {
   const res = await client.query<SegmentRow>(
     `SELECT id, unit_id, opened_by_load_id, closed_by_load_id, opened_at, closed_at,
-            status, liters, cost_mxn, frozen_at
+            status, liters, cost_mxn, frozen_at, calculated_at
        FROM fuel_segments
       WHERE unit_id = $1
       ORDER BY opened_at, id`,
@@ -790,6 +791,15 @@ export async function rebuildUnitSegments(
       if (segment.status === 'cerrado') affected.add(inserted.rows[0]!.id);
     }
   }
+  for (const segment of existingNonFrozen) {
+    if (
+      desiredKeys.has(keyOf(segment.opened_by_load_id, segment.closed_by_load_id)) &&
+      segment.status === 'cerrado' &&
+      segment.calculated_at === null
+    ) {
+      affected.add(segment.id);
+    }
+  }
   return [...affected];
 }
 
@@ -867,7 +877,6 @@ export async function updateFuelLoad(
     );
   }
 
-  const affectedSegmentIds: string[] = [];
   await withTransaction(pool, async (client) => {
     const initialRes = await client.query<LoadDbRow>(
       `SELECT id, unit_id, occurred_at, captured_at, captured_by, liters, cost_mxn,
@@ -973,11 +982,10 @@ export async function updateFuelLoad(
 
     if (metricsChanged) {
       const affected = await rebuildUnitSegments(client, current.unit_id);
-      affectedSegmentIds.push(...affected);
+      await recalculateSegmentsWithClient(client, affected);
     }
   });
 
-  await recalculateSegments(pool, affectedSegmentIds);
   return loadFuelLoadDetail(pool, loadId);
 }
 
