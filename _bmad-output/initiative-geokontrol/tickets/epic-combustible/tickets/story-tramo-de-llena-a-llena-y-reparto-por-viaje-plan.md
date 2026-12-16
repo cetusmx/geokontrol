@@ -3,7 +3,7 @@ title: 'Tramo de llena a llena y reparto por viaje (E04-S2)'
 type: feature
 ticket: '2'
 created: '2026-12-15'
-status: built
+status: done
 baseline_revision: '86e02e76b87adc97816520ff9d79ea1f21a4cc0b'
 route: full
 route_source: auto
