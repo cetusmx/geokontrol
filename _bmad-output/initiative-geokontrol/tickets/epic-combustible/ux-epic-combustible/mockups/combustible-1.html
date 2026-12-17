@@ -232,6 +232,7 @@
   <button type="button" data-target="corregir" aria-pressed="false">Corregir</button>
   <button type="button" data-target="firme" aria-pressed="false">Tramo firme</button>
   <button type="button" data-target="global" aria-pressed="false">Vista global</button>
+  <button type="button" data-target="global-rango" aria-pressed="false">Rango inválido</button>
   <button type="button" data-target="dueno" aria-pressed="false">Dueño (lectura)</button>
   <button type="button" data-target="cargando" aria-pressed="false">Cargando</button>
   <button type="button" data-target="vacio" aria-pressed="false">Vacío</button>
@@ -354,14 +355,17 @@ const FILTROS_CARGAS = `
     <div style="margin-left:auto"><button type="button" class="btn sm ghost focusable">Limpiar filtros</button></div>
   </div>`;
 
-const FILTROS_GLOBAL = `
+function filtrosGlobal(opts){
+  const o = opts || {};
+  return `
   <div class="filters" role="group" aria-label="Filtros de la vista global">
     <div class="filter"><label>Unidad</label><div class="input">Todas</div></div>
-    <div class="filter"><label>Desde</label><div class="input mono">16 nov 2026</div></div>
-    <div class="filter"><label>Hasta</label><div class="input mono">15 dic 2026</div></div>
-    <div class="meta" style="align-self:center">Rango inicial: últimos 30 días</div>
+    <div class="filter"><label>Desde</label><div class="input mono${o.invalid ? ' invalid' : ''}">${o.desde || '16 nov 2026'}</div></div>
+    <div class="filter"><label>Hasta</label><div class="input mono${o.invalid ? ' invalid' : ''}">${o.hasta || '15 dic 2026'}</div></div>
+    <div class="meta" style="align-self:center">Rango por defecto: últimos 30 días (hoy − 29 a hoy, America/Mexico_City) · Limpiar filtros limpia Unidad y vuelve a este rango</div>
     <div style="margin-left:auto"><button type="button" class="btn sm ghost focusable">Limpiar filtros</button></div>
   </div>`;
+}
 
 const ROW_TRAMOS = `
   <tr>
@@ -985,14 +989,19 @@ function fleetCard(){
   </div>`;
 }
 
-function tablaGlobal(){
+function tablaGlobal(opts){
+  const o = opts || {};
+  const filterError = o.filterError
+    ? `<div role="alert" style="border-bottom:1px solid var(--border);background:var(--danger-bg);color:var(--danger-fg);padding:10px 14px;font-size:12.5px">${o.filterError}</div>`
+    : '';
   return `
   <div class="panel">
     <div class="panel-head">
       <h3>Por unidad</h3>
       <div class="panel-tools"><span class="meta">5 unidades · último tramo cerrado</span></div>
     </div>
-    ${FILTROS_GLOBAL}
+    ${filtrosGlobal({invalid: o.invalidRange, desde: o.desde, hasta: o.hasta})}
+    ${filterError}
     <div class="table-wrap">
       <table>
         <thead><tr>
@@ -1239,6 +1248,11 @@ const VIEWS = {
     body: `${pageHead('Supervisor')}${tabsRow('global')}${fleetCard()}${tablaGlobal()}${incompletosGlobal()}`
   }),
 
+  'global-rango': () => shell({
+    role:'Supervisor', crumb:'Supervisor › Combustible › Vista global',
+    body: `${pageHead('Supervisor')}${tabsRow('global')}${fleetCard()}${tablaGlobal({invalidRange:true, desde:'20 dic 2026', hasta:'10 dic 2026', filterError:'La fecha Desde no puede ser posterior a Hasta.'})}${incompletosGlobal()}`
+  }),
+
   dueno: () => shell({
     role:'Dueño', crumb:'Dueño › Combustible › Vista global', user:'d.ramirez',
     body: `${pageHead('Dueño','<span class="pill neutral">solo lectura</span>')}${tabsRow('global', null, false)}${fleetCard()}${tablaGlobal()}${incompletosGlobal()}`
@@ -1301,8 +1315,9 @@ const CAPTIONS = {
   errores: '<b>W7.</b> Errores de campo simultáneos y franja de operación: litros, decimales del costo, tanque sin marcar y fecha retroactiva (<span class="mono">FUEL_LOAD_RETROACTIVE</span>); nada se vacía y el archivo se conserva. <span class="ids">E04-REQ-13 · 14 · 15 · 19 · INV-18</span>',
   corregir: '<b>W8.</b> Detalle y corrección de carga: unidad solo lectura, campos parciales, foto opcional con adjuntar/reemplazar/retirar y línea de tiempo de revisiones; al guardar se registra autor y hora y recalcula el tramo. <span class="ids">E04-REQ-16 · 22..25</span>',
   firme: '<b>W9.</b> Tramo firme: hora, litros, costo y tanque bloqueados; la nota y la foto sí se editan. El <span class="mono">409 FUEL_SEGMENT_FROZEN</span> es la última defensa. <span class="ids">E04-REQ-22 · 23 · 24 · 55 · AD-44</span>',
-  global: '<b>W10.</b> Vista global con <b>últimos 30 días</b> por defecto (editables; Limpiar filtros muestra todo): promedio de flota como <b>contexto</b> ponderado por km, nunca como vara; por unidad el último tramo cerrado contra su referencia y el <b>consumo acumulado</b> de sus tramos completos con conteos; la unidad inactiva va atenuada con píldora <b>inactiva</b> en la columna <b>Unidad</b> y el selector <b>Unidad</b> usa <span class="mono">GET /api/v1/fuel/units</span> (<b>AD-55</b>) e incluye las inactivas etiquetadas <b>· inactiva</b>; tramos incompletos listados aparte y fuera del promedio con motivos genéricos. <span class="ids">E04-REQ-57 · 69..72 · 74 · decisiones dueño 2026-12-15</span>',
-  dueno: '<b>W11.</b> Dueño: entrada <b>Combustible</b> en su navegación y <b>Vista global</b> por defecto (últimos 30 días, con consumo acumulado); promedio de flota como contexto, último tramo cerrado por unidad contra su referencia, incompletos aparte. Las tres pestañas y el detalle son los mismos en <b>solo lectura</b>, sin captura, corrección ni foto ni edición de referencia. <span class="ids">E04-REQ-57 · 10 · 61 · 69..72</span>',
+  global: '<b>W10.</b> Vista global con <b>últimos 30 días</b> por defecto (hoy − 29 a hoy en <span class="mono">America/Mexico_City</span>), editables; <b>Limpiar filtros</b> limpia <b>Unidad</b> y vuelve a ese rango por defecto, no consulta todo el histórico (<b>AD-58</b>); máximo de 366 días calendario inclusivos en rango explícito: promedio de flota como <b>contexto</b> ponderado por km, nunca como vara; por unidad el último tramo cerrado contra su referencia y el <b>consumo acumulado</b> de sus tramos completos con conteos; la unidad inactiva va atenuada con píldora <b>inactiva</b> en la columna <b>Unidad</b> y el selector <b>Unidad</b> usa <span class="mono">GET /api/v1/fuel/units</span> (<b>AD-55</b>) e incluye las inactivas etiquetadas <b>· inactiva</b>; tramos incompletos listados aparte y fuera del promedio con motivos genéricos. <span class="ids">E04-REQ-57 · 69..72 · 74 · decisiones dueño 2026-12-15 y 2026-12-16 (AD-58)</span>',
+  'global-rango': '<b>W10b.</b> Validación de rango en Vista global (franja <span class="mono">role="alert"</span>, conserva la última vista cargada): falta un extremo → <b>Indica Desde y Hasta.</b>; <b>Desde</b> posterior a <b>Hasta</b> → <b>La fecha Desde no puede ser posterior a Hasta.</b>; más de 366 días calendario → <b>400 VALIDATION_ERROR</b> con <b>fields.from</b>/<b>fields.to</b> y mensaje <b>El rango no puede exceder 366 días calendario.</b> Con ambas fechas vacías y <b>Aplicar filtros</b> vuelve al rango por defecto de 30 días; <b>Limpiar filtros</b> limpia <b>Unidad</b> y vuelve a ese rango. <span class="ids">AD-58 · E04-REQ-57 · 69..72</span>',
+  dueno: '<b>W11.</b> Dueño: entrada <b>Combustible</b> en su navegación y <b>Vista global</b> por defecto (últimos 30 días, con consumo acumulado; Limpiar filtros vuelve a ese rango); promedio de flota como contexto, último tramo cerrado por unidad contra su referencia, incompletos aparte. Las tres pestañas y el detalle son los mismos en <b>solo lectura</b>, sin captura, corrección ni foto ni edición de referencia. <span class="ids">E04-REQ-57 · 10 · 61 · 69..72</span>',
   cargando: '<b>W12.</b> Carga inicial: esqueletos por fila, pestañas y barra lateral operables, sin bloquear la navegación. <span class="ids">estado «carga inicial» del sistema</span>',
   vacio: '<b>W13.</b> Vacío: el conteo es 0, explica qué es una carga y ofrece el siguiente paso del supervisor sin exigir viaje previo. El vacío de Tramos explica que una llena abre y la siguiente cierra. <span class="ids">estado «vacío operativo» · E04-REQ-04</span>',
   'sin-permiso': '<b>W14.</b> Sin permiso: el administrador no ve Combustible en su navegación y la URL directa lo redirige; solo administra la referencia en Catálogos operativos › Unidades. El operador no tiene ruta web. <span class="ids">E04-REQ-10 · 11 · 61</span>'
