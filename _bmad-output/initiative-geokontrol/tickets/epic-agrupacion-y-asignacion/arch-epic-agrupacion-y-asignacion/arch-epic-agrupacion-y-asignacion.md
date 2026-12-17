@@ -462,7 +462,7 @@ Ninguna de las dos cambia el alcance de la épica ni el número de requisitos; a
 
 - **`E05`:** cerrar el viaje (`cerrado`), calcular posición viva, alertas de corredor y llamar al contrato de arranque por unidad. El ancho del corredor sigue abierto (`OQ-8` del padre).
 - **`E03`:** el consumo del viaje publicado (paradas, orden, ruta, horas y datos de entrega) con autenticación por dispositivo y cola sin conexión (`AD-5`, `INV-14`). El endpoint `GET /dispatch/trips/:id` de hoy es de supervisor; el de la app es de E03.
-- **`E04`:** la captura de litros, costo y odómetro sobre la parada de tipo `gasolinera`. E02 no añade tiempo de servicio a esa parada porque el PRD no lo pide.
+- **`E04`:** la captura de litros, costo MXN y marca de tanque lleno es independiente del viaje (`E04-OQ-04`) y los kilómetros salen de la telemetría (`E04-OQ-02`); la parada de tipo `gasolinera` no captura datos de combustible. E02 no añade tiempo de servicio a esa parada porque el PRD no lo pide.
 - **`E08`:** la comparación del plan contra la trayectoria real, leyendo las versiones de `trip_planned_routes`.
 
 ## Open questions
