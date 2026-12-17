@@ -97,7 +97,7 @@ function mapSegmentReasons(reasons: readonly FuelSegmentReason[]): AnalysisReaso
 }
 
 function mapPiece(piece: FuelPieceInput): AnalysisFuelItem {
-  const segmentIncompleteReasons = piece.segmentIncompleteReasons ?? [];
+  const segmentIncompleteReasons = [...(piece.segmentIncompleteReasons ?? [])];
   return {
     segmentId: piece.segmentId,
     segmentStatus: piece.segmentStatus,
@@ -148,12 +148,11 @@ export function shapeFuelAttribution(
   const pieces = input.pieces.filter((piece) => piece.segmentStatus === 'cerrado');
   const pending = new Set(input.recalcPendingSegmentIds);
   const openSegment = applicableOpenSegment(input);
+  // Prioridad de estado (`AD-63`): cualquier tramo cerrado aplicable en cálculo
+  // gana a `con_atribucion`, aunque ya existan piezas de otros tramos.
   const inCalculation =
-    pieces.some(
-      (piece) =>
-        piece.segmentCompleteness === 'sin_calcular' || pending.has(piece.segmentId),
-    ) ||
-    (pieces.length === 0 && pending.size > 0);
+    pending.size > 0 ||
+    pieces.some((piece) => piece.segmentCompleteness === 'sin_calcular');
 
   const items = pieces.map(mapPiece);
 

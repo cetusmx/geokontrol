@@ -258,6 +258,34 @@ describe('@geokontrol/analysis — corredor y desvío', () => {
 });
 
 describe('@geokontrol/analysis — veredicto y combustible', () => {
+  const now = d('2026-12-17T12:00:00.000Z');
+  const trip = {
+    startedAt: d('2026-12-16T14:00:00.000Z'),
+    closedAt: d('2026-12-16T23:00:00.000Z'),
+    plannedDepartureAt: d('2026-12-16T14:00:00.000Z'),
+    cancelled: false,
+    now,
+  };
+  const basePiece = {
+    segmentId: '01960000-0000-7000-8000-000000000001',
+    segmentStatus: 'cerrado' as const,
+    openedAt: d('2026-12-16T10:00:00.000Z'),
+    closedAt: d('2026-12-16T23:30:00.000Z'),
+    segmentFrozenAt: d('2026-12-17T08:00:00.000Z'),
+    portion: 'completa' as const,
+    attributionKind: 'reparto_del_tramo' as const,
+    distanceObservedM: 1000,
+    distanceEstimatedM: 100,
+    distanceM: 1100,
+    verdict: 'completo' as const,
+    shareRatio: '0.5',
+    litersAttributed: '10.5',
+    costMxnAttributed: '250.5',
+    calculatedAt: d('2026-12-16T23:30:00.000Z'),
+    segmentCompleteness: 'completo' as const,
+    segmentIncompleteReasons: [],
+  };
+
   it('copia el veredicto guardado y agrega motivos de incompleto', () => {
     const block = buildVerdictBlock({
       verdict: 'incompleto',
@@ -277,14 +305,6 @@ describe('@geokontrol/analysis — veredicto y combustible', () => {
   });
 
   it('distingue sin atribución, con atribución e incompleto', () => {
-    const now = d('2026-12-17T12:00:00.000Z');
-    const trip = {
-      startedAt: d('2026-12-16T14:00:00.000Z'),
-      closedAt: d('2026-12-16T23:00:00.000Z'),
-      plannedDepartureAt: d('2026-12-16T14:00:00.000Z'),
-      cancelled: false,
-      now,
-    };
     const none = shapeFuelAttribution({
       pieces: [],
       recalcPendingSegmentIds: [],
@@ -296,27 +316,8 @@ describe('@geokontrol/analysis — veredicto y combustible', () => {
     expect(none.totals).toBeNull();
     expect(none.reasons[0]!.code).toBe('sin_atribucion');
 
-    const piece = {
-      segmentId: '01960000-0000-7000-8000-000000000001',
-      segmentStatus: 'cerrado' as const,
-      openedAt: d('2026-12-16T10:00:00.000Z'),
-      closedAt: d('2026-12-16T23:30:00.000Z'),
-      segmentFrozenAt: d('2026-12-17T08:00:00.000Z'),
-      portion: 'completa' as const,
-      attributionKind: 'reparto_del_tramo' as const,
-      distanceObservedM: 1000,
-      distanceEstimatedM: 0,
-      distanceM: 1000,
-      verdict: 'completo' as const,
-      shareRatio: '0.5',
-      litersAttributed: '10.00',
-      costMxnAttributed: '250.00',
-      calculatedAt: d('2026-12-16T23:30:00.000Z'),
-      segmentCompleteness: 'completo' as const,
-      segmentIncompleteReasons: [],
-    };
     const attributed = shapeFuelAttribution({
-      pieces: [piece],
+      pieces: [{ ...basePiece, distanceEstimatedM: 0, distanceM: 1000, litersAttributed: '10.00', costMxnAttributed: '250.00' }],
       recalcPendingSegmentIds: [],
       openSegment: null,
       trip,
@@ -329,7 +330,7 @@ describe('@geokontrol/analysis — veredicto y combustible', () => {
     expect(attributed.frozenAt).toBe('2026-12-17T08:00:00.000Z');
 
     const incomplete = shapeFuelAttribution({
-      pieces: [{ ...piece, segmentCompleteness: 'incompleto', segmentIncompleteReasons: [{ code: 'sin_km', tripId: null, detail: null }] }],
+      pieces: [{ ...basePiece, segmentCompleteness: 'incompleto', segmentIncompleteReasons: [{ code: 'sin_km', tripId: null, detail: null }] }],
       recalcPendingSegmentIds: [],
       openSegment: null,
       trip,
@@ -364,6 +365,256 @@ describe('@geokontrol/analysis — veredicto y combustible', () => {
     expect(open.openSegment?.id).toBe('01960000-0000-7000-8000-000000000098');
     expect(open.totals).toBeNull();
     expect(open.reasons[0]!.code).toBe('tramo_abierto');
+  });
+
+  it('suma varias piezas cerradas con decimales de dos y participación de ocho', () => {
+    const secondPiece = {
+      ...basePiece,
+      segmentId: '01960000-0000-7000-8000-000000000002',
+      openedAt: d('2026-12-16T18:00:00.000Z'),
+      closedAt: d('2026-12-16T23:00:00.000Z'),
+      segmentFrozenAt: d('2026-12-17T09:30:00.000Z'),
+      portion: 'entre_cortes' as const,
+      distanceObservedM: 500,
+      distanceEstimatedM: 0,
+      distanceM: 500,
+      shareRatio: '0.25',
+      litersAttributed: '5.25',
+      costMxnAttributed: '131.25',
+    };
+    const block = shapeFuelAttribution({
+      pieces: [basePiece, secondPiece],
+      recalcPendingSegmentIds: [],
+      // Un tramo abierto no gana a una atribución guardada.
+      openSegment: {
+        id: '01960000-0000-7000-8000-000000000098',
+        openedAt: d('2026-12-16T12:00:00.000Z'),
+      },
+      trip,
+      verdictComparable: true,
+    });
+    expect(block.status).toBe('con_atribucion');
+    expect(block.attributionKind).toBe('reparto_del_tramo');
+    expect(block.complete).toBe(true);
+    expect(block.comparable).toBe(true);
+    expect(block.isFrozen).toBe(true);
+    expect(block.frozenAt).toBe('2026-12-17T09:30:00.000Z');
+    expect(block.openSegment).toBeNull();
+    expect(block.totals).toEqual({ liters: '15.75', costMxn: '381.75' });
+    expect(block.reasons).toEqual([]);
+    expect(block.items).toHaveLength(2);
+    expect(block.items[0]).toMatchObject({
+      segmentId: basePiece.segmentId,
+      portion: 'completa',
+      attributionKind: 'reparto_del_tramo',
+      shareRatio: '0.50000000',
+      litersAttributed: '10.50',
+      costMxnAttributed: '250.50',
+      segmentCompleteness: 'completo',
+      segmentFrozenAt: '2026-12-17T08:00:00.000Z',
+      isComplete: true,
+      isFrozen: true,
+    });
+    expect(block.items[1]).toMatchObject({
+      segmentId: secondPiece.segmentId,
+      portion: 'entre_cortes',
+      attributionKind: 'reparto_del_tramo',
+      shareRatio: '0.25000000',
+      litersAttributed: '5.25',
+      costMxnAttributed: '131.25',
+      isComplete: true,
+      isFrozen: true,
+    });
+
+    const excludedVerdict = shapeFuelAttribution({
+      pieces: [basePiece],
+      recalcPendingSegmentIds: [],
+      openSegment: null,
+      trip,
+      verdictComparable: false,
+    });
+    expect(excludedVerdict.complete).toBe(true);
+    expect(excludedVerdict.comparable).toBe(false);
+
+    const unfrozen = shapeFuelAttribution({
+      pieces: [{ ...basePiece, segmentFrozenAt: null }],
+      recalcPendingSegmentIds: [],
+      openSegment: null,
+      trip,
+      verdictComparable: true,
+    });
+    expect(unfrozen.status).toBe('con_atribucion');
+    expect(unfrozen.isFrozen).toBe(false);
+    expect(unfrozen.frozenAt).toBeNull();
+    expect(unfrozen.items[0]!.isFrozen).toBe(false);
+    expect(unfrozen.items[0]!.segmentFrozenAt).toBeNull();
+  });
+
+  it('copia incompleto, motivos y congelamiento de E04 y deja el total no comparable', () => {
+    const reasons = [
+      { code: 'viaje_incompleto' as const, tripId: '01960000-0000-7000-8000-000000000011', detail: 'Veredicto incompleto en E04' },
+      { code: 'hueco_sin_estimar' as const, tripId: null, detail: null },
+    ];
+    const block = shapeFuelAttribution({
+      pieces: [
+        basePiece,
+        {
+          ...basePiece,
+          segmentId: '01960000-0000-7000-8000-000000000003',
+          segmentFrozenAt: d('2026-12-17T09:00:00.000Z'),
+          portion: 'antes_del_cierre',
+          shareRatio: '0.5',
+          litersAttributed: '5.00',
+          costMxnAttributed: '125.00',
+          segmentCompleteness: 'incompleto',
+          segmentIncompleteReasons: reasons,
+        },
+      ],
+      recalcPendingSegmentIds: [],
+      openSegment: null,
+      trip,
+      verdictComparable: true,
+    });
+    expect(block.status).toBe('con_atribucion');
+    expect(block.complete).toBe(false);
+    expect(block.comparable).toBe(false);
+    expect(block.totals).toEqual({ liters: '15.50', costMxn: '375.50' });
+    expect(block.isFrozen).toBe(true);
+    expect(block.frozenAt).toBe('2026-12-17T09:00:00.000Z');
+    expect(block.items[1]).toMatchObject({
+      segmentCompleteness: 'incompleto',
+      segmentIncompleteReasons: reasons,
+      isComplete: false,
+      isFrozen: true,
+      attributionKind: 'reparto_del_tramo',
+    });
+    expect(block.items[1]!.segmentIncompleteReasons).not.toBe(reasons);
+    expect(block.reasons).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          code: 'viaje_incompleto',
+          scope: 'combustible',
+          detail: 'Veredicto incompleto en E04',
+        }),
+        expect.objectContaining({
+          code: 'hueco_sin_estimar',
+          scope: 'combustible',
+          detail: 'Hueco de telemetría sin estimar',
+        }),
+      ]),
+    );
+  });
+
+  it('marca atribución en cálculo si hay piezas y además un tramo aplicable pendiente', () => {
+    const block = shapeFuelAttribution({
+      pieces: [basePiece],
+      recalcPendingSegmentIds: ['01960000-0000-7000-8000-000000000099'],
+      openSegment: null,
+      trip,
+      verdictComparable: true,
+    });
+    expect(block.status).toBe('atribucion_en_calculo');
+    expect(block.complete).toBe(false);
+    expect(block.comparable).toBe(false);
+    expect(block.isFrozen).toBe(false);
+    expect(block.frozenAt).toBeNull();
+    expect(block.attributionKind).toBe('reparto_del_tramo');
+    expect(block.items).toHaveLength(1);
+    expect(block.items[0]!.attributionKind).toBe('reparto_del_tramo');
+    expect(block.totals).toEqual({ liters: '10.50', costMxn: '250.50' });
+    expect(block.reasons.map((reason) => reason.code)).toContain('atribucion_en_calculo');
+    expect(block.reasons[0]).toMatchObject({
+      code: 'atribucion_en_calculo',
+      scope: 'combustible',
+    });
+  });
+
+  it('marca atribución en cálculo con pieza sin_calcular o solicitud pendiente sin pieza', () => {
+    const withUncalculatedPiece = shapeFuelAttribution({
+      pieces: [{ ...basePiece, segmentCompleteness: 'sin_calcular', segmentFrozenAt: null }],
+      recalcPendingSegmentIds: [],
+      openSegment: null,
+      trip,
+      verdictComparable: true,
+    });
+    expect(withUncalculatedPiece.status).toBe('atribucion_en_calculo');
+    expect(withUncalculatedPiece.items[0]).toMatchObject({
+      segmentCompleteness: 'sin_calcular',
+      isComplete: false,
+      isFrozen: false,
+    });
+    expect(withUncalculatedPiece.totals).toEqual({ liters: '10.50', costMxn: '250.50' });
+    expect(withUncalculatedPiece.reasons[0]!.code).toBe('atribucion_en_calculo');
+
+    const pendingWithoutPiece = shapeFuelAttribution({
+      pieces: [],
+      recalcPendingSegmentIds: ['01960000-0000-7000-8000-000000000099'],
+      openSegment: null,
+      trip,
+      verdictComparable: true,
+    });
+    expect(pendingWithoutPiece.status).toBe('atribucion_en_calculo');
+    expect(pendingWithoutPiece.items).toEqual([]);
+    expect(pendingWithoutPiece.totals).toBeNull();
+    expect(pendingWithoutPiece.reasons.map((reason) => reason.code)).toEqual([
+      'atribucion_en_calculo',
+    ]);
+    expect(pendingWithoutPiece.reasons.map((reason) => reason.code)).not.toContain(
+      'sin_atribucion',
+    );
+  });
+
+  it('distingue tramo abierto aplicable de sin atribución y de un tramo abierto ajeno', () => {
+    const open = shapeFuelAttribution({
+      pieces: [],
+      recalcPendingSegmentIds: [],
+      openSegment: {
+        id: '01960000-0000-7000-8000-000000000098',
+        openedAt: d('2026-12-16T15:00:00.000Z'),
+      },
+      trip,
+      verdictComparable: true,
+    });
+    expect(open.status).toBe('tramo_abierto');
+    expect(open.attributionKind).toBe('reparto_del_tramo');
+    expect(open.complete).toBe(false);
+    expect(open.comparable).toBe(false);
+    expect(open.items).toEqual([]);
+    expect(open.totals).toBeNull();
+    expect(open.openSegment).toEqual({
+      id: '01960000-0000-7000-8000-000000000098',
+      openedAt: '2026-12-16T15:00:00.000Z',
+    });
+    expect(open.reasons.map((reason) => reason.code)).toEqual(['tramo_abierto']);
+
+    const unrelatedOpen = shapeFuelAttribution({
+      pieces: [],
+      recalcPendingSegmentIds: [],
+      openSegment: {
+        id: '01960000-0000-7000-8000-000000000097',
+        openedAt: d('2026-12-17T10:00:00.000Z'),
+      },
+      trip: { ...trip, closedAt: d('2026-12-16T20:00:00.000Z') },
+      verdictComparable: true,
+    });
+    expect(unrelatedOpen.status).toBe('sin_atribucion');
+    expect(unrelatedOpen.openSegment).toBeNull();
+    expect(unrelatedOpen.totals).toBeNull();
+    expect(unrelatedOpen.reasons.map((reason) => reason.code)).toEqual(['sin_atribucion']);
+  });
+
+  it('ignora solicitudes dead-letter (el constructor solo pasa las vigentes)', () => {
+    const block = shapeFuelAttribution({
+      pieces: [basePiece],
+      recalcPendingSegmentIds: [],
+      openSegment: null,
+      trip,
+      verdictComparable: true,
+    });
+    expect(block.status).toBe('con_atribucion');
+    expect(block.reasons.map((reason) => reason.code)).not.toContain(
+      'atribucion_en_calculo',
+    );
   });
 
   it('reutiliza el ensamblado y recolecta motivos sin duplicados', () => {

@@ -1,5 +1,7 @@
 import type { ReactNode } from 'react';
 import type {
+  AnalysisFuelItem,
+  AnalysisFuelTotals,
   AnalysisReason,
   AnalysisSummaryPayload,
   AnalysisTripDetail,
@@ -422,11 +424,76 @@ function CorridorSection({ summary }: { summary: AnalysisSummaryPayload }) {
   );
 }
 
+function FuelItemsTable({ items }: { items: AnalysisFuelItem[] }) {
+  return (
+    <div className="overflow-x-auto rounded-[8px] border border-[var(--border)]">
+      <table className="w-full border-collapse text-[12px]">
+        <thead>
+          <tr className="bg-[var(--surface)] text-left text-[10px] uppercase text-[var(--ink-muted)]">
+            <th className="px-2 py-1">Tramo</th>
+            <th className="px-2 py-1">Porción</th>
+            <th className="px-2 py-1">Participación</th>
+            <th className="px-2 py-1">Litros atribuidos</th>
+            <th className="px-2 py-1">Costo atribuido</th>
+            <th className="px-2 py-1">Estado</th>
+          </tr>
+        </thead>
+        <tbody>
+          {items.map((item) => (
+            <tr key={item.segmentId} className="border-t border-[var(--border)]">
+              <td className="tnum px-2 py-1">
+                {formatDateTime(item.openedAt)} – {formatDateTime(item.closedAt)}
+              </td>
+              <td className="px-2 py-1">{portionLabel(item.portion)}</td>
+              <td className="tnum px-2 py-1">{formatPercent(item.shareRatio)}</td>
+              <td className="tnum px-2 py-1">{item.litersAttributed} L (reparto del tramo)</td>
+              <td className="tnum px-2 py-1">${item.costMxnAttributed} (reparto del tramo)</td>
+              <td className="px-2 py-1">
+                <span className="flex flex-wrap gap-1">
+                  <Pill tone={item.isFrozen ? 'ok' : 'warn'}>
+                    {item.isFrozen ? 'firme' : 'en conciliación'}
+                  </Pill>
+                  {!item.isComplete ? <Pill tone="warn">incompleto</Pill> : null}
+                </span>
+              </td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </div>
+  );
+}
+
+function FuelTotalsLine({
+  totals,
+  incomplete,
+  label = 'Total atribuido del viaje',
+}: {
+  totals: AnalysisFuelTotals;
+  incomplete?: boolean;
+  label?: string;
+}) {
+  return (
+    <p data-testid="fuel-totals" className="tnum m-0 text-[12px]">
+      {label}: {totals.liters} L (reparto del tramo) · ${totals.costMxn} (reparto del
+      tramo)
+      {incomplete ? ' · incompleto · no comparable' : ''}
+    </p>
+  );
+}
+
 function FuelSection({ summary }: { summary: AnalysisSummaryPayload }) {
   const fuel = summary.fuel;
+  // Solo la atribución guardada puede marcarse incompleta/no comparable en el
+  // encabezado; «sin atribución», tramo abierto y «en cálculo» son estados
+  // propios, no una métrica incompleta (`AD-63`, `E08-REQ-62`).
+  const hasAttribution = fuel.status === 'con_atribucion';
   return (
     <section data-testid="fuel-attribution-block">
-      <SectionTitle incomplete={!fuel.complete} nonComparable={!fuel.comparable}>
+      <SectionTitle
+        incomplete={hasAttribution && !fuel.complete}
+        nonComparable={hasAttribution && !fuel.comparable}
+      >
         Combustible atribuido
       </SectionTitle>
       <div className="mb-1 text-[11.5px] font-semibold text-[var(--ink-muted)]">Reparto del tramo</div>
@@ -435,77 +502,51 @@ function FuelSection({ summary }: { summary: AnalysisSummaryPayload }) {
       </p>
       {fuel.status === 'con_atribucion' ? (
         <div className="grid gap-2">
-          {!fuel.complete ? (
-            <div className="flex flex-wrap items-center gap-1.5">
-              <Pill tone="warn">incompleto</Pill>
-              <Pill tone="warn">no comparable</Pill>
-            </div>
-          ) : null}
-          <div className="overflow-x-auto rounded-[8px] border border-[var(--border)]">
-            <table className="w-full border-collapse text-[12px]">
-              <thead>
-                <tr className="bg-[var(--surface)] text-left text-[10px] uppercase text-[var(--ink-muted)]">
-                  <th className="px-2 py-1">Tramo</th>
-                  <th className="px-2 py-1">Porción</th>
-                  <th className="px-2 py-1">Participación</th>
-                  <th className="px-2 py-1">Litros atribuidos</th>
-                  <th className="px-2 py-1">Costo atribuido</th>
-                  <th className="px-2 py-1">Estado</th>
-                </tr>
-              </thead>
-              <tbody>
-                {fuel.items.map((item) => (
-                  <tr key={item.segmentId} className="border-t border-[var(--border)]">
-                    <td className="tnum px-2 py-1">
-                      {formatDateTime(item.openedAt)} – {formatDateTime(item.closedAt)}
-                    </td>
-                    <td className="px-2 py-1">{portionLabel(item.portion)}</td>
-                    <td className="tnum px-2 py-1">{formatPercent(item.shareRatio)}</td>
-                    <td className="tnum px-2 py-1">{item.litersAttributed} L (reparto del tramo)</td>
-                    <td className="tnum px-2 py-1">${item.costMxnAttributed} (reparto del tramo)</td>
-                    <td className="px-2 py-1">
-                      <span className="flex flex-wrap gap-1">
-                        <Pill tone={item.isFrozen ? 'ok' : 'warn'}>
-                          {item.isFrozen ? 'firme' : 'en conciliación'}
-                        </Pill>
-                        {!item.isComplete ? <Pill tone="warn">incompleto</Pill> : null}
-                      </span>
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
+          <FuelItemsTable items={fuel.items} />
           {fuel.totals ? (
-            <p className="tnum m-0 text-[12px]">
-              Total atribuido del viaje: {fuel.totals.liters} L (reparto del tramo) · $
-              {fuel.totals.costMxn} (reparto del tramo)
-              {!fuel.complete ? ' · incompleto · no comparable' : ''}
-            </p>
+            <FuelTotalsLine totals={fuel.totals} incomplete={!fuel.complete} />
           ) : null}
           {fuel.reasons.length > 0 ? <ReasonList reasons={fuel.reasons} /> : null}
         </div>
       ) : fuel.status === 'atribucion_en_calculo' ? (
-        <div className="rounded-[10px] border border-[var(--warn-fg)] bg-[var(--warn-bg)] p-2.5 text-[12px] text-[var(--warn-fg)]">
-          <div className="flex flex-wrap items-center gap-1.5">
-            <Pill tone="warn">atribución en cálculo</Pill>
-          </div>
-          <p className="mt-1.5 mb-0">
-            E04 está calculando el reparto del tramo de este viaje; cuando termine aparecerá aquí. No se muestra como sin atribución ni como cero.
-          </p>
-          {fuel.items.length > 0 && fuel.totals ? (
-            <p className="tnum mt-1.5 mb-0">
-              Datos disponibles: {fuel.totals.liters} L (reparto del tramo) · $
-              {fuel.totals.costMxn} (reparto del tramo)
+        <div className="grid gap-2">
+          <div className="rounded-[10px] border border-[var(--warn-fg)] bg-[var(--warn-bg)] p-2.5 text-[12px] text-[var(--warn-fg)]">
+            <div className="flex flex-wrap items-center gap-1.5">
+              <Pill tone="warn">atribución en cálculo</Pill>
+            </div>
+            <p className="mt-1.5 mb-0">
+              E04 está calculando el reparto del tramo de este viaje; cuando termine aparecerá aquí. No se muestra como sin atribución ni como cero.
             </p>
+            {fuel.reasons.length > 0 ? <ReasonList reasons={fuel.reasons} /> : null}
+          </div>
+          {fuel.items.length > 0 ? (
+            <div className="grid gap-2">
+              <div className="text-[11.5px] font-semibold text-[var(--ink-muted)]">
+                Datos disponibles del reparto
+              </div>
+              <FuelItemsTable items={fuel.items} />
+              {fuel.totals ? <FuelTotalsLine totals={fuel.totals} label="Datos disponibles" /> : null}
+            </div>
           ) : null}
-          {fuel.reasons.length > 0 ? <ReasonList reasons={fuel.reasons} /> : null}
+          <p className="m-0 text-[11.5px] text-[var(--ink-muted)]">
+            La vista no dispara el cálculo; se relee con «Actualizar» o al reabrir la ficha.
+          </p>
         </div>
       ) : fuel.status === 'tramo_abierto' ? (
-        <div className="rounded-[10px] border border-[var(--border)] bg-[var(--card)] p-2.5 text-[12px]">
-          <div className="font-bold">Tramo abierto</div>
-          <p className="mt-1 mb-0">
-            El tramo de combustible de la unidad sigue abierto; todavía no hay reparto del tramo guardado. No se muestra como 0 L ni $0.00.
+        <div className="grid gap-2">
+          <div className="rounded-[10px] border border-[var(--border)] bg-[var(--card)] p-2.5 text-[12px]">
+            <div className="font-bold">Tramo abierto</div>
+            {fuel.openSegment ? (
+              <div className="tnum mt-1 text-[12px]">
+                Abierto desde <strong>{formatDateTime(fuel.openSegment.openedAt)}</strong>
+              </div>
+            ) : null}
+            <p className="mt-1 mb-0">
+              El tramo de combustible de la unidad sigue abierto; todavía no hay reparto del tramo guardado. No se muestra como 0 L ni $0.00.
+            </p>
+          </div>
+          <p className="m-0 text-[11.5px] text-[var(--ink-muted)]">
+            Leído de E04 sin recalcular (INV-7). Un tramo abierto no es «sin atribución».
           </p>
         </div>
       ) : (
