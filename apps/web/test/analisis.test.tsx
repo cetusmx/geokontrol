@@ -677,7 +677,35 @@ describe('Análisis / Combustible atribuido (E08-S2)', () => {
       within(block).getByText('Sin kilómetros de telemetría en el tramo'),
     ).toBeInTheDocument();
     expect(within(block).getByText('Veredicto incompleto del tramo')).toBeInTheDocument();
+    expect(within(block).getByText(/Motivos E04 del tramo/)).toHaveTextContent(
+      'Motivos E04 del tramo (incompleto): sin_km; viaje_incompleto: Veredicto incompleto del tramo',
+    );
     assertOnlyReads(calls);
+  });
+
+  it('marca el total no comparable cuando el veredicto excluye una atribución completa', async () => {
+    const { block } = await openFuel({
+      detail: (id) =>
+        detailResponse(
+          {
+            id,
+            verdict: 'excluido',
+            nonComparable: true,
+            nonComparableCode: 'excluido',
+            exclusionReason: 'Unidad con carga ajena',
+          },
+          {
+            fuel: fuelBlock({ complete: true, comparable: false }),
+          },
+        ),
+    });
+
+    const heading = within(block).getByRole('heading', { level: 5 });
+    expect(heading).toHaveTextContent('no comparable');
+    expect(heading).not.toHaveTextContent('incompleto');
+    expect(within(block).getByTestId('fuel-totals')).toHaveTextContent(
+      '28.40 L (reparto del tramo) · $710.00 (reparto del tramo) · no comparable',
+    );
   });
 
   it('muestra «sin atribución» sin marcar incompleto ni mostrar ceros', async () => {
@@ -787,6 +815,12 @@ describe('Análisis / Combustible atribuido (E08-S2)', () => {
     expect(
       within(block).queryByText(/0(?:\.00)?\s*L\s*\(reparto del tramo\)/),
     ).not.toBeInTheDocument();
+    const user = userEvent.setup();
+    const beforeClicks = calls.length;
+    await user.click(within(block).getByRole('button', { name: 'Actualizar' }));
+    await waitFor(() => {
+      expect(calls.length).toBeGreaterThan(beforeClicks);
+    });
     assertOnlyReads(calls);
   });
 
@@ -823,7 +857,7 @@ describe('Análisis / Combustible atribuido (E08-S2)', () => {
     expect(within(block).getByText('$710.00 (reparto del tramo)')).toBeInTheDocument();
     const totals = within(block).getByTestId('fuel-totals');
     expect(totals).toHaveTextContent(
-      'Datos disponibles: 28.40 L (reparto del tramo) · $710.00 (reparto del tramo)',
+      'Datos disponibles: 28.40 L (reparto del tramo) · $710.00 (reparto del tramo) · parcial',
     );
     assertOnlyReads(calls);
   });
@@ -854,6 +888,12 @@ describe('Análisis / Combustible atribuido (E08-S2)', () => {
                 },
               ],
             }),
+            freeze: {
+              time: { state: 'en_conciliacion', frozenAt: null },
+              corridor: { state: 'en_conciliacion', frozenAt: null },
+              verdict: { state: 'en_conciliacion', frozenAt: null },
+              fuel: { state: 'en_conciliacion', frozenAt: null },
+            },
           },
         ),
     });
@@ -865,9 +905,15 @@ describe('Análisis / Combustible atribuido (E08-S2)', () => {
     expect(within(block).getByText('Tramo abierto')).toBeInTheDocument();
     expect(within(block).getByText(/Abierto desde/)).toBeInTheDocument();
     expect(within(block).getByText(formatDateTime(openedAt))).toBeInTheDocument();
+    expect(
+      within(block).getByText('Viaje dentro de un tramo de combustible abierto'),
+    ).toBeInTheDocument();
     expect(within(block).queryByText('Sin atribución')).not.toBeInTheDocument();
     expect(within(block).queryByRole('table')).not.toBeInTheDocument();
     expect(within(block).queryByTestId('fuel-totals')).not.toBeInTheDocument();
+    expect(screen.getByTestId('summary-state-footer')).toHaveTextContent(
+      'Combustible: tramo abierto',
+    );
     assertOnlyReads(calls);
   });
 });

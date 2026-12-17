@@ -77,6 +77,9 @@ describe.skipIf(!TEST_DB_URL)(
 
     let deadLetterTripId: string;
 
+    let boundaryTripId: string;
+    let boundarySegId: string;
+
     let allTripIds: string[] = [];
 
     const at = (hours: number, minutes = 0) =>
@@ -97,7 +100,15 @@ describe.skipIf(!TEST_DB_URL)(
       return res.rows[0]!.id;
     }
 
-    async function insertClosedTrip(unitId: string): Promise<string> {
+    async function insertClosedTrip(
+      unitId: string,
+      options: {
+        startedAt?: Date;
+        closedAt?: Date;
+        plannedDepartureAt?: Date;
+        plannedReturnAt?: Date;
+      } = {},
+    ): Promise<string> {
       const tripNumber = await nextTripNumber(pool, day);
       const res = await pool.query<{ id: string }>(
         `INSERT INTO trips (
@@ -112,11 +123,11 @@ describe.skipIf(!TEST_DB_URL)(
           tripNumber,
           unitId,
           operatorId,
-          at(8),
-          at(17),
-          at(8, 12),
+          options.plannedDepartureAt ?? at(8),
+          options.plannedReturnAt ?? at(17),
+          options.startedAt ?? at(8, 12),
           supervisorId,
-          at(17, 35),
+          options.closedAt ?? at(17, 35),
         ],
       );
       const tripId = res.rows[0]!.id;
@@ -483,6 +494,37 @@ describe.skipIf(!TEST_DB_URL)(
       });
       await insertDeadLetterRequest(deadLetterSegId);
 
+      // H — viaje que cierra exactamente cuando abre un tramo sin_calcular
+      // contiguo: el tramo vecino no debe volver la atribución «en cálculo».
+      const boundaryUnitId = await makeUnit('FL-BOUND');
+      boundaryTripId = await insertClosedTrip(boundaryUnitId, {
+        startedAt: at(8, 12),
+        closedAt: at(12),
+        plannedReturnAt: at(13),
+      });
+      await insertVerdict(boundaryTripId);
+      boundarySegId = await insertClosedSegment({
+        unitId: boundaryUnitId,
+        openedAt: at(8),
+        closedAt: at(12),
+      });
+      await insertPiece({
+        segmentId: boundarySegId,
+        tripId: boundaryTripId,
+        portion: 'completa',
+        distanceObservedM: 8000,
+        distanceEstimatedM: 0,
+        shareRatio: '1',
+        litersAttributed: '5.00',
+        costMxnAttributed: '100.00',
+      });
+      await insertClosedSegment({
+        unitId: boundaryUnitId,
+        openedAt: at(12),
+        closedAt: at(18),
+        completeness: 'sin_calcular',
+      });
+
       allTripIds = [
         sinTripId,
         conTripId,
@@ -491,6 +533,7 @@ describe.skipIf(!TEST_DB_URL)(
         calcWithPieceTripId,
         incompleteTripId,
         deadLetterTripId,
+        boundaryTripId,
       ];
     }, 120_000);
 
@@ -624,6 +667,21 @@ describe.skipIf(!TEST_DB_URL)(
       expect(calcNoPieceFuel.reasons.map((reason) => reason.code)).not.toContain(
         'sin_atribucion',
       );
+
+      const boundaryFuel = summaryOf(
+        await getDetail(boundaryTripId, supervisorCookie),
+      ).fuel;
+      expect(boundaryFuel).toMatchObject({
+        status: 'con_atribucion',
+        attributionKind: 'reparto_del_tramo',
+        complete: true,
+        totals: { liters: '5.00', costMxn: '100.00' },
+      });
+      expect(boundaryFuel.items).toHaveLength(1);
+      expect(boundaryFuel.items[0]).toMatchObject({
+        segmentId: boundarySegId,
+        attributionKind: 'reparto_del_tramo',
+      });
 
       const calcWithPieceFuel = summaryOf(
         await getDetail(calcWithPieceTripId, supervisorCookie),

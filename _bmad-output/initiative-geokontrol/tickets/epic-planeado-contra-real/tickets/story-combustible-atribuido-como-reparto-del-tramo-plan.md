@@ -84,6 +84,7 @@ context:
 - `FuelSection` reutiliza tabla y totales para atribución guardada y datos disponibles en cálculo; el encabezado solo marca incompleto/no comparable cuando hay atribución; `tramo_abierto` muestra `openSegment.openedAt`; se conserva el rótulo literal «(reparto del tramo)» y la vista sin acciones de escritura.
 - Verificación 2026-12-17: `pnpm -r typecheck` OK (17:10:18); `pnpm build` OK (17:11:22); `@geokontrol/analysis` 17/17 (17:12:50–17:13:41); `@geokontrol/web` 258/258 (17:12:50–17:14:12); `@geokontrol/api` 392/392 con PostgreSQL desechable en 55432 (17:14:17–17:21:22).
 - Plan dejado en `built` (no `done`); la compuerta de traza real de E07 Fase 1 sigue siendo del cierre de E08 y la reconciliación/congelamiento/API por rango para E06 queda en la historia 8.3.
+- Revisión `bmad-review` (2026-12-17): parches críticos aplicados — solape estricto por intervalos E04 en `builder.ts` y tramo abierto `fuel.ts`, total no comparable/parcial y botón `Actualizar` en atribución en cálculo, motivos por tramo en la tabla, motivos y pie del estado `tramo_abierto`, dedupe de `ReasonList` con `detail`; pruebas de límite contiguo, total excluido y motivo por ítem; eliminada prueba unitaria vacía de dead-letter. Re-verificación: typecheck OK 17:35:21; analysis 17/17 17:36:31–17:37:35; web 259/259 17:38:43–17:40:37; API 392/392 con PostgreSQL 55432 17:38:43–17:45:50; build OK 17:45:57–17:47:43.
 
 ## Design Notes
 

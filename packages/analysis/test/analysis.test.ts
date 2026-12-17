@@ -603,18 +603,20 @@ describe('@geokontrol/analysis — veredicto y combustible', () => {
     expect(unrelatedOpen.reasons.map((reason) => reason.code)).toEqual(['sin_atribucion']);
   });
 
-  it('ignora solicitudes dead-letter (el constructor solo pasa las vigentes)', () => {
-    const block = shapeFuelAttribution({
-      pieces: [basePiece],
+  it('no considera aplicable un tramo abierto que apenas toca el fin del viaje', () => {
+    const boundaryOpen = shapeFuelAttribution({
+      pieces: [],
       recalcPendingSegmentIds: [],
-      openSegment: null,
+      openSegment: {
+        id: '01960000-0000-7000-8000-000000000096',
+        openedAt: trip.closedAt,
+      },
       trip,
       verdictComparable: true,
     });
-    expect(block.status).toBe('con_atribucion');
-    expect(block.reasons.map((reason) => reason.code)).not.toContain(
-      'atribucion_en_calculo',
-    );
+    expect(boundaryOpen.status).toBe('sin_atribucion');
+    expect(boundaryOpen.openSegment).toBeNull();
+    expect(boundaryOpen.reasons.map((reason) => reason.code)).toEqual(['sin_atribucion']);
   });
 
   it('reutiliza el ensamblado y recolecta motivos sin duplicados', () => {

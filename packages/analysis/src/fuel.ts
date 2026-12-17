@@ -132,8 +132,10 @@ function applicableOpenSegment(
   if (tripStart === null) return null;
   const tripEnd = toDate(input.trip.closedAt) ?? input.trip.now;
   const openEnd = input.trip.now;
-  if (tripStart.getTime() > openEnd.getTime()) return null;
-  if (tripEnd.getTime() < openedAt.getTime()) return null;
+  // Mismo criterio de intervalos que E04: [openedAt, now] y [tripStart, tripEnd]
+  // solo se solapan si cada extremo estrictamente cruza el del otro.
+  if (tripStart.getTime() >= openEnd.getTime()) return null;
+  if (tripEnd.getTime() <= openedAt.getTime()) return null;
   return { id: open.id, openedAt: open.openedAt instanceof Date ? open.openedAt.toISOString() : new Date(open.openedAt).toISOString() };
 }
 

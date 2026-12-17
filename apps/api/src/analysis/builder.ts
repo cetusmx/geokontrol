@@ -353,8 +353,8 @@ async function loadFuelBlock(
                AND r2.dead_lettered_at IS NULL
           )
         )
-        AND s.opened_at <= $4::timestamptz
-        AND COALESCE(s.closed_at, $5::timestamptz) >= $3::timestamptz`,
+        AND s.opened_at < COALESCE($4::timestamptz, $5::timestamptz)
+        AND COALESCE(s.closed_at, $5::timestamptz) > $3::timestamptz`,
     [trip.id, trip.unit_id, tripStart, tripEnd, options.now],
   );
   const openSegmentRes = await client.query<{ id: string; opened_at: Date | string }>(
