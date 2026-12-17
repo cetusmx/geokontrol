@@ -2,7 +2,6 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import type { FastifyInstance } from 'fastify';
 import type { Pool } from 'pg';
 import {
-  FUEL_OVERVIEW_MAX_DAYS,
   getTodayInTimezone,
   type FleetFuelSummary,
   type FuelSegmentDetail,
@@ -527,7 +526,7 @@ describe.skipIf(!TEST_DB_URL)(
         to: [expect.any(String)],
       });
 
-      // El filtro de fecha usa la zona local: 18:00Z del día 12 entra en date13.
+      // 18:00Z de date13 es 12:00 local de date13 y entra en date13.
       const localDay = await app.inject({
         method: 'GET',
         url: `/api/v1/fuel/overview?from=${date13}&to=${date13}`,
@@ -640,7 +639,7 @@ describe.skipIf(!TEST_DB_URL)(
         });
       const todaySegment = await insertCompleteAt(today);
       await insertCompleteAt(shiftCalendarDate(today, -30));
-      await insertCompleteAt(shiftCalendarDate(today, -(FUEL_OVERVIEW_MAX_DAYS - 1)));
+      await insertCompleteAt(shiftCalendarDate(today, -365));
 
       const defaultRes = await app.inject({
         method: 'GET',
@@ -670,7 +669,7 @@ describe.skipIf(!TEST_DB_URL)(
         method: 'GET',
         url: `/api/v1/fuel/overview?unitId=${unitId}&from=${shiftCalendarDate(
           today,
-          -(FUEL_OVERVIEW_MAX_DAYS - 1),
+          -365,
         )}&to=${today}`,
         cookies: supervisorCookie,
       });
@@ -678,7 +677,7 @@ describe.skipIf(!TEST_DB_URL)(
       const maxRangeBody = maxRangeRes.json() as FleetFuelSummary;
       expect(maxRangeBody.filters).toEqual({
         unitId,
-        from: shiftCalendarDate(today, -(FUEL_OVERVIEW_MAX_DAYS - 1)),
+        from: shiftCalendarDate(today, -365),
         to: today,
       });
       expect(maxRangeBody.fleet.segmentCount).toBe(3);
@@ -687,7 +686,7 @@ describe.skipIf(!TEST_DB_URL)(
         method: 'GET',
         url: `/api/v1/fuel/overview?unitId=${unitId}&from=${shiftCalendarDate(
           today,
-          -FUEL_OVERVIEW_MAX_DAYS,
+          -366,
         )}&to=${today}`,
         cookies: supervisorCookie,
       });
@@ -733,19 +732,32 @@ describe.skipIf(!TEST_DB_URL)(
         unitId,
         appTimezone: APP_TIMEZONE,
       });
-      await waitForSignal(paused.started);
-      await insertClosedSegment({
-        unitId,
-        closedAt: new Date(localNoon(today).getTime() + 60_000),
-        liters: '20.00',
-        distanceM: 200_000,
-        completeness: 'completo',
-        referenceL100km: '8.20',
-        consumptionL100km: '10.0000',
-        deviationPct: '21.95',
-        isComplete: true,
-      });
-      paused.release();
+      try {
+        await waitForSignal(paused.started);
+        await insertClosedSegment({
+          unitId,
+          closedAt: new Date(localNoon(today).getTime() + 60_000),
+          liters: '20.00',
+          distanceM: 200_000,
+          completeness: 'completo',
+          referenceL100km: '8.20',
+          consumptionL100km: '10.0000',
+          deviationPct: '21.95',
+          isComplete: true,
+        });
+        await pool.query(
+          `UPDATE fuel_segment_comparisons
+              SET consumption_l100km = '12.0000',
+                  deviation_pct = '46.34'
+            WHERE segment_id = $1 AND is_current`,
+          [originalSegment],
+        );
+        await pool.query(`UPDATE units SET fuel_reference_l100km = '9.50' WHERE id = $1`, [
+          unitId,
+        ]);
+      } finally {
+        paused.release();
+      }
       const overview = await pending;
 
       expect(
@@ -759,6 +771,11 @@ describe.skipIf(!TEST_DB_URL)(
       const unitSummary = overview.units.find((unit) => unit.unitId === unitId);
       expect(unitSummary?.closedSegmentCount).toBe(1);
       expect(unitSummary?.latestSegment?.segmentId).toBe(originalSegment);
+      expect(unitSummary?.latestSegment?.comparison).toMatchObject({
+        consumptionL100km: '8.0000',
+        deviationPct: '-2.44',
+      });
+      expect(unitSummary?.referenceL100km).toBe('8.20');
     });
 
     it('lee el detalle de tramo en su propia instantánea REPEATABLE READ READ ONLY', async () => {
@@ -781,25 +798,61 @@ describe.skipIf(!TEST_DB_URL)(
           [segmentId],
         )
       ).rows[0]!.closed_by_load_id;
+      const operatorId = (
+        await pool.query<{ id: string }>(
+          `INSERT INTO operators (full_name, created_by, updated_by)
+           VALUES ('Operador Snapshot OV', $1, $1) RETURNING id`,
+          [supervisorId],
+        )
+      ).rows[0]!.id;
+      const tripId = (
+        await pool.query<{ id: string }>(
+          `INSERT INTO trips (
+             operational_date, trip_number, unit_id, operator_id, status,
+             planned_departure_at, planned_return_at, started_at, closed_at,
+             created_by, updated_by
+           )
+           VALUES ('2026-01-01', 701, $1, $2, 'cerrado', now(), now(), now(), now(), $3, $3)
+           RETURNING id`,
+          [unitId, operatorId, supervisorId],
+        )
+      ).rows[0]!.id;
+      await pool.query(
+        `INSERT INTO fuel_segment_trips (
+           segment_id, trip_id, portion, distance_observed_m, distance_estimated_m,
+           distance_m, share_ratio, liters_attributed, cost_mxn_attributed, verdict
+         )
+         VALUES ($1, $2, 'completa', 1234, 0, 1234, 1, '40.00', '1000.00', 'completo')`,
+        [segmentId, tripId],
+      );
 
       const paused = await withPausedPool(pool, /FROM fuel_segments s/);
       const pending = loadFuelSegmentDetail(paused.wrapped, segmentId);
-      await waitForSignal(paused.started);
-      await pool.query(`UPDATE fuel_loads SET liters = '99.00' WHERE id = $1`, [closedLoadId]);
-      await pool.query(`UPDATE fuel_segments SET liters = '99.00' WHERE id = $1`, [segmentId]);
-      await pool.query(
-        `UPDATE fuel_segment_comparisons SET is_current = false WHERE segment_id = $1`,
-        [segmentId],
-      );
-      await pool.query(
-        `INSERT INTO fuel_segment_comparisons (
-           segment_id, version, evaluated_at, reference_l100km, consumption_l100km,
-           deviation_pct, is_complete, incomplete_reasons, is_current
-         )
-         VALUES ($1, 2, now(), '8.20', '12.0000', '46.34', true, '[]'::jsonb, true)`,
-        [segmentId],
-      );
-      paused.release();
+      try {
+        await waitForSignal(paused.started);
+        await pool.query(`UPDATE fuel_loads SET liters = '99.00' WHERE id = $1`, [closedLoadId]);
+        await pool.query(`UPDATE fuel_segments SET liters = '99.00' WHERE id = $1`, [segmentId]);
+        await pool.query(
+          `UPDATE fuel_segment_comparisons SET is_current = false WHERE segment_id = $1`,
+          [segmentId],
+        );
+        await pool.query(
+          `INSERT INTO fuel_segment_comparisons (
+             segment_id, version, evaluated_at, reference_l100km, consumption_l100km,
+             deviation_pct, is_complete, incomplete_reasons, is_current
+           )
+           VALUES ($1, 2, now(), '8.20', '12.0000', '46.34', true, '[]'::jsonb, true)`,
+          [segmentId],
+        );
+        await pool.query(
+          `UPDATE fuel_segment_trips
+              SET distance_observed_m = 999, distance_m = 999
+            WHERE segment_id = $1`,
+          [segmentId],
+        );
+      } finally {
+        paused.release();
+      }
       const detail: FuelSegmentDetail = await pending;
 
       expect(
@@ -811,6 +864,13 @@ describe.skipIf(!TEST_DB_URL)(
       expect(detail.segment.comparison?.version).toBe(1);
       expect(detail.segment.comparison?.consumptionL100km).toBe('8.0000');
       expect(detail.loads.find((load) => load.id === closedLoadId)?.liters).toBe('40.00');
+      expect(detail.trips).toHaveLength(1);
+      expect(detail.trips[0]).toMatchObject({
+        tripId,
+        portion: 'completa',
+        distanceObservedM: 1234,
+        distanceM: 1234,
+      });
     });
   },
 );

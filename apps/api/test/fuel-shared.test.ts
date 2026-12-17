@@ -1,10 +1,12 @@
 import { describe, expect, it } from 'vitest';
+import { FUEL_OVERVIEW_DEFAULT_DAYS, FUEL_OVERVIEW_MAX_DAYS } from '@geokontrol/core';
 import {
   assertValidFuelDateRange,
   formatFixed,
   iso,
   isoOrNull,
   parseJsonArray,
+  resolveFuelOverviewDateRange,
 } from '../src/fuel/shared.js';
 
 describe('helpers compartidos de combustible en la API', () => {
@@ -37,5 +39,51 @@ describe('helpers compartidos de combustible en la API', () => {
     );
     expect(() => assertValidFuelDateRange('2026-12-10', '2026-12-20')).not.toThrow();
     expect(() => assertValidFuelDateRange(undefined, '2026-12-20')).not.toThrow();
+  });
+
+  it('expone las constantes de contrato de la ventana de overview', () => {
+    expect(FUEL_OVERVIEW_DEFAULT_DAYS).toBe(30);
+    expect(FUEL_OVERVIEW_MAX_DAYS).toBe(366);
+  });
+
+  it('resuelve el default de overview con la fecha local de APP_TIMEZONE y reloj inyectado', () => {
+    expect(
+      resolveFuelOverviewDateRange({
+        appTimezone: 'America/Mexico_City',
+        now: new Date('2026-12-16T03:00:00.000Z'),
+      }),
+    ).toEqual({ from: '2026-11-16', to: '2026-12-15' });
+    expect(
+      resolveFuelOverviewDateRange({
+        appTimezone: 'America/Mexico_City',
+        now: new Date('2026-12-16T12:00:00.000Z'),
+      }),
+    ).toEqual({ from: '2026-11-17', to: '2026-12-16' });
+  });
+
+  it('acepta 366 días inclusivos y rechaza rangos incompletos, invertidos, largos o inválidos', () => {
+    const base = { appTimezone: 'America/Mexico_City' };
+    expect(
+      resolveFuelOverviewDateRange({ ...base, from: '2025-12-16', to: '2026-12-16' }),
+    ).toEqual({ from: '2025-12-16', to: '2026-12-16' });
+    for (const input of [
+      { from: '2026-12-16' },
+      { to: '2026-12-16' },
+      { from: '2026-12-20', to: '2026-12-10' },
+      { from: '2025-12-15', to: '2026-12-16' },
+      { from: '2026-02-30', to: '2026-03-01' },
+    ]) {
+      expect(() => resolveFuelOverviewDateRange({ ...base, ...input })).toThrow(
+        expect.objectContaining({ statusCode: 400, code: 'VALIDATION_ERROR' }),
+      );
+      try {
+        resolveFuelOverviewDateRange({ ...base, ...input });
+      } catch (error) {
+        expect((error as { fields?: Record<string, string[]> }).fields).toMatchObject({
+          from: [expect.any(String)],
+          to: [expect.any(String)],
+        });
+      }
+    }
   });
 });

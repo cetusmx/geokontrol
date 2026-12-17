@@ -3128,22 +3128,22 @@ describe.skipIf(!TEST_DB_URL)(
       });
       const trip1 = await insertTrip({
         unitId,
-        startedAt: at(base, 10),
-        closedAt: at(base, 50),
+        startedAt: at(base, 40),
+        closedAt: at(base, 100),
       });
       await insertVerdict(trip1, 'completo');
-      await addPoint(unitId, at(base, 10), 21.1);
-      await addPoint(unitId, at(base, 30), 21.11);
-      await addPoint(unitId, at(base, 50), 21.12);
+      await addPoint(unitId, at(base, 40), 21.1);
+      await addPoint(unitId, at(base, 70), 21.11);
+      await addPoint(unitId, at(base, 100), 21.12);
       const trip2 = await insertTrip({
         unitId,
-        startedAt: at(base, 60),
-        closedAt: at(base, 120),
+        startedAt: at(base, -20),
+        closedAt: at(base, 20),
       });
       await insertVerdict(trip2, 'completo');
-      await addPoint(unitId, at(base, 60), 21.1);
-      await addPoint(unitId, at(base, 90), 21.11);
-      await addPoint(unitId, at(base, 120), 21.12);
+      await addPoint(unitId, at(base, -20), 20.0);
+      await addPoint(unitId, at(base, 0), 21.0);
+      await addPoint(unitId, at(base, 20), 21.05);
 
       const querySpy = vi.spyOn(pool, 'query');
       let res;
@@ -3162,21 +3162,28 @@ describe.skipIf(!TEST_DB_URL)(
         ),
       ).toHaveLength(1);
 
-      const expectedTripDistance = Math.round(
+      const expectedTrip1Distance = Math.round(
         haversineMeters({ lat: 21.1, lng: -101.62 }, { lat: 21.11, lng: -101.62 }) +
           haversineMeters({ lat: 21.11, lng: -101.62 }, { lat: 21.12, lng: -101.62 }),
       );
+      const expectedTrip2Distance = Math.round(
+        haversineMeters({ lat: 21.0, lng: -101.62 }, { lat: 21.05, lng: -101.62 }),
+      );
+      expect(expectedTrip1Distance).not.toBe(expectedTrip2Distance);
       const detail = await getSegmentDetail(segmentId);
       expect(detail.trips).toHaveLength(2);
-      expect(detail.trips.map((trip) => trip.distanceObservedM)).toEqual([
-        expectedTripDistance,
-        expectedTripDistance,
-      ]);
-      expect(detail.trips.map((trip) => trip.distanceM)).toEqual([
-        expectedTripDistance,
-        expectedTripDistance,
-      ]);
-      expect(detail.segment.distanceM).toBe(expectedTripDistance * 2);
+      const byTrip = new Map(detail.trips.map((trip) => [trip.tripId, trip]));
+      expect(byTrip.get(trip1)).toMatchObject({
+        portion: 'completa',
+        distanceObservedM: expectedTrip1Distance,
+        distanceM: expectedTrip1Distance,
+      });
+      expect(byTrip.get(trip2)).toMatchObject({
+        portion: 'despues_de_apertura',
+        distanceObservedM: expectedTrip2Distance,
+        distanceM: expectedTrip2Distance,
+      });
+      expect(detail.segment.distanceM).toBe(expectedTrip1Distance + expectedTrip2Distance);
     });
   },
 );

@@ -665,6 +665,36 @@ describe('E04-S4 Combustible - vistas por rol, selector y Vista global', () => {
     ).toBe(beforeCalls);
   });
 
+  it('exige ambos extremos y al dejar ambas fechas vacías aplica el rango por defecto de 30 días', async () => {
+    const range = defaultRange();
+    const mock = mockApi({ role: 'supervisor' });
+    const user = userEvent.setup();
+    renderAt('/combustible/global');
+    await screen.findByTestId(`fuel-overview-unit-${UNIT_1}`);
+
+    const overviewCallsBefore = mock.calls.filter((call) =>
+      call.url.includes('/fuel/overview'),
+    ).length;
+    await user.clear(screen.getByLabelText('Desde'));
+    await user.click(screen.getByRole('button', { name: 'Aplicar filtros' }));
+    expect(await screen.findByText('Indica Desde y Hasta.')).toBeInTheDocument();
+    expect(
+      mock.calls.filter((call) => call.url.includes('/fuel/overview')).length,
+    ).toBe(overviewCallsBefore);
+
+    await user.clear(screen.getByLabelText('Hasta'));
+    await user.click(screen.getByRole('button', { name: 'Aplicar filtros' }));
+    await waitFor(() => {
+      const overviewCalls = mock.calls.filter((call) => call.url.includes('/fuel/overview'));
+      expect(overviewCalls.length).toBeGreaterThan(overviewCallsBefore);
+      const last = overviewCalls.at(-1)!;
+      expect(last.url).toContain(`from=${range.from}`);
+      expect(last.url).toContain(`to=${range.to}`);
+    });
+    expect(screen.getByLabelText('Desde')).toHaveValue(range.from);
+    expect(screen.getByLabelText('Hasta')).toHaveValue(range.to);
+  });
+
   it('muestra error de unidades y reintenta el selector incluyendo inactivas', async () => {
     const mock = mockApi({ role: 'supervisor', failUnitsOnce: true });
     const user = userEvent.setup();

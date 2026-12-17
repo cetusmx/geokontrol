@@ -1,6 +1,7 @@
 import { Fragment, useCallback, useEffect, useRef, useState, type FormEvent } from 'react';
 import { useNavigate } from 'react-router-dom';
 import {
+  FUEL_OVERVIEW_DEFAULT_DAYS,
   getTodayInTimezone,
   type FleetFuelSummary,
   type FleetUnitFuelSummary,
@@ -34,7 +35,7 @@ function shiftCalendarDate(date: string, days: number): string {
 
 function defaultRange(): { from: string; to: string } {
   const today = getTodayInTimezone(APP_TIMEZONE);
-  return { from: shiftCalendarDate(today, -29), to: today };
+  return { from: shiftCalendarDate(today, -(FUEL_OVERVIEW_DEFAULT_DAYS - 1)), to: today };
 }
 
 function UnitStatusPill({ unit }: { unit: FleetUnitFuelSummary }) {
@@ -119,7 +120,18 @@ export function VistaGlobalPanel() {
       const res = await api.getFuelOverview(filters);
       if (seq !== seqRef.current) return;
       setOverview(res);
-      setAppliedFilters(filters);
+      const effectiveUnitId = res.filters.unitId ?? filters.unitId;
+      const effectiveFrom = res.filters.from ?? filters.from;
+      const effectiveTo = res.filters.to ?? filters.to;
+      const effectiveFilters: AppliedFilters = {};
+      if (effectiveUnitId) effectiveFilters.unitId = effectiveUnitId;
+      if (effectiveFrom) effectiveFilters.from = effectiveFrom;
+      if (effectiveTo) effectiveFilters.to = effectiveTo;
+      setAppliedFilters(effectiveFilters);
+      if (res.filters.from !== null && res.filters.to !== null) {
+        setFilterFrom(res.filters.from);
+        setFilterTo(res.filters.to);
+      }
       setLoadError(false);
     } catch (err) {
       if (seq !== seqRef.current) return;
@@ -164,14 +176,26 @@ export function VistaGlobalPanel() {
 
   const applyFilters = (event?: FormEvent) => {
     event?.preventDefault();
+    if ((filterFrom && !filterTo) || (!filterFrom && filterTo)) {
+      setFilterError('Indica Desde y Hasta.');
+      return;
+    }
     if (filterFrom && filterTo && filterFrom > filterTo) {
       setFilterError('La fecha Desde no puede ser posterior a Hasta.');
       return;
     }
     const next: AppliedFilters = {};
     if (filterUnit) next.unitId = filterUnit;
-    if (filterFrom) next.from = filterFrom;
-    if (filterTo) next.to = filterTo;
+    if (filterFrom && filterTo) {
+      next.from = filterFrom;
+      next.to = filterTo;
+    } else {
+      const range = defaultRange();
+      setFilterFrom(range.from);
+      setFilterTo(range.to);
+      next.from = range.from;
+      next.to = range.to;
+    }
     setSelectedUnitId(null);
     void loadOverview(next);
   };

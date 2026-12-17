@@ -4,6 +4,7 @@ import {
   FUEL_OVERVIEW_DEFAULT_DAYS,
   FUEL_OVERVIEW_MAX_DAYS,
   getTodayInTimezone,
+  isValidCalendarDate,
 } from '@geokontrol/core';
 
 export function iso(value: Date | string): string {
@@ -93,6 +94,9 @@ export function resolveFuelOverviewDateRange(options: {
       from: shiftCalendarDate(today, -(FUEL_OVERVIEW_DEFAULT_DAYS - 1)),
       to: today,
     };
+  }
+  if (!isValidCalendarDate(from!) || !isValidCalendarDate(to!)) {
+    fuelRangeError('Indica fechas válidas para Desde y Hasta.');
   }
   if (from! > to!) {
     fuelRangeError('La fecha Desde no puede ser posterior a Hasta.');

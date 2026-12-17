@@ -108,6 +108,12 @@ context:
 - Revisión rápida: fechas fijas en pruebas de integración de `overview` — verificado, se cambiaron a fechas relativas a `hoy` (patch).
 - Revisión rápida: `EXPERIENCE.md` y mockup siguen mencionando histórico completo en `Limpiar filtros` — ya registrado como diferido de UX/Sofía en `deferred-work.md` (defer).
 - Revisión rápida: cobertura de REQ-08 en la prueba unitaria es de forma de consulta y la integración de varios viajes verifica totales/cortes; la ventana de 90 s y cola de 20 se conservan por SQL y la suite E04 de reconciliación queda verde (low, aceptado).
+- Revisión `bmad-review` (adversarial, edge-case, verification-gap): `applyFilters` permitía fechas vacías o incompletas y no sincronizaba el rango efectivo — corregido en `VistaGlobalPanel.tsx` (patch).
+- Revisión `bmad-review`: `resolveFuelOverviewDateRange` no defendía fechas inválidas ante llamadas directas — añadida validación con `isValidCalendarDate` y pruebas unitarias (patch).
+- Revisión `bmad-review`: conexión devuelta al pool pese a fallo de rollback — `releaseError` en `withRepeatableReadReadOnly` (patch).
+- Revisión `bmad-review`: pruebas de snapshot no mutaban comparaciones, referencia ni `fuel_segment_trips`; acotación 366 derivada de la constante; prueba de reconciliación con geometrías idénticas y comentario de zona desactualizado — pruebas reforzadas con literales, mutaciones concurrentes y viajes con corte/distancias distintas (patch).
+- Revisión `bmad-review`: utilidades de fecha duplicadas, memoria en telemetría agrupada y cálculo CPU dentro de la transacción — sin defecto funcional demostrado; la constante web usa `FUEL_OVERVIEW_DEFAULT_DAYS` y el resto queda como riesgo residual no crítico.
+- Revisión `bmad-review`: documentos UX/mockup aún describen histórico completo — diferido ya registrado en `deferred-work.md` para UX/Sofía.
 
 ## Design Notes
 
