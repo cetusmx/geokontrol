@@ -3,7 +3,7 @@ title: 'Separar los esquemas de combustible por dominio'
 type: refactor
 ticket: 'story-separar-esquemas-de-combustible-por-dominio'
 created: '2026-12-16'
-status: built
+status: done
 baseline_revision: 'e3b2248aee3f136c94e968bf666c291aa7d62656'
 route: full
 route_source: auto

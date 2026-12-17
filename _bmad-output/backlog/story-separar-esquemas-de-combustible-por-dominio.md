@@ -54,3 +54,4 @@ Verify: el bloque de combustible sale de `schemas.ts` a su módulo de dominio si
 
 - Cambio mecánico de ubicación con reexport; no aprovechar para renombrar ni cambiar formas de DTO.
 - Si el build nota que otros dominios ya están listos para separarse, no ampliar el alcance sin ticket.
+- Decision: 2026-12-16 - cerrado en `done`. Verificación de esta corrida sobre `897ba24` (19:13–19:19 locales): `pnpm -r typecheck` limpio, `@geokontrol/core` 24/24, `@geokontrol/fuel` 17/17 y suite completa de API 352/352 (25 archivos) contra PostgreSQL 18 desechable en el puerto 55432. Se revisó el bloque de combustible movido a `packages/core/src/fuel.ts` y reexportado por `@geokontrol/core`, con `IsoDateTimeSchema` compartido en `iso-datetime.ts`; sin cambios en contrato HTTP, errores, API, web, pruebas ni dependencias, y superficie pública conservada; los retoques de fin de línea y plan quedaron en `897ba24`; sin diferidos nuevos.
