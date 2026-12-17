@@ -27,6 +27,7 @@ async function main(): Promise<void> {
       originSnapRadiusM: config.osrmOriginSnapRadiusM,
       destSnapRadiusM: config.osrmDestSnapRadiusM,
       timeoutMs: config.osrmTimeoutMs,
+      routingVersion: config.osrmRoutingVersion,
     },
     telemetryStream: {
       maxClients: config.telemetryStreamMaxClients,

@@ -20,7 +20,10 @@ async function segmentFreezeEligible(
   }
   const pending = await client.query<{ exists: boolean }>(
     `SELECT EXISTS (
-       SELECT 1 FROM fuel_segment_recalc_requests WHERE segment_id = $1
+       SELECT 1
+         FROM fuel_segment_recalc_requests
+        WHERE segment_id = $1
+          AND dead_lettered_at IS NULL
      ) AS exists`,
     [segment.id],
   );
@@ -72,7 +75,10 @@ export async function freezeEligibleSegments(
       WHERE s.status = 'cerrado'
         AND s.frozen_at IS NULL
         AND NOT EXISTS (
-          SELECT 1 FROM fuel_segment_recalc_requests r WHERE r.segment_id = s.id
+          SELECT 1
+            FROM fuel_segment_recalc_requests r
+           WHERE r.segment_id = s.id
+             AND r.dead_lettered_at IS NULL
         )
         AND (
           (

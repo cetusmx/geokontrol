@@ -1,4 +1,6 @@
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import fs from 'node:fs/promises';
+import path from 'node:path';
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { FastifyInstance } from 'fastify';
 import type { Pool } from 'pg';
 import {
@@ -614,9 +616,12 @@ describe.skipIf(!TEST_DB_URL)(
         attempts: number;
         last_error: string | null;
         delay_minutes: string;
+        dead_lettered_at: Date | null;
+        terminal_reason: string | null;
       }>(
         `SELECT reason, attempts, last_error,
-                EXTRACT(EPOCH FROM (next_attempt_at - requested_at)) / 60 AS delay_minutes
+                EXTRACT(EPOCH FROM (next_attempt_at - requested_at)) / 60 AS delay_minutes,
+                dead_lettered_at, terminal_reason
            FROM fuel_segment_recalc_requests WHERE segment_id = $1`,
         [segmentId],
       );
@@ -624,33 +629,86 @@ describe.skipIf(!TEST_DB_URL)(
         reason: 'reintento_osrm',
         attempts: 1,
         last_error: 'ruteo_no_disponible',
+        dead_lettered_at: null,
+        terminal_reason: null,
       });
       expect(Number(queueRow.rows[0]!.delay_minutes)).toBe(15);
 
-      // Reintentos fallidos consecutivos: 30, 60 y tope 60 minutos.
+      // Reintentos fallidos consecutivos: 30 y 60 minutos.
       for (const [expectedAttempts, expectedDelay] of [
         [2, 30],
         [3, 60],
-        [4, 60],
       ] as const) {
         const failedRetry = await reconcile({ segmentIds: [segmentId], includeFreeze: false });
         expect(failedRetry.statusCode, failedRetry.body).toBe(200);
         expect(failedRetry.json()).toMatchObject({ recalculated: 0, retried: 1 });
-        const retryRow = await pool.query<{ attempts: number; delay_minutes: string }>(
+        const retryRow = await pool.query<{
+          attempts: number;
+          delay_minutes: string;
+          dead_lettered_at: Date | null;
+          terminal_reason: string | null;
+        }>(
           `SELECT attempts,
-                  EXTRACT(EPOCH FROM (next_attempt_at - requested_at)) / 60 AS delay_minutes
+                  EXTRACT(EPOCH FROM (next_attempt_at - requested_at)) / 60 AS delay_minutes,
+                  dead_lettered_at, terminal_reason
              FROM fuel_segment_recalc_requests WHERE segment_id = $1`,
           [segmentId],
         );
         expect(retryRow.rows[0]!.attempts).toBe(expectedAttempts);
         expect(Number(retryRow.rows[0]!.delay_minutes)).toBe(expectedDelay);
+        expect(retryRow.rows[0]!.dead_lettered_at).toBeNull();
+        expect(retryRow.rows[0]!.terminal_reason).toBeNull();
       }
 
-      // Una solicitud pendiente bloquea el congelamiento.
-      const blockedFreeze = await reconcile({});
-      expect(blockedFreeze.statusCode, blockedFreeze.body).toBe(200);
-      expect(blockedFreeze.json()).toMatchObject({ frozen: 0 });
-      expect((await getSegmentSummary(segmentId)).frozenAt).toBeNull();
+      // El cuarto fallo consecutivo pasa a dead-letter terminal y emite el log.
+      const logs: Array<Record<string, unknown>> = [];
+      const logSpy = vi.spyOn(console, 'log').mockImplementation((line: unknown) => {
+        if (typeof line !== 'string') return;
+        try {
+          logs.push(JSON.parse(line) as Record<string, unknown>);
+        } catch {
+          // Ignora trazas que no sean JSON estructurado.
+        }
+      });
+      let fourthFailure;
+      try {
+        fourthFailure = await reconcile({ segmentIds: [segmentId], includeFreeze: false });
+      } finally {
+        logSpy.mockRestore();
+      }
+      expect(fourthFailure.statusCode, fourthFailure.body).toBe(200);
+      expect(fourthFailure.json()).toMatchObject({ recalculated: 0, retried: 1 });
+      const deadLetterRow = await pool.query<{
+        attempts: number;
+        last_error: string | null;
+        dead_lettered_at: Date | null;
+        terminal_reason: string | null;
+      }>(
+        `SELECT attempts, last_error, dead_lettered_at, terminal_reason
+           FROM fuel_segment_recalc_requests WHERE segment_id = $1`,
+        [segmentId],
+      );
+      expect(deadLetterRow.rows[0]).toMatchObject({
+        attempts: 4,
+        last_error: 'ruteo_no_disponible',
+        terminal_reason: 'ruteo_no_disponible',
+      });
+      expect(deadLetterRow.rows[0]!.dead_lettered_at).not.toBeNull();
+      expect(logs.filter((entry) => entry.event === 'fuel_reconcile_dead_letter')).toHaveLength(1);
+      const deadLetterLog = logs.find((entry) => entry.event === 'fuel_reconcile_dead_letter')!;
+      expect(deadLetterLog).toMatchObject({
+        segmentId,
+        attempts: 4,
+        terminalReason: 'ruteo_no_disponible',
+      });
+
+      // Los reintentos idénticos no agregaron versiones de comparación.
+      const comparisonsDuringRetries = await pool.query<{ count: number }>(
+        `SELECT count(*)::int AS count
+           FROM fuel_segment_comparisons WHERE segment_id = $1`,
+        [segmentId],
+      );
+      expect(comparisonsDuringRetries.rows[0]!.count).toBe(1);
 
       // 401 sin token interno.
       const unauthorized = await app.inject({
@@ -661,6 +719,7 @@ describe.skipIf(!TEST_DB_URL)(
       expect(unauthorized.statusCode).toBe(401);
       expect(unauthorized.json().code).toBe('UNAUTHORIZED');
 
+      // Un reintento explícito exitoso recupera el tramo y limpia la fila.
       env.osrmMockHandler = () => osrmOk(2500);
       const retried = await reconcile({ segmentIds: [segmentId], includeFreeze: false });
       expect(retried.statusCode, retried.body).toBe(200);
@@ -1227,8 +1286,11 @@ describe.skipIf(!TEST_DB_URL)(
       const oldTime = new Date(now - 5 * 3_600_000);
       await pool.query(
         `INSERT INTO fuel_segment_recalc_requests (
-           segment_id, reason, requested_at, next_attempt_at, attempts, last_error
-         ) VALUES ($1, 'reintento_osrm', $2, $2, 3, 'ruteo_no_disponible')`,
+           segment_id, reason, requested_at, next_attempt_at, attempts, last_error,
+           dead_lettered_at, terminal_reason
+         ) VALUES (
+           $1, 'reintento_osrm', $2, $2, 3, 'ruteo_no_disponible', $2, 'ruteo_no_disponible'
+         )`,
         [targetA, oldTime],
       );
 
@@ -1243,8 +1305,11 @@ describe.skipIf(!TEST_DB_URL)(
         last_error: string | null;
         requested_at: Date;
         next_attempt_at: Date;
+        dead_lettered_at: Date | null;
+        terminal_reason: string | null;
       }>(
-        `SELECT segment_id, reason, attempts, last_error, requested_at, next_attempt_at
+        `SELECT segment_id, reason, attempts, last_error, requested_at, next_attempt_at,
+                dead_lettered_at, terminal_reason
            FROM fuel_segment_recalc_requests
           WHERE segment_id = ANY($1::uuid[])
           ORDER BY segment_id`,
@@ -1257,6 +1322,8 @@ describe.skipIf(!TEST_DB_URL)(
         expect(row.reason).toBe('veredicto');
         expect(row.attempts).toBe(0);
         expect(row.last_error).toBeNull();
+        expect(row.dead_lettered_at).toBeNull();
+        expect(row.terminal_reason).toBeNull();
         expect(new Date(row.next_attempt_at).getTime()).toBe(
           new Date(row.requested_at).getTime(),
         );
@@ -1311,7 +1378,8 @@ describe.skipIf(!TEST_DB_URL)(
       await pool.query(
         `UPDATE fuel_segment_recalc_requests
             SET reason = 'reintento_osrm', attempts = 2, last_error = 'ruteo_no_disponible',
-                requested_at = $2, next_attempt_at = $2
+                requested_at = $2, next_attempt_at = $2,
+                dead_lettered_at = $2, terminal_reason = 'ruteo_no_disponible'
           WHERE segment_id = ANY($1::uuid[])`,
         [[targetA, targetB], oldTime],
       );
@@ -1339,8 +1407,11 @@ describe.skipIf(!TEST_DB_URL)(
         last_error: string | null;
         requested_at: Date;
         next_attempt_at: Date;
+        dead_lettered_at: Date | null;
+        terminal_reason: string | null;
       }>(
-        `SELECT segment_id, reason, attempts, last_error, requested_at, next_attempt_at
+        `SELECT segment_id, reason, attempts, last_error, requested_at, next_attempt_at,
+                dead_lettered_at, terminal_reason
            FROM fuel_segment_recalc_requests
           WHERE segment_id = ANY($1::uuid[])
           ORDER BY segment_id`,
@@ -1354,6 +1425,8 @@ describe.skipIf(!TEST_DB_URL)(
         expect(queueRow.reason).toBe('veredicto');
         expect(queueRow.attempts).toBe(0);
         expect(queueRow.last_error).toBeNull();
+        expect(queueRow.dead_lettered_at).toBeNull();
+        expect(queueRow.terminal_reason).toBeNull();
         expect(new Date(queueRow.next_attempt_at).getTime()).toBe(
           new Date(queueRow.requested_at).getTime(),
         );
@@ -1617,8 +1690,11 @@ describe.skipIf(!TEST_DB_URL)(
       const oldTime = new Date(now - 6 * 3_600_000);
       await pool.query(
         `INSERT INTO fuel_segment_recalc_requests (
-           segment_id, reason, requested_at, next_attempt_at, attempts, last_error
-         ) VALUES ($1, 'veredicto', $2, $2, 2, 'ruteo_no_disponible')`,
+           segment_id, reason, requested_at, next_attempt_at, attempts, last_error,
+           dead_lettered_at, terminal_reason
+         ) VALUES (
+           $1, 'veredicto', $2, $2, 2, 'ruteo_no_disponible', $2, 'ruteo_no_disponible'
+         )`,
         [affectedSeg, oldTime],
       );
 
@@ -1634,9 +1710,12 @@ describe.skipIf(!TEST_DB_URL)(
         last_error: string | null;
         requested_at: Date;
         next_attempt_at: Date;
+        dead_lettered_at: Date | null;
+        terminal_reason: string | null;
       }>(
         `SELECT r.segment_id, r.reason, r.attempts, r.last_error,
-                r.requested_at, r.next_attempt_at
+                r.requested_at, r.next_attempt_at,
+                r.dead_lettered_at, r.terminal_reason
            FROM fuel_segment_recalc_requests r
            JOIN fuel_segments s ON s.id = r.segment_id
           WHERE s.unit_id = $1`,
@@ -1648,6 +1727,8 @@ describe.skipIf(!TEST_DB_URL)(
       expect(row.reason).toBe('punto_atrasado');
       expect(row.attempts).toBe(0);
       expect(row.last_error).toBeNull();
+      expect(row.dead_lettered_at).toBeNull();
+      expect(row.terminal_reason).toBeNull();
       expect(new Date(row.next_attempt_at).getTime()).toBe(
         new Date(row.requested_at).getTime(),
       );
@@ -2288,6 +2369,453 @@ describe.skipIf(!TEST_DB_URL)(
       expect(new Date(queue.rows[0]!.next_attempt_at).getTime()).toBe(
         new Date(queue.rows[0]!.requested_at).getTime(),
       );
+    });
+
+    it('versiona la caché por OSRM_ROUTING_VERSION sin borrar filas viejas ni recalcular congelados (AD-57)', async () => {
+      const unitId = await makeUnit('R-VER1');
+      const base = futureBase(55);
+      const trip = await insertTrip({
+        unitId,
+        startedAt: at(base, 10),
+        closedAt: at(base, 50),
+      });
+      await insertVerdict(trip, 'incompleto');
+      await addPoint(unitId, at(base, 10), 21.1);
+      const p2 = await addPoint(unitId, at(base, 20), 21.11);
+      const p3 = await addPoint(unitId, at(base, 45), 21.13);
+
+      env.osrmMockHandler = () => osrmOk(1111);
+      await createLoad({
+        unitId,
+        liters: '20.00',
+        costMxn: '500.00',
+        isFull: true,
+        occurredAt: at(base, 0).toISOString(),
+      });
+      const closing = await createLoad({
+        unitId,
+        liters: '20.00',
+        costMxn: '500.00',
+        isFull: true,
+        occurredAt: at(base, 60).toISOString(),
+      });
+      expect(closing.statusCode, closing.body).toBe(201);
+      const segmentId = (closing.json() as FuelLoadDetail).load.segmentId!;
+
+      const v1Cache = await pool.query<{ routing_version: string; distance_m: number }>(
+        `SELECT routing_version, distance_m
+           FROM fuel_gap_estimates
+          WHERE from_point_id = $1 AND to_point_id = $2`,
+        [p2, p3],
+      );
+      expect(v1Cache.rows).toEqual([{ routing_version: 'v1', distance_m: 1111 }]);
+
+      let v2Calls = 0;
+      const osrmV2 = {
+        async route() {
+          v2Calls += 1;
+          return { outcome: 'ruta_disponible' as const, distanceMeters: 2222 };
+        },
+      };
+      const v2Result = await reconcileFuel(
+        pool,
+        osrmV2,
+        { segmentIds: [segmentId], includeFreeze: false },
+        new Date(),
+        { routingVersion: 'v2' },
+      );
+      expect(v2Result).toMatchObject({ recalculated: 1, retried: 0 });
+      expect(v2Calls).toBe(1);
+      const cacheAfterV2 = await pool.query<{
+        routing_version: string;
+        outcome: string;
+        distance_m: number;
+      }>(
+        `SELECT routing_version, outcome, distance_m
+           FROM fuel_gap_estimates
+          WHERE from_point_id = $1 AND to_point_id = $2
+          ORDER BY routing_version`,
+        [p2, p3],
+      );
+      expect(cacheAfterV2.rows).toEqual([
+        { routing_version: 'v1', outcome: 'ruta_disponible', distance_m: 1111 },
+        { routing_version: 'v2', outcome: 'ruta_disponible', distance_m: 2222 },
+      ]);
+      const v2Detail = await getSegmentDetail(segmentId);
+      expect(v2Detail.trips[0]!.distanceEstimatedM).toBe(2222);
+
+      await pool.query(`UPDATE trip_verdicts SET frozen_at = now() WHERE trip_id = $1`, [trip]);
+      const frozenResult = await reconcileFuel(
+        pool,
+        osrmV2,
+        { segmentIds: [segmentId] },
+        new Date(),
+        { routingVersion: 'v2' },
+      );
+      expect(frozenResult.frozen).toBeGreaterThanOrEqual(1);
+      const beforeV3 = await getSegmentDetail(segmentId);
+      expect(beforeV3.segment.frozenAt).not.toBeNull();
+
+      let v3Calls = 0;
+      const osrmV3 = {
+        async route() {
+          v3Calls += 1;
+          return { outcome: 'ruta_disponible' as const, distanceMeters: 3333 };
+        },
+      };
+      const frozenAttempt = await reconcileFuel(
+        pool,
+        osrmV3,
+        { segmentIds: [segmentId], includeFreeze: false },
+        new Date(),
+        { routingVersion: 'v3' },
+      );
+      expect(frozenAttempt).toMatchObject({ recalculated: 0, retried: 0 });
+      expect(v3Calls).toBe(0);
+      const afterV3 = await getSegmentDetail(segmentId);
+      expect(afterV3.trips[0]!.distanceEstimatedM).toBe(2222);
+      expect(afterV3.segment.comparison).toEqual(beforeV3.segment.comparison);
+      const cacheAfterV3 = await pool.query<{ routing_version: string }>(
+        `SELECT routing_version
+           FROM fuel_gap_estimates
+          WHERE from_point_id = $1 AND to_point_id = $2
+          ORDER BY routing_version`,
+        [p2, p3],
+      );
+      expect(cacheAfterV3.rows.map((row) => row.routing_version)).toEqual(['v1', 'v2']);
+    });
+
+    it('un reintento idéntico no agrega versión de comparación y un cambio de datos sí la agrega (AD-57)', async () => {
+      const unitId = await makeUnit('R-VCHG', '8.20');
+      const base = futureBase(58);
+      const trip = await insertTrip({
+        unitId,
+        startedAt: at(base, 10),
+        closedAt: at(base, 50),
+      });
+      await insertVerdict(trip, 'incompleto');
+      await addPoint(unitId, at(base, 10), 21.1);
+      await addPoint(unitId, at(base, 20), 21.11);
+      await addPoint(unitId, at(base, 45), 21.13);
+      env.osrmMockHandler = () => Promise.resolve(new Response('{}', { status: 500 }));
+
+      await createLoad({
+        unitId,
+        liters: '20.00',
+        costMxn: '500.00',
+        isFull: true,
+        occurredAt: at(base, 0).toISOString(),
+      });
+      const closing = await createLoad({
+        unitId,
+        liters: '20.00',
+        costMxn: '500.00',
+        isFull: true,
+        occurredAt: at(base, 60).toISOString(),
+      });
+      expect(closing.statusCode, closing.body).toBe(201);
+      const segmentId = (closing.json() as FuelLoadDetail).load.segmentId!;
+
+      const v1 = await pool.query<{
+        version: number;
+        is_current: boolean;
+        reference_l100km: string;
+        is_complete: boolean;
+      }>(
+        `SELECT version, is_current, reference_l100km, is_complete
+           FROM fuel_segment_comparisons
+          WHERE segment_id = $1 ORDER BY version`,
+        [segmentId],
+      );
+      expect(v1.rows).toEqual([
+        { version: 1, is_current: true, reference_l100km: '8.20', is_complete: false },
+      ]);
+
+      // Mismo fallo y misma comparación: no debe agregar versión.
+      const retry1 = await reconcile({ segmentIds: [segmentId], includeFreeze: false });
+      expect(retry1.statusCode, retry1.body).toBe(200);
+      expect(retry1.json()).toMatchObject({ recalculated: 0, retried: 1 });
+      const sameComparison = await pool.query<{ version: number; is_current: boolean }>(
+        `SELECT version, is_current FROM fuel_segment_comparisons
+          WHERE segment_id = $1 ORDER BY version`,
+        [segmentId],
+      );
+      expect(sameComparison.rows).toEqual([{ version: 1, is_current: true }]);
+
+      // Cambia la referencia: el reintento sí versiona con is_current coherente.
+      await pool.query(`UPDATE units SET fuel_reference_l100km = '9.50' WHERE id = $1`, [unitId]);
+      const retry2 = await reconcile({ segmentIds: [segmentId], includeFreeze: false });
+      expect(retry2.statusCode, retry2.body).toBe(200);
+      expect(retry2.json()).toMatchObject({ recalculated: 0, retried: 1 });
+      const changed = await pool.query<{
+        version: number;
+        is_current: boolean;
+        reference_l100km: string;
+      }>(
+        `SELECT version, is_current, reference_l100km
+           FROM fuel_segment_comparisons
+          WHERE segment_id = $1 ORDER BY version`,
+        [segmentId],
+      );
+      expect(changed.rows).toEqual([
+        { version: 1, is_current: false, reference_l100km: '8.20' },
+        { version: 2, is_current: true, reference_l100km: '9.50' },
+      ]);
+    });
+
+    it('un dead-letter no bloquea el congelamiento y conserva el tramo incompleto (AD-57)', async () => {
+      const { segmentId, tripId } = await insertGappedSegment('R-DLF1', 61);
+      env.osrmMockHandler = () => Promise.resolve(new Response('{}', { status: 500 }));
+      const logs: Array<Record<string, unknown>> = [];
+      const logSpy = vi.spyOn(console, 'log').mockImplementation((line: unknown) => {
+        if (typeof line !== 'string') return;
+        try {
+          logs.push(JSON.parse(line) as Record<string, unknown>);
+        } catch {
+          // Ignora trazas que no sean JSON estructurado.
+        }
+      });
+      try {
+        for (let attempt = 1; attempt <= 4; attempt += 1) {
+          const res = await reconcile({ segmentIds: [segmentId], includeFreeze: false });
+          expect(res.statusCode, res.body).toBe(200);
+          expect(res.json()).toMatchObject({ recalculated: 0, retried: 1 });
+        }
+      } finally {
+        logSpy.mockRestore();
+      }
+      expect(logs.filter((entry) => entry.event === 'fuel_reconcile_dead_letter')).toHaveLength(1);
+
+      const deadRow = await pool.query<{
+        attempts: number;
+        dead_lettered_at: Date | null;
+        terminal_reason: string | null;
+      }>(
+        `SELECT attempts, dead_lettered_at, terminal_reason
+           FROM fuel_segment_recalc_requests WHERE segment_id = $1`,
+        [segmentId],
+      );
+      expect(deadRow.rows[0]).toMatchObject({
+        attempts: 4,
+        terminal_reason: 'ruteo_no_disponible',
+      });
+      expect(deadRow.rows[0]!.dead_lettered_at).not.toBeNull();
+
+      await pool.query(`UPDATE trip_verdicts SET frozen_at = now() WHERE trip_id = $1`, [tripId]);
+      // Aísla la pasada de solicitudes vencidas o backfill de pruebas previas.
+      await pool.query(
+        `UPDATE fuel_segment_recalc_requests
+            SET next_attempt_at = now() + interval '1 day'
+          WHERE segment_id <> $1 AND dead_lettered_at IS NULL`,
+        [segmentId],
+      );
+      await pool.query(
+        `UPDATE fuel_segments
+            SET calculated_at = now()
+          WHERE status = 'cerrado'
+            AND frozen_at IS NULL
+            AND calculated_at IS NULL
+            AND id <> $1`,
+        [segmentId],
+      );
+      const freezePass = await reconcile({});
+      expect(freezePass.statusCode, freezePass.body).toBe(200);
+      expect(freezePass.json()).toMatchObject({ recalculated: 0, retried: 0 });
+      const frozen = await getSegmentDetail(segmentId);
+      expect(frozen.segment.frozenAt).not.toBeNull();
+      expect(frozen.segment.completeness).toBe('incompleto');
+      expect(
+        frozen.segment.incompleteReasons.some((reason) => reason.code === 'hueco_sin_estimar'),
+      ).toBe(true);
+      expect(frozen.trips[0]!.unestimatedGaps).toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({ reason: 'ruteo_no_disponible' }),
+        ]),
+      );
+
+      // La fila dead-letter se conserva como evidencia y un congelado no se reabre
+      // ni siquiera con el UPDATE del runbook restringido a no congelados.
+      await pool.query(
+        `UPDATE fuel_segment_recalc_requests r
+            SET dead_lettered_at = NULL,
+                terminal_reason = NULL,
+                attempts = 0,
+                reason = 'reintento_osrm',
+                requested_at = now(),
+                next_attempt_at = now(),
+                last_error = NULL
+          WHERE r.segment_id = $1
+            AND r.dead_lettered_at IS NOT NULL
+            AND EXISTS (
+              SELECT 1 FROM fuel_segments s
+               WHERE s.id = r.segment_id AND s.frozen_at IS NULL
+            )`,
+        [segmentId],
+      );
+      const stillDead = await pool.query<{
+        attempts: number;
+        dead_lettered_at: Date | null;
+        terminal_reason: string | null;
+      }>(
+        `SELECT attempts, dead_lettered_at, terminal_reason
+           FROM fuel_segment_recalc_requests WHERE segment_id = $1`,
+        [segmentId],
+      );
+      expect(stillDead.rows[0]).toMatchObject({
+        attempts: 4,
+        terminal_reason: 'ruteo_no_disponible',
+      });
+      expect(stillDead.rows[0]!.dead_lettered_at).not.toBeNull();
+    });
+
+    it('el runbook reencola un dead-letter no congelado tras corregir OSRM (AD-57)', async () => {
+      const { segmentId } = await insertGappedSegment('R-DLF2', 63);
+      const oldTime = new Date(Date.now() - 3_600_000);
+      await pool.query(
+        `INSERT INTO fuel_segment_recalc_requests (
+           segment_id, reason, requested_at, next_attempt_at, attempts, last_error,
+           dead_lettered_at, terminal_reason
+         ) VALUES (
+           $1, 'reintento_osrm', $2, $2, 4, 'ruteo_no_disponible', $2, 'ruteo_no_disponible'
+         )`,
+        [segmentId, oldTime],
+      );
+      await pool.query(
+        `UPDATE fuel_segment_recalc_requests r
+            SET dead_lettered_at = NULL,
+                terminal_reason = NULL,
+                attempts = 0,
+                reason = 'reintento_osrm',
+                requested_at = now(),
+                next_attempt_at = now(),
+                last_error = NULL
+          WHERE r.segment_id = $1
+            AND r.dead_lettered_at IS NOT NULL
+            AND EXISTS (
+              SELECT 1 FROM fuel_segments s
+               WHERE s.id = r.segment_id AND s.frozen_at IS NULL
+            )`,
+        [segmentId],
+      );
+      const requeued = await pool.query<{
+        attempts: number;
+        reason: string;
+        dead_lettered_at: Date | null;
+      }>(
+        `SELECT attempts, reason, dead_lettered_at
+           FROM fuel_segment_recalc_requests WHERE segment_id = $1`,
+        [segmentId],
+      );
+      expect(requeued.rows).toEqual([
+        { attempts: 0, reason: 'reintento_osrm', dead_lettered_at: null },
+      ]);
+
+      await pool.query(
+        `UPDATE fuel_segment_recalc_requests
+            SET next_attempt_at = now() + interval '1 day'
+          WHERE segment_id <> $1 AND dead_lettered_at IS NULL`,
+        [segmentId],
+      );
+      await pool.query(
+        `UPDATE fuel_segments
+            SET calculated_at = now()
+          WHERE status = 'cerrado'
+            AND frozen_at IS NULL
+            AND calculated_at IS NULL
+            AND id <> $1`,
+        [segmentId],
+      );
+      env.osrmMockHandler = () => osrmOk(1800);
+      const recovered = await reconcile({});
+      expect(recovered.statusCode, recovered.body).toBe(200);
+      expect(recovered.json()).toMatchObject({ recalculated: 1, retried: 0 });
+      const detail = await getSegmentDetail(segmentId);
+      expect(detail.trips[0]!.distanceEstimatedM).toBeGreaterThan(0);
+      const cleared = await pool.query(
+        `SELECT 1 FROM fuel_segment_recalc_requests WHERE segment_id = $1`,
+        [segmentId],
+      );
+      expect(cleared.rows).toHaveLength(0);
+    });
+
+    it('la migración 202612160002 es reversible, deduplica versiones en down y actualiza el trigger (AD-57)', async () => {
+      const migrationSql = await fs.readFile(
+        path.resolve(
+          import.meta.dirname,
+          '../../../../infra/migrations/202612160002_fuel_reconciliation_cache_dead_letter.sql',
+        ),
+        'utf8',
+      );
+      const upMarker = '-- migrate:up';
+      const downMarker = '-- migrate:down';
+      const upSql = migrationSql.slice(
+        migrationSql.indexOf(upMarker) + upMarker.length,
+        migrationSql.indexOf(downMarker),
+      );
+      const downSql = migrationSql.slice(migrationSql.indexOf(downMarker) + downMarker.length);
+      const fromId = '01950000-0000-7000-8000-00000000a001';
+      const toId = '01950000-0000-7000-8000-00000000a002';
+
+      const client = await pool.connect();
+      try {
+        await client.query('BEGIN');
+        await client.query(
+          `INSERT INTO fuel_gap_estimates (
+             routing_version, from_point_id, from_origin_time, to_point_id, to_origin_time,
+             from_lat, from_lng, to_lat, to_lng, outcome, distance_m, estimated_at
+           ) VALUES
+             ('v1', $1, '2026-12-15T10:00:00Z', $2, '2026-12-15T10:10:00Z',
+              21.100000, -101.620000, 21.110000, -101.620000,
+              'ruta_disponible', 1111, '2026-12-15T10:20:00Z'),
+             ('v2', $1, '2026-12-15T10:00:00Z', $2, '2026-12-15T10:10:00Z',
+              21.100000, -101.620000, 21.110000, -101.620000,
+              'ruta_disponible', 2222, '2026-12-16T10:20:00Z')`,
+          [fromId, toId],
+        );
+
+        await client.query(downSql);
+        const dedup = await client.query<{ count: number; distance_m: number }>(
+          `SELECT count(*)::int AS count, min(distance_m)::int AS distance_m
+             FROM fuel_gap_estimates
+            WHERE from_point_id = $1 AND to_point_id = $2`,
+          [fromId, toId],
+        );
+        expect(dedup.rows[0]).toEqual({ count: 1, distance_m: 2222 });
+        const downColumns = await client.query<{ column_name: string }>(
+          `SELECT column_name
+             FROM information_schema.columns
+            WHERE table_name IN ('fuel_gap_estimates', 'fuel_segment_recalc_requests')
+              AND column_name IN ('routing_version', 'dead_lettered_at', 'terminal_reason')`,
+        );
+        expect(downColumns.rows).toHaveLength(0);
+        const downTrigger = await client.query<{ definition: string }>(
+          `SELECT pg_get_functiondef('trip_verdicts_fuel_enqueue()'::regprocedure) AS definition`,
+        );
+        expect(downTrigger.rows[0]!.definition).not.toContain('dead_lettered_at');
+
+        await client.query(upSql);
+        const upColumns = await client.query<{ column_name: string }>(
+          `SELECT column_name
+             FROM information_schema.columns
+            WHERE table_name IN ('fuel_gap_estimates', 'fuel_segment_recalc_requests')
+              AND column_name IN ('routing_version', 'dead_lettered_at', 'terminal_reason')`,
+        );
+        expect(upColumns.rows.map((row) => row.column_name).sort()).toEqual([
+          'dead_lettered_at',
+          'routing_version',
+          'terminal_reason',
+        ]);
+        const upTrigger = await client.query<{ definition: string }>(
+          `SELECT pg_get_functiondef('trip_verdicts_fuel_enqueue()'::regprocedure) AS definition`,
+        );
+        expect(upTrigger.rows[0]!.definition).toContain('dead_lettered_at');
+        await client.query('ROLLBACK');
+      } catch (error) {
+        await client.query('ROLLBACK').catch(() => undefined);
+        throw error;
+      } finally {
+        client.release();
+      }
     });
   },
 );

@@ -7,11 +7,13 @@ import {
   computeAccumulatedConsumption,
   computeFleetContext,
   computeSegmentComparison,
+  decideFuelGapRetry,
   deriveUnitSegments,
   detectTripGaps,
   distributeAttribution,
   fuelGapPairKey,
   l100kmToKmPerL,
+  resolveFuelRoutingVersion,
   type FuelGapCacheEntry,
   type FuelPoint,
   type SegmentLoadInput,
@@ -538,6 +540,22 @@ describe('E04-S3 @geokontrol/fuel — huecos, estimación y comparación', () =>
     expect(
       failed.unestimatedGaps.filter((gap) => gap.reason === 'ruteo_no_disponible').length,
     ).toBeGreaterThanOrEqual(2);
+  });
+
+  it('resuelve la versión de ruteo (default v1) y decide reintentos 15/30/60 hasta dead-letter', () => {
+    expect(resolveFuelRoutingVersion(undefined)).toBe('v1');
+    expect(resolveFuelRoutingVersion('  ')).toBe('v1');
+    expect(resolveFuelRoutingVersion(' v2 ')).toBe('v2');
+
+    expect(decideFuelGapRetry(0)).toEqual({ attempts: 1, waitMinutes: 15, deadLetter: false });
+    expect(decideFuelGapRetry(1)).toEqual({ attempts: 2, waitMinutes: 30, deadLetter: false });
+    expect(decideFuelGapRetry(2)).toEqual({ attempts: 3, waitMinutes: 60, deadLetter: false });
+    expect(decideFuelGapRetry(3)).toEqual({ attempts: 4, waitMinutes: null, deadLetter: true });
+    expect(decideFuelGapRetry(4, true)).toEqual({
+      attempts: 4,
+      waitMinutes: null,
+      deadLetter: true,
+    });
   });
 
   it('calcula consumo, desviación y motivos de la comparación vigente', () => {

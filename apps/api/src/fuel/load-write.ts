@@ -42,20 +42,25 @@ async function attemptSyncRecalculation(
   osrm: FuelOsrmClient,
   failureReason: 'carga' | 'correccion',
   osrmTimeoutMs?: number,
+  routingVersion?: string,
 ): Promise<void> {
   if (segmentIds.length === 0) return;
   // El presupuesto síncrono cuenta desde el intento, incluida la espera por
   // la conexión dedicada donde se intenta el lock del servidor (`AD-56`).
   const budget = createFuelBudget(FUEL_SYNC_RECALC_BUDGET_MS);
   try {
+    // La captura/corrección es una señal nueva: limpia un eventual dead-letter
+    // previo y reinicia `attempts` antes de intentar el recálculo (AD-57).
+    await enqueueDeferredRecalc(pool, segmentIds, failureReason);
     await withFuelReconcileServerLock(
       pool,
-      () => enqueueDeferredRecalc(pool, segmentIds, failureReason),
+      () => undefined,
       async () => {
         await recalculateSegments(pool, [...segmentIds], osrm, {
           failureReason,
           budget,
           osrmTimeoutMs,
+          routingVersion,
         });
       },
     );
@@ -74,6 +79,7 @@ export async function createFuelLoad(
     request: CreateFuelLoadRequest;
     osrm: FuelOsrmClient;
     osrmTimeoutMs?: number;
+    routingVersion?: string;
   },
 ): Promise<FuelLoadDetail> {
   const { actor, request } = input;
@@ -138,6 +144,7 @@ export async function createFuelLoad(
     input.osrm,
     'carga',
     input.osrmTimeoutMs,
+    input.routingVersion,
   );
   return loadFuelLoadDetail(pool, result.id);
 }
@@ -378,6 +385,7 @@ export async function updateFuelLoad(
     request: UpdateFuelLoadRequest;
     osrm: FuelOsrmClient;
     osrmTimeoutMs?: number;
+    routingVersion?: string;
   },
 ): Promise<FuelLoadDetail> {
   const { loadId, actor, request } = input;
@@ -506,6 +514,7 @@ export async function updateFuelLoad(
       input.osrm,
       'correccion',
       input.osrmTimeoutMs,
+      input.routingVersion,
     );
   }
   return loadFuelLoadDetail(pool, loadId);

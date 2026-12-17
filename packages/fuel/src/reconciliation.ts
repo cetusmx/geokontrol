@@ -1,3 +1,49 @@
+import {
+  FUEL_GAP_MAX_ATTEMPTS,
+  FUEL_GAP_RETRY_MAX_MINUTES,
+  FUEL_GAP_RETRY_MINUTES,
+} from '@geokontrol/core';
+
+export const DEFAULT_FUEL_ROUTING_VERSION = 'v1';
+
+/**
+ * Versión vigente de la caché de huecos (`AD-57`): vacío o ausente usa `v1`.
+ */
+export function resolveFuelRoutingVersion(raw: string | null | undefined): string {
+  const value = raw?.trim();
+  return value !== undefined && value.length > 0 ? value : DEFAULT_FUEL_ROUTING_VERSION;
+}
+
+export interface FuelGapRetryDecision {
+  attempts: number;
+  waitMinutes: number | null;
+  deadLetter: boolean;
+}
+
+/**
+ * Decide el siguiente estado de la cola ante `ruteo_no_disponible`
+ * (`AD-57`): esperas 15/30/60 y dead-letter terminal en el cuarto fallo
+ * consecutivo (inicial más tres reintentos).
+ */
+export function decideFuelGapRetry(
+  previousAttempts: number,
+  alreadyDeadLettered = false,
+): FuelGapRetryDecision {
+  if (alreadyDeadLettered) {
+    return { attempts: FUEL_GAP_MAX_ATTEMPTS, waitMinutes: null, deadLetter: true };
+  }
+  const normalized = Number.isFinite(previousAttempts)
+    ? Math.max(0, Math.floor(previousAttempts))
+    : 0;
+  const attempts = Math.min(normalized + 1, FUEL_GAP_MAX_ATTEMPTS);
+  if (attempts >= FUEL_GAP_MAX_ATTEMPTS) {
+    return { attempts: FUEL_GAP_MAX_ATTEMPTS, waitMinutes: null, deadLetter: true };
+  }
+  const index = Math.min(attempts - 1, FUEL_GAP_RETRY_MINUTES.length - 1);
+  const waitMinutes = Math.min(FUEL_GAP_RETRY_MINUTES[index]!, FUEL_GAP_RETRY_MAX_MINUTES);
+  return { attempts, waitMinutes, deadLetter: false };
+}
+
 export interface FuelReconciliationQueryable {
   query<T = Record<string, unknown>>(
     text: string,
@@ -9,7 +55,8 @@ export interface FuelReconciliationQueryable {
  * Gancho posterior al recálculo del veredicto de un punto atrasado
  * (`E04-REQ-53`, `AD-50`): coalesce una solicitud `punto_atrasado` por tramo
  * cerrado no congelado de la unidad cuyo intervalo y un viaje contienen la hora
- * del punto. Se llama en la misma transacción que el veredicto.
+ * del punto. Se llama en la misma transacción que el veredicto. Una señal nueva
+ * limpia el estado dead-letter y reinicia `attempts` (`AD-57`).
  */
 export async function enqueueFuelRecalcForPoint(
   client: FuelReconciliationQueryable,
@@ -40,7 +87,9 @@ export async function enqueueFuelRecalcForPoint(
        requested_at = now(),
        next_attempt_at = now(),
        attempts = 0,
-       last_error = NULL`,
+       last_error = NULL,
+       dead_lettered_at = NULL,
+       terminal_reason = NULL`,
     [options.unitId, options.originTime],
   );
   return result.rowCount ?? 0;

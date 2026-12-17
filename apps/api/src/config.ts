@@ -1,4 +1,5 @@
 import path from 'node:path';
+import { resolveFuelRoutingVersion } from '@geokontrol/fuel';
 
 export interface ApiConfig {
   databaseUrl: string;
@@ -12,6 +13,7 @@ export interface ApiConfig {
   osrmOriginSnapRadiusM: number;
   osrmDestSnapRadiusM: number;
   osrmTimeoutMs: number;
+  osrmRoutingVersion: string;
   internalApiToken: string;
   telemetryStreamMaxClients: number;
   telemetryStreamPollMs: number;
@@ -42,6 +44,7 @@ export function loadApiConfig(env: NodeJS.ProcessEnv = process.env): ApiConfig {
     osrmOriginSnapRadiusM: parsePositiveInt(env.OSRM_ORIGIN_SNAP_RADIUS_M, 500),
     osrmDestSnapRadiusM: parsePositiveInt(env.OSRM_DEST_SNAP_RADIUS_M, 2000),
     osrmTimeoutMs: parsePositiveInt(env.OSRM_TIMEOUT_MS, 3000),
+    osrmRoutingVersion: resolveFuelRoutingVersion(env.OSRM_ROUTING_VERSION),
     internalApiToken: env.INTERNAL_API_TOKEN ?? '',
     telemetryStreamMaxClients: parsePositiveInt(env.TELEMETRY_STREAM_MAX_CLIENTS, 20),
     telemetryStreamPollMs: parsePositiveInt(env.TELEMETRY_STREAM_POLL_MS, 2000),

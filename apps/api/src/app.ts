@@ -9,6 +9,7 @@ import {
 } from 'fastify-type-provider-zod';
 import type { Pool } from 'pg';
 import { AppError, ERROR_CODES } from '@geokontrol/core';
+import { resolveFuelRoutingVersion } from '@geokontrol/fuel';
 import { authPlugin } from './auth/plugin.js';
 import { authRoutes } from './auth/routes.js';
 import { adminUsersRoutes } from './admin/users-routes.js';
@@ -38,6 +39,7 @@ export interface BuildAppOptions {
     originSnapRadiusM?: number;
     destSnapRadiusM?: number;
     timeoutMs?: number;
+    routingVersion?: string;
     fetch?: typeof fetch;
   };
   /** Tope y tiempos del flujo en vivo; las pruebas los acortan. */
@@ -220,6 +222,9 @@ export async function buildApp(options: BuildAppOptions): Promise<FastifyInstanc
     appTimezone: options.appTimezone || process.env.APP_TIMEZONE || 'America/Mexico_City',
     osrmClient,
     osrmTimeoutMs,
+    osrmRoutingVersion: resolveFuelRoutingVersion(
+      options.osrm?.routingVersion ?? process.env.OSRM_ROUTING_VERSION,
+    ),
   });
 
   await app.register(telemetryRoutes, {

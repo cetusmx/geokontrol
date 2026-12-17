@@ -5,7 +5,7 @@ import {
   type ReconcileFuelRequest,
   type ReconcileFuelResponse,
 } from '@geokontrol/core';
-import { FuelRouteDeadlineError } from '@geokontrol/fuel';
+import { FuelRouteDeadlineError, resolveFuelRoutingVersion } from '@geokontrol/fuel';
 import {
   loadSegmentRowForRecalc,
   readSegmentPieces,
@@ -16,6 +16,7 @@ import { writeSegmentReconciliation } from './reconciliation-write.js';
 import { freezeEligibleSegments } from './reconciliation-freeze.js';
 import { createFuelBudget, type FuelBudget } from './reconciliation-budget.js';
 import { withFuelReconcileServerLock } from './reconciliation-lock.js';
+import type { FuelReconcileLog } from './reconciliation-log.js';
 
 const DEFAULT_OSRM_TIMEOUT_MS = 3_000;
 
@@ -28,12 +29,15 @@ export async function recalculateSegment(
     breaker?: FuelRouteBreaker;
     budget?: FuelBudget;
     osrmTimeoutMs?: number;
+    routingVersion?: string;
+    log?: FuelReconcileLog;
   } = {},
 ): Promise<'recalculated' | 'retried' | 'skipped' | 'abandoned'> {
   const now = options.now ?? new Date();
   const breaker = options.breaker ?? { unavailable: false };
   const budget = options.budget;
   const osrmTimeoutMs = options.osrmTimeoutMs ?? DEFAULT_OSRM_TIMEOUT_MS;
+  const routingVersion = resolveFuelRoutingVersion(options.routingVersion);
   const id = segmentId.toLowerCase();
 
   if (budget?.expired()) return 'abandoned';
@@ -67,6 +71,7 @@ export async function recalculateSegment(
       breaker,
       budget,
       osrmTimeoutMs,
+      routingVersion,
     });
   } catch (error) {
     if (error instanceof FuelRouteDeadlineError) return 'abandoned';
@@ -88,7 +93,9 @@ export async function recalculateSegment(
     routeUnavailable,
     signalSnapshotAt,
     now,
+    routingVersion,
     budget,
+    log: options.log,
   });
 }
 
@@ -134,7 +141,9 @@ async function upsertRecalcRequest(
          requested_at = now(),
          next_attempt_at = now(),
          attempts = 0,
-         last_error = EXCLUDED.last_error`,
+         last_error = EXCLUDED.last_error,
+         dead_lettered_at = NULL,
+         terminal_reason = NULL`,
       [segmentId, reason, lastError],
     );
 }
@@ -169,6 +178,8 @@ export async function recalculateSegments(
     failureReason?: 'carga' | 'correccion';
     budget?: FuelBudget;
     osrmTimeoutMs?: number;
+    routingVersion?: string;
+    log?: FuelReconcileLog;
   } = {},
 ): Promise<RecalculateSegmentsResult> {
   const result: RecalculateSegmentsResult = {
@@ -194,6 +205,8 @@ export async function recalculateSegments(
         breaker,
         budget,
         osrmTimeoutMs: options.osrmTimeoutMs,
+        routingVersion: options.routingVersion,
+        log: options.log,
       });
       if (outcome === 'recalculated') result.recalculated += 1;
       else if (outcome === 'retried') result.retried += 1;
@@ -223,6 +236,7 @@ async function selectReconcileBatch(pool: Pool, now: Date): Promise<string[]> {
        FROM fuel_segment_recalc_requests r
        JOIN fuel_segments s ON s.id = r.segment_id
       WHERE r.next_attempt_at <= $1
+        AND r.dead_lettered_at IS NULL
         AND s.status = 'cerrado'
         AND s.frozen_at IS NULL
       ORDER BY r.next_attempt_at ASC, r.segment_id ASC
@@ -239,6 +253,12 @@ async function selectReconcileBatch(pool: Pool, now: Date): Promise<string[]> {
         AND s.frozen_at IS NULL
         AND s.calculated_at IS NULL
         AND NOT (s.id = ANY($1::uuid[]))
+        AND NOT EXISTS (
+          SELECT 1
+            FROM fuel_segment_recalc_requests r
+           WHERE r.segment_id = s.id
+             AND r.dead_lettered_at IS NOT NULL
+        )
       ORDER BY s.closed_at ASC, s.id ASC
       LIMIT $2`,
     [ids, remaining],
@@ -252,7 +272,12 @@ export async function reconcileFuel(
   osrm: FuelOsrmClient,
   request: ReconcileFuelRequest,
   now = new Date(),
-  options: { budgetMs?: number; osrmTimeoutMs?: number } = {},
+  options: {
+    budgetMs?: number;
+    osrmTimeoutMs?: number;
+    routingVersion?: string;
+    log?: FuelReconcileLog;
+  } = {},
 ): Promise<ReconcileFuelResponse> {
   const zero: ReconcileFuelResponse = {
     recalculated: 0,
@@ -279,6 +304,8 @@ export async function reconcileFuel(
         breaker,
         budget,
         osrmTimeoutMs: options.osrmTimeoutMs,
+        routingVersion: options.routingVersion,
+        log: options.log,
       });
 
       if (explicit && recalculated.unprocessed.length > 0) {

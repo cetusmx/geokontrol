@@ -10,6 +10,7 @@ import {
   deriveUnitSegments,
   type SegmentLoadInput,
 } from '@geokontrol/fuel';
+import { loadApiConfig } from '../src/config.js';
 import { validatePhoto } from '../src/fuel/photo.js';
 
 const DAY = new Date('2026-12-15T12:00:00.000Z');
@@ -132,6 +133,13 @@ describe('E04-S1 combustible — reglas puras y validación', () => {
     expect(assignment.get('mid')?.segmentId).toBe('seg-1');
     expect(assignment.get('close')?.segmentId).toBe('seg-1');
     expect(assignment.get('after')?.segmentId).toBe('seg-2');
+  });
+
+  it('lee OSRM_ROUTING_VERSION con default v1 (AD-57)', () => {
+    const base = { DATABASE_URL: 'postgres://user:pass@localhost/db' };
+    expect(loadApiConfig(base).osrmRoutingVersion).toBe('v1');
+    expect(loadApiConfig({ ...base, OSRM_ROUTING_VERSION: 'v2' }).osrmRoutingVersion).toBe('v2');
+    expect(loadApiConfig({ ...base, OSRM_ROUTING_VERSION: '   ' }).osrmRoutingVersion).toBe('v1');
   });
 
   it('valida firma mágica, tipo y tamaño de la foto con los códigos del contrato', () => {

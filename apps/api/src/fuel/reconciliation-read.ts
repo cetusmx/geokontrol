@@ -10,6 +10,7 @@ import {
   detectTripGaps,
   fuelGapPairKey,
   FuelRouteDeadlineError,
+  resolveFuelRoutingVersion,
   type DetectedTripGap,
   type FuelGapCacheEntry,
   type FuelGapCacheWrite,
@@ -198,6 +199,7 @@ export async function loadSegmentRowForRecalc(
 async function loadCachedGaps(
   client: DbClient,
   gaps: readonly DetectedTripGap[],
+  routingVersion: string,
 ): Promise<Map<string, FuelGapCacheEntry>> {
   const pointIds = [
     ...new Set(
@@ -216,9 +218,10 @@ async function loadCachedGaps(
             outcome,
             distance_m
        FROM fuel_gap_estimates
-      WHERE from_point_id = ANY($1::uuid[])
-        AND to_point_id = ANY($1::uuid[])`,
-    [pointIds],
+      WHERE routing_version = $1
+        AND from_point_id = ANY($2::uuid[])
+        AND to_point_id = ANY($2::uuid[])`,
+    [routingVersion, pointIds],
   );
   for (const row of res.rows) {
     const key = fuelGapPairKey(
@@ -246,6 +249,7 @@ export async function readSegmentPieces(
     breaker: FuelRouteBreaker;
     budget?: FuelBudget;
     osrmTimeoutMs: number;
+    routingVersion?: string;
   },
 ): Promise<{
   pieces: ComputedPiece[];
@@ -253,6 +257,7 @@ export async function readSegmentPieces(
   routeUnavailable: boolean;
 }> {
   const { unitId, openedAt, closedAt, osrm, breaker, budget, osrmTimeoutMs } = input;
+  const routingVersion = resolveFuelRoutingVersion(input.routingVersion);
   const openedMs = openedAt.getTime();
   const closedMs = closedAt.getTime();
 
@@ -335,7 +340,7 @@ export async function readSegmentPieces(
     let cachedGaps: Map<string, FuelGapCacheEntry> | undefined;
     if (trip.verdict !== 'completo') {
       gaps = detectTripGaps(points, tripStartedAt, tripEnd);
-      cachedGaps = await loadCachedGaps(pool, gaps);
+      cachedGaps = await loadCachedGaps(pool, gaps, routingVersion);
     }
 
     const computed = await computePieceDistance({

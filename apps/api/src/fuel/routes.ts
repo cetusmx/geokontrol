@@ -51,6 +51,7 @@ export interface FuelRoutesOptions {
   appTimezone: string;
   osrmClient: FuelOsrmClient;
   osrmTimeoutMs?: number;
+  osrmRoutingVersion?: string;
 }
 
 function isPhotoMediaType(value: string): value is FuelPhotoMediaType {
@@ -163,6 +164,7 @@ export async function fuelRoutes(
         request: request.body,
         osrm: options.osrmClient,
         osrmTimeoutMs: options.osrmTimeoutMs,
+        routingVersion: options.osrmRoutingVersion,
       });
       return reply.status(201).send(detail);
     },
@@ -200,6 +202,7 @@ export async function fuelRoutes(
         request: request.body,
         osrm: options.osrmClient,
         osrmTimeoutMs: options.osrmTimeoutMs,
+        routingVersion: options.osrmRoutingVersion,
       });
     },
   );
@@ -318,6 +321,7 @@ export async function fuelRoutes(
     async (request) => {
       return reconcileFuel(options.pool, options.osrmClient, request.body ?? {}, new Date(), {
         osrmTimeoutMs: options.osrmTimeoutMs,
+        routingVersion: options.osrmRoutingVersion,
       });
     },
   );

@@ -21,6 +21,7 @@ export const FUEL_SYNC_RECALC_BUDGET_MS = 2_000;
 export const FUEL_RECONCILE_SERVER_LOCK_KEY = 20_261_220;
 export const FUEL_GAP_RETRY_MINUTES = [15, 30, 60] as const;
 export const FUEL_GAP_RETRY_MAX_MINUTES = 60;
+export const FUEL_GAP_MAX_ATTEMPTS = 4;
 
 /**
  * Las cantidades de combustible cruzan la API como cadenas decimales exactas

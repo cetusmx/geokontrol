@@ -41,6 +41,10 @@ export const MIGRATION_FILES = [
   { version: '202612150004', file: '202612150004_fuel_segments.sql' },
   { version: '202612150005', file: '202612150005_fuel_reconciliation.sql' },
   { version: '202612160001', file: '202612160001_fuel_reconciliation_verdict_attempts.sql' },
+  {
+    version: '202612160002',
+    file: '202612160002_fuel_reconciliation_cache_dead_letter.sql',
+  },
 ] as const;
 
 function extractMigrationSection(sql: string, section: 'up' | 'down'): string {
