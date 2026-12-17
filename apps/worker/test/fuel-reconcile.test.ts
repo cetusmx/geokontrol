@@ -189,7 +189,7 @@ describe('runFuelReconcileCheck — trabajo fuel-reconcile (E04-REQ-53..55)', ()
     expect(result).toMatchObject({ skipped: true, called: false });
   });
 
-  it('corta un cliente lento por timeout y el siguiente ciclo vuelve a intentar sin solaparse', async () => {
+  it('corta un cliente lento por timeout y el siguiente ciclo vuelve a intentar', async () => {
     const fake = createFakePool();
     const logs: Array<Record<string, unknown>> = [];
     const slowCaller = createFuelReconcileCaller({
@@ -226,6 +226,86 @@ describe('runFuelReconcileCheck — trabajo fuel-reconcile (E04-REQ-53..55)', ()
       failed: 0,
       error: null,
     });
+  });
+
+  it('dos ciclos concurrentes no se solapan y el lock local se libera al terminar', async () => {
+    let locked = false;
+    const queries: Array<{ sql: string; values: unknown[] }> = [];
+    const client = {
+      async query<T = Record<string, unknown>>(sql: string, values: unknown[] = []) {
+        queries.push({ sql, values });
+        const flat = sql.replace(/\s+/g, ' ').trim();
+        if (flat.startsWith('SELECT pg_try_advisory_lock')) {
+          if (locked) return { rows: [{ locked: false }] as T[], rowCount: 1 };
+          locked = true;
+          return { rows: [{ locked: true }] as T[], rowCount: 1 };
+        }
+        if (flat.startsWith('SELECT pg_advisory_unlock')) {
+          locked = false;
+          return { rows: [{ pg_advisory_unlock: true }] as T[], rowCount: 1 };
+        }
+        return { rows: [] as T[], rowCount: 0 };
+      },
+      release() {
+        // sin recursos que liberar
+      },
+    };
+    const pool = { connect: async () => client };
+
+    let markStarted!: () => void;
+    let releaseCaller!: () => void;
+    const started = new Promise<void>((resolve) => {
+      markStarted = resolve;
+    });
+    const gate = new Promise<void>((resolve) => {
+      releaseCaller = resolve;
+    });
+    let calls = 0;
+    const first = runFuelReconcileCheck({
+      pool,
+      caller: async () => {
+        calls += 1;
+        markStarted();
+        await gate;
+        return { recalculated: 1, retried: 0, frozen: 0, failed: 0 };
+      },
+    });
+    await started;
+    const second = await runFuelReconcileCheck({
+      pool,
+      caller: async () => {
+        calls += 1;
+        return { recalculated: 9, retried: 0, frozen: 0, failed: 0 };
+      },
+    });
+    expect(second).toMatchObject({ skipped: true, called: false });
+    expect(calls).toBe(1);
+    expect(locked).toBe(true);
+
+    releaseCaller();
+    const firstResult = await first;
+    expect(firstResult).toMatchObject({
+      skipped: false,
+      called: true,
+      recalculated: 1,
+      failed: 0,
+    });
+    expect(locked).toBe(false);
+    expect(
+      queries.some((entry) =>
+        entry.sql.replace(/\s+/g, ' ').trim().startsWith('SELECT pg_advisory_unlock'),
+      ),
+    ).toBe(true);
+
+    const third = await runFuelReconcileCheck({
+      pool,
+      caller: async () => {
+        calls += 1;
+        return { recalculated: 2, retried: 0, frozen: 0, failed: 0 };
+      },
+    });
+    expect(third).toMatchObject({ skipped: false, called: true, recalculated: 2 });
+    expect(calls).toBe(2);
   });
 
   it('un fallo de la API se registra y deja la cola para el siguiente ciclo', async () => {

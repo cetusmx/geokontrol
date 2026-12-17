@@ -26,7 +26,11 @@ export interface FuelOsrmClient {
   route(
     params: OsrmRouteParams,
     options?: { timeoutMs?: number },
-  ): Promise<Pick<OsrmRouteResult, 'outcome' | 'distanceMeters'>>;
+  ): Promise<
+    Pick<OsrmRouteResult, 'outcome' | 'distanceMeters'> & {
+      incidentDetail?: Record<string, unknown> | null;
+    }
+  >;
 }
 
 export interface FuelRouteBreaker {
@@ -112,7 +116,6 @@ function createRouteAdapter(
         const timeoutMs =
           remainingMs === undefined ? osrmTimeoutMs : Math.min(osrmTimeoutMs, remainingMs);
         const deadlineConstrained = remainingMs !== undefined && remainingMs <= osrmTimeoutMs;
-        const callStartedAt = Date.now();
         const result = await new Promise<
           Awaited<ReturnType<FuelOsrmClient['route']>>
         >((resolve, reject) => {
@@ -142,7 +145,7 @@ function createRouteAdapter(
         if (
           result.outcome === 'ruteo_no_disponible' &&
           deadlineConstrained &&
-          Date.now() - callStartedAt >= Math.max(0, timeoutMs - 25)
+          result.incidentDetail?.reason === 'timeout'
         ) {
           // La llamada consumió el resto del presupuesto: no es un fallo de
           // OSRM que deba escribirse como comparación incompleta.

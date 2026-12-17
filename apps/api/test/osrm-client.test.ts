@@ -331,4 +331,36 @@ describe('OSRM HTTP client', () => {
     expect(res.incidentDetail).toMatchObject({ reason: 'timeout', timeoutMs: 20 });
     expect(Date.now() - startedAt).toBeLessThan(500);
   });
+
+  it('no permite que el timeout por opción supere el timeout configurado del cliente', async () => {
+    const fetchMock = vi.fn<typeof fetch>((_input, init) => {
+      return new Promise<Response>((_resolve, reject) => {
+        init?.signal?.addEventListener('abort', () => {
+          const err = new Error('The operation was aborted.');
+          err.name = 'AbortError';
+          reject(err);
+        });
+      });
+    });
+    const client = createOsrmClient({
+      baseUrl: 'http://osrm:5000',
+      originSnapRadiusM: 500,
+      destSnapRadiusM: 2000,
+      timeoutMs: 20,
+      fetch: fetchMock,
+    });
+    const startedAt = Date.now();
+    const res = await client.route(
+      {
+        originLat: 21.1,
+        originLng: -101.6,
+        destLat: 21.2,
+        destLng: -101.7,
+      },
+      { timeoutMs: 3000 },
+    );
+    expect(res.outcome).toBe('ruteo_no_disponible');
+    expect(res.incidentDetail).toMatchObject({ reason: 'timeout', timeoutMs: 20 });
+    expect(Date.now() - startedAt).toBeLessThan(500);
+  });
 });

@@ -12,6 +12,9 @@ import {
 } from '@geokontrol/core';
 import { enqueueFuelRecalcForPoint, l100kmToKmPerL } from '@geokontrol/fuel';
 import { haversineMeters, ensureTelemetryPartitions } from '@geokontrol/telemetry';
+import { reconcileFuel } from '../../src/fuel/reconciliation.js';
+import { createFuelBudget } from '../../src/fuel/reconciliation-budget.js';
+import { writeSegmentReconciliation } from '../../src/fuel/reconciliation-write.js';
 import { runFuelReconcileCheck } from '../../../worker/src/daily.js';
 import { runSweepOnce } from '../../../worker/src/sweep.js';
 import {
@@ -1818,10 +1821,18 @@ describe.skipIf(!TEST_DB_URL)(
         [slowSegment, oldTime],
       );
 
-      env.osrmMockHandler = () =>
-        new Promise<Response>((resolve) => {
-          setTimeout(() => resolve(osrmOk(1500)), 2400);
-        });
+      let budgetCalls = 0;
+      env.osrmMockHandler = () => {
+        budgetCalls += 1;
+        if (budgetCalls <= 2) {
+          return new Promise<Response>((resolve) => {
+            setTimeout(() => resolve(osrmOk(1500)), 2400);
+          });
+        }
+        // El tercer hueco queda colgado: solo el deadline del presupuesto
+        // restante puede cortarlo.
+        return new Promise<Response>(() => undefined);
+      };
 
       const startedAt = Date.now();
       const res = await reconcile({
@@ -1830,6 +1841,7 @@ describe.skipIf(!TEST_DB_URL)(
       const elapsedMs = Date.now() - startedAt;
       expect(res.statusCode, res.body).toBe(200);
       expect(elapsedMs).toBeGreaterThanOrEqual(5500);
+      expect(elapsedMs).toBeLessThan(6800);
       expect(res.json()).toMatchObject({ recalculated: 0, retried: 0, failed: 0 });
 
       // El tramo en curso se abandonó sin piezas ni comparación.
@@ -1895,10 +1907,7 @@ describe.skipIf(!TEST_DB_URL)(
       await addPoint(unitId, at(base, 20), 21.11);
       await addPoint(unitId, at(base, 45), 21.13);
 
-      env.osrmMockHandler = () =>
-        new Promise<Response>((resolve) => {
-          setTimeout(() => resolve(osrmOk(1500)), 2500);
-        });
+      env.osrmMockHandler = () => new Promise<Response>(() => undefined);
 
       const opening = await createLoad({
         unitId,
@@ -2079,10 +2088,7 @@ describe.skipIf(!TEST_DB_URL)(
         [unitId],
       );
 
-      env.osrmMockHandler = () =>
-        new Promise<Response>((resolve) => {
-          setTimeout(() => resolve(osrmOk(1400)), 2500);
-        });
+      env.osrmMockHandler = () => new Promise<Response>(() => undefined);
       const patchStartedAt = Date.now();
       const patched = await app.inject({
         method: 'PATCH',
@@ -2134,15 +2140,23 @@ describe.skipIf(!TEST_DB_URL)(
          ) VALUES ($1, 'carga', $2, $2, 2, NULL)`,
         [segmentId, oldTime],
       );
-      env.osrmMockHandler = () =>
-        new Promise<Response>((resolve) => {
-          setTimeout(() => resolve(osrmOk(1600)), 2400);
-        });
+      let batchCalls = 0;
+      env.osrmMockHandler = () => {
+        batchCalls += 1;
+        if (batchCalls <= 2) {
+          return new Promise<Response>((resolve) => {
+            setTimeout(() => resolve(osrmOk(1600)), 2400);
+          });
+        }
+        return new Promise<Response>(() => undefined);
+      };
 
       const startedAt = Date.now();
       const res = await reconcile({});
+      const elapsedMs = Date.now() - startedAt;
       expect(res.statusCode, res.body).toBe(200);
-      expect(Date.now() - startedAt).toBeGreaterThanOrEqual(5500);
+      expect(elapsedMs).toBeGreaterThanOrEqual(5500);
+      expect(elapsedMs).toBeLessThan(6800);
       expect(res.json()).toMatchObject({ recalculated: 0, retried: 0, failed: 0 });
       const pieces = await pool.query(
         `SELECT 1 FROM fuel_segment_trips WHERE segment_id = $1`,
@@ -2168,6 +2182,112 @@ describe.skipIf(!TEST_DB_URL)(
       expect(queue.rows[0]).toMatchObject({ reason: 'carga', attempts: 2 });
       expect(new Date(queue.rows[0]!.requested_at).getTime()).toBe(oldTime.getTime());
       expect(new Date(queue.rows[0]!.next_attempt_at).getTime()).toBe(oldTime.getTime());
+    });
+
+    it('writeSegmentReconciliation revierte sin escribir si el presupuesto ya venció (AD-56)', async () => {
+      const unitId = await makeUnit('R-WR1');
+      const now = Date.now();
+      const openedAt = new Date(now - 10 * 3_600_000);
+      const closedAt = new Date(now - 5 * 3_600_000);
+      const segmentId = await insertPastLoadsAndSegment({ unitId, openedAt, closedAt });
+      const oldTime = new Date(now - 2 * 3_600_000);
+      await pool.query(
+        `INSERT INTO fuel_segment_recalc_requests (
+           segment_id, reason, requested_at, next_attempt_at, attempts, last_error
+         ) VALUES ($1, 'veredicto', $2, $2, 1, NULL)`,
+        [segmentId, oldTime],
+      );
+      const segment = await pool.query<{
+        opened_at: Date;
+        closed_at: Date;
+        updated_at: Date;
+      }>(
+        `SELECT opened_at, closed_at, updated_at FROM fuel_segments WHERE id = $1`,
+        [segmentId],
+      );
+      const outcome = await writeSegmentReconciliation(pool, {
+        segmentId,
+        openedMs: new Date(segment.rows[0]!.opened_at).getTime(),
+        closedMs: new Date(segment.rows[0]!.closed_at).getTime(),
+        initialUpdatedMs: new Date(segment.rows[0]!.updated_at).getTime(),
+        pieces: [],
+        cacheWrites: new Map(),
+        routeUnavailable: false,
+        signalSnapshotAt: new Date(),
+        now: new Date(),
+        budget: createFuelBudget(0),
+      });
+      expect(outcome).toBe('abandoned');
+      const pieces = await pool.query(
+        `SELECT 1 FROM fuel_segment_trips WHERE segment_id = $1`,
+        [segmentId],
+      );
+      expect(pieces.rows).toHaveLength(0);
+      const comparisons = await pool.query(
+        `SELECT 1 FROM fuel_segment_comparisons WHERE segment_id = $1`,
+        [segmentId],
+      );
+      expect(comparisons.rows).toHaveLength(0);
+      const queue = await pool.query<{
+        reason: string;
+        attempts: number;
+        requested_at: Date;
+      }>(
+        `SELECT reason, attempts, requested_at
+           FROM fuel_segment_recalc_requests WHERE segment_id = $1`,
+        [segmentId],
+      );
+      expect(queue.rows).toHaveLength(1);
+      expect(queue.rows[0]).toMatchObject({ reason: 'veredicto', attempts: 1 });
+      expect(new Date(queue.rows[0]!.requested_at).getTime()).toBe(oldTime.getTime());
+    });
+
+    it('un segmentId explícito abandonado sin solicitud previa queda encolado con reintento_osrm y attempts 0 (AD-56)', async () => {
+      const { segmentId } = await insertGappedSegment('R-EXP1', 47);
+      const hangingOsrm = {
+        route: () =>
+          new Promise<{ outcome: 'ruta_disponible'; distanceMeters: number | null }>(
+            () => undefined,
+          ),
+      };
+      const result = await reconcileFuel(
+        pool,
+        hangingOsrm,
+        { segmentIds: [segmentId], includeFreeze: false },
+        new Date(),
+        { budgetMs: 100, osrmTimeoutMs: 3_000 },
+      );
+      expect(result).toMatchObject({ recalculated: 0, retried: 0, frozen: 0, failed: 0 });
+      const pieces = await pool.query(
+        `SELECT 1 FROM fuel_segment_trips WHERE segment_id = $1`,
+        [segmentId],
+      );
+      expect(pieces.rows).toHaveLength(0);
+      const comparisons = await pool.query(
+        `SELECT 1 FROM fuel_segment_comparisons WHERE segment_id = $1`,
+        [segmentId],
+      );
+      expect(comparisons.rows).toHaveLength(0);
+      const queue = await pool.query<{
+        reason: string;
+        attempts: number;
+        last_error: string | null;
+        requested_at: Date;
+        next_attempt_at: Date;
+      }>(
+        `SELECT reason, attempts, last_error, requested_at, next_attempt_at
+           FROM fuel_segment_recalc_requests WHERE segment_id = $1`,
+        [segmentId],
+      );
+      expect(queue.rows).toHaveLength(1);
+      expect(queue.rows[0]).toMatchObject({
+        reason: 'reintento_osrm',
+        attempts: 0,
+        last_error: null,
+      });
+      expect(new Date(queue.rows[0]!.next_attempt_at).getTime()).toBe(
+        new Date(queue.rows[0]!.requested_at).getTime(),
+      );
     });
   },
 );

@@ -46,7 +46,7 @@ async function attemptSyncRecalculation(
   if (segmentIds.length === 0) return;
   // El presupuesto síncrono cuenta desde el intento, incluida la espera por
   // la conexión dedicada donde se intenta el lock del servidor (`AD-56`).
-  const budget = createFuelBudget(FUEL_SYNC_RECALC_BUDGET_MS, Date.now());
+  const budget = createFuelBudget(FUEL_SYNC_RECALC_BUDGET_MS);
   try {
     await withFuelReconcileServerLock(
       pool,
@@ -61,8 +61,9 @@ async function attemptSyncRecalculation(
     );
   } catch {
     // La carga/corrección ya quedó confirmada: un fallo de infraestructura del
-    // recálculo no cambia el contrato público; se deja en cola para el worker.
-    await enqueueDeferredRecalc(pool, segmentIds, failureReason);
+    // recálculo no cambia el contrato público; se intenta dejar en cola para el
+    // worker sin volver a fallar la respuesta ya comprometida.
+    await enqueueDeferredRecalc(pool, segmentIds, failureReason).catch(() => undefined);
   }
 }
 

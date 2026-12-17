@@ -264,10 +264,7 @@ export async function reconcileFuel(
     pool,
     () => zero,
     async () => {
-      const budget = createFuelBudget(
-        options.budgetMs ?? FUEL_RECONCILE_RUN_BUDGET_MS,
-        Date.now(),
-      );
+      const budget = createFuelBudget(options.budgetMs ?? FUEL_RECONCILE_RUN_BUDGET_MS);
       const breaker: FuelRouteBreaker = { unavailable: false };
       const explicit = request.segmentIds !== undefined && request.segmentIds.length > 0;
       let segmentIds: string[];

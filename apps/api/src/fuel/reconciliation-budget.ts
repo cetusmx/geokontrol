@@ -1,3 +1,5 @@
+import { performance } from 'node:perf_hooks';
+
 export interface FuelBudget {
   readonly budgetMs: number;
   readonly startedAtMs: number;
@@ -9,7 +11,7 @@ export interface FuelBudget {
 /** Presupuesto acotado contado desde un instante monótono del proceso (`AD-56`). */
 export function createFuelBudget(
   budgetMs: number,
-  startedAtMs: number = Date.now(),
+  startedAtMs: number = performance.now(),
 ): FuelBudget {
   const deadlineMs = startedAtMs + budgetMs;
   return {
@@ -17,10 +19,10 @@ export function createFuelBudget(
     startedAtMs,
     deadlineMs,
     remainingMs() {
-      return Math.max(0, deadlineMs - Date.now());
+      return Math.max(0, deadlineMs - performance.now());
     },
     expired() {
-      return Date.now() >= deadlineMs;
+      return performance.now() >= deadlineMs;
     },
   };
 }
