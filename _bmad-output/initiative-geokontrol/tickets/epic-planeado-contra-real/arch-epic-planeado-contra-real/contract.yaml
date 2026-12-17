@@ -1,0 +1,612 @@
+contract: geokontrol-e08-analisis-planeado-contra-real
+version: 1.0.0
+epic: epic-planeado-contra-real
+status: final
+design: arch-epic-planeado-contra-real.md
+decisions: [AD-59, AD-60, AD-61, AD-62, AD-63, AD-64, AD-65, AD-66, AD-67, AD-68, AD-69]
+owners:
+  producer: "E08 (apps/api • módulo analysis; packages/analysis • cálculo puro; apps/worker • trabajo analysis-reconcile)"
+  consumers:
+    - "apps/web (Análisis / Planeado contra real • dueño y supervisor en solo lectura)"
+    - "E06 (comparación histórica • resumen materializado por viaje y rango sin recalcular)"
+  required_by:
+    - "E06 (base de comparación por viaje y rango)"
+inherits:
+  contracts:
+    - contract: geokontrol-e01-comercial-auth
+      version: 1.1.0
+      notes: "Reutiliza el sobre de errores, la cookie gk_session, los cuatro roles web, X-Internal-Token y el plugin de auth. No agrega roles."
+    - contract: geokontrol-e02-despacho
+      version: 1.0.0
+      notes: "Lee trips, trip_stops, trip_stop_orders, orders y trip_planned_routes sin modificarlos (INV-10). No cambia el contrato de despacho ni el contrato interno start-by-unit."
+    - contract: geokontrol-e04-combustible
+      version: 1.2.0
+      notes: "Lee fuel_segment_trips, fuel_segments y fuel_segment_recalc_requests para copiar la atribución con completeness/incompleteReasons y estado de cálculo; no recalcula el reparto (INV-7). Consume GET /api/v1/fuel/units (AD-55) sin cambios."
+    - contract: geokontrol-e05-telemetria
+      version: 1.0.0
+      notes: "Lee telemetry_points, geofence_events de parada, trip_verdicts, company_settings.telemetry_corridor_width_m y las constantes de geometría/histéresis de packages/telemetry; reutiliza GET /api/v1/telemetry/trips/:id/track. No escribe telemetría ni veredicto (INV-17, AD-6)."
+conventions:
+  id_format: uuidv7
+  timestamps: utc_iso8601
+  timezone_env: APP_TIMEZONE
+  timezone_app: America/Mexico_City
+  coordinates: "NUMERIC(9,6) en base, number en JSON; polilínea [{ lat, lng }]"
+  decimals: "Cadena decimal con escala fija en JSON, nunca coma flotante: litros y costo MXN 2 decimales; shareRatio 8 decimales (AD-54)."
+  signed_minutes: "Minutos enteros con signo: positivo cuando lo real es posterior o más largo que el plan; redondeo medio lejos de cero; los segundos exactos se conservan en el bloque de tiempo para auditoría."
+  intervals: "Ventana de viaje [started_at, closed_at]; las fechas de filtro son YYYY-MM-DD en APP_TIMEZONE y se evalúan sobre trips.operational_date."
+  error_envelope:
+    code: string
+    message: string
+    fields: "Record<string, string[]> (optional)"
+  isolation: "Sin columna de empresa (AD-1, INV-15). El límite es el despliegue."
+  no_source_writes: "E08 solo escribe analysis_trip_summaries; no modifica telemetría, ruta planeada, paradas, pedidos, veredicto ni atribución de combustible."
+  no_osrm: "E08 no llama a OSRM (INV-11); el módulo análisis no recibe osrmClient y la web tampoco."
+  no_recalculation_on_read: "La API pública de análisis solo lee la fila materializada; la ausencia de fila es summaryStatus='pendiente' y summary=null."
+roles:
+  read: [supervisor, dueno]
+  forbidden: "vendedor y administrador no acceden a /api/v1/analysis/* ni a la vista /analisis; el operador no tiene ruta web."
+  read_only: "Ninguna ruta pública de análisis escribe ni recalcula; dueño y supervisor comparten la misma vista en solo lectura."
+auth_modes:
+  session: "Cookie gk_session con sliding de 12 h; rol validado por config.roles del plugin de E01."
+  internal: "X-Internal-Token contra INTERNAL_API_TOKEN en POST /api/v1/internal/analysis/reconcile; queda bloqueada por Caddy (/api/v1/internal/* -> 404)."
+enums:
+  analysis_summary_status:
+    - pendiente
+    - en_calculo
+    - listo
+  analysis_fuel_status:
+    - con_atribucion
+    - atribucion_en_calculo
+    - tramo_abierto
+    - sin_atribucion
+  analysis_reason_scope:
+    - viaje
+    - veredicto
+    - tiempo
+    - parada
+    - pedido
+    - desvio
+    - combustible
+    - resumen
+  analysis_reason_code:
+    - viaje_cancelado
+    - veredicto_pendiente
+    - veredicto_incompleto
+    - veredicto_excluido
+    - cobertura_insuficiente
+    - sin_ruta_planeada
+    - sin_started_at
+    - sin_closed_at
+    - sin_regreso_planeado
+    - closed_at_antes_de_started_at
+    - sin_arribo
+    - sin_eta_planeado
+    - pedido_incompleto
+    - sin_puntos_validos
+    - puntos_insuficientes
+    - sin_atribucion
+    - tramo_abierto
+    - atribucion_en_calculo
+    - viaje_incompleto
+    - viaje_sin_veredicto
+    - viaje_excluido
+    - sin_viajes
+    - sin_km
+    - hueco_sin_estimar
+    - sin_referencia
+    - sin_consumo
+    - resumen_pendiente
+    - resumen_en_calculo
+  analysis_freeze_state:
+    - firme
+    - en_conciliacion
+    - sin_atribucion
+  analysis_comparability_code:
+    - cancelado
+    - excluido
+    - incompleto
+    - sin_veredicto
+  analysis_order_channel:
+    - campo
+    - mostrador
+  analysis_summary_request_reason:
+    - cierre
+    - cancelacion
+    - veredicto
+    - puntos
+    - combustible
+    - backfill
+    - version
+  analysis_verdict_filter:
+    - completo
+    - incompleto
+    - excluido
+    - sin_veredicto
+  reused:
+    - trip_status
+    - trip_verdict
+    - close_source
+    - order_status
+    - telemetry_source
+    - fuel_segment_status
+    - fuel_segment_completeness
+    - fuel_attribution_kind: "'reparto_del_tramo'"
+    - fuel_trip_portion
+    - fuel_segment_reason_code
+constants:
+  analysis_default_window_days: 7
+  analysis_retention_min_months: 36
+  analysis_list_limit_default: 50
+  analysis_list_limit_max: 200
+  analysis_summaries_limit_default: 50
+  analysis_summaries_limit_max: 200
+  analysis_corridor_hysteresis_points: 2
+  analysis_corridor_hysteresis_minutes: 5
+  analysis_min_preferred_valid_points: 2
+  analysis_reconcile_interval_seconds: 60
+  analysis_reconcile_batch_size: 20
+  analysis_reconcile_run_budget_ms: 8000
+  analysis_reconcile_server_lock_key: 20261221
+  analysis_calculator_version: 1
+  analysis_claim_stale_minutes: 5
+  analysis_retry_minutes: [15, 30, 60]
+  analysis_retry_max_attempts: 4
+  notes:
+    analysis_default_window_days: "Sin from/to ni date, la ventana efectiva es hoy−6..hoy inclusive en America/Mexico_City sobre trips.operational_date."
+    analysis_retention: "retention.months = max(TELEMETRY_RETENTION_MONTHS, 36); retention.startDate es el primer día del mes de today en America/Mexico_City menos retention.months meses. Nunca es más reciente que la partición mensual más vieja conservada por E05."
+    analysis_corridor: "Reutiliza GEOFENCE_HYSTERESIS_POINTS=2 y GEOFENCE_HYSTERESIS_MINUTES=5 de packages/telemetry; dentro si distanceToPolylineMeters(point, geometry) <= telemetry_corridor_width_m; solo puntos preferidos y valid=true entran al cálculo (AD-31, AD-35, AD-61)."
+    analysis_min_points: "Con 0 puntos preferidos válidos el motivo es sin_puntos_validos; con 1, puntos_insuficientes; con 2 o más se evalúa la histéresis."
+    analysis_reconcile: "El worker llama cada 60 s bajo pg_try_advisory_lock local; el lock de servidor (20261221) es la autoridad single-flight; el presupuesto de 8000 ms se comprueba antes de cada resumen; lo no procesado queda pendiente (AD-11, AD-69)."
+    analysis_freeze: "content_frozen_at se copia de trip_verdicts.frozen_at; fuel_frozen_at es max(fuel_segments.frozen_at) de los tramos usados; sin_atribucion no bloquea content_frozen_at."
+settings:
+  reused:
+    - company_settings.telemetry_corridor_width_m
+    - company_settings.verdict_reconciliation_hours
+  env:
+    - TELEMETRY_RETENTION_MONTHS
+    - APP_TIMEZONE
+    - API_BASE_URL
+    - INTERNAL_API_TOKEN
+  notes:
+    no_new_env: "No se agrega variable de entorno obligatoria; las constantes ANALYSIS_* viven en @geokontrol/core y en este contrato."
+    no_company_settings_changes: "E08 no agrega columnas a company_settings ni a units."
+dtos:
+  AnalysisReason:
+    code: analysis_reason_code
+    scope: analysis_reason_scope
+    tripStopId: uuid | null
+    orderId: uuid | null
+    detail: string | null
+  AnalysisComponentFreeze:
+    state: analysis_freeze_state
+    frozenAt: utc_iso8601 | null
+  AnalysisFreeze:
+    time: AnalysisComponentFreeze
+    corridor: AnalysisComponentFreeze
+    verdict: AnalysisComponentFreeze
+    fuel: AnalysisComponentFreeze
+  AnalysisUnitRef:
+    id: uuid
+    code: string
+    plate: string | null
+  AnalysisRetention:
+    months: "number (entero >= 36)"
+    startDate: "YYYY-MM-DD"
+    timezone: string
+  AnalysisFilters:
+    mode: "'lista | jornada'"
+    unitId: uuid | null
+    from: "YYYY-MM-DD"
+    to: "YYYY-MM-DD"
+    date: "YYYY-MM-DD | null"
+  AnalysisTripListItem:
+    id: uuid
+    tripNumber: number
+    operationalDate: "YYYY-MM-DD"
+    status: trip_status
+    unit: AnalysisUnitRef
+    plannedDepartureAt: utc_iso8601
+    plannedReturnAt: utc_iso8601 | null
+    startedAt: utc_iso8601 | null
+    closedAt: utc_iso8601 | null
+    closeSource: close_source | null
+    closedByName: string | null
+    closeReason: string | null
+    cancelledAt: utc_iso8601 | null
+    cancelReason: string | null
+    deliveryStopCount: number
+    isLoadOnly: boolean
+    verdict: trip_verdict | null
+    evaluatedAt: utc_iso8601 | null
+    verdictFrozenAt: utc_iso8601 | null
+    excludedByName: string | null
+    excludedAt: utc_iso8601 | null
+    exclusionReason: string | null
+    nonComparable: boolean
+    nonComparableCode: analysis_comparability_code | null
+    nonComparableReason: string | null
+    summaryStatus: analysis_summary_status
+    calculatedAt: utc_iso8601 | null
+  AnalysisTimeBlock:
+    plannedDepartureAt: utc_iso8601 | null
+    plannedReturnAt: utc_iso8601 | null
+    startedAt: utc_iso8601 | null
+    closedAt: utc_iso8601 | null
+    plannedDurationSeconds: number | null
+    actualDurationSeconds: number | null
+    departureDiffSeconds: number | null
+    departureDiffMinutes: number | null
+    returnDiffSeconds: number | null
+    returnDiffMinutes: number | null
+    totalDiffSeconds: number | null
+    totalDiffMinutes: number | null
+    complete: boolean
+    comparable: boolean
+    reasons: AnalysisReason[]
+  AnalysisDeliveryEvent:
+    occurredAt: utc_iso8601
+    channel: analysis_order_channel
+    evidence: string | null
+  AnalysisOrderRef:
+    orderId: uuid
+    erpFolio: string
+    status: order_status
+    deliveryEvent: AnalysisDeliveryEvent | null
+  AnalysisStop:
+    tripStopId: uuid
+    sequence: number
+    stopType: "'entrega'"
+    label: string | null
+    lat: number
+    lng: number
+    etaAt: utc_iso8601 | null
+    arrivedAt: utc_iso8601 | null
+    arrivalDiffSeconds: number | null
+    arrivalDiffMinutes: number | null
+    hasEta: boolean
+    hasArrival: boolean
+    complete: boolean
+    comparable: boolean
+    reasons: AnalysisReason[]
+    orders: AnalysisOrderRef[]
+  AnalysisSpecialStop:
+    tripStopId: uuid
+    sequence: number
+    stopType: "'gasolinera | comida | almacen'"
+    label: string | null
+    lat: number | null
+    lng: number | null
+    arrivalEvaluated: boolean
+    arrivedAt: utc_iso8601 | null
+  AnalysisCorridorSegment:
+    startedAt: utc_iso8601
+    endedAt: utc_iso8601
+    distanceOutsideM: number
+    timeOutsideSeconds: number
+    maxDistanceM: number
+    geometry: "Array<{ lat: number, lng: number }>"
+  AnalysisCorridorDeviation:
+    complete: boolean
+    comparable: boolean
+    sustainedExits: number | null
+    distanceOutsideM: number | null
+    timeOutsideSeconds: number | null
+    timeOutsideMinutes: number | null
+    maxDistanceOutsideM: number | null
+    segments: AnalysisCorridorSegment[]
+    reasons: AnalysisReason[]
+  AnalysisCorridorBlock:
+    routeVersion: number | null
+    routeVersionId: uuid | null
+    corridorWidthM: number | null
+    hysteresis:
+      points: 2
+      minutes: 5
+      minPreferredValidPoints: 2
+    pointCounts:
+      total: number
+      preferredValid: number
+      invalid: number
+      phone: number
+      localizador: number
+    deviation: AnalysisCorridorDeviation
+  AnalysisVerdictBlock:
+    verdict: trip_verdict | null
+    comparable: boolean
+    coverageRatio: number | null
+    threshold: number | null
+    ruleVersion: number | null
+    evaluatedAt: utc_iso8601 | null
+    frozenAt: utc_iso8601 | null
+    excludedBy: uuid | null
+    excludedByName: string | null
+    excludedAt: utc_iso8601 | null
+    exclusionReason: string | null
+    reasons: AnalysisReason[]
+  AnalysisFuelItem:
+    segmentId: uuid
+    segmentStatus: fuel_segment_status
+    openedAt: utc_iso8601
+    closedAt: utc_iso8601 | null
+    segmentFrozenAt: utc_iso8601 | null
+    portion: fuel_trip_portion
+    attributionKind: "fuel_attribution_kind = 'reparto_del_tramo'"
+    distanceObservedM: number
+    distanceEstimatedM: number
+    distanceM: number
+    verdict: trip_verdict | null
+    shareRatio: "decimal_string (8 decimales, 0..1)"
+    litersAttributed: "decimal_string (2 decimales)"
+    costMxnAttributed: "decimal_string (2 decimales)"
+    calculatedAt: utc_iso8601
+    segmentCompleteness: fuel_segment_completeness
+    segmentIncompleteReasons: "FuelSegmentReason[] (copia de E04)"
+    isComplete: boolean
+    isFrozen: boolean
+  AnalysisFuelTotals:
+    liters: "decimal_string (2 decimales)"
+    costMxn: "decimal_string (2 decimales)"
+  AnalysisFuelOpenSegment:
+    id: uuid
+    openedAt: utc_iso8601
+  AnalysisFuelBlock:
+    status: analysis_fuel_status
+    attributionKind: "fuel_attribution_kind = 'reparto_del_tramo'"
+    complete: boolean
+    comparable: boolean
+    items: AnalysisFuelItem[]
+    totals: "AnalysisFuelTotals | null (null cuando status es tramo_abierto o sin_atribucion)"
+    openSegment: "AnalysisFuelOpenSegment | null (null cuando no hay tramo abierto aplicable)"
+    frozenAt: utc_iso8601 | null
+    isFrozen: boolean
+    reasons: AnalysisReason[]
+  AnalysisSummaryPayload:
+    tripId: uuid
+    unitId: uuid
+    operationalDate: "YYYY-MM-DD"
+    routeVersion: number | null
+    routeVersionId: uuid | null
+    computedAt: utc_iso8601
+    calculatorVersion: number
+    verdict: AnalysisVerdictBlock
+    time: AnalysisTimeBlock
+    stops: AnalysisStop[]
+    specialStops: AnalysisSpecialStop[]
+    corridor: AnalysisCorridorBlock
+    fuel: AnalysisFuelBlock
+    freeze: AnalysisFreeze
+    reasons: AnalysisReason[]
+    inputs:
+      routeVersionId: uuid | null
+      tripStopIds: uuid[]
+      orderIds: uuid[]
+      fuelSegmentIds: uuid[]
+  AnalysisMapPlannedRoute:
+    version: number
+    geometry: "Array<{ lat: number, lng: number }>"
+    totalDurationSeconds: number
+    totalDistanceMeters: number
+    computedAt: utc_iso8601
+  AnalysisMapBlock:
+    tripId: uuid
+    plannedRoute: AnalysisMapPlannedRoute | null
+    corridorWidthM: number | null
+    deviationSegments: AnalysisCorridorSegment[]
+  AnalysisCancelledSummaryPayload:
+    tripId: uuid
+    unitId: uuid
+    operationalDate: "YYYY-MM-DD"
+    cancelled: true
+    cancelledAt: utc_iso8601 | null
+    cancelReason: string | null
+    isLoadOnly: boolean
+    reasons: AnalysisReason[]
+    inputs:
+      tripStopIds: uuid[]
+      orderIds: uuid[]
+  AnalysisTripDetail:
+    extends: AnalysisTripListItem
+    summary: "AnalysisSummaryPayload | AnalysisCancelledSummaryPayload | null"
+    map: AnalysisMapBlock | null
+    reasons: AnalysisReason[]
+  AnalysisTripListResponse:
+    items: AnalysisTripListItem[]
+    nextCursor: uuid | null
+    counts: "AnalysisSummaryCounts | ausente cuando includeCount=false"
+    filters: AnalysisFilters
+    retention: AnalysisRetention
+    today: "YYYY-MM-DD"
+  AnalysisSummaryCounts:
+    total: number
+  AnalysisSummaryRecord:
+    extends: AnalysisTripListItem
+    freeze: AnalysisFreeze | null
+    summary: "AnalysisSummaryPayload | AnalysisCancelledSummaryPayload | null"
+  AnalysisSummariesResponse:
+    items: AnalysisSummaryRecord[]
+    nextCursor: uuid | null
+    filters:
+      unitId: uuid | null
+      from: "YYYY-MM-DD"
+      to: "YYYY-MM-DD"
+      verdict: analysis_verdict_filter | null
+      summaryStatus: analysis_summary_status | null
+    retention: AnalysisRetention
+  ReconcileAnalysisRequest:
+    tripIds: "uuid[] (opcional, 1..100)"
+    includeBackfill: "boolean (opcional; default true en el ciclo del worker)"
+  ReconcileAnalysisResponse:
+    processed: number
+    remaining: number
+    failed: number
+    backfillEnqueued: number
+stream_events:
+  note: "E08 no expone flujo en tiempo real. La UI relee el resumen cada 10 s mientras summaryStatus='en_calculo' y la pestaña está visible, sin disparar cálculo (AD-59)."
+endpoints:
+  analysis:
+    - method: GET
+      path: /api/v1/analysis/trips
+      roles: [supervisor, dueno]
+      query: "{ unitId?: uuid, from?: 'YYYY-MM-DD' (APP_TIMEZONE), to?: 'YYYY-MM-DD' (APP_TIMEZONE), date?: 'YYYY-MM-DD' (APP_TIMEZONE), limit?: number (1..200, default 50), cursor?: uuid, includeCount?: boolean (default false) }"
+      response_200: AnalysisTripListResponse
+      errors: [400 VALIDATION_ERROR, 401 UNAUTHORIZED, 403 FORBIDDEN]
+      notes: "Modo rango (from/to; ambos o ninguno; sin ambos ventana hoy-6..hoy) o jornada (unitId obligatorio + date, sin from/to). Filtra trips.status IN ('cerrado','cancelado') por operational_date; orden operational_date DESC, planned_departure_at DESC, trip_number DESC, id DESC. Cursor es el UUID del último viaje; cursor inválido o que no corresponde al filtro responde 400 VALIDATION_ERROR con fields.cursor. Fecha futura, inválida, invertida, incompleta o anterior a retention.startDate responde 400 VALIDATION_ERROR con fields.from/to/date. La lista vacía devuelve items=[] y filters efectivos para el vacío explícito. No calcula ni crea resúmenes."
+    - method: GET
+      path: /api/v1/analysis/trips/:id
+      roles: [supervisor, dueno]
+      params: "{ id: uuid }"
+      response_200: AnalysisTripDetail
+      errors: [400 VALIDATION_ERROR, 401 UNAUTHORIZED, 403 FORBIDDEN, 404 TRIP_NOT_FOUND, 409 TRIP_NOT_PAST]
+      notes: "Si el viaje no existe responde 404 TRIP_NOT_FOUND. Si existe con status asignado o en_curso responde 409 TRIP_NOT_PAST con mensaje 'Este viaje no es un viaje pasado: solo se pueden consultar viajes cerrados o cancelados.' Si es cancelado devuelve los campos de cancelación, summary con AnalysisCancelledSummaryPayload si el resumen está listo (o null si está pendiente) y map=null; nunca muestra métricas. Si no tiene fila de resumen o está pendiente/en_calculo devuelve 200 con summaryStatus correspondiente, summary=null y reasons con resumen_pendiente o resumen_en_calculo; nunca calcula. Si está listo devuelve bloques materializados y map con plannedRoute de trip_planned_routes y deviationSegments del resumen. Los campos de cierre/cancelación/exclusión se sirven aplanados en el primer nivel."
+    - method: GET
+      path: /api/v1/analysis/summaries
+      roles: [supervisor, dueno]
+      query: "{ from: 'YYYY-MM-DD' (obligatorio, APP_TIMEZONE), to: 'YYYY-MM-DD' (obligatorio, APP_TIMEZONE), unitId?: uuid, verdict?: analysis_verdict_filter, summaryStatus?: analysis_summary_status, limit?: number (1..200, default 50), cursor?: uuid }"
+      response_200: AnalysisSummariesResponse
+      errors: [400 VALIDATION_ERROR, 401 UNAUTHORIZED, 403 FORBIDDEN]
+      notes: "Lectura por rango para E06 sobre summaries materializados: from/to obligatorios, from<=to, to<=today, from>=retention.startDate; 400 VALIDATION_ERROR con fields si falla. Devuelve AnalysisSummaryRecord[] con campos aplanados del viaje, verdict, summaryStatus, calculatedAt, freeze por componente y summary materializado (AnalysisSummaryPayload o AnalysisCancelledSummaryPayload) o null si no está listo; conserva insumos (routeVersion, verdict, reasons, tramos usados). Orden y cursor iguales a GET /analysis/trips. Lee en REPEATABLE READ READ ONLY. No recalcula plan-vs-real ni agrega periodos."
+  interno:
+    - method: POST
+      path: /api/v1/internal/analysis/reconcile
+      auth: internal_token
+      header: "X-Internal-Token: ${INTERNAL_API_TOKEN}"
+      never: "El token no viaja en la URL ni en query string; la ruta queda bloqueada por Caddy (/api/v1/internal/* -> 404)."
+      request: ReconcileAnalysisRequest
+      response_200: ReconcileAnalysisResponse
+      errors: [401 UNAUTHORIZED]
+      notes: "Lo llama apps/worker cada 60 s bajo pg_try_advisory_lock local o el ciclo de backfill. Toma pg_try_advisory_lock de sesión de PostgreSQL (ANALYSIS_RECONCILE_SERVER_LOCK_KEY=20261221) como autoridad single-flight; si está ocupado responde 200 con contadores en cero. Reclama hasta 20 filas analysis_trip_summaries pendientes vencidas con request_version/started_version, construye content y fuel con @geokontrol/analysis sin OSRM y con presupuesto de 8000 ms comprobado antes de cada viaje. Reintentos 15/30/60 min hasta 4 intentos; filas en_calculo con started_at anterior a now() - 5 min se reclaman. Con includeBackfill=true encola viajes cerrado/cancelado con operational_date >= retention.startDate sin resumen o con calculator_version anterior sin tocar componentes congelados. No modifica fuentes."
+consumed_endpoints:
+  - method: GET
+    path: /api/v1/fuel/units
+    owner: E04
+    roles: [supervisor, dueno]
+    response_200: "{ items: FuelUnitOption[] }"
+    notes: "Selector Unidad de Análisis con activas e inactivas (AD-55, AD-66). E08 no expone ruta equivalente."
+  - method: GET
+    path: /api/v1/telemetry/trips/:id/track
+    owner: E05
+    roles: [supervisor, dueno]
+    response_200: "{ tripId: uuid, points: Array<{ lat: number, lng: number, at: utc_iso8601, source: telemetry_source, valid: boolean }> }"
+    notes: "Puntos reales ordenados por hora de origen para el mapa; la UI compone con AnalysisTripDetail.map (ruta planeada y segmentos de desvío) sin recalcular (AD-64)."
+automation:
+  enqueue:
+    triggers:
+      - "trips_analysis_enqueue: AFTER UPDATE OF status, closed_at, closed_by, close_source, cancelled_at, cancel_reason, started_at, planned_departure_at, planned_return_at ON trips WHEN NEW.status IN ('cerrado','cancelado') -> analysis_request_summary(trip_id, 'cierre'|'cancelacion')."
+      - "trip_verdicts_analysis_enqueue: AFTER INSERT OR UPDATE OF verdict, frozen_at, excluded_by, exclusion_reason, evaluated_at ON trip_verdicts -> analysis_request_summary(trip_id, 'veredicto')."
+      - "fuel_segment_trips_analysis_enqueue: AFTER INSERT OR UPDATE OR DELETE ON fuel_segment_trips -> analysis_request_summary(trip_id, 'combustible') por NEW/OLD trip_id."
+      - "fuel_segments_analysis_enqueue: AFTER UPDATE OF status, closed_at, completeness, incomplete_reasons, frozen_at, calculated_at ON fuel_segments -> encola viajes de la unidad con status IN ('cerrado','cancelado') que solapan [opened_at, COALESCE(closed_at, now())] y fuel_frozen_at IS NULL."
+      - "fuel_recalc_requests_analysis_enqueue: AFTER INSERT OR UPDATE OR DELETE ON fuel_segment_recalc_requests -> encola viajes con pieza en el tramo y fuel_frozen_at IS NULL."
+    function_rule: "analysis_request_summary(p_trip_id, p_reason) hace INSERT ... ON CONFLICT (trip_id) DO UPDATE SET status='pendiente', requested_at=now(), requested_reason=EXCLUDED.requested_reason, request_version=request_version+1, started_at=NULL, started_version=NULL, next_attempt_at=now(), last_error=NULL cuando content_frozen_at IS NULL OR fuel_frozen_at IS NULL; si ambos componentes están congelados no toca la fila. Nunca modifica la tabla fuente."
+  reconcile:
+    process: apps/worker
+    job: analysis-reconcile
+    interval: 60 s bajo pg_try_advisory_lock (ANALYSIS_RECONCILE_ADVISORY_LOCK_KEY)
+    call: "POST /api/v1/internal/analysis/reconcile con X-Internal-Token y cuerpo { includeBackfill: true }; sin API_BASE_URL/INTERNAL_API_TOKEN registra advertencia y no llama."
+    state: "analysis_trip_summaries en base; status pendiente/en_calculo/listo, request_version/started_version, attempts, next_attempt_at, last_error, calculator_version."
+  builder:
+    location: "apps/api/src/analysis/ + @geokontrol/analysis (lógica pura)"
+    writes: "Solo analysis_trip_summaries (content, fuel, content_frozen_at, fuel_frozen_at, calculated_at, calculator_version, status, attempts, next_attempt_at, last_error)."
+    forbidden: "No llama OSRM, no escribe telemetry_points, trips, trip_stops, trip_stop_orders, orders, trip_planned_routes, trip_verdicts, geofence_events, fuel_segments ni fuel_segment_trips."
+  freeze:
+    content: "content_frozen_at = trip_verdicts.frozen_at cuando el veredicto está congelado; fija time, stops, corridor y verdict. El constructor reutiliza content sin releer telemetría."
+    fuel: "fuel_frozen_at = max(fuel_segments.frozen_at) de los tramos usados cuando están todos congelados; sin_atribucion no escribe fuel_frozen_at y no bloquea content_frozen_at; tramo_abierto o atribucion_en_calculo tampoco bloquean content_frozen_at."
+  backfill:
+    rule: "Al arrancar y en cada ciclo del reconciliador con includeBackfill=true, encola viajes status IN ('cerrado','cancelado') con operational_date >= retention.startDate sin fila o con calculator_version < ANALYSIS_SUMMARY_CALCULATOR_VERSION y algún componente no congelado. Nunca cruza antes de retention.startDate ni toca viajes asignados/en_curso."
+  late_point:
+    rule: "Los puntos atrasados entran por E05; E05 recalcula trip_verdicts del viaje cerrado no congelado y el trigger de veredicto encola. E08 no crea geofence_events de parada ni sintetiza arribos; si el veredicto ya está congelado, content no se modifica."
+tables_created_by_this_epic:
+  migrations:
+    - file: infra/migrations/202612170001_analysis_trip_summaries.sql
+      status: proposed
+      creates: [analysis_trip_summaries]
+      alters: []
+      indexes:
+        - "analysis_trip_summaries_pending_idx ON analysis_trip_summaries (next_attempt_at, trip_id) WHERE status = 'pendiente'"
+        - "analysis_trip_summaries_claim_idx ON analysis_trip_summaries (started_at) WHERE status = 'en_calculo'"
+        - "trips_analysis_list_idx ON trips (operational_date DESC, planned_departure_at DESC, trip_number DESC, id DESC) WHERE status IN ('cerrado','cancelado')"
+      triggers:
+        - "trips_analysis_enqueue AFTER UPDATE OF status, closed_at, closed_by, close_source, cancelled_at, cancel_reason, started_at, planned_departure_at, planned_return_at ON trips"
+        - "trip_verdicts_analysis_enqueue AFTER INSERT OR UPDATE OF verdict, frozen_at, excluded_by, exclusion_reason, evaluated_at ON trip_verdicts"
+        - "fuel_segment_trips_analysis_enqueue AFTER INSERT OR UPDATE OR DELETE ON fuel_segment_trips"
+        - "fuel_segments_analysis_enqueue AFTER UPDATE OF status, closed_at, completeness, incomplete_reasons, frozen_at, calculated_at ON fuel_segments"
+        - "fuel_recalc_requests_analysis_enqueue AFTER INSERT OR UPDATE OR DELETE ON fuel_segment_recalc_requests"
+      notes: "Reversible: down elimina los cinco triggers, sus funciones y analysis_request_summary, el índice trips_analysis_list_idx y la tabla analysis_trip_summaries. No modifica columnas existentes ni datos de otras tablas. No hay columna de empresa (AD-1); no hay PostGIS (AD-10); no escribe telemetry_points (INV-17)."
+      columns:
+        trip_id: "UUID PRIMARY KEY REFERENCES trips(id) ON DELETE CASCADE"
+        status: "TEXT NOT NULL DEFAULT 'pendiente' CHECK IN ('pendiente','en_calculo','listo')"
+        requested_at: "TIMESTAMPTZ NOT NULL DEFAULT now()"
+        requested_reason: "TEXT NOT NULL DEFAULT 'cierre' CHECK IN ('cierre','cancelacion','veredicto','puntos','combustible','backfill','version')"
+        request_version: "BIGINT NOT NULL DEFAULT 1 CHECK >= 1"
+        started_at: "TIMESTAMPTZ"
+        started_version: "BIGINT"
+        calculated_at: "TIMESTAMPTZ"
+        attempts: "INTEGER NOT NULL DEFAULT 0 CHECK >= 0"
+        next_attempt_at: "TIMESTAMPTZ NOT NULL DEFAULT now()"
+        last_error: "TEXT"
+        calculator_version: "INTEGER NOT NULL DEFAULT 1 CHECK >= 1"
+        content_frozen_at: "TIMESTAMPTZ"
+        fuel_frozen_at: "TIMESTAMPTZ"
+        content: "JSONB"
+        fuel: "JSONB"
+      constraints:
+        - "analysis_summary_claim_coherent CHECK (status <> 'en_calculo' OR (started_at IS NOT NULL AND started_version IS NOT NULL))"
+        - "analysis_summary_listo_coherent CHECK (status <> 'listo' OR (calculated_at IS NOT NULL AND content IS NOT NULL AND fuel IS NOT NULL))"
+  writers:
+    analysis_trip_summaries: "apps/api (módulo analysis) en el constructor y la reconciliación; los triggers de encolado solo insertan/actualizan status, requested_at, requested_reason, request_version, started_at, started_version, next_attempt_at, last_error."
+  invariants_enforced_in_schema:
+    - "PRIMARY KEY (trip_id) REFERENCES trips(id) -> un resumen materializado por viaje"
+    - "CHECK status IN ('pendiente','en_calculo','listo') y requested_reason -> estados y señales de cola acotados"
+    - "CHECK analysis_summary_claim_coherent y analysis_summary_listo_coherent -> reclamación y listo coherentes"
+    - "Sin columna de empresa en analysis_trip_summaries -> AD-1 / INV-15"
+    - "analysis_trip_summaries no escribe ni referencia columnas de telemetría; las fuentes quedan intactas -> INV-10, INV-17"
+    - "content_frozen_at y fuel_frozen_at separados -> congelamiento por componentes (E08-REQ-51, E08-REQ-61)"
+  schema_ownership:
+    rule: "E08 es dueño de analysis_trip_summaries y del índice trips_analysis_list_idx. E02 conserva trips, trip_stops, trip_stop_orders, orders y trip_planned_routes; E04 conserva fuel_segments, fuel_segment_trips y fuel_segment_recalc_requests; E05 conserva telemetry_points, geofence_events y trip_verdicts. E08 solo lee esas tablas y solo escribe su resumen."
+    read_by_e08:
+      trips: [id, trip_number, operational_date, unit_id, status, planned_departure_at, planned_return_at, started_at, closed_at, cancelled_at, cancelled_by, cancel_reason, closed_by, close_source]
+      units: [id, code, plate, is_active]
+      trip_stops: [id, trip_id, sequence, stop_type, label, lat, lng, eta_at]
+      trip_stop_orders: [trip_stop_id, order_id]
+      orders: [id, erp_folio, status]
+      trip_planned_routes: [id, trip_id, version, is_current, geometry, total_duration_seconds, total_distance_meters, computed_at]
+      telemetry_points: [unit_id, source, origin_time, lat, lng, valid]
+      geofence_events: [unit_id, trip_id, geofence_kind, geofence_key, event, origin_time]
+      trip_verdicts: [trip_id, verdict, coverage_ratio, threshold, rule_version, evidence, evaluated_at, frozen_at, excluded_by, exclusion_reason]
+      company_settings: [telemetry_corridor_width_m, verdict_reconciliation_hours]
+      dispatch_events: [entity_type, entity_id, event_type, payload]
+      fuel_segment_trips: [segment_id, trip_id, portion, distance_observed_m, distance_estimated_m, distance_m, verdict, share_ratio, liters_attributed, cost_mxn_attributed, attribution_kind, calculated_at]
+      fuel_segments: [id, unit_id, status, opened_at, closed_at, completeness, incomplete_reasons, frozen_at, calculated_at]
+      fuel_segment_recalc_requests: [segment_id, dead_lettered_at]
+      users: [id, full_name]
+    written_by_e08:
+      analysis_trip_summaries: [status, requested_at, requested_reason, request_version, started_at, started_version, calculated_at, attempts, next_attempt_at, last_error, calculator_version, content_frozen_at, fuel_frozen_at, content, fuel]
+error_codes_added:
+  - TRIP_NOT_PAST
+reused_error_codes:
+  - VALIDATION_ERROR
+  - TRIP_NOT_FOUND
+  - UNAUTHORIZED
+  - FORBIDDEN
+  - INTERNAL_ERROR
+reserved_for_other_epics:
+  - epic: E03
+    item: "Evento de entrega por pedido (occurredAt, channel campo/mostrador y evidence) que E08 mostrará como evidencia adicional opcional en orders[].deliveryEvent; E03 no bloquea E08 y E08 no bloquea E03. La ruta positiva de E08-REQ-26 se verifica al existir el contrato E03."
+  - epic: E06
+    item: "Comparación histórica: leer GET /api/v1/analysis/summaries y/o analysis_trip_summaries y agregar periodos y unidades sin recalcular plan-vs-real; el informe mensual y las bandas KR-2.1/KR-2.2 no son de E08."
+  - epic: E07
+    item: "Captura de la traza real completa en la puerta Fase 1 (puntos del localizador, eventos de geocerca y versión de ruta vigente) guardada como fixture de aceptación; sin ella E08-S1 puede construirse pero no cerrarse y E08 no se cierra."
+  - epic: E04
+    item: "E04 conserva la propiedad de fuel_segment_trips, fuel_segments, fuel_segment_comparisons y fuel_segment_recalc_requests; si amplía GET /fuel/trips/:id/attribution con completeness/incompleteReasons/estado de cálculo, será aditivo y E08 podrá consumirlo sin cambiar su DTO público."
+  - epic: E02
+    item: "Ruta planeada, paradas, pedidos y reloj del viaje siguen siendo de E02; E08 solo los lee y nunca los recalcula ni modifica (INV-10)."
+  - epic: E09
+    item: "Catálogos y parámetros de despacho; sin cruce con E08. El selector histórico usa GET /api/v1/fuel/units de E04 (AD-55, AD-66)."
+contract_notes:
+  - date: "2026-12-17"
+    decision: "Contrato v1.0.0 adoptado con el PRD v1.0.0 (69 requisitos) y la UX adoptada. El módulo análisis materializa un resumen por viaje en analysis_trip_summaries (estados pendiente/en_calculo/listo, content y fuel separados, congelamiento por componentes y calculator_version); las lecturas de viaje, lista y rango para E06 sirven el resumen sin recalcular (AD-59, AD-62, AD-67)."
+  - date: "2026-12-17"
+    decision: "GAP-E08-UX-01..10 resueltos: DTOs aplanados de lista y ficha con verdict/summaryStatus/isLoadOnly/nonComparable y datos de cierre, cancelación y exclusión; motivos con code/scope/tripStopId/orderId/detail; bloque de combustible copiado de E04 con status con_atribucion/atribucion_en_calculo/tramo_abierto/sin_atribucion y attributionKind='reparto_del_tramo'; selector de unidades reutiliza GET /api/v1/fuel/units; viaje abierto responde 409 TRIP_NOT_PAST; retención efectiva expuesta en retention; paginación limit/cursor/nextCursor con counts opcional; trayectoria real por GET /telemetry/trips/:id/track y geometría de ruta/desvío en map; evidencia E03 opcional reservada (AD-63..AD-66, AD-68)."
+  - date: "2026-12-17"
+    decision: "Regla geométrica de desvío: misma geometría y preferencia de sources de packages/telemetry y misma histéresis de E05 (2 puntos consecutivos o 5 minutos fuera); telemetry_corridor_width_m se interpreta como distancia máxima a la polilínea (distance <= width), igual que el código de E05; sin ruta vigente o con menos de 2 puntos preferidos válidos el desvío es incompleto; la diferencia esperada de tiempo nunca se rotula como desvío (AD-61, AD-64)."
+  - date: "2026-12-17"
+    decision: "Esquema/migración propuesta y reversible 202612170001_analysis_trip_summaries.sql: tabla analysis_trip_summaries, índice parcial trips_analysis_list_idx y cinco triggers de solo encolado. No se editó ninguna migración aplicada, no se tocó código y no se crearon historias; las historias E08-S1..S3 se rebanan después."

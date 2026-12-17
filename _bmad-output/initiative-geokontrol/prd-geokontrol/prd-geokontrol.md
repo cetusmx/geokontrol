@@ -2,7 +2,7 @@
 title: "Geokontrol — PRD de la iniciativa"
 template: prd
 label: "Initiative PRD"
-version: 1.6.0
+version: 1.7.0
 description: "Outcomes, guardrails and the epic map for work with several capabilities."
 not_for: "Multi-initiative programs (`prd-program`); one capability's detailed requirements (`prd-epic`); deciding whether to build (`opportunity`) or writing down why (`brief`); a hobby project, or an idea to try before committing (`prototype-plan`); a regulated or contracted baseline (`srs`); what a business signs for when the builder is a separate party (`brd`)."
 agents: [bmad-agent-pm]
@@ -13,7 +13,7 @@ forbid_id_prefixes: [FR, REQ]
 lint: uv run "{project-root}/_bmad/method/scripts/spec_lint.py" "{doc}"
 status: final
 created: "2026-12-05"
-updated: "2026-12-14"
+updated: "2026-12-17"
 view: offer
 mode: freeform
 sources:
@@ -108,7 +108,7 @@ Variante de UJ-1, aceptada como excepción.
 
 Capturado del relato del usuario; es el recorrido que sostiene OKR-1.
 
-1. **Dueño.** Abre una unidad y elige un viaje de la semana pasada. (E05)
+1. **Dueño.** Abre una unidad y elige un viaje de la semana pasada; el supervisor puede recorrer la misma vista en solo lectura. (E05)
 2. **Dueño.** Ve el tiempo planeado contra el real y cuánto se salió del corredor. (E08)
 3. **Dueño.** Ve el combustible que se le atribuye, marcado como reparto del tramo. (E04, E08)
 4. **Dueño.** Compara ese viaje con el periodo anterior, sin pedirle el informe a nadie. (E06)
@@ -337,7 +337,7 @@ E05 sostiene tres capacidades y mueve cuatro key results: es la más pesada y la
 **CAP-3.** Lo usan el operador y el cliente. Entrega el evento de entrega con firma, nota de faltantes y evidencia, sin señal y sin datos, con sincronización por wifi.
 **Se comprueba:** una entrega hecha sin conexión aparece completa, con su firma, al sincronizar.
 **Mueve:** KR-1.2. **Depende de E02.**
-**Guardado para esta épica:** la nota de faltantes se amarra a la firma; la firma solo se corrige mientras se captura; si no hubo teléfono, el supervisor captura la entrega con foto del documento y el evento queda marcado como de mostrador; la entrega la captura el operador en campo y el supervisor solo en su ausencia.
+**Guardado para esta épica:** la nota de faltantes se amarra a la firma; la firma solo se corrige mientras se captura; si no hubo teléfono, el supervisor captura la entrega con foto del documento y el evento queda marcado como de mostrador; la entrega la captura el operador en campo y el supervisor solo en su ausencia. Cuando exista el contrato de `E03`, `E08` leerá su hora y canal de captura como evidencia opcional; `E03` no bloquea a `E08` y `E08` no bloquea a `E03`.
 
 ### E04: Combustible
 
@@ -357,20 +357,20 @@ E05 sostiene tres capacidades y mueve cuatro key results: es la más pesada y la
 
 **CAP-8.** Lo usa el dueño. Entrega la comparación de periodos y de unidades contra su referencia, sin trabajo manual.
 **Se comprueba:** el sistema produce la comparación de un mes cerrado y excluye o marca los viajes con telemetría incompleta.
-**Mueve:** KR-1.1, KR-2.1, KR-2.2. **Depende de E04 y E05.**
+**Mueve:** KR-1.1, KR-2.1, KR-2.2. **Depende de E04, E05 y E08** (lee el resumen materializado por viaje y su API de rango sin recalcular la comparación).
 
 ### E07: Dispositivos
 
 **CAP-7.** Lo usa el supervisor, con apoyo del proveedor al instalar. Entrega el alta del localizador por IMEI y SIM, su vínculo con la unidad y su salud.
 **Se comprueba:** se da de alta un IMEI, se vincula a una unidad y se ve su última conexión y su voltaje.
-**Mueve:** KR-3.1. **Sin dependencia dura;** E05 lo aprovecha cuando existe.
+**Mueve:** KR-3.1. **Sin dependencia dura para su operación;** E05 lo aprovecha cuando existe. La captura de una traza real completa en su puerta Fase 1 (puntos del localizador, eventos de geocerca y versión de ruta vigente) es compuerta de cierre de `E08-S1` y de `E08`.
 
 ### E08: Planeado contra real
 
-**CAP-10.** Lo usa el dueño. Entrega la vista de un viaje con su tiempo planeado contra el real, su desvío del corredor y el combustible que se le atribuye.
-**Se comprueba:** el dueño abre un viaje de la semana pasada y responde, sin llamar a nadie, cuánto tardó de más, cuánto se desvió y cuánto consumió.
-**Mueve:** KR-1.1. **Depende de E04 y de E05**, porque compara lo planeado con telemetría y consumo ya calculados.
-**Guardado para esta épica:** la comparación es por viaje y por pedido; el tráfico del día se muestra como diferencia esperada, no como desvío.
+**CAP-10.** Lo usan el dueño y el supervisor en solo lectura. Entrega la vista de un viaje con su tiempo planeado contra el real, su desvío del corredor y el combustible que se le atribuye.
+**Se comprueba:** el dueño o el supervisor abre un viaje de la semana pasada y responde, sin llamar a nadie, cuánto tardó de más, cuánto se desvió y cuánto consumió.
+**Mueve:** KR-1.1. **Depende de E04 y de E05**, porque compara lo planeado con telemetría y consumo ya calculados; tiene dependencia blanda de `E03` para la evidencia opcional de entrega.
+**Guardado para esta épica:** la comparación es por viaje y por pedido; el tráfico del día se muestra como diferencia esperada, no como desvío. Se consulta cualquier viaje pasado cerrado por unidad y fecha o desde la lista, con ventana inicial de los últimos siete días calendario en `America/Mexico_City` ampliable a la retención de al menos tres años; incluye viajes de solo carga y marca cancelados y excluidos como no comparables con su motivo. El detalle por pedido usa el arribo por geocerca de parada de `E05` y, cuando exista, la hora y el canal de captura de `E03` como evidencia opcional. El desglose es tiempo total del viaje (salida y regreso planeados contra `started_at` y `closed_at`) y arribo por parada o pedido (ETA planeado contra arribo real), sin separar traslado, servicio ni permanencia. El desvío es solo la salida geométrica sostenida del corredor con la regla y el ancho de `E05`; el combustible se lee de `E04` como reparto del tramo. `E08` deja en el módulo `análisis` un resumen materializado por viaje con su API de consulta y por rango para que `E06` lea y agregue periodos sin recalcular. La primera historia no pasa a `done` hasta capturar en `E07` Fase 1 una traza real completa como fixture y verificar sobre ella; `E08` no se cierra sin esa captura.
 
 ### E09: Administración de catálogos operativos
 
@@ -385,7 +385,7 @@ E05 sostiene tres capacidades y mueve cuatro key results: es la más pesada y la
 
 **E09 abre en paralelo con E02**: sus catálogos y parámetros se necesitan al asignar tripulación y paradas de carga (`E02-S3`/`S4`), y `E05` espera de ella el catálogo de unidades y operadores.
 
-Después van **E05**, que sostiene tres capacidades y cuatro key results, y **E04**, cuyos kilómetros salen de la telemetría de E05. **E08** viene enseguida: es la respuesta que el dueño pidió y la razón de ser del sistema. **E06** cierra la cadena, comparando periodos con datos ya completos. **E03** y **E07** se abren donde el equipo tenga espacio: E03 es la app del operador y la de mayor exigencia de adopción; E07 no bloquea a nadie.
+Después van **E05**, que sostiene tres capacidades y cuatro key results, y **E04**, cuyos kilómetros salen de la telemetría de E05. **E08** viene enseguida: es la respuesta que el dueño pidió y la razón de ser del sistema. **E06** cierra la cadena, comparando periodos con datos ya completos. **E03** y **E07** se abren donde el equipo tenga espacio: E03 es la app del operador y la de mayor exigencia de adopción; E07 no bloquea a nadie salvo que la captura de la traza real de su Fase 1 es compuerta de cierre de `E08-S1` y de `E08`.
 
 El brief pedía "combustible primero". La dependencia de la telemetría lo reordena a **E01 → E02 → E05 → E04**, y así el combustible sigue siendo la primera medición de costo que se entrega.
 

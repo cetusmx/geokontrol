@@ -102,6 +102,7 @@
 - source_plan: `_bmad-output/initiative-geokontrol/tickets/epic-seguimiento-en-vivo/tickets/story-geocercas-arranque-y-alertas-plan.md`
   summary: El arquitecto debe fijar si `telemetry_corridor_width_m` es ancho total o distancia máxima a la polilínea.
   evidence: `AD-35` y el contrato definen la salida como `distancia a la polilínea ≤ telemetry_corridor_width_m`, y el valor adoptado es 500 m; leerlo como ancho total deja un corredor de 1 000 m y cambiaría la sensibilidad de `salida_de_corredor` sin tocar código. La decisión debe quedar escrita antes de ajustar el parámetro con datos reales.
+  resolved: 2026-12-17 — E08 `AD-61` fija que `telemetry_corridor_width_m` es la distancia máxima a la polilínea (`distanceToPolylineMeters(point, geometry) <= width`), la misma lectura que el código de E05; la evaluación histórica del corredor de E08 reutiliza esa regla y la histéresis de 2 puntos o 5 minutos.
 
 - source_plan: `_bmad-output/initiative-geokontrol/tickets/epic-seguimiento-en-vivo/tickets/story-geocercas-arranque-y-alertas-plan.md`
   summary: La lista de alertas expone un cursor `since` sin devolver el cursor siguiente en la respuesta.
@@ -371,3 +372,11 @@
   summary: Sincronizar en UX el texto de «Limpiar filtros» de Vista global para que vuelva a los últimos 30 días locales (AD-58) en lugar de consultar todo el histórico.
   evidence: Decisión del dueño del 2026-12-16 registrada en AD-58 y en la historia `story-endurecer-vista-global-y-detalle-de-tramo-de-combustible.md`; pendiente de que Sally actualice `ux-epic-combustible/EXPERIENCE.md` y el mockup; el cambio de comportamiento y su prueba web van en ese ticket.
   resolved: 2026-12-16 — Sally actualizó `ux-epic-combustible/EXPERIENCE.md`, `ux-epic-combustible.md` y `mockups/combustible-1.html` (estado «Rango inválido») para que «Limpiar filtros» de Vista global limpie Unidad y vuelva al rango por defecto de últimos 30 días en `America/Mexico_City` (`AD-58`), documentando la validación de rango (`Indica Desde y Hasta.`, `La fecha Desde no puede ser posterior a Hasta.`, `El rango no puede exceder 366 días calendario.`, `400 VALIDATION_ERROR` con `fields.from`/`fields.to`); las unidades `km/L` y `L/100 km` no cambian.
+
+- source_plan: `_bmad-output/initiative-geokontrol/tickets/epic-planeado-contra-real/arch-epic-planeado-contra-real/arch-epic-planeado-contra-real.md`
+  summary: Captura de una traza real completa en la puerta Fase 1 de E07 (puntos del localizador, eventos de geocerca y versión de ruta vigente) guardada como fixture de aceptación de E08-S1.
+  evidence: `E08-OQ-02` y la compuerta dura del PRD de E08 exigen verificar de punta a punta sobre una traza real, además de los dobles; `deferred-work.md` ya registra que el fixture sintético de ingesta de E05 se sustituye en la puerta Fase 1 de E07 cuando exista el equipo en sitio. Sin esa captura `E08-S1` puede construirse pero no pasa a `done`, y `E08` no se cierra.
+
+- source_plan: `_bmad-output/initiative-geokontrol/tickets/epic-planeado-contra-real/arch-epic-planeado-contra-real/arch-epic-planeado-contra-real.md`
+  summary: Verificar la ruta positiva de `E08-REQ-26` (hora, canal y evidencia del evento de entrega de E03 mostrados junto al arribo de E05) cuando exista el contrato de E03.
+  evidence: El contrato de E03 no existe todavía; el diseño de E08 reserva `orders[].deliveryEvent` y deja `null` sin marcar incompleto ni error. `E08` no bloquea a `E03` ni `E03` bloquea a `E08`; `E08-S1` prueba la ausencia con `deliveryEvent = null` y la ruta positiva se agrega al abrir `E03` (AD-65, `GAP-E08-UX-10`).
