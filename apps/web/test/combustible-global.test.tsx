@@ -478,7 +478,7 @@ describe('E04-S4 Combustible - vistas por rol, selector y Vista global', () => {
     );
   });
 
-  it('filtra por unidad inactiva, limpia filtros al histórico y distingue estado vacío por filtro', async () => {
+  it('filtra por unidad inactiva, Limpiar filtros vuelve a últimos 30 días y distingue estado vacío por filtro', async () => {
     const range = defaultRange();
     const mock = mockApi({
       role: 'supervisor',
@@ -508,24 +508,11 @@ describe('E04-S4 Combustible - vistas por rol, selector y Vista global', () => {
       within(unitSelect).getByRole('option', { name: 'U-05 · JHM-3350-D · inactiva' }),
     ).toBeInTheDocument();
 
-    await user.click(screen.getByRole('button', { name: 'Limpiar filtros' }));
-    await waitFor(() =>
-      expect(
-        mock.calls.some(
-          (call) =>
-            call.url.endsWith('/fuel/overview') ||
-            (call.url.includes('/fuel/overview') && !call.url.includes('from=')),
-        ),
-      ).toBe(true),
-    );
-    expect(screen.getByLabelText('Desde')).toHaveValue('');
-    expect(screen.getByLabelText('Hasta')).toHaveValue('');
-
     await user.selectOptions(unitSelect, UNIT_3);
     await user.clear(screen.getByLabelText('Desde'));
-    await user.type(screen.getByLabelText('Desde'), range.from);
+    await user.type(screen.getByLabelText('Desde'), shiftDate(range.from, -7));
     await user.clear(screen.getByLabelText('Hasta'));
-    await user.type(screen.getByLabelText('Hasta'), range.to);
+    await user.type(screen.getByLabelText('Hasta'), shiftDate(range.from, -1));
     await user.click(screen.getByRole('button', { name: 'Aplicar filtros' }));
 
     expect(await screen.findByText('Sin resultados con estos filtros.')).toBeInTheDocument();
@@ -535,13 +522,27 @@ describe('E04-S4 Combustible - vistas por rol, selector y Vista global', () => {
           (call) =>
             call.url.includes('/fuel/overview') &&
             call.url.includes(`unitId=${UNIT_3}`) &&
-            call.url.includes(`from=${range.from}`) &&
-            call.url.includes(`to=${range.to}`),
+            call.url.includes(`from=${shiftDate(range.from, -7)}`) &&
+            call.url.includes(`to=${shiftDate(range.from, -1)}`),
         ),
       ).toBe(true),
     );
+
+    const overviewCallsBeforeClear = mock.calls.filter((call) =>
+      call.url.includes('/fuel/overview'),
+    ).length;
     await user.click(screen.getAllByRole('button', { name: 'Limpiar filtros' })[0]!);
     expect(await screen.findByTestId(`fuel-overview-unit-${UNIT_1}`)).toBeInTheDocument();
+    await waitFor(() => {
+      const overviewCalls = mock.calls.filter((call) => call.url.includes('/fuel/overview'));
+      expect(overviewCalls.length).toBeGreaterThan(overviewCallsBeforeClear);
+      const last = overviewCalls.at(-1)!;
+      expect(last.url).toContain(`from=${range.from}`);
+      expect(last.url).toContain(`to=${range.to}`);
+      expect(last.url).not.toContain('unitId=');
+    });
+    expect(screen.getByLabelText('Desde')).toHaveValue(range.from);
+    expect(screen.getByLabelText('Hasta')).toHaveValue(range.to);
   });
 
   it('muestra carga, error con Reintentar y vista global sin tramos completos', async () => {

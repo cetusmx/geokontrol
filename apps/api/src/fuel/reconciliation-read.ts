@@ -277,6 +277,87 @@ export async function readSegmentPieces(
   );
 
   const matchMs = PHONE_MATCH_SECONDS * 1000;
+  const tripWindows = tripsRes.rows
+    .filter(
+      (trip): trip is CandidateTripRow & { started_at: Date | string } =>
+        trip.started_at !== null,
+    )
+    .map((trip) => {
+      const startedMs = new Date(trip.started_at).getTime();
+      const tripClosedMs = trip.closed_at === null ? null : new Date(trip.closed_at).getTime();
+      const tripWindowEndMs = tripClosedMs ?? closedMs;
+      return {
+        tripId: trip.id,
+        startedMs,
+        tripClosedMs,
+        rangeFrom: new Date(startedMs - matchMs),
+        windowEnd: new Date(tripWindowEndMs + matchMs),
+        isOpen: tripClosedMs === null,
+      };
+    });
+
+  const pointsByTrip = new Map<string, PointDbRow[]>();
+  if (tripWindows.length > 0) {
+    const pointsRes = await pool.query<PointDbRow & { trip_id: string }>(
+      `WITH trip_windows AS (
+         SELECT *
+           FROM unnest($1::uuid[], $2::timestamptz[], $3::timestamptz[], $4::boolean[])
+             AS w(trip_id, range_from, window_end, is_open)
+       )
+       SELECT trip_id, id, source, origin_time, lat, lng, valid
+         FROM (
+           SELECT w.trip_id,
+                  tp.id,
+                  tp.source,
+                  tp.origin_time,
+                  tp.lat,
+                  tp.lng,
+                  tp.valid
+             FROM trip_windows w
+             JOIN telemetry_points tp
+               ON tp.unit_id = $5
+              AND tp.origin_time >= w.range_from
+              AND tp.origin_time <= w.window_end
+           UNION ALL
+           SELECT w.trip_id,
+                  tail.id,
+                  tail.source,
+                  tail.origin_time,
+                  tail.lat,
+                  tail.lng,
+                  tail.valid
+             FROM trip_windows w
+             CROSS JOIN LATERAL (
+               SELECT tp.id,
+                      tp.source,
+                      tp.origin_time,
+                      tp.lat,
+                      tp.lng,
+                      tp.valid
+                 FROM telemetry_points tp
+                WHERE w.is_open
+                  AND tp.unit_id = $5
+                  AND tp.origin_time > w.window_end
+                ORDER BY tp.origin_time ASC, tp.source ASC
+                LIMIT 20
+             ) tail
+         ) points
+        ORDER BY trip_id ASC, origin_time ASC, source ASC`,
+      [
+        tripWindows.map((window) => window.tripId),
+        tripWindows.map((window) => window.rangeFrom),
+        tripWindows.map((window) => window.windowEnd),
+        tripWindows.map((window) => window.isOpen),
+        unitId,
+      ],
+    );
+    for (const row of pointsRes.rows) {
+      const existing = pointsByTrip.get(row.trip_id);
+      if (existing) existing.push(row);
+      else pointsByTrip.set(row.trip_id, [row]);
+    }
+  }
+
   const pieces: ComputedPiece[] = [];
   const cacheWrites = new Map<string, FuelGapCacheWrite>();
   let routeUnavailable = false;
@@ -302,29 +383,7 @@ export async function readSegmentPieces(
     }
 
     const tripWindowEndMs = tripClosedMs ?? closedMs;
-    const windowEnd = new Date(tripWindowEndMs + matchMs);
-    const pointsRes = await pool.query<PointDbRow>(
-      `SELECT id, source, origin_time, lat, lng, valid
-         FROM telemetry_points
-        WHERE unit_id = $1
-          AND origin_time >= $2
-          AND origin_time <= $3
-        ORDER BY origin_time ASC, source ASC`,
-      [unitId, new Date(startedMs - matchMs), windowEnd],
-    );
-    const pointRows = [...pointsRes.rows];
-    if (tripClosedMs === null) {
-      const nextRes = await pool.query<PointDbRow>(
-        `SELECT id, source, origin_time, lat, lng, valid
-           FROM telemetry_points
-          WHERE unit_id = $1
-            AND origin_time > $2
-          ORDER BY origin_time ASC, source ASC
-          LIMIT 20`,
-        [unitId, windowEnd],
-      );
-      pointRows.push(...nextRes.rows);
-    }
+    const pointRows = pointsByTrip.get(trip.id) ?? [];
     const points: FuelPoint[] = pointRows.map((row) => ({
       id: row.id,
       source: row.source as FuelPoint['source'],

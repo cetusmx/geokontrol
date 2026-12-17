@@ -27,6 +27,29 @@ export async function withTransaction<T>(
 }
 
 /**
+ * Instantánea consistente de solo lectura para lecturas de combustible
+ * (`AD-58`): todas las consultas del callback se ejecutan en una sola conexión
+ * y ven exactamente el mismo estado confirmado al iniciar la transacción.
+ */
+export async function withRepeatableReadReadOnly<T>(
+  pool: Pool,
+  fn: (client: PoolClient) => Promise<T>,
+): Promise<T> {
+  const client = await pool.connect();
+  try {
+    await client.query('BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY');
+    const result = await fn(client);
+    await client.query('COMMIT');
+    return result;
+  } catch (error) {
+    await client.query('ROLLBACK').catch(() => undefined);
+    throw error;
+  } finally {
+    client.release();
+  }
+}
+
+/**
  * Verifies that every migration file prefix in `migrationsDir` is recorded
  * in dbmate's `schema_migrations` table before the API begins listening.
  */

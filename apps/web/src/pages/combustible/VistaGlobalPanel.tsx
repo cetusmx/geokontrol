@@ -177,12 +177,13 @@ export function VistaGlobalPanel() {
   };
 
   const clearFilters = () => {
+    const range = defaultRange();
     setFilterUnit('');
-    setFilterFrom('');
-    setFilterTo('');
+    setFilterFrom(range.from);
+    setFilterTo(range.to);
     setFilterError(null);
     setSelectedUnitId(null);
-    void loadOverview({});
+    void loadOverview({ from: range.from, to: range.to });
   };
 
   const appliedActive =

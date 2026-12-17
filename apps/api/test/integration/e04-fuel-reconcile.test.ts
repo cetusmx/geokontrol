@@ -3116,5 +3116,67 @@ describe.skipIf(!TEST_DB_URL)(
         client.release();
       }
     });
+
+    it('agrupa la telemetría de varios viajes candidatos en una consulta sin cambiar distancias ni cortes', async () => {
+      const unitId = await makeUnit('R-GRP');
+      const base = futureBase(20);
+      const segmentId = await insertPastLoadsAndSegment({
+        unitId,
+        openedAt: at(base, 0),
+        closedAt: at(base, 130),
+        liters: '20.00',
+      });
+      const trip1 = await insertTrip({
+        unitId,
+        startedAt: at(base, 10),
+        closedAt: at(base, 50),
+      });
+      await insertVerdict(trip1, 'completo');
+      await addPoint(unitId, at(base, 10), 21.1);
+      await addPoint(unitId, at(base, 30), 21.11);
+      await addPoint(unitId, at(base, 50), 21.12);
+      const trip2 = await insertTrip({
+        unitId,
+        startedAt: at(base, 60),
+        closedAt: at(base, 120),
+      });
+      await insertVerdict(trip2, 'completo');
+      await addPoint(unitId, at(base, 60), 21.1);
+      await addPoint(unitId, at(base, 90), 21.11);
+      await addPoint(unitId, at(base, 120), 21.12);
+
+      const querySpy = vi.spyOn(pool, 'query');
+      let res;
+      let executedSql: unknown[] = [];
+      try {
+        res = await reconcile({ segmentIds: [segmentId], includeFreeze: false });
+        executedSql = querySpy.mock.calls.map((call) => call[0]);
+      } finally {
+        querySpy.mockRestore();
+      }
+      expect(res.statusCode, res.body).toBe(200);
+      expect(res.json()).toMatchObject({ recalculated: 1, failed: 0 });
+      expect(
+        executedSql.filter(
+          (sql) => typeof sql === 'string' && sql.includes('WITH trip_windows'),
+        ),
+      ).toHaveLength(1);
+
+      const expectedTripDistance = Math.round(
+        haversineMeters({ lat: 21.1, lng: -101.62 }, { lat: 21.11, lng: -101.62 }) +
+          haversineMeters({ lat: 21.11, lng: -101.62 }, { lat: 21.12, lng: -101.62 }),
+      );
+      const detail = await getSegmentDetail(segmentId);
+      expect(detail.trips).toHaveLength(2);
+      expect(detail.trips.map((trip) => trip.distanceObservedM)).toEqual([
+        expectedTripDistance,
+        expectedTripDistance,
+      ]);
+      expect(detail.trips.map((trip) => trip.distanceM)).toEqual([
+        expectedTripDistance,
+        expectedTripDistance,
+      ]);
+      expect(detail.segment.distanceM).toBe(expectedTripDistance * 2);
+    });
   },
 );

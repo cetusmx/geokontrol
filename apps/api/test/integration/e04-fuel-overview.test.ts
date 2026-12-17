@@ -1,8 +1,16 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import type { FastifyInstance } from 'fastify';
 import type { Pool } from 'pg';
-import type { FleetFuelSummary, FuelUnitListResponse } from '@geokontrol/core';
+import {
+  FUEL_OVERVIEW_MAX_DAYS,
+  getTodayInTimezone,
+  type FleetFuelSummary,
+  type FuelSegmentDetail,
+  type FuelUnitListResponse,
+} from '@geokontrol/core';
 import { l100kmToKmPerL } from '@geokontrol/fuel';
+import { loadFuelOverview } from '../../src/fuel/overview.js';
+import { loadFuelSegmentDetail } from '../../src/fuel/segments.js';
 import {
   TEST_DB_URL,
   cookieFor,
@@ -10,6 +18,91 @@ import {
   createSessionUser,
   type IntegrationEnvironment,
 } from '../support/index.js';
+
+const APP_TIMEZONE = 'America/Mexico_City';
+
+function shiftCalendarDate(date: string, days: number): string {
+  const [year, month, day] = date.split('-').map(Number);
+  const shifted = new Date(Date.UTC(year!, month! - 1, day! + days));
+  return [
+    String(shifted.getUTCFullYear()).padStart(4, '0'),
+    String(shifted.getUTCMonth() + 1).padStart(2, '0'),
+    String(shifted.getUTCDate()).padStart(2, '0'),
+  ].join('-');
+}
+
+function defaultOverviewRange(): { from: string; to: string } {
+  const today = getTodayInTimezone(APP_TIMEZONE);
+  return { from: shiftCalendarDate(today, -29), to: today };
+}
+
+function localNoon(date: string): Date {
+  return new Date(`${date}T18:00:00.000Z`);
+}
+
+function deferred(): { promise: Promise<void>; resolve: () => void } {
+  let resolve!: () => void;
+  const promise = new Promise<void>((done) => {
+    resolve = done;
+  });
+  return { promise, resolve };
+}
+
+async function withPausedPool(
+  pool: Pool,
+  match: RegExp,
+): Promise<{
+  wrapped: Pool;
+  started: Promise<void>;
+  release: () => void;
+  statements: string[];
+}> {
+  const started = deferred();
+  const gate = deferred();
+  const statements: string[] = [];
+  let paused = false;
+  const wrapped = {
+    connect: async () => {
+      const client = await pool.connect();
+      return {
+        query: async (text: string, params?: unknown[]) => {
+          statements.push(text);
+          const result = await client.query(text, params as never);
+          if (!paused && match.test(text)) {
+            paused = true;
+            started.resolve();
+            await gate.promise;
+          }
+          return result;
+        },
+        release: () => client.release(),
+      };
+    },
+  } as unknown as Pool;
+  return {
+    wrapped,
+    started: started.promise,
+    release: gate.resolve,
+    statements,
+  };
+}
+
+async function waitForSignal(signal: Promise<void>): Promise<void> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    await Promise.race([
+      signal,
+      new Promise<never>((_resolve, reject) => {
+        timer = setTimeout(
+          () => reject(new Error('La lectura no alcanzó el punto de pausa.')),
+          5_000,
+        );
+      }),
+    ]);
+  } finally {
+    if (timer !== undefined) clearTimeout(timer);
+  }
+}
 
 describe.skipIf(!TEST_DB_URL)(
   'PostgreSQL 18 integration suite - E04-S4 unidades de filtro y vista global',
@@ -168,6 +261,12 @@ describe.skipIf(!TEST_DB_URL)(
     }
 
     it('devuelve unidades para filtros y la vista global con promedio ponderado, acumulados y filtros', async () => {
+      const today = getTodayInTimezone(APP_TIMEZONE);
+      const day = (offset: number) => shiftCalendarDate(today, offset);
+      const date10 = day(-5);
+      const date11 = day(-4);
+      const date12 = day(-3);
+      const date13 = day(-2);
       const unit1 = await makeUnit('OV-01', { isActive: true, reference: '8.20' });
       const unit2 = await makeUnit('OV-02', { isActive: true });
       const unit3 = await makeUnit('OV-03', { isActive: false, reference: '10.00' });
@@ -175,7 +274,7 @@ describe.skipIf(!TEST_DB_URL)(
 
       await insertClosedSegment({
         unitId: unit1,
-        closedAt: new Date('2026-12-10T18:00:00.000Z'),
+        closedAt: localNoon(date10),
         liters: '40.00',
         distanceM: 500_000,
         completeness: 'completo',
@@ -186,7 +285,7 @@ describe.skipIf(!TEST_DB_URL)(
       });
       const seg2 = await insertClosedSegment({
         unitId: unit2,
-        closedAt: new Date('2026-12-11T18:00:00.000Z'),
+        closedAt: localNoon(date11),
         liters: '30.00',
         distanceM: 300_000,
         completeness: 'completo',
@@ -198,7 +297,7 @@ describe.skipIf(!TEST_DB_URL)(
       });
       await insertClosedSegment({
         unitId: unit3,
-        closedAt: new Date('2026-12-12T18:00:00.000Z'),
+        closedAt: localNoon(date12),
         liters: '20.00',
         distanceM: 200_000,
         completeness: 'completo',
@@ -209,7 +308,7 @@ describe.skipIf(!TEST_DB_URL)(
       });
       const seg4 = await insertClosedSegment({
         unitId: unit1,
-        closedAt: new Date('2026-12-13T18:00:00.000Z'),
+        closedAt: localNoon(date13),
         liters: '10.00',
         distanceM: 100_000,
         completeness: 'incompleto',
@@ -258,7 +357,12 @@ describe.skipIf(!TEST_DB_URL)(
       });
       expect(overviewRes.statusCode, overviewRes.body).toBe(200);
       const overview = overviewRes.json() as FleetFuelSummary;
-      expect(overview.filters).toEqual({ unitId: null, from: null, to: null });
+      const defaultRange = defaultOverviewRange();
+      expect(overview.filters).toEqual({
+        unitId: null,
+        from: defaultRange.from,
+        to: defaultRange.to,
+      });
       expect(overview.fleet).toEqual({
         averageL100km: '9.0000',
         averageKmPerL: l100kmToKmPerL('9.0000'),
@@ -296,7 +400,7 @@ describe.skipIf(!TEST_DB_URL)(
         consumptionKmPerL: l100kmToKmPerL('8.0000'),
         latestSegment: {
           segmentId: seg4,
-          closedAt: '2026-12-13T18:00:00.000Z',
+          closedAt: localNoon(date13).toISOString(),
           comparison: expect.objectContaining({
             referenceL100km: '8.20',
             isComplete: false,
@@ -370,15 +474,15 @@ describe.skipIf(!TEST_DB_URL)(
 
       const byDate = await app.inject({
         method: 'GET',
-        url: '/api/v1/fuel/overview?from=2026-12-12&to=2026-12-12',
+        url: `/api/v1/fuel/overview?from=${date12}&to=${date12}`,
         cookies: supervisorCookie,
       });
       expect(byDate.statusCode, byDate.body).toBe(200);
       const dateOverview = byDate.json() as FleetFuelSummary;
       expect(dateOverview.filters).toEqual({
         unitId: null,
-        from: '2026-12-12',
-        to: '2026-12-12',
+        from: date12,
+        to: date12,
       });
       expect(dateOverview.fleet).toEqual({
         averageL100km: '10.0000',
@@ -413,16 +517,20 @@ describe.skipIf(!TEST_DB_URL)(
       expect(adminOverview.statusCode).toBe(403);
       const invalidRange = await app.inject({
         method: 'GET',
-        url: '/api/v1/fuel/overview?from=2026-12-20&to=2026-12-10',
+        url: `/api/v1/fuel/overview?from=${day(1)}&to=${day(-1)}`,
         cookies: supervisorCookie,
       });
       expect(invalidRange.statusCode).toBe(400);
       expect(invalidRange.json().code).toBe('VALIDATION_ERROR');
+      expect(invalidRange.json().fields).toMatchObject({
+        from: [expect.any(String)],
+        to: [expect.any(String)],
+      });
 
-      // El filtro de fecha usa la zona local: 18:00Z del día 12 entra en 2026-12-12.
+      // El filtro de fecha usa la zona local: 18:00Z del día 12 entra en date13.
       const localDay = await app.inject({
         method: 'GET',
-        url: '/api/v1/fuel/overview?from=2026-12-13&to=2026-12-13',
+        url: `/api/v1/fuel/overview?from=${date13}&to=${date13}`,
         cookies: supervisorCookie,
       });
       expect(localDay.statusCode, localDay.body).toBe(200);
@@ -432,11 +540,15 @@ describe.skipIf(!TEST_DB_URL)(
     });
 
     it('aplica los filtros de fecha en la zona local y lista aparte los cerrados sin calcular', async () => {
+      const today = getTodayInTimezone(APP_TIMEZONE);
+      const localDate = shiftCalendarDate(today, -3);
+      const nextDate = shiftCalendarDate(today, -2);
+      const pendingDate = shiftCalendarDate(today, -1);
       const localUnit = await makeUnit('OV-05', { isActive: true, reference: '10.00' });
       const localSegment = await insertClosedSegment({
         unitId: localUnit,
-        // 03:00 UTC del día 13 = 21:00 local del día 12 en America/Mexico_City.
-        closedAt: new Date('2026-12-13T03:00:00.000Z'),
+        // 03:00 UTC del día siguiente = 21:00 local del día anterior en America/Mexico_City.
+        closedAt: new Date(`${nextDate}T03:00:00.000Z`),
         liters: '10.00',
         distanceM: 100_000,
         completeness: 'completo',
@@ -448,7 +560,7 @@ describe.skipIf(!TEST_DB_URL)(
 
       const localDay12 = await app.inject({
         method: 'GET',
-        url: `/api/v1/fuel/overview?unitId=${localUnit}&from=2026-12-12&to=2026-12-12`,
+        url: `/api/v1/fuel/overview?unitId=${localUnit}&from=${localDate}&to=${localDate}`,
         cookies: supervisorCookie,
       });
       expect(localDay12.statusCode, localDay12.body).toBe(200);
@@ -458,7 +570,7 @@ describe.skipIf(!TEST_DB_URL)(
 
       const localDay13 = await app.inject({
         method: 'GET',
-        url: `/api/v1/fuel/overview?unitId=${localUnit}&from=2026-12-13&to=2026-12-13`,
+        url: `/api/v1/fuel/overview?unitId=${localUnit}&from=${nextDate}&to=${nextDate}`,
         cookies: supervisorCookie,
       });
       expect(localDay13.statusCode, localDay13.body).toBe(200);
@@ -470,7 +582,7 @@ describe.skipIf(!TEST_DB_URL)(
       const pendingUnit = await makeUnit('OV-06', { isActive: true, reference: '9.00' });
       const pendingSegment = await insertClosedSegment({
         unitId: pendingUnit,
-        closedAt: new Date('2026-12-14T18:00:00.000Z'),
+        closedAt: localNoon(pendingDate),
         liters: '10.00',
         distanceM: 100_000,
         completeness: 'sin_calcular',
@@ -509,6 +621,196 @@ describe.skipIf(!TEST_DB_URL)(
         consumptionL100km: null,
         latestSegment: null,
       });
+    });
+
+    it('aplica 30 días locales por defecto y valida rango explícito de ambos extremos y máximo 366 días', async () => {
+      const today = getTodayInTimezone(APP_TIMEZONE);
+      const unitId = await makeUnit('OV-07', { isActive: true, reference: '10.00' });
+      const insertCompleteAt = (date: string) =>
+        insertClosedSegment({
+          unitId,
+          closedAt: localNoon(date),
+          liters: '10.00',
+          distanceM: 100_000,
+          completeness: 'completo',
+          referenceL100km: '10.00',
+          consumptionL100km: '10.0000',
+          deviationPct: '0.00',
+          isComplete: true,
+        });
+      const todaySegment = await insertCompleteAt(today);
+      await insertCompleteAt(shiftCalendarDate(today, -30));
+      await insertCompleteAt(shiftCalendarDate(today, -(FUEL_OVERVIEW_MAX_DAYS - 1)));
+
+      const defaultRes = await app.inject({
+        method: 'GET',
+        url: `/api/v1/fuel/overview?unitId=${unitId}`,
+        cookies: supervisorCookie,
+      });
+      expect(defaultRes.statusCode, defaultRes.body).toBe(200);
+      const defaultBody = defaultRes.json() as FleetFuelSummary & Record<string, unknown>;
+      expect(Object.keys(defaultBody).sort()).toEqual([
+        'filters',
+        'fleet',
+        'generatedAt',
+        'incompleteSegments',
+        'units',
+      ]);
+      expect(defaultBody.filters).toEqual({
+        unitId,
+        from: shiftCalendarDate(today, -29),
+        to: today,
+      });
+      expect(defaultBody.fleet.segmentCount).toBe(1);
+      expect(defaultBody.units.find((unit) => unit.unitId === unitId)?.latestSegment?.segmentId).toBe(
+        todaySegment,
+      );
+
+      const maxRangeRes = await app.inject({
+        method: 'GET',
+        url: `/api/v1/fuel/overview?unitId=${unitId}&from=${shiftCalendarDate(
+          today,
+          -(FUEL_OVERVIEW_MAX_DAYS - 1),
+        )}&to=${today}`,
+        cookies: supervisorCookie,
+      });
+      expect(maxRangeRes.statusCode, maxRangeRes.body).toBe(200);
+      const maxRangeBody = maxRangeRes.json() as FleetFuelSummary;
+      expect(maxRangeBody.filters).toEqual({
+        unitId,
+        from: shiftCalendarDate(today, -(FUEL_OVERVIEW_MAX_DAYS - 1)),
+        to: today,
+      });
+      expect(maxRangeBody.fleet.segmentCount).toBe(3);
+
+      const tooLong = await app.inject({
+        method: 'GET',
+        url: `/api/v1/fuel/overview?unitId=${unitId}&from=${shiftCalendarDate(
+          today,
+          -FUEL_OVERVIEW_MAX_DAYS,
+        )}&to=${today}`,
+        cookies: supervisorCookie,
+      });
+      expect(tooLong.statusCode, tooLong.body).toBe(400);
+      expect(tooLong.json()).toMatchObject({
+        code: 'VALIDATION_ERROR',
+        fields: { from: [expect.any(String)], to: [expect.any(String)] },
+      });
+
+      for (const url of [
+        `/api/v1/fuel/overview?unitId=${unitId}&from=${today}`,
+        `/api/v1/fuel/overview?unitId=${unitId}&to=${today}`,
+      ]) {
+        const incompleteRange = await app.inject({
+          method: 'GET',
+          url,
+          cookies: supervisorCookie,
+        });
+        expect(incompleteRange.statusCode, incompleteRange.body).toBe(400);
+        expect(incompleteRange.json()).toMatchObject({
+          code: 'VALIDATION_ERROR',
+          fields: { from: [expect.any(String)], to: [expect.any(String)] },
+        });
+      }
+    });
+
+    it('lee la vista global en una instantánea REPEATABLE READ READ ONLY', async () => {
+      const today = getTodayInTimezone(APP_TIMEZONE);
+      const unitId = await makeUnit('OV-S1', { isActive: true, reference: '8.20' });
+      const originalSegment = await insertClosedSegment({
+        unitId,
+        closedAt: localNoon(today),
+        liters: '40.00',
+        distanceM: 500_000,
+        completeness: 'completo',
+        referenceL100km: '8.20',
+        consumptionL100km: '8.0000',
+        deviationPct: '-2.44',
+        isComplete: true,
+      });
+      const paused = await withPausedPool(pool, /FROM units u/);
+      const pending = loadFuelOverview(paused.wrapped, {
+        unitId,
+        appTimezone: APP_TIMEZONE,
+      });
+      await waitForSignal(paused.started);
+      await insertClosedSegment({
+        unitId,
+        closedAt: new Date(localNoon(today).getTime() + 60_000),
+        liters: '20.00',
+        distanceM: 200_000,
+        completeness: 'completo',
+        referenceL100km: '8.20',
+        consumptionL100km: '10.0000',
+        deviationPct: '21.95',
+        isComplete: true,
+      });
+      paused.release();
+      const overview = await pending;
+
+      expect(
+        paused.statements.some(
+          (sql) => sql.includes('REPEATABLE READ') && sql.includes('READ ONLY'),
+        ),
+      ).toBe(true);
+      expect(overview.fleet.segmentCount).toBe(1);
+      expect(overview.fleet.totalDistanceM).toBe(500_000);
+      expect(overview.fleet.totalLiters).toBe('40.00');
+      const unitSummary = overview.units.find((unit) => unit.unitId === unitId);
+      expect(unitSummary?.closedSegmentCount).toBe(1);
+      expect(unitSummary?.latestSegment?.segmentId).toBe(originalSegment);
+    });
+
+    it('lee el detalle de tramo en su propia instantánea REPEATABLE READ READ ONLY', async () => {
+      const today = getTodayInTimezone(APP_TIMEZONE);
+      const unitId = await makeUnit('OV-S2', { isActive: true, reference: '8.20' });
+      const segmentId = await insertClosedSegment({
+        unitId,
+        closedAt: localNoon(today),
+        liters: '40.00',
+        distanceM: 500_000,
+        completeness: 'completo',
+        referenceL100km: '8.20',
+        consumptionL100km: '8.0000',
+        deviationPct: '-2.44',
+        isComplete: true,
+      });
+      const closedLoadId = (
+        await pool.query<{ closed_by_load_id: string }>(
+          `SELECT closed_by_load_id FROM fuel_segments WHERE id = $1`,
+          [segmentId],
+        )
+      ).rows[0]!.closed_by_load_id;
+
+      const paused = await withPausedPool(pool, /FROM fuel_segments s/);
+      const pending = loadFuelSegmentDetail(paused.wrapped, segmentId);
+      await waitForSignal(paused.started);
+      await pool.query(`UPDATE fuel_loads SET liters = '99.00' WHERE id = $1`, [closedLoadId]);
+      await pool.query(`UPDATE fuel_segments SET liters = '99.00' WHERE id = $1`, [segmentId]);
+      await pool.query(
+        `UPDATE fuel_segment_comparisons SET is_current = false WHERE segment_id = $1`,
+        [segmentId],
+      );
+      await pool.query(
+        `INSERT INTO fuel_segment_comparisons (
+           segment_id, version, evaluated_at, reference_l100km, consumption_l100km,
+           deviation_pct, is_complete, incomplete_reasons, is_current
+         )
+         VALUES ($1, 2, now(), '8.20', '12.0000', '46.34', true, '[]'::jsonb, true)`,
+        [segmentId],
+      );
+      paused.release();
+      const detail: FuelSegmentDetail = await pending;
+
+      expect(
+        paused.statements.some(
+          (sql) => sql.includes('REPEATABLE READ') && sql.includes('READ ONLY'),
+        ),
+      ).toBe(true);
+      expect(detail.segment.liters).toBe('40.00');
+      expect(detail.segment.comparison?.version).toBe(1);
+      expect(detail.segment.comparison?.consumptionL100km).toBe('8.0000');
+      expect(detail.loads.find((load) => load.id === closedLoadId)?.liters).toBe('40.00');
     });
   },
 );

@@ -19,7 +19,7 @@ import {
   type TripVerdict,
 } from '@geokontrol/core';
 import { l100kmToKmPerL, type FuelTripPortion } from '@geokontrol/fuel';
-import type { DbClient } from '../db.js';
+import { withRepeatableReadReadOnly, type DbClient } from '../db.js';
 import { assertValidFuelDateRange, formatFixed, iso, isoOrNull, parseJsonArray } from './shared.js';
 
 export interface SegmentDbRow {
@@ -396,15 +396,15 @@ async function loadSegmentLoads(
 }
 
 export async function loadFuelSegmentDetail(
-  client: DbClient,
+  pool: Pool,
   segmentId: string,
 ): Promise<FuelSegmentDetail> {
-  const segment = await loadSegmentRow(client, segmentId);
-  if (!segment) segmentNotFound();
+  return withRepeatableReadReadOnly(pool, async (client) => {
+    const segment = await loadSegmentRow(client, segmentId);
+    if (!segment) segmentNotFound();
 
-  const [loads, tripsRes, comparisonRes] = await Promise.all([
-    loadSegmentLoads(client, segment),
-    client.query<SegmentTripRow>(
+    const loads = await loadSegmentLoads(client, segment);
+    const tripsRes = await client.query<SegmentTripRow>(
       `SELECT st.id,
               st.segment_id,
               st.trip_id,
@@ -426,8 +426,8 @@ export async function loadFuelSegmentDetail(
         WHERE st.segment_id = $1
         ORDER BY t.started_at ASC NULLS LAST, t.trip_number ASC, st.id ASC`,
       [segment.id],
-    ),
-    client.query<ComparisonDbRow>(
+    );
+    const comparisonRes = await client.query<ComparisonDbRow>(
       `SELECT id,
               segment_id,
               version,
@@ -442,15 +442,15 @@ export async function loadFuelSegmentDetail(
         WHERE segment_id = $1
           AND is_current`,
       [segment.id],
-    ),
-  ]);
+    );
 
-  const comparisonRow = comparisonRes.rows[0];
-  return {
-    segment: mapSegmentSummary(segment, comparisonRow ? mapComparison(comparisonRow) : null),
-    loads,
-    trips: tripsRes.rows.map(mapTripAttribution),
-  };
+    const comparisonRow = comparisonRes.rows[0];
+    return {
+      segment: mapSegmentSummary(segment, comparisonRow ? mapComparison(comparisonRow) : null),
+      loads,
+      trips: tripsRes.rows.map(mapTripAttribution),
+    };
+  });
 }
 
 export async function loadTripFuelAttribution(
