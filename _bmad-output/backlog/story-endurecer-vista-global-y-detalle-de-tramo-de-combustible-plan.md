@@ -3,7 +3,7 @@ title: 'Endurecer la vista global y el detalle de tramo de combustible'
 type: feature
 ticket: 'story-endurecer-vista-global-y-detalle-de-tramo-de-combustible'
 created: '2026-12-16'
-status: built
+status: done
 baseline_revision: 'be6b52c1d12d87955d9ace8b64dc8a3a1e075091'
 route: full
 route_source: auto
