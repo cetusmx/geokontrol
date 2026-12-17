@@ -1,0 +1,1334 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Geokontrol - Análisis / Planeado contra real E08</title>
+<style>
+  :root{
+    --surface:#F4F7FA; --card:#FFFFFF; --muted:#E6ECF2;
+    --ink:#0F172A; --ink-muted:#475569;
+    --primary:#0B4F8A; --primary-fg:#FFFFFF;
+    --accent:#0B6E6D; --accent-fg:#FFFFFF;
+    --route-deviation:#DC2626;
+    --border:#CBD5E1; --focus:#0B4F8A;
+    --ok-bg:#D1FAE5; --ok-fg:#065F46;
+    --warn-bg:#FEF3C7; --warn-fg:#78350F;
+    --danger-bg:#FEE2E2; --danger-fg:#991B1B;
+    --shadow:0 1px 0 rgba(15,23,42,.04);
+  }
+  [data-theme="night"]{
+    --surface:#0B121B; --card:#121C29; --muted:#192638;
+    --ink:#E8EEF5; --ink-muted:#9FB0C4;
+    --primary:#5AA9F0; --primary-fg:#091624;
+    --accent:#2EC4B6; --accent-fg:#081C1A;
+    --route-deviation:#F87171;
+    --border:#233246; --focus:#5AA9F0;
+    --ok-bg:#0E2E24; --ok-fg:#6EE7B7;
+    --warn-bg:#2B200B; --warn-fg:#FCD34D;
+    --danger-bg:#321318; --danger-fg:#FCA5A5;
+    --shadow:none;
+  }
+  *{box-sizing:border-box}
+  body{margin:0;background:var(--surface);color:var(--ink);
+    font-family:Inter,system-ui,"Segoe UI",sans-serif;font-size:14px;line-height:1.45}
+  .tnum{font-variant-numeric:tabular-nums}
+  .mono{font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-weight:600;font-size:13px}
+  .muted{color:var(--ink-muted)}
+  button:focus-visible,.focusable:focus-visible{outline:2px solid var(--focus);outline-offset:1px;border-radius:8px}
+  .hidden{display:none !important}
+
+  /* review chrome */
+  .review{background:#0B121B;color:#D7E2EE;padding:8px 12px;display:flex;flex-wrap:wrap;gap:6px;align-items:center;position:sticky;top:0;z-index:60}
+  .review b{font-size:10.5px;letter-spacing:.08em;text-transform:uppercase;opacity:.7;margin-right:4px}
+  .review button{font:inherit;font-size:12px;cursor:pointer;border:1px solid #2B3A4C;background:#16222F;color:#D7E2EE;border-radius:6px;padding:4px 9px}
+  .review button[aria-pressed="true"]{background:#E8EEF5;color:#0B121B;border-color:#E8EEF5;font-weight:700}
+  .review .spacer{flex:1}
+  .review .theme{border-color:#3B5A78;background:#12222F}
+
+  /* shell */
+  .wrap{max-width:1480px;margin:0 auto}
+  .app{min-height:100vh;display:flex;flex-direction:column;background:var(--surface);border:1px solid var(--border);border-radius:0 0 12px 12px;overflow:hidden}
+  header.top{height:52px;flex:0 0 52px;display:flex;align-items:center;justify-content:space-between;gap:12px;
+    background:var(--card);border-bottom:1px solid var(--border);padding:0 16px}
+  .top-left{display:flex;align-items:center;gap:10px;min-width:0}
+  .icon-btn{width:32px;height:32px;border:1px solid var(--border);background:var(--card);color:var(--ink);
+    border-radius:8px;cursor:pointer;font-size:12px}
+  .badge{width:26px;height:26px;border-radius:8px;background:var(--primary);color:var(--primary-fg);
+    display:grid;place-items:center;font-weight:800;font-size:13px}
+  .brand{font-weight:700;font-size:15px;letter-spacing:-.01em}
+  .crumb{font-size:12.5px;color:var(--ink-muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .role-chip{background:var(--muted);color:var(--ink);border-radius:999px;padding:2px 10px;font-size:11px;
+    font-weight:700;text-transform:uppercase;letter-spacing:.04em;white-space:nowrap}
+  .top-right{display:flex;align-items:center;gap:12px;font-size:12.5px;color:var(--ink-muted);white-space:nowrap}
+  .top-right b{color:var(--ink);font-family:ui-monospace,Consolas,monospace;font-weight:600}
+
+  .layout{display:flex;flex:1;min-height:0}
+  aside.side{width:205px;flex:0 0 205px;background:var(--card);border-right:1px solid var(--border);padding:14px 10px;
+    display:flex;flex-direction:column;gap:2px;transition:flex-basis .15s ease,width .15s ease,padding .15s ease}
+  .app.collapsed aside.side{width:0;flex-basis:0;padding:0;overflow:hidden;border-right:0}
+  .side h2{margin:8px 0 6px 10px;font-size:11px;text-transform:uppercase;letter-spacing:.04em;color:var(--ink-muted)}
+  .side h2:first-child{margin-top:0}
+  .nav{display:flex;align-items:center;gap:7px;padding:8px 10px;border-radius:8px;font-size:13.5px;font-weight:600;color:var(--ink)}
+  .nav.child{padding-left:20px;font-size:13px}
+  .nav.active{background:var(--muted);color:var(--primary);box-shadow:inset 3px 0 0 var(--primary)}
+  .side-note{margin-top:auto;border:1px solid var(--border);background:var(--surface);border-radius:8px;
+    padding:10px;font-size:11.5px;color:var(--ink-muted);line-height:1.35}
+  main{flex:1;min-width:0;padding:16px 20px 24px}
+
+  .page-head{display:flex;align-items:flex-start;justify-content:space-between;gap:16px;flex-wrap:wrap}
+  .eyebrow{margin:0 0 2px;font-size:11px;font-weight:700;text-transform:uppercase;letter-spacing:.05em;color:var(--ink-muted)}
+  .page-head h1{margin:0;font-size:22px;font-weight:700;letter-spacing:-.02em}
+  .page-head p{margin:3px 0 0;font-size:13px;color:var(--ink-muted);max-width:88ch}
+  .head-meta{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+
+  .workspace{display:grid;grid-template-columns:40% 60%;gap:14px;margin-top:14px;align-items:start}
+  @media (max-width:1080px){.workspace{grid-template-columns:1fr}}
+  .ops{min-width:0;display:flex;flex-direction:column;gap:12px}
+  .mapside{min-width:0;position:sticky;top:10px}
+  @media (max-width:1080px){.mapside{position:static;order:-1}.mapbox{min-height:320px !important;height:320px !important}}
+
+  .panel{background:var(--card);border:1px solid var(--border);border-radius:12px;overflow:hidden;box-shadow:var(--shadow)}
+  .panel-head{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:10px 14px;border-bottom:1px solid var(--border);flex-wrap:wrap}
+  .panel-head h3{margin:0;font-size:15px;font-weight:700}
+  .panel-tools{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+  .meta{font-size:12.5px;color:var(--ink-muted);font-variant-numeric:tabular-nums}
+  .panel-note{padding:9px 14px;border-bottom:1px solid var(--border);background:var(--surface);font-size:12px;color:var(--ink-muted)}
+  .panel-note.warn{background:var(--warn-bg);color:var(--warn-fg);border-bottom-color:var(--border)}
+
+  .strip{display:flex;gap:10px;align-items:flex-start;border:1px solid var(--border);
+    border-radius:8px;padding:10px 12px;font-size:13px;background:var(--card)}
+  .strip.ok{background:var(--ok-bg);color:var(--ok-fg);border-color:var(--ok-fg)}
+  .strip.danger{background:var(--danger-bg);color:var(--danger-fg);border-color:var(--danger-fg)}
+  .strip.warn{background:var(--warn-bg);color:var(--warn-fg);border-color:var(--warn-fg)}
+  .strip .tag{font-size:10px;font-weight:800;letter-spacing:.06em;text-transform:uppercase;border:1px solid currentColor;
+    border-radius:4px;padding:1px 6px;flex:0 0 auto;margin-top:1px}
+  .strip .grow{flex:1}
+
+  .tabs{display:flex;flex-wrap:wrap;gap:2px;border-bottom:1px solid var(--border);padding:10px 14px 0;background:var(--card)}
+  .tab{border:1px solid transparent;border-bottom:none;border-radius:8px 8px 0 0;padding:8px 13px;font-size:13px;
+    font-weight:600;color:var(--ink-muted);background:transparent;cursor:pointer;margin-bottom:-1px;font-family:inherit}
+  .tab.active{background:var(--card);border-color:var(--border);color:var(--ink);font-weight:700}
+  .filters{display:flex;flex-wrap:wrap;gap:10px;align-items:flex-end;padding:12px 14px;border-bottom:1px solid var(--border);background:var(--card)}
+  .filter{display:flex;flex-direction:column;gap:4px;min-width:105px}
+  .filter label{font-size:11px;font-weight:700;text-transform:uppercase;letter-spacing:.04em;color:var(--ink-muted)}
+  .input,select.input{min-height:36px;display:flex;align-items:center;gap:6px;padding:0 10px;border:1px solid var(--border);
+    border-radius:8px;background:var(--card);color:var(--ink);font-size:13.5px;font-family:inherit}
+  .input.mono{font-size:12.5px}
+  .input.invalid{border:2px solid var(--danger-fg);background:var(--danger-bg)}
+  .filter-hint{font-size:11.5px;color:var(--ink-muted);padding:8px 14px;border-bottom:1px solid var(--border);background:var(--surface)}
+  .filter-error{font-size:12px;font-weight:600;color:var(--danger-fg);padding:0 14px 10px;background:var(--card)}
+  .filters-foot{display:flex;justify-content:space-between;gap:8px;align-items:center;padding:0 0 12px;flex-wrap:wrap;width:100%}
+
+  .table-wrap{overflow-x:auto}
+  table{width:100%;border-collapse:collapse}
+  thead th{text-align:left;padding:8px 12px;border-bottom:1px solid var(--border);background:var(--surface);
+    font-size:11px;font-weight:700;text-transform:uppercase;letter-spacing:.04em;color:var(--ink-muted);white-space:nowrap}
+  thead th.r, tbody td.r{text-align:right}
+  tbody td{padding:8px 12px;border-bottom:1px solid var(--border);font-size:12.5px;vertical-align:middle}
+  tbody tr:last-child td{border-bottom:none}
+  tbody tr.sel{background:var(--muted);box-shadow:inset 3px 0 0 var(--primary)}
+  .cell-sub{display:block;font-size:11px;color:var(--ink-muted);margin-top:2px;font-weight:400}
+  .cell-sub.warn{color:var(--warn-fg);font-weight:600}
+  .cell-sub.ok{color:var(--ok-fg);font-weight:600}
+
+  .btn{display:inline-flex;align-items:center;justify-content:center;gap:6px;min-height:34px;padding:0 11px;
+    border-radius:8px;border:1px solid var(--border);background:var(--card);color:var(--ink);
+    font-size:12.5px;font-weight:600;cursor:pointer;font-family:inherit;white-space:nowrap}
+  .btn.sm{min-height:30px;font-size:12px;padding:0 9px}
+  .btn.primary{background:var(--primary);border-color:var(--primary);color:var(--primary-fg)}
+  .btn.ghost{background:var(--surface)}
+  .btn[disabled]{opacity:.55;cursor:not-allowed}
+
+  .pill{display:inline-block;border-radius:999px;padding:2px 9px;font-size:11px;font-weight:700;white-space:nowrap}
+  .pill.ok{background:var(--ok-bg);color:var(--ok-fg)}
+  .pill.warn{background:var(--warn-bg);color:var(--warn-fg)}
+  .pill.danger{background:var(--danger-bg);color:var(--danger-fg)}
+  .pill.neutral{background:var(--muted);color:var(--ink);border:1px dashed var(--border)}
+  .pills{display:flex;flex-wrap:wrap;gap:4px;align-items:center}
+  .stamp{font-size:10.5px;font-weight:800;letter-spacing:.05em;text-transform:uppercase;border:1px solid var(--warn-fg);
+    color:var(--warn-fg);background:var(--warn-bg);border-radius:4px;padding:2px 6px}
+
+  .drawer{border-left:4px solid var(--primary);background:var(--surface);padding:14px 16px;border-top:1px solid var(--border)}
+  .drawer-head{display:flex;align-items:flex-start;justify-content:space-between;gap:10px;margin-bottom:10px;flex-wrap:wrap}
+  .drawer-head h4{margin:0;font-size:16px;font-weight:700}
+  .drawer-head .who{font-size:12px;color:var(--ink-muted);font-variant-numeric:tabular-nums;margin-top:2px}
+  .drawer h5{margin:14px 0 7px;font-size:12px;font-weight:700;text-transform:uppercase;letter-spacing:.04em;color:var(--ink-muted);display:flex;gap:6px;align-items:center;flex-wrap:wrap}
+  .drawer h5:first-child{margin-top:0}
+
+  .metric-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
+  .metric-grid.three{grid-template-columns:repeat(3,minmax(0,1fr))}
+  @media (max-width:560px){.metric-grid,.metric-grid.three{grid-template-columns:1fr}}
+  .metric{border:1px solid var(--border);border-radius:10px;background:var(--card);padding:9px 11px}
+  .metric .k{font-size:10.5px;font-weight:700;text-transform:uppercase;letter-spacing:.04em;color:var(--ink-muted)}
+  .metric .v{font-size:18px;font-weight:700;margin-top:2px;font-variant-numeric:tabular-nums;letter-spacing:-.01em}
+  .metric .v.sm{font-size:14px}
+  .metric .s{font-size:11.5px;color:var(--ink-muted);margin-top:2px}
+  .metric .s.warn{color:var(--warn-fg);font-weight:600}
+  .metric .s.ok{color:var(--ok-fg);font-weight:600}
+  .metric.highlight{border-color:var(--primary);box-shadow:inset 3px 0 0 var(--primary)}
+
+  .box{border:1px solid var(--border);border-radius:10px;background:var(--card);padding:9px 11px;font-size:12.5px}
+  .box.warn{background:var(--warn-bg);color:var(--warn-fg);border-color:var(--warn-fg)}
+  .box.ok{background:var(--ok-bg);color:var(--ok-fg);border-color:var(--ok-fg)}
+  .box.danger{background:var(--danger-bg);color:var(--danger-fg);border-color:var(--danger-fg)}
+  .box ul{margin:5px 0 0;padding-left:18px}
+  .box li{margin:2px 0}
+  .stack{display:flex;flex-direction:column;gap:8px}
+  .inline-note{font-size:11.5px;color:var(--ink-muted);line-height:1.4}
+
+  .stop-card{border:1px solid var(--border);border-radius:10px;background:var(--card);padding:9px 11px}
+  .stop-head{display:flex;justify-content:space-between;gap:8px;align-items:center;flex-wrap:wrap;margin-bottom:5px}
+  .stop-title{font-weight:700;font-size:13px}
+  .stop-times{display:flex;gap:14px;flex-wrap:wrap;font-size:12px;font-variant-numeric:tabular-nums}
+  .stop-times b{font-weight:700}
+  .orders-table{margin-top:7px;border:1px solid var(--border);border-radius:8px;overflow:hidden;background:var(--card)}
+  .orders-table thead th{padding:5px 8px;font-size:10px}
+  .orders-table tbody td{padding:6px 8px;font-size:12px}
+  .special-list{list-style:none;margin:0;padding:0;display:grid;gap:5px}
+  .special-list li{border:1px solid var(--border);border-radius:8px;background:var(--card);padding:6px 9px;font-size:12px;display:flex;justify-content:space-between;gap:8px;flex-wrap:wrap}
+
+  .footer-meta{margin-top:12px;padding-top:10px;border-top:1px solid var(--border);display:grid;gap:4px;font-size:12px;color:var(--ink-muted)}
+  .footer-meta b{color:var(--ink)}
+
+  .empty{padding:30px 16px;text-align:center}
+  .empty .big{font-size:14px;font-weight:700}
+  .empty .small{font-size:12.5px;color:var(--ink-muted);margin-top:4px;max-width:62ch;margin-left:auto;margin-right:auto}
+  .empty .btn{margin-top:12px}
+  .skeleton{height:10px;border-radius:4px;background:var(--muted)}
+  .skeleton-card{border:1px solid var(--border);border-radius:10px;background:var(--card);padding:10px;display:grid;gap:7px}
+
+  /* map */
+  .mapbox{background:var(--card);border:1px solid var(--border);border-radius:12px;overflow:hidden;
+    height:calc(100vh - 150px);min-height:520px;display:flex;flex-direction:column;box-shadow:var(--shadow)}
+  .map-head{display:flex;justify-content:space-between;gap:10px;align-items:flex-start;padding:10px 13px;border-bottom:1px solid var(--border);flex-wrap:wrap}
+  .map-head h3{margin:0;font-size:14px;font-weight:700}
+  .map-head p{margin:2px 0 0;font-size:12px;color:var(--ink-muted)}
+  .map-stage{position:relative;flex:1;min-height:0;background:#EAF0F5}
+  [data-theme="night"] .map-stage{background:#0E1A28}
+  .map-stage svg{width:100%;height:100%;display:block}
+  .map-legend{position:absolute;left:12px;bottom:12px;background:var(--card);border:1px solid var(--border);border-radius:8px;padding:8px 10px;font-size:11px;display:grid;gap:4px;max-width:260px}
+  .legend-row{display:flex;align-items:center;gap:6px}
+  .swatch{width:22px;height:0;border-top-width:3px;border-top-style:solid;display:inline-block}
+  .swatch.plan{border-color:var(--primary)}
+  .swatch.real{border-color:var(--accent)}
+  .swatch.dev{border-color:var(--route-deviation)}
+  .dot{width:10px;height:10px;border-radius:50%;display:inline-block;border:2px solid var(--primary);background:var(--card)}
+  .dot.phone{background:var(--card);border-color:var(--accent);border-style:dashed}
+  .dot.invalid{background:var(--card);border-color:var(--ink-muted);border-style:dashed}
+  .map-foot{padding:7px 13px;border-top:1px solid var(--border);font-size:11.5px;color:var(--ink-muted);background:var(--card);display:flex;justify-content:space-between;gap:8px;flex-wrap:wrap}
+  .map-placeholder{position:absolute;inset:0;display:grid;place-items:center;padding:24px;text-align:center}
+  .map-placeholder .inner{max-width:52ch}
+  .map-placeholder .big{font-size:14px;font-weight:700}
+  .map-placeholder .small{font-size:12.5px;color:var(--ink-muted);margin-top:5px}
+  .map-badge{position:absolute;top:12px;right:12px;background:var(--card);border:1px solid var(--border);border-radius:8px;padding:5px 8px;font-size:11px;font-weight:700;color:var(--ink-muted)}
+
+  .caption{max-width:1380px;margin:10px auto 0;font-size:12px;color:var(--ink-muted);line-height:1.5;padding-bottom:14px}
+  .caption b{color:var(--ink)}
+  .caption .ids{font-family:ui-monospace,Consolas,monospace;font-size:11px}
+  .shell-pad{padding-top:10px}
+</style>
+</head>
+<body>
+
+<div class="review" role="group" aria-label="Estados del mockup de Planeado contra real">
+  <b>Mockup E08</b>
+  <button type="button" data-target="lista" aria-pressed="true">Lista</button>
+  <button type="button" data-target="jornada" aria-pressed="false">Jornada</button>
+  <button type="button" data-target="incompleto" aria-pressed="false">Incompleto</button>
+  <button type="button" data-target="sin-ruta" aria-pressed="false">Sin ruta</button>
+  <button type="button" data-target="excluido" aria-pressed="false">Excluido</button>
+  <button type="button" data-target="cancelado" aria-pressed="false">Cancelado</button>
+  <button type="button" data-target="solo-carga" aria-pressed="false">Solo carga</button>
+  <button type="button" data-target="sin-atribucion" aria-pressed="false">Sin atribución</button>
+  <button type="button" data-target="atribucion-calculo" aria-pressed="false">Atribución en cálculo</button>
+  <button type="button" data-target="resumen-pendiente" aria-pressed="false">Resumen pendiente</button>
+  <button type="button" data-target="resumen-calculo" aria-pressed="false">Resumen en cálculo</button>
+  <button type="button" data-target="error" aria-pressed="false">Error lista</button>
+  <button type="button" data-target="error-resumen" aria-pressed="false">Error resumen</button>
+  <button type="button" data-target="vacio" aria-pressed="false">Vacío</button>
+  <button type="button" data-target="filtro-vacio" aria-pressed="false">Filtro vacío</button>
+  <button type="button" data-target="fecha-retencion" aria-pressed="false">Fecha retención</button>
+  <button type="button" data-target="viaje-abierto" aria-pressed="false">Viaje abierto</button>
+  <button type="button" data-target="viaje-inexistente" aria-pressed="false">Viaje inexistente</button>
+  <button type="button" data-target="cargando" aria-pressed="false">Cargando</button>
+  <button type="button" data-target="dueno" aria-pressed="false">Dueño (lectura)</button>
+  <button type="button" data-target="sin-permiso" aria-pressed="false">Sin permiso</button>
+  <span class="spacer"></span>
+  <button type="button" class="theme" id="theme-toggle" aria-pressed="false">Modo Noche</button>
+</div>
+
+<div id="root"></div>
+
+<script>
+const LISTA_ROWS = [
+  { id:'V-42', fecha:'16 dic 2026', unidad:'U-01', placa:'JHM-2481-A', tipo:'Entrega', pills:'<span class="pill neutral">cerrado</span><span class="pill ok">completo</span>', resumen:'listo', motivo:'—', sel:true },
+  { id:'V-44', fecha:'16 dic 2026', unidad:'U-03', placa:'GTO-9031-C', tipo:'<span class="pill neutral">solo carga</span>', pills:'<span class="pill neutral">cerrado</span><span class="pill ok">completo</span>', resumen:'listo', motivo:'—', sel:false },
+  { id:'V-46', fecha:'15 dic 2026', unidad:'U-02', placa:'GTO-7742-B', tipo:'Entrega', pills:'<span class="pill neutral">cerrado</span><span class="pill warn">excluido</span><span class="pill warn">no comparable</span>', resumen:'listo', motivo:'Excluido: la unidad salió con carga ajena al viaje', sel:false },
+  { id:'V-47', fecha:'15 dic 2026', unidad:'U-05', placa:'JHM-3350-D', tipo:'<span class="pill neutral">solo carga</span>', pills:'<span class="pill neutral">cancelado</span><span class="pill warn">no comparable</span>', resumen:'listo', motivo:'Cancelado: el pedido se canceló antes de salir', sel:false },
+  { id:'V-45', fecha:'14 dic 2026', unidad:'U-01', placa:'JHM-2481-A', tipo:'Entrega', pills:'<span class="pill neutral">cerrado</span><span class="pill warn">incompleto</span><span class="pill warn">no comparable</span>', resumen:'listo', motivo:'Cobertura de telemetría insuficiente', sel:false }
+];
+
+const JORNADA_ROWS = [
+  { id:'V-42', fecha:'16 dic 2026', unidad:'U-01', placa:'JHM-2481-A', tipo:'Entrega', pills:'<span class="pill neutral">cerrado</span><span class="pill ok">completo</span>', resumen:'listo', motivo:'—', sel:true },
+  { id:'V-48', fecha:'16 dic 2026', unidad:'U-01', placa:'JHM-2481-A', tipo:'Entrega', pills:'<span class="pill neutral">cerrado</span><span class="pill warn">sin veredicto</span><span class="pill warn">no comparable</span>', resumen:'pendiente', motivo:'Sin veredicto (pendiente de evaluación)', sel:false },
+  { id:'V-49', fecha:'16 dic 2026', unidad:'U-01', placa:'JHM-2481-A', tipo:'<span class="pill neutral">solo carga</span>', pills:'<span class="pill neutral">cerrado</span><span class="pill neutral">sin veredicto</span>', resumen:'en cálculo', motivo:'—', sel:false }
+];
+
+function sideNav(roleKey){
+  if(roleKey === 'dueno'){
+    return `
+      <h2>Operación</h2>
+      <span class="nav">Mapa en vivo</span>
+      <span class="nav">Combustible</span>
+      <h2>Análisis</h2>
+      <span class="nav child active">Planeado contra real</span>
+      <span class="nav child">Comparación histórica</span>
+      <div class="side-note">Consulta en solo lectura. No edita viajes, veredictos, telemetría ni combustible; el resumen se lee materializado.</div>`;
+  }
+  if(roleKey === 'administrador'){
+    return `
+      <h2>Administración</h2>
+      <span class="nav">Cuentas y roles</span>
+      <span class="nav">Empresa y centro</span>
+      <span class="nav">Catálogos operativos</span>
+      <div class="side-note">Sin permisos operativos ni de auditoría de viajes (AD-14). Análisis no está disponible para este rol.</div>`;
+  }
+  return `
+    <h2>Operación</h2>
+    <span class="nav">Despacho</span>
+    <span class="nav">Mapa en vivo</span>
+    <span class="nav">Combustible</span>
+    <span class="nav">Mostrador sin teléfono</span>
+    <span class="nav">Dispositivos</span>
+    <h2>Análisis</h2>
+    <span class="nav child active">Planeado contra real</span>
+    <span class="nav child">Comparación histórica</span>
+    <div class="side-note">Misma vista que el dueño, en solo lectura. No hay acciones de cierre, recálculo ni corrección desde Análisis.</div>`;
+}
+
+function shell(opts){
+  const role = opts.role || 'Supervisor';
+  const roleKey = role === 'Supervisor' ? 'supervisor' : role === 'Dueño' ? 'dueno' : 'administrador';
+  const crumb = opts.crumb || role + ' > Análisis > Planeado contra real';
+  const user = opts.user || (roleKey === 'supervisor' ? 'm.lopez' : roleKey === 'dueno' ? 'd.ramirez' : 'r.ortega');
+  const clock = opts.clock || 'Jueves 17 dic 2026 · 10:25';
+  return `
+  <div class="wrap shell-pad">
+    <div class="app" id="frame">
+      <header class="top">
+        <div class="top-left">
+          <button type="button" class="icon-btn focusable" id="toggle-side" aria-label="Ocultar o mostrar el menú lateral">≡</button>
+          <span class="badge">G</span>
+          <span class="brand">Geokontrol</span>
+          <span class="crumb">${crumb}</span>
+        </div>
+        <div class="top-right">
+          <span class="role-chip">${role}</span>
+          <span class="tnum">${clock}</span>
+          <span>${user.split('.').map(s => `<b>${s}</b>`).join('.')}</span>
+          <button type="button" class="btn sm ghost focusable">Cerrar sesión</button>
+        </div>
+      </header>
+      <div class="layout">
+        <aside class="side" aria-label="Menú del rol">${sideNav(roleKey)}</aside>
+        <main>${opts.body}</main>
+      </div>
+    </div>
+  </div>`;
+}
+
+function pageHead(role, extra){
+  const sub = 'Consulta un viaje pasado cerrado en solo lectura: tiempo planeado contra real, desvío del corredor y combustible atribuido como reparto del tramo. La vista lee el resumen materializado sin recalcular la historia.';
+  return `
+    <div class="page-head">
+      <div>
+        <p class="eyebrow">Análisis</p>
+        <h1>Planeado contra real</h1>
+        <p>${sub}</p>
+      </div>
+      <div class="head-meta">
+        <span class="pill neutral">solo lectura</span>
+        ${extra || ''}
+      </div>
+    </div>`;
+}
+
+function filtersLista(opts){
+  const o = opts || {};
+  const invalid = o.invalid ? ' invalid' : '';
+  return `
+  <div class="panel">
+    <div class="tabs" role="tablist" aria-label="Modo de consulta">
+      <button type="button" class="tab active" role="tab" aria-selected="true">Lista de viajes</button>
+      <button type="button" class="tab" role="tab" aria-selected="false">Por jornada</button>
+    </div>
+    <div class="filters" role="group" aria-label="Filtros de Lista de viajes">
+      <div class="filter"><label>Unidad</label><div class="input">${o.unidad || 'Todas'}</div></div>
+      <div class="filter"><label>Desde</label><div class="input mono${invalid}">${o.desde || '11 dic 2026'}</div></div>
+      <div class="filter"><label>Hasta</label><div class="input mono${invalid}">${o.hasta || '17 dic 2026'}</div></div>
+      <div class="filters-foot">
+        <span class="inline-note">Ventana inicial: últimos 7 días calendario en America/Mexico_City · ampliable hasta 3 años atrás · fecha operativa.</span>
+        <span style="display:flex;gap:6px;flex-wrap:wrap"><button type="button" class="btn sm ghost focusable">Limpiar filtros</button><button type="button" class="btn sm primary focusable">Aplicar filtros</button></span>
+      </div>
+    </div>
+    ${o.error ? `<div class="filter-error" role="alert">${o.error}</div>` : ''}
+  </div>`;
+}
+
+function filtersJornada(opts){
+  const o = opts || {};
+  const invalid = o.invalid ? ' invalid' : '';
+  return `
+  <div class="panel">
+    <div class="tabs" role="tablist" aria-label="Modo de consulta">
+      <button type="button" class="tab" role="tab" aria-selected="false">Lista de viajes</button>
+      <button type="button" class="tab active" role="tab" aria-selected="true">Por jornada</button>
+    </div>
+    <div class="filters" role="group" aria-label="Filtros de Por jornada">
+      <div class="filter" style="min-width:180px"><label>Unidad *</label><div class="input mono${invalid}">${o.unidad || 'U-01 · JHM-2481-A'}</div></div>
+      <div class="filter"><label>Fecha *</label><div class="input mono${invalid}">${o.fecha || '16 dic 2026'}</div></div>
+      <div class="filters-foot">
+        <span class="inline-note">Fecha operativa de la jornada en America/Mexico_City (hoy: 17 dic 2026) · retención de 3 años.</span>
+        <span style="display:flex;gap:6px;flex-wrap:wrap"><button type="button" class="btn sm ghost focusable">Limpiar filtros</button><button type="button" class="btn sm primary focusable">Consultar jornada</button></span>
+      </div>
+    </div>
+    ${o.error ? `<div class="filter-error" role="alert">${o.error}</div>` : ''}
+  </div>`;
+}
+
+function tripsTable(opts){
+  const o = opts || {};
+  const rows = o.rows || LISTA_ROWS;
+  const body = rows.map(r => `
+    <tr${r.sel ? ' class="sel"' : ''}>
+      <td class="mono">${r.id}<span class="cell-sub">${r.fecha}</span></td>
+      <td class="mono">${r.unidad}<span class="cell-sub">${r.placa}</span></td>
+      <td>${r.tipo}</td>
+      <td><div class="pills">${r.pills}</div></td>
+      <td><span class="pill ${r.resumen === 'listo' ? 'neutral' : 'warn'}">${r.resumen}</span></td>
+      <td>${r.motivo}</td>
+    </tr>`).join('');
+  const isEmpty = rows.length === 0;
+  return `
+  <div class="panel">
+    <div class="panel-head">
+      <h3>Viajes cerrados</h3>
+      <div class="panel-tools"><span class="meta">${o.countLabel || (rows.length + ' viajes · ' + (o.window || '11–17 dic 2026'))}</span></div>
+    </div>
+    ${o.note ? `<div class="panel-note${o.noteWarn ? ' warn' : ''}">${o.note}</div>` : ''}
+    ${isEmpty ? o.empty || '' : `
+    <div class="table-wrap">
+      <table>
+        <thead><tr><th>Viaje</th><th>Unidad</th><th>Tipo</th><th>Estado</th><th>Resumen</th><th>Motivo</th></tr></thead>
+        <tbody>${body}</tbody>
+      </table>
+    </div>
+    <div class="filters" style="border-bottom:0;border-top:1px solid var(--border);justify-content:center">
+      <button type="button" class="btn sm ghost focusable">Cargar más</button>
+    </div>`}
+  </div>`;
+}
+
+function stateBanner(kind){
+  if(kind === 'incompleto'){
+    return `
+    <div class="box warn" role="status" style="margin-bottom:10px">
+      <b>Incompleto: no comparable a un viaje completo (INV-9).</b>
+      <ul>
+        <li>Cobertura de telemetría insuficiente: 62 % (mínimo 80 %).</li>
+        <li>Parada 2 sin arribo por geocerca de parada.</li>
+        <li>Parada 3 sin ETA planeado.</li>
+        <li>Sin puntos suficientes para evaluar el corredor.</li>
+      </ul>
+    </div>`;
+  }
+  if(kind === 'excluido'){
+    return `
+    <div class="box warn" role="status" style="margin-bottom:10px">
+      <b>No comparable: viaje excluido de la comparación.</b><br>
+      Excluido por <b>m.lopez</b> el 16 dic 18:20. Motivo: «La unidad salió con carga ajena al viaje». Los datos disponibles se muestran marcados no comparables.
+    </div>`;
+  }
+  if(kind === 'sin-ruta'){
+    return `
+    <div class="box warn" role="status" style="margin-bottom:10px">
+      <b>Incompleto: no comparable a un viaje completo (INV-9).</b>
+      <ul>
+        <li>Sin ruta planeada vigente: no se evalúa el corredor.</li>
+        <li>La comparación de tiempo y corredor queda incompleta; el resto se conserva marcado no comparable.</li>
+      </ul>
+    </div>`;
+  }
+  return '';
+}
+
+function nonComparableTag(kind){
+  if(kind === 'excluido' || kind === 'incompleto' || kind === 'sin-ruta') return '<span class="pill warn">no comparable</span>';
+  return '';
+}
+
+function headerPills(kind){
+  if(kind === 'incompleto' || kind === 'sin-ruta') return '<span class="pill neutral">cerrado</span><span class="pill warn">incompleto</span><span class="pill warn">no comparable</span><span class="pill neutral">firme</span>';
+  if(kind === 'excluido') return '<span class="pill neutral">cerrado</span><span class="pill warn">excluido</span><span class="pill warn">no comparable</span>';
+  if(kind === 'solo-carga') return '<span class="pill neutral">cerrado</span><span class="pill ok">completo</span><span class="pill neutral">solo carga</span><span class="pill neutral">firme</span>';
+  return '<span class="pill neutral">cerrado</span><span class="pill ok">completo</span><span class="pill neutral">firme</span>';
+}
+
+function timeBlock(kind){
+  const nc = kind === 'excluido' || kind === 'incompleto' || kind === 'sin-ruta';
+  return `
+  <h5>Tiempo del viaje ${nonComparableTag(kind)}</h5>
+  <div class="metric-grid three">
+    <div class="metric">
+      <div class="k">Salida</div>
+      <div class="v">08:12</div>
+      <div class="s">Plan 08:00 · <b>+12 min</b></div>
+      <div class="s tnum">15 dic 2026</div>
+    </div>
+    <div class="metric">
+      <div class="k">Regreso</div>
+      <div class="v">18:05</div>
+      <div class="s">Plan 17:30 · <b>+35 min</b></div>
+      <div class="s tnum">16 dic 2026</div>
+    </div>
+    <div class="metric">
+      <div class="k">Duración</div>
+      <div class="v sm">9 h 53 min</div>
+      <div class="s">Plan 9 h 30 min · 593 min reales</div>
+    </div>
+  </div>
+  <div class="metric-grid" style="margin-top:8px">
+    <div class="metric highlight">
+      <div class="k">Diferencia esperada</div>
+      <div class="v">+23 min</div>
+      <div class="s warn">Real posterior al plan · +1,394 s (auditoría)</div>
+    </div>
+    <div class="metric">
+      <div class="k">Origen del cierre</div>
+      <div class="v sm">Automático</div>
+      <div class="s">Por geocerca de regreso al corredor · 16 dic 18:05</div>
+    </div>
+  </div>
+  <div class="inline-note" style="margin-top:6px">Diferencia esperada de tiempo: compara lo real contra el plan; el sistema no mide tráfico y no es un desvío. No se desglosa traslado, servicio ni permanencia. ${nc ? '<b>No comparable (INV-9).</b>' : ''}</div>`;
+}
+
+function stopsBlock(kind){
+  if(kind === 'solo-carga'){
+    return `
+    <h5>Pedidos y paradas</h5>
+    <div class="box">Sin paradas de entrega: este viaje es de solo carga. El tiempo, la trayectoria y el combustible sí se comparan.</div>
+    <ul class="special-list" style="margin-top:7px" aria-label="Paradas especiales del viaje">
+      <li><span><b>Parada 1 · Gasolinera</b> · Estación norte</span><span class="tnum">Arribo 16 dic 10:05</span></li>
+    </ul>
+    <div class="inline-note" style="margin-top:5px">Paradas especiales del viaje (no generan pedidos): gasolinera, comida y almacén suman al tiempo y corredor. Comida no se evalúa por geocerca.</div>`;
+  }
+  const incomplete = kind === 'incompleto';
+  const nc = kind === 'excluido' || incomplete || kind === 'sin-ruta';
+  return `
+  <h5>Pedidos y paradas ${nonComparableTag(kind)}</h5>
+  <div class="stack">
+    <div class="stop-card">
+      <div class="stop-head">
+        <div class="stop-title">Parada 1 · Constructora del Bajío</div>
+        <div class="pills">${incomplete ? '<span class="pill warn">incompleto</span><span class="pill warn">no comparable</span>' : (kind === 'excluido' ? '<span class="pill warn">no comparable</span>' : '<span class="pill ok">comparable</span>')}</div>
+      </div>
+      <div class="stop-times">
+        <span>ETA planeado <b>09:20</b></span>
+        <span>Arribo real <b>09:34</b> (E05)</span>
+        <span>Diferencia <b>+14 min</b></span>
+      </div>
+      <div class="orders-table">
+        <table>
+          <thead><tr><th>Folio ERP</th><th>Estado actual</th><th>Evidencia E03 (opcional)</th></tr></thead>
+          <tbody>
+            <tr><td class="mono">ERP-10482</td><td><span class="pill ok">entregado</span></td><td>09:36 · campo</td></tr>
+            <tr><td class="mono">ERP-10483</td><td><span class="pill neutral">entregado con nota</span></td><td class="muted">—</td></tr>
+          </tbody>
+        </table>
+      </div>
+      <div class="inline-note" style="margin-top:5px">La evidencia E03 es opcional; sin ella el arribo de E05 basta. Todos los pedidos de la parada comparten la hora de arribo.</div>
+    </div>
+    <div class="stop-card">
+      <div class="stop-head">
+        <div class="stop-title">Parada 2 · Obra Periférico Sur</div>
+        <div class="pills">${incomplete ? '<span class="pill warn">incompleto</span><span class="pill warn">no comparable</span>' : (kind === 'excluido' ? '<span class="pill warn">no comparable</span>' : '')}</div>
+      </div>
+      <div class="stop-times">
+        <span>ETA planeado <b>11:10</b></span>
+        <span>Arribo real <b>${incomplete ? 'Sin arribo' : '11:02'}</b> (E05)</span>
+        <span>Diferencia <b>${incomplete ? 'No comparable' : '−8 min'}</b></span>
+      </div>
+      ${incomplete ? '<div class="inline-note" style="margin-top:5px"><b>Motivo:</b> Sin arribo por geocerca de parada. La métrica de la parada y de sus pedidos queda incompleta y no comparable. No se inventa hora.</div>' : ''}
+      <div class="orders-table">
+        <table>
+          <thead><tr><th>Folio ERP</th><th>Estado actual</th><th>Evidencia E03 (opcional)</th></tr></thead>
+          <tbody>
+            <tr><td class="mono">ERP-10484</td><td><span class="pill neutral">asignado</span></td><td class="muted">—</td></tr>
+          </tbody>
+        </table>
+      </div>
+    </div>
+    ${incomplete ? `
+    <div class="stop-card">
+      <div class="stop-head">
+        <div class="stop-title">Parada 3 · Materiales San Pedro</div>
+        <div class="pills"><span class="pill warn">incompleto</span><span class="pill warn">no comparable</span></div>
+      </div>
+      <div class="stop-times">
+        <span>ETA planeado <b>Sin ETA planeado</b></span>
+        <span>Arribo real <b>12:18</b> (E05)</span>
+        <span>Diferencia <b>No comparable</b></span>
+      </div>
+      <div class="inline-note" style="margin-top:5px"><b>Motivo:</b> Parada sin ETA planeado.</div>
+      <div class="orders-table">
+        <table>
+          <thead><tr><th>Folio ERP</th><th>Estado actual</th></tr></thead>
+          <tbody><tr><td class="mono">ERP-10485</td><td><span class="pill neutral">asignado</span></td></tr></tbody>
+        </table>
+      </div>
+    </div>` : ''}
+    <div>
+      <div class="inline-note" style="margin-bottom:5px"><b>Paradas especiales del viaje (no generan pedidos)</b></div>
+      <ul class="special-list">
+        <li><span><b>Parada 4 · Gasolinera</b> · Estación norte</span><span class="tnum">Arribo 16 dic 10:05</span></li>
+        <li><span><b>Parada 5 · Comida</b> · Parador carretera</span><span class="muted">Sin evaluación por geocerca</span></li>
+      </ul>
+    </div>
+  </div>
+  ${nc ? '<div class="inline-note" style="margin-top:5px"><b>No comparable:</b> el veredicto del viaje no es completo.</div>' : ''}`;
+}
+
+function corridorBlock(kind){
+  if(kind === 'sin-ruta'){
+    return `
+    <h5>Trayectoria y corredor <span class="pill warn">incompleto</span><span class="pill warn">no comparable</span></h5>
+    <div class="box warn"><b>Sin ruta planeada vigente.</b> Se muestra la trayectoria real sin corredor y no se evalúa el desvío. El tiempo y los pedidos se muestran según su propia completitud.</div>
+    <div class="inline-note" style="margin-top:6px">Desvío del corredor: <b>No comparable</b> · motivo: Sin ruta planeada vigente. No se llama a OSRM desde esta vista (INV-11).</div>`;
+  }
+  if(kind === 'incompleto'){
+    return `
+    <h5>Trayectoria y corredor <span class="pill warn">incompleto</span><span class="pill warn">no comparable</span></h5>
+    <div class="metric-grid three">
+      <div class="metric"><div class="k">Salidas sostenidas</div><div class="v">—</div><div class="s warn">No comparable</div></div>
+      <div class="metric"><div class="k">Distancia fuera</div><div class="v">—</div><div class="s warn">No comparable</div></div>
+      <div class="metric"><div class="k">Tiempo fuera</div><div class="v">—</div><div class="s warn">No comparable</div></div>
+    </div>
+    <div class="box warn" style="margin-top:7px"><b>Desvío incompleto:</b> Sin puntos suficientes para evaluar el corredor. Un solo punto fuera del corredor no declara desvío sostenido.</div>
+    <div class="inline-note" style="margin-top:6px">Regla de E05: salida sostenida con dos puntos consecutivos o 5 min fuera del corredor; ancho configurado 500 m (AD-10). La diferencia esperada de tiempo se muestra aparte en Tiempo del viaje; no es un desvío ni se atribuye a tráfico.</div>`;
+  }
+  const nc = kind === 'excluido' || kind === 'sin-ruta';
+  return `
+  <h5>Trayectoria y corredor ${nonComparableTag(kind)}</h5>
+  <div class="metric-grid three">
+    <div class="metric"><div class="k">Salidas sostenidas</div><div class="v">1</div><div class="s">fuera del corredor</div></div>
+    <div class="metric"><div class="k">Distancia fuera</div><div class="v">4.8 km</div><div class="s">distancia fuera del corredor</div></div>
+    <div class="metric"><div class="k">Tiempo fuera</div><div class="v">12 min</div><div class="s">tiempo fuera del corredor</div></div>
+  </div>
+  <div class="box" style="margin-top:7px">
+    <span class="pill danger">Desvío sostenido</span> <b>Desvío sostenido: 4.8 km y 12 min fuera del corredor (1 salida).</b>
+    <div class="inline-note" style="margin-top:5px">Regla de E05: salida sostenida con dos puntos consecutivos o 5 min fuera del corredor; ancho configurado 500 m (AD-10). Los eventos de corredor de E05 no son la métrica; se evalúa con el módulo compartido de geometría.</div>
+  </div>
+  <div class="inline-note" style="margin-top:6px">La diferencia esperada de tiempo (+23 min) se muestra aparte en Tiempo del viaje; no es un desvío ni se atribuye a tráfico. ${nc ? '<b>No comparable (viaje excluido).</b>' : ''}</div>`;
+}
+
+function fuelBlock(kind){
+  if(kind === 'sin-atribucion'){
+    return `
+    <h5>Combustible atribuido · Reparto del tramo</h5>
+    <div class="box"><b>Sin atribución.</b> Este viaje no tiene reparto de combustible guardado en E04. No se muestra como 0 L ni $0.00.</div>
+    <div class="inline-note" style="margin-top:5px">Leído de E04 sin recalcular (INV-7). «Sin atribución» no bloquea el congelamiento del resto del resumen.</div>`;
+  }
+  if(kind === 'atribucion-calculo'){
+    return `
+    <h5>Combustible atribuido · Reparto del tramo <span class="pill warn">atribución en cálculo</span></h5>
+    <div class="box warn"><b>Atribución en cálculo.</b> E04 está calculando el reparto del tramo de este viaje; cuando termine aparecerá aquí. No se muestra como sin atribución ni como cero.</div>
+    <div class="inline-note" style="margin-top:5px">Leído de E04 sin recalcular (INV-7). La vista no dispara el cálculo; se relee con «Actualizar» o al reabrir la ficha.</div>`;
+  }
+  const incomplete = kind === 'incompleto';
+  const nc = kind === 'excluido' || incomplete || kind === 'sin-ruta';
+  return `
+  <h5>Combustible atribuido · Reparto del tramo ${nonComparableTag(kind)}</h5>
+  <div class="box" style="margin-bottom:7px">Los litros y el costo se reparten entre los viajes en proporción a sus kilómetros de telemetría. Es un <b>reparto del tramo</b>, no una medición directa de consumo (INV-7). Leído de E04 sin recalcular.</div>
+  <div class="table-wrap" style="border:1px solid var(--border);border-radius:9px;background:var(--card)">
+    <table>
+      <thead><tr><th>Tramo</th><th>Porción</th><th class="r">Participación</th><th>Litros atribuidos</th><th>Costo atribuido</th><th>Estado</th></tr></thead>
+      <tbody>
+        <tr>
+          <td class="tnum">15 dic 08:15<span class="cell-sub">– 16 dic 18:05</span></td>
+          <td>Viaje completo</td>
+          <td class="r tnum">32.40 %</td>
+          <td class="tnum">28.40 L <span class="muted">(reparto del tramo)</span></td>
+          <td class="tnum">$710.00 <span class="muted">(reparto del tramo)</span></td>
+          <td><div class="pills"><span class="pill neutral">firme</span>${incomplete ? '<span class="pill warn">incompleto</span>' : ''}${kind === 'excluido' ? '<span class="pill warn">no comparable</span>' : ''}</div></td>
+        </tr>
+      </tbody>
+    </table>
+  </div>
+  <div class="inline-note" style="margin-top:6px"><b>Total atribuido del viaje:</b> <span class="tnum">28.40 L (reparto del tramo) · $710.00 (reparto del tramo)</span>${incomplete ? ' · <b>incompleto · no comparable</b> (motivos de E04: viaje_incompleto; sin_km).' : ''}</div>`;
+}
+
+function footerBlock(kind, opts){
+  const o = opts || {};
+  let fuelState = 'firme desde 17 dic 09:00';
+  if(kind === 'sin-atribucion') fuelState = 'sin atribución (no bloquea el congelamiento del resto)';
+  if(kind === 'atribucion-calculo') fuelState = 'atribución en cálculo';
+  if(kind === 'excluido') fuelState = 'firme (viaje excluido)';
+  return `
+  <div class="footer-meta">
+    <div><b>Estado del resumen</b></div>
+    <div>Tiempo, pedidos y desvío: <span class="pill neutral">firme</span> ${o.verdictFrozen || 'firme desde 17 dic 09:00 (veredicto congelado)'}${(kind === 'incompleto' || kind === 'sin-ruta') ? ' · motivos/incompleto conservados' : ''}</div>
+    <div>Combustible: <span class="pill neutral">${kind === 'atribucion-calculo' ? 'atribución en cálculo' : (kind === 'sin-atribucion' ? 'sin atribución' : 'firme')}</span> ${fuelState}${kind === 'excluido' ? ' · no comparable' : ''}</div>
+    <div>Resumen generado 16 dic 18:08 · leído sin recalcular (AD-6). Sin acciones de edición, cierre, recálculo ni corrección.</div>
+  </div>`;
+}
+
+function cancelDrawer(){
+  return `
+  <div class="drawer">
+    <div class="drawer-head">
+      <div>
+        <h4>Viaje <span class="mono">V-47</span></h4>
+        <div class="who">U-05 · JHM-3350-D · 15 dic 2026</div>
+      </div>
+      <div class="pills"><span class="pill neutral">cancelado</span><span class="pill warn">no comparable</span></div>
+    </div>
+    <div class="box warn" role="status">
+      <b>Viaje cancelado: nunca salió; no hay métricas de tiempo, pedidos, corredor ni combustible que comparar.</b>
+      <ul>
+        <li>Estado: cancelado.</li>
+        <li>Hora de cancelación: 15 dic 07:45.</li>
+        <li>Motivo: «El pedido se canceló antes de salir».</li>
+        <li>Fecha operativa: 15 dic 2026 · Unidad U-05 · Solo carga.</li>
+      </ul>
+    </div>
+    <div class="inline-note" style="margin-top:7px">Solo lectura. Un viaje cancelado no se confunde con un viaje excluido después de salir: el excluido conserva sus datos disponibles marcados no comparables.</div>
+  </div>`;
+}
+
+function pendingDrawer(opts){
+  const o = opts || {};
+  if(o.calc){
+    return `
+    <div class="drawer">
+      <div class="drawer-head">
+        <div>
+          <h4>Viaje <span class="mono">V-49</span></h4>
+          <div class="who">U-01 · JHM-2481-A · 16 dic 2026</div>
+        </div>
+        <div class="pills"><span class="pill neutral">cerrado</span><span class="pill warn">resumen en cálculo</span></div>
+      </div>
+      <div class="box warn" role="status"><b>Resumen en cálculo:</b> se está actualizando desde el resumen materializado; vuelve a consultar en unos segundos. La vista no calcula ni reprocesa historia.</div>
+      <div class="stack" style="margin-top:9px">
+        <div class="skeleton-card"><div class="skeleton" style="width:38%"></div><div class="skeleton" style="width:82%"></div><div class="skeleton" style="width:64%"></div></div>
+        <div class="skeleton-card"><div class="skeleton" style="width:46%"></div><div class="skeleton" style="width:74%"></div><div class="skeleton" style="width:58%"></div></div>
+      </div>
+      <div class="footer-meta">
+        <div><b>Estado del resumen</b></div>
+        <div><span class="pill warn">resumen en cálculo</span> Se relee automáticamente cada 10 s mientras siga en cálculo y la pestaña esté visible.</div>
+        <div><button type="button" class="btn sm ghost focusable">Actualizar</button> <span class="inline-note">Solo relee; no dispara cálculo.</span></div>
+      </div>
+    </div>`;
+  }
+  if(o.error){
+    return `
+    <div class="drawer">
+      <div class="drawer-head">
+        <div>
+          <h4>Viaje <span class="mono">V-42</span></h4>
+          <div class="who">U-01 · JHM-2481-A · 16 dic 2026</div>
+        </div>
+        <div class="pills"><span class="pill neutral">cerrado</span><span class="pill ok">completo</span></div>
+      </div>
+      <div class="box danger" role="alert" style="display:flex;justify-content:space-between;gap:10px;align-items:center;flex-wrap:wrap">
+        <span><b>No se pudo cargar el resumen del viaje.</b> La última lectura disponible se conserva atenuada; esta vista no recalcula.</span>
+        <button type="button" class="btn sm focusable">Reintentar</button>
+      </div>
+      <div class="inline-note" style="margin-top:7px">Si el error persiste, revisa la conexión o vuelve a intentarlo más tarde. El reintento repite la misma lectura.</div>
+    </div>`;
+  }
+  return `
+  <div class="drawer">
+    <div class="drawer-head">
+      <div>
+        <h4>Viaje <span class="mono">V-49</span></h4>
+        <div class="who">U-01 · JHM-2481-A · 16 dic 2026</div>
+      </div>
+      <div class="pills"><span class="pill neutral">cerrado</span><span class="pill warn">no comparable</span><span class="pill warn">sin veredicto</span></div>
+    </div>
+    <div class="box warn" role="status">
+      <b>Sin veredicto (pendiente de evaluación).</b><br>No comparable hasta que E05 guarde el veredicto del viaje.
+    </div>
+    <div class="box" style="margin-top:9px">
+      <b>Resumen pendiente.</b> Este viaje todavía no tiene resumen materializado. No se calcula al abrir la vista; se genera al cerrar el viaje o en la carga inicial del módulo.
+      <div style="margin-top:8px"><button type="button" class="btn sm ghost focusable">Actualizar</button> <span class="inline-note">Solo relee; no dispara cálculo.</span></div>
+    </div>
+    <div class="inline-note" style="margin-top:7px">El mapa no muestra trayectoria mientras falta el resumen.</div>
+  </div>`;
+}
+
+function tripDrawer(opts){
+  const o = opts || {};
+  const kind = o.kind || 'complete';
+  if(o.cancel) return cancelDrawer();
+  if(o.pending || o.calc || o.error) return pendingDrawer(o);
+  const id = kind === 'incompleto' ? 'V-45' : kind === 'excluido' ? 'V-46' : kind === 'solo-carga' ? 'V-44' : kind === 'sin-ruta' ? 'V-43' : 'V-42';
+  const unit = kind === 'incompleto' ? 'U-01 · JHM-2481-A' : kind === 'excluido' ? 'U-02 · GTO-7742-B' : kind === 'solo-carga' ? 'U-03 · GTO-9031-C' : kind === 'sin-ruta' ? 'U-01 · JHM-2481-A' : 'U-01 · JHM-2481-A';
+  const date = kind === 'incompleto' ? '14 dic 2026' : kind === 'excluido' ? '15 dic 2026' : kind === 'sin-ruta' ? '13 dic 2026' : '16 dic 2026';
+  return `
+  <div class="drawer">
+    <div class="drawer-head">
+      <div>
+        <h4>Viaje <span class="mono">${id}</span></h4>
+        <div class="who">${unit} · ${date}</div>
+      </div>
+      <div class="pills">${headerPills(kind)}</div>
+    </div>
+    ${stateBanner(kind)}
+    ${timeBlock(kind)}
+    ${stopsBlock(kind)}
+    ${corridorBlock(kind)}
+    ${fuelBlock(kind)}
+    ${footerBlock(kind, o)}
+  </div>`;
+}
+
+function mapLegend(mode){
+  const full = mode === 'full';
+  const realOnly = mode === 'realOnly';
+  return `
+  <div class="map-legend" aria-label="Leyenda del mapa">
+    ${full ? `<div class="legend-row"><span class="swatch plan"></span>Ruta planeada</div>` : ''}
+    ${(full || realOnly) ? `<div class="legend-row"><span class="swatch real"></span>Trayectoria real</div>` : ''}
+    ${full ? `<div class="legend-row"><span class="swatch dev"></span>Desvío del corredor</div>` : ''}
+    ${(full || realOnly) ? `<div class="legend-row"><span class="dot"></span>Parada de entrega / especial</div>` : ''}
+    ${(full || realOnly) ? `<div class="legend-row"><span class="dot phone"></span>Punto de corroboración (teléfono)</div>` : ''}
+    ${(full || realOnly) ? `<div class="legend-row"><span class="dot invalid"></span>Punto no válido (excluido del corredor)</div>` : ''}
+    ${realOnly ? `<div class="legend-row muted">Sin ruta planeada vigente: no hay corredor.</div>` : ''}
+  </div>`;
+}
+
+function mapSvg(opts){
+  const o = opts || {};
+  const withCorridor = o.corridor !== false;
+  const withTrack = o.track !== false;
+  const single = o.single === true;
+  const dev = o.deviation !== false;
+  const stops = o.stops !== false;
+  return `
+  <svg viewBox="0 0 640 520" role="img" aria-label="Mapa esquemático de trayectoria real contra corredor planeado">
+    <defs>
+      <pattern id="grid" width="32" height="32" patternUnits="userSpaceOnUse">
+        <path d="M 32 0 L 0 0 0 32" fill="none" stroke="var(--border)" stroke-width="0.6" opacity="0.45"/>
+      </pattern>
+    </defs>
+    <rect width="640" height="520" fill="url(#grid)"/>
+    <!-- vías esquemáticas -->
+    <path d="M -20 390 C 150 330, 220 410, 400 310 S 560 150, 670 120" fill="none" stroke="var(--border)" stroke-width="10" opacity="0.55"/>
+    <path d="M 80 -10 C 120 130, 240 190, 310 330 S 360 460, 380 540" fill="none" stroke="var(--border)" stroke-width="8" opacity="0.45"/>
+    <path d="M 500 30 C 470 160, 530 280, 590 420" fill="none" stroke="var(--border)" stroke-width="8" opacity="0.4"/>
+    ${withCorridor ? `<path d="M 92 418 C 170 355, 214 386, 286 322 S 410 205, 510 176 S 566 142, 588 132" fill="none" stroke="var(--primary)" stroke-width="42" stroke-linecap="round" stroke-linejoin="round" opacity="0.12"/>
+    <path d="M 92 418 C 170 355, 214 386, 286 322 S 410 205, 510 176 S 566 142, 588 132" fill="none" stroke="var(--primary)" stroke-width="3.2" stroke-dasharray="9 6" stroke-linecap="round"/>` : ''}
+    ${withTrack ? `<path d="M 92 418 C 148 372, 190 380, 232 348 S 294 304, 320 268 L 358 214 L 392 252 L 430 238 S 486 206, 516 184 S 566 148, 588 132" fill="none" stroke="var(--accent)" stroke-width="4.5" stroke-linecap="round" stroke-linejoin="round"/>` : ''}
+    ${(withTrack && dev) ? `<path d="M 320 268 L 358 214 L 392 252 L 430 238" fill="none" stroke="var(--route-deviation)" stroke-width="5.5" stroke-linecap="round" stroke-linejoin="round"/>` : ''}
+    ${single ? `<circle cx="132" cy="386" r="7" fill="var(--accent)" stroke="var(--card)" stroke-width="2"/><circle cx="208" cy="336" r="6" fill="var(--card)" stroke="var(--ink-muted)" stroke-width="2" stroke-dasharray="2 2"/>` : ''}
+    ${stops ? `
+      <g>
+        <circle cx="92" cy="418" r="13" fill="var(--primary)" stroke="var(--card)" stroke-width="2.5"/>
+        <text x="92" y="423" text-anchor="middle" font-size="11" font-weight="700" fill="var(--primary-fg)">C</text>
+        <circle cx="320" cy="268" r="12" fill="var(--card)" stroke="var(--primary)" stroke-width="3"/>
+        <text x="320" y="272" text-anchor="middle" font-size="10.5" font-weight="700" fill="var(--ink)">1</text>
+        <circle cx="516" cy="184" r="12" fill="var(--card)" stroke="var(--primary)" stroke-width="3"/>
+        <text x="516" y="188" text-anchor="middle" font-size="10.5" font-weight="700" fill="var(--ink)">2</text>
+        <circle cx="588" cy="132" r="8" fill="var(--card)" stroke="var(--ink-muted)" stroke-width="2.5"/>
+        <text x="588" y="136" text-anchor="middle" font-size="8" font-weight="700" fill="var(--ink-muted)">G</text>
+      </g>` : ''}
+    <circle cx="232" cy="390" r="5" fill="var(--card)" stroke="var(--accent)" stroke-width="2" stroke-dasharray="2 2"/>
+    <circle cx="458" cy="246" r="5" fill="var(--card)" stroke="var(--ink-muted)" stroke-width="2" stroke-dasharray="2 2"/>
+    <text x="118" y="440" font-size="9.5" fill="var(--ink-muted)">Centro de distribución</text>
+    ${withCorridor ? `<text x="400" y="116" font-size="9.5" fill="var(--ink-muted)">Corredor planeado</text>` : ''}
+  </svg>`;
+}
+
+function mapPlaceholder(big, small, extra){
+  return `
+  <div class="map-placeholder">
+    <div class="inner">
+      <div class="big">${big}</div>
+      <div class="small">${small || ''}</div>
+      ${extra || ''}
+    </div>
+  </div>`;
+}
+
+function mapPanel(opts){
+  const o = opts || {};
+  const title = 'Trayectoria real contra corredor planeado';
+  const sub = o.sub || (o.tripLabel ? o.tripLabel : 'Sin viaje seleccionado');
+  let stage = '';
+  let foot = o.foot || '';
+  let badge = o.badge || '';
+  if(o.placeholder){
+    stage = mapPlaceholder(o.placeholder.big, o.placeholder.small, o.placeholder.extra);
+  } else {
+    stage = mapSvg(o.svg || {}) + (o.legendMode ? mapLegend(o.legendMode) : '');
+  }
+  return `
+  <div class="mapbox">
+    <div class="map-head">
+      <div>
+        <h3>${title}</h3>
+        <p>${sub}</p>
+      </div>
+      ${o.headExtra || ''}
+    </div>
+    <div class="map-stage">
+      ${stage}
+      ${badge ? `<div class="map-badge">${badge}</div>` : ''}
+    </div>
+    ${foot ? `<div class="map-foot">${foot}</div>` : ''}
+  </div>`;
+}
+
+function opsWithList(opts){
+  const o = opts || {};
+  const selector = o.mode === 'jornada' ? filtersJornada(o.filters) : filtersLista(o.filters);
+  const table = tripsTable(o.table || {});
+  return selector + table + (o.drawer || '');
+}
+
+const VIEWS = {
+  lista: () => shell({
+    role:'Supervisor',
+    body: `${pageHead('Supervisor')}
+      <div class="workspace">
+        <div class="ops">${opsWithList({
+          table:{ rows:LISTA_ROWS, window:'11–17 dic 2026' },
+          drawer: tripDrawer({ kind:'complete' })
+        })}</div>
+        <div class="mapside">${mapPanel({
+          sub:'Viaje V-42 · U-01 · 16 dic 2026',
+          legendMode:'full',
+          foot:'<span>Trayectoria real: 42 puntos (36 localizador · 6 teléfono) · 2 no válidos excluidos del corredor</span><span>Corredor 500 m · regla E05/AD-10</span>'
+        })}</div>
+      </div>`
+  }),
+
+  jornada: () => shell({
+    role:'Supervisor',
+    body: `${pageHead('Supervisor')}
+      <div class="workspace">
+        <div class="ops">${opsWithList({
+          mode:'jornada',
+          filters:{ unidad:'U-01 · JHM-2481-A', fecha:'16 dic 2026' },
+          table:{ rows:JORNADA_ROWS, window:'16 dic 2026 · U-01', countLabel:'3 viajes · U-01 · 16 dic 2026' },
+          drawer: tripDrawer({ kind:'complete' })
+        })}</div>
+        <div class="mapside">${mapPanel({
+          sub:'Viaje V-42 · U-01 · 16 dic 2026',
+          legendMode:'full',
+          foot:'<span>Trayectoria real: 42 puntos (36 localizador · 6 teléfono) · 2 no válidos excluidos del corredor</span><span>Corredor 500 m · regla E05/AD-10</span>'
+        })}</div>
+      </div>`
+  }),
+
+  incompleto: () => shell({
+    role:'Supervisor',
+    body: `${pageHead('Supervisor')}
+      <div class="workspace">
+        <div class="ops">${opsWithList({
+          table:{ rows:LISTA_ROWS, window:'11–17 dic 2026' },
+          drawer: tripDrawer({ kind:'incompleto' })
+        })}</div>
+        <div class="mapside">${mapPanel({
+          sub:'Viaje V-45 · U-01 · 14 dic 2026',
+          badge:'no comparable',
+          legendMode:'full',
+          svg:{ track:false, single:true, stops:true },
+          foot:'<span>Trayectoria real: 1 punto válido · 1 no válido · sin evaluación de desvío</span><span>Sin puntos suficientes</span>'
+        })}</div>
+      </div>`
+  }),
+
+  'sin-ruta': () => shell({
+    role:'Supervisor',
+    body: `${pageHead('Supervisor')}
+      <div class="workspace">
+        <div class="ops">${opsWithList({
+          table:{ rows:LISTA_ROWS, window:'11–17 dic 2026' },
+          drawer: tripDrawer({ kind:'sin-ruta' })
+        })}</div>
+        <div class="mapside">${mapPanel({
+          sub:'Viaje V-43 · U-01 · 13 dic 2026',
+          badge:'sin ruta planeada vigente',
+          legendMode:'realOnly',
+          svg:{ corridor:false, stops:false, deviation:false },
+          foot:'<span>Se muestra la trayectoria real sin corredor planeado.</span><span>No se evalúa desvío (E08-REQ-35)</span>'
+        })}</div>
+      </div>`
+  }),
+
+  excluido: () => shell({
+    role:'Supervisor',
+    body: `${pageHead('Supervisor')}
+      <div class="workspace">
+        <div class="ops">${opsWithList({
+          table:{ rows:LISTA_ROWS, window:'11–17 dic 2026' },
+          drawer: tripDrawer({ kind:'excluido' })
+        })}</div>
+        <div class="mapside">${mapPanel({
+          sub:'Viaje V-46 · U-02 · 15 dic 2026',
+          badge:'no comparable',
+          legendMode:'full',
+          foot:'<span>Los datos disponibles se muestran marcados no comparables (E08-REQ-44).</span><span>Excluido por m.lopez · 16 dic 18:20</span>'
+        })}</div>
+      </div>`
+  }),
+
+  cancelado: () => shell({
+    role:'Supervisor',
+    body: `${pageHead('Supervisor')}
+      <div class="workspace">
+        <div class="ops">${opsWithList({
+          table:{ rows:LISTA_ROWS, window:'11–17 dic 2026' },
+          drawer: tripDrawer({ cancel:true })
+        })}</div>
+        <div class="mapside">${mapPanel({
+          sub:'Viaje V-47 · U-05 · 15 dic 2026',
+          placeholder:{ big:'El viaje se canceló antes de salir; no hay trayectoria que comparar.', small:'Un viaje cancelado no tiene métricas de tiempo, pedidos, corredor ni combustible.' }
+        })}</div>
+      </div>`
+  }),
+
+  'solo-carga': () => shell({
+    role:'Supervisor',
+    body: `${pageHead('Supervisor')}
+      <div class="workspace">
+        <div class="ops">${opsWithList({
+          table:{ rows:LISTA_ROWS, window:'11–17 dic 2026' },
+          drawer: tripDrawer({ kind:'solo-carga' })
+        })}</div>
+        <div class="mapside">${mapPanel({
+          sub:'Viaje V-44 · U-03 · 16 dic 2026 · solo carga',
+          legendMode:'full',
+          svg:{ stops:true },
+          foot:'<span>Trayectoria real: 31 puntos · 1 no válido excluido del corredor</span><span>Sin paradas de entrega: no hay filas de pedido</span>'
+        })}</div>
+      </div>`
+  }),
+
+  'sin-atribucion': () => shell({
+    role:'Supervisor',
+    body: `${pageHead('Supervisor')}
+      <div class="workspace">
+        <div class="ops">${opsWithList({
+          table:{ rows:LISTA_ROWS, window:'11–17 dic 2026' },
+          drawer: tripDrawer({ kind:'sin-atribucion' })
+        })}</div>
+        <div class="mapside">${mapPanel({
+          sub:'Viaje V-42 · U-01 · 16 dic 2026',
+          legendMode:'full',
+          foot:'<span>Trayectoria real: 42 puntos · 2 no válidos excluidos del corredor</span><span>Corredor 500 m · regla E05/AD-10</span>'
+        })}</div>
+      </div>`
+  }),
+
+  'atribucion-calculo': () => shell({
+    role:'Supervisor',
+    body: `${pageHead('Supervisor')}
+      <div class="workspace">
+        <div class="ops">${opsWithList({
+          table:{ rows:LISTA_ROWS, window:'11–17 dic 2026' },
+          drawer: tripDrawer({ kind:'atribucion-calculo' })
+        })}</div>
+        <div class="mapside">${mapPanel({
+          sub:'Viaje V-42 · U-01 · 16 dic 2026',
+          legendMode:'full',
+          foot:'<span>Trayectoria real: 42 puntos · 2 no válidos excluidos del corredor</span><span>Corredor 500 m · regla E05/AD-10</span>'
+        })}</div>
+      </div>`
+  }),
+
+  'resumen-pendiente': () => shell({
+    role:'Supervisor',
+    body: `${pageHead('Supervisor')}
+      <div class="workspace">
+        <div class="ops">${opsWithList({
+          mode:'jornada',
+          filters:{ unidad:'U-01 · JHM-2481-A', fecha:'16 dic 2026' },
+          table:{ rows:JORNADA_ROWS, countLabel:'3 viajes · U-01 · 16 dic 2026' },
+          drawer: tripDrawer({ pending:true })
+        })}</div>
+        <div class="mapside">${mapPanel({
+          sub:'Viaje V-49 · U-01 · 16 dic 2026',
+          placeholder:{ big:'Sin trayectoria mientras falta el resumen.', small:'El resumen se genera al cerrar el viaje o en la carga inicial del módulo; esta vista no lo calcula al leer (E08-REQ-60).' }
+        })}</div>
+      </div>`
+  }),
+
+  'resumen-calculo': () => shell({
+    role:'Supervisor',
+    body: `${pageHead('Supervisor')}
+      <div class="workspace">
+        <div class="ops">${opsWithList({
+          mode:'jornada',
+          filters:{ unidad:'U-01 · JHM-2481-A', fecha:'16 dic 2026' },
+          table:{ rows:JORNADA_ROWS, countLabel:'3 viajes · U-01 · 16 dic 2026' },
+          drawer: tripDrawer({ calc:true })
+        })}</div>
+        <div class="mapside">${mapPanel({
+          sub:'Viaje V-49 · U-01 · 16 dic 2026',
+          placeholder:{ big:'Cargando trayectoria del resumen…', small:'Resumen en cálculo: se está actualizando. La vista se relee cada 10 s mientras siga en cálculo y no dispara cálculo.' }
+        })}</div>
+      </div>`
+  }),
+
+  error: () => shell({
+    role:'Supervisor',
+    body: `${pageHead('Supervisor')}
+      <div class="workspace">
+        <div class="ops">
+          ${filtersLista()}
+          <div class="strip danger" role="alert">
+            <span class="tag">Error</span>
+            <span class="grow"><b>No se pudieron cargar los viajes.</b> Se conservan los filtros capturados y la última lista mostrada; el reintento repite la misma lectura.</span>
+            <button type="button" class="btn sm focusable">Reintentar</button>
+          </div>
+          <div class="panel">
+            <div class="panel-head"><h3>Viajes cerrados</h3><div class="panel-tools"><span class="meta">— viajes</span></div></div>
+            <div class="empty"><div class="big">No se pudieron cargar los viajes.</div><div class="small">Revisa la conexión e inténtalo de nuevo.</div><button type="button" class="btn primary focusable">Reintentar</button></div>
+          </div>
+        </div>
+        <div class="mapside">${mapPanel({
+          placeholder:{ big:'No se pudo cargar la trayectoria del viaje.', small:'Reintenta la lectura; no se dispara recálculo.', extra:'<div style="margin-top:10px"><button type="button" class="btn sm focusable">Reintentar</button></div>' }
+        })}</div>
+      </div>`
+  }),
+
+  'error-resumen': () => shell({
+    role:'Supervisor',
+    body: `${pageHead('Supervisor')}
+      <div class="workspace">
+        <div class="ops">${opsWithList({
+          table:{ rows:LISTA_ROWS, window:'11–17 dic 2026' },
+          drawer: tripDrawer({ error:true })
+        })}</div>
+        <div class="mapside">${mapPanel({
+          sub:'Viaje V-42 · U-01 · 16 dic 2026',
+          placeholder:{ big:'No se pudo cargar la trayectoria del viaje.', small:'El resto de la ficha conserva la última lectura disponible; el reintento repite la misma lectura.', extra:'<div style="margin-top:10px"><button type="button" class="btn sm focusable">Reintentar</button></div>' }
+        })}</div>
+      </div>`
+  }),
+
+  vacio: () => shell({
+    role:'Supervisor',
+    body: `${pageHead('Supervisor')}
+      <div class="workspace">
+        <div class="ops">
+          ${filtersLista()}
+          ${tripsTable({ rows:[], countLabel:'0 viajes · 11–17 dic 2026', note:'Ventana inicial: últimos 7 días calendario en America/Mexico_City.', empty:`
+            <div class="empty">
+              <div class="big">Sin viajes cerrados en los últimos 7 días.</div>
+              <div class="small">Ventana consultada: 11–17 dic 2026 (America/Mexico_City). Amplía el rango de fechas o cambia a Por jornada para elegir una unidad y una fecha.</div>
+              <button type="button" class="btn primary focusable">Ampliar rango de fechas</button>
+              <button type="button" class="btn ghost focusable">Consultar por jornada</button>
+            </div>` })}
+        </div>
+        <div class="mapside">${mapPanel({
+          placeholder:{ big:'Selecciona un viaje de la lista para ver su trayectoria contra el corredor planeado.', small:'La ventana inicial no tiene viajes cerrados; al ampliar el rango o cambiar a Por jornada aparecerán aquí.' }
+        })}</div>
+      </div>`
+  }),
+
+  'filtro-vacio': () => shell({
+    role:'Supervisor',
+    body: `${pageHead('Supervisor')}
+      <div class="workspace">
+        <div class="ops">
+          ${filtersJornada({ unidad:'U-01 · JHM-2481-A', fecha:'16 dic 2026' })}
+          ${tripsTable({ rows:[], countLabel:'0 viajes · U-01 · 16 dic 2026', empty:`
+            <div class="empty">
+              <div class="big">Sin viajes cerrados para U-01 el 16 dic 2026.</div>
+              <div class="small">Sin resultados con estos filtros. La unidad no tiene viajes cerrados en esa fecha operativa. Revisa otra fecha o consulta la Lista de viajes.</div>
+              <button type="button" class="btn primary focusable">Ver Lista de viajes</button>
+              <button type="button" class="btn ghost focusable">Cambiar fecha</button>
+            </div>` })}
+        </div>
+        <div class="mapside">${mapPanel({
+          placeholder:{ big:'Selecciona un viaje de la lista para ver su trayectoria contra el corredor planeado.', small:'La jornada U-01 · 16 dic 2026 no tiene viajes cerrados.' }
+        })}</div>
+      </div>`
+  }),
+
+  'fecha-retencion': () => shell({
+    role:'Supervisor',
+    body: `${pageHead('Supervisor')}
+      <div class="workspace">
+        <div class="ops">
+          ${filtersLista({ desde:'01 ene 2023', hasta:'17 dic 2026', invalid:true, error:'La fecha está fuera de la retención de 3 años. Puedes consultar desde el 17 dic 2023.' })}
+          ${tripsTable({ rows:LISTA_ROWS, window:'11–17 dic 2026', note:'Se conserva la última lista cargada mientras se corrige la fecha marcada.', noteWarn:true })}
+        </div>
+        <div class="mapside">${mapPanel({
+          sub:'Viaje V-42 · U-01 · 16 dic 2026',
+          legendMode:'full',
+          foot:'<span>Última lectura conservada; corrige la fecha para consultar otro rango.</span><span>400 VALIDATION_ERROR · fields.from</span>'
+        })}</div>
+      </div>`
+  }),
+
+  'viaje-abierto': () => shell({
+    role:'Supervisor',
+    body: `${pageHead('Supervisor')}
+      <div class="workspace">
+        <div class="ops">
+          ${filtersLista()}
+          <div class="panel">
+            <div class="panel-head"><h3>Viaje V-48</h3><div class="panel-tools"><span class="pill warn">no es un viaje pasado</span></div></div>
+            <div class="empty">
+              <div class="big">Este viaje no es un viaje pasado.</div>
+              <div class="small">Solo se pueden consultar viajes cerrados o cancelados. Este viaje sigue abierto (en curso). No hay métricas ni trayectoria que comparar.</div>
+              <button type="button" class="btn primary focusable">Volver a la lista</button>
+            </div>
+          </div>
+        </div>
+        <div class="mapside">${mapPanel({
+          placeholder:{ big:'Sin trayectoria: este viaje no es un viaje pasado.', small:'La consulta se rechaza indicando que el viaje no está cerrado ni cancelado (E08-REQ-65).' }
+        })}</div>
+      </div>`
+  }),
+
+  'viaje-inexistente': () => shell({
+    role:'Supervisor',
+    body: `${pageHead('Supervisor')}
+      <div class="workspace">
+        <div class="ops">
+          ${filtersLista()}
+          <div class="panel">
+            <div class="panel-head"><h3>Viaje no encontrado</h3><div class="panel-tools"><span class="pill neutral">404 TRIP_NOT_FOUND</span></div></div>
+            <div class="empty">
+              <div class="big">Viaje no encontrado</div>
+              <div class="small">El viaje ya no existe o el enlace no es válido. Revisa el enlace o vuelve a la lista de viajes cerrados.</div>
+              <button type="button" class="btn primary focusable">Volver a la lista</button>
+            </div>
+          </div>
+        </div>
+        <div class="mapside">${mapPanel({
+          placeholder:{ big:'Viaje no encontrado.', small:'No hay métricas ni trayectoria para un viaje inexistente.' }
+        })}</div>
+      </div>`
+  }),
+
+  cargando: () => shell({
+    role:'Supervisor',
+    body: `${pageHead('Supervisor')}
+      <div class="workspace">
+        <div class="ops">
+          ${filtersLista()}
+          <div class="panel">
+            <div class="panel-head"><h3>Viajes cerrados</h3><div class="panel-tools"><span class="meta">Cargando viajes…</span></div></div>
+            <div class="table-wrap"><table>
+              <thead><tr><th>Viaje</th><th>Unidad</th><th>Tipo</th><th>Estado</th><th>Resumen</th><th>Motivo</th></tr></thead>
+              <tbody>
+                ${[0,1,2,3].map(() => `<tr>${[48,60,42,58,36,54].map(w => `<td><div class="skeleton" style="width:${w}%"></div></td>`).join('')}</tr>`).join('')}
+              </tbody>
+            </table></div>
+          </div>
+          <div class="drawer">
+            <div class="drawer-head"><div><h4>Viaje <span class="mono">—</span></h4><div class="who">Cargando resumen del viaje…</div></div></div>
+            <div class="stack">
+              <div class="skeleton-card"><div class="skeleton" style="width:38%"></div><div class="skeleton" style="width:84%"></div><div class="skeleton" style="width:66%"></div></div>
+              <div class="skeleton-card"><div class="skeleton" style="width:44%"></div><div class="skeleton" style="width:72%"></div><div class="skeleton" style="width:52%"></div></div>
+            </div>
+          </div>
+        </div>
+        <div class="mapside">${mapPanel({
+          placeholder:{ big:'Cargando trayectoria…', small:'Esqueleto del mapa mientras se lee el resumen materializado; sin ceros provisionales.' }
+        })}</div>
+      </div>`
+  }),
+
+  dueno: () => shell({
+    role:'Dueño',
+    crumb:'Dueño > Análisis > Planeado contra real',
+    user:'d.ramirez',
+    body: `${pageHead('Dueño')}
+      <div class="workspace">
+        <div class="ops">${opsWithList({
+          table:{ rows:LISTA_ROWS, window:'11–17 dic 2026' },
+          drawer: tripDrawer({ kind:'complete' })
+        })}</div>
+        <div class="mapside">${mapPanel({
+          sub:'Viaje V-42 · U-01 · 16 dic 2026',
+          legendMode:'full',
+          foot:'<span>Trayectoria real: 42 puntos · 2 no válidos excluidos del corredor</span><span>Corredor 500 m · regla E05/AD-10</span>'
+        })}</div>
+      </div>`
+  }),
+
+  'sin-permiso': () => shell({
+    role:'Administrador',
+    crumb:'Administrador > Análisis',
+    user:'r.ortega',
+    body: `<div class="page-head">
+        <div>
+          <p class="eyebrow">Análisis</p>
+          <h1>Planeado contra real</h1>
+          <p>El administrador no consulta datos operativos ni de auditoría de viajes; Análisis no está disponible para este rol.</p>
+        </div>
+        <div class="head-meta"><span class="pill neutral">acceso restringido por rol</span></div>
+      </div>
+      <div class="panel" style="margin-top:16px">
+        <div class="empty">
+          <div class="big">Esta sección no está disponible para tu rol.</div>
+          <div class="small">La URL directa de <span class="mono">/analisis</span> redirige a <span class="mono">/admin/cuentas</span> sin mostrar filtros, lista, ficha ni mapa. El vendedor tampoco ve Análisis y su URL directa redirige a <span class="mono">/mostrador</span>. Solo dueño y supervisor consultan Planeado contra real en solo lectura (E08-REQ-04).</div>
+          <button type="button" class="btn primary focusable">Ir a Cuentas y roles</button>
+        </div>
+      </div>`
+  })
+};
+
+const CAPTIONS = {
+  lista: '<b>A1.</b> Entrada por defecto: <b>Lista de viajes</b> con <b>Unidad = Todas</b>, <b>Desde = hoy − 6</b> y <b>Hasta = hoy</b> en <span class="mono">America/Mexico_City</span> (11–17 dic 2026). Lista con viajes de entrega, <b>solo carga</b>, <b>excluido</b> y <b>cancelado</b> marcados <b>no comparable</b> con motivo. Ficha completa: <b>Diferencia esperada</b> separada del <b>Desvío del corredor</b>, pedidos con arribo <b>E05</b> y evidencia <b>E03</b> opcional, <b>Reparto del tramo</b> con <b>(reparto del tramo)</b> y estado del resumen por componente. Mapa <b>40/60</b> con leyenda fija de corroboración/no válidos. <span class="ids">E08-REQ-01..03 · 05..22 · 31..43 · 46..57 · 63</span>',
+  jornada: '<b>A2.</b> Modo <b>Por jornada</b>: <b>Unidad *</b> + <b>Fecha *</b> operativa en <span class="mono">America/Mexico_City</span>; lista de viajes cerrados de esa unidad y fecha. Conserva la ficha y el mapa; URL enlazable. <span class="ids">E08-REQ-07 · 08 · 09 · 10 · 63</span>',
+  incompleto: '<b>A3.</b> Veredicto <b>incompleto</b>: píldora + <b>no comparable</b>, caja con motivos legibles (<b>INV-9</b>), propagación a tiempo, paradas/pedidos y corredor; <b>Sin arribo</b> sin inventar hora y <b>Sin ETA planeado</b>; desvío incompleto por puntos insuficientes; combustible incompleto copiado de <b>E04</b> con total no comparable. <span class="ids">E08-REQ-20 · 28 · 29 · 35 · 36 · 41 · 43 · 45 · 67 · INV-9</span>',
+  'sin-ruta': '<b>A4.</b> Sin ruta planeada vigente: la comparación de tiempo y corredor se marca <b>incompleto</b> con motivo; el mapa muestra la trayectoria real <b>sin corredor</b> y no se evalúa desvío ni se llama a OSRM (<b>INV-11</b>). <span class="ids">E08-REQ-20 · 35 · 36 · INV-10</span>',
+  excluido: '<b>A5.</b> Viaje <b>excluido</b> después de salir: píldora + <b>no comparable</b>; caja con <b>autor, hora y motivo</b> de la exclusión; conserva los datos disponibles (tiempo, pedidos, corredor y combustible) marcados <b>no comparable</b> en cada sección y en el mapa. <span class="ids">E08-REQ-11 · 44 · 45 · INV-9</span>',
+  cancelado: '<b>A6.</b> Viaje <b>cancelado</b>: muestra estado, motivo y hora de cancelación; <b>ninguna métrica</b> de tiempo, pedidos, corredor ni combustible porque nunca salió; el mapa no inventa trayectoria. No se confunde con excluido (que conserva datos marcados no comparables). <span class="ids">E08-REQ-11 · 44 · E08-UJ-2</span>',
+  'solo-carga': '<b>A7.</b> Viaje de <b>solo carga</b>: se lista y se consulta igual; <b>Pedidos y paradas</b> dice que no hay paradas de entrega sin marcar incompleto; las paradas especiales (gasolinera) van en lista secundaria sin filas de pedido; tiempo, corredor y combustible se evalúan normalmente. <span class="ids">E08-REQ-07 · 30 · 34..36</span>',
+  'sin-atribucion': '<b>A8.</b> Combustible <b>sin atribución</b>: mensaje explícito de que no hay reparto guardado en <b>E04</b>; <b>nunca</b> muestra <b>0 L</b> ni <b>$0.00</b>; no bloquea el congelamiento del resto del resumen. <span class="ids">E08-REQ-40 · 61 · INV-7</span>',
+  'atribucion-calculo': '<b>A9.</b> <b>Atribución en cálculo</b>: estado distinto de <b>sin atribución</b> y de cero; explica que <b>E04</b> está calculando el reparto del tramo y que la vista solo relee, sin recalcular. <span class="ids">E08-REQ-37 · 62</span>',
+  'resumen-pendiente': '<b>A10.</b> <b>Resumen pendiente</b>: el viaje no tiene resumen materializado; la ficha no calcula nada al abrir la vista (sin métricas, sin ceros), ofrece <b>Actualizar</b> (solo relee) y el mapa no muestra trayectoria mientras falta el resumen. <span class="ids">E08-REQ-47 · 58 · 59 · 60</span>',
+  'resumen-calculo': '<b>A11.</b> <b>Resumen en cálculo</b>: píldora y aviso de actualización, secciones en esqueleto y mapa <b>Cargando trayectoria del resumen…</b>; relectura automática cada 10 s mientras sigue en cálculo y botón <b>Actualizar</b>; nunca dispara cálculo. <span class="ids">E08-REQ-47 · 49 · 60</span>',
+  error: '<b>A12.</b> Error al cargar la lista: franja <b>danger</b> (<span class="mono">role="alert"</span>) con <b>Reintentar</b>; conserva filtros y última lista; el reintento repite la lectura y no recalcula nada. <span class="ids">estado error con Reintentar · E08-REQ-47</span>',
+  'error-resumen': '<b>A13.</b> Error al cargar el resumen o la trayectoria: mensaje específico con <b>Reintentar</b>; la cabecera del viaje se conserva; sin ceros ni recálculo. <span class="ids">estado error con Reintentar · E08-REQ-47</span>',
+  vacio: '<b>A14.</b> Vacío de la ventana inicial: <b>Sin viajes cerrados en los últimos 7 días.</b> con la ventana consultada y acciones para ampliar el rango o pasar a <b>Por jornada</b>; no confunde ausencia de viajes con error. <span class="ids">E08-REQ-09 · 66</span>',
+  'filtro-vacio': '<b>A15.</b> Sin resultados por filtro / jornada: <b>Sin viajes cerrados para U-01 el 16 dic 2026.</b> con unidad y fecha explícitas; explica que no hay viajes cerrados en esa fecha operativa y ofrece cambiar fecha o ver la lista. <span class="ids">E08-REQ-66</span>',
+  'fecha-retencion': '<b>A16.</b> Validación de fecha fuera de retención: franja <b>danger</b> (<span class="mono">role="alert"</span>), campos inválidos marcados y mensaje <b>La fecha está fuera de la retención de 3 años. Puedes consultar desde el 17 dic 2023.</b>; se conserva la última lista cargada. Mismos mensajes para futura, inválida, rango invertido o incompleto y <b>400 VALIDATION_ERROR</b>. <span class="ids">E08-REQ-10 · 63 · 64 · INV-20</span>',
+  'viaje-abierto': '<b>A17.</b> Viaje abierto rechazado por ID: <b>Este viaje no es un viaje pasado.</b> Solo se consultan cerrados o cancelados; sin métricas ni mapa; <b>Volver a la lista</b>. El código distinguible de <b>404 TRIP_NOT_FOUND</b> debe fijarlo arquitectura (<b>GAP-E08-UX-06</b>). <span class="ids">E08-REQ-65</span>',
+  'viaje-inexistente': '<b>A18.</b> Viaje inexistente: <b>404 TRIP_NOT_FOUND</b> → estado <b>Viaje no encontrado</b> con explicación y <b>Volver a la lista</b>; sin métricas ni trayectoria. <span class="ids">E08-REQ-12</span>',
+  cargando: '<b>A19.</b> Carga inicial: esqueletos por fila en la tabla, esqueleto de ficha y mapa con <b>Cargando trayectoria…</b>; barra lateral, pestañas y filtros operables; sin ceros provisionales ni recálculo. <span class="ids">estado carga inicial del sistema</span>',
+  dueno: '<b>A20.</b> Dueño: entrada <b>Análisis</b> en su navegación; misma vista que el supervisor en <b>solo lectura</b>, misma ficha y mismo mapa 40/60, sin botones de edición, cierre, recálculo ni corrección. <span class="ids">E08-REQ-02 · 05 · 55</span>',
+  'sin-permiso': '<b>A21.</b> Sin permiso: <b>vendedor</b> y <b>administrador</b> no ven <b>Análisis</b> en su navegación y la URL directa redirige a <span class="mono">/mostrador</span> o <span class="mono">/admin/cuentas</span>; el mockup ilustra la redirección sin mostrar filtros, lista ni ficha. <span class="ids">E08-REQ-04 · AD-14</span>'
+};
+
+let current = 'lista';
+function render(key){
+  current = key;
+  document.getElementById('root').innerHTML = '<div class="wrap">' + VIEWS[key]() + '</div><p class="caption">' + CAPTIONS[key] + '</p>';
+  document.querySelectorAll('.review button[data-target]').forEach(b => b.setAttribute('aria-pressed', String(b.dataset.target === key)));
+  const frame = document.getElementById('frame');
+  const toggle = document.getElementById('toggle-side');
+  if (toggle && frame) toggle.addEventListener('click', () => frame.classList.toggle('collapsed'));
+  window.scrollTo({ top: 0 });
+}
+document.querySelectorAll('.review button[data-target]').forEach(b => b.addEventListener('click', () => render(b.dataset.target)));
+document.getElementById('theme-toggle').addEventListener('click', (event) => {
+  const night = document.documentElement.getAttribute('data-theme') === 'night';
+  document.documentElement.setAttribute('data-theme', night ? 'day' : 'night');
+  event.currentTarget.textContent = night ? 'Modo Noche' : 'Modo Día';
+  event.currentTarget.setAttribute('aria-pressed', String(!night));
+});
+render('lista');
+</script>
+</body>
+</html>
