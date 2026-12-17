@@ -3,7 +3,7 @@ title: 'Combustible atribuido como reparto del tramo'
 type: feature
 ticket: '2'
 created: '2026-12-17'
-status: built
+status: done
 baseline_revision: '206c0d856d90ad554fea423a0591d36ff8012344'
 route: full
 route_source: auto
