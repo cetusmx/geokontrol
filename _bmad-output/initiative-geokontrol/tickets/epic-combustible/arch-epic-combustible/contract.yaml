@@ -1,9 +1,9 @@
 contract: geokontrol-e04-combustible
-version: 1.1.0
+version: 1.2.0
 epic: epic-combustible
 status: final
 design: arch-epic-combustible.md
-decisions: [AD-42, AD-43, AD-44, AD-45, AD-46, AD-47, AD-48, AD-49, AD-50, AD-51, AD-52, AD-53, AD-54, AD-55]
+decisions: [AD-42, AD-43, AD-44, AD-45, AD-46, AD-47, AD-48, AD-49, AD-50, AD-51, AD-52, AD-53, AD-54, AD-55, AD-56, AD-57, AD-58]
 owners:
   producer: "E04 (apps/api • módulo fuel; apps/api • admin/fuel-reference; packages/fuel • cálculo puro)"
   consumers:
@@ -93,6 +93,8 @@ enums:
     - punto_atrasado
     - veredicto
     - reintento_osrm
+  fuel_recalc_terminal_reason:
+    - ruteo_no_disponible
   trip_verdict:
     - completo
     - incompleto
@@ -118,13 +120,22 @@ constants:
   coverage_cell_minutes: 10
   fuel_reconcile_interval_minutes: 5
   fuel_reconcile_batch_size: 50
+  fuel_reconcile_run_budget_ms: 6000
+  fuel_sync_recalc_budget_ms: 2000
+  fuel_reconcile_server_lock_key: 20261220
   fuel_gap_retry_minutes: [15, 30, 60]
   fuel_gap_retry_max_minutes: 60
+  fuel_gap_max_attempts: 4
+  fuel_overview_default_days: 30
+  fuel_overview_max_days: 366
   notes:
     coverage_cell_minutes: "Mismo valor y misma regla de celdas que E05 (AD-38); E04 lo usa solo para detectar huecos, no para recalcular el veredicto."
-    fuel_reconcile_interval_minutes: "El worker llama a la costura interna de E04 cada 5 min bajo advisory lock; la cola vive en base (AD-11, AD-50)."
+    fuel_reconcile_interval_minutes: "El worker llama a la costura interna de E04 cada 5 min bajo advisory lock local; la autoridad de exclusión es el advisory lock de sesión de PostgreSQL del servidor (fuel_reconcile_server_lock_key, AD-56); la cola vive en base (AD-11, AD-50)."
+    fuel_reconcile_budget: "Presupuesto de 6 s por invocación interna contado desde que obtiene el lock del servidor; se comprueba antes de cada tramo y de cada hueco OSRM, cuyo timeout efectivo es min(OSRM_TIMEOUT_MS, restante). Lo no procesado queda en fuel_segment_recalc_requests; el congelamiento corre aunque el presupuesto se agote (AD-56). El presupuesto síncrono de captura/corrección es 2 s; si no alcanza o el lock está ocupado, encola con reason carga/correccion sin escribir comparación parcial."
+    fuel_reconcile_batch_size: "Límite superior de solicitudes vencidas seleccionadas por invocación; el presupuesto de tiempo puede procesar menos y las restantes quedan en cola."
     fuel_photo_max_bytes: "5 MiB = 5242880 bytes; se valida en Fastify (bodyLimit), en el parser de contenido y en el CHECK de fuel_load_photos."
-    fuel_gap_retry: "Solo para ruteo_no_disponible; ruta_disponible y fuera_de_cobertura se cachean en fuel_gap_estimates. Un tramo congelado no reintenta."
+    fuel_gap_retry: "Solo para ruteo_no_disponible; ruta_disponible y fuera_de_cobertura se cachean en fuel_gap_estimates por (routing_version, par de puntos). Reintenta 15/30/60 min hasta fuel_gap_max_attempts=4 fallos consecutivos (inicial + tres reintentos); el cuarto marca dead_lettered_at/terminal_reason='ruteo_no_disponible' y deja de reprogramarse, sin bloquear el congelamiento. Un reintento con comparación idéntica a la vigente no inserta versión nueva (AD-57). Un tramo congelado no reintenta."
+    fuel_overview_window: "Sin from/to: últimos 30 días calendario en APP_TIMEZONE (from = hoy-29, to = hoy). Con from/to: ambos obligatorios, from <= to y ventana inclusiva <= 366 días calendario; si no, 400 VALIDATION_ERROR con fields.from/to. filters devuelve el rango efectivo; el DTO no cambia (AD-58)."
     conversion: "km/L = 100 / (L/100 km), derivado una sola vez en el backend por l100kmToKmPerL; la UI no convierte."
 settings:
   reference:
@@ -142,6 +153,9 @@ settings:
     inherited_column: verdict_reconciliation_hours
     default_hours: 72
     note: "E04 no agrega columnas a company_settings; hereda la ventana del veredicto de E05 (E04-REQ-54)."
+    routing_version_env: OSRM_ROUTING_VERSION
+    routing_version_default: "v1"
+    routing_version_note: "Identifica extracto OSRM + perfil de ruteo; el operador la actualiza al reconstruir el mapa o cambiar el perfil. Es parte de la clave de fuel_gap_estimates (AD-57)."
   photos:
     table: fuel_load_photos
     storage: "content BYTEA en PostgreSQL"
@@ -157,7 +171,8 @@ env:
     - API_BASE_URL
     - INTERNAL_API_TOKEN
     - APP_TIMEZONE
-  new: []
+  new:
+    - OSRM_ROUTING_VERSION
 dtos:
   FuelLoadSummary:
     id: uuid
@@ -378,7 +393,7 @@ dtos:
     fuelReferenceL100km: "decimal_string (0.01..100.00, hasta 2 decimales) | null (null = sin referencia)"
     strict: true
   ReconcileFuelRequest:
-    segmentIds: "uuid[] (opcional, 1..100; si se omite, toma hasta 50 solicitudes vencidas de fuel_segment_recalc_requests)"
+    segmentIds: "uuid[] (opcional, 1..100; si se omite, toma hasta 50 solicitudes vencidas no dead-letter de fuel_segment_recalc_requests; el presupuesto de 6000 ms puede procesar menos y el resto queda en cola)"
     includeFreeze: "boolean (opcional, default true)"
   ReconcileFuelResponse:
     recalculated: number
@@ -403,8 +418,8 @@ endpoints:
       response_201: FuelLoadDetail
       errors: [400 VALIDATION_ERROR, 400 FUEL_LOAD_RETROACTIVE, 404 FUEL_UNIT_NOT_FOUND]
       transactional: true
-      effects: "Inserta fuel_loads + fuel_load_revisions (captura, revision 1), bloquea units FOR UPDATE, reconstruye la cola no congelada de tramos de la unidad (abre/cierra tramos, acumula parciales), guarda autor/hora UTC y recalcula los tramos cerrados afectados. No exige viaje previo y no hay columna de kilometraje."
-      notes: "occurredAt omitido = capturedAt del servidor; si viene, debe ser >= capturedAt (INV-18) o 400 FUEL_LOAD_RETROACTIVE con fields.occurredAt. Litros/costo como decimal string; > 0 y máximo 2 decimales."
+      effects: "Inserta fuel_loads + fuel_load_revisions (captura, revision 1), bloquea units FOR UPDATE, reconstruye la cola no congelada de tramos de la unidad (abre/cierra tramos, acumula parciales), guarda autor/hora UTC e intenta recalcular los tramos cerrados afectados con presupuesto síncrono de 2000 ms (AD-56). Si el presupuesto o el lock del servidor no alcanzan, deja la solicitud en fuel_segment_recalc_requests (reason carga, attempts 0) sin escribir comparación parcial y responde igual. No exige viaje previo y no hay columna de kilometraje."
+      notes: "occurredAt omitido = capturedAt del servidor; si viene, debe ser >= capturedAt (INV-18) o 400 FUEL_LOAD_RETROACTIVE con fields.occurredAt. Litros/costo como decimal string; > 0 y máximo 2 decimales. El tramo cerrado puede quedar sin_calcular de forma transitoria hasta el siguiente ciclo de fuel-reconcile; el contrato público de la respuesta no cambia."
     - method: GET
       path: /api/v1/fuel/loads/:id
       roles: [supervisor, dueno]
@@ -417,8 +432,8 @@ endpoints:
       response_200: FuelLoadDetail
       errors: [400 VALIDATION_ERROR, 400 EMPTY_PATCH_PAYLOAD, 400 FUEL_LOAD_RETROACTIVE, 404 FUEL_LOAD_NOT_FOUND, 409 FUEL_SEGMENT_FROZEN]
       transactional: true
-      effects: "Valida INV-18 contra captured_at original, incrementa version, guarda corrected_by/corrected_at y revisión correccion con snapshot anterior/nuevo, reconstruye la cola no congelada y recalcula los tramos cerrados afectados."
-      notes: "unitId no es corregible; intentar enviarlo rompe .strict() con 400 VALIDATION_ERROR. Un cambio de ocurredAt/liters/costMxn/isFull que afecte un tramo congelado responde 409 FUEL_SEGMENT_FROZEN; nota y foto son corregibles siempre."
+      effects: "Valida INV-18 contra captured_at original, incrementa version, guarda corrected_by/corrected_at y revisión correccion con snapshot anterior/nuevo, reconstruye la cola no congelada e intenta recalcular los tramos cerrados afectados con presupuesto síncrono de 2000 ms (AD-56); si el presupuesto o el lock del servidor no alcanzan, deja la solicitud en fuel_segment_recalc_requests (reason correccion, attempts 0) sin escribir comparación parcial."
+      notes: "unitId no es corregible; intentar enviarlo rompe .strict() con 400 VALIDATION_ERROR. Un cambio de ocurredAt/liters/costMxn/isFull que afecte un tramo congelado responde 409 FUEL_SEGMENT_FROZEN; nota y foto son corregibles siempre. El tramo cerrado puede quedar sin_calcular de forma transitoria hasta el siguiente ciclo de fuel-reconcile; el contrato público de la respuesta no cambia."
   fotos:
     - method: PUT
       path: /api/v1/fuel/loads/:id/photo
@@ -454,7 +469,7 @@ endpoints:
       roles: [supervisor, dueno]
       response_200: FuelSegmentDetail
       errors: [404 FUEL_SEGMENT_NOT_FOUND]
-      notes: "Incluye cargas de apertura/parciales/cierre, atribución por viaje con attributionKind='reparto_del_tramo' (INV-7) y comparación actual con referencia conservada y km/L derivado."
+      notes: "Incluye cargas de apertura/parciales/cierre, atribución por viaje con attributionKind='reparto_del_tramo' (INV-7) y comparación actual con referencia conservada y km/L derivado. Cabecera, cargas, viajes y comparación vigente se leen en una transacción REPEATABLE READ READ ONLY de una sola conexión (AD-58); el DTO no cambia."
   viajes:
     - method: GET
       path: /api/v1/fuel/trips/:id/attribution
@@ -469,7 +484,7 @@ endpoints:
       query: "{ unitId?: uuid, from?: 'YYYY-MM-DD' (APP_TIMEZONE), to?: 'YYYY-MM-DD' (APP_TIMEZONE) }"
       response_200: FleetFuelSummary
       errors: [400 VALIDATION_ERROR]
-      notes: "Vista global del dueño y contexto del supervisor. fleet es el promedio ponderado por km de tramos cerrados completos (excluye incompletos; los incompletos se devuelven aparte en incompleteSegments[]). units[].latestSegment.comparison conserva la referencia usada. Una unidad sin referencia tiene hasReference=false y su comparación completa=false con motivo sin_referencia. El promedio de flota nunca es la vara de comparación de la unidad."
+      notes: "Vista global del dueño y contexto del supervisor. Ventana efectiva (AD-58, decisión del dueño 2026-12-16): sin from/to usa últimos 30 días calendario en APP_TIMEZONE (from = hoy-29, to = hoy); con from/to exige ambos, from <= to y ventana inclusiva <= 366 días calendario (si no, 400 VALIDATION_ERROR con fields.from/to). filters devuelve el rango efectivo; los DTOs no cambian. Lee unidades, tramos cerrados y comparaciones vigentes en una transacción REPEATABLE READ READ ONLY de una sola conexión. fleet es el promedio ponderado por km de tramos cerrados completos (excluye incompletos; los incompletos se devuelven aparte en incompleteSegments[]). units[].latestSegment.comparison conserva la referencia usada. Una unidad sin referencia tiene hasReference=false y su comparación completa=false con motivo sin_referencia. El promedio de flota nunca es la vara de comparación de la unidad."
   unidades:
     - method: GET
       path: /api/v1/fuel/units
@@ -501,11 +516,11 @@ endpoints:
       request: ReconcileFuelRequest
       response_200: ReconcileFuelResponse
       errors: [401 UNAUTHORIZED]
-      notes: "Lo llama apps/worker cada 5 min bajo advisory lock (FUEL_RECONCILE_ADVISORY_LOCK_KEY) o tras un punto atrasado. Si se omiten segmentIds, apps/api toma solicitudes vencidas de fuel_segment_recalc_requests (hasta 50) y congela elegibles si includeFreeze != false. OSRM solo se consulta aquí, en apps/api. Contrato interno propio de E04; no cambia start-by-unit de E02."
+      notes: "Lo llama apps/worker cada 5 min bajo advisory lock local (FUEL_RECONCILE_ADVISORY_LOCK_KEY) o tras un punto atrasado. La autoridad de exclusión es el advisory lock de sesión de PostgreSQL del servidor (fuel_reconcile_server_lock_key, AD-56): si otro ciclo lo tiene, responde 200 con contadores en cero sin tocar cola ni congelar. Si se omiten segmentIds, apps/api toma solicitudes vencidas no dead-letter de fuel_segment_recalc_requests (hasta 50) dentro de un presupuesto de 6000 ms; lo no procesado queda en cola; si se pasan segmentIds explícitos sin fila y el presupuesto se agota, los restantes se encolan con reason reintento_osrm y attempts 0. Congela elegibles si includeFreeze != false aunque el presupuesto se agote. La petición y la respuesta { recalculated, retried, frozen, failed } no cambian; el token y errores tampoco. OSRM solo se consulta aquí, en apps/api, y la telemetría se lee agrupada por tramo (AD-58). Contrato interno propio de E04; no cambia start-by-unit de E02."
 automation:
   capture_and_correction:
     producer: "apps/api • POST/PATCH /api/v1/fuel/loads"
-    rule: "En la misma transacción: bloquea la unidad, escribe carga/revisión y reconstruye los tramos no congelados desde la última frontera congelada. Después, apps/api recalcula los tramos cerrados afectados sin mantener transacción abierta durante OSRM."
+    rule: "En la misma transacción: bloquea la unidad, escribe carga/revisión y reconstruye los tramos no congelados desde la última frontera congelada. Después, apps/api intenta recalcular los tramos cerrados afectados sin mantener transacción abierta durante OSRM, con presupuesto síncrono de 2000 ms y el lock de servidor en modo try (AD-56); si OSRM falla escribe incompleto y encola reintento; si el presupuesto se agota o el lock está ocupado abandona el tramo sin escribir comparación parcial y lo deja/actualiza en fuel_segment_recalc_requests con reason carga/correccion, attempts 0, para el worker."
     frozen_guard: "Los tramos con frozen_at no se reconstruyen ni recalculan; correcciones de campos que los afectarían responden 409 FUEL_SEGMENT_FROZEN."
   late_point:
     trigger: "Todo punto aceptado (push de apps/api y barrido de apps/worker) tras recalculateVerdictsForPoint llama a enqueueFuelRecalcForPoint en la misma transacción."
@@ -514,13 +529,13 @@ automation:
   worker_reconcile:
     process: apps/worker
     job: fuel-reconcile
-    interval: 5 min bajo pg_try_advisory_lock (FUEL_RECONCILE_ADVISORY_LOCK_KEY)
+    interval: 5 min bajo pg_try_advisory_lock (FUEL_RECONCILE_ADVISORY_LOCK_KEY), atajo local; el lock de servidor (fuel_reconcile_server_lock_key) es la autoridad single-flight (AD-56)
     call: "POST /api/v1/internal/fuel/reconcile con X-Internal-Token y cuerpo {}; sin API_BASE_URL/INTERNAL_API_TOKEN registra advertencia y no llama."
-    state: "fuel_segment_recalc_requests en base; reintentos con next_attempt_at y espera creciente 15/30/60 min (tope 60) solo para ruteo_no_disponible; un tramo congelado no reintenta (AD-11, AD-50)."
-    cache: "fuel_gap_estimates por par de puntos reales: cachea ruta_disponible y fuera_de_cobertura; no cachea ruteo_no_disponible."
+    state: "fuel_segment_recalc_requests en base; reintentos con next_attempt_at y espera creciente 15/30/60 min solo para ruteo_no_disponible; al cuarto fallo consecutivo (fuel_gap_max_attempts=4) la solicitud pasa a dead-letter terminal (dead_lettered_at, terminal_reason='ruteo_no_disponible', attempts=4) y deja de programarse; una solicitud dead-letter no bloquea el congelamiento; un reintento con comparación idéntica a la vigente no inserta versión nueva; un tramo congelado no reintenta (AD-11, AD-50, AD-57)."
+    cache: "fuel_gap_estimates por (routing_version, par de puntos reales); routing_version sale de OSRM_ROUTING_VERSION (default v1); cachea ruta_disponible y fuera_de_cobertura; no cachea ruteo_no_disponible. Cambiar la versión invalida el uso de filas anteriores sin borrarlas (AD-57)."
   freeze:
-    condition: "Tramo cerrado, sin solicitud pendiente, con todos los viajes de sus piezas en trip_verdicts.frozen_at IS NOT NULL (incluye excluido), o sin viajes cuando closed_at <= now() - verdict_reconciliation_hours (72 h por defecto, heredada de company_settings)."
-    writer: "apps/api en el mismo endpoint interno de reconciliación; escribe fuel_segments.frozen_at; triggers bloquean cambios posteriores de segmento e hijos."
+    condition: "Tramo cerrado, sin solicitud pendiente (dead_lettered_at IS NULL), con todos los viajes de sus piezas en trip_verdicts.frozen_at IS NOT NULL (incluye excluido), o sin viajes cuando closed_at <= now() - verdict_reconciliation_hours (72 h por defecto, heredada de company_settings)."
+    writer: "apps/api en el mismo endpoint interno de reconciliación, bajo el lock de servidor, aunque el presupuesto de recálculo se agote; escribe fuel_segments.frozen_at; triggers bloquean cambios posteriores de segmento e hijos."
     e05_job: "E05 verdict-freeze sigue siendo el único que congela trip_verdicts; no cambia su regla ni su ventana de 72 h."
   photo:
     storage: "PostgreSQL fuel_load_photos.content; reemplazo/baja con revisión; GET por API autenticada bajo /api/v1/fuel/*; Caddy sin cambio."
@@ -548,6 +563,20 @@ tables_created_by_this_epic:
       alters:
         - "trigger trip_verdicts_fuel_enqueue AFTER INSERT OR UPDATE OF verdict ON trip_verdicts (solo encola recálculo de tramos E04)"
       notes: "Cola coalescida por tramo con next_attempt_at/attempts/last_error; caché de huecos por par de puntos reales; trigger no modifica filas ni reglas de E05."
+    - file: infra/migrations/202612160001_fuel_reconciliation_verdict_attempts.sql
+      status: applied
+      creates: []
+      alters:
+        - "función trip_verdicts_fuel_enqueue: al coalescer una señal de veredicto reinicia attempts=0 y last_error=NULL"
+      notes: "Corrección de H-11 (retrospectiva E04); no cambia reglas de E05 ni el trigger de encolado."
+    - file: infra/migrations/202612160002_fuel_reconciliation_cache_dead_letter.sql
+      status: proposed
+      creates: []
+      alters:
+        - "fuel_gap_estimates + routing_version TEXT NOT NULL DEFAULT 'v1'; PK (routing_version, from_point_id, from_origin_time, to_point_id, to_origin_time)"
+        - "fuel_segment_recalc_requests + dead_lettered_at TIMESTAMPTZ, + terminal_reason TEXT CHECK (ruteo_no_disponible); CHECK coherencia; índice parcial de pendientes por next_attempt_at"
+        - "función trip_verdicts_fuel_enqueue: además limpia dead_lettered_at/terminal_reason y attempts al coalescer"
+      notes: "Propuesta por arquitectura 2026-12-16 (AD-57); NO creada en esta pasada documental. La construye el ticket story-versionar-cache-osrm-y-limitar-reintentos-de-combustible.md. dbmate reversible: down restaura la función de 202612160001, recrea el índice de cola, deduplica fuel_gap_estimates por par de puntos conservando estimated_at más reciente, quita columnas/CHECK y restaura la PK antigua."
   writers:
     fuel_loads: "apps/api (POST/PATCH /api/v1/fuel/loads); nunca DELETE (trigger)."
     fuel_load_revisions: "apps/api en la misma transacción de cada captura/corrección/foto; append-only (trigger)."
@@ -555,8 +584,8 @@ tables_created_by_this_epic:
     fuel_segments: "apps/api en captura/corrección (reconstrucción de cola no congelada) y en recálculo/congelamiento; nunca se actualiza ni borra un tramo con frozen_at."
     fuel_segment_trips: "apps/api en recálculo de tramo cerrado no congelado."
     fuel_segment_comparisons: "apps/api en cada recálculo/cierre de tramo cerrado no congelado; append de versiones, is_current de la anterior se apaga en la misma transacción."
-    fuel_segment_recalc_requests: "apps/api (captura/corrección/recálculo); apps/api push y apps/worker sweep llaman enqueueFuelRecalcForPoint; trigger de trip_verdicts inserta; se borra al procesar o se reprograma."
-    fuel_gap_estimates: "apps/api en recálculo de huecos."
+    fuel_segment_recalc_requests: "apps/api (captura/corrección/recálculo); apps/api push y apps/worker sweep llaman enqueueFuelRecalcForPoint; trigger de trip_verdicts inserta; se borra al procesar, se reprograma o pasa a dead-letter terminal (sin borrar)."
+    fuel_gap_estimates: "apps/api en recálculo de huecos, con routing_version vigente."
   invariants_enforced_in_schema:
     - "CHECK (fuel_loads.occurred_at >= captured_at) -> INV-18"
     - "CHECK litros/costo > 0 y = round(...,2) -> E04-REQ-13,14 y convención decimal"
@@ -590,8 +619,8 @@ tables_created_by_this_epic:
       fuel_segments: [unit_id, opened_by_load_id, closed_by_load_id, opened_at, closed_at, status, liters, cost_mxn, observed_distance_m, estimated_distance_m, distance_m, completeness, incomplete_reasons, frozen_at, calculated_at, updated_at]
       fuel_segment_trips: [segment_id, trip_id, portion, distance_observed_m, distance_estimated_m, distance_m, estimated_gaps, unestimated_gaps, verdict, share_ratio, liters_attributed, cost_mxn_attributed, attribution_kind, calculated_at]
       fuel_segment_comparisons: [segment_id, version, evaluated_at, reference_l100km, consumption_l100km, deviation_pct, is_complete, incomplete_reasons, is_current]
-      fuel_segment_recalc_requests: [segment_id, reason, requested_at, next_attempt_at, attempts, last_error]
-      fuel_gap_estimates: [from_point_id, from_origin_time, to_point_id, to_origin_time, from_lat, from_lng, to_lat, to_lng, outcome, distance_m, estimated_at]
+      fuel_segment_recalc_requests: [segment_id, reason, requested_at, next_attempt_at, attempts, last_error, dead_lettered_at, terminal_reason]
+      fuel_gap_estimates: [routing_version, from_point_id, from_origin_time, to_point_id, to_origin_time, from_lat, from_lng, to_lat, to_lng, outcome, distance_m, estimated_at]
       trip_verdicts: "sin escritura; solo trigger de lectura/encolado (no modifica la fila)"
 error_codes_added:
   - FUEL_UNIT_NOT_FOUND
@@ -631,3 +660,9 @@ contract_notes:
     decision: "Se mantienen fuera de este contrato correctedByName en FuelLoadSummary, tripNumber en FuelSegmentReason y frozenAt/isFrozen en FuelSegmentRef: la UX usa correctedAt + revisions[].actorName, etiquetas genéricas en listas con Viaje V-<tripNumber> resuelto por trips[] en el detalle, y GET /api/v1/fuel/segments/:id con 409 FUEL_SEGMENT_FROZEN como última defensa. Si producto los pide, se amplían en una versión posterior."
   - date: "2026-12-15"
     decision: "La espina de arquitectura se sincronizó con E04 (AD-6, Contract Index, AD-25/catálogo de unidades, AD-11/AD-13) y la nota obsoleta de reserved_for_other_epics del contrato de E02 quedó corregida sin cambiar su comportamiento."
+  - date: "2026-12-16"
+    decision: "Endurecimiento de reconciliación (AD-56, contrato v1.2.0): advisory lock de sesión de PostgreSQL del servidor como autoridad single-flight, presupuesto interno de 6000 ms, presupuesto síncrono de captura/corrección de 2000 ms con respaldo en fuel_segment_recalc_requests; sin cambios en DTOs públicos de cargas/tramos, en la petición/respuesta de POST /api/v1/internal/fuel/reconcile ni en start-by-unit de E02."
+  - date: "2026-12-16"
+    decision: "Caché OSRM versionada y dead-letter (AD-57): OSRM_ROUTING_VERSION (default v1) entra en la clave de fuel_gap_estimates; ruteo_no_disponible reintenta 15/30/60 hasta 4 fallos consecutivos y pasa a dead-letter terminal que no bloquea el congelamiento ni agrega versiones de comparación idénticas. Migración propuesta 202612160002 reversible; sin cambios en DTOs públicos."
+  - date: "2026-12-16"
+    decision: "Vista global y lecturas consistentes (AD-58): decisión del dueño del 2026-12-16 — sin filtros últimos 30 días locales, con from/to ambos obligatorios y máximo 366 días calendario; filters devuelve el rango efectivo. overview y detalle de tramo leen en REPEATABLE READ READ ONLY; recálculo agrupa telemetría. DTOs sin cambios; «Limpiar filtros» de Vista global debe volver a últimos 30 días (UX/Sofía)."
