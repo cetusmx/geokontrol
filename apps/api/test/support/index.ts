@@ -148,6 +148,7 @@ export async function createIntegrationEnvironment(): Promise<IntegrationEnviron
       originSnapRadiusM: 500,
       destSnapRadiusM: 2000,
       timeoutMs: 3000,
+      routingVersion: 'v1',
       fetch: (input) => env.osrmMockHandler(String(input)),
     },
   });

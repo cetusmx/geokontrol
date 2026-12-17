@@ -58,6 +58,20 @@ function comparisonMatchesCurrent(
   );
 }
 
+async function loadCurrentComparison(
+  client: DbClient,
+  segmentId: string,
+): Promise<CurrentComparisonRow | null> {
+  const currentRes = await client.query<CurrentComparisonRow>(
+    `SELECT reference_l100km, consumption_l100km, deviation_pct,
+            is_complete, incomplete_reasons
+       FROM fuel_segment_comparisons
+      WHERE segment_id = $1 AND is_current`,
+    [segmentId],
+  );
+  return currentRes.rows[0] ?? null;
+}
+
 export async function insertComparisonVersion(
   client: DbClient,
   input: {
@@ -68,25 +82,21 @@ export async function insertComparisonVersion(
     reasons: readonly FuelSegmentReason[];
     referenceL100km: string | null;
     evaluatedAt: Date;
+    comparison?: ComputedSegmentComparison;
     skipIfCurrentMatches?: boolean;
   },
 ): Promise<ComputedSegmentComparison> {
-  const comparison = computeSegmentComparison({
-    liters: input.liters,
-    distanceM: input.distanceM,
-    completeness: input.completeness,
-    incompleteReasons: input.reasons,
-    referenceL100km: input.referenceL100km,
-  });
+  const comparison =
+    input.comparison ??
+    computeSegmentComparison({
+      liters: input.liters,
+      distanceM: input.distanceM,
+      completeness: input.completeness,
+      incompleteReasons: input.reasons,
+      referenceL100km: input.referenceL100km,
+    });
   if (input.skipIfCurrentMatches === true) {
-    const currentRes = await client.query<CurrentComparisonRow>(
-      `SELECT reference_l100km, consumption_l100km, deviation_pct,
-              is_complete, incomplete_reasons
-         FROM fuel_segment_comparisons
-        WHERE segment_id = $1 AND is_current`,
-      [input.segmentId],
-    );
-    const current = currentRes.rows[0];
+    const current = await loadCurrentComparison(client, input.segmentId);
     if (current && comparisonMatchesCurrent(comparison, current)) {
       return comparison;
     }
@@ -135,6 +145,7 @@ export interface WriteSegmentReconciliationInput {
   signalSnapshotAt: Date;
   now: Date;
   routingVersion?: string;
+  signalReason?: 'carga' | 'correccion';
   budget?: FuelBudget;
   log?: FuelReconcileLog;
 }
@@ -207,88 +218,105 @@ export async function writeSegmentReconciliation(
     const completeness: FuelSegmentCompleteness =
       reasons.length === 0 ? 'completo' : 'incompleto';
 
-    const totals = loadCents(locked.liters, locked.cost_mxn);
-    const attributed = distributeAttribution(
-      totals.litersCents,
-      totals.costCents,
-      pieces.map((piece) => ({
-        tripId: piece.tripId,
-        portion: piece.portion,
-        distanceM: piece.distanceM,
-      })),
-    );
-    const pieceByKey = new Map(
-      pieces.map((piece) => [`${piece.tripId}|${piece.portion}`, piece]),
-    );
     const calculatedAt = now;
-
-    await client.query(`DELETE FROM fuel_segment_trips WHERE segment_id = $1`, [locked.id]);
-    for (const row of attributed) {
-      const piece = pieceByKey.get(`${row.tripId}|${row.portion}`)!;
-      await client.query(
-        `INSERT INTO fuel_segment_trips (
-           segment_id, trip_id, portion,
-           distance_observed_m, distance_estimated_m, distance_m,
-           estimated_gaps, unestimated_gaps, verdict,
-           share_ratio, liters_attributed, cost_mxn_attributed,
-           attribution_kind, calculated_at
-         )
-         VALUES (
-           $1, $2, $3,
-           $4, $5, $6,
-           $7::jsonb, $8::jsonb, $9,
-           $10, $11, $12,
-           'reparto_del_tramo', $13
-         )`,
-        [
-          locked.id,
-          row.tripId,
-          row.portion,
-          piece.distanceObservedM,
-          piece.distanceEstimatedM,
-          piece.distanceM,
-          JSON.stringify(piece.estimatedGaps),
-          JSON.stringify(piece.unestimatedGaps),
-          piece.verdict,
-          row.shareRatio,
-          formatFuelDecimalCents(row.litersCents),
-          formatFuelDecimalCents(row.costCents),
-          calculatedAt,
-        ],
-      );
-    }
-
-    await client.query(
-      `UPDATE fuel_segments
-          SET observed_distance_m = $2,
-              estimated_distance_m = $3,
-              distance_m = $4,
-              completeness = $5,
-              incomplete_reasons = $6::jsonb,
-              calculated_at = $7,
-              updated_at = now()
-        WHERE id = $1 AND frozen_at IS NULL`,
-      [
-        locked.id,
-        totalObserved,
-        totalEstimated,
-        totalDistance,
-        completeness,
-        JSON.stringify(reasons),
-        calculatedAt,
-      ],
-    );
-
-    await insertComparisonVersion(client, {
-      segmentId: locked.id,
+    const comparison = computeSegmentComparison({
       liters: locked.liters,
       distanceM: totalDistance,
       completeness,
-      reasons,
+      incompleteReasons: reasons,
       referenceL100km: locked.fuel_reference_l100km,
-      evaluatedAt: calculatedAt,
-      skipIfCurrentMatches: routeUnavailable,
     });
+    const currentComparison = routeUnavailable
+      ? await loadCurrentComparison(client, locked.id)
+      : null;
+    const skipOperationalWrite =
+      routeUnavailable &&
+      currentComparison !== null &&
+      comparisonMatchesCurrent(comparison, currentComparison);
+
+    if (!skipOperationalWrite) {
+      const totals = loadCents(locked.liters, locked.cost_mxn);
+      const attributed = distributeAttribution(
+        totals.litersCents,
+        totals.costCents,
+        pieces.map((piece) => ({
+          tripId: piece.tripId,
+          portion: piece.portion,
+          distanceM: piece.distanceM,
+        })),
+      );
+      const pieceByKey = new Map(
+        pieces.map((piece) => [`${piece.tripId}|${piece.portion}`, piece]),
+      );
+
+      await client.query(`DELETE FROM fuel_segment_trips WHERE segment_id = $1`, [locked.id]);
+      for (const row of attributed) {
+        const piece = pieceByKey.get(`${row.tripId}|${row.portion}`)!;
+        await client.query(
+          `INSERT INTO fuel_segment_trips (
+             segment_id, trip_id, portion,
+             distance_observed_m, distance_estimated_m, distance_m,
+             estimated_gaps, unestimated_gaps, verdict,
+             share_ratio, liters_attributed, cost_mxn_attributed,
+             attribution_kind, calculated_at
+           )
+           VALUES (
+             $1, $2, $3,
+             $4, $5, $6,
+             $7::jsonb, $8::jsonb, $9,
+             $10, $11, $12,
+             'reparto_del_tramo', $13
+           )`,
+          [
+            locked.id,
+            row.tripId,
+            row.portion,
+            piece.distanceObservedM,
+            piece.distanceEstimatedM,
+            piece.distanceM,
+            JSON.stringify(piece.estimatedGaps),
+            JSON.stringify(piece.unestimatedGaps),
+            piece.verdict,
+            row.shareRatio,
+            formatFuelDecimalCents(row.litersCents),
+            formatFuelDecimalCents(row.costCents),
+            calculatedAt,
+          ],
+        );
+      }
+
+      await client.query(
+        `UPDATE fuel_segments
+            SET observed_distance_m = $2,
+                estimated_distance_m = $3,
+                distance_m = $4,
+                completeness = $5,
+                incomplete_reasons = $6::jsonb,
+                calculated_at = $7,
+                updated_at = now()
+          WHERE id = $1 AND frozen_at IS NULL`,
+        [
+          locked.id,
+          totalObserved,
+          totalEstimated,
+          totalDistance,
+          completeness,
+          JSON.stringify(reasons),
+          calculatedAt,
+        ],
+      );
+
+      await insertComparisonVersion(client, {
+        segmentId: locked.id,
+        liters: locked.liters,
+        distanceM: totalDistance,
+        completeness,
+        reasons,
+        referenceL100km: locked.fuel_reference_l100km,
+        evaluatedAt: calculatedAt,
+        comparison,
+      });
+    }
 
     for (const write of cacheWrites.values()) {
       await client.query(
@@ -323,76 +351,86 @@ export async function writeSegmentReconciliation(
 
       failIfBudgetExpired();
       const existingRequest = await client.query<{
+        reason: string;
+        requested_at: Date | string;
         attempts: number | string;
         dead_lettered_at: Date | string | null;
       }>(
-        `SELECT attempts, dead_lettered_at
+        `SELECT reason, requested_at, attempts, dead_lettered_at
            FROM fuel_segment_recalc_requests
           WHERE segment_id = $1
           FOR UPDATE`,
         [locked.id],
       );
+      const existing = existingRequest.rows[0];
+      const hasNewerSignal =
+        existing !== undefined &&
+        new Date(existing.requested_at).getTime() > signalSnapshotAt.getTime();
       if (routeUnavailable) {
-        const existing = existingRequest.rows[0];
-        const previousAttempts = Number(existing?.attempts ?? 0);
-        const alreadyDeadLettered =
-          existing?.dead_lettered_at !== undefined && existing.dead_lettered_at !== null;
-        const decision = decideFuelGapRetry(previousAttempts, alreadyDeadLettered);
-        if (decision.deadLetter) {
-          const deadLetteredAt =
-            alreadyDeadLettered && existing?.dead_lettered_at
-              ? new Date(existing.dead_lettered_at)
-              : now;
-          const nextAttemptAt = deadLetteredAt;
-          await client.query(
-            `INSERT INTO fuel_segment_recalc_requests (
-               segment_id, reason, requested_at, next_attempt_at, attempts, last_error,
-               dead_lettered_at, terminal_reason
-             )
-             VALUES ($1, 'reintento_osrm', $2, $3, $4, 'ruteo_no_disponible', $5, $6)
-             ON CONFLICT (segment_id) DO UPDATE SET
-               reason = EXCLUDED.reason,
-               requested_at = EXCLUDED.requested_at,
-               next_attempt_at = EXCLUDED.next_attempt_at,
-               attempts = EXCLUDED.attempts,
-               last_error = EXCLUDED.last_error,
-               dead_lettered_at = EXCLUDED.dead_lettered_at,
-               terminal_reason = EXCLUDED.terminal_reason`,
-            [
-              locked.id,
-              now,
-              nextAttemptAt,
-              decision.attempts,
-              deadLetteredAt,
-              'ruteo_no_disponible',
-            ],
-          );
-          if (!alreadyDeadLettered) {
-            deadLetterEvent = {
-              segmentId: locked.id,
-              attempts: decision.attempts,
-              terminalReason: 'ruteo_no_disponible',
-            };
+        if (!hasNewerSignal) {
+          const alreadyDeadLettered =
+            input.signalReason === undefined &&
+            existing?.dead_lettered_at !== undefined &&
+            existing.dead_lettered_at !== null;
+          const previousAttempts =
+            input.signalReason !== undefined ? 0 : Number(existing?.attempts ?? 0);
+          const decision = decideFuelGapRetry(previousAttempts, alreadyDeadLettered);
+          if (decision.deadLetter) {
+            const deadLetteredAt =
+              alreadyDeadLettered && existing?.dead_lettered_at
+                ? new Date(existing.dead_lettered_at)
+                : now;
+            const nextAttemptAt = deadLetteredAt;
+            await client.query(
+              `INSERT INTO fuel_segment_recalc_requests (
+                 segment_id, reason, requested_at, next_attempt_at, attempts, last_error,
+                 dead_lettered_at, terminal_reason
+               )
+               VALUES ($1, 'reintento_osrm', $2, $3, $4, 'ruteo_no_disponible', $5, $6)
+               ON CONFLICT (segment_id) DO UPDATE SET
+                 reason = EXCLUDED.reason,
+                 requested_at = EXCLUDED.requested_at,
+                 next_attempt_at = EXCLUDED.next_attempt_at,
+                 attempts = EXCLUDED.attempts,
+                 last_error = EXCLUDED.last_error,
+                 dead_lettered_at = EXCLUDED.dead_lettered_at,
+                 terminal_reason = EXCLUDED.terminal_reason`,
+              [
+                locked.id,
+                now,
+                nextAttemptAt,
+                decision.attempts,
+                deadLetteredAt,
+                'ruteo_no_disponible',
+              ],
+            );
+            if (!alreadyDeadLettered) {
+              deadLetterEvent = {
+                segmentId: locked.id,
+                attempts: decision.attempts,
+                terminalReason: 'ruteo_no_disponible',
+              };
+            }
+          } else {
+            const waitMinutes = decision.waitMinutes ?? 0;
+            const nextAttemptAt = new Date(now.getTime() + waitMinutes * 60_000);
+            await client.query(
+              `INSERT INTO fuel_segment_recalc_requests (
+                 segment_id, reason, requested_at, next_attempt_at, attempts, last_error,
+                 dead_lettered_at, terminal_reason
+               )
+               VALUES ($1, 'reintento_osrm', $2, $3, $4, 'ruteo_no_disponible', NULL, NULL)
+               ON CONFLICT (segment_id) DO UPDATE SET
+                 reason = EXCLUDED.reason,
+                 requested_at = EXCLUDED.requested_at,
+                 next_attempt_at = EXCLUDED.next_attempt_at,
+                 attempts = EXCLUDED.attempts,
+                 last_error = EXCLUDED.last_error,
+                 dead_lettered_at = NULL,
+                 terminal_reason = NULL`,
+              [locked.id, now, nextAttemptAt, decision.attempts],
+            );
           }
-        } else {
-          const waitMinutes = decision.waitMinutes ?? 0;
-          const nextAttemptAt = new Date(now.getTime() + waitMinutes * 60_000);
-          await client.query(
-            `INSERT INTO fuel_segment_recalc_requests (
-               segment_id, reason, requested_at, next_attempt_at, attempts, last_error,
-               dead_lettered_at, terminal_reason
-             )
-             VALUES ($1, 'reintento_osrm', $2, $3, $4, 'ruteo_no_disponible', NULL, NULL)
-             ON CONFLICT (segment_id) DO UPDATE SET
-               reason = EXCLUDED.reason,
-               requested_at = EXCLUDED.requested_at,
-               next_attempt_at = EXCLUDED.next_attempt_at,
-               attempts = EXCLUDED.attempts,
-               last_error = EXCLUDED.last_error,
-               dead_lettered_at = NULL,
-               terminal_reason = NULL`,
-            [locked.id, now, nextAttemptAt, decision.attempts],
-          );
         }
         failIfBudgetExpired();
         return 'retried';

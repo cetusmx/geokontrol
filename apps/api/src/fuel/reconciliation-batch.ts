@@ -30,6 +30,7 @@ export async function recalculateSegment(
     budget?: FuelBudget;
     osrmTimeoutMs?: number;
     routingVersion?: string;
+    signalReason?: 'carga' | 'correccion';
     log?: FuelReconcileLog;
   } = {},
 ): Promise<'recalculated' | 'retried' | 'skipped' | 'abandoned'> {
@@ -94,6 +95,7 @@ export async function recalculateSegment(
     signalSnapshotAt,
     now,
     routingVersion,
+    signalReason: options.signalReason,
     budget,
     log: options.log,
   });
@@ -206,6 +208,7 @@ export async function recalculateSegments(
         budget,
         osrmTimeoutMs: options.osrmTimeoutMs,
         routingVersion: options.routingVersion,
+        signalReason: options.failureReason,
         log: options.log,
       });
       if (outcome === 'recalculated') result.recalculated += 1;

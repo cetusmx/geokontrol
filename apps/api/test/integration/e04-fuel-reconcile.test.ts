@@ -14,6 +14,7 @@ import {
 } from '@geokontrol/core';
 import { enqueueFuelRecalcForPoint, l100kmToKmPerL } from '@geokontrol/fuel';
 import { haversineMeters, ensureTelemetryPartitions } from '@geokontrol/telemetry';
+import { buildApp } from '../../src/app.js';
 import { reconcileFuel } from '../../src/fuel/reconciliation.js';
 import { createFuelBudget } from '../../src/fuel/reconciliation-budget.js';
 import { writeSegmentReconciliation } from '../../src/fuel/reconciliation-write.js';
@@ -709,6 +710,44 @@ describe.skipIf(!TEST_DB_URL)(
         [segmentId],
       );
       expect(comparisonsDuringRetries.rows[0]!.count).toBe(1);
+
+      // Un reintento explícito sobre una fila ya dead-letter conserva el estado
+      // terminal, el timestamp y no duplica el log.
+      const deadLetteredAtBefore = new Date(deadLetterRow.rows[0]!.dead_lettered_at!).getTime();
+      const extraLogs: Array<Record<string, unknown>> = [];
+      const extraLogSpy = vi.spyOn(console, 'log').mockImplementation((line: unknown) => {
+        if (typeof line !== 'string') return;
+        try {
+          extraLogs.push(JSON.parse(line) as Record<string, unknown>);
+        } catch {
+          // Ignora trazas que no sean JSON estructurado.
+        }
+      });
+      let fifthFailure;
+      try {
+        fifthFailure = await reconcile({ segmentIds: [segmentId], includeFreeze: false });
+      } finally {
+        extraLogSpy.mockRestore();
+      }
+      expect(fifthFailure.statusCode, fifthFailure.body).toBe(200);
+      expect(fifthFailure.json()).toMatchObject({ recalculated: 0, retried: 1 });
+      const afterFifth = await pool.query<{
+        attempts: number;
+        dead_lettered_at: Date;
+        terminal_reason: string;
+      }>(
+        `SELECT attempts, dead_lettered_at, terminal_reason
+           FROM fuel_segment_recalc_requests WHERE segment_id = $1`,
+        [segmentId],
+      );
+      expect(afterFifth.rows[0]).toMatchObject({
+        attempts: 4,
+        terminal_reason: 'ruteo_no_disponible',
+      });
+      expect(new Date(afterFifth.rows[0]!.dead_lettered_at).getTime()).toBe(deadLetteredAtBefore);
+      expect(extraLogs.filter((entry) => entry.event === 'fuel_reconcile_dead_letter')).toHaveLength(
+        0,
+      );
 
       // 401 sin token interno.
       const unauthorized = await app.inject({
@@ -2668,6 +2707,41 @@ describe.skipIf(!TEST_DB_URL)(
       expect(stillDead.rows[0]!.dead_lettered_at).not.toBeNull();
     });
 
+    it('un fallo de OSRM no sobrescribe una señal nueva que llegó durante la lectura (AD-57)', async () => {
+      const { segmentId } = await insertGappedSegment('R-DLF3', 64);
+      env.osrmMockHandler = async () => {
+        // Simula una señal nueva (p. ej. punto atrasado) durante la lectura.
+        await pool.query(
+          `INSERT INTO fuel_segment_recalc_requests (
+             segment_id, reason, requested_at, next_attempt_at, attempts, last_error
+           ) VALUES ($1, 'punto_atrasado', now(), now(), 0, NULL)
+           ON CONFLICT (segment_id) DO UPDATE SET
+             reason = 'punto_atrasado',
+             requested_at = now(),
+             next_attempt_at = now(),
+             attempts = 0,
+             last_error = NULL,
+             dead_lettered_at = NULL,
+             terminal_reason = NULL`,
+          [segmentId],
+        );
+        return new Response('{}', { status: 500 });
+      };
+      const res = await reconcile({ segmentIds: [segmentId], includeFreeze: false });
+      expect(res.statusCode, res.body).toBe(200);
+      expect(res.json()).toMatchObject({ recalculated: 0, retried: 1 });
+      const row = await pool.query<{
+        reason: string;
+        attempts: number;
+        last_error: string | null;
+      }>(
+        `SELECT reason, attempts, last_error
+           FROM fuel_segment_recalc_requests WHERE segment_id = $1`,
+        [segmentId],
+      );
+      expect(row.rows).toEqual([{ reason: 'punto_atrasado', attempts: 0, last_error: null }]);
+    });
+
     it('el runbook reencola un dead-letter no congelado tras corregir OSRM (AD-57)', async () => {
       const { segmentId } = await insertGappedSegment('R-DLF2', 63);
       const oldTime = new Date(Date.now() - 3_600_000);
@@ -2738,6 +2812,162 @@ describe.skipIf(!TEST_DB_URL)(
       expect(cleared.rows).toHaveLength(0);
     });
 
+    it('una corrección limpia dead-letter y reinicia attempts al fallar OSRM (AD-57)', async () => {
+      const unitId = await makeUnit('R-SIG1');
+      const base = futureBase(65);
+      const trip = await insertTrip({
+        unitId,
+        startedAt: at(base, 10),
+        closedAt: at(base, 50),
+      });
+      await insertVerdict(trip, 'incompleto');
+      await addPoint(unitId, at(base, 10), 21.1);
+      await addPoint(unitId, at(base, 20), 21.11);
+      await addPoint(unitId, at(base, 45), 21.13);
+      env.osrmMockHandler = () => Promise.resolve(new Response('{}', { status: 500 }));
+
+      await createLoad({
+        unitId,
+        liters: '20.00',
+        costMxn: '500.00',
+        isFull: true,
+        occurredAt: at(base, 0).toISOString(),
+      });
+      const closing = await createLoad({
+        unitId,
+        liters: '20.00',
+        costMxn: '500.00',
+        isFull: true,
+        occurredAt: at(base, 60).toISOString(),
+      });
+      expect(closing.statusCode, closing.body).toBe(201);
+      const closingDetail = closing.json() as FuelLoadDetail;
+      const segmentId = closingDetail.load.segmentId!;
+      await pool.query(
+        `UPDATE fuel_segment_recalc_requests
+            SET attempts = 4,
+                dead_lettered_at = now(),
+                terminal_reason = 'ruteo_no_disponible',
+                next_attempt_at = now()
+          WHERE segment_id = $1`,
+        [segmentId],
+      );
+
+      const patched = await app.inject({
+        method: 'PATCH',
+        url: `/api/v1/fuel/loads/${closingDetail.load.id}`,
+        cookies: supervisorCookie,
+        payload: { liters: '21.00' },
+      });
+      expect(patched.statusCode, patched.body).toBe(200);
+      expect((patched.json() as FuelLoadDetail).load.liters).toBe('21.00');
+      const queue = await pool.query<{
+        reason: string;
+        attempts: number;
+        last_error: string | null;
+        dead_lettered_at: Date | null;
+        terminal_reason: string | null;
+        delay_minutes: string;
+      }>(
+        `SELECT reason, attempts, last_error, dead_lettered_at, terminal_reason,
+                EXTRACT(EPOCH FROM (next_attempt_at - requested_at)) / 60 AS delay_minutes
+           FROM fuel_segment_recalc_requests WHERE segment_id = $1`,
+        [segmentId],
+      );
+      expect(queue.rows[0]).toMatchObject({
+        reason: 'reintento_osrm',
+        attempts: 1,
+        last_error: 'ruteo_no_disponible',
+        dead_lettered_at: null,
+        terminal_reason: null,
+      });
+      expect(Number(queue.rows[0]!.delay_minutes)).toBe(15);
+    });
+
+    it('la app propaga OSRM_ROUTING_VERSION a captura y costura interna (AD-57)', async () => {
+      const v2App = await buildApp({
+        pool,
+        cookieSecure: false,
+        appTimezone: 'America/Mexico_City',
+        internalApiToken: INTERNAL_TOKEN,
+        osrm: {
+          baseUrl: 'http://osrm:5000',
+          originSnapRadiusM: 500,
+          destSnapRadiusM: 2000,
+          timeoutMs: 3000,
+          routingVersion: 'v2',
+          fetch: (input) => env.osrmMockHandler(String(input)),
+        },
+      });
+      try {
+        const { segmentId, unitId } = await insertGappedSegment('R-APP1', 67);
+        env.osrmMockHandler = () => osrmOk(2600);
+        const internal = await v2App.inject({
+          method: 'POST',
+          url: '/api/v1/internal/fuel/reconcile',
+          headers: { 'x-internal-token': INTERNAL_TOKEN },
+          payload: { segmentIds: [segmentId], includeFreeze: false },
+        });
+        expect(internal.statusCode, internal.body).toBe(200);
+        expect(internal.json()).toMatchObject({ recalculated: 1, retried: 0 });
+        const internalCache = await pool.query<{ routing_version: string }>(
+          `SELECT DISTINCT routing_version
+             FROM fuel_gap_estimates
+            WHERE from_point_id IN (SELECT id FROM telemetry_points WHERE unit_id = $1)`,
+          [unitId],
+        );
+        expect(internalCache.rows).toEqual([{ routing_version: 'v2' }]);
+
+        const captureUnit = await makeUnit('R-APP2');
+        const base = futureBase(69);
+        const trip = await insertTrip({
+          unitId: captureUnit,
+          startedAt: at(base, 10),
+          closedAt: at(base, 50),
+        });
+        await insertVerdict(trip, 'incompleto');
+        await addPoint(captureUnit, at(base, 10), 21.1);
+        await addPoint(captureUnit, at(base, 20), 21.11);
+        await addPoint(captureUnit, at(base, 45), 21.13);
+        env.osrmMockHandler = () => osrmOk(2700);
+        const opened = await v2App.inject({
+          method: 'POST',
+          url: '/api/v1/fuel/loads',
+          cookies: supervisorCookie,
+          payload: {
+            unitId: captureUnit,
+            liters: '20.00',
+            costMxn: '500.00',
+            isFull: true,
+            occurredAt: at(base, 0).toISOString(),
+          },
+        });
+        expect(opened.statusCode, opened.body).toBe(201);
+        const closed = await v2App.inject({
+          method: 'POST',
+          url: '/api/v1/fuel/loads',
+          cookies: supervisorCookie,
+          payload: {
+            unitId: captureUnit,
+            liters: '20.00',
+            costMxn: '500.00',
+            isFull: true,
+            occurredAt: at(base, 60).toISOString(),
+          },
+        });
+        expect(closed.statusCode, closed.body).toBe(201);
+        const captureCache = await pool.query<{ routing_version: string }>(
+          `SELECT DISTINCT routing_version
+             FROM fuel_gap_estimates
+            WHERE from_point_id IN (SELECT id FROM telemetry_points WHERE unit_id = $1)`,
+          [captureUnit],
+        );
+        expect(captureCache.rows).toEqual([{ routing_version: 'v2' }]);
+      } finally {
+        await v2App.close();
+      }
+    });
+
     it('la migración 202612160002 es reversible, deduplica versiones en down y actualiza el trigger (AD-57)', async () => {
       const migrationSql = await fs.readFile(
         path.resolve(
@@ -2792,6 +3022,62 @@ describe.skipIf(!TEST_DB_URL)(
           `SELECT pg_get_functiondef('trip_verdicts_fuel_enqueue()'::regprocedure) AS definition`,
         );
         expect(downTrigger.rows[0]!.definition).not.toContain('dead_lettered_at');
+        const downPk = await client.query<{ definition: string }>(
+          `SELECT pg_get_constraintdef(oid) AS definition
+             FROM pg_constraint
+            WHERE conrelid = 'fuel_gap_estimates'::regclass AND contype = 'p'`,
+        );
+        expect(downPk.rows[0]!.definition).not.toContain('routing_version');
+        expect(downPk.rows[0]!.definition).toContain('from_point_id');
+        expect(downPk.rows[0]!.definition).toContain('to_origin_time');
+
+        // La función restaurada sigue coalesciendo veredictos sin las columnas nuevas.
+        const fixture = await client.query<{ segment_id: string; trip_id: string }>(
+          `SELECT st.segment_id, st.trip_id
+             FROM fuel_segment_trips st
+             JOIN fuel_segments s ON s.id = st.segment_id
+             JOIN trip_verdicts v ON v.trip_id = st.trip_id
+            WHERE s.status = 'cerrado' AND s.frozen_at IS NULL
+            ORDER BY st.segment_id
+            LIMIT 1`,
+        );
+        expect(fixture.rows[0]).toBeTruthy();
+        const triggerSegment = fixture.rows[0]!.segment_id;
+        const triggerTrip = fixture.rows[0]!.trip_id;
+        await client.query(
+          `INSERT INTO fuel_segment_recalc_requests (
+             segment_id, reason, requested_at, next_attempt_at, attempts, last_error
+           ) VALUES ($1, 'reintento_osrm', now(), now(), 2, 'ruteo_no_disponible')
+           ON CONFLICT (segment_id) DO UPDATE SET
+             reason = 'reintento_osrm',
+             requested_at = now(),
+             next_attempt_at = now(),
+             attempts = 2,
+             last_error = 'ruteo_no_disponible'`,
+          [triggerSegment],
+        );
+        await client.query(`UPDATE trip_verdicts SET verdict = verdict WHERE trip_id = $1`, [
+          triggerTrip,
+        ]);
+        const downTriggerRow = await client.query<{
+          reason: string;
+          attempts: number;
+          last_error: string | null;
+          requested_at: Date;
+          next_attempt_at: Date;
+        }>(
+          `SELECT reason, attempts, last_error, requested_at, next_attempt_at
+             FROM fuel_segment_recalc_requests WHERE segment_id = $1`,
+          [triggerSegment],
+        );
+        expect(downTriggerRow.rows[0]).toMatchObject({
+          reason: 'veredicto',
+          attempts: 0,
+          last_error: null,
+        });
+        expect(new Date(downTriggerRow.rows[0]!.requested_at).getTime()).toBe(
+          new Date(downTriggerRow.rows[0]!.next_attempt_at).getTime(),
+        );
 
         await client.query(upSql);
         const upColumns = await client.query<{ column_name: string }>(
@@ -2805,6 +3091,19 @@ describe.skipIf(!TEST_DB_URL)(
           'routing_version',
           'terminal_reason',
         ]);
+        const upBackfill = await client.query<{ routing_version: string }>(
+          `SELECT routing_version
+             FROM fuel_gap_estimates
+            WHERE from_point_id = $1 AND to_point_id = $2`,
+          [fromId, toId],
+        );
+        expect(upBackfill.rows).toEqual([{ routing_version: 'v1' }]);
+        const upPk = await client.query<{ definition: string }>(
+          `SELECT pg_get_constraintdef(oid) AS definition
+             FROM pg_constraint
+            WHERE conrelid = 'fuel_gap_estimates'::regclass AND contype = 'p'`,
+        );
+        expect(upPk.rows[0]!.definition).toContain('routing_version');
         const upTrigger = await client.query<{ definition: string }>(
           `SELECT pg_get_functiondef('trip_verdicts_fuel_enqueue()'::regprocedure) AS definition`,
         );

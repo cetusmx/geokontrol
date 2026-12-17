@@ -211,7 +211,7 @@ Solo `administrador`. Reutiliza el patrón de `catalog-routes.ts` y `tracking-se
 
 ## Data schema and migrations
 
-E04 nació con cinco migraciones `dbmate` nuevas, en este orden, reversibles en orden inverso, con `SET lock_timeout = '5s'` como las de E05. La corrección de `H-11` agregó después `202612160001_fuel_reconciliation_verdict_attempts.sql` (reinicia `attempts` en el trigger de veredicto). Este endurecimiento documental no crea migraciones: el ticket de H-13 construirá una migración nueva `202612160002_fuel_reconciliation_cache_dead_letter.sql`, descrita más abajo, sin editar las aplicadas. La última migración aplicada en el repositorio es `202612160001_fuel_reconciliation_verdict_attempts.sql`.
+E04 nació con cinco migraciones `dbmate` nuevas, en este orden, reversibles en orden inverso, con `SET lock_timeout = '5s'` como las de E05. La corrección de `H-11` agregó después `202612160001_fuel_reconciliation_verdict_attempts.sql` (reinicia `attempts` en el trigger de veredicto). El ticket de H-13 implementó la migración nueva `202612160002_fuel_reconciliation_cache_dead_letter.sql`, descrita más abajo, sin editar las aplicadas. La última migración aplicada en el repositorio es `202612160002_fuel_reconciliation_cache_dead_letter.sql`.
 
 | Archivo | Crea | Altera |
 |---|---|---|
@@ -469,7 +469,7 @@ CREATE TABLE fuel_gap_estimates (
 - `fuel_gap_estimates` cachea por par de puntos reales —que son inmutables (`INV-17`)— el resultado estable de OSRM: una distancia `ruta_disponible` o un `fuera_de_cobertura`; no cachea `ruteo_no_disponible`, que es transitorio y se reintenta con tope. La clave incluye la versión de ruteo (`routing_version`, `AD-57`): un extracto o perfil nuevos no reutilizan distancias viejas.
 - `trip_verdicts_fuel_enqueue` (`AFTER INSERT OR UPDATE OF verdict ON trip_verdicts`): inserta/actualiza solicitudes `veredicto` para los tramos cerrados no congelados que tengan una pieza de ese viaje y reinicia `attempts`, `last_error` y el estado dead-letter al coalescer una señal nueva. No modifica ninguna fila de `trip_verdicts` ni la lógica de E05; su único efecto es encolar.
 
-**Migración propuesta para H-13 (la construye el ticket, no se crea en esta pasada).** `infra/migrations/202612160002_fuel_reconciliation_cache_dead_letter.sql`, `dbmate`, con `SET lock_timeout = '5s'`:
+**Migración de H-13 (implementada en `202612160002_fuel_reconciliation_cache_dead_letter.sql`).** `infra/migrations/202612160002_fuel_reconciliation_cache_dead_letter.sql`, `dbmate`, con `SET lock_timeout = '5s'`:
 
 ```sql
 -- migrate:up (resumen normativo; el ticket la escribe completa)
@@ -497,7 +497,7 @@ CREATE OR REPLACE FUNCTION trip_verdicts_fuel_enqueue() ... -- además limpia de
 -- 1) restaurar la función del trigger a la versión de 202612160001 (sin columnas dead-letter);
 -- 2) DROP INDEX fuel_segment_recalc_due_pending_idx; CREATE INDEX fuel_segment_recalc_due_idx ON ... (next_attempt_at);
 -- 3) deduplicar fuel_gap_estimates por el par de puntos conservando estimated_at más reciente;
--- 4) quitar CHECK/columnas dead_lettered_at y terminal_reason;
+-- 4) descartar solicitudes dead-letter y quitar CHECK/columnas dead_lettered_at y terminal_reason;
 -- 5) quitar PK versionada, DROP COLUMN routing_version y restaurar la PK antigua del par de puntos.
 ```
 

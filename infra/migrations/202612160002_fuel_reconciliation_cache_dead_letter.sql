@@ -78,7 +78,7 @@ $$;
 DROP INDEX IF EXISTS fuel_segment_recalc_due_pending_idx;
 DO $$
 BEGIN
-  IF to_regclass('public.fuel_segment_recalc_requests') IS NOT NULL THEN
+  IF to_regclass('fuel_segment_recalc_requests') IS NOT NULL THEN
     EXECUTE
       'CREATE INDEX fuel_segment_recalc_due_idx ON fuel_segment_recalc_requests (next_attempt_at)';
   END IF;
@@ -87,7 +87,7 @@ $$;
 
 DO $$
 BEGIN
-  IF to_regclass('public.fuel_gap_estimates') IS NOT NULL THEN
+  IF to_regclass('fuel_gap_estimates') IS NOT NULL THEN
     EXECUTE $delete$
       DELETE FROM fuel_gap_estimates
        WHERE ctid IN (
@@ -107,6 +107,15 @@ BEGIN
 END;
 $$;
 
+DO $$
+BEGIN
+  IF to_regclass('fuel_segment_recalc_requests') IS NOT NULL THEN
+    EXECUTE
+      'DELETE FROM fuel_segment_recalc_requests WHERE dead_lettered_at IS NOT NULL';
+  END IF;
+END;
+$$;
+
 ALTER TABLE IF EXISTS fuel_segment_recalc_requests
   DROP CONSTRAINT IF EXISTS fuel_segment_recalc_requests_terminal_coherent,
   DROP COLUMN IF EXISTS terminal_reason,
@@ -118,7 +127,7 @@ ALTER TABLE IF EXISTS fuel_gap_estimates
   DROP COLUMN IF EXISTS routing_version;
 DO $$
 BEGIN
-  IF to_regclass('public.fuel_gap_estimates') IS NOT NULL THEN
+  IF to_regclass('fuel_gap_estimates') IS NOT NULL THEN
     EXECUTE
       'ALTER TABLE fuel_gap_estimates ADD CONSTRAINT fuel_gap_estimates_pkey
          PRIMARY KEY (from_point_id, from_origin_time, to_point_id, to_origin_time)';

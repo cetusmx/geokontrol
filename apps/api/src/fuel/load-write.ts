@@ -49,12 +49,9 @@ async function attemptSyncRecalculation(
   // la conexión dedicada donde se intenta el lock del servidor (`AD-56`).
   const budget = createFuelBudget(FUEL_SYNC_RECALC_BUDGET_MS);
   try {
-    // La captura/corrección es una señal nueva: limpia un eventual dead-letter
-    // previo y reinicia `attempts` antes de intentar el recálculo (AD-57).
-    await enqueueDeferredRecalc(pool, segmentIds, failureReason);
     await withFuelReconcileServerLock(
       pool,
-      () => undefined,
+      () => enqueueDeferredRecalc(pool, segmentIds, failureReason),
       async () => {
         await recalculateSegments(pool, [...segmentIds], osrm, {
           failureReason,

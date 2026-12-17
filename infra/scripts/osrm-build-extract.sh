@@ -130,4 +130,5 @@ fi
 mv "${STAGE_DIR}" "${OUTPUT_DIR}"
 
 echo "OSRM extract successfully built and installed in ${OUTPUT_DIR} (failed checks: ${VALIDATION_FAILED}/20; rollback kept in ${PREV_DIR})."
-echo "If the osrm Compose service is already running, recreate it so it mounts the new directory inode: docker compose -f infra/docker-compose.yml --env-file .env up -d --force-recreate osrm"
+echo "Update OSRM_ROUTING_VERSION in .env to a new value for this extract/profile, then recreate osrm and api so the cache uses the new version:"
+echo "  docker compose -f infra/docker-compose.yml --env-file .env up -d --force-recreate osrm api"

@@ -514,7 +514,7 @@ describe('E04-S2 Combustible — pestaña Tramos y detalle', () => {
     expect(screen.getByText('Huecos de telemetría')).toBeInTheDocument();
     expect(screen.getAllByText(/\+ 2\.2 km/).length).toBeGreaterThanOrEqual(2);
     expect(screen.getByText('estimado')).toBeInTheDocument();
-    expect(screen.getByText(/Ruteo no disponible: se reintenta/)).toBeInTheDocument();
+    expect(screen.getByText(/Ruteo no disponible/)).toBeInTheDocument();
     expect(screen.getByText('sin estimar')).toBeInTheDocument();
   });
 

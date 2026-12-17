@@ -82,7 +82,18 @@ El workflow [ci-cd.yml](../.github/workflows/ci-cd.yml) corre en cada `push` a `
 
 ## 4. Reconstrucción periódica del extracto OSRM
 
-Si reconstruyes `infra/osrm-data` con `infra/scripts/osrm-build-extract.sh` mientras `osrm` ya está corriendo, recrea el contenedor para que monte el nuevo inodo del directorio:
+Si reconstruyes `infra/osrm-data` con `infra/scripts/osrm-build-extract.sh`, actualiza `OSRM_ROUTING_VERSION` en `.env` a un valor nuevo para el extracto/perfil y recrea `osrm` y `api` para que la caché de huecos use la versión nueva (`AD-57`):
 ```bash
-docker compose -f infra/docker-compose.yml --env-file .env up -d --force-recreate osrm
+# editar .env: OSRM_ROUTING_VERSION=v2 (o la fecha/versión del extracto)
+docker compose -f infra/docker-compose.yml --env-file .env up -d --force-recreate osrm api
 ```
+
+### Recuperación de solicitudes dead-letter de combustible
+
+Tras corregir OSRM o cambiar `OSRM_ROUTING_VERSION`, reencola las solicitudes dead-letter de tramos no congelados con el runbook SQL versionado:
+```bash
+docker compose -f infra/docker-compose.yml --env-file .env exec -T postgres \
+  sh -c 'psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" -v ON_ERROR_STOP=1' \
+  < infra/scripts/requeue-fuel-dead-letter.sql
+```
+Un tramo ya congelado no se reabre; la fila dead-letter de un tramo congelado permanece solo como evidencia.

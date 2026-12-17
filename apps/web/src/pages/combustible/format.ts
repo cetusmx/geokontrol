@@ -68,7 +68,7 @@ export const GAP_REASON_LABELS: Record<string, string> = {
   sin_punto_antes: 'Hueco sin punto real antes',
   sin_punto_despues: 'Hueco sin punto real después',
   fuera_de_cobertura: 'Fuera de cobertura de ruteo',
-  ruteo_no_disponible: 'Ruteo no disponible: se reintenta',
+  ruteo_no_disponible: 'Ruteo no disponible',
 };
 
 export function formatBytes(bytes: number): string {

@@ -570,13 +570,13 @@ tables_created_by_this_epic:
         - "función trip_verdicts_fuel_enqueue: al coalescer una señal de veredicto reinicia attempts=0 y last_error=NULL"
       notes: "Corrección de H-11 (retrospectiva E04); no cambia reglas de E05 ni el trigger de encolado."
     - file: infra/migrations/202612160002_fuel_reconciliation_cache_dead_letter.sql
-      status: proposed
+      status: applied
       creates: []
       alters:
         - "fuel_gap_estimates + routing_version TEXT NOT NULL DEFAULT 'v1'; PK (routing_version, from_point_id, from_origin_time, to_point_id, to_origin_time)"
         - "fuel_segment_recalc_requests + dead_lettered_at TIMESTAMPTZ, + terminal_reason TEXT CHECK (ruteo_no_disponible); CHECK coherencia; índice parcial de pendientes por next_attempt_at"
         - "función trip_verdicts_fuel_enqueue: además limpia dead_lettered_at/terminal_reason y attempts al coalescer"
-      notes: "Propuesta por arquitectura 2026-12-16 (AD-57); NO creada en esta pasada documental. La construye el ticket story-versionar-cache-osrm-y-limitar-reintentos-de-combustible.md. dbmate reversible: down restaura la función de 202612160001, recrea el índice de cola, deduplica fuel_gap_estimates por par de puntos conservando estimated_at más reciente, quita columnas/CHECK y restaura la PK antigua."
+      notes: "Implementada por el ticket H-13 (story-versionar-cache-osrm-y-limitar-reintentos-de-combustible.md) con AD-57. dbmate reversible: down restaura la función de 202612160001, recrea el índice de cola, deduplica fuel_gap_estimates por par de puntos conservando estimated_at más reciente, descarta solicitudes dead-letter antes de quitar columnas/CHECK y restaura la PK antigua. Runbook: infra/scripts/requeue-fuel-dead-letter.sql."
   writers:
     fuel_loads: "apps/api (POST/PATCH /api/v1/fuel/loads); nunca DELETE (trigger)."
     fuel_load_revisions: "apps/api en la misma transacción de cada captura/corrección/foto; append-only (trigger)."
@@ -663,6 +663,6 @@ contract_notes:
   - date: "2026-12-16"
     decision: "Endurecimiento de reconciliación (AD-56, contrato v1.2.0): advisory lock de sesión de PostgreSQL del servidor como autoridad single-flight, presupuesto interno de 6000 ms, presupuesto síncrono de captura/corrección de 2000 ms con respaldo en fuel_segment_recalc_requests; sin cambios en DTOs públicos de cargas/tramos, en la petición/respuesta de POST /api/v1/internal/fuel/reconcile ni en start-by-unit de E02."
   - date: "2026-12-16"
-    decision: "Caché OSRM versionada y dead-letter (AD-57): OSRM_ROUTING_VERSION (default v1) entra en la clave de fuel_gap_estimates; ruteo_no_disponible reintenta 15/30/60 hasta 4 fallos consecutivos y pasa a dead-letter terminal que no bloquea el congelamiento ni agrega versiones de comparación idénticas. Migración propuesta 202612160002 reversible; sin cambios en DTOs públicos."
+    decision: "Caché OSRM versionada y dead-letter (AD-57): OSRM_ROUTING_VERSION (default v1) entra en la clave de fuel_gap_estimates; ruteo_no_disponible reintenta 15/30/60 hasta 4 fallos consecutivos y pasa a dead-letter terminal que no bloquea el congelamiento ni agrega versiones de comparación idénticas. Migración 202612160002 implementada y reversible; runbook infra/scripts/requeue-fuel-dead-letter.sql; sin cambios en DTOs públicos."
   - date: "2026-12-16"
     decision: "Vista global y lecturas consistentes (AD-58): decisión del dueño del 2026-12-16 — sin filtros últimos 30 días locales, con from/to ambos obligatorios y máximo 366 días calendario; filters devuelve el rango efectivo. overview y detalle de tramo leen en REPEATABLE READ READ ONLY; recálculo agrupa telemetría. DTOs sin cambios; «Limpiar filtros» de Vista global debe volver a últimos 30 días (UX/Sofía)."
