@@ -380,3 +380,7 @@
 - source_plan: `_bmad-output/initiative-geokontrol/tickets/epic-planeado-contra-real/arch-epic-planeado-contra-real/arch-epic-planeado-contra-real.md`
   summary: Verificar la ruta positiva de `E08-REQ-26` (hora, canal y evidencia del evento de entrega de E03 mostrados junto al arribo de E05) cuando exista el contrato de E03.
   evidence: El contrato de E03 no existe todavía; el diseño de E08 reserva `orders[].deliveryEvent` y deja `null` sin marcar incompleto ni error. `E08` no bloquea a `E03` ni `E03` bloquea a `E08`; `E08-S1` prueba la ausencia con `deliveryEvent = null` y la ruta positiva se agrega al abrir `E03` (AD-65, `GAP-E08-UX-10`).
+
+- source_plan: `_bmad-output/initiative-geokontrol/tickets/epic-planeado-contra-real/tickets/story-ficha-del-viaje-tiempo-pedido-trayectoria-y-corredor-plan.md`
+  summary: E08-S1 quedó construida en `built`; no pasa a `done` hasta que exista el fixture de la traza real de E07 Fase 1 y la verificación de punta a punta sobre esa traza, además de los dobles.
+  evidence: La compuerta dura (`E08-OQ-02`) exige puntos del localizador, eventos de geocerca y versión de ruta vigente de un viaje completo capturado en la puerta Fase 1 de E07; hoy solo hay dobles deterministas y la integración PostgreSQL con datos sintéticos. El bloque `fuel` completo queda en 8.2 y la reconciliación, congelamiento por componentes y API por rango para E06 en 8.3; la ruta positiva de `E08-REQ-26` espera el contrato de E03.

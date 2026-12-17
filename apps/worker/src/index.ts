@@ -1,9 +1,13 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { Pool } from 'pg';
-import { FUEL_RECONCILE_INTERVAL_MINUTES } from '@geokontrol/core';
+import {
+  ANALYSIS_RECONCILE_INTERVAL_SECONDS,
+  FUEL_RECONCILE_INTERVAL_MINUTES,
+} from '@geokontrol/core';
 import { DEFAULT_APP_TIMEZONE, SWEEP_INTERVAL_MINUTES } from '@geokontrol/telemetry';
 import {
+  runAnalysisReconcileCheck,
   runCorralonCheck,
   runFuelReconcileCheck,
   runMuteStartCheck,
@@ -225,6 +229,25 @@ async function main(): Promise<void> {
     }
   };
 
+  /** Reconciliación de resúmenes de análisis cada 60 s (`AD-69`, E08). */
+  const analysisReconcile = async (): Promise<void> => {
+    try {
+      await runAnalysisReconcileCheck({
+        pool,
+        log: (extra) => {
+          const level =
+            extra.level === 'warn' ? 'warn' : extra.level === 'error' ? 'error' : 'info';
+          const { level: _level, event, ...rest } = extra;
+          log(level, typeof event === 'string' ? event : 'analysis_reconcile', rest);
+        },
+      });
+    } catch (err) {
+      log('error', 'analysis_reconcile_crashed', {
+        message: err instanceof Error ? err.message : String(err),
+      });
+    }
+  };
+
   /** Reconciliación de tramos de combustible cada cinco minutos (`E04-REQ-53`). */
   const fuelReconcile = async (): Promise<void> => {
     try {
@@ -273,7 +296,12 @@ async function main(): Promise<void> {
   void openShipments();
   void freezeVerdicts();
   void fuelReconcile();
+  void analysisReconcile();
   const sweepTimer = setInterval(() => void sweep(), SWEEP_INTERVAL_MINUTES * 60_000);
+  const analysisReconcileTimer = setInterval(
+    () => void analysisReconcile(),
+    ANALYSIS_RECONCILE_INTERVAL_SECONDS * 1000,
+  );
   const fuelReconcileTimer = setInterval(
     () => void fuelReconcile(),
     FUEL_RECONCILE_INTERVAL_MINUTES * 60_000,
@@ -293,6 +321,7 @@ async function main(): Promise<void> {
 
   const shutdown = async () => {
     clearInterval(sweepTimer);
+    clearInterval(analysisReconcileTimer);
     clearInterval(fuelReconcileTimer);
     clearInterval(partitionTimer);
     clearInterval(corralonTimer);

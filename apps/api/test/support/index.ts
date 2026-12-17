@@ -45,6 +45,7 @@ export const MIGRATION_FILES = [
     version: '202612160002',
     file: '202612160002_fuel_reconciliation_cache_dead_letter.sql',
   },
+  { version: '202612170001', file: '202612170001_analysis_trip_summaries.sql' },
 ] as const;
 
 function extractMigrationSection(sql: string, section: 'up' | 'down'): string {

@@ -24,6 +24,7 @@ import { catalogRoutes } from './dispatch/catalog-routes.js';
 import { telemetryRoutes } from './telemetry/routes.js';
 import { boardNoticesRoutes } from './notices/board-notices-routes.js';
 import { fuelRoutes } from './fuel/routes.js';
+import { analysisRoutes } from './analysis/routes.js';
 import { parsePositiveInt } from './config.js';
 import { createOsrmClient } from './routing/osrm-client.js';
 
@@ -236,6 +237,11 @@ export async function buildApp(options: BuildAppOptions): Promise<FastifyInstanc
       maxClients: parsePositiveInt(process.env.TELEMETRY_STREAM_MAX_CLIENTS, 20),
       pollMs: parsePositiveInt(process.env.TELEMETRY_STREAM_POLL_MS, 2000),
     },
+  });
+
+  await app.register(analysisRoutes, {
+    pool: options.pool,
+    appTimezone: options.appTimezone || process.env.APP_TIMEZONE || 'America/Mexico_City',
   });
 
   return app;

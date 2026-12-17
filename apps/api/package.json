@@ -9,12 +9,13 @@
     "start": "node dist/server.js",
     "seed:admin": "node dist/admin/seed-cli.js",
     "typecheck": "tsc --noEmit",
-    "pretest": "pnpm --filter @geokontrol/core build && pnpm --filter @geokontrol/telemetry build && pnpm --filter @geokontrol/fuel build",
+    "pretest": "pnpm --filter @geokontrol/core build && pnpm --filter @geokontrol/telemetry build && pnpm --filter @geokontrol/analysis build && pnpm --filter @geokontrol/fuel build",
     "test": "vitest run"
   },
   "dependencies": {
     "@fastify/cookie": "^11.0.2",
     "@fastify/cors": "^11.0.1",
+    "@geokontrol/analysis": "workspace:*",
     "@geokontrol/core": "workspace:*",
     "@geokontrol/fuel": "workspace:*",
     "@geokontrol/telemetry": "workspace:*",

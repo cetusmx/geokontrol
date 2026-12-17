@@ -13,6 +13,8 @@ import {
   type AdminUnitFuelReferenceListResponse,
   type AdminWarehouse,
   type AlertList,
+  type AnalysisTripDetail,
+  type AnalysisTripListResponse,
   type AuthMeResponse,
   type CancelOrderResponse,
   type CompanySettings,
@@ -63,6 +65,7 @@ import {
   type TripLiveStatus,
   type TripPlan,
   type TripSummary,
+  type TripTrack,
   type UnitJourney,
   type UpdateCatalogAssistantRequest,
   type UpdateCatalogFuelStationRequest,
@@ -727,6 +730,58 @@ export const api = {
     options?: { signal?: AbortSignal },
   ): Promise<TripLiveStatus> {
     return requestJson<TripLiveStatus>(`/telemetry/trips/${id}/live`, {
+      method: 'GET',
+      signal: options?.signal,
+    });
+  },
+
+  /** Trayectoria real de E05 para el mapa de análisis (`AD-64`). */
+  getTripTrack(
+    id: string,
+    options?: { signal?: AbortSignal },
+  ): Promise<TripTrack> {
+    return requestJson<TripTrack>(`/telemetry/trips/${id}/track`, {
+      method: 'GET',
+      signal: options?.signal,
+    });
+  },
+
+  /** Lista de viajes pasados de Análisis (dueño/supervisor, solo lectura). */
+  listAnalysisTrips(
+    params: {
+      unitId?: string;
+      from?: string;
+      to?: string;
+      date?: string;
+      limit?: number;
+      cursor?: string;
+      includeCount?: boolean;
+    } = {},
+    options?: { signal?: AbortSignal },
+  ): Promise<AnalysisTripListResponse> {
+    const search = new URLSearchParams();
+    if (params.unitId) search.set('unitId', params.unitId);
+    if (params.from) search.set('from', params.from);
+    if (params.to) search.set('to', params.to);
+    if (params.date) search.set('date', params.date);
+    if (params.limit !== undefined) search.set('limit', String(params.limit));
+    if (params.cursor) search.set('cursor', params.cursor);
+    if (params.includeCount !== undefined) {
+      search.set('includeCount', params.includeCount ? 'true' : 'false');
+    }
+    const qs = search.toString();
+    return requestJson<AnalysisTripListResponse>(
+      `/analysis/trips${qs ? `?${qs}` : ''}`,
+      { method: 'GET', signal: options?.signal },
+    );
+  },
+
+  /** Ficha materializada de un viaje; la lectura nunca calcula (`AD-59`). */
+  getAnalysisTrip(
+    id: string,
+    options?: { signal?: AbortSignal },
+  ): Promise<AnalysisTripDetail> {
+    return requestJson<AnalysisTripDetail>(`/analysis/trips/${id}`, {
       method: 'GET',
       signal: options?.signal,
     });

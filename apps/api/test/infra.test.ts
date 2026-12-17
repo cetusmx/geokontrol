@@ -629,6 +629,7 @@ describe('Password scrypt hashing & migration guard', () => {
               { version: '202612150005' },
               { version: '202612160001' },
               { version: '202612160002' },
+              { version: '202612170001' },
             ],
           }),
         } as never,

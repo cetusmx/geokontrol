@@ -77,3 +77,11 @@ export type {
   FuelReconcileOptions,
   FuelReconcileResult,
 } from './jobs/fuel-reconcile.js';
+export {
+  ANALYSIS_RECONCILE_ADVISORY_LOCK_KEY,
+  runAnalysisReconcileCheck,
+} from './jobs/analysis-reconcile.js';
+export type {
+  AnalysisReconcileOptions,
+  AnalysisReconcileResult,
+} from './jobs/analysis-reconcile.js';

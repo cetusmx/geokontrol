@@ -7,7 +7,6 @@ import {
   type Role,
 } from '@geokontrol/core';
 import { AuthProvider, useAuth } from './auth/AuthContext.js';
-import { RoleShell } from './components/RoleShell.js';
 import { AdminCatalogosPage } from './pages/AdminCatalogosPage.js';
 import { AdminCompanyPage } from './pages/AdminCompanyPage.js';
 import { AdminUsersPage } from './pages/AdminUsersPage.js';
@@ -17,6 +16,7 @@ import { DispatchPage } from './pages/DispatchPage.js';
 import { LoginPage } from './pages/LoginPage.js';
 import { MonitoreoPage } from './pages/MonitoreoPage.js';
 import { MostradorPage } from './pages/MostradorPage.js';
+import { AnalisisPage } from './pages/analisis/AnalisisPage.js';
 
 function LoadingScreen() {
   return (
@@ -167,12 +167,24 @@ export function AppRoutes() {
       <Route
         path="/analisis"
         element={
-          <RequireRole roles={['dueno']}>
-            <RoleShell
-              expectedRole="dueno"
-              title="Análisis operativo"
-              subtitle="Superficie reservada para auditoría y métricas operativas (E06/E08)."
-            />
+          <RequireRole roles={['supervisor', 'dueno']}>
+            <Navigate to="/analisis/planeado-contra-real" replace />
+          </RequireRole>
+        }
+      />
+      <Route
+        path="/analisis/planeado-contra-real"
+        element={
+          <RequireRole roles={['supervisor', 'dueno']}>
+            <AnalisisPage />
+          </RequireRole>
+        }
+      />
+      <Route
+        path="/analisis/:rest"
+        element={
+          <RequireRole roles={['supervisor', 'dueno']}>
+            <Navigate to="/analisis/planeado-contra-real" replace />
           </RequireRole>
         }
       />

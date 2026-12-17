@@ -1,0 +1,69 @@
+import type { FastifyInstance } from 'fastify';
+import type { ZodTypeProvider } from 'fastify-type-provider-zod';
+import type { Pool } from 'pg';
+import {
+  AnalysisTripDetailSchema,
+  AnalysisTripIdParamsSchema,
+  AnalysisTripListQuerySchema,
+  AnalysisTripListResponseSchema,
+  ReconcileAnalysisRequestSchema,
+  ReconcileAnalysisResponseSchema,
+} from '@geokontrol/core';
+import { listAnalysisTrips } from './list.js';
+import { loadAnalysisTripDetail } from './detail.js';
+import { reconcileAnalysis } from './reconcile.js';
+
+export interface AnalysisRoutesOptions {
+  pool: Pool;
+  appTimezone: string;
+}
+
+export async function analysisRoutes(
+  fastify: FastifyInstance,
+  options: AnalysisRoutesOptions,
+): Promise<void> {
+  const app = fastify.withTypeProvider<ZodTypeProvider>();
+
+  app.get(
+    '/api/v1/analysis/trips',
+    {
+      config: { roles: ['supervisor', 'dueno'] },
+      schema: {
+        querystring: AnalysisTripListQuerySchema,
+        response: { 200: AnalysisTripListResponseSchema },
+      },
+    },
+    async (request) =>
+      listAnalysisTrips(options.pool, request.query, {
+        appTimezone: options.appTimezone,
+        env: process.env,
+      }),
+  );
+
+  app.get(
+    '/api/v1/analysis/trips/:id',
+    {
+      config: { roles: ['supervisor', 'dueno'] },
+      schema: {
+        params: AnalysisTripIdParamsSchema,
+        response: { 200: AnalysisTripDetailSchema },
+      },
+    },
+    async (request) =>
+      loadAnalysisTripDetail(options.pool, request.params.id.toLowerCase()),
+  );
+
+  // Costura interna de E08: la llama `apps/worker` cada 60 s con
+  // `X-Internal-Token`; Caddy bloquea `/api/v1/internal/*`.
+  app.post(
+    '/api/v1/internal/analysis/reconcile',
+    {
+      config: { auth: 'internal' },
+      schema: {
+        body: ReconcileAnalysisRequestSchema,
+        response: { 200: ReconcileAnalysisResponseSchema },
+      },
+    },
+    async (request) => reconcileAnalysis(options.pool, request.body ?? {}),
+  );
+}

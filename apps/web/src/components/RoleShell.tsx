@@ -33,12 +33,20 @@ export function RoleShell({ expectedRole, title, subtitle }: RoleShellProps) {
 
         <div className="flex items-center gap-3 text-[12.5px] text-[var(--ink-muted)]">
           {(expectedRole === 'supervisor' || expectedRole === 'dueno') && (
-            <Link
-              to="/combustible"
-              className="gk-focus rounded-[8px] border border-[var(--border)] bg-[var(--card)] px-2.5 py-1 font-semibold text-[var(--ink)]"
-            >
-              Combustible
-            </Link>
+            <>
+              <Link
+                to="/combustible"
+                className="gk-focus rounded-[8px] border border-[var(--border)] bg-[var(--card)] px-2.5 py-1 font-semibold text-[var(--ink)]"
+              >
+                Combustible
+              </Link>
+              <Link
+                to="/analisis"
+                className="gk-focus rounded-[8px] border border-[var(--border)] bg-[var(--card)] px-2.5 py-1 font-semibold text-[var(--ink)]"
+              >
+                Análisis
+              </Link>
+            </>
           )}
           <ThemeToggle />
           <span>

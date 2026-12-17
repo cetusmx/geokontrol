@@ -789,7 +789,7 @@ describe('E04-S4 Combustible - vistas por rol, selector y Vista global', () => {
   it('ofrece la entrada Combustible en la navegación del dueño desde su inicio', async () => {
     mockApi({ role: 'dueno' });
     renderAt('/analisis');
-    expect(await screen.findByText('Análisis operativo')).toBeInTheDocument();
+    expect(await screen.findByRole('heading', { name: 'Planeado contra real' })).toBeInTheDocument();
     const link = screen.getByRole('link', { name: 'Combustible' });
     expect(link).toHaveAttribute('href', '/combustible');
   });
