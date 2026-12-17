@@ -1,0 +1,84 @@
+# Desglose de E08: Planeado contra real (`tickets/tickets.toml`)
+# Orden de la tabla = orden de construcción (1 -> 3). El corte sale del
+# "Chunky story slice map" de `prd-epic-planeado-contra-real` v1.0.0 y del
+# diseño `arch-epic-planeado-contra-real` (AD-59 a AD-69): tres historias por
+# recorrido de punta a punta.
+# La numeración `E08-REQ-01..69` vive en el ticket de la épica y cada entrada
+# apunta a los suyos.
+
+[[entry]]
+id = 1
+type = "story"
+title = "Ficha del viaje: tiempo, pedido, trayectoria y corredor"
+description = "El dueño y el supervisor abren en Análisis un viaje pasado cerrado desde la jornada o la lista por fecha operativa, con ventana inicial de siete días ampliable a la retención; leen el resumen materializado por viaje sin recalcular y ven tiempo planeado contra real con la diferencia esperada, pedidos y paradas con arribo de E05 y evidencia E03 opcional, trayectoria contra corredor con el desvío geométrico separado y el veredicto guardado."
+verify = "Dueño y supervisor abren un viaje pasado cerrado y ven, desde el resumen materializado, tiempo planeado contra real, detalle por parada y pedido, desvío del corredor y veredicto sin recalcular; el viaje abierto se rechaza y el resumen pendiente se muestra sin calcular; la compuerta de traza real de E07 Fase 1 bloquea el cierre en done."
+covers = ["E08-REQ-01", "E08-REQ-02", "E08-REQ-03", "E08-REQ-04", "E08-REQ-05", "E08-REQ-06", "E08-REQ-07", "E08-REQ-08", "E08-REQ-09", "E08-REQ-10", "E08-REQ-12", "E08-REQ-13", "E08-REQ-14", "E08-REQ-15", "E08-REQ-16", "E08-REQ-17", "E08-REQ-18", "E08-REQ-19", "E08-REQ-20", "E08-REQ-21", "E08-REQ-22", "E08-REQ-23", "E08-REQ-24", "E08-REQ-25", "E08-REQ-26", "E08-REQ-27", "E08-REQ-28", "E08-REQ-29", "E08-REQ-30", "E08-REQ-31", "E08-REQ-32", "E08-REQ-33", "E08-REQ-34", "E08-REQ-35", "E08-REQ-36", "E08-REQ-42", "E08-REQ-43", "E08-REQ-45", "E08-REQ-46", "E08-REQ-47", "E08-REQ-48", "E08-REQ-49", "E08-REQ-55", "E08-REQ-56", "E08-REQ-57", "E08-REQ-58", "E08-REQ-59", "E08-REQ-60", "E08-REQ-63", "E08-REQ-64", "E08-REQ-65", "E08-REQ-66", "E08-REQ-67"]
+okrs = ["OKR-1"]
+invariants = ["INV-9", "INV-10", "INV-15"]
+context = [
+  "_bmad-output/initiative-geokontrol/tickets/epic-planeado-contra-real/epic-planeado-contra-real.md",
+  "_bmad-output/initiative-geokontrol/tickets/epic-planeado-contra-real/prd-epic-planeado-contra-real/prd-epic-planeado-contra-real.md",
+  "_bmad-output/initiative-geokontrol/tickets/epic-planeado-contra-real/arch-epic-planeado-contra-real/arch-epic-planeado-contra-real.md",
+  "_bmad-output/initiative-geokontrol/tickets/epic-planeado-contra-real/arch-epic-planeado-contra-real/contract.yaml",
+  "_bmad-output/initiative-geokontrol/tickets/epic-planeado-contra-real/ux-epic-planeado-contra-real/EXPERIENCE.md",
+  "_bmad-output/initiative-geokontrol/tickets/epic-planeado-contra-real/ux-epic-planeado-contra-real/mockups/analisis-1.html",
+  "_bmad-output/initiative-geokontrol/ux-system-geokontrol/DESIGN.md",
+  "_bmad-output/initiative-geokontrol/ux-system-geokontrol/EXPERIENCE.md",
+  "_bmad-output/initiative-geokontrol/arch-spine-geokontrol/arch-spine-geokontrol.md",
+  "_bmad-output/initiative-geokontrol/tickets/epic-seguimiento-en-vivo/arch-epic-seguimiento-en-vivo/contract.yaml",
+  "_bmad-output/initiative-geokontrol/tickets/epic-agrupacion-y-asignacion/arch-epic-agrupacion-y-asignacion/contract.yaml",
+  "_bmad-output/initiative-geokontrol/tickets/epic-combustible/arch-epic-combustible/contract.yaml",
+]
+after = ["epic-combustible", "epic-seguimiento-en-vivo"]
+hitl = false
+risk = "high"
+refine = true
+
+[[entry]]
+id = 2
+type = "story"
+title = "Combustible atribuido como reparto del tramo"
+description = "La ficha del viaje muestra la atribución guardada por E04 sin recalcular: litros y costo por tramo y total del viaje siempre rotulados reparto del tramo; sin atribución no muestra ceros; un tramo en cálculo muestra atribución en cálculo; y cualquier tramo incompleto copia la marca y el motivo y deja el total no comparable."
+verify = "La ficha muestra la atribución de E04 con litros y costo por tramo y total como reparto del tramo; un viaje sin atribución muestra sin atribución sin ceros; un tramo sin calcular o en recálculo muestra atribución en cálculo; un tramo incompleto copia su marca y motivo y presenta el total como no comparable."
+covers = ["E08-REQ-06", "E08-REQ-37", "E08-REQ-38", "E08-REQ-39", "E08-REQ-40", "E08-REQ-41", "E08-REQ-56", "E08-REQ-62"]
+okrs = ["OKR-1"]
+invariants = ["INV-7", "INV-9", "INV-15"]
+context = [
+  "_bmad-output/initiative-geokontrol/tickets/epic-planeado-contra-real/epic-planeado-contra-real.md",
+  "_bmad-output/initiative-geokontrol/tickets/epic-planeado-contra-real/prd-epic-planeado-contra-real/prd-epic-planeado-contra-real.md",
+  "_bmad-output/initiative-geokontrol/tickets/epic-planeado-contra-real/arch-epic-planeado-contra-real/arch-epic-planeado-contra-real.md",
+  "_bmad-output/initiative-geokontrol/tickets/epic-planeado-contra-real/arch-epic-planeado-contra-real/contract.yaml",
+  "_bmad-output/initiative-geokontrol/tickets/epic-planeado-contra-real/ux-epic-planeado-contra-real/EXPERIENCE.md",
+  "_bmad-output/initiative-geokontrol/tickets/epic-planeado-contra-real/ux-epic-planeado-contra-real/mockups/analisis-1.html",
+  "_bmad-output/initiative-geokontrol/tickets/epic-combustible/arch-epic-combustible/contract.yaml",
+  "_bmad-output/initiative-geokontrol/tickets/epic-combustible/epic-combustible.md",
+]
+after = [1]
+hitl = false
+risk = "medium"
+refine = true
+
+[[entry]]
+id = 3
+type = "story"
+title = "Viajes no comparables, reconciliación y base para E06"
+description = "Los viajes cancelados no muestran métricas y los excluidos tras salir conservan sus datos marcados no comparables con motivo, autor y hora, igual que los incompletos y los sin veredicto; el resumen se recalcula mientras sus componentes no están congelados, se congela por componentes y el módulo análisis expone su API por rango de fechas para que E06 compare periodos sin recalcular."
+verify = "Un viaje cancelado no muestra métricas y uno excluido conserva sus datos marcados no comparables con motivo, autor y hora; un cambio de veredicto o combustible recalcula el resumen antes del congelamiento y cada componente queda firme al congelarse; E06 lee resúmenes por rango sin recalcular."
+covers = ["E08-REQ-06", "E08-REQ-11", "E08-REQ-43", "E08-REQ-44", "E08-REQ-50", "E08-REQ-51", "E08-REQ-52", "E08-REQ-53", "E08-REQ-54", "E08-REQ-61", "E08-REQ-68", "E08-REQ-69"]
+okrs = []
+invariants = ["INV-7", "INV-9", "INV-15"]
+context = [
+  "_bmad-output/initiative-geokontrol/tickets/epic-planeado-contra-real/epic-planeado-contra-real.md",
+  "_bmad-output/initiative-geokontrol/tickets/epic-planeado-contra-real/prd-epic-planeado-contra-real/prd-epic-planeado-contra-real.md",
+  "_bmad-output/initiative-geokontrol/tickets/epic-planeado-contra-real/arch-epic-planeado-contra-real/arch-epic-planeado-contra-real.md",
+  "_bmad-output/initiative-geokontrol/tickets/epic-planeado-contra-real/arch-epic-planeado-contra-real/contract.yaml",
+  "_bmad-output/initiative-geokontrol/tickets/epic-planeado-contra-real/ux-epic-planeado-contra-real/EXPERIENCE.md",
+  "_bmad-output/initiative-geokontrol/tickets/epic-planeado-contra-real/ux-epic-planeado-contra-real/mockups/analisis-1.html",
+  "_bmad-output/initiative-geokontrol/arch-spine-geokontrol/arch-spine-geokontrol.md",
+  "_bmad-output/initiative-geokontrol/tickets/epic-seguimiento-en-vivo/arch-epic-seguimiento-en-vivo/contract.yaml",
+  "_bmad-output/initiative-geokontrol/tickets/epic-combustible/arch-epic-combustible/contract.yaml",
+]
+after = [1, 2]
+hitl = false
+risk = "high"
+refine = true
