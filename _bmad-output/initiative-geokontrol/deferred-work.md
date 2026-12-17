@@ -330,7 +330,7 @@
 - source_plan: `_bmad-output/initiative-geokontrol/tickets/epic-combustible/arch-epic-combustible/arch-epic-combustible.md`
   summary: Limpiar notas residuales de documentación tras la sincronización de E04: el diseño de E02 (md/html) aún menciona captura de odómetro sobre la parada de gasolinera, AD-14 de la espina no menciona E04 en la lectura del dueño, la portada de `ux-epic-combustible` dice 24 DTOs/14 endpoints y el texto de filtros de UX quedó redactado para antes de AD-55.
   evidence: Winston y Sally lo detectaron al cerrar sus tareas del 2026-12-15; son cambios documentales sin efecto en código ni contrato y no bloquean la historia 4.4.
-  follow_up: 2026-12-16 — pendiente en `story-limpiar-notas-residuales-de-documentacion-de-e04.md`.
+  resolved: 2026-12-16 — notas residuales limpiadas en `5f42e20` (`story-limpiar-notas-residuales-de-documentacion-de-e04.md`): diseño de E02 sin odómetro, AD-14 con E04 en lectura del dueño, portada UX con 25 DTOs/15 endpoints y filtros con `GET /api/v1/fuel/units`.
 
 - source_plan: `_bmad-output/initiative-geokontrol/tickets/epic-combustible/tickets/story-referencia-comparacion-y-vistas-por-rol-plan.md`
   summary: Hacer independiente de la hora del día la prueba E05 `lee el cierre y el veredicto en la jornada y en el viaje en vivo` (`apps/api/test/integration/e05-jornada-cierre.test.ts`), que crea un viaje con `plannedDepartureAt = Date.now() + 1h` y consulta la jornada con la fecha local de hoy; después de las 23:00 en `America/Mexico_City` el viaje cae en el día siguiente y no aparece en la respuesta.

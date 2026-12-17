@@ -56,3 +56,4 @@ Verify: las cuatro notas documentales quedan alineadas con E04 sin cambiar códi
 
 - Es limpieza documental de bajo riesgo; si `arch-spine-geokontrol.html` es proyección del Markdown, mantenerlo sincronizado igual que hizo Winston.
 - No tocar los archivos de historia ni los tickets.
+- Decision: 2026-12-16 - cerrado en `done`. Verificación de esta corrida sobre `5f42e20` (19:42–19:43 locales): `pnpm -r typecheck` limpio (19:42:53–19:43:57) y diff solo documental (sin archivos de código); se revisaron la eliminación de la nota de odómetro en el diseño de E02 (md/html), E04 en la lectura del dueño de AD-14 (md/html), la portada de `ux-epic-combustible` con 25 DTOs/15 endpoints y `GET /api/v1/fuel/units` como origen de filtros con `FuelUnitOption { id, code, plate, isActive }`, sin fallback obsoleto; los parches de la revisión quedaron en `5f42e20` y no hay diferidos nuevos.

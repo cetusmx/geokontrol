@@ -3,7 +3,7 @@ title: 'Limpiar las notas residuales de documentación de E04'
 type: chore
 ticket: 'story-limpiar-notas-residuales-de-documentacion-de-e04'
 created: '2026-12-16'
-status: built
+status: done
 baseline_revision: '768c0a50ad55e719c42201f11a9ddb8bd1cdf816'
 route: oneshot
 route_source: auto
