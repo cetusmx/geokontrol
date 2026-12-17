@@ -1,4 +1,5 @@
 export {
+  enqueueDeferredRecalc,
   recalculateSegment,
   recalculateSegments,
   reconcileFuel,

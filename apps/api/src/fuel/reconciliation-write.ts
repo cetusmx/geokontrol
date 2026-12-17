@@ -9,11 +9,13 @@ import {
 import {
   computeSegmentComparison,
   distributeAttribution,
+  FuelRouteDeadlineError,
   loadCents,
   type ComputedSegmentComparison,
   type FuelGapCacheWrite,
 } from '@geokontrol/fuel';
 import { withTransaction, type DbClient } from '../db.js';
+import type { FuelBudget } from './reconciliation-budget.js';
 import {
   loadSegmentRowForRecalc,
   type ComputedPiece,
@@ -86,6 +88,7 @@ export interface WriteSegmentReconciliationInput {
   routeUnavailable: boolean;
   signalSnapshotAt: Date;
   now: Date;
+  budget?: FuelBudget;
 }
 
 // Fase de escritura corta: si otro proceso congeló o cambió el tramo, se
@@ -94,23 +97,28 @@ export interface WriteSegmentReconciliationInput {
 export async function writeSegmentReconciliation(
   pool: Pool,
   input: WriteSegmentReconciliationInput,
-): Promise<'recalculated' | 'retried' | 'skipped'> {
+): Promise<'recalculated' | 'retried' | 'skipped' | 'abandoned'> {
   const { openedMs, closedMs, initialUpdatedMs, pieces, cacheWrites, routeUnavailable } = input;
-  const { signalSnapshotAt, now } = input;
-  return withTransaction(pool, async (client) => {
-    const locked = await loadSegmentRowForRecalc(client, input.segmentId, true);
-    if (!locked) return 'skipped';
-    if (locked.frozen_at !== null) return 'skipped';
-    if (locked.status !== 'cerrado' || locked.closed_at === null) return 'skipped';
-    if (
-      new Date(locked.opened_at).getTime() !== openedMs ||
-      new Date(locked.closed_at).getTime() !== closedMs ||
-      new Date(locked.updated_at).getTime() !== initialUpdatedMs
-    ) {
-      return 'skipped';
-    }
+  const { signalSnapshotAt, now, budget } = input;
+  const failIfBudgetExpired = (): void => {
+    if (budget?.expired()) throw new FuelRouteDeadlineError();
+  };
+  try {
+    return await withTransaction(pool, async (client) => {
+      const locked = await loadSegmentRowForRecalc(client, input.segmentId, true);
+      if (!locked) return 'skipped';
+      if (locked.frozen_at !== null) return 'skipped';
+      if (locked.status !== 'cerrado' || locked.closed_at === null) return 'skipped';
+      if (
+        new Date(locked.opened_at).getTime() !== openedMs ||
+        new Date(locked.closed_at).getTime() !== closedMs ||
+        new Date(locked.updated_at).getTime() !== initialUpdatedMs
+      ) {
+        return 'skipped';
+      }
+      failIfBudgetExpired();
 
-    const totalObserved = pieces.reduce((sum, piece) => sum + piece.distanceObservedM, 0);
+      const totalObserved = pieces.reduce((sum, piece) => sum + piece.distanceObservedM, 0);
     const totalEstimated = pieces.reduce((sum, piece) => sum + piece.distanceEstimatedM, 0);
     const totalDistance = totalObserved + totalEstimated;
     const reasons: FuelSegmentReason[] = [];
@@ -248,39 +256,46 @@ export async function writeSegmentReconciliation(
       );
     }
 
-    const existingRequest = await client.query<{ attempts: number | string }>(
-      `SELECT attempts
-         FROM fuel_segment_recalc_requests
-        WHERE segment_id = $1
-        FOR UPDATE`,
-      [locked.id],
-    );
-    if (routeUnavailable) {
-      const previousAttempts = Number(existingRequest.rows[0]?.attempts ?? 0);
-      const attempts = previousAttempts + 1;
-      const waitMinutes = retryDelayMinutes(attempts);
-      const nextAttemptAt = new Date(now.getTime() + waitMinutes * 60_000);
-      await client.query(
-        `INSERT INTO fuel_segment_recalc_requests (
-           segment_id, reason, requested_at, next_attempt_at, attempts, last_error
-         )
-         VALUES ($1, 'reintento_osrm', $2, $3, $4, 'ruteo_no_disponible')
-         ON CONFLICT (segment_id) DO UPDATE SET
-           reason = EXCLUDED.reason,
-           requested_at = EXCLUDED.requested_at,
-           next_attempt_at = EXCLUDED.next_attempt_at,
-           attempts = EXCLUDED.attempts,
-           last_error = EXCLUDED.last_error`,
-        [locked.id, now, nextAttemptAt, attempts],
+      failIfBudgetExpired();
+      const existingRequest = await client.query<{ attempts: number | string }>(
+        `SELECT attempts
+           FROM fuel_segment_recalc_requests
+          WHERE segment_id = $1
+          FOR UPDATE`,
+        [locked.id],
       );
-      return 'retried';
-    }
-    await client.query(
-      `DELETE FROM fuel_segment_recalc_requests
-        WHERE segment_id = $1
-          AND requested_at <= $2`,
-      [locked.id, signalSnapshotAt],
-    );
-    return 'recalculated';
-  });
+      if (routeUnavailable) {
+        const previousAttempts = Number(existingRequest.rows[0]?.attempts ?? 0);
+        const attempts = previousAttempts + 1;
+        const waitMinutes = retryDelayMinutes(attempts);
+        const nextAttemptAt = new Date(now.getTime() + waitMinutes * 60_000);
+        await client.query(
+          `INSERT INTO fuel_segment_recalc_requests (
+             segment_id, reason, requested_at, next_attempt_at, attempts, last_error
+           )
+           VALUES ($1, 'reintento_osrm', $2, $3, $4, 'ruteo_no_disponible')
+           ON CONFLICT (segment_id) DO UPDATE SET
+             reason = EXCLUDED.reason,
+             requested_at = EXCLUDED.requested_at,
+             next_attempt_at = EXCLUDED.next_attempt_at,
+             attempts = EXCLUDED.attempts,
+             last_error = EXCLUDED.last_error`,
+          [locked.id, now, nextAttemptAt, attempts],
+        );
+        failIfBudgetExpired();
+        return 'retried';
+      }
+      await client.query(
+        `DELETE FROM fuel_segment_recalc_requests
+          WHERE segment_id = $1
+            AND requested_at <= $2`,
+        [locked.id, signalSnapshotAt],
+      );
+      failIfBudgetExpired();
+      return 'recalculated';
+    });
+  } catch (error) {
+    if (error instanceof FuelRouteDeadlineError) return 'abandoned';
+    throw error;
+  }
 }

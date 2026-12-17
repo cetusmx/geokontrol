@@ -16,6 +16,9 @@ export const FUEL_PHOTO_MEDIA_TYPES = ['image/jpeg', 'image/png', 'image/webp'] 
 export const FUEL_RECONCILE_INTERVAL_MINUTES = 5;
 export const FUEL_RECONCILE_BATCH_SIZE = 50;
 export const FUEL_RECONCILE_SEGMENT_IDS_MAX = 100;
+export const FUEL_RECONCILE_RUN_BUDGET_MS = 6_000;
+export const FUEL_SYNC_RECALC_BUDGET_MS = 2_000;
+export const FUEL_RECONCILE_SERVER_LOCK_KEY = 20_261_220;
 export const FUEL_GAP_RETRY_MINUTES = [15, 30, 60] as const;
 export const FUEL_GAP_RETRY_MAX_MINUTES = 60;
 

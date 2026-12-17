@@ -174,6 +174,9 @@ export async function buildApp(options: BuildAppOptions): Promise<FastifyInstanc
     pool: options.pool,
   });
 
+  const osrmTimeoutMs =
+    options.osrm?.timeoutMs ??
+    parsePositiveInt(process.env.OSRM_TIMEOUT_MS, 3000);
   const osrmClient = createOsrmClient({
     baseUrl: options.osrm?.baseUrl || process.env.OSRM_BASE_URL || 'http://osrm:5000',
     originSnapRadiusM:
@@ -182,9 +185,7 @@ export async function buildApp(options: BuildAppOptions): Promise<FastifyInstanc
     destSnapRadiusM:
       options.osrm?.destSnapRadiusM ??
       parsePositiveInt(process.env.OSRM_DEST_SNAP_RADIUS_M, 2000),
-    timeoutMs:
-      options.osrm?.timeoutMs ??
-      parsePositiveInt(process.env.OSRM_TIMEOUT_MS, 3000),
+    timeoutMs: osrmTimeoutMs,
     fetch: options.osrm?.fetch,
   });
 
@@ -218,6 +219,7 @@ export async function buildApp(options: BuildAppOptions): Promise<FastifyInstanc
     pool: options.pool,
     appTimezone: options.appTimezone || process.env.APP_TIMEZONE || 'America/Mexico_City',
     osrmClient,
+    osrmTimeoutMs,
   });
 
   await app.register(telemetryRoutes, {

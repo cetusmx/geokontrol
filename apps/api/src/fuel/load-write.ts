@@ -2,6 +2,7 @@ import type { Pool } from 'pg';
 import {
   AppError,
   ERROR_CODES,
+  FUEL_SYNC_RECALC_BUDGET_MS,
   type CreateFuelLoadRequest,
   type FuelLoadDetail,
   type UpdateFuelLoadRequest,
@@ -13,7 +14,13 @@ import {
   segmentTotals,
 } from '@geokontrol/fuel';
 import { withTransaction, type DbClient } from '../db.js';
-import { recalculateSegments, type FuelOsrmClient } from './reconciliation.js';
+import {
+  enqueueDeferredRecalc,
+  recalculateSegments,
+  type FuelOsrmClient,
+} from './reconciliation.js';
+import { createFuelBudget } from './reconciliation-budget.js';
+import { withFuelReconcileServerLock } from './reconciliation-lock.js';
 import { loadFuelLoadDetail } from './load-detail.js';
 import { loadPhotoRecord } from './load-photo.js';
 import {
@@ -29,12 +36,43 @@ import {
   type SegmentRow,
 } from './load-shared.js';
 
+async function attemptSyncRecalculation(
+  pool: Pool,
+  segmentIds: readonly string[],
+  osrm: FuelOsrmClient,
+  failureReason: 'carga' | 'correccion',
+  osrmTimeoutMs?: number,
+): Promise<void> {
+  if (segmentIds.length === 0) return;
+  // El presupuesto síncrono cuenta desde el intento, incluida la espera por
+  // la conexión dedicada donde se intenta el lock del servidor (`AD-56`).
+  const budget = createFuelBudget(FUEL_SYNC_RECALC_BUDGET_MS, Date.now());
+  try {
+    await withFuelReconcileServerLock(
+      pool,
+      () => enqueueDeferredRecalc(pool, segmentIds, failureReason),
+      async () => {
+        await recalculateSegments(pool, [...segmentIds], osrm, {
+          failureReason,
+          budget,
+          osrmTimeoutMs,
+        });
+      },
+    );
+  } catch {
+    // La carga/corrección ya quedó confirmada: un fallo de infraestructura del
+    // recálculo no cambia el contrato público; se deja en cola para el worker.
+    await enqueueDeferredRecalc(pool, segmentIds, failureReason);
+  }
+}
+
 export async function createFuelLoad(
   pool: Pool,
   input: {
     actor: FuelAuthActor;
     request: CreateFuelLoadRequest;
     osrm: FuelOsrmClient;
+    osrmTimeoutMs?: number;
   },
 ): Promise<FuelLoadDetail> {
   const { actor, request } = input;
@@ -91,9 +129,15 @@ export async function createFuelLoad(
 
   // El recálculo consulta OSRM fuera de la transacción que escribe el tramo
   // (`AD-50`); la captura ya quedó confirmada y el detalle devuelve su estado.
-  await recalculateSegments(pool, result.affected, input.osrm, {
-    failureReason: 'carga',
-  });
+  // Si el lock del servidor está ocupado o vence el presupuesto de 2 s, la
+  // solicitud queda en cola sin escribir una comparación parcial (`AD-56`).
+  await attemptSyncRecalculation(
+    pool,
+    result.affected,
+    input.osrm,
+    'carga',
+    input.osrmTimeoutMs,
+  );
   return loadFuelLoadDetail(pool, result.id);
 }
 
@@ -332,6 +376,7 @@ export async function updateFuelLoad(
     actor: FuelAuthActor;
     request: UpdateFuelLoadRequest;
     osrm: FuelOsrmClient;
+    osrmTimeoutMs?: number;
   },
 ): Promise<FuelLoadDetail> {
   const { loadId, actor, request } = input;
@@ -454,9 +499,13 @@ export async function updateFuelLoad(
   });
 
   if (affectedSegments.length > 0) {
-    await recalculateSegments(pool, affectedSegments, input.osrm, {
-      failureReason: 'correccion',
-    });
+    await attemptSyncRecalculation(
+      pool,
+      affectedSegments,
+      input.osrm,
+      'correccion',
+      input.osrmTimeoutMs,
+    );
   }
   return loadFuelLoadDetail(pool, loadId);
 }

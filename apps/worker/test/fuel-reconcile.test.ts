@@ -189,6 +189,45 @@ describe('runFuelReconcileCheck — trabajo fuel-reconcile (E04-REQ-53..55)', ()
     expect(result).toMatchObject({ skipped: true, called: false });
   });
 
+  it('corta un cliente lento por timeout y el siguiente ciclo vuelve a intentar sin solaparse', async () => {
+    const fake = createFakePool();
+    const logs: Array<Record<string, unknown>> = [];
+    const slowCaller = createFuelReconcileCaller({
+      baseUrl: 'http://api:3000',
+      token: 'x',
+      timeoutMs: 20,
+      fetch: ((_input: RequestInfo | URL, init?: RequestInit) =>
+        new Promise<Response>((_resolve, reject) => {
+          init?.signal?.addEventListener('abort', () => {
+            reject(new DOMException('Aborted', 'AbortError'));
+          });
+        })) as typeof fetch,
+    });
+    const first = await runFuelReconcileCheck({
+      pool: fake.pool,
+      caller: slowCaller,
+      log: (event) => logs.push(event),
+    });
+    expect(first).toMatchObject({ skipped: false, called: true, failed: 1 });
+    expect(first.error).toBeTruthy();
+    expect(logs).toContainEqual(
+      expect.objectContaining({ level: 'error', event: 'fuel_reconcile_failed' }),
+    );
+
+    const second = await runFuelReconcileCheck({
+      pool: fake.pool,
+      caller: async () => ({ recalculated: 1, retried: 0, frozen: 0, failed: 0 }),
+      log: (event) => logs.push(event),
+    });
+    expect(second).toMatchObject({
+      skipped: false,
+      called: true,
+      recalculated: 1,
+      failed: 0,
+      error: null,
+    });
+  });
+
   it('un fallo de la API se registra y deja la cola para el siguiente ciclo', async () => {
     const fake = createFakePool();
     const logs: Array<Record<string, unknown>> = [];

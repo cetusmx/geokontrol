@@ -283,6 +283,17 @@ export interface FuelGapRouteAdapter {
   }>;
 }
 
+/**
+ * Señal de presupuesto agotado durante la estimación de huecos: no es un
+ * fallo de OSRM y debe abortar el tramo sin escribir (`AD-56`).
+ */
+export class FuelRouteDeadlineError extends Error {
+  constructor() {
+    super('Presupuesto de reconciliación de combustible agotado.');
+    this.name = 'FuelRouteDeadlineError';
+  }
+}
+
 export interface FuelGapCacheWrite {
   fromPointId: string;
   fromOriginTime: Date;
@@ -444,7 +455,8 @@ export async function computePieceDistance(
       });
       outcome = result.outcome;
       distanceMeters = result.distanceMeters;
-    } catch {
+    } catch (error) {
+      if (error instanceof FuelRouteDeadlineError) throw error;
       outcome = 'ruteo_no_disponible';
       distanceMeters = null;
     }

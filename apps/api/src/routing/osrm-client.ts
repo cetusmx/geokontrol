@@ -176,7 +176,14 @@ export function createOsrmClient(options: OsrmClientOptions) {
   }
 
   return {
-    async route(params: OsrmRouteParams): Promise<OsrmRouteResult> {
+    async route(
+      params: OsrmRouteParams,
+      routeOptions: { timeoutMs?: number } = {},
+    ): Promise<OsrmRouteResult> {
+      const timeoutMs =
+        routeOptions.timeoutMs !== undefined && routeOptions.timeoutMs > 0
+          ? Math.min(options.timeoutMs, routeOptions.timeoutMs)
+          : options.timeoutMs;
       const url =
         `${baseUrl}/route/v1/driving/` +
         `${params.originLng},${params.originLat};${params.destLng},${params.destLat}` +
@@ -184,7 +191,7 @@ export function createOsrmClient(options: OsrmClientOptions) {
         `&radiuses=${options.originSnapRadiusM};${options.destSnapRadiusM}`;
 
       const controller = new AbortController();
-      const timer = setTimeout(() => controller.abort(), options.timeoutMs);
+      const timer = setTimeout(() => controller.abort(), timeoutMs);
 
       let response: Response;
       let body: OsrmRawResponse | null = null;
@@ -208,7 +215,7 @@ export function createOsrmClient(options: OsrmClientOptions) {
             httpStatus: null,
             incidentDetail: {
               reason: isAbort ? 'timeout' : 'network_error',
-              timeoutMs: options.timeoutMs,
+              timeoutMs,
               error: err instanceof Error ? err.message : String(err),
             },
           };
@@ -231,7 +238,7 @@ export function createOsrmClient(options: OsrmClientOptions) {
             incidentDetail: isAbort
               ? {
                   reason: 'timeout',
-                  timeoutMs: options.timeoutMs,
+                  timeoutMs,
                   httpStatus: response.status,
                   error: err instanceof Error ? err.message : String(err),
                 }

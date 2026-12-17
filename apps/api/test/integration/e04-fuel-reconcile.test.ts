@@ -2,6 +2,7 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import type { FastifyInstance } from 'fastify';
 import type { Pool } from 'pg';
 import {
+  FUEL_RECONCILE_SERVER_LOCK_KEY,
   formatFuelDecimalCents,
   parseFuelDecimalCents,
   type FuelLoadDetail,
@@ -299,6 +300,29 @@ describe.skipIf(!TEST_DB_URL)(
          ) VALUES ($1, $2, 'completa', 0, 0, 0, 0, 0, 0)`,
         [segmentId, tripId],
       );
+    }
+
+    async function insertGappedSegment(
+      code: string,
+      offsetHours: number,
+    ): Promise<{ unitId: string; segmentId: string; tripId: string }> {
+      const unitId = await makeUnit(code);
+      const base = futureBase(offsetHours);
+      const segmentId = await insertPastLoadsAndSegment({
+        unitId,
+        openedAt: at(base, 0),
+        closedAt: at(base, 120),
+      });
+      const tripId = await insertTrip({
+        unitId,
+        startedAt: at(base, 10),
+        closedAt: at(base, 100),
+      });
+      await insertVerdict(tripId, 'incompleto');
+      for (const minute of [10, 30, 50, 70, 90]) {
+        await addPoint(unitId, at(base, minute), 21.1 + minute / 10_000);
+      }
+      return { unitId, segmentId, tripId };
     }
 
     it('un viaje incompleto estima el hueco con OSRM, excluye la cuerda y guarda caché', async () => {
@@ -1726,6 +1750,424 @@ describe.skipIf(!TEST_DB_URL)(
         [otherUnitSeg],
       );
       expect(otherRow.rows).toEqual([{ reason: 'punto_atrasado', attempts: 0 }]);
+    });
+
+    it('single-flight: con OSRM lento solo el primer ciclo toma el lock y el segundo responde ceros sin tocar cola ni congelar (AD-56)', async () => {
+      const { segmentId } = await insertGappedSegment('R-LCK1', 30);
+      const freezeUnit = await makeUnit('R-LCK2');
+      const now = Date.now();
+      const freezeSegment = await insertPastLoadsAndSegment({
+        unitId: freezeUnit,
+        openedAt: new Date(now - 100 * 3_600_000),
+        closedAt: new Date(now - 90 * 3_600_000),
+      });
+
+      let releaseOsrm!: () => void;
+      let markStarted!: () => void;
+      const started = new Promise<void>((resolve) => {
+        markStarted = resolve;
+      });
+      const gate = new Promise<void>((resolve) => {
+        releaseOsrm = resolve;
+      });
+      let calls = 0;
+      env.osrmMockHandler = async () => {
+        calls += 1;
+        markStarted();
+        await gate;
+        return osrmOk(1234);
+      };
+
+      const first = reconcile({ segmentIds: [segmentId], includeFreeze: false });
+      await started;
+      const second = await reconcile({ includeFreeze: true });
+      expect(second.statusCode, second.body).toBe(200);
+      expect(second.json()).toEqual({
+        recalculated: 0,
+        retried: 0,
+        frozen: 0,
+        failed: 0,
+      });
+      expect(calls).toBe(1);
+      const notFrozen = await getSegmentSummary(freezeSegment);
+      expect(notFrozen.frozenAt).toBeNull();
+
+      releaseOsrm();
+      const firstRes = await first;
+      expect(firstRes.statusCode, firstRes.body).toBe(200);
+      expect(firstRes.json()).toMatchObject({ recalculated: 1, retried: 0 });
+      expect((await getSegmentSummary(segmentId)).comparison).not.toBeNull();
+    });
+
+    it('agota el presupuesto interno de 6000 ms abandonando el tramo sin escribir, conserva solicitudes, encola restantes explícitos y congela igual (AD-56)', async () => {
+      const { segmentId: slowSegment } = await insertGappedSegment('R-BUD1', 35);
+      const remaining = await insertGappedSegment('R-BUD2', 40);
+      const freezeUnit = await makeUnit('R-BUD3');
+      const now = Date.now();
+      const freezeSegment = await insertPastLoadsAndSegment({
+        unitId: freezeUnit,
+        openedAt: new Date(now - 120 * 3_600_000),
+        closedAt: new Date(now - 110 * 3_600_000),
+      });
+
+      const oldTime = new Date(now - 3_600_000);
+      await pool.query(
+        `INSERT INTO fuel_segment_recalc_requests (
+           segment_id, reason, requested_at, next_attempt_at, attempts, last_error
+         ) VALUES ($1, 'carga', $2, $2, 2, NULL)`,
+        [slowSegment, oldTime],
+      );
+
+      env.osrmMockHandler = () =>
+        new Promise<Response>((resolve) => {
+          setTimeout(() => resolve(osrmOk(1500)), 2400);
+        });
+
+      const startedAt = Date.now();
+      const res = await reconcile({
+        segmentIds: [slowSegment, remaining.segmentId],
+      });
+      const elapsedMs = Date.now() - startedAt;
+      expect(res.statusCode, res.body).toBe(200);
+      expect(elapsedMs).toBeGreaterThanOrEqual(5500);
+      expect(res.json()).toMatchObject({ recalculated: 0, retried: 0, failed: 0 });
+
+      // El tramo en curso se abandonó sin piezas ni comparación.
+      const pieces = await pool.query(
+        `SELECT 1 FROM fuel_segment_trips WHERE segment_id = $1`,
+        [slowSegment],
+      );
+      expect(pieces.rows).toHaveLength(0);
+      const comparisons = await pool.query(
+        `SELECT 1 FROM fuel_segment_comparisons WHERE segment_id = $1`,
+        [slowSegment],
+      );
+      expect(comparisons.rows).toHaveLength(0);
+      const segRow = await pool.query<{ calculated_at: Date | null }>(
+        `SELECT calculated_at FROM fuel_segments WHERE id = $1`,
+        [slowSegment],
+      );
+      expect(segRow.rows[0]!.calculated_at).toBeNull();
+
+      // La solicitud existente del tramo abandonado se conserva intacta.
+      const preserved = await pool.query<{
+        reason: string;
+        attempts: number;
+        requested_at: Date;
+        next_attempt_at: Date;
+      }>(
+        `SELECT reason, attempts, requested_at, next_attempt_at
+           FROM fuel_segment_recalc_requests WHERE segment_id = $1`,
+        [slowSegment],
+      );
+      expect(preserved.rows).toHaveLength(1);
+      expect(preserved.rows[0]).toMatchObject({ reason: 'carga', attempts: 2 });
+      expect(new Date(preserved.rows[0]!.requested_at).getTime()).toBe(oldTime.getTime());
+
+      // El segmentId explícito restante queda encolado con reintento_osrm y attempts 0.
+      const remainingQueue = await pool.query<{
+        reason: string;
+        attempts: number;
+        last_error: string | null;
+      }>(
+        `SELECT reason, attempts, last_error
+           FROM fuel_segment_recalc_requests WHERE segment_id = $1`,
+        [remaining.segmentId],
+      );
+      expect(remainingQueue.rows).toEqual([
+        { reason: 'reintento_osrm', attempts: 0, last_error: null },
+      ]);
+
+      // El congelamiento corre aunque el presupuesto se haya agotado.
+      expect((await getSegmentSummary(freezeSegment)).frozenAt).not.toBeNull();
+    });
+
+    it('captura con OSRM lento respeta el presupuesto síncrono de 2000 ms y deja la solicitud carga/attempts 0 sin comparación parcial (AD-56)', async () => {
+      const unitId = await makeUnit('R-SYNC1');
+      const base = futureBase(43);
+      const tripId = await insertTrip({
+        unitId,
+        startedAt: at(base, 10),
+        closedAt: at(base, 50),
+      });
+      await insertVerdict(tripId, 'incompleto');
+      await addPoint(unitId, at(base, 10), 21.1);
+      await addPoint(unitId, at(base, 20), 21.11);
+      await addPoint(unitId, at(base, 45), 21.13);
+
+      env.osrmMockHandler = () =>
+        new Promise<Response>((resolve) => {
+          setTimeout(() => resolve(osrmOk(1500)), 2500);
+        });
+
+      const opening = await createLoad({
+        unitId,
+        liters: '20.00',
+        costMxn: '500.00',
+        isFull: true,
+        occurredAt: at(base, 0).toISOString(),
+      });
+      expect(opening.statusCode, opening.body).toBe(201);
+
+      const startedAt = Date.now();
+      const closing = await createLoad({
+        unitId,
+        liters: '20.00',
+        costMxn: '500.00',
+        isFull: true,
+        occurredAt: at(base, 60).toISOString(),
+      });
+      const elapsedMs = Date.now() - startedAt;
+      expect(closing.statusCode, closing.body).toBe(201);
+      expect(elapsedMs).toBeLessThan(2700);
+      const detail = closing.json() as FuelLoadDetail;
+      const segmentId = detail.load.segmentId!;
+      expect(segmentId).toBeTruthy();
+      expect(detail.load.liters).toBe('20.00');
+      expect(detail.segment?.status).toBe('cerrado');
+      expect(detail.segment?.closedAt).not.toBeNull();
+
+      const segmentRow = await pool.query<{
+        calculated_at: Date | null;
+        completeness: string;
+      }>(`SELECT calculated_at, completeness FROM fuel_segments WHERE id = $1`, [segmentId]);
+      expect(segmentRow.rows[0]).toEqual({
+        calculated_at: null,
+        completeness: 'sin_calcular',
+      });
+      const pieces = await pool.query(
+        `SELECT 1 FROM fuel_segment_trips WHERE segment_id = $1`,
+        [segmentId],
+      );
+      expect(pieces.rows).toHaveLength(0);
+      const comparisons = await pool.query(
+        `SELECT 1 FROM fuel_segment_comparisons WHERE segment_id = $1`,
+        [segmentId],
+      );
+      expect(comparisons.rows).toHaveLength(0);
+      const queue = await pool.query<{
+        reason: string;
+        attempts: number;
+        last_error: string | null;
+      }>(
+        `SELECT reason, attempts, last_error
+           FROM fuel_segment_recalc_requests WHERE segment_id = $1`,
+        [segmentId],
+      );
+      expect(queue.rows).toEqual([
+        { reason: 'carga', attempts: 0, last_error: null },
+      ]);
+    });
+
+    it('corrección con el lock del servidor ocupado queda encolada como correccion/attempts 0 y conserva FuelLoadDetail (AD-56)', async () => {
+      env.osrmMockHandler = () => osrmOk(1000);
+      const unitId = await makeUnit('R-SYNC2');
+      const base = futureBase(41);
+      const opening = await createLoad({
+        unitId,
+        liters: '20.00',
+        costMxn: '500.00',
+        isFull: true,
+        occurredAt: at(base, 0).toISOString(),
+      });
+      expect(opening.statusCode, opening.body).toBe(201);
+      const closing = await createLoad({
+        unitId,
+        liters: '20.00',
+        costMxn: '500.00',
+        isFull: true,
+        occurredAt: at(base, 60).toISOString(),
+      });
+      expect(closing.statusCode, closing.body).toBe(201);
+      const closingDetail = closing.json() as FuelLoadDetail;
+      const segmentId = closingDetail.load.segmentId!;
+      const comparisonsBefore = await pool.query<{ count: number }>(
+        `SELECT count(*)::int AS count FROM fuel_segment_comparisons WHERE segment_id = $1`,
+        [segmentId],
+      );
+
+      const lockClient = await pool.connect();
+      try {
+        const locked = await lockClient.query<{ locked: boolean }>(
+          'SELECT pg_try_advisory_lock($1) AS locked',
+          [FUEL_RECONCILE_SERVER_LOCK_KEY],
+        );
+        expect(locked.rows[0]?.locked).toBe(true);
+
+        const patchStartedAt = Date.now();
+        const patched = await app.inject({
+          method: 'PATCH',
+          url: `/api/v1/fuel/loads/${closingDetail.load.id}`,
+          cookies: supervisorCookie,
+          payload: { liters: '21.00' },
+        });
+        expect(patched.statusCode, patched.body).toBe(200);
+        expect(Date.now() - patchStartedAt).toBeLessThan(1500);
+        const patchedDetail = patched.json() as FuelLoadDetail;
+        expect(patchedDetail.load.liters).toBe('21.00');
+        expect(patchedDetail.load.version).toBe(2);
+        expect(patchedDetail.load.segmentId).toBe(segmentId);
+        expect(patchedDetail.segment?.status).toBe('cerrado');
+      } finally {
+        await lockClient
+          .query('SELECT pg_advisory_unlock($1)', [FUEL_RECONCILE_SERVER_LOCK_KEY])
+          .catch(() => undefined);
+        lockClient.release();
+      }
+
+      const comparisonsAfter = await pool.query<{ count: number }>(
+        `SELECT count(*)::int AS count FROM fuel_segment_comparisons WHERE segment_id = $1`,
+        [segmentId],
+      );
+      expect(comparisonsAfter.rows[0]!.count).toBe(comparisonsBefore.rows[0]!.count);
+      const queue = await pool.query<{
+        reason: string;
+        attempts: number;
+        last_error: string | null;
+      }>(
+        `SELECT reason, attempts, last_error
+           FROM fuel_segment_recalc_requests WHERE segment_id = $1`,
+        [segmentId],
+      );
+      expect(queue.rows).toEqual([
+        { reason: 'correccion', attempts: 0, last_error: null },
+      ]);
+    });
+
+    it('corrección con OSRM lento vence el presupuesto síncrono y no agrega comparación parcial (AD-56)', async () => {
+      const unitId = await makeUnit('R-SYNC3');
+      const base = futureBase(44);
+      const tripId = await insertTrip({
+        unitId,
+        startedAt: at(base, 10),
+        closedAt: at(base, 50),
+      });
+      await insertVerdict(tripId, 'incompleto');
+      await addPoint(unitId, at(base, 10), 21.1);
+      await addPoint(unitId, at(base, 20), 21.11);
+      await addPoint(unitId, at(base, 45), 21.13);
+
+      env.osrmMockHandler = () => osrmOk(1200);
+      const opening = await createLoad({
+        unitId,
+        liters: '20.00',
+        costMxn: '500.00',
+        isFull: true,
+        occurredAt: at(base, 0).toISOString(),
+      });
+      expect(opening.statusCode, opening.body).toBe(201);
+      const closing = await createLoad({
+        unitId,
+        liters: '20.00',
+        costMxn: '500.00',
+        isFull: true,
+        occurredAt: at(base, 60).toISOString(),
+      });
+      expect(closing.statusCode, closing.body).toBe(201);
+      const closingDetail = closing.json() as FuelLoadDetail;
+      const segmentId = closingDetail.load.segmentId!;
+      const beforeCount = await pool.query<{ count: number }>(
+        `SELECT count(*)::int AS count FROM fuel_segment_comparisons WHERE segment_id = $1`,
+        [segmentId],
+      );
+      expect(beforeCount.rows[0]!.count).toBeGreaterThanOrEqual(1);
+
+      // Invalida la caché del hueco para forzar la llamada lenta a OSRM.
+      await pool.query(
+        `DELETE FROM fuel_gap_estimates
+          WHERE from_point_id IN (SELECT id FROM telemetry_points WHERE unit_id = $1)`,
+        [unitId],
+      );
+
+      env.osrmMockHandler = () =>
+        new Promise<Response>((resolve) => {
+          setTimeout(() => resolve(osrmOk(1400)), 2500);
+        });
+      const patchStartedAt = Date.now();
+      const patched = await app.inject({
+        method: 'PATCH',
+        url: `/api/v1/fuel/loads/${closingDetail.load.id}`,
+        cookies: supervisorCookie,
+        payload: { liters: '21.00' },
+      });
+      expect(patched.statusCode, patched.body).toBe(200);
+      expect(Date.now() - patchStartedAt).toBeLessThan(2700);
+      const patchedDetail = patched.json() as FuelLoadDetail;
+      expect(patchedDetail.load.liters).toBe('21.00');
+      expect(patchedDetail.load.version).toBe(2);
+
+      const afterCount = await pool.query<{ count: number }>(
+        `SELECT count(*)::int AS count FROM fuel_segment_comparisons WHERE segment_id = $1`,
+        [segmentId],
+      );
+      expect(afterCount.rows[0]!.count).toBe(beforeCount.rows[0]!.count);
+      const queue = await pool.query<{
+        reason: string;
+        attempts: number;
+        last_error: string | null;
+      }>(
+        `SELECT reason, attempts, last_error
+           FROM fuel_segment_recalc_requests WHERE segment_id = $1`,
+        [segmentId],
+      );
+      expect(queue.rows).toEqual([
+        { reason: 'correccion', attempts: 0, last_error: null },
+      ]);
+    });
+
+    it('sin segmentIds el lote vencido conserva intacta su solicitud al agotar el presupuesto interno (AD-56)', async () => {
+      // Aísla la selección del lote: solo la solicitud de este tramo está vencida
+      // y los demás cerrados no congelados ya no son backfill.
+      await pool.query(`DELETE FROM fuel_segment_recalc_requests`);
+      await pool.query(
+        `UPDATE fuel_segments
+            SET calculated_at = now()
+          WHERE status = 'cerrado'
+            AND frozen_at IS NULL
+            AND calculated_at IS NULL`,
+      );
+      const { segmentId } = await insertGappedSegment('R-BAT1', 46);
+      const oldTime = new Date(Date.now() - 2 * 3_600_000);
+      await pool.query(
+        `INSERT INTO fuel_segment_recalc_requests (
+           segment_id, reason, requested_at, next_attempt_at, attempts, last_error
+         ) VALUES ($1, 'carga', $2, $2, 2, NULL)`,
+        [segmentId, oldTime],
+      );
+      env.osrmMockHandler = () =>
+        new Promise<Response>((resolve) => {
+          setTimeout(() => resolve(osrmOk(1600)), 2400);
+        });
+
+      const startedAt = Date.now();
+      const res = await reconcile({});
+      expect(res.statusCode, res.body).toBe(200);
+      expect(Date.now() - startedAt).toBeGreaterThanOrEqual(5500);
+      expect(res.json()).toMatchObject({ recalculated: 0, retried: 0, failed: 0 });
+      const pieces = await pool.query(
+        `SELECT 1 FROM fuel_segment_trips WHERE segment_id = $1`,
+        [segmentId],
+      );
+      expect(pieces.rows).toHaveLength(0);
+      const comparisons = await pool.query(
+        `SELECT 1 FROM fuel_segment_comparisons WHERE segment_id = $1`,
+        [segmentId],
+      );
+      expect(comparisons.rows).toHaveLength(0);
+      const queue = await pool.query<{
+        reason: string;
+        attempts: number;
+        requested_at: Date;
+        next_attempt_at: Date;
+      }>(
+        `SELECT reason, attempts, requested_at, next_attempt_at
+           FROM fuel_segment_recalc_requests WHERE segment_id = $1`,
+        [segmentId],
+      );
+      expect(queue.rows).toHaveLength(1);
+      expect(queue.rows[0]).toMatchObject({ reason: 'carga', attempts: 2 });
+      expect(new Date(queue.rows[0]!.requested_at).getTime()).toBe(oldTime.getTime());
+      expect(new Date(queue.rows[0]!.next_attempt_at).getTime()).toBe(oldTime.getTime());
     });
   },
 );

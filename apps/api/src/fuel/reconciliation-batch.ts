@@ -1,9 +1,11 @@
 import type { Pool } from 'pg';
 import {
   FUEL_RECONCILE_BATCH_SIZE,
+  FUEL_RECONCILE_RUN_BUDGET_MS,
   type ReconcileFuelRequest,
   type ReconcileFuelResponse,
 } from '@geokontrol/core';
+import { FuelRouteDeadlineError } from '@geokontrol/fuel';
 import {
   loadSegmentRowForRecalc,
   readSegmentPieces,
@@ -12,16 +14,29 @@ import {
 } from './reconciliation-read.js';
 import { writeSegmentReconciliation } from './reconciliation-write.js';
 import { freezeEligibleSegments } from './reconciliation-freeze.js';
+import { createFuelBudget, type FuelBudget } from './reconciliation-budget.js';
+import { withFuelReconcileServerLock } from './reconciliation-lock.js';
+
+const DEFAULT_OSRM_TIMEOUT_MS = 3_000;
 
 export async function recalculateSegment(
   pool: Pool,
   segmentId: string,
   osrm: FuelOsrmClient,
-  options: { now?: Date; breaker?: FuelRouteBreaker } = {},
-): Promise<'recalculated' | 'retried' | 'skipped'> {
+  options: {
+    now?: Date;
+    breaker?: FuelRouteBreaker;
+    budget?: FuelBudget;
+    osrmTimeoutMs?: number;
+  } = {},
+): Promise<'recalculated' | 'retried' | 'skipped' | 'abandoned'> {
   const now = options.now ?? new Date();
   const breaker = options.breaker ?? { unavailable: false };
+  const budget = options.budget;
+  const osrmTimeoutMs = options.osrmTimeoutMs ?? DEFAULT_OSRM_TIMEOUT_MS;
   const id = segmentId.toLowerCase();
+
+  if (budget?.expired()) return 'abandoned';
 
   // Marca de tiempo de la base para no borrar una solicitud que llegue
   // mientras se consulta OSRM (se preserva para el siguiente ciclo).
@@ -42,13 +57,23 @@ export async function recalculateSegment(
   const openedMs = openedAt.getTime();
   const closedMs = closedAt.getTime();
 
-  const { pieces, cacheWrites, routeUnavailable } = await readSegmentPieces(pool, {
-    unitId: initial.unit_id,
-    openedAt,
-    closedAt,
-    osrm,
-    breaker,
-  });
+  let readResult: Awaited<ReturnType<typeof readSegmentPieces>>;
+  try {
+    readResult = await readSegmentPieces(pool, {
+      unitId: initial.unit_id,
+      openedAt,
+      closedAt,
+      osrm,
+      breaker,
+      budget,
+      osrmTimeoutMs,
+    });
+  } catch (error) {
+    if (error instanceof FuelRouteDeadlineError) return 'abandoned';
+    throw error;
+  }
+  if (budget?.expired()) return 'abandoned';
+  const { pieces, cacheWrites, routeUnavailable } = readResult;
 
   // Fase de escritura corta: si otro proceso congeló o cambió el tramo, se
   // respeta lo congelado; si las fronteras cambiaron, se abandona para que la
@@ -63,6 +88,7 @@ export async function recalculateSegment(
     routeUnavailable,
     signalSnapshotAt,
     now,
+    budget,
   });
 }
 
@@ -70,6 +96,67 @@ export interface RecalculateSegmentsResult {
   recalculated: number;
   retried: number;
   failed: number;
+  /** IDs no procesados porque se agotó el presupuesto (incluye el abandonado). */
+  unprocessed: string[];
+  /** Tramo en curso que se abandonó sin escribir piezas ni comparación. */
+  abandonedSegmentId: string | null;
+}
+
+export async function enqueueDeferredRecalc(
+  pool: Pool,
+  segmentIds: readonly string[],
+  reason: 'carga' | 'correccion',
+): Promise<void> {
+  const unique = [...new Set(segmentIds.map((id) => id.toLowerCase()))];
+  for (const segmentId of unique) {
+    await upsertRecalcRequest(pool, segmentId, reason, null);
+  }
+}
+
+async function upsertRecalcRequest(
+  pool: Pool,
+  segmentId: string,
+  reason: 'carga' | 'correccion' | 'reintento_osrm',
+  lastError: string | null,
+): Promise<void> {
+  await pool
+    .query(
+      `INSERT INTO fuel_segment_recalc_requests (
+         segment_id, reason, requested_at, next_attempt_at, attempts, last_error
+       )
+       SELECT s.id, $2, now(), now(), 0, $3
+         FROM fuel_segments s
+        WHERE s.id = $1
+          AND s.status = 'cerrado'
+          AND s.frozen_at IS NULL
+       ON CONFLICT (segment_id) DO UPDATE SET
+         reason = EXCLUDED.reason,
+         requested_at = now(),
+         next_attempt_at = now(),
+         attempts = 0,
+         last_error = EXCLUDED.last_error`,
+      [segmentId, reason, lastError],
+    );
+}
+
+async function insertRecalcRequestIfAbsent(
+  pool: Pool,
+  segmentId: string,
+  reason: 'reintento_osrm',
+): Promise<void> {
+  await pool
+    .query(
+      `INSERT INTO fuel_segment_recalc_requests (
+         segment_id, reason, requested_at, next_attempt_at, attempts, last_error
+       )
+       SELECT s.id, $2, now(), now(), 0, NULL
+         FROM fuel_segments s
+        WHERE s.id = $1
+          AND s.status = 'cerrado'
+          AND s.frozen_at IS NULL
+       ON CONFLICT (segment_id) DO NOTHING`,
+      [segmentId, reason],
+    );
 }
 
 export async function recalculateSegments(
@@ -80,36 +167,51 @@ export async function recalculateSegments(
     now?: Date;
     breaker?: FuelRouteBreaker;
     failureReason?: 'carga' | 'correccion';
+    budget?: FuelBudget;
+    osrmTimeoutMs?: number;
   } = {},
 ): Promise<RecalculateSegmentsResult> {
-  const result: RecalculateSegmentsResult = { recalculated: 0, retried: 0, failed: 0 };
+  const result: RecalculateSegmentsResult = {
+    recalculated: 0,
+    retried: 0,
+    failed: 0,
+    unprocessed: [],
+    abandonedSegmentId: null,
+  };
   const breaker = options.breaker ?? { unavailable: false };
   const now = options.now ?? new Date();
+  const budget = options.budget;
   const unique = [...new Set(segmentIds.map((id) => id.toLowerCase()))];
-  for (const segmentId of unique) {
+  for (let index = 0; index < unique.length; index += 1) {
+    const segmentId = unique[index]!;
+    if (budget?.expired()) {
+      result.unprocessed = unique.slice(index);
+      break;
+    }
     try {
-      const outcome = await recalculateSegment(pool, segmentId, osrm, { now, breaker });
+      const outcome = await recalculateSegment(pool, segmentId, osrm, {
+        now,
+        breaker,
+        budget,
+        osrmTimeoutMs: options.osrmTimeoutMs,
+      });
       if (outcome === 'recalculated') result.recalculated += 1;
       else if (outcome === 'retried') result.retried += 1;
+      else if (outcome === 'abandoned') {
+        result.abandonedSegmentId = segmentId;
+        result.unprocessed = unique.slice(index);
+        break;
+      }
     } catch {
       result.failed += 1;
       if (options.failureReason !== undefined) {
-        await pool
-          .query(
-            `INSERT INTO fuel_segment_recalc_requests (
-               segment_id, reason, requested_at, next_attempt_at, attempts, last_error
-             )
-             VALUES ($1, $2, now(), now(), 0, 'recalculo_fallido')
-             ON CONFLICT (segment_id) DO UPDATE SET
-               reason = EXCLUDED.reason,
-               requested_at = now(),
-               next_attempt_at = now(),
-               attempts = 0,
-               last_error = EXCLUDED.last_error`,
-            [segmentId, options.failureReason],
-          )
-          .catch(() => undefined);
+        await upsertRecalcRequest(pool, segmentId, options.failureReason, 'recalculo_fallido');
       }
+    }
+  }
+  if (options.failureReason !== undefined && result.unprocessed.length > 0) {
+    for (const segmentId of result.unprocessed) {
+      await upsertRecalcRequest(pool, segmentId, options.failureReason, null);
     }
   }
   return result;
@@ -150,30 +252,67 @@ export async function reconcileFuel(
   osrm: FuelOsrmClient,
   request: ReconcileFuelRequest,
   now = new Date(),
+  options: { budgetMs?: number; osrmTimeoutMs?: number } = {},
 ): Promise<ReconcileFuelResponse> {
-  const breaker: FuelRouteBreaker = { unavailable: false };
-  let segmentIds: string[];
-  if (request.segmentIds !== undefined && request.segmentIds.length > 0) {
-    segmentIds = [...new Set(request.segmentIds.map((id) => id.toLowerCase()))];
-  } else {
-    segmentIds = await selectReconcileBatch(pool, now);
-  }
-
-  const recalculated = await recalculateSegments(pool, segmentIds, osrm, {
-    now,
-    breaker,
-  });
-  let frozen = 0;
-  let freezeFailed = 0;
-  if (request.includeFreeze !== false) {
-    const freezeResult = await freezeEligibleSegments(pool, now);
-    frozen = freezeResult.frozen;
-    freezeFailed = freezeResult.failed;
-  }
-  return {
-    recalculated: recalculated.recalculated,
-    retried: recalculated.retried,
-    frozen,
-    failed: recalculated.failed + freezeFailed,
+  const zero: ReconcileFuelResponse = {
+    recalculated: 0,
+    retried: 0,
+    frozen: 0,
+    failed: 0,
   };
+  return withFuelReconcileServerLock(
+    pool,
+    () => zero,
+    async () => {
+      const budget = createFuelBudget(
+        options.budgetMs ?? FUEL_RECONCILE_RUN_BUDGET_MS,
+        Date.now(),
+      );
+      const breaker: FuelRouteBreaker = { unavailable: false };
+      const explicit = request.segmentIds !== undefined && request.segmentIds.length > 0;
+      let segmentIds: string[];
+      if (explicit) {
+        segmentIds = [...new Set(request.segmentIds!.map((id) => id.toLowerCase()))];
+      } else {
+        segmentIds = await selectReconcileBatch(pool, now);
+      }
+
+      const recalculated = await recalculateSegments(pool, segmentIds, osrm, {
+        now,
+        breaker,
+        budget,
+        osrmTimeoutMs: options.osrmTimeoutMs,
+      });
+
+      if (explicit && recalculated.unprocessed.length > 0) {
+        const abandoned = recalculated.abandonedSegmentId;
+        const remaining = abandoned === null
+          ? recalculated.unprocessed
+          : recalculated.unprocessed.slice(1);
+        if (abandoned !== null) {
+          // El tramo en curso se abandona sin escribir: su solicitud previa,
+          // si existe, se conserva intacta; si no tenía fila, se deja una
+          // solicitud de reintento para el siguiente ciclo.
+          await insertRecalcRequestIfAbsent(pool, abandoned, 'reintento_osrm');
+        }
+        for (const segmentId of remaining) {
+          await upsertRecalcRequest(pool, segmentId, 'reintento_osrm', null);
+        }
+      }
+
+      let frozen = 0;
+      let freezeFailed = 0;
+      if (request.includeFreeze !== false) {
+        const freezeResult = await freezeEligibleSegments(pool, now);
+        frozen = freezeResult.frozen;
+        freezeFailed = freezeResult.failed;
+      }
+      return {
+        recalculated: recalculated.recalculated,
+        retried: recalculated.retried,
+        frozen,
+        failed: recalculated.failed + freezeFailed,
+      };
+    },
+  );
 }

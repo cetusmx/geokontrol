@@ -9,6 +9,7 @@ import {
   computePieceDistance,
   detectTripGaps,
   fuelGapPairKey,
+  FuelRouteDeadlineError,
   type DetectedTripGap,
   type FuelGapCacheEntry,
   type FuelGapCacheWrite,
@@ -19,9 +20,13 @@ import {
 import { PHONE_MATCH_SECONDS } from '@geokontrol/telemetry';
 import type { OsrmRouteParams, OsrmRouteResult } from '../routing/osrm-client.js';
 import type { DbClient } from '../db.js';
+import type { FuelBudget } from './reconciliation-budget.js';
 
 export interface FuelOsrmClient {
-  route(params: OsrmRouteParams): Promise<Pick<OsrmRouteResult, 'outcome' | 'distanceMeters'>>;
+  route(
+    params: OsrmRouteParams,
+    options?: { timeoutMs?: number },
+  ): Promise<Pick<OsrmRouteResult, 'outcome' | 'distanceMeters'>>;
 }
 
 export interface FuelRouteBreaker {
@@ -90,17 +95,64 @@ export interface ComputedPiece {
 function createRouteAdapter(
   osrm: FuelOsrmClient,
   breaker: FuelRouteBreaker,
+  budget: FuelBudget | undefined,
+  osrmTimeoutMs: number,
 ): FuelGapRouteAdapter {
   return {
     async route(input) {
       if (breaker.unavailable) {
         return { outcome: 'ruteo_no_disponible', distanceMeters: null };
       }
+      if (budget?.expired()) throw new FuelRouteDeadlineError();
+      const remainingMs = budget?.remainingMs();
+      if (remainingMs !== undefined && remainingMs <= 0) {
+        throw new FuelRouteDeadlineError();
+      }
       try {
-        const result = await osrm.route(input);
+        const timeoutMs =
+          remainingMs === undefined ? osrmTimeoutMs : Math.min(osrmTimeoutMs, remainingMs);
+        const deadlineConstrained = remainingMs !== undefined && remainingMs <= osrmTimeoutMs;
+        const callStartedAt = Date.now();
+        const result = await new Promise<
+          Awaited<ReturnType<FuelOsrmClient['route']>>
+        >((resolve, reject) => {
+          let settled = false;
+          const timer = setTimeout(() => {
+            if (settled) return;
+            settled = true;
+            if (deadlineConstrained) reject(new FuelRouteDeadlineError());
+            else resolve({ outcome: 'ruteo_no_disponible', distanceMeters: null });
+          }, timeoutMs);
+          osrm.route(input, { timeoutMs }).then(
+            (value) => {
+              if (settled) return;
+              settled = true;
+              clearTimeout(timer);
+              resolve(value);
+            },
+            (error: unknown) => {
+              if (settled) return;
+              settled = true;
+              clearTimeout(timer);
+              reject(error);
+            },
+          );
+        });
+        if (budget?.expired()) throw new FuelRouteDeadlineError();
+        if (
+          result.outcome === 'ruteo_no_disponible' &&
+          deadlineConstrained &&
+          Date.now() - callStartedAt >= Math.max(0, timeoutMs - 25)
+        ) {
+          // La llamada consumió el resto del presupuesto: no es un fallo de
+          // OSRM que deba escribirse como comparación incompleta.
+          throw new FuelRouteDeadlineError();
+        }
         if (result.outcome === 'ruteo_no_disponible') breaker.unavailable = true;
         return { outcome: result.outcome, distanceMeters: result.distanceMeters };
-      } catch {
+      } catch (error) {
+        if (error instanceof FuelRouteDeadlineError) throw error;
+        if (budget?.expired()) throw new FuelRouteDeadlineError();
         breaker.unavailable = true;
         return { outcome: 'ruteo_no_disponible', distanceMeters: null };
       }
@@ -189,13 +241,15 @@ export async function readSegmentPieces(
     closedAt: Date;
     osrm: FuelOsrmClient;
     breaker: FuelRouteBreaker;
+    budget?: FuelBudget;
+    osrmTimeoutMs: number;
   },
 ): Promise<{
   pieces: ComputedPiece[];
   cacheWrites: Map<string, FuelGapCacheWrite>;
   routeUnavailable: boolean;
 }> {
-  const { unitId, openedAt, closedAt, osrm, breaker } = input;
+  const { unitId, openedAt, closedAt, osrm, breaker, budget, osrmTimeoutMs } = input;
   const openedMs = openedAt.getTime();
   const closedMs = closedAt.getTime();
 
@@ -218,7 +272,7 @@ export async function readSegmentPieces(
   const pieces: ComputedPiece[] = [];
   const cacheWrites = new Map<string, FuelGapCacheWrite>();
   let routeUnavailable = false;
-  const adapter = createRouteAdapter(osrm, breaker);
+  const adapter = createRouteAdapter(osrm, breaker, budget, osrmTimeoutMs);
 
   for (const trip of tripsRes.rows) {
     if (trip.started_at === null) continue;
