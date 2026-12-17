@@ -366,3 +366,7 @@
   summary: Hacer independiente de la hora local la prueba E02-S5 `edita paradas y salida con una versión nueva y bloquea la edición tras el arranque` (`apps/api/test/dispatch-trips.test.ts`), que usa `departureAt = Date.now() + 30 min` y choca con el cambio de día local cuando se ejecuta pasadas las ~23:30.
   evidence: En la corrida de API del 2026-12-15 a las 23:44–23:47 hora local falló con 409 (antes había pasado en la corrida de las 23:10); junto con la prueba E05 dependiente de la hora, deja roja la suite nocturna por causas ajenas a E04-S4. AGENTS ya documenta el fallo de reloj antes de ~12:20; este es el mismo patrón al cruzar la medianoche local y no se corrigió por quedar fuera del alcance de esta historia.
   resolved: 2026-12-16 — E02-S5 fija la salida tarde a `now() - 25 min` sin mover la fecha operativa y `dispatch-trips` elige la salida dentro del día operativo del viaje; pasó en la suite completa de API 347/347 (story-pruebas-de-api-independientes-de-la-hora-local.md).
+
+- source_plan: `_bmad-output/backlog/story-endurecer-vista-global-y-detalle-de-tramo-de-combustible.md`
+  summary: Sincronizar en UX el texto de «Limpiar filtros» de Vista global para que vuelva a los últimos 30 días locales (AD-58) en lugar de consultar todo el histórico.
+  evidence: Decisión del dueño del 2026-12-16 registrada en AD-58 y en la historia `story-endurecer-vista-global-y-detalle-de-tramo-de-combustible.md`; pendiente de que Sally actualice `ux-epic-combustible/EXPERIENCE.md` y el mockup; el cambio de comportamiento y su prueba web van en ese ticket.
