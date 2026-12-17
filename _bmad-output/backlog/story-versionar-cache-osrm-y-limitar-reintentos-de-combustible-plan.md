@@ -3,7 +3,7 @@ title: 'Versionar la caché de OSRM y limitar los reintentos de combustible'
 type: feature
 ticket: 'story-versionar-cache-osrm-y-limitar-reintentos-de-combustible'
 created: '2026-12-16'
-status: built
+status: done
 baseline_revision: '19513e84a8a0ec184bf711701363983ff10f0282'
 route: full
 route_source: auto
