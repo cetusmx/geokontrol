@@ -51,6 +51,16 @@ RETURNS VOID
 LANGUAGE plpgsql
 AS $$
 BEGIN
+  -- Solo los viajes terminales tienen resumen consultable; las señales de
+  -- combustible o veredicto de un viaje abierto no crean filas huérfanas.
+  IF NOT EXISTS (
+    SELECT 1 FROM trips t
+     WHERE t.id = p_trip_id
+       AND t.status IN ('cerrado', 'cancelado')
+  ) THEN
+    RETURN;
+  END IF;
+
   INSERT INTO analysis_trip_summaries (
     trip_id, status, requested_at, requested_reason, request_version,
     started_at, started_version, next_attempt_at, last_error

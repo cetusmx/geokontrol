@@ -64,6 +64,10 @@ export async function analysisRoutes(
         response: { 200: ReconcileAnalysisResponseSchema },
       },
     },
-    async (request) => reconcileAnalysis(options.pool, request.body ?? {}),
+    async (request) =>
+      reconcileAnalysis(options.pool, request.body ?? {}, {
+        appTimezone: options.appTimezone,
+        env: process.env,
+      }),
   );
 }

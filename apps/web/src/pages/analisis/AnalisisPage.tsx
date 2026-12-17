@@ -98,6 +98,7 @@ export function AnalisisPage() {
 
   const detailSeqRef = useRef(0);
   const listSeqRef = useRef(0);
+  const trackSeqRef = useRef(0);
 
   const activeUnitId = searchParams.get('unitId') ?? '';
   const activeFrom = searchParams.get('from') ?? defaults.from;
@@ -256,6 +257,10 @@ export function AnalisisPage() {
   const activeUnit = units.find((unit) => unit.id === activeUnitId) ?? null;
   const retentionStartDate =
     retention?.startDate ?? computeAnalysisRetention(new Date(), APP_TIMEZONE).startDate;
+  const retentionMonths = retention?.months ?? 36;
+  const retentionPeriodLabel =
+    retentionMonths === 36 ? '3 años' : `${retentionMonths} meses`;
+  const retentionMessage = `La fecha está fuera de la retención de ${retentionPeriodLabel}. Puedes consultar desde el ${retentionStartDate}.`;
 
   const validateDates = (
     fromValue: string,
@@ -270,7 +275,14 @@ export function AnalisisPage() {
       };
     }
     if (!isValidCalendarDate(fromValue) || !isValidCalendarDate(toValue)) {
-      return { message: 'La fecha no es válida.', fields: { from: 'La fecha no es válida.' } };
+      const message = 'La fecha no es válida.';
+      return {
+        message,
+        fields: {
+          ...(!isValidCalendarDate(fromValue) ? { from: message } : {}),
+          ...(!isValidCalendarDate(toValue) ? { to: message } : {}),
+        },
+      };
     }
     if (fromValue > today || toValue > today) {
       const message = 'La fecha no puede ser futura.';
@@ -286,13 +298,14 @@ export function AnalisisPage() {
       const message = 'La fecha Desde no puede ser posterior a Hasta.';
       return { message, fields: { from: message, to: message } };
     }
-    if (fromValue < retentionStartDate) {
-      const message = `La fecha está fuera de la retención de 3 años. Puedes consultar desde el ${retentionStartDate}.`;
-      return { message, fields: { from: message } };
-    }
-    if (toValue < retentionStartDate) {
-      const message = `La fecha está fuera de la retención de 3 años. Puedes consultar desde el ${retentionStartDate}.`;
-      return { message, fields: { to: message } };
+    if (fromValue < retentionStartDate || toValue < retentionStartDate) {
+      return {
+        message: retentionMessage,
+        fields: {
+          ...(fromValue < retentionStartDate ? { from: retentionMessage } : {}),
+          ...(toValue < retentionStartDate ? { to: retentionMessage } : {}),
+        },
+      };
     }
     return null;
   };
@@ -339,7 +352,7 @@ export function AnalisisPage() {
         fields.date = 'La fecha no puede ser futura.';
         message = fields.date;
       } else if (dateValue < retentionStartDate) {
-        fields.date = `La fecha está fuera de la retención de 3 años. Puedes consultar desde el ${retentionStartDate}.`;
+        fields.date = retentionMessage;
         message = fields.date;
       }
       if (message) error = { message, fields };
@@ -419,10 +432,11 @@ export function AnalisisPage() {
         setDetail(response);
       } catch (error) {
         if (detailSeqRef.current !== seq) return;
-        setDetail(null);
         if (error instanceof ApiError && error.status === 404) {
+          setDetail(null);
           setDetailNotFound('not_found');
         } else if (error instanceof ApiError && error.status === 409) {
+          setDetail(null);
           setDetailNotFound('not_past');
         } else {
           setDetailError('No se pudo cargar el resumen del viaje.');
@@ -469,21 +483,26 @@ export function AnalisisPage() {
     !('cancelled' in detail.summary);
 
   const loadTrack = useCallback(async (tripId: string) => {
+    const seq = trackSeqRef.current + 1;
+    trackSeqRef.current = seq;
     setTrackLoading(true);
     setTrackError(null);
     try {
       const response = await api.getTripTrack(tripId);
+      if (trackSeqRef.current !== seq || response.tripId !== tripId) return;
       setTrack(response);
     } catch {
+      if (trackSeqRef.current !== seq) return;
       setTrack(null);
       setTrackError('No se pudo cargar la trayectoria del viaje.');
     } finally {
-      setTrackLoading(false);
+      if (trackSeqRef.current === seq) setTrackLoading(false);
     }
   }, []);
 
   useEffect(() => {
     if (!detailNormalReady || detail === null) {
+      trackSeqRef.current += 1;
       setTrack(null);
       setTrackError(null);
       setTrackLoading(false);
@@ -503,11 +522,11 @@ export function AnalisisPage() {
     setSearchParams(next);
   };
 
-  const closeDetail = () => {
+  const closeDetail = useCallback(() => {
     const next = new URLSearchParams(searchParams);
     next.delete('trip');
     setSearchParams(next);
-  };
+  }, [searchParams, setSearchParams]);
 
   useEffect(() => {
     if (selectedTripId === null) return;
@@ -516,7 +535,7 @@ export function AnalisisPage() {
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  });
+  }, [selectedTripId, closeDetail]);
 
   const selectedTrip =
     detail ?? items.find((item) => item.id === selectedTripId) ?? null;

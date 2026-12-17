@@ -33,11 +33,13 @@ function collectBounds(
   points: LatLng[],
   plannedRoute: Array<{ lat: number; lng: number }>,
   deviationSegments: Array<{ geometry: Array<{ lat: number; lng: number }> }>,
+  extraPoints: LatLng[] = [],
 ): { minLat: number; maxLat: number; minLng: number; maxLng: number } {
   const all = [
     ...points,
     ...plannedRoute,
     ...deviationSegments.flatMap((segment) => segment.geometry),
+    ...extraPoints,
   ];
   if (all.length === 0) {
     return { minLat: 21.0, maxLat: 21.2, minLng: -101.8, maxLng: -101.5 };
@@ -221,10 +223,28 @@ export function TripTrackMap(props: TripTrackMapProps) {
     );
   } else if (detail && summary) {
     const plannedRoute = detail.map?.plannedRoute ?? null;
-    const trackPoints = props.track?.points ?? [];
+    const activeTrack =
+      props.track && props.track.tripId === detail.id ? props.track : null;
+    const trackPoints = activeTrack?.points ?? [];
     const deviationSegments = detail.map?.deviationSegments ?? [];
     const routeGeometry = plannedRoute?.geometry ?? [];
-    const bounds = collectBounds(trackPoints, routeGeometry, deviationSegments);
+    const validTrackPoints = trackPoints.filter((point) => point.valid);
+    const bounds = collectBounds(
+      validTrackPoints.length > 0
+        ? validTrackPoints.map((point) => ({ lat: point.lat, lng: point.lng }))
+        : trackPoints.map((point) => ({ lat: point.lat, lng: point.lng })),
+      routeGeometry,
+      deviationSegments,
+      [
+        ...summary.stops.map((stop) => ({ lat: stop.lat, lng: stop.lng })),
+        ...summary.specialStops
+          .filter(
+            (stop): stop is AnalysisSpecialStop & { lat: number; lng: number } =>
+              stop.lat !== null && stop.lng !== null,
+          )
+          .map((stop) => ({ lat: stop.lat, lng: stop.lng })),
+      ],
+    );
     const hasPoints = trackPoints.length > 0;
     const noRoute = plannedRoute === null;
 

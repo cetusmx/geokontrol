@@ -3,10 +3,15 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import type { FastifyInstance } from 'fastify';
 import type { Pool } from 'pg';
 import {
+  ANALYSIS_RECONCILE_SERVER_LOCK_KEY,
   addCalendarDays,
   getTodayInTimezone,
   dayRangeInTimezone,
 } from '@geokontrol/core';
+import {
+  computeAnalysisSummary,
+  persistAnalysisSummary,
+} from '../../src/analysis/builder.js';
 import {
   TEST_DB_URL,
   addDeliveryStop,
@@ -317,21 +322,31 @@ describe.skipIf(!TEST_DB_URL)(
 
     it('rechaza vendedor y administrador en la API de análisis y permite dueño/supervisor', async () => {
       for (const cookie of [vendorCookie, adminCookie]) {
-        const res = await app.inject({
-          method: 'GET',
-          url: '/api/v1/analysis/trips',
-          cookies: cookieFor(cookie),
-        });
-        expect(res.statusCode).toBe(403);
-        expect(res.json()).toMatchObject({ code: 'FORBIDDEN' });
+        for (const url of [
+          '/api/v1/analysis/trips',
+          `/api/v1/analysis/trips/${closedTripId}`,
+        ]) {
+          const res = await app.inject({
+            method: 'GET',
+            url,
+            cookies: cookieFor(cookie),
+          });
+          expect(res.statusCode).toBe(403);
+          expect(res.json()).toMatchObject({ code: 'FORBIDDEN' });
+        }
       }
       for (const cookie of [supervisorCookie, ownerCookie]) {
-        const res = await app.inject({
-          method: 'GET',
-          url: '/api/v1/analysis/trips',
-          cookies: cookieFor(cookie),
-        });
-        expect(res.statusCode).toBe(200);
+        for (const url of [
+          '/api/v1/analysis/trips',
+          `/api/v1/analysis/trips/${closedTripId}`,
+        ]) {
+          const res = await app.inject({
+            method: 'GET',
+            url,
+            cookies: cookieFor(cookie),
+          });
+          expect(res.statusCode).toBe(200);
+        }
       }
     });
 
@@ -379,7 +394,14 @@ describe.skipIf(!TEST_DB_URL)(
         cookies: cookieFor(supervisorCookie),
       });
       expect(older.statusCode).toBe(200);
-      expect(older.json().items.every((item: { operationalDate: string }) => item.operationalDate <= addCalendarDays(day, -6))).toBeTypeOf('boolean');
+      expect(
+        older
+          .json()
+          .items.every(
+            (item: { operationalDate: string }) =>
+              item.operationalDate <= addCalendarDays(day, -6),
+          ),
+      ).toBe(true);
       expect(older.json().items.map((item: { id: string }) => item.id)).toEqual([oldTripId]);
 
       const page1 = await app.inject({
@@ -456,6 +478,39 @@ describe.skipIf(!TEST_DB_URL)(
       });
       expect(badCursor.statusCode).toBe(400);
       expect(badCursor.json().fields.cursor).toBeTruthy();
+
+      const mixed = await app.inject({
+        method: 'GET',
+        url: `/api/v1/analysis/trips?date=${day}&unitId=${unitId}&from=${day}&to=${day}`,
+        cookies: cookieFor(ownerCookie),
+      });
+      expect(mixed.statusCode).toBe(400);
+      expect(mixed.json().fields.date).toBeTruthy();
+
+      const missingUnit = await app.inject({
+        method: 'GET',
+        url: `/api/v1/analysis/trips?date=${day}`,
+        cookies: cookieFor(ownerCookie),
+      });
+      expect(missingUnit.statusCode).toBe(400);
+      expect(missingUnit.json().fields.unitId).toBeTruthy();
+
+      const oneSided = await app.inject({
+        method: 'GET',
+        url: `/api/v1/analysis/trips?from=${day}`,
+        cookies: cookieFor(ownerCookie),
+      });
+      expect(oneSided.statusCode).toBe(400);
+      expect(oneSided.json().fields.from).toBeTruthy();
+      expect(oneSided.json().fields.to).toBeTruthy();
+
+      const foreignCursor = await app.inject({
+        method: 'GET',
+        url: `/api/v1/analysis/trips?unitId=${unitEmptyId}&date=${day}&cursor=${closedTripId}`,
+        cookies: cookieFor(ownerCookie),
+      });
+      expect(foreignCursor.statusCode).toBe(400);
+      expect(foreignCursor.json().fields.cursor).toBeTruthy();
     });
 
     it('rechaza viaje inexistente con 404 y abierto con 409 TRIP_NOT_PAST', async () => {
@@ -661,6 +716,126 @@ describe.skipIf(!TEST_DB_URL)(
         payload: { includeBackfill: false },
       });
       expect(internalNoToken.statusCode).toBe(401);
+    });
+
+    it('no encola viajes abiertos, reintenta fallos con backoff y respeta el lock de servidor', async () => {
+      await insertVerdict(openTripId, 'completo');
+      const openSummary = await pool.query<{ trip_id: string }>(
+        `SELECT trip_id FROM analysis_trip_summaries WHERE trip_id = $1`,
+        [openTripId],
+      );
+      expect(openSummary.rows).toHaveLength(0);
+
+      await pool.query(
+        `INSERT INTO analysis_trip_summaries (
+           trip_id, status, requested_at, requested_reason, request_version,
+           next_attempt_at, calculator_version
+         )
+         VALUES ($1, 'pendiente', now() - interval '1 minute', 'backfill', 1,
+                 now() - interval '1 minute', 1)`,
+        [openTripId],
+      );
+      const failure = await app.inject({
+        method: 'POST',
+        url: '/api/v1/internal/analysis/reconcile',
+        headers: { 'x-internal-token': 'itest-internal-token' },
+        payload: { tripIds: [openTripId] },
+      });
+      expect(failure.statusCode).toBe(200);
+      expect(failure.json()).toMatchObject({ processed: 0, failed: 1 });
+
+      const failedRow = await pool.query<{
+        status: string;
+        attempts: number;
+        last_error: string | null;
+        remaining_ms: string;
+      }>(
+        `SELECT status, attempts, last_error,
+                (extract(epoch from (next_attempt_at - now())) * 1000)::text AS remaining_ms
+           FROM analysis_trip_summaries
+          WHERE trip_id = $1`,
+        [openTripId],
+      );
+      expect(failedRow.rows[0]).toMatchObject({
+        status: 'pendiente',
+        attempts: 1,
+        last_error: expect.any(String),
+      });
+      expect(Number(failedRow.rows[0]!.remaining_ms)).toBeGreaterThan(14 * 60_000);
+      await pool.query(`DELETE FROM analysis_trip_summaries WHERE trip_id = $1`, [openTripId]);
+
+      const lockClient = await pool.connect();
+      try {
+        await lockClient.query('SELECT pg_advisory_lock($1)', [
+          ANALYSIS_RECONCILE_SERVER_LOCK_KEY,
+        ]);
+        const busy = await app.inject({
+          method: 'POST',
+          url: '/api/v1/internal/analysis/reconcile',
+          headers: { 'x-internal-token': 'itest-internal-token' },
+          payload: { includeBackfill: false },
+        });
+        expect(busy.statusCode).toBe(200);
+        expect(busy.json()).toEqual({
+          processed: 0,
+          remaining: 0,
+          failed: 0,
+          backfillEnqueued: 0,
+        });
+      } finally {
+        await lockClient
+          .query('SELECT pg_advisory_unlock($1)', [ANALYSIS_RECONCILE_SERVER_LOCK_KEY])
+          .catch(() => undefined);
+        lockClient.release();
+      }
+    });
+
+    it('conserva content congelado al reconciliar y deja pendiente si cambia request_version', async () => {
+      const before = await pool.query<{ content: Record<string, unknown> }>(
+        `SELECT content FROM analysis_trip_summaries WHERE trip_id = $1`,
+        [closedTripId],
+      );
+      expect(before.rows[0]?.content).toBeTruthy();
+      await pool.query(
+        `UPDATE analysis_trip_summaries
+            SET content_frozen_at = now()
+          WHERE trip_id = $1`,
+        [closedTripId],
+      );
+      await pool.query(
+        `UPDATE trips
+            SET planned_return_at = planned_return_at + interval '10 minutes'
+          WHERE id = $1`,
+        [closedTripId],
+      );
+      const reconcile = await app.inject({
+        method: 'POST',
+        url: '/api/v1/internal/analysis/reconcile',
+        headers: { 'x-internal-token': 'itest-internal-token' },
+        payload: { tripIds: [closedTripId] },
+      });
+      expect(reconcile.statusCode).toBe(200);
+      expect(reconcile.json()).toMatchObject({ processed: 1, failed: 0 });
+      const after = await pool.query<{ content: Record<string, unknown>; status: string }>(
+        `SELECT content, status FROM analysis_trip_summaries WHERE trip_id = $1`,
+        [closedTripId],
+      );
+      expect(after.rows[0]?.status).toBe('listo');
+      expect(after.rows[0]?.content).toEqual(before.rows[0]?.content);
+
+      const computed = await computeAnalysisSummary(pool, closedTripId);
+      expect(computed).not.toBeNull();
+      await pool.query(
+        `UPDATE analysis_trip_summaries
+            SET status = 'pendiente', request_version = request_version + 1
+          WHERE trip_id = $1`,
+        [closedTripId],
+      );
+      const versioned = await persistAnalysisSummary(pool, computed!, {
+        startedVersion: '1',
+        now: new Date(),
+      });
+      expect(versioned).toBe('pendiente');
     });
   },
 );

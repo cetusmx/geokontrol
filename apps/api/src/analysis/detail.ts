@@ -11,7 +11,7 @@ import {
   type AnalysisSummaryPayload,
   type AnalysisTripDetail,
 } from '@geokontrol/core';
-import { analysisReason } from '@geokontrol/analysis';
+import { analysisReason, computeFreeze } from '@geokontrol/analysis';
 import { withRepeatableReadReadOnly, type DbClient } from '../db.js';
 import {
   ANALYSIS_TRIP_SELECT,
@@ -44,6 +44,7 @@ function parseGeometry(raw: unknown): Array<{ lat: number; lng: number }> {
 async function loadPlannedRoute(
   client: DbClient,
   routeVersionId: string | null,
+  tripId: string,
 ): Promise<AnalysisMapPlannedRoute | null> {
   if (routeVersionId === null) return null;
   const res = await client.query<{
@@ -55,8 +56,8 @@ async function loadPlannedRoute(
   }>(
     `SELECT version, geometry, total_duration_seconds, total_distance_meters, computed_at
        FROM trip_planned_routes
-      WHERE id = $1`,
-    [routeVersionId],
+      WHERE id = $1 AND trip_id = $2`,
+    [routeVersionId, tripId],
   );
   const row = res.rows[0];
   if (!row) return null;
@@ -74,15 +75,25 @@ async function loadPlannedRoute(
 function normalizeSummary(
   content: Record<string, unknown>,
   fuel: Record<string, unknown>,
-): AnalysisSummaryPayload | ReturnType<typeof AnalysisCancelledSummaryPayloadSchema.parse> {
+):
+  | AnalysisSummaryPayload
+  | ReturnType<typeof AnalysisCancelledSummaryPayloadSchema.parse>
+  | null {
   if (content.cancelled === true) {
-    return AnalysisCancelledSummaryPayloadSchema.parse(content);
+    const parsed = AnalysisCancelledSummaryPayloadSchema.safeParse(content);
+    return parsed.success ? parsed.data : null;
   }
-  return AnalysisSummaryPayloadSchema.parse({
+  const parsed = AnalysisSummaryPayloadSchema.safeParse({
     ...content,
     calculatorVersion: content.calculatorVersion ?? ANALYSIS_SUMMARY_CALCULATOR_VERSION,
     fuel,
   });
+  if (!parsed.success) return null;
+  const summary = parsed.data;
+  return {
+    ...summary,
+    freeze: computeFreeze(summary.verdict, summary.fuel),
+  };
 }
 
 export async function loadAnalysisTripDetail(
@@ -144,10 +155,20 @@ export async function loadAnalysisTripDetail(
     }
 
     const summary = normalizeSummary(content, fuel);
+    if (summary === null) {
+      const reasons: AnalysisReason[] = [analysisReason('resumen_pendiente', 'resumen')];
+      return {
+        ...base,
+        summaryStatus: 'pendiente',
+        summary: null,
+        map: null,
+        reasons,
+      };
+    }
     let map: AnalysisMapBlock | null = null;
     if (!('cancelled' in summary)) {
       const routeVersionId = summary.inputs.routeVersionId;
-      const plannedRoute = await loadPlannedRoute(client, routeVersionId);
+      const plannedRoute = await loadPlannedRoute(client, routeVersionId, tripId);
       map = {
         tripId,
         plannedRoute,

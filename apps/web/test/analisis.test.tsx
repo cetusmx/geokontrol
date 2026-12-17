@@ -466,6 +466,27 @@ describe('Análisis / Planeado contra real (E08-S1)', () => {
     await screen.findByText('Viaje no encontrado');
     expect(screen.getByText('El viaje ya no existe o el enlace no es válido.')).toBeInTheDocument();
     expect(screen.queryByText('Tiempo del viaje')).not.toBeInTheDocument();
+    cleanup();
+    vi.restoreAllMocks();
+
+    renderAt(`/analisis/planeado-contra-real?modo=lista&trip=${missingId}`, 'dueno', {
+      detail: () =>
+        jsonResponse(
+          {
+            code: 'TRIP_NOT_PAST',
+            message:
+              'Este viaje no es un viaje pasado: solo se pueden consultar viajes cerrados o cancelados.',
+          },
+          409,
+        ),
+    });
+    await screen.findByText('Este viaje no es un viaje pasado');
+    expect(
+      screen.getByText(
+        'Solo se pueden consultar viajes cerrados o cancelados. Este viaje sigue abierto.',
+      ),
+    ).toBeInTheDocument();
+    expect(screen.queryByText('Tiempo del viaje')).not.toBeInTheDocument();
   });
 
   it('muestra vacío explícito de jornada con unidad y fecha', async () => {

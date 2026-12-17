@@ -106,6 +106,13 @@ function parseGeometry(raw: unknown): Array<{ lat: number; lng: number }> {
   return result;
 }
 
+interface ExistingSummaryRow {
+  content_frozen_at: Date | string | null;
+  fuel_frozen_at: Date | string | null;
+  content: unknown;
+  fuel: unknown;
+}
+
 export interface AnalysisComputeOptions {
   now?: Date;
   calculatorVersion?: number;
@@ -289,6 +296,111 @@ async function computeCancelledSummary(
   };
 }
 
+function parseStoredFuelBlock(value: unknown): AnalysisFuelBlock | null {
+  const candidate = parseJsonObject(value) ?? value;
+  const parsed = AnalysisFuelBlockSchema.safeParse(candidate);
+  return parsed.success ? parsed.data : null;
+}
+
+async function loadFuelBlock(
+  client: DbClient,
+  trip: AnalysisTripRow,
+  options: { now: Date; verdictComparable: boolean },
+): Promise<AnalysisFuelBlock> {
+  const fuelRes = await client.query<FuelPieceRow>(
+    `SELECT st.segment_id,
+            s.status AS segment_status,
+            s.opened_at,
+            s.closed_at,
+            s.frozen_at AS segment_frozen_at,
+            st.portion,
+            st.attribution_kind,
+            st.distance_observed_m,
+            st.distance_estimated_m,
+            st.distance_m,
+            st.verdict,
+            st.share_ratio,
+            st.liters_attributed,
+            st.cost_mxn_attributed,
+            st.calculated_at,
+            s.completeness AS segment_completeness,
+            s.incomplete_reasons
+       FROM fuel_segment_trips st
+       JOIN fuel_segments s ON s.id = st.segment_id
+      WHERE st.trip_id = $1
+      ORDER BY s.opened_at ASC, st.id ASC`,
+    [trip.id],
+  );
+  const tripStart = trip.started_at ?? trip.planned_departure_at;
+  const tripEnd = trip.closed_at ?? options.now;
+  const recalcRes = await client.query<{ segment_id: string }>(
+    `SELECT r.segment_id
+       FROM fuel_segment_recalc_requests r
+       JOIN fuel_segment_trips st ON st.segment_id = r.segment_id
+      WHERE st.trip_id = $1
+        AND r.dead_lettered_at IS NULL
+     UNION
+     SELECT s.id AS segment_id
+       FROM fuel_segments s
+      WHERE s.unit_id = $2
+        AND s.status = 'cerrado'
+        AND (
+          s.completeness = 'sin_calcular'
+          OR EXISTS (
+            SELECT 1
+              FROM fuel_segment_recalc_requests r2
+             WHERE r2.segment_id = s.id
+               AND r2.dead_lettered_at IS NULL
+          )
+        )
+        AND s.opened_at <= $4::timestamptz
+        AND COALESCE(s.closed_at, $5::timestamptz) >= $3::timestamptz`,
+    [trip.id, trip.unit_id, tripStart, tripEnd, options.now],
+  );
+  const openSegmentRes = await client.query<{ id: string; opened_at: Date | string }>(
+    `SELECT id, opened_at
+       FROM fuel_segments
+      WHERE unit_id = $1 AND status = 'abierto'
+      ORDER BY opened_at DESC
+      LIMIT 1`,
+    [trip.unit_id],
+  );
+  const pieces: FuelPieceInput[] = fuelRes.rows.map((row) => ({
+    segmentId: row.segment_id,
+    segmentStatus: row.segment_status,
+    openedAt: row.opened_at,
+    closedAt: row.closed_at,
+    segmentFrozenAt: row.segment_frozen_at,
+    portion: row.portion,
+    attributionKind: row.attribution_kind,
+    distanceObservedM: Number(row.distance_observed_m),
+    distanceEstimatedM: Number(row.distance_estimated_m),
+    distanceM: Number(row.distance_m),
+    verdict: row.verdict,
+    shareRatio: String(row.share_ratio),
+    litersAttributed: String(row.liters_attributed),
+    costMxnAttributed: String(row.cost_mxn_attributed),
+    calculatedAt: row.calculated_at,
+    segmentCompleteness: row.segment_completeness,
+    segmentIncompleteReasons: parseJsonArray<FuelSegmentReason>(row.incomplete_reasons),
+  }));
+  return shapeFuelAttribution({
+    pieces,
+    recalcPendingSegmentIds: recalcRes.rows.map((row) => row.segment_id),
+    openSegment: openSegmentRes.rows[0]
+      ? { id: openSegmentRes.rows[0].id, openedAt: openSegmentRes.rows[0].opened_at }
+      : null,
+    trip: {
+      startedAt: trip.started_at,
+      closedAt: trip.closed_at,
+      plannedDepartureAt: trip.planned_departure_at,
+      cancelled: false,
+      now: options.now,
+    },
+    verdictComparable: options.verdictComparable,
+  });
+}
+
 export async function computeAnalysisSummary(
   pool: Pool,
   tripId: string,
@@ -307,8 +419,85 @@ export async function computeAnalysisSummary(
     const trip = tripRes.rows[0];
     if (!trip) return null;
     if (trip.status !== 'cerrado' && trip.status !== 'cancelado') return null;
+
+    const existingRes = await client.query<ExistingSummaryRow>(
+      `SELECT content_frozen_at, fuel_frozen_at, content, fuel
+         FROM analysis_trip_summaries
+        WHERE trip_id = $1`,
+      [tripId],
+    );
+    const existing = existingRes.rows[0] ?? null;
+    const storedContent =
+      existing?.content_frozen_at != null ? parseJsonObject(existing.content) : null;
+
     if (trip.status === 'cancelado') {
-      return computeCancelledSummary(client, trip, { now, calculatorVersion });
+      if (existing?.content_frozen_at != null && storedContent?.cancelled === true) {
+        const parsedCancelled = AnalysisCancelledSummaryPayloadSchema.safeParse(storedContent);
+        if (parsedCancelled.success) {
+          const storedFuel = parseStoredFuelBlock(existing.fuel);
+          const fuel =
+            storedFuel ??
+            shapeFuelAttribution({
+              pieces: [],
+              recalcPendingSegmentIds: [],
+              openSegment: null,
+              trip: {
+                startedAt: trip.started_at,
+                closedAt: trip.closed_at,
+                plannedDepartureAt: trip.planned_departure_at,
+                cancelled: true,
+                now,
+              },
+              verdictComparable: false,
+            });
+          return {
+            tripId: trip.id,
+            summary: null,
+            cancelledSummary: parsedCancelled.data,
+            content: parsedCancelled.data as unknown as Record<string, unknown>,
+            fuel,
+            contentFrozenAt: new Date(existing.content_frozen_at),
+            fuelFrozenAt:
+              existing.fuel_frozen_at === null ? null : new Date(existing.fuel_frozen_at),
+            calculatorVersion,
+          };
+        }
+      }
+      const cancelled = await computeCancelledSummary(client, trip, { now, calculatorVersion });
+      if (existing?.content_frozen_at != null) {
+        cancelled.contentFrozenAt = new Date(existing.content_frozen_at);
+      }
+      return cancelled;
+    }
+
+    if (existing?.content_frozen_at != null && storedContent && storedContent.cancelled !== true) {
+      const storedVerdict = parseJsonObject(storedContent.verdict);
+      const verdictComparable = storedVerdict?.comparable === true;
+      const frozenFuel = parseStoredFuelBlock(existing.fuel);
+      const fuel =
+        existing.fuel_frozen_at != null && frozenFuel !== null
+          ? frozenFuel
+          : await loadFuelBlock(client, trip, { now, verdictComparable });
+      const merged = AnalysisSummaryPayloadSchema.safeParse({
+        ...storedContent,
+        calculatorVersion: storedContent.calculatorVersion ?? calculatorVersion,
+        fuel,
+      });
+      return {
+        tripId: trip.id,
+        summary: merged.success ? merged.data : null,
+        cancelledSummary: null,
+        content: storedContent,
+        fuel,
+        contentFrozenAt: new Date(existing.content_frozen_at),
+        fuelFrozenAt:
+          fuel.status === 'con_atribucion' && fuel.isFrozen && fuel.frozenAt
+            ? new Date(fuel.frozenAt)
+            : existing.fuel_frozen_at === null
+              ? null
+              : new Date(existing.fuel_frozen_at),
+        calculatorVersion,
+      };
     }
 
     const verdictRes = await client.query<VerdictRow>(
@@ -424,82 +613,13 @@ export async function computeAnalysisSummary(
       verdictComparable,
     });
 
-    const fuelRes = await client.query<FuelPieceRow>(
-      `SELECT st.segment_id,
-              s.status AS segment_status,
-              s.opened_at,
-              s.closed_at,
-              s.frozen_at AS segment_frozen_at,
-              st.portion,
-              st.attribution_kind,
-              st.distance_observed_m,
-              st.distance_estimated_m,
-              st.distance_m,
-              st.verdict,
-              st.share_ratio,
-              st.liters_attributed,
-              st.cost_mxn_attributed,
-              st.calculated_at,
-              s.completeness AS segment_completeness,
-              s.incomplete_reasons
-         FROM fuel_segment_trips st
-         JOIN fuel_segments s ON s.id = st.segment_id
-        WHERE st.trip_id = $1
-        ORDER BY s.opened_at ASC, st.id ASC`,
-      [tripId],
-    );
-    const recalcRes = await client.query<{ segment_id: string }>(
-      `SELECT DISTINCT r.segment_id
-         FROM fuel_segment_recalc_requests r
-         JOIN fuel_segment_trips st ON st.segment_id = r.segment_id
-        WHERE st.trip_id = $1
-          AND r.dead_lettered_at IS NULL`,
-      [tripId],
-    );
-    const openSegmentRes = await client.query<{ id: string; opened_at: Date | string }>(
-      `SELECT id, opened_at
-         FROM fuel_segments
-        WHERE unit_id = $1 AND status = 'abierto'
-        ORDER BY opened_at DESC
-        LIMIT 1`,
-      [trip.unit_id],
-    );
-    const pieces: FuelPieceInput[] = fuelRes.rows.map((row) => ({
-      segmentId: row.segment_id,
-      segmentStatus: row.segment_status,
-      openedAt: row.opened_at,
-      closedAt: row.closed_at,
-      segmentFrozenAt: row.segment_frozen_at,
-      portion: row.portion,
-      attributionKind: row.attribution_kind,
-      distanceObservedM: Number(row.distance_observed_m),
-      distanceEstimatedM: Number(row.distance_estimated_m),
-      distanceM: Number(row.distance_m),
-      verdict: row.verdict,
-      shareRatio: String(row.share_ratio),
-      litersAttributed: String(row.liters_attributed),
-      costMxnAttributed: String(row.cost_mxn_attributed),
-      calculatedAt: row.calculated_at,
-      segmentCompleteness: row.segment_completeness,
-      segmentIncompleteReasons: parseJsonArray<FuelSegmentReason>(row.incomplete_reasons),
-    }));
-    const fuel = shapeFuelAttribution({
-      pieces,
-      recalcPendingSegmentIds: recalcRes.rows.map((row) => row.segment_id),
-      openSegment: openSegmentRes.rows[0]
-        ? { id: openSegmentRes.rows[0].id, openedAt: openSegmentRes.rows[0].opened_at }
-        : null,
-      trip: {
-        startedAt: trip.started_at,
-        closedAt: trip.closed_at,
-        plannedDepartureAt: trip.planned_departure_at,
-        cancelled: false,
-        now,
-      },
-      verdictComparable,
-    });
-
-    const fuelSegmentIds = [...new Set(pieces.map((piece) => piece.segmentId))];
+    const frozenFuel = parseStoredFuelBlock(existing?.fuel);
+    const fuel =
+      existing?.fuel_frozen_at != null && frozenFuel !== null
+        ? frozenFuel
+        : await loadFuelBlock(client, trip, { now, verdictComparable });
+    const fuelSegmentIds = fuel.items.map((item) => item.segmentId);
+    const uniqueFuelSegmentIds = [...new Set(fuelSegmentIds)];
     const summary = assembleSummary({
       tripId: trip.id,
       unitId: trip.unit_id,
@@ -518,7 +638,7 @@ export async function computeAnalysisSummary(
         routeVersionId: route?.id ?? null,
         tripStopIds: stops.tripStopIds,
         orderIds: stops.orderIds,
-        fuelSegmentIds,
+        fuelSegmentIds: uniqueFuelSegmentIds,
       },
     });
     const parsed = AnalysisSummaryPayloadSchema.parse(summary);
@@ -530,11 +650,18 @@ export async function computeAnalysisSummary(
       cancelledSummary: null,
       content: content as unknown as Record<string, unknown>,
       fuel: parsedFuel,
-      contentFrozenAt: parsed.verdict.frozenAt === null ? null : new Date(parsed.verdict.frozenAt),
+      contentFrozenAt:
+        existing?.content_frozen_at != null
+          ? new Date(existing.content_frozen_at)
+          : parsed.verdict.frozenAt === null
+            ? null
+            : new Date(parsed.verdict.frozenAt),
       fuelFrozenAt:
-        parsedFuel.status === 'con_atribucion' && parsedFuel.isFrozen && parsedFuel.frozenAt
-          ? new Date(parsedFuel.frozenAt)
-          : null,
+        existing?.fuel_frozen_at != null
+          ? new Date(existing.fuel_frozen_at)
+          : parsedFuel.status === 'con_atribucion' && parsedFuel.isFrozen && parsedFuel.frozenAt
+            ? new Date(parsedFuel.frozenAt)
+            : null,
       calculatorVersion,
     };
   });
@@ -555,24 +682,38 @@ export async function persistAnalysisSummary(
   const fuel = AnalysisFuelBlockSchema.parse(computed.fuel);
   const versioned = options.startedVersion !== undefined && options.startedVersion !== null;
   const res = await pool.query<{ status: 'listo' | 'pendiente' }>(
-    `UPDATE analysis_trip_summaries
-        SET status = CASE
-              WHEN $9::boolean AND request_version <> $8::bigint THEN 'pendiente'
-              ELSE 'listo'
-            END,
-            calculated_at = $2,
-            calculator_version = $3,
-            content = $4::jsonb,
-            fuel = $5::jsonb,
-            content_frozen_at = $6,
-            fuel_frozen_at = $7,
-            started_at = NULL,
-            started_version = NULL,
-            last_error = NULL,
-            attempts = 0,
-            next_attempt_at = $2
-      WHERE trip_id = $1
-      RETURNING status`,
+    `INSERT INTO analysis_trip_summaries (
+       trip_id, status, requested_at, requested_reason, request_version,
+       calculated_at, attempts, next_attempt_at, last_error, calculator_version,
+       content_frozen_at, fuel_frozen_at, content, fuel
+     )
+     VALUES ($1, 'listo', $2, 'cierre', 1, $2, 0, $2, NULL, $3, $6, $7, $4::jsonb, $5::jsonb)
+     ON CONFLICT (trip_id) DO UPDATE
+       SET status = CASE
+             WHEN $9::boolean AND analysis_trip_summaries.request_version <> $8::bigint
+               THEN 'pendiente'
+             ELSE 'listo'
+           END,
+           calculated_at = $2,
+           calculator_version = $3,
+           content = CASE
+             WHEN analysis_trip_summaries.content_frozen_at IS NOT NULL
+               THEN analysis_trip_summaries.content
+             ELSE $4::jsonb
+           END,
+           fuel = CASE
+             WHEN analysis_trip_summaries.fuel_frozen_at IS NOT NULL
+               THEN analysis_trip_summaries.fuel
+             ELSE $5::jsonb
+           END,
+           content_frozen_at = COALESCE(analysis_trip_summaries.content_frozen_at, $6),
+           fuel_frozen_at = COALESCE(analysis_trip_summaries.fuel_frozen_at, $7),
+           started_at = NULL,
+           started_version = NULL,
+           last_error = NULL,
+           attempts = 0,
+           next_attempt_at = $2
+     RETURNING status`,
     [
       computed.tripId,
       now,

@@ -4,6 +4,7 @@ import {
   ANALYSIS_RECONCILE_BATCH_SIZE,
   ANALYSIS_RECONCILE_RUN_BUDGET_MS,
   ANALYSIS_RECONCILE_SERVER_LOCK_KEY,
+  ANALYSIS_RETRY_MAX_ATTEMPTS,
   ANALYSIS_RETRY_MINUTES,
   ANALYSIS_SUMMARY_CALCULATOR_VERSION,
   computeAnalysisRetention,
@@ -244,7 +245,8 @@ export async function reconcileAnalysis(
   options: ReconcileAnalysisOptions = {},
 ): Promise<ReconcileAnalysisResponse> {
   const now = options.now ?? new Date();
-  const appTimezone = options.appTimezone ?? 'America/Mexico_City';
+  const appTimezone =
+    options.appTimezone ?? process.env.APP_TIMEZONE ?? 'America/Mexico_City';
   const calculatorVersion =
     options.calculatorVersion ?? ANALYSIS_SUMMARY_CALCULATOR_VERSION;
   const batchSize = options.batchSize ?? ANALYSIS_RECONCILE_BATCH_SIZE;
@@ -310,9 +312,12 @@ export async function reconcileAnalysis(
             ANALYSIS_RETRY_MINUTES[
               Math.min(attemptsNew - 1, ANALYSIS_RETRY_MINUTES.length - 1)
             ] ?? 60;
-          const nextAttemptAt = new Date(now.getTime() + delayMinutes * 60_000);
+          const exhausted = attemptsNew >= ANALYSIS_RETRY_MAX_ATTEMPTS;
+          const nextAttemptAt = exhausted
+            ? new Date('9999-12-31T00:00:00.000Z')
+            : new Date(now.getTime() + delayMinutes * 60_000);
           const message = errorMessage(error);
-          await pool.query(
+          const updated = await pool.query<{ trip_id: string }>(
             `UPDATE analysis_trip_summaries
                 SET status = 'pendiente',
                     started_at = NULL,
@@ -320,16 +325,23 @@ export async function reconcileAnalysis(
                     attempts = attempts + 1,
                     last_error = $2,
                     next_attempt_at = $3
-              WHERE trip_id = $1`,
-            [row.trip_id, message, nextAttemptAt],
+              WHERE trip_id = $1
+                AND status = 'en_calculo'
+                AND started_version = $4::bigint
+              RETURNING trip_id`,
+            [row.trip_id, message, nextAttemptAt, row.started_version],
           );
-          log({
-            level: 'error',
-            event: 'analysis_reconcile_failed',
-            tripId: row.trip_id,
-            attempts: attemptsNew,
-            message,
-          });
+          if ((updated.rowCount ?? 0) > 0) {
+            log({
+              level: 'error',
+              event: exhausted
+                ? 'analysis_reconcile_exhausted'
+                : 'analysis_reconcile_failed',
+              tripId: row.trip_id,
+              attempts: attemptsNew,
+              message,
+            });
+          }
         }
       }
 

@@ -186,6 +186,43 @@ describe('@geokontrol/analysis — corredor y desvío', () => {
     expect(block.deviation.reasons).toEqual([]);
   });
 
+  it('confirma salida sostenida por cinco minutos con un solo punto fuera', () => {
+    const block = evaluateCorridorDeviation({
+      route,
+      corridorWidthM: 500,
+      points: [
+        point('2026-12-16T15:00:00.000Z', 21.0),
+        point('2026-12-16T15:01:00.000Z', 21.01),
+        point('2026-12-16T15:06:00.000Z', 21.01, -101.59),
+        point('2026-12-16T15:10:00.000Z', 21.0),
+      ],
+      startedAt: d('2026-12-16T14:59:00.000Z'),
+      closedAt: d('2026-12-16T15:15:00.000Z'),
+      verdictComparable: true,
+    });
+    expect(block.deviation.complete).toBe(true);
+    expect(block.deviation.sustainedExits).toBe(1);
+    expect(block.deviation.timeOutsideSeconds).toBe(540);
+  });
+
+  it('marca incompleto si falta el ancho del corredor', () => {
+    const block = evaluateCorridorDeviation({
+      route,
+      corridorWidthM: null,
+      points: [
+        point('2026-12-16T15:00:00.000Z', 21.0),
+        point('2026-12-16T15:01:00.000Z', 21.0),
+      ],
+      startedAt: d('2026-12-16T14:59:00.000Z'),
+      closedAt: d('2026-12-16T15:15:00.000Z'),
+      verdictComparable: true,
+    });
+    expect(block.deviation.complete).toBe(false);
+    expect(block.deviation.comparable).toBe(false);
+    expect(block.deviation.sustainedExits).toBeNull();
+    expect(block.deviation.reasons[0]!.detail).toContain('ancho de corredor');
+  });
+
   it('marca incompleto sin ruta, sin puntos o con un solo punto', () => {
     const noRoute = evaluateCorridorDeviation({
       route: null,
@@ -301,6 +338,32 @@ describe('@geokontrol/analysis — veredicto y combustible', () => {
     expect(incomplete.complete).toBe(false);
     expect(incomplete.comparable).toBe(false);
     expect(incomplete.reasons.some((reason) => reason.code === 'sin_km')).toBe(true);
+
+    const calculating = shapeFuelAttribution({
+      pieces: [],
+      recalcPendingSegmentIds: ['01960000-0000-7000-8000-000000000099'],
+      openSegment: null,
+      trip,
+      verdictComparable: true,
+    });
+    expect(calculating.status).toBe('atribucion_en_calculo');
+    expect(calculating.totals).toBeNull();
+    expect(calculating.reasons.some((reason) => reason.code === 'atribucion_en_calculo')).toBe(true);
+
+    const open = shapeFuelAttribution({
+      pieces: [],
+      recalcPendingSegmentIds: [],
+      openSegment: {
+        id: '01960000-0000-7000-8000-000000000098',
+        openedAt: d('2026-12-16T10:00:00.000Z'),
+      },
+      trip,
+      verdictComparable: true,
+    });
+    expect(open.status).toBe('tramo_abierto');
+    expect(open.openSegment?.id).toBe('01960000-0000-7000-8000-000000000098');
+    expect(open.totals).toBeNull();
+    expect(open.reasons[0]!.code).toBe('tramo_abierto');
   });
 
   it('reutiliza el ensamblado y recolecta motivos sin duplicados', () => {

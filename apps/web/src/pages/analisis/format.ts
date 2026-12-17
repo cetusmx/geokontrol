@@ -1,5 +1,16 @@
 import { formatTripFolio } from '@geokontrol/core';
-import { APP_TIMEZONE, formatClock, formatDateTime } from '../../lib/datetime.js';
+import {
+  APP_TIMEZONE,
+  formatClock as formatClockBase,
+  formatDateTime,
+} from '../../lib/datetime.js';
+
+export function formatClock(
+  iso: string | null | undefined,
+  timeZone: string = APP_TIMEZONE,
+): string {
+  return formatClockBase(iso, timeZone);
+}
 
 export function formatDateOnly(value: string | null | undefined): string {
   if (!value) return '—';
@@ -109,4 +120,4 @@ export function portionLabel(portion: string): string {
   }
 }
 
-export { APP_TIMEZONE, formatClock, formatDateTime };
+export { APP_TIMEZONE, formatDateTime };

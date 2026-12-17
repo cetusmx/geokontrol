@@ -1,6 +1,4 @@
 import {
-  ANALYSIS_CORRIDOR_HYSTERESIS_MINUTES,
-  ANALYSIS_CORRIDOR_HYSTERESIS_POINTS,
   ANALYSIS_MIN_PREFERRED_VALID_POINTS,
   type AnalysisCorridorBlock,
   type AnalysisCorridorDeviation,
@@ -151,6 +149,15 @@ export function evaluateCorridorDeviation(
       emptyDeviation(false, false, [analysisReason('sin_ruta_planeada', 'desvio')]),
     );
   }
+  if (input.corridorWidthM === null || input.corridorWidthM <= 0) {
+    return baseBlock(
+      emptyDeviation(false, false, [
+        analysisReason('sin_ruta_planeada', 'desvio', {
+          detail: 'Sin ancho de corredor configurado',
+        }),
+      ]),
+    );
+  }
   if (preferredValid.length === 0) {
     return baseBlock(
       emptyDeviation(false, false, [analysisReason('sin_puntos_validos', 'desvio')]),
@@ -162,8 +169,8 @@ export function evaluateCorridorDeviation(
     );
   }
 
-  const width = input.corridorWidthM ?? 0;
-  const hysteresisMs = ANALYSIS_CORRIDOR_HYSTERESIS_MINUTES * 60_000;
+  const width = input.corridorWidthM;
+  const hysteresisMs = GEOFENCE_HYSTERESIS_MINUTES * 60_000;
   const segments: AnalysisCorridorSegment[] = [];
 
   interface ActiveExit {
@@ -222,7 +229,7 @@ export function evaluateCorridorDeviation(
     const evidenceCount = active.points.length;
     const elapsed = point.atMs - active.since.atMs;
     if (
-      evidenceCount >= ANALYSIS_CORRIDOR_HYSTERESIS_POINTS ||
+      evidenceCount >= GEOFENCE_HYSTERESIS_POINTS ||
       elapsed >= hysteresisMs
     ) {
       active.confirmed = true;
@@ -257,4 +264,4 @@ export function evaluateCorridorDeviation(
   });
 }
 
-export { ANALYSIS_CORRIDOR_HYSTERESIS_MINUTES, ANALYSIS_CORRIDOR_HYSTERESIS_POINTS };
+

@@ -493,6 +493,13 @@ function FuelSection({ summary }: { summary: AnalysisSummaryPayload }) {
           <p className="mt-1.5 mb-0">
             E04 está calculando el reparto del tramo de este viaje; cuando termine aparecerá aquí. No se muestra como sin atribución ni como cero.
           </p>
+          {fuel.items.length > 0 && fuel.totals ? (
+            <p className="tnum mt-1.5 mb-0">
+              Datos disponibles: {fuel.totals.liters} L (reparto del tramo) · $
+              {fuel.totals.costMxn} (reparto del tramo)
+            </p>
+          ) : null}
+          {fuel.reasons.length > 0 ? <ReasonList reasons={fuel.reasons} /> : null}
         </div>
       ) : fuel.status === 'tramo_abierto' ? (
         <div className="rounded-[10px] border border-[var(--border)] bg-[var(--card)] p-2.5 text-[12px]">
