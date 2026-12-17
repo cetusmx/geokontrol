@@ -3,7 +3,7 @@ title: 'Endurecer la reconciliación de combustible frente a timeout y solapamie
 type: feature
 ticket: 'story-endurecer-reconciliacion-de-combustible-frente-a-timeout'
 created: '2026-12-16'
-status: built
+status: done
 baseline_revision: '7c752086d08806af1aa2ebbe47720e706a62eb01'
 route: full
 route_source: auto
