@@ -11,10 +11,14 @@ import {
   DeviceDailyLineQuerySchema,
   DeviceDailyLineSchema,
   DeviceDetailSchema,
+  DeviceEligibleTripsQuerySchema,
+  DeviceEligibleTripsResponseSchema,
   DeviceEscalationListSchema,
   DeviceEscalationParamsSchema,
   DeviceEscalationQuerySchema,
   DeviceEscalationSchema,
+  DeviceFixtureExportRequestSchema,
+  DeviceGateResponseSchema,
   DeviceIdParamsSchema,
   DeviceIntakeBatchResultSchema,
   DeviceIntakeRequestSchema,
@@ -58,6 +62,8 @@ import {
   validateDevicePhoto,
 } from './photo.js';
 import { loadDevicePhotoBinary, storeDevicePhoto } from './photos.js';
+import { exportDeviceFixture, listEligibleDeviceTrips } from './fixture.js';
+import { loadDeviceGate } from './gate.js';
 import { loadDeviceSettingsWithDb } from './settings.js';
 import {
   createDeviceReviewCorrection,
@@ -195,6 +201,56 @@ export async function deviceRoutes(
       schema: { response: { 200: DeviceBoardSummarySchema } },
     },
     async () => loadDeviceBoardSummary(options.pool, new Date(), options.appTimezone),
+  );
+
+  app.get(
+    '/api/v1/devices/gate',
+    {
+      config: { roles: ['supervisor', 'dueno'] },
+      schema: { response: { 200: DeviceGateResponseSchema } },
+    },
+    async () => loadDeviceGate(options.pool, new Date(), options.appTimezone),
+  );
+
+  app.get(
+    '/api/v1/devices/gate/eligible-trips',
+    {
+      config: { roles: ['supervisor'] },
+      schema: {
+        querystring: DeviceEligibleTripsQuerySchema,
+        response: { 200: DeviceEligibleTripsResponseSchema },
+      },
+    },
+    async (request) => listEligibleDeviceTrips(options.pool, request.query),
+  );
+
+  app.post(
+    '/api/v1/devices/gate/fixtures',
+    {
+      config: { roles: ['supervisor'] },
+      schema: {
+        body: DeviceFixtureExportRequestSchema,
+      },
+    },
+    async (request, reply) => {
+      const exported = await exportDeviceFixture(
+        options.pool,
+        actorOf(request),
+        request.body.tripId,
+        new Date(),
+        options.appTimezone,
+      );
+      return reply
+        .status(200)
+        .header('Content-Type', 'application/json; charset=utf-8')
+        .header('Content-Disposition', `attachment; filename="${exported.filename}"`)
+        .header('X-Geokontrol-Export-Id', exported.exportId)
+        .header('X-Geokontrol-Sha256', exported.sha256Hex)
+        .header('Content-Length', String(exported.byteSize))
+        .header('Cache-Control', 'private, no-store')
+        .header('X-Content-Type-Options', 'nosniff')
+        .send(exported.bytes);
+    },
   );
 
   app.get(

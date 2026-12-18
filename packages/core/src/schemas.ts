@@ -2911,3 +2911,238 @@ export const DeviceEscalationParamsSchema = z.object({
   id: z.string().uuid(),
 });
 export type DeviceEscalationParams = z.infer<typeof DeviceEscalationParamsSchema>;
+
+/* ------------------------------------------------------------------ *
+ * Dispositivos (E07-S4: puerta Fase 1, semáforo y fixture para E08)
+ * ------------------------------------------------------------------ */
+
+export const DEVICE_GATE_PHASE1_TARGET_UNITS = 10;
+export const DEVICE_GATE_PHASE1_COHORT_SIZE = 10;
+export const DEVICE_GATE_PHASE2_THRESHOLD_RATIO = 0.95;
+export const DEVICE_GATE_DEFECTS_THRESHOLD_RATIO = 0.1;
+export const DEVICE_GATE_DEFECTS_THRESHOLD_LABEL = '<= 1 de 10';
+export const DEVICE_GATE_PHASE2_PENDING_DETAIL = 'Definición de tanda Fase 2+ pendiente';
+export const DEVICE_FIXTURE_SCHEMA = 'geokontrol.trace-fixture';
+export const DEVICE_FIXTURE_SCHEMA_VERSION = 1;
+export const DEVICE_FIXTURE_REPO_DIR = 'packages/analysis/test/fixtures/e07';
+export const DEVICE_FIXTURE_FILENAME_PATTERN = 'traza-real-V<tripNumber>-v1.json';
+
+export function deviceFixtureFilename(tripNumber: number): string {
+  return `traza-real-V${tripNumber}-v1.json`;
+}
+
+export const DEVICE_GATE_SIGNAL_STATUSES = ['verde', 'rojo'] as const;
+export type DeviceGateSignalStatus = (typeof DEVICE_GATE_SIGNAL_STATUSES)[number];
+export const DeviceGateSignalStatusSchema = z.enum(DEVICE_GATE_SIGNAL_STATUSES);
+
+export const DEVICE_GATE_CAPTURE_STATUSES = ['pendiente', 'exportada'] as const;
+export type DeviceGateCaptureStatus = (typeof DEVICE_GATE_CAPTURE_STATUSES)[number];
+export const DeviceGateCaptureStatusSchema = z.enum(DEVICE_GATE_CAPTURE_STATUSES);
+
+export const DeviceGateReportingSignalSchema = z.object({
+  status: DeviceGateSignalStatusSchema,
+  reportingUnits: z.number().int().nonnegative(),
+  cohortUnits: z.number().int().nonnegative(),
+  targetUnits: z.number().int().nonnegative(),
+  denominator: z.number().int().nonnegative(),
+  ratio: z.number().nullable(),
+  thresholdLabel: z.string(),
+  source: z.literal('unit_reporting'),
+  detail: z.string(),
+});
+export type DeviceGateReportingSignal = z.infer<typeof DeviceGateReportingSignalSchema>;
+
+export const DeviceGateContinuitySignalSchema = z.object({
+  status: DeviceGateSignalStatusSchema,
+  totalTrips: z.number().int().nonnegative(),
+  excludedTrips: z.number().int().nonnegative(),
+  nonExcludedTrips: z.number().int().nonnegative(),
+  completeTrips: z.number().int().nonnegative(),
+  incompleteTrips: z.number().int().nonnegative(),
+  missingVerdictTrips: z.number().int().nonnegative(),
+  ratio: z.number().nullable(),
+  thresholdLabel: z.string(),
+  source: z.literal('trip_verdicts'),
+  detail: z.string(),
+});
+export type DeviceGateContinuitySignal = z.infer<typeof DeviceGateContinuitySignalSchema>;
+
+export const DeviceGateDefectsSignalSchema = z.object({
+  status: DeviceGateSignalStatusSchema,
+  correctedUnits: z.number().int().nonnegative(),
+  reviewedUnits: z.number().int().nonnegative(),
+  ratio: z.number().nullable(),
+  thresholdRatio: z.literal(0.1),
+  thresholdLabel: z.literal('<= 1 de 10'),
+  source: z.literal('device_reviews'),
+  detail: z.string(),
+});
+export type DeviceGateDefectsSignal = z.infer<typeof DeviceGateDefectsSignalSchema>;
+
+export const DeviceFixtureExportSchema = z.object({
+  id: z.string().uuid(),
+  tripId: z.string().uuid(),
+  unitId: z.string().uuid(),
+  routeVersionId: z.string().uuid().nullable(),
+  schemaName: z.literal('geokontrol.trace-fixture'),
+  schemaVersion: z.literal(1),
+  filename: z.string(),
+  sha256Hex: z.string(),
+  byteSize: z.number().int().positive(),
+  exportedBy: DeviceActorRefSchema,
+  exportedAt: z.string(),
+  gateOpenAtExport: z.boolean(),
+});
+export type DeviceFixtureExport = z.infer<typeof DeviceFixtureExportSchema>;
+
+export const DeviceGateCaptureSchema = z.object({
+  status: DeviceGateCaptureStatusSchema,
+  exportCount: z.number().int().nonnegative(),
+  lastExport: DeviceFixtureExportSchema.nullable(),
+});
+export type DeviceGateCapture = z.infer<typeof DeviceGateCaptureSchema>;
+
+export const DeviceGateResponseSchema = z.object({
+  phase: DeviceGatePhaseSchema,
+  phaseLabel: z.string(),
+  gateOpen: z.boolean(),
+  readAt: z.string(),
+  signals: z.object({
+    reportingUnits: DeviceGateReportingSignalSchema,
+    continuity: DeviceGateContinuitySignalSchema,
+    installationDefects: DeviceGateDefectsSignalSchema,
+  }),
+  capture: DeviceGateCaptureSchema,
+  settings: DeviceSettingsSchema,
+});
+export type DeviceGateResponse = z.infer<typeof DeviceGateResponseSchema>;
+
+export const DeviceEligibleTripSchema = z.object({
+  tripId: z.string().uuid(),
+  tripNumber: z.number().int().positive(),
+  operationalDate: z.string(),
+  unit: DeviceUnitRefSchema,
+  closedAt: z.string(),
+  closeSource: CloseSourceSchema.nullable(),
+  verdict: z.literal('completo'),
+  evaluatedAt: z.string(),
+  frozenAt: z.string().nullable(),
+  exported: z.boolean(),
+  exportCount: z.number().int().nonnegative(),
+  lastExportedAt: z.string().nullable(),
+});
+export type DeviceEligibleTrip = z.infer<typeof DeviceEligibleTripSchema>;
+
+export const DeviceEligibleTripsResponseSchema = z.object({
+  items: z.array(DeviceEligibleTripSchema),
+});
+export type DeviceEligibleTripsResponse = z.infer<typeof DeviceEligibleTripsResponseSchema>;
+
+export const DeviceEligibleTripsQuerySchema = z
+  .object({
+    limit: z.coerce.number().int().min(1).max(100).optional().default(50),
+  })
+  .strict();
+export type DeviceEligibleTripsQuery = z.infer<typeof DeviceEligibleTripsQuerySchema>;
+
+export const DeviceFixtureExportRequestSchema = z
+  .object({
+    tripId: z.string().uuid(),
+  })
+  .strict();
+export type DeviceFixtureExportRequest = z.infer<typeof DeviceFixtureExportRequestSchema>;
+
+export const DeviceFixturePointSchema = z.object({
+  originTime: z.string(),
+  lat: z.number(),
+  lng: z.number(),
+  speedKmh: z.number().nullable(),
+  headingDeg: z.number().int().nullable(),
+  ignition: z.boolean().nullable(),
+  valid: z.boolean(),
+  source: TelemetrySourceSchema,
+});
+export type DeviceFixturePoint = z.infer<typeof DeviceFixturePointSchema>;
+
+export const DeviceFixtureGeofenceEventSchema = z.object({
+  geofenceKind: GeofenceKindSchema,
+  geofenceKey: z.string(),
+  event: GeofenceEventKindSchema,
+  originTime: z.string(),
+});
+export type DeviceFixtureGeofenceEvent = z.infer<typeof DeviceFixtureGeofenceEventSchema>;
+
+export const DeviceFixtureStopOrderSchema = z.object({
+  orderId: z.string().uuid(),
+  erpFolio: z.string(),
+  status: OrderStatusSchema,
+});
+export type DeviceFixtureStopOrder = z.infer<typeof DeviceFixtureStopOrderSchema>;
+
+export const DeviceFixtureStopSchema = z.object({
+  id: z.string().uuid(),
+  sequence: z.number().int().positive(),
+  stopType: z.enum(['entrega', 'gasolinera', 'comida', 'almacen']),
+  label: z.string().nullable(),
+  lat: z.number().nullable(),
+  lng: z.number().nullable(),
+  etaAt: z.string().nullable(),
+  orders: z.array(DeviceFixtureStopOrderSchema),
+});
+export type DeviceFixtureStop = z.infer<typeof DeviceFixtureStopSchema>;
+
+export const DeviceFixtureVerdictSchema = z.object({
+  verdict: z.literal('completo'),
+  coverageRatio: z.number().nullable(),
+  threshold: z.number(),
+  ruleVersion: z.number().int().positive(),
+  evaluatedAt: z.string(),
+  frozenAt: z.string().nullable(),
+});
+export type DeviceFixtureVerdict = z.infer<typeof DeviceFixtureVerdictSchema>;
+
+export const DeviceFixtureTripSchema = z.object({
+  id: z.string().uuid(),
+  tripNumber: z.number().int().positive(),
+  operationalDate: z.string(),
+  status: z.literal('cerrado'),
+  unit: z.object({
+    id: z.string().uuid(),
+    code: z.string(),
+    plate: z.string().nullable(),
+  }),
+  plannedDepartureAt: z.string(),
+  plannedReturnAt: z.string().nullable(),
+  startedAt: z.string(),
+  closedAt: z.string(),
+  closeSource: CloseSourceSchema.nullable(),
+  verdict: DeviceFixtureVerdictSchema,
+  stops: z.array(DeviceFixtureStopSchema),
+});
+export type DeviceFixtureTrip = z.infer<typeof DeviceFixtureTripSchema>;
+
+export const DeviceFixturePlannedRouteSchema = z.object({
+  id: z.string().uuid(),
+  version: z.number().int().positive(),
+  isCurrent: z.literal(true),
+  orderMode: z.enum(['propuesto', 'manual']),
+  osrmService: z.enum(['trip', 'route']),
+  geometry: z.array(RoutePointSchema),
+  legs: z.array(z.record(z.string(), z.unknown())),
+  totalDurationSeconds: z.number().int().nonnegative(),
+  totalDistanceMeters: z.number().int().nonnegative(),
+  serviceSeconds: z.number().int().nonnegative(),
+  computedAt: z.string(),
+});
+export type DeviceFixturePlannedRoute = z.infer<typeof DeviceFixturePlannedRouteSchema>;
+
+export const DeviceFixtureV1Schema = z.object({
+  schema: z.literal('geokontrol.trace-fixture'),
+  schemaVersion: z.literal(1),
+  exportedAt: z.string(),
+  trip: DeviceFixtureTripSchema,
+  plannedRoute: DeviceFixturePlannedRouteSchema,
+  points: z.array(DeviceFixturePointSchema),
+  geofenceEvents: z.array(DeviceFixtureGeofenceEventSchema),
+});
+export type DeviceFixtureV1 = z.infer<typeof DeviceFixtureV1Schema>;

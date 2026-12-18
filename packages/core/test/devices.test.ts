@@ -2,6 +2,15 @@ import { describe, expect, it } from 'vitest';
 import {
   DEVICE_DAILY_LINE_ADVISORY_LOCK_KEY,
   DEVICE_DAILY_LINE_JOB_INTERVAL_SECONDS,
+  DEVICE_FIXTURE_REPO_DIR,
+  DEVICE_FIXTURE_SCHEMA,
+  DEVICE_FIXTURE_SCHEMA_VERSION,
+  DEVICE_GATE_DEFECTS_THRESHOLD_LABEL,
+  DEVICE_GATE_DEFECTS_THRESHOLD_RATIO,
+  DEVICE_GATE_PHASE1_COHORT_SIZE,
+  DEVICE_GATE_PHASE1_TARGET_UNITS,
+  DEVICE_GATE_PHASE2_PENDING_DETAIL,
+  DEVICE_GATE_PHASE2_THRESHOLD_RATIO,
   DEVICE_INTAKE_REASON_CODES,
   DEVICE_LINK_CLOSE_REASONS,
   DEVICE_LINK_EVENTS,
@@ -13,8 +22,12 @@ import {
   DeviceDailyLineQuerySchema,
   DeviceDailyLineSchema,
   DeviceDetailSchema,
+  DeviceEligibleTripsQuerySchema,
   DeviceEscalationQuerySchema,
   DeviceEscalationSchema,
+  DeviceFixtureExportRequestSchema,
+  DeviceFixtureV1Schema,
+  DeviceGateResponseSchema,
   DeviceInventoryItemSchema,
   DeviceIntakeBatchResultSchema,
   DeviceIntakeRequestSchema,
@@ -24,6 +37,7 @@ import {
   DeviceSettingsSchema,
   DeviceVerificationStepSchema,
   ERROR_CODES,
+  deviceFixtureFilename,
   SaveReadingsRequestSchema,
   SignReviewRequestSchema,
   UpdateFirmwareRequestSchema,
@@ -383,5 +397,172 @@ describe('E07 Dispositivos core contract (S1)', () => {
     expect(addCalendarDays('2026-01-01', -1)).toBe('2025-12-31');
     expect(() => localWallClockToUtc('2026-02-30', '20:00', 'America/Mexico_City')).toThrow();
     expect(() => localWallClockToUtc('2026-12-17', '25:00', 'America/Mexico_City')).toThrow();
+  });
+
+  it('exposes E07-S4 gate and fixture constants, queries and schemas', () => {
+    expect(DEVICE_GATE_PHASE1_TARGET_UNITS).toBe(10);
+    expect(DEVICE_GATE_PHASE1_COHORT_SIZE).toBe(10);
+    expect(DEVICE_GATE_PHASE2_THRESHOLD_RATIO).toBe(0.95);
+    expect(DEVICE_GATE_DEFECTS_THRESHOLD_RATIO).toBe(0.1);
+    expect(DEVICE_GATE_DEFECTS_THRESHOLD_LABEL).toBe('<= 1 de 10');
+    expect(DEVICE_GATE_PHASE2_PENDING_DETAIL).toBe('Definición de tanda Fase 2+ pendiente');
+    expect(DEVICE_FIXTURE_SCHEMA).toBe('geokontrol.trace-fixture');
+    expect(DEVICE_FIXTURE_SCHEMA_VERSION).toBe(1);
+    expect(DEVICE_FIXTURE_REPO_DIR).toBe('packages/analysis/test/fixtures/e07');
+    expect(deviceFixtureFilename(42)).toBe('traza-real-V42-v1.json');
+
+    expect(DeviceEligibleTripsQuerySchema.parse({})).toEqual({ limit: 50 });
+    expect(DeviceEligibleTripsQuerySchema.parse({ limit: '100' })).toEqual({ limit: 100 });
+    expect(DeviceEligibleTripsQuerySchema.safeParse({ limit: 0 }).success).toBe(false);
+    expect(DeviceEligibleTripsQuerySchema.safeParse({ limit: 101 }).success).toBe(false);
+    expect(DeviceEligibleTripsQuerySchema.safeParse({ extra: true }).success).toBe(false);
+    expect(DeviceFixtureExportRequestSchema.safeParse({ tripId: ID }).success).toBe(true);
+    expect(DeviceFixtureExportRequestSchema.safeParse({ tripId: 'no-uuid' }).success).toBe(false);
+  });
+
+  it('validates DeviceGateResponse and DeviceFixtureV1 contract shapes', () => {
+    const gate = {
+      phase: 'fase_1',
+      phaseLabel: 'Fase 1',
+      gateOpen: true,
+      readAt: '2026-12-18T16:00:00.000Z',
+      signals: {
+        reportingUnits: {
+          status: 'verde',
+          reportingUnits: 10,
+          cohortUnits: 10,
+          targetUnits: 10,
+          denominator: 10,
+          ratio: 1,
+          thresholdLabel: '10 de 10 en Fase 1',
+          source: 'unit_reporting',
+          detail: '10 de 10 unidades de la cohorte con reporte en las últimas 24 h.',
+        },
+        continuity: {
+          status: 'verde',
+          totalTrips: 2,
+          excludedTrips: 0,
+          nonExcludedTrips: 2,
+          completeTrips: 2,
+          incompleteTrips: 0,
+          missingVerdictTrips: 0,
+          ratio: 1,
+          thresholdLabel: 'Todos los viajes no excluidos con veredicto completo',
+          source: 'trip_verdicts',
+          detail: '2 de 2 viajes no excluidos con veredicto completo.',
+        },
+        installationDefects: {
+          status: 'verde',
+          correctedUnits: 1,
+          reviewedUnits: 10,
+          ratio: 0.1,
+          thresholdRatio: 0.1,
+          thresholdLabel: '<= 1 de 10',
+          source: 'device_reviews',
+          detail: '1 de 10 unidades de la cohorte corregidas en la revisión del mismo día.',
+        },
+      },
+      capture: {
+        status: 'pendiente',
+        exportCount: 0,
+        lastExport: null,
+      },
+      settings: {
+        dayCloseTime: '20:00',
+        timezone: 'America/Mexico_City',
+        cityRadiusKm: 100,
+        gatePhase: 'fase_1',
+        updatedAt: null,
+        updatedByName: null,
+      },
+    };
+    expect(DeviceGateResponseSchema.safeParse(gate).success).toBe(true);
+
+    const fixture = {
+      schema: 'geokontrol.trace-fixture',
+      schemaVersion: 1,
+      exportedAt: '2026-12-18T16:00:00.000Z',
+      trip: {
+        id: ID,
+        tripNumber: 42,
+        operationalDate: '2026-12-17',
+        status: 'cerrado',
+        unit: { id: UNIT, code: 'U-01', plate: 'JHM-2481-A' },
+        plannedDepartureAt: '2026-12-17T14:00:00.000Z',
+        plannedReturnAt: '2026-12-17T23:00:00.000Z',
+        startedAt: '2026-12-17T14:05:00.000Z',
+        closedAt: '2026-12-17T23:10:00.000Z',
+        closeSource: 'manual',
+        verdict: {
+          verdict: 'completo',
+          coverageRatio: 1,
+          threshold: 0.8,
+          ruleVersion: 1,
+          evaluatedAt: '2026-12-17T23:15:00.000Z',
+          frozenAt: null,
+        },
+        stops: [
+          {
+            id: ID,
+            sequence: 1,
+            stopType: 'entrega',
+            label: 'Parada 1',
+            lat: 21.1219,
+            lng: -101.6824,
+            etaAt: '2026-12-17T15:00:00.000Z',
+            orders: [
+              {
+                orderId: UNIT,
+                erpFolio: 'ERP-1',
+                status: 'asignado',
+              },
+            ],
+          },
+        ],
+      },
+      plannedRoute: {
+        id: ID,
+        version: 1,
+        isCurrent: true,
+        orderMode: 'propuesto',
+        osrmService: 'trip',
+        geometry: [{ lat: 21.1219, lng: -101.6824 }],
+        legs: [{ fromSequence: null, toSequence: 1, durationSeconds: 60, distanceMeters: 1000 }],
+        totalDurationSeconds: 3600,
+        totalDistanceMeters: 40000,
+        serviceSeconds: 600,
+        computedAt: '2026-12-17T13:30:00.000Z',
+      },
+      points: [
+        {
+          originTime: '2026-12-17T14:10:00.000Z',
+          lat: 21.1219,
+          lng: -101.6824,
+          speedKmh: 12.5,
+          headingDeg: 90,
+          ignition: true,
+          valid: true,
+          source: 'localizador',
+        },
+      ],
+      geofenceEvents: [
+        {
+          geofenceKind: 'parada',
+          geofenceKey: `parada:${ID}`,
+          event: 'entrada',
+          originTime: '2026-12-17T15:00:00.000Z',
+        },
+      ],
+    };
+    expect(DeviceFixtureV1Schema.safeParse(fixture).success).toBe(true);
+    expect(
+      DeviceFixtureV1Schema.safeParse({ ...fixture, schemaVersion: 2 }).success,
+    ).toBe(false);
+    expect(
+      DeviceFixtureV1Schema.safeParse({
+        ...fixture,
+        trip: { ...fixture.trip, status: 'en_curso' },
+      }).success,
+    ).toBe(false);
   });
 });

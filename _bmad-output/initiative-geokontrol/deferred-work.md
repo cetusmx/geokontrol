@@ -432,3 +432,8 @@
 - source_plan: `_bmad-output/initiative-geokontrol/tickets/epic-dispositivos/tickets/story-linea-diaria-de-equipos-sin-reporte-y-escalamiento-plan.md`
   summary: Queda fuera de E07-S3, por alcance, la puerta Fase 1, el semáforo de tres señales y la exportación del fixture de traza real (E07-S4).
   evidence: La historia E07-S3 termina en línea diaria, escalamiento/acuse y tablero; E07-S4 sigue en backlog con `after: [3]` y `hitl: true`.
+
+- source_plan: `_bmad-output/initiative-geokontrol/tickets/epic-dispositivos/tickets/story-puerta-fase-1-semaforo-y-fixture-de-traza-real-para-e08-plan.md`
+  summary: Captura real del fixture de traza v1 para E08 pendiente de operación (`hitl: true`): requiere 10 unidades instaladas y un viaje real cerrado con veredicto completo; el archivo descargado desde la puerta Fase 1 debe guardarse en `packages/analysis/test/fixtures/e07/traza-real-V<tripNumber>-v1.json`. Sin ese archivo la compuerta de cierre de `E08-S1`/`E08` sigue pendiente y la nueva prueba condicional `apps/api/test/integration/e08-analysis-trace-fixture.test.ts` permanece omitida; las pruebas de E07-S4 con datos sembrados no sustituyen la captura real ni marcan la compuerta como cumplida.
+  evidence: Decisión del dueño del 2026-12-17 (ADR `adr-fixture-de-traza-real-de-e07-para-e08.md`, AD-79); el código, el semáforo, la exportación registrada append-only y la descarga se construyeron y probaron con PostgreSQL desechable, pero no existe todavía un fixture real guardado en el repositorio.
+

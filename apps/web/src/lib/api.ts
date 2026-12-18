@@ -34,9 +34,11 @@ import {
   type DeviceConfirmRequest,
   type DeviceDailyLine,
   type DeviceDetail,
+  type DeviceEligibleTripsResponse,
   type DeviceEscalation,
   type DeviceEscalationList,
   type DeviceEscalationStatus,
+  type DeviceGateResponse,
   type DeviceIntakeBatchResult,
   type DeviceIntakeRequest,
   type DeviceInventoryResponse,
@@ -1080,6 +1082,66 @@ export const api = {
       method: 'GET',
       signal: options?.signal,
     });
+  },
+
+  getDeviceGate(options?: { signal?: AbortSignal }): Promise<DeviceGateResponse> {
+    return requestJson<DeviceGateResponse>('/devices/gate', {
+      method: 'GET',
+      signal: options?.signal,
+    });
+  },
+
+  listEligibleDeviceTrips(
+    params: { limit?: number } = {},
+    options?: { signal?: AbortSignal },
+  ): Promise<DeviceEligibleTripsResponse> {
+    const search = new URLSearchParams();
+    if (params.limit !== undefined) search.set('limit', String(params.limit));
+    const qs = search.toString();
+    return requestJson<DeviceEligibleTripsResponse>(
+      `/devices/gate/eligible-trips${qs ? `?${qs}` : ''}`,
+      {
+        method: 'GET',
+        signal: options?.signal,
+      },
+    );
+  },
+
+  async exportDeviceFixture(tripId: string): Promise<{
+    filename: string;
+    sha256Hex: string;
+    exportId: string;
+    content: string;
+  }> {
+    const response = await fetch(apiUrl('/devices/gate/fixtures'), {
+      method: 'POST',
+      credentials: 'include',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ tripId }),
+    });
+    if (!response.ok) {
+      const contentType = response.headers.get('content-type') ?? '';
+      const payload = contentType.includes('application/json') ? await response.json() : null;
+      const envelope: ErrorEnvelope =
+        payload && typeof payload.code === 'string' && typeof payload.message === 'string'
+          ? (payload as ErrorEnvelope)
+          : {
+              code: ERROR_CODES.INTERNAL_ERROR,
+              message: 'No se pudo exportar el fixture.',
+            };
+      if (response.status === 401) hooks.onUnauthorized?.();
+      throw new ApiError(response.status, envelope);
+    }
+    const content = await response.text();
+    const disposition = response.headers.get('content-disposition') ?? '';
+    const match = /filename="?([^";]+)"?/i.exec(disposition);
+    const filename = match?.[1] ?? `traza-real-V${tripId.slice(0, 8)}-v1.json`;
+    return {
+      filename,
+      sha256Hex: response.headers.get('x-geokontrol-sha256') ?? '',
+      exportId: response.headers.get('x-geokontrol-export-id') ?? '',
+      content,
+    };
   },
 
   getDeviceVerification(id: string, options?: { signal?: AbortSignal }): Promise<DeviceVerification> {
