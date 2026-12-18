@@ -1,0 +1,1108 @@
+contract: geokontrol-e07-dispositivos
+version: 1.0.0
+epic: epic-dispositivos
+status: final
+design: arch-epic-dispositivos.md
+decisions: [AD-70, AD-71, AD-72, AD-73, AD-74, AD-75, AD-76, AD-77, AD-78, AD-79, AD-80]
+owners:
+  producer: "E07 (apps/api • módulo dispositivos; apps/worker • trabajo devices-daily-line; packages/core • DTOs y constantes)"
+  consumers:
+    - "apps/web (Dispositivos • supervisor y dueño; tablero /monitoreo con tarjeta y franja)"
+    - "E05 (extensión aditiva del contrato de ingesta para voltaje y firmware; lectura de unit_reporting y telemetría)"
+    - "E08 (fixture de traza real de la puerta Fase 1 como compuerta dura)"
+  required_by:
+    - "E08-S1 y E08 (captura real de traza en Fase 1)"
+inherits:
+  contracts:
+    - contract: geokontrol-e01-comercial-auth
+      version: 1.1.0
+      notes: "Reutiliza el sobre de errores, cookie gk_session, roles web, X-Internal-Token y el plugin de auth. No agrega roles ni sesiones."
+    - contract: geokontrol-e02-despacho
+      version: 1.0.0
+      notes: "Lee units, trips, trip_stops, trip_stop_orders, orders y trip_planned_routes sin modificarlos (INV-10). No cambia el contrato de despacho."
+    - contract: geokontrol-e04-combustible
+      version: 1.2.0
+      notes: "Reutiliza el patrón de foto en PostgreSQL por API autenticada (AD-51) con límite y tipos propios de E07. Reutiliza GET /api/v1/fuel/units para el selector de unidades (AD-55)."
+    - contract: geokontrol-e05-telemetria
+      version: 1.0.0
+      notes: "Consume devices, telemetry_points, unit_reporting, geofence_events, trip_verdicts, la jornada y la configuración de seguimiento. E07 amplía devices de forma aditiva (AD-41, AD-70) y propone la extensión aditiva documentada de voltaje y firmware (AD-71). No crea segunda ingesta, búfer de Traccar ni barrido."
+    - contract: geokontrol-e08-analisis-planeado-contra-real
+      version: 1.0.0
+      notes: "E07 entrega el fixture de traza real v1 que E08 consume como compuerta dura de E08-S1 y E08. E08 no cambia su API ni sus DTOs."
+conventions:
+  id_format: uuidv7
+  timestamps: utc_iso8601
+  timezone_app: "America/Mexico_City (APP_TIMEZONE; por defecto del despliegue)"
+  coordinates: "NUMERIC(9,6) en base, number en JSON; radio en metros en el cálculo y en kilómetros en configuración/DTO"
+  error_envelope:
+    code: string
+    message: string
+    fields: "Record<string, string[]> (optional)"
+  isolation: "Sin columna de empresa (AD-1, INV-15). El límite es el despliegue."
+  read_write_policy: "Lectura para supervisor y dueño; toda escritura es solo supervisor. vendedor y administrador reciben 403 FORBIDDEN en toda ruta de E07."
+  no_telemetry_writes: "E07 nunca inserta, actualiza ni borra telemetry_points, geofence_events ni trip_verdicts. Solo lee tablas de E05/E02/E09 y escribe sus propias tablas y las columnas aditivas de administración de devices que le corresponden (AD-2, INV-17)."
+  no_osrm: "E07 no llama a OSRM (INV-11). El fixture no contiene ruteo ni ETA calculados por E07."
+  no_external_channels: "E07 no envía SMS, correo ni push (D-8). El escalamiento vive solo en la sesión abierta del tablero y en la sección Dispositivos."
+roles:
+  read: [supervisor, dueno]
+  write: [supervisor]
+  forbidden: "vendedor y administrador reciben 403 FORBIDDEN en todas las rutas de E07; dueño recibe 403 FORBIDDEN en toda escritura, acuse y exportación; el operador no tiene ruta web de E07."
+  web_guard: "Las rutas /dispositivos, /dispositivos/linea-diaria, /dispositivos/puerta-fase-1 y /dispositivos/verificacion/:deviceId aceptan supervisor y dueño; vendedor y administrador redirigen según REDIRECT_MAP (/mostrador y /admin/cuentas)."
+auth_modes:
+  session: "Cookie gk_session con sliding de 12 h y roles validados por config.roles del plugin de E01."
+  internal: "No aplica a E07: el trabajo diario del worker escribe directo en PostgreSQL bajo advisory lock. No se agrega una costura interna nueva."
+enums:
+  device_variant:
+    - MCIB0
+  device_capture_source:
+    - escaneo
+    - manual
+  device_sim_status:
+    - activa
+    - sin_datos
+    - suspendida
+  device_reading_source:
+    - reporte
+    - sitio
+  device_intake_row_status:
+    - aceptada
+    - rechazada
+    - existente
+  device_intake_reason_code:
+    - IMEI_INVALID
+    - ICCID_INVALID
+    - MANUAL_CAPTURE_UNCONFIRMED
+    - VARIANT_NOT_MCIB0
+    - VARIANT_NOT_CONFIRMED
+    - LABEL_NOT_CONFIRMED
+    - FIRMWARE_REQUIRED
+    - SIM_STATUS_REQUIRED
+    - UNIT_NOT_ACTIVE
+    - UNIT_ALREADY_LINKED
+    - IMEI_DUPLICATE
+    - ICCID_DUPLICATE
+    - DEVICE_ALREADY_ACTIVE_IN_UNIT
+  device_link_close_reason:
+    - reasignacion
+    - repuesto
+    - baja_vinculo
+    - baja_localizador
+  device_link_event:
+    - alta
+    - vinculo
+    - reasignacion
+    - repuesto
+    - baja_vinculo
+    - baja_localizador
+  device_verification_status:
+    - sin_verificar
+    - pendiente_revision
+    - verificada
+  device_step_status:
+    - aprobado
+    - fallido
+    - pendiente
+  device_review_result:
+    - sin_defectos
+    - con_defectos
+  device_defect_status:
+    - sin_corregir
+    - corregido
+  device_defect_phase:
+    - revision_dia
+    - posterior
+  device_photo_kind:
+    - montaje
+    - fusible
+  device_daily_line_state:
+    - generada
+    - no_generada
+  device_escalation_status:
+    - pendiente
+    - atendido
+  device_gate_phase:
+    - fase_1
+    - fase_2_plus
+  device_gate_signal_status:
+    - verde
+    - rojo
+  device_gate_capture_status:
+    - pendiente
+    - exportada
+  reused:
+    - device_status
+    - telemetry_source
+    - trip_verdict
+    - trip_status
+    - geofence_kind
+    - geofence_event
+    - close_source
+    - order_status
+constants:
+  device_imei_pattern: "^\\d{15}$ (IMEI de 15 dígitos; se escanea, no se teclea)"
+  device_iccid_pattern: "^\\d{18,22}$ (ICCID de 18 a 22 dígitos; se escanea, no se teclea)"
+  device_variant: "MCIB0"
+  device_photo_max_bytes: 10485760
+  device_photo_media_types: [image/jpeg, image/png, image/webp]
+  device_verify_last_seen_max_age_seconds: 120
+  device_verify_last_seen_rule: "aprobado si last_seen_at existe y now - last_seen_at < 120 s; usa la hora del servidor"
+  device_verify_voltage_ranges:
+    - low: 11.5
+      high: 14.5
+      label: "12 V"
+    - low: 23.0
+      high: 28.0
+      label: "24 V"
+  device_verify_city_radius_default_km: 100
+  device_verify_city_radius_min_km: 1
+  device_verify_city_radius_max_km: 1000
+  device_verify_step5_clock_tolerance_seconds: 300
+  device_verify_ignition_lookback_rule: "cambio de ignición en dos puntos consecutivos con ignition no nulo del mismo device, con origin_time del cambio >= started_at del borrador y fuente localizador"
+  device_daily_line_window_hours: 24
+  device_daily_line_close_time_default: "20:00"
+  device_daily_line_timezone_default: "America/Mexico_City"
+  device_daily_line_job_interval_seconds: 60
+  device_daily_line_advisory_lock_key: 20261222
+  device_gate_phase1_target_units: 10
+  device_gate_phase1_cohort_size: 10
+  device_gate_phase2_threshold_ratio: 0.95
+  device_gate_defects_threshold_ratio: 0.1
+  device_gate_defects_threshold_label: "<= 1 de 10"
+  device_fixture_schema: "geokontrol.trace-fixture"
+  device_fixture_schema_version: 1
+  device_fixture_filename_pattern: "traza-real-V<tripNumber>-v1.json"
+  device_fixture_repo_dir: "packages/analysis/test/fixtures/e07"
+  notes:
+    device_imei_iccid: "El servidor es la autoridad; la UI no valida como única defensa. No se exige dígito verificador Luhn para no rechazar equipos válidos antes de la prueba de campo."
+    device_verify_step2: "fix válido = último punto del device con valid=true; distancia Haversine al centro de distribución configurado (dist_center_lat/lng) <= device_city_radius_km. Sin geocerca de ciudad."
+    device_verify_step3: "ambas lecturas (motor apagado y encendido) son obligatorias; cada una debe caer en 11.5..14.5 V o 23..28 V. El firmware registrado se guarda con autor y hora."
+    device_verify_step4: "se evalúa con los puntos ya normalizados por E05; Geokontrol solo tiene los puntos que Traccar entregó. No se consulta Traccar directamente desde E07."
+    device_verify_step5: "el último punto aceptado del device debe pertenecer a la unidad vinculada, caer en la jornada de E05 de la fecha local y tener origin_time dentro de ±300 s del reloj del servidor (hora UTC)."
+    device_daily_line_generation: "El worker genera la línea de ayer si falta y la de hoy cuando ya pasó la hora de cierre local; la cabecera tiene PK close_date y las inserciones son idempotentes bajo advisory lock."
+    device_daily_line_scope: "Localizador activo con unit_id a una unidad activa y sin punto aceptado (telemetry_points.device_id) en (closed_at - 24 h, closed_at]. Nunca reportado se incluye; refacción (unit_id nulo) y localizador inactivo quedan fuera."
+    device_gate_phase1_cohort: "Cohorte estable Fase 1 = primeras 10 unidades distintas por el primer device_links.linked_at (orden linked_at, id). El denominador de unidades reportando en Fase 1 es la cuota 10."
+    device_gate_continuity: "Viajes con status cerrado o cancelado de la cohorte desde la fecha local del primer vínculo de la cohorte, con operational_date >= esa fecha. Excluido no cuenta; sin veredicto o incompleto cuentan como no completos. Verde solo si nonExcludedTrips > 0 y completeTrips = nonExcludedTrips."
+    device_gate_defects: "Unidades de la cohorte con revisión del mismo día firmada; ratio = unidades con al menos un defecto revision_dia en estado corregido / unidades con revisión firmada. Verde si reviewedUnits > 0 y ratio <= 0.1."
+    device_fixture: "La exportación se permite con la puerta abierta o cerrada si hay viaje elegible. Reexportar crea otra fila de registro; nunca modifica telemetría, ruta planeada ni veredicto."
+settings:
+  company_settings:
+    reused:
+      corralon_expected_arrival: "TIME NOT NULL DEFAULT '20:00' en APP_TIMEZONE. Es la única hora de cierre de jornada; E07 la expone como dayCloseTime y no agrega una segunda hora."
+    added:
+      device_city_radius_km: "INTEGER NOT NULL DEFAULT 100 CHECK BETWEEN 1 AND 1000"
+      device_gate_phase: "TEXT NOT NULL DEFAULT 'fase_1' CHECK IN ('fase_1','fase_2_plus')"
+    audit: "telemetry_settings_updated_by / telemetry_settings_updated_at existentes; E07 nunca escribe company_settings."
+    admin_path:
+      endpoints: ["GET /api/v1/admin/seguimiento", "PUT /api/v1/admin/seguimiento/parametros"]
+      owner: "E05/E09"
+      additive_fields: ["deviceCityRadiusKm", "deviceGatePhase"]
+      compatibility: "Los seis parámetros existentes conservan su forma; en PUT los campos nuevos son opcionales y, si faltan, conservan el valor vigente. El texto del formulario rotula corralonExpectedArrival como hora de cierre de jornada y hora esperada del corralón."
+      requirements: [E07-REQ-61, E07-REQ-80, E07-REQ-98]
+    read_only_by_e07: true
+    requirements: [E07-REQ-61, E07-REQ-80]
+  env:
+    reused: [APP_TIMEZONE, DATABASE_URL]
+    new: []
+dtos:
+  DeviceActorRef:
+    id: uuid
+    fullName: string
+  DeviceUnitRef:
+    id: uuid
+    code: string
+    plate: string | null
+    isActive: boolean
+  DevicePhotoMeta:
+    deviceId: uuid
+    installationId: uuid
+    kind: device_photo_kind
+    mediaType: "image/jpeg | image/png | image/webp"
+    byteSize: number
+    sha256Hex: string
+    uploadedById: uuid
+    uploadedByName: string
+    uploadedAt: utc_iso8601
+    lockedAt: utc_iso8601 | null
+    url: "string (GET /api/v1/devices/:id/photos/:kind)"
+  DeviceHealth:
+    lastSeenAt: utc_iso8601 | null
+    lastSeenAgeSeconds: number | null
+    lastFixAt: utc_iso8601 | null
+    lastFixAgeSeconds: number | null
+    voltageV: number | null
+    voltageAt: utc_iso8601 | null
+    voltageSource: device_reading_source | null
+    voltageInRange: boolean | null
+    ignition: boolean | null
+    speedKmh: number | null
+    firmware: string | null
+    firmwareRecordedByName: string | null
+    firmwareRecordedAt: utc_iso8601 | null
+    lastReportedFirmware: string | null
+    lastReportedFirmwareAt: utc_iso8601 | null
+    simStatus: device_sim_status | null
+    simStatusUpdatedByName: string | null
+    simStatusUpdatedAt: utc_iso8601 | null
+  DeviceCaptureInfo:
+    imeiSource: device_capture_source | null
+    iccidSource: device_capture_source | null
+    manualException: boolean
+    manualExceptionConfirmedAt: utc_iso8601 | null
+    labelConfirmed: boolean
+    registeredBy: DeviceActorRef | null
+    registeredAt: utc_iso8601
+  DeviceInstallationSummary:
+    id: uuid
+    unitId: uuid
+    installedById: uuid
+    installedByName: string
+    installedAt: utc_iso8601
+    reviewedByName: string | null
+    recordedByName: string | null
+    reviewedAt: utc_iso8601 | null
+    reviewResult: device_review_result | null
+    firmware: string
+    voltageOffV: number
+    voltageOnV: number
+    voltageOffSource: device_reading_source
+    voltageOnSource: device_reading_source
+  DeviceInventoryItem:
+    id: uuid
+    imei: string
+    iccid: string | null
+    variant: device_variant | null
+    isActive: boolean
+    capture: DeviceCaptureInfo
+    unit: DeviceUnitRef | null
+    link: "DeviceLinkRecord | null (vínculo vigente)"
+    health: DeviceHealth
+    unitReporting: "ReportingStatus | null (E05; null si no hay unidad o fila)"
+    verificationStatus: device_verification_status
+    installation: DeviceInstallationSummary | null
+    photos: "Record<device_photo_kind, DevicePhotoMeta | null>"
+  DeviceInventoryResponse:
+    items: DeviceInventoryItem[]
+    total: number
+    serverTime: utc_iso8601
+    filters: "object (filtros efectivos de la consulta)"
+  DeviceLinkRecord:
+    id: uuid
+    deviceId: uuid
+    unit: DeviceUnitRef
+    linkedAt: utc_iso8601
+    linkedBy: DeviceActorRef
+    unlinkedAt: utc_iso8601 | null
+    unlinkedBy: DeviceActorRef | null
+    closeReason: device_link_close_reason | null
+    replacedDeviceId: uuid | null
+    replacedByDeviceId: uuid | null
+    eventType: device_link_event
+  FirmwareChange:
+    id: uuid
+    previousFirmware: string | null
+    newFirmware: string
+    reason: string
+    actor: DeviceActorRef
+    changedAt: utc_iso8601
+  SimChange:
+    id: uuid
+    previousSimStatus: device_sim_status | null
+    newSimStatus: device_sim_status
+    actor: DeviceActorRef
+    changedAt: utc_iso8601
+  DeviceDetail:
+    extends: DeviceInventoryItem
+    linksHistory: DeviceLinkRecord[]
+    firmwareChanges: FirmwareChange[]
+    simChanges: SimChange[]
+  DeviceIntakeRowRequest:
+    imei: "string (15 dígitos)"
+    iccid: "string (18..22 dígitos)"
+    imeiCaptureSource: device_capture_source
+    iccidCaptureSource: device_capture_source
+    manualConfirmation: "boolean (obligatorio true si algún origen es manual)"
+    variantConfirmed: "'MCIB0' | 'otra' | null"
+    labelConfirmed: boolean
+    firmware: string | null
+    simStatus: device_sim_status | null
+    unitId: uuid | null
+  DeviceIntakeRequest:
+    rows: "DeviceIntakeRowRequest[] (1..100)"
+  DeviceIntakeRowResult:
+    rowIndex: number
+    imei: string
+    iccid: string
+    status: device_intake_row_status
+    reasonCode: device_intake_reason_code | null
+    reasonText: string | null
+    deviceId: uuid | null
+    manualException: boolean
+    capture:
+      imei: device_capture_source
+      iccid: device_capture_source
+    unit: DeviceUnitRef | null
+  DeviceIntakeBatchResult:
+    batchId: uuid
+    createdAt: utc_iso8601
+    actor: DeviceActorRef
+    counts:
+      accepted: number
+      rejected: number
+      existing: number
+    rows: DeviceIntakeRowResult[]
+  DeviceLinkRequest:
+    unitId: uuid
+    confirm: "boolean (default false; obligatorio true si hay reasignación o vínculo vigente en la unidad destino)"
+  DeviceReplaceRequest:
+    replacementDeviceId: uuid
+    confirm: boolean
+  DeviceConfirmRequest:
+    confirm: boolean
+  UpdateFirmwareRequest:
+    firmware: "string (1..100, recortado)"
+    reason: "string (1..300, recortado)"
+  UpdateSimRequest:
+    simStatus: device_sim_status
+  DeviceVerificationLastReport:
+    voltageV: number | null
+    voltageAt: utc_iso8601 | null
+    voltageSource: device_reading_source | null
+    firmware: string | null
+    firmwareAt: utc_iso8601 | null
+  DeviceVerificationStep:
+    step: "1 | 2 | 3 | 4 | 5"
+    key: "'ultima_conexion' | 'fix_y_radio' | 'voltaje' | 'ignicion' | 'punto_vinculado'"
+    title: string
+    status: device_step_status
+    measured: "object (hechos medidos del paso)"
+    probableCause: string | null
+    message: string
+  DeviceInstallationDraft:
+    id: uuid
+    deviceId: uuid
+    unitId: uuid
+    startedAt: utc_iso8601
+    startedBy: DeviceActorRef
+    voltageOffV: number | null
+    voltageOnV: number | null
+    voltageOffSource: device_reading_source | null
+    voltageOnSource: device_reading_source | null
+    firmware: string | null
+    firmwareSource: device_reading_source | null
+    readingsRecordedBy: DeviceActorRef | null
+    readingsRecordedAt: utc_iso8601 | null
+  SaveReadingsRequest:
+    voltageOffV: number | null
+    voltageOnV: number | null
+    voltageOffSource: device_reading_source | null
+    voltageOnSource: device_reading_source | null
+    firmware: string | null
+    firmwareSource: device_reading_source | null
+  DeviceInstallationSignature:
+    id: uuid
+    deviceId: uuid
+    unitId: uuid
+    installedById: uuid
+    installedByName: string
+    installedAt: utc_iso8601
+    localDate: "YYYY-MM-DD"
+    firmware: string
+    voltageOffV: number
+    voltageOnV: number
+    voltageOffSource: device_reading_source
+    voltageOnSource: device_reading_source
+    stepEvaluation: DeviceVerificationStep[]
+    photos:
+      montaje: DevicePhotoMeta | null
+      fusible: DevicePhotoMeta | null
+  DeviceReviewDefect:
+    id: uuid
+    phase: device_defect_phase
+    description: string
+    correction: string | null
+    status: device_defect_status
+    recordedBy: DeviceActorRef
+    recordedAt: utc_iso8601
+    correctedBy: DeviceActorRef | null
+    correctedAt: utc_iso8601 | null
+  DeviceReview:
+    id: uuid
+    reviewedByName: string
+    recordedBy: DeviceActorRef
+    result: device_review_result
+    signedAt: utc_iso8601
+    localDate: "YYYY-MM-DD"
+    reviewSnapshot:
+      lastSeenAt: utc_iso8601 | null
+      lastSeenAgeSeconds: number | null
+      voltageV: number | null
+      voltageAt: utc_iso8601 | null
+      ignitionCurrent: boolean | null
+      ignitionOnAt: utc_iso8601 | null
+      ignitionOffAt: utc_iso8601 | null
+      speedKmh: number | null
+    defects: DeviceReviewDefect[]
+  DeviceVerification:
+    device: DeviceInventoryItem
+    serverTime: utc_iso8601
+    status: device_verification_status
+    eligible: boolean
+    ineligibleReason: string | null
+    settings:
+      dayCloseTime: "HH:MM"
+      timezone: string
+      cityRadiusKm: number
+    lastReport: DeviceVerificationLastReport
+    steps: DeviceVerificationStep[]
+    draft: DeviceInstallationDraft | null
+    installation: DeviceInstallationSignature | null
+    review: DeviceReview | null
+  SignReviewDefectRequest:
+    description: "string (1..500)"
+    correction: "string (1..500)"
+    status: device_defect_status
+  SignReviewRequest:
+    reviewedByName: "string (1..150, recortado)"
+    result: device_review_result
+    defects: "SignReviewDefectRequest[] (vacío si result=sin_defectos; todos corregido al firmar)"
+  CreateCorrectionRequest:
+    description: "string (1..500)"
+    correction: "string (1..500)"
+  DeviceSettings:
+    dayCloseTime: "HH:MM en APP_TIMEZONE (mismo valor que company_settings.corralon_expected_arrival)"
+    timezone: string
+    cityRadiusKm: number
+    gatePhase: device_gate_phase
+    updatedAt: utc_iso8601 | null
+    updatedByName: string | null
+  DeviceDailyLineItem:
+    id: uuid
+    closeDate: "YYYY-MM-DD"
+    deviceId: uuid
+    unitId: uuid
+    unit: DeviceUnitRef
+    imei: string
+    lastSeenAt: utc_iso8601 | null
+    lastSeenAgeSeconds: number | null
+    neverReported: boolean
+    escalated: boolean
+  DeviceDailyLine:
+    state: device_daily_line_state
+    closeDate: "YYYY-MM-DD (fecha local de cierre)"
+    hasAnyLine: boolean
+    latestCloseDate: "YYYY-MM-DD | null"
+    closeTime: "HH:MM"
+    timezone: string
+    scheduledCloseAt: utc_iso8601
+    closedAt: utc_iso8601 | null
+    windowStart: utc_iso8601 | null
+    generatedAt: utc_iso8601 | null
+    itemCount: number
+    escalatedCount: number
+    empty: "boolean (true solo si state=generada e itemCount=0)"
+    items: DeviceDailyLineItem[]
+  DeviceEscalation:
+    id: uuid
+    deviceId: uuid
+    unitId: uuid
+    unit: DeviceUnitRef
+    imei: string
+    closeDate: "YYYY-MM-DD"
+    previousCloseDate: "YYYY-MM-DD"
+    status: device_escalation_status
+    createdAt: utc_iso8601
+    acknowledgedBy: DeviceActorRef | null
+    acknowledgedAt: utc_iso8601 | null
+  DeviceEscalationList:
+    items: DeviceEscalation[]
+    serverTime: utc_iso8601
+  DeviceBoardSummary:
+    serverTime: utc_iso8601
+    closeTime: "HH:MM"
+    timezone: string
+    dailyLine: DeviceDailyLine
+    pendingEscalations: DeviceEscalation[]
+  DeviceGateReportingSignal:
+    status: device_gate_signal_status
+    reportingUnits: number
+    cohortUnits: number
+    targetUnits: number
+    denominator: number
+    ratio: number | null
+    thresholdLabel: string
+    source: "'unit_reporting'"
+    detail: string
+  DeviceGateContinuitySignal:
+    status: device_gate_signal_status
+    totalTrips: number
+    excludedTrips: number
+    nonExcludedTrips: number
+    completeTrips: number
+    incompleteTrips: number
+    missingVerdictTrips: number
+    ratio: number | null
+    thresholdLabel: string
+    source: "'trip_verdicts'"
+    detail: string
+  DeviceGateDefectsSignal:
+    status: device_gate_signal_status
+    correctedUnits: number
+    reviewedUnits: number
+    ratio: number | null
+    thresholdRatio: 0.1
+    thresholdLabel: "'<= 1 de 10'"
+    source: "'device_reviews'"
+    detail: string
+  DeviceFixtureExport:
+    id: uuid
+    tripId: uuid
+    unitId: uuid
+    routeVersionId: uuid | null
+    schemaName: "geokontrol.trace-fixture"
+    schemaVersion: 1
+    filename: string
+    sha256Hex: string
+    byteSize: number
+    exportedBy: DeviceActorRef
+    exportedAt: utc_iso8601
+    gateOpenAtExport: boolean
+  DeviceGateCapture:
+    status: device_gate_capture_status
+    exportCount: number
+    lastExport: DeviceFixtureExport | null
+  DeviceGateResponse:
+    phase: device_gate_phase
+    phaseLabel: string
+    gateOpen: boolean
+    readAt: utc_iso8601
+    signals:
+      reportingUnits: DeviceGateReportingSignal
+      continuity: DeviceGateContinuitySignal
+      installationDefects: DeviceGateDefectsSignal
+    capture: DeviceGateCapture
+    settings: DeviceSettings
+  DeviceEligibleTrip:
+    tripId: uuid
+    tripNumber: number
+    operationalDate: "YYYY-MM-DD"
+    unit: DeviceUnitRef
+    closedAt: utc_iso8601
+    closeSource: close_source | null
+    verdict: "completo"
+    evaluatedAt: utc_iso8601
+    frozenAt: utc_iso8601 | null
+    exported: boolean
+    exportCount: number
+    lastExportedAt: utc_iso8601 | null
+  DeviceFixtureV1:
+    schema: "geokontrol.trace-fixture"
+    schemaVersion: 1
+    exportedAt: utc_iso8601
+    trip:
+      id: uuid
+      tripNumber: number
+      operationalDate: "YYYY-MM-DD"
+      status: "cerrado"
+      unit:
+        id: uuid
+        code: string
+        plate: string | null
+      plannedDepartureAt: utc_iso8601
+      plannedReturnAt: utc_iso8601 | null
+      startedAt: utc_iso8601
+      closedAt: utc_iso8601
+      closeSource: close_source | null
+      verdict:
+        verdict: "completo"
+        coverageRatio: number | null
+        threshold: number
+        ruleVersion: number
+        evaluatedAt: utc_iso8601
+        frozenAt: utc_iso8601 | null
+      stops:
+        - id: uuid
+          sequence: number
+          stopType: "'entrega | gasolinera | comida | almacen'"
+          label: string | null
+          lat: number | null
+          lng: number | null
+          etaAt: utc_iso8601 | null
+          orders:
+            - orderId: uuid
+              erpFolio: string
+              status: order_status
+    plannedRoute:
+      id: uuid
+      version: number
+      isCurrent: true
+      orderMode: "'propuesto | manual'"
+      osrmService: "'trip | route'"
+      geometry: "Array<{ lat: number, lng: number }>"
+      legs: "Array<object> (legs guardados por E02)"
+      totalDurationSeconds: number
+      totalDistanceMeters: number
+      serviceSeconds: number
+      computedAt: utc_iso8601
+    points:
+      - originTime: utc_iso8601
+        lat: number
+        lng: number
+        speedKmh: number | null
+        headingDeg: number | null
+        ignition: boolean | null
+        valid: boolean
+        source: telemetry_source
+    geofenceEvents:
+      - geofenceKind: geofence_kind
+        geofenceKey: string
+        event: geofence_event
+        originTime: utc_iso8601
+endpoints:
+  lectura:
+    - method: GET
+      path: /api/v1/devices
+      roles: [supervisor, dueno]
+      query: "{ search?: string, unitId?: uuid, link?: 'con_unidad | refaccion', verification?: 'sin_verificar | pendiente_revision | verificada', status?: 'activo | inactivo' }"
+      response_200: DeviceInventoryResponse
+      errors: [400 VALIDATION_ERROR, 401 UNAUTHORIZED, 403 FORBIDDEN]
+      notes: "Inventario activo e inactivo con salud, vínculo vigente, estado de verificación y estado de reporte de la unidad desde unit_reporting de E05. Orden: activos primero, unit.code, imei. No pagina porque la flota es de decenas de localizadores; los filtros se aplican en backend. serverTime es la referencia de antigüedad."
+      requirements: [E07-REQ-01, E07-REQ-02, E07-REQ-03, E07-REQ-04, E07-REQ-05, E07-REQ-06, E07-REQ-07, E07-REQ-08, E07-REQ-09, E07-REQ-10, E07-REQ-41, E07-REQ-42, E07-REQ-43, E07-REQ-44, E07-REQ-45, E07-REQ-46, E07-REQ-47, E07-REQ-48, E07-REQ-49, E07-REQ-50, E07-REQ-51, E07-REQ-52, E07-REQ-53, E07-REQ-54, E07-REQ-55, E07-REQ-56]
+    - method: GET
+      path: /api/v1/devices/settings
+      roles: [supervisor, dueno]
+      response_200: DeviceSettings
+      errors: [401 UNAUTHORIZED, 403 FORBIDDEN]
+      notes: "Lectura de la configuración vigente: hora de cierre (alias de corralon_expected_arrival), zona de aplicación, radio de ciudad y fase de la puerta. E07 nunca escribe company_settings."
+      requirements: [E07-REQ-61, E07-REQ-80]
+    - method: GET
+      path: /api/v1/devices/daily-line
+      roles: [supervisor, dueno]
+      query: "{ date?: 'YYYY-MM-DD' (fecha de cierre en APP_TIMEZONE; sin date usa la última línea generada o hoy) }"
+      response_200: DeviceDailyLine
+      errors: [400 VALIDATION_ERROR, 401 UNAUTHORIZED, 403 FORBIDDEN]
+      notes: "Snapshot por close_date; nunca recalcula al abrir. Fecha inválida o futura responde 400 con fields.date. Si la línea no existe devuelve state=no_generada con closeDate, scheduledCloseAt, closeTime, timezone, latestCloseDate y hasAnyLine; los ítems vacíos se declaran con state=generada, empty=true e itemCount=0."
+      requirements: [E07-REQ-79, E07-REQ-80, E07-REQ-81, E07-REQ-82, E07-REQ-83, E07-REQ-84, E07-REQ-85, E07-REQ-86, E07-REQ-87, E07-REQ-93, E07-REQ-95]
+    - method: GET
+      path: /api/v1/devices/escalations
+      roles: [supervisor, dueno]
+      query: "{ status?: 'pendiente | atendido | todos' (default pendiente) }"
+      response_200: DeviceEscalationList
+      errors: [400 VALIDATION_ERROR, 401 UNAUTHORIZED, 403 FORBIDDEN]
+      notes: "Avisos de escalamiento del segundo día consecutivo con su acuse; el dueño los lee sin acuse obligatorio. La reincidencia del día siguiente crea una fila nueva."
+      requirements: [E07-REQ-88, E07-REQ-89, E07-REQ-90, E07-REQ-92, E07-REQ-93, E07-REQ-94]
+    - method: GET
+      path: /api/v1/devices/board-summary
+      roles: [supervisor, dueno]
+      response_200: DeviceBoardSummary
+      errors: [401 UNAUTHORIZED, 403 FORBIDDEN]
+      notes: "Lectura única del tablero /monitoreo: línea diaria más reciente y escalamientos pendientes. La web relee al abrir, al recuperar foco y cada 60 s mientras la pestaña está visible; sin SSE nuevo."
+      requirements: [E07-REQ-83, E07-REQ-89, E07-REQ-90, E07-REQ-93]
+    - method: GET
+      path: /api/v1/devices/:id
+      roles: [supervisor, dueno]
+      response_200: DeviceDetail
+      errors: [401 UNAUTHORIZED, 403 FORBIDDEN, 404 DEVICE_NOT_FOUND]
+      notes: "Ficha de salud: incluye historial de vínculos, cambios de firmware y de SIM con autor y hora, verificación resumida y evidencia. Lectura sin escritura."
+      requirements: [E07-REQ-02, E07-REQ-03, E07-REQ-06, E07-REQ-07, E07-REQ-41, E07-REQ-42, E07-REQ-43, E07-REQ-44, E07-REQ-45, E07-REQ-46, E07-REQ-47, E07-REQ-48, E07-REQ-49, E07-REQ-50, E07-REQ-51, E07-REQ-52, E07-REQ-53, E07-REQ-55, E07-REQ-56]
+    - method: GET
+      path: /api/v1/devices/:id/verification
+      roles: [supervisor, dueno]
+      response_200: DeviceVerification
+      errors: [401 UNAUTHORIZED, 403 FORBIDDEN, 404 DEVICE_NOT_FOUND]
+      notes: "Estado completo de la verificación en sitio: evaluación vigente de los cinco pasos, última lectura del reporte, borrador, firma inmutable, revisión y defectos. No escribe; el botón Leer del último reporte usa lastReport y luego PUT readings con origin reporte."
+      requirements: [E07-REQ-57, E07-REQ-58, E07-REQ-59, E07-REQ-60, E07-REQ-61, E07-REQ-62, E07-REQ-63, E07-REQ-64, E07-REQ-65, E07-REQ-66, E07-REQ-70, E07-REQ-71, E07-REQ-75]
+    - method: GET
+      path: /api/v1/devices/:id/photos/:kind
+      roles: [supervisor, dueno]
+      params: "{ kind: 'montaje | fusible' }"
+      response_200: "binary con Content-Type guardado, Content-Length, Content-Disposition inline, Cache-Control private, no-store y X-Content-Type-Options nosniff"
+      errors: [401 UNAUTHORIZED, 403 FORBIDDEN, 404 DEVICE_NOT_FOUND, 404 DEVICE_PHOTO_NOT_FOUND]
+      notes: "Descarga autenticada; nunca URL pública. vendedor y administrador reciben 403 (E07-REQ-71)."
+      requirements: [E07-REQ-68, E07-REQ-69, E07-REQ-70, E07-REQ-71]
+    - method: GET
+      path: /api/v1/devices/gate
+      roles: [supervisor, dueno]
+      response_200: DeviceGateResponse
+      errors: [401 UNAUTHORIZED, 403 FORBIDDEN]
+      notes: "Semáforo de solo lectura de la puerta entre fases con las tres señales, el estado de la captura de traza real, la fase vigente y la configuración mostrada. No escribe E05 ni recalcula veredictos."
+      requirements: [E07-REQ-96, E07-REQ-97, E07-REQ-98, E07-REQ-99, E07-REQ-100, E07-REQ-101, E07-REQ-102, E07-REQ-110, E07-REQ-111]
+    - method: GET
+      path: /api/v1/devices/gate/eligible-trips
+      roles: [supervisor]
+      query: "{ limit?: number (1..100, default 50) }"
+      response_200: "{ items: DeviceEligibleTrip[] }"
+      errors: [400 VALIDATION_ERROR, 401 UNAUTHORIZED, 403 FORBIDDEN]
+      notes: "Viajes cerrados con trip_verdicts.verdict='completo', ordenados closed_at DESC, trip_number DESC. Solo el supervisor ve el selector de exportación; el dueño lee el estado y el registro en GET /gate."
+      requirements: [E07-REQ-103, E07-REQ-104, E07-REQ-111]
+  escritura:
+    - method: POST
+      path: /api/v1/devices/intake-batches
+      roles: [supervisor]
+      request: DeviceIntakeRequest
+      response_200: DeviceIntakeBatchResult
+      errors: [400 VALIDATION_ERROR, 401 UNAUTHORIZED, 403 FORBIDDEN]
+      transactional: true
+      notes: "Alta parcial: cada fila válida se acepta y cada inválida se rechaza con reasonCode/reasonText sin revertir el lote; una fila existente no crea duplicado. Las filas aceptadas crean devices y, si traen unidad, device_links vigente. Rechazadas y existentes quedan auditadas en device_intake_rows sin crear vínculo ni habilitar verificación. Los duplicados concurrentes se resuelven con savepoint por fila y los índices únicos."
+      requirements: [E07-REQ-05, E07-REQ-12, E07-REQ-13, E07-REQ-14, E07-REQ-15, E07-REQ-16, E07-REQ-17, E07-REQ-18, E07-REQ-19, E07-REQ-20, E07-REQ-21, E07-REQ-22, E07-REQ-23, E07-REQ-24, E07-REQ-25, E07-REQ-26, E07-REQ-27, E07-REQ-28, E07-REQ-29, E07-REQ-30, E07-REQ-36]
+    - method: POST
+      path: /api/v1/devices/:id/link
+      roles: [supervisor]
+      request: DeviceLinkRequest
+      response_200: DeviceDetail
+      errors: [400 VALIDATION_ERROR, 401 UNAUTHORIZED, 403 FORBIDDEN, 404 DEVICE_NOT_FOUND, 409 DEVICE_INACTIVE, 409 DEVICE_UNIT_NOT_ACTIVE, 409 DEVICE_CONFIRMATION_REQUIRED]
+      transactional: true
+      notes: "Vincula un localizador activo a una unidad activa. Si el localizador viene de otra unidad o la unidad destino ya tiene localizador vigente, exige confirm=true y en la misma transacción cierra el vínculo anterior con unlinked_by/at y close_reason=reasignacion o repuesto, crea el nuevo vínculo y actualiza devices.unit_id. No toca telemetría, viajes ni puntos (AD-2, INV-17)."
+      requirements: [E07-REQ-31, E07-REQ-32, E07-REQ-33, E07-REQ-34, E07-REQ-36, E07-REQ-37, E07-REQ-38]
+    - method: POST
+      path: /api/v1/devices/:id/replace
+      roles: [supervisor]
+      request: DeviceReplaceRequest
+      response_200: DeviceDetail
+      errors: [400 VALIDATION_ERROR, 401 UNAUTHORIZED, 403 FORBIDDEN, 404 DEVICE_NOT_FOUND, 409 DEVICE_INACTIVE, 409 DEVICE_UNIT_NOT_ACTIVE, 409 DEVICE_CONFIRMATION_REQUIRED, 409 DEVICE_NOT_LINKED]
+      transactional: true
+      notes: "Reemplazo por repuesto: el localizador vigente en la unidad cierra su vínculo con close_reason=repuesto y replaced_by_device_id; el repuesto activo sin unidad abre vínculo nuevo con replaced_device_id y la misma unidad. Guarda unidad, anterior, nuevo, autor y hora; la historia de la unidad no se altera."
+      requirements: [E07-REQ-32, E07-REQ-35, E07-REQ-36, E07-REQ-37, E07-REQ-38, E07-REQ-40]
+    - method: POST
+      path: /api/v1/devices/:id/unlink
+      roles: [supervisor]
+      request: DeviceConfirmRequest
+      response_200: DeviceDetail
+      errors: [400 VALIDATION_ERROR, 401 UNAUTHORIZED, 403 FORBIDDEN, 404 DEVICE_NOT_FOUND, 409 DEVICE_CONFIRMATION_REQUIRED, 409 DEVICE_NOT_LINKED]
+      transactional: true
+      notes: "Baja de vínculo vigente con close_reason=baja_vinculo, autor y hora; devices.unit_id queda nulo y el localizador sigue activo como refacción. Exige confirm=true."
+      requirements: [E07-REQ-36, E07-REQ-39]
+    - method: POST
+      path: /api/v1/devices/:id/deactivate
+      roles: [supervisor]
+      request: DeviceConfirmRequest
+      response_200: DeviceDetail
+      errors: [400 VALIDATION_ERROR, 401 UNAUTHORIZED, 403 FORBIDDEN, 404 DEVICE_NOT_FOUND, 409 DEVICE_CONFIRMATION_REQUIRED, 409 DEVICE_INACTIVE]
+      transactional: true
+      notes: "Baja del localizador: cierra el vínculo si existe con close_reason=baja_localizador, deja is_active=false, unit_id nulo, deactivated_by/at y conserva fotos, verificación e historial. Exige confirm=true; no se puede vincular ni verificar un inactivo."
+      requirements: [E07-REQ-08, E07-REQ-36, E07-REQ-39]
+    - method: PATCH
+      path: /api/v1/devices/:id/firmware
+      roles: [supervisor]
+      request: UpdateFirmwareRequest
+      response_200: DeviceDetail
+      errors: [400 VALIDATION_ERROR, 401 UNAUTHORIZED, 403 FORBIDDEN, 404 DEVICE_NOT_FOUND, 409 DEVICE_INACTIVE, 409 DEVICE_NO_CHANGE]
+      transactional: true
+      notes: "Cambia el firmware registrado y agrega fila en device_firmware_changes con versión anterior/nueva, motivo, autor y hora. El firmware del último reporte (lastReportedFirmware) no cambia el registrado sin este acto."
+      requirements: [E07-REQ-21, E07-REQ-22, E07-REQ-49]
+    - method: PATCH
+      path: /api/v1/devices/:id/sim
+      roles: [supervisor]
+      request: UpdateSimRequest
+      response_200: DeviceDetail
+      errors: [400 VALIDATION_ERROR, 401 UNAUTHORIZED, 403 FORBIDDEN, 404 DEVICE_NOT_FOUND, 409 DEVICE_INACTIVE, 409 DEVICE_NO_CHANGE]
+      transactional: true
+      notes: "Cambia el estado de SIM registrado (activa/sin_datos/suspendida) y agrega fila en device_sim_changes con autor y hora. Sin consulta al operador ni saldo."
+      requirements: [E07-REQ-23, E07-REQ-24, E07-REQ-50, E07-REQ-56]
+    - method: POST
+      path: /api/v1/devices/:id/verification/start
+      roles: [supervisor]
+      response_200: DeviceVerification
+      errors: [401 UNAUTHORIZED, 403 FORBIDDEN, 404 DEVICE_NOT_FOUND, 409 DEVICE_INACTIVE, 409 DEVICE_NOT_LINKED]
+      transactional: true
+      notes: "Crea o devuelve el borrador de instalación del localizador vinculado a unidad activa; started_at fija la ventana de los pasos de ignición y punto. Si la instalación ya está firmada devuelve el estado firmado sin modificarlo."
+      requirements: [E07-REQ-57]
+    - method: PUT
+      path: /api/v1/devices/:id/verification/readings
+      roles: [supervisor]
+      request: SaveReadingsRequest
+      response_200: DeviceVerification
+      errors: [400 VALIDATION_ERROR, 401 UNAUTHORIZED, 403 FORBIDDEN, 404 DEVICE_NOT_FOUND, 409 DEVICE_INACTIVE, 409 DEVICE_NOT_LINKED, 409 DEVICE_INSTALLATION_ALREADY_SIGNED]
+      transactional: true
+      notes: "Guarda voltaje con motor apagado y encendido (cada uno con origen reporte o sitio), firmware y su origen, autor (sesión) y hora del servidor; actualiza devices.last_voltage_* con origen sitio como última lectura conocida. No toca telemetry_points. Se conserva entre reintentos hasta firmar."
+      requirements: [E07-REQ-45, E07-REQ-57, E07-REQ-58, E07-REQ-62]
+    - method: POST
+      path: /api/v1/devices/:id/verification/sign
+      roles: [supervisor]
+      response_200: DeviceVerification
+      errors: [401 UNAUTHORIZED, 403 FORBIDDEN, 404 DEVICE_NOT_FOUND, 409 DEVICE_INACTIVE, 409 DEVICE_NOT_LINKED, 409 DEVICE_INSTALLATION_ALREADY_SIGNED, 409 DEVICE_VERIFICATION_INCOMPLETE]
+      transactional: true
+      notes: "Reevalúa los cinco pasos con la hora del servidor al firmar y exige los cinco aprobados, las dos fotos de montaje y fusible, y firmware y ambas lecturas guardadas. 409 DEVICE_VERIFICATION_INCOMPLETE incluye fields.missing con pasos/fotos/firmware faltantes. Bloquea ambas fotos (locked_at), congela step_evaluation, guarda installed_by=sesión, signer_name=full_name de sesión, signed_at y local_date en APP_TIMEZONE; si el firmware capturado difiere del registrado, actualiza devices.firmware con fila de auditoría motivo 'Verificación en sitio'. Una firma emitida es inmutable."
+      requirements: [E07-REQ-58, E07-REQ-59, E07-REQ-60, E07-REQ-62, E07-REQ-63, E07-REQ-64, E07-REQ-65, E07-REQ-66, E07-REQ-67, E07-REQ-68, E07-REQ-72]
+    - method: POST
+      path: /api/v1/devices/:id/verification/review
+      roles: [supervisor]
+      request: SignReviewRequest
+      response_200: DeviceVerification
+      errors: [400 VALIDATION_ERROR, 401 UNAUTHORIZED, 403 FORBIDDEN, 404 DEVICE_NOT_FOUND, 409 DEVICE_REVIEW_NOT_AVAILABLE, 409 DEVICE_REVIEW_ALREADY_SIGNED, 409 DEVICE_REVIEWER_SAME_AS_INSTALLER, 409 DEVICE_REVIEW_NOT_SAME_DAY, 409 DEVICE_REVIEW_INCOMPLETE]
+      transactional: true
+      notes: "Revisión del mismo día: exige instalación firmada sin revisión, fecha local del servidor igual a local_date de la instalación, reviewedByName distinto (sin distinguir mayúsculas/espacios) de signer_name, y ningún defecto sin_corregir. Guarda reviewed_by_name capturado, recorded_by=usuario de sesión, result, review_snapshot de la pantalla (última conexión, voltaje, ignición encendida/apagada, velocidad km/h) y fecha/hora del servidor; inserta los defectos revision_dia con autor y hora. La revisión firmada es inmutable."
+      requirements: [E07-REQ-73, E07-REQ-74, E07-REQ-75, E07-REQ-76, E07-REQ-77, E07-REQ-78]
+    - method: POST
+      path: /api/v1/devices/:id/verification/corrections
+      roles: [supervisor]
+      request: CreateCorrectionRequest
+      response_200: DeviceVerification
+      errors: [400 VALIDATION_ERROR, 401 UNAUTHORIZED, 403 FORBIDDEN, 404 DEVICE_NOT_FOUND, 409 DEVICE_REVIEW_NOT_AVAILABLE]
+      transactional: true
+      notes: "Registra una corrección posterior a la firma como fila nueva device_review_defects con phase=posterior, status=corregido, autor y hora; no modifica la instalación, la revisión ni las fotos firmadas y no cuenta para la señal de defectos de la puerta."
+      requirements: [E07-REQ-68, E07-REQ-69, E07-REQ-76]
+    - method: PUT
+      path: /api/v1/devices/:id/photos/:kind
+      roles: [supervisor]
+      params: "{ kind: 'montaje | fusible' }"
+      headers: "Content-Type: image/jpeg | image/png | image/webp"
+      request: "binario crudo, bodyLimit 10485760 bytes"
+      response_200: DevicePhotoMeta
+      errors: [400 DEVICE_PHOTO_INVALID, 401 UNAUTHORIZED, 403 FORBIDDEN, 404 DEVICE_NOT_FOUND, 409 DEVICE_INACTIVE, 409 DEVICE_NOT_LINKED, 409 DEVICE_PHOTO_LOCKED, 413 DEVICE_PHOTO_TOO_LARGE, 415 DEVICE_PHOTO_UNSUPPORTED_TYPE]
+      transactional: true
+      notes: "Guarda o reemplaza una foto antes de firmar; valida tipo declarado, firma mágica y tamaño; calcula sha256; la vincula al localizador, unidad e instalación con autor y hora. Requiere borrador de instalación (se crea si falta) y localizador activo vinculado a unidad activa. Tras firma, locked_at bloquea reemplazo y borrado; una corrección posterior se registra como defecto/revisión."
+      requirements: [E07-REQ-68, E07-REQ-69, E07-REQ-70, E07-REQ-71]
+    - method: POST
+      path: /api/v1/devices/escalations/:id/ack
+      roles: [supervisor]
+      request: "{}"
+      response_200: DeviceEscalation
+      errors: [401 UNAUTHORIZED, 403 FORBIDDEN, 404 DEVICE_ESCALATION_NOT_FOUND, 409 DEVICE_ESCALATION_ALREADY_ACKNOWLEDGED]
+      transactional: true
+      notes: "Acuse obligatorio del aviso: pasa status a atendido y guarda acknowledged_by (sesión) y acknowledged_at (servidor). Dueño no puede acusar. No cierra la reincidencia de días siguientes."
+      requirements: [E07-REQ-89, E07-REQ-91, E07-REQ-92, E07-REQ-93, E07-REQ-94]
+    - method: POST
+      path: /api/v1/devices/gate/fixtures
+      roles: [supervisor]
+      request:
+        tripId: uuid
+      response_200: "DeviceFixtureV1 descargable con Content-Type application/json; charset=utf-8, Content-Disposition attachment; filename=traza-real-V<tripNumber>-v1.json, X-Geokontrol-Export-Id y X-Geokontrol-Sha256"
+      errors: [400 VALIDATION_ERROR, 401 UNAUTHORIZED, 403 FORBIDDEN, 404 TRIP_NOT_FOUND, 409 DEVICE_TRIP_NOT_ELIGIBLE]
+      transactional: true
+      notes: "Exporta y registra una fila en device_fixture_exports con viaje, autor, hora, huella, tamaño, contenido y gate_open_at_export. Se permite con puerta abierta o cerrada si el viaje está cerrado y su veredicto es completo. Reexportar crea una fila nueva. No modifica telemetría, ruta planeada ni veredicto (INV-10, INV-17); no incluye sobres crudos de Traccar."
+      requirements: [E07-REQ-103, E07-REQ-104, E07-REQ-105, E07-REQ-106, E07-REQ-107, E07-REQ-108, E07-REQ-109, E07-REQ-110, E07-REQ-111, E07-REQ-112]
+consumed_endpoints:
+  - method: GET
+    path: /api/v1/fuel/units
+    owner: E04
+    roles: [supervisor, dueno]
+    response_200: "{ items: FuelUnitOption[] }"
+    notes: "Selector de unidades activas e inactivas de Inventario, alta por lote, vínculo y filtro histórico, con id, code, plate e isActive. E07 no expone un listado equivalente (AD-55 reutilizado)."
+  - method: GET
+    path: /api/v1/telemetry/units/:id/journey
+    owner: E05
+    roles: [supervisor, dueno]
+    notes: "Referencia de lectura para el paso 5 de la verificación (punto en la jornada de la unidad correcta con hora UTC). El backend de E07 verifica con la misma condición de jornada y no lo llama desde el navegador."
+automation:
+  daily_line:
+    process: apps/worker
+    job: devices-daily-line
+    interval_seconds: 60
+    lock: "pg_try_advisory_lock(DEVICES_DAILY_LINE_ADVISORY_LOCK_KEY=20261222) local del worker; la PK close_date y la transacción son la autoridad de idempotencia"
+    schedule_rule: "Lee company_settings.corralon_expected_arrival (hora de cierre) y APP_TIMEZONE. Genera la línea de ayer si aún no existe y la de hoy cuando la hora local ya pasó el cierre; nunca recalcula una línea existente."
+    window: "24 horas móviles previas al instante de cierre (closed_at - 24 h, closed_at]; closed_at se calcula para close_date y close_time en APP_TIMEZONE."
+    inclusion: "Dispositivo activo con unit_id a unidad activa y sin punto aceptado de ese device en la ventana; nunca reportado (sin telemetry_points con origin_time <= closed_at) se incluye con neverReported=true. Refacción, unidad inactiva y localizador inactivo quedan fuera. Snapshot lee telemetry_points por device_id (fuente localizador)."
+    escalation: "Si el mismo device_id aparece en la línea de close_date - 1, la fila de la línea se marca escalated=true y se crea una fila nueva en device_daily_line_escalations con previous_close_date=close_date-1; la reincidencia de días siguientes crea otra fila aunque la anterior esté atendida."
+    snapshot: "device_daily_lines y device_daily_line_items son inmutables tras generarse; un punto atrasado posterior no reescribe la línea emitida (OQ-E07-1)."
+    effects: "Solo inserta en device_daily_lines, device_daily_line_items y device_daily_line_escalations; no toca E05."
+    requirements: [E07-REQ-79, E07-REQ-80, E07-REQ-81, E07-REQ-82, E07-REQ-83, E07-REQ-84, E07-REQ-85, E07-REQ-86, E07-REQ-87, E07-REQ-88, E07-REQ-89, E07-REQ-90, E07-REQ-91, E07-REQ-92, E07-REQ-93, E07-REQ-94, E07-REQ-95]
+  verification:
+    evaluation: "Determinista en apps/api al leer y al firmar; pasos en orden fijo 1 última conexión (<120 s vs now del servidor), 2 último punto valid=true en radio device_city_radius_km respecto de dist_center_lat/lng, 3 voltaje de borrador (ambas lecturas en rango) y firmware, 4 cambio de ignición en dos puntos consecutivos con ignition no nulo desde started_at, 5 punto aceptado del device en la unidad vinculada y jornada local con origin_time a ±300 s del servidor (UTC)."
+    causes: "Causa probable de la hoja: paso 1 'No aparece en Traccar: APN o puerto mal; SIM sin datos.'; paso 2 sin fix 'Aparece sin fix: montaje bajo metal o antena tapada.'; paso 3 cero 'Voltaje en 0: masa mala.'; paso 4 'Ignición invertida: ramal equivocado.'; paso 5 'Hora corrida: zona horaria local en el equipo.' o 'Puntos duplicados: no es del equipo: revisar la llave de ingesta.'"
+    immutability: "La instalación firmada, la revisión firmada, las fotos bloqueadas y los defectos son inmutables por triggers de base y por API; correcciones posteriores son filas nuevas phase=posterior."
+    requirements: [E07-REQ-57, E07-REQ-58, E07-REQ-59, E07-REQ-60, E07-REQ-61, E07-REQ-62, E07-REQ-63, E07-REQ-64, E07-REQ-65, E07-REQ-66, E07-REQ-67, E07-REQ-68, E07-REQ-69, E07-REQ-72, E07-REQ-73, E07-REQ-74, E07-REQ-75, E07-REQ-76, E07-REQ-77, E07-REQ-78]
+  gate:
+    read_only: true
+    phase_1_cohort: "Primeras 10 unidades distintas por el primer device_links.linked_at de cada unidad (orden linked_at, id); cohorte estable."
+    reporting_units: "Unidades de la cohorte con localizador activo vinculado y unit_reporting.last_seen_at >= readAt - 24 h. Fase 1: reportingUnits contra 10. Fase 2+: si la tanda no está definida, status=rojo, detail='Definición de tanda Fase 2+ pendiente' (OQ-E07-2)."
+    continuity: "Todos los viajes no excluidos de la cohorte (status cerrado/cancelado, operational_date >= fecha local del primer vínculo de la cohorte) deben tener trip_verdicts.verdict='completo'; excluido no cuenta; sin veredicto o incompleto cuentan como no completos; se muestra conteo y proporción sin recalcular."
+    defects: "Unidades de la cohorte con revisión del mismo día firmada; correctedUnits = unidades con al menos un defecto revision_dia corregido; reviewedUnits = unidades con revisión firmada; verde si reviewedUnits > 0 y correctedUnits/reviewedUnits <= 0.10."
+    open_rule: "gateOpen = reportingUnits.status=verde AND continuity.status=verde AND installationDefects.status=verde."
+    requirements: [E07-REQ-78, E07-REQ-96, E07-REQ-97, E07-REQ-98, E07-REQ-99, E07-REQ-100, E07-REQ-101, E07-REQ-102]
+  fixture_export:
+    eligibility: "trips.status='cerrado' AND trip_verdicts.verdict='completo'"
+    allowed_when_gate_closed: true
+    reexport: "Permitida; cada exportación inserta una fila nueva en device_fixture_exports con autor, hora y huella."
+    content: "DeviceFixtureV1 con schema geokontrol.trace-fixture v1: trip (metadatos, unidad, veredicto, paradas y pedidos), plannedRoute vigente completa, points normalizados de la ventana [started_at, closed_at] ordenados por origin_time con source declarada (puntos del localizador incluidos; si hay teléfono se incluye con su source para que E08 reproduzca la preferencia), y geofenceEvents del viaje. Sin sobres crudos de Traccar ni ids internos de Traccar."
+    repository_path: "packages/analysis/test/fixtures/e07/traza-real-V<tripNumber>-v1.json (E08 lo lee como fixture de aceptación)."
+    read_only_sources: "Solo SELECT sobre trips, trip_stops, trip_stop_orders, orders, trip_planned_routes, trip_verdicts, telemetry_points y geofence_events; no escribe fuentes."
+    requirements: [E07-REQ-103, E07-REQ-104, E07-REQ-105, E07-REQ-106, E07-REQ-107, E07-REQ-108, E07-REQ-109, E07-REQ-110, E07-REQ-111, E07-REQ-112]
+  e05_additive_seam:
+    source: "Extensión aditiva documentada al contrato de E05 (AD-71); no hay una segunda ingesta ni búfer."
+    mapping: "TelemetryEvent suma voltageV y firmware opcionales; mapTraccarEnvelope lee attributes.power (voltios) y attributes.softwareVersion (texto) si existen; un atributo ausente queda null y no cuarentena."
+    persist: "normalizeAndStore inserta telemetry_points.voltage_v y touchDevice actualiza devices.last_voltage_v/last_voltage_at/last_voltage_source='reporte' y devices.last_reported_firmware/last_reported_firmware_at solo cuando el punto aceptado es más nuevo."
+    e07_reads: "E07 lee devices.last_voltage_v y last_reported_firmware; nunca escribe telemetry_points."
+    requirements: [E07-REQ-11, E07-REQ-45, E07-REQ-48, E07-REQ-49, E07-REQ-55, E07-REQ-62]
+  permissions_enforcement:
+    api: "Toda ruta declara config.roles; supervisor en escrituras; supervisor y dueño en lecturas; vendedor/administrador quedan fuera de la lista y reciben 403 FORBIDDEN."
+    ui: "Guard de /dispositivos/* y navegación solo supervisor/dueño; dueño no renderiza botones de escritura, acuse ni exportación; sus únicas acciones son GET (navegación, filtros, fecha, Reintentar, Actualizar ahora)."
+    requirements: [E07-REQ-01, E07-REQ-02, E07-REQ-03, E07-REQ-04, E07-REQ-05, E07-REQ-06, E07-REQ-07, E07-REQ-71, E07-REQ-93]
+tables_created_by_this_epic:
+  migrations:
+    - file: infra/migrations/202612170002_dispositivos_devices.sql
+      alters:
+        - "telemetry_points + voltage_v NUMERIC(5,2) NULL CHECK 0..60 (costura aditiva E05, AD-71)"
+        - "devices + iccid, variant, firmware, firmware_recorded_by/at, sim_status, sim_status_updated_by/at, last_voltage_v/at/source, last_reported_firmware/at, imei_capture_source, iccid_capture_source, manual_exception, manual_exception_confirmed_at, label_confirmed, registered_by, deactivated_by/at"
+        - "company_settings + device_city_radius_km (INTEGER DEFAULT 100 CHECK 1..1000) y device_gate_phase (TEXT DEFAULT 'fase_1' CHECK fase_1|fase_2_plus)"
+      indexes:
+        - "devices_iccid_uidx ON devices (iccid) WHERE iccid IS NOT NULL"
+      notes: "No renombra ni cambia tipo/nulabilidad de imei, unit_id, is_active, last_seen_at ni last_point_at. No agrega índice único de unidad sobre devices para no romper la compatibilidad con E05 y con los equipos legados (el vínculo vigente único se enforces en device_links)."
+    - file: infra/migrations/202612170003_dispositivos_operations.sql
+      creates:
+        - device_intake_batches
+        - device_intake_rows
+        - device_links
+        - device_firmware_changes
+        - device_sim_changes
+        - device_installations
+        - device_reviews
+        - device_review_defects
+        - device_installation_photos
+        - device_daily_lines
+        - device_daily_line_escalations
+        - device_daily_line_items
+        - device_fixture_exports
+      indexes:
+        - "device_links_active_unit_uidx ON device_links (unit_id) WHERE unlinked_at IS NULL"
+        - "device_links_active_device_uidx ON device_links (device_id) WHERE unlinked_at IS NULL"
+        - "device_links_device_time_idx ON device_links (device_id, linked_at DESC)"
+        - "device_links_unit_time_idx ON device_links (unit_id, linked_at DESC)"
+        - "device_intake_rows_batch_idx ON device_intake_rows (batch_id, row_index)"
+        - "device_firmware_changes_device_idx ON device_firmware_changes (device_id, changed_at DESC)"
+        - "device_sim_changes_device_idx ON device_sim_changes (device_id, changed_at DESC)"
+        - "device_reviews_device_idx ON device_reviews (device_id, signed_at DESC)"
+        - "device_reviews_local_date_idx ON device_reviews (local_date)"
+        - "device_review_defects_installation_idx ON device_review_defects (installation_id, recorded_at DESC)"
+        - "device_review_defects_review_idx ON device_review_defects (review_id)"
+        - "device_daily_line_escalations_status_idx ON device_daily_line_escalations (status, close_date DESC)"
+        - "device_daily_line_items_date_order_idx ON device_daily_line_items (close_date, escalated DESC, unit_code, imei)"
+        - "device_fixture_exports_trip_idx ON device_fixture_exports (trip_id, exported_at DESC)"
+        - "device_fixture_exports_exported_at_idx ON device_fixture_exports (exported_at DESC)"
+      triggers:
+        - "device_intake_batches/rows, device_firmware_changes, device_sim_changes, device_review_defects, device_reviews, device_daily_lines/items, device_fixture_exports: reject UPDATE/DELETE append-only"
+        - "device_links_guard: rechaza DELETE y cualquier cambio de un vínculo cerrado; solo permite cerrar el vigente"
+        - "device_installations_guard: rechaza DELETE de firmada y cualquier UPDATE de firmada; en borrador impide cambiar device_id/unit_id"
+        - "device_reviews_validate: la instalación debe estar firmada; mismo device; local_date igual a la instalación; revisor distinto del instalador"
+        - "device_installation_photos_guard_locked: rechaza UPDATE/DELETE si locked_at no es nulo"
+        - "device_daily_line_escalations_guard: rechaza DELETE y solo permite pending->atendido con autor y hora"
+      reversible: true
+      notes: "down elimina tablas, triggers y funciones en orden inverso; no deja residuos ni toca datos de otras tablas."
+  writers:
+    devices: "E05 actualiza unit_id/is_active/last_seen_at/last_point_at y las proyecciones last_voltage_*/last_reported_firmware; E07 administra identidad (iccid, variant, firmware, sim_status, capture/label, registered_by, deactivated_by/at) y unit_id/is_active en actos de vínculo y baja."
+    e07_owned_tables: "Solo apps/api (módulo dispositivos) y el trabajo devices-daily-line de apps/worker escriben las tablas de E07."
+  invariants_enforced_in_schema:
+    - "devices_iccid_uidx -> un ICCID asignado no se repite (E07-REQ-28)"
+    - "device_links_active_unit_uidx -> un solo vínculo vigente por unidad (E07-REQ-32)"
+    - "device_links_active_device_uidx -> un solo vínculo vigente por localizador"
+    - "device_links guard -> el historial de vínculos no se edita ni se borra (E07-REQ-36, E07-REQ-37)"
+    - "device_installations_guard y CHECK de firma coherente -> instalación firmada inmutable y completa (E07-REQ-67, E07-REQ-72)"
+    - "device_reviews_validate y triggers append-only -> revisión firmada inmutable, mismo día y revisor distinto (E07-REQ-73, E07-REQ-74)"
+    - "device_installation_photos_guard_locked -> foto firmada inmutable (E07-REQ-68, E07-REQ-69)"
+    - "device_daily_lines PK close_date + triggers append-only -> snapshot único e inmutable por fecha (E07-REQ-86)"
+    - "device_daily_line_escalations UNIQUE(device_id, close_date) + ack coherente -> un aviso por equipo y día, acuse con autor y hora (E07-REQ-88, E07-REQ-91, E07-REQ-94)"
+    - "device_fixture_exports append-only -> cada exportación con viaje, autor, hora y huella (E07-REQ-109)"
+    - "Sin columna de empresa en ninguna tabla -> AD-1 / INV-15"
+    - "Ninguna tabla de E07 escribe telemetry_points, trips, trip_planned_routes ni trip_verdicts -> AD-2 / INV-10 / INV-17"
+  schema_ownership:
+    rule: "E07 es dueño de las tablas device_* y de las columnas aditivas de devices y company_settings de este contrato. E05 conserva devices (las cinco columnas fijadas), telemetry_points, unit_reporting, geofence_events y trip_verdicts. E02/E09 conservan units, trips, trip_stops, trip_stop_orders, orders y trip_planned_routes. E01 conserva users, sessions y company_settings base."
+    read_by_e07:
+      devices: [id, imei, unit_id, is_active, last_seen_at, last_point_at, iccid, variant, firmware, sim_status, last_voltage_v, last_voltage_at, last_voltage_source, last_reported_firmware, last_reported_firmware_at]
+      units: [id, code, plate, is_active]
+      telemetry_points: [id, unit_id, device_id, source, origin_time, lat, lng, speed_kmh, heading_deg, ignition, valid, voltage_v]
+      unit_reporting: [unit_id, last_seen_at, last_valid_point_at, last_source]
+      trips: [id, trip_number, operational_date, unit_id, status, planned_departure_at, planned_return_at, started_at, closed_at, close_source]
+      trip_stops: [id, trip_id, sequence, stop_type, label, lat, lng, eta_at]
+      trip_stop_orders: [trip_stop_id, order_id]
+      orders: [id, erp_folio, status]
+      trip_planned_routes: [id, trip_id, version, is_current, order_mode, osrm_service, geometry, legs, total_duration_seconds, total_distance_meters, service_seconds, computed_at]
+      trip_verdicts: [trip_id, verdict, coverage_ratio, threshold, rule_version, evaluated_at, frozen_at, excluded_by, exclusion_reason]
+      geofence_events: [unit_id, trip_id, geofence_kind, geofence_key, event, origin_time]
+      company_settings: [dist_center_lat, dist_center_lng, corralon_expected_arrival, device_city_radius_km, device_gate_phase, telemetry_settings_updated_by, telemetry_settings_updated_at]
+      users: [id, full_name]
+    written_by_e07:
+      devices: [unit_id, is_active, iccid, variant, firmware, firmware_recorded_by, firmware_recorded_at, sim_status, sim_status_updated_by, sim_status_updated_at, last_voltage_v, last_voltage_at, last_voltage_source, imei_capture_source, iccid_capture_source, manual_exception, manual_exception_confirmed_at, label_confirmed, registered_by, deactivated_by, deactivated_at]
+      e07_tables: "device_intake_batches, device_intake_rows, device_links, device_firmware_changes, device_sim_changes, device_installations, device_reviews, device_review_defects, device_installation_photos, device_daily_lines, device_daily_line_escalations, device_daily_line_items, device_fixture_exports"
+changes_required:
+  e05:
+    - "Additive ingestion: TelemetryEvent gains optional voltageV and firmware; mapTraccarEnvelope maps attributes.power and attributes.softwareVersion if present; normalizeAndStore writes telemetry_points.voltage_v; touchDevice projects last_voltage_v/at/source='reporte' and last_reported_firmware/at for newer accepted points. No second ingest, no new route, no quarantine for missing attributes."
+    - "Document the additive fields in E05 contract and bump/mark its version; existing five devices columns keep name, type and nullability (AD-41)."
+    - "Extend GET/PUT /api/v1/admin/seguimiento/parametros additively with deviceCityRadiusKm and deviceGatePhase; keep corralon_expected_arrival as the single day-close clock; E07 never writes company_settings."
+    - "No changes to sweep, push routes, unit_reporting, geofence_events or trip_verdicts."
+  e08:
+    - "Consume the E07 fixture v1 as the hard gate for E08-S1 and E08: operator saves the downloaded file in packages/analysis/test/fixtures/e07/traza-real-V<tripNumber>-v1.json; E08 test verifies the accepted fixture end to end in addition to doubles."
+    - "No change to E08 DTOs, endpoints or summary table; fixture schema is read-only input to verification tests."
+  e01:
+    - "Web guard for /dispositivos/* accepts supervisor and dueno; REDIRECT_MAP already sends vendedor to /mostrador and administrador to /admin/cuentas."
+    - "Auth plugin config.roles enforces the same roles in API; no new role or session change."
+  e09:
+    - "Admin tracking settings screen includes the two additive fields (deviceCityRadiusKm, deviceGatePhase) and labels corralonExpectedArrival as day close; units remain owned by E09 and are read through GET /api/v1/fuel/units."
+  web:
+    - "Add Dispositivos navigation and routes /dispositivos, /dispositivos/linea-diaria, /dispositivos/puerta-fase-1, /dispositivos/verificacion/:deviceId; health polling 45 s when visible; /monitoreo polls GET /api/v1/devices/board-summary every 60 s on visible/focus; no new SSE; owner has no write/export/ack controls."
+  worker:
+    - "Add devices-daily-line job (interval 60 s, advisory lock 20261222) writing snapshot lines and escalations; no HTTP call needed; same image as api/worker per AD-11."
+error_codes_added:
+  - DEVICE_NOT_FOUND
+  - DEVICE_INACTIVE
+  - DEVICE_UNIT_NOT_ACTIVE
+  - DEVICE_NOT_LINKED
+  - DEVICE_CONFIRMATION_REQUIRED
+  - DEVICE_NO_CHANGE
+  - DEVICE_VERIFICATION_INCOMPLETE
+  - DEVICE_INSTALLATION_ALREADY_SIGNED
+  - DEVICE_REVIEW_NOT_AVAILABLE
+  - DEVICE_REVIEW_ALREADY_SIGNED
+  - DEVICE_REVIEWER_SAME_AS_INSTALLER
+  - DEVICE_REVIEW_NOT_SAME_DAY
+  - DEVICE_REVIEW_INCOMPLETE
+  - DEVICE_PHOTO_NOT_FOUND
+  - DEVICE_PHOTO_INVALID
+  - DEVICE_PHOTO_TOO_LARGE
+  - DEVICE_PHOTO_UNSUPPORTED_TYPE
+  - DEVICE_PHOTO_LOCKED
+  - DEVICE_ESCALATION_NOT_FOUND
+  - DEVICE_ESCALATION_ALREADY_ACKNOWLEDGED
+  - DEVICE_TRIP_NOT_ELIGIBLE
+reused_error_codes:
+  - VALIDATION_ERROR
+  - UNAUTHORIZED
+  - FORBIDDEN
+  - TRIP_NOT_FOUND
+  - INTERNAL_ERROR
+requirements_anchor_map:
+  - requirements: E07-REQ-01..07
+    anchors: "roles, endpoints.lectura, permissions_enforcement, web_guard"
+  - requirements: E07-REQ-08..11
+    anchors: "endpoints.lectura GET /api/v1/devices y /:id; automation.daily_line.inclusion; automation.e05_additive_seam; tables devices"
+  - requirements: E07-REQ-12..30
+    anchors: "endpoints.escritura POST /api/v1/devices/intake-batches; dtos DeviceIntake*; tables device_intake_batches/rows; AD-73"
+  - requirements: E07-REQ-31..40
+    anchors: "endpoints.escritura link/replace/unlink/deactivate; tables device_links; AD-72; device_links_active_*_uidx"
+  - requirements: E07-REQ-41..56
+    anchors: "endpoints.lectura GET /api/v1/devices y /:id; dtos DeviceHealth/DeviceInventoryItem; DeviceVerification.lastReport; AD-71"
+  - requirements: E07-REQ-57..67
+    anchors: "endpoints GET verification, start, readings, sign; automation.verification; tables device_installations; AD-74"
+  - requirements: E07-REQ-68..78
+    anchors: "endpoints photos, sign, review, corrections; tables device_installation_photos, device_reviews, device_review_defects; AD-74, AD-75"
+  - requirements: E07-REQ-79..95
+    anchors: "endpoints daily-line, escalations, ack, board-summary; automation.daily_line; tables device_daily_lines/items/escalations; AD-76, AD-77"
+  - requirements: E07-REQ-96..112
+    anchors: "endpoints gate, eligible-trips, fixtures; dtos DeviceGate*, DeviceFixtureV1; tables device_fixture_exports; AD-78, AD-79"
+  - requirements: INV-1, INV-2, INV-15, INV-17
+    anchors: "conventions.no_telemetry_writes, isolation, schema_ownership, device_fixture_exports read-only, verification point UTC, no empresa_id"
+  - requirements: OKR-3/KR-3.1, KR-3.2
+    anchors: "unit_reporting read in inventory/gate/daily-line; no recalculation of E05; daily-line vigilance"
+open_questions:
+  - id: OQ-E07-1
+    topic: "Reconciliación de la línea diaria con puntos atrasados"
+    stance: "La fotografía por close_date no se recalcula; un punto atrasado posterior actualiza la salud corriente y la línea siguiente. Confirmar si se exigirá una corrección explícita de línea."
+    owner: "dueño/arquitecto"
+    blocking: false
+  - id: OQ-E07-2
+    topic: "Definición operativa de la tanda para Fase 2+"
+    stance: "Fase 1 usa cohorte estable de las primeras 10 unidades vinculadas; en fase_2_plus la señal de unidades reportando queda en rojo con motivo de tanda sin definir hasta decisión del dueño."
+    owner: "dueño/Sofía"
+    blocking: false
+  - id: OQ-E07-3
+    topic: "Nombre exacto del atributo de voltaje y firmware en la versión fijada de Traccar"
+    stance: "Se asume attributes.power (voltios) y attributes.softwareVersion (texto); confirmar en la prueba de humo de E05 contra la versión fijada de Traccar."
+    owner: "arquitecto/E05"
+    blocking: false
+contract_notes:
+  - date: "2026-12-17"
+    decision: "Contrato v1.0.0 de E07 Dispositivos con 112 requisitos anclados y decisiones de producto confirmadas el 2026-12-17 incorporadas: cierre y radio configurados por administrador en company_settings; Instaló desde sesión; Revisó nombre capturado distinto con usuario de sesión; continuidad verde con todos los viajes no excluidos con veredicto completo; exportación del fixture permitida con puerta abierta o cerrada si hay viaje elegible; reexportación registrada con autor, hora y huella; verificación y fotos firmadas inmutables y correcciones como defecto posterior."
+  - date: "2026-12-17"
+    decision: "Se reutiliza company_settings.corralon_expected_arrival como única hora de cierre (dayCloseTime) y se agregan device_city_radius_km (100 por defecto) y device_gate_phase (fase_1 por defecto); el administrador los edita por GET/PUT /api/v1/admin/seguimiento/parametros de forma aditiva y E07 solo lee."
+  - date: "2026-12-17"
+    decision: "La costura de voltaje y firmware es una extensión aditiva documentada de E05 (atributos opcionales, telemetry_points.voltage_v y proyección en devices); no se crea un segundo camino de ingesta ni se búfer de Traccar."
+  - date: "2026-12-17"
+    decision: "El fixture de traza real se fija como geokontrol.trace-fixture v1, con puntos normalizados, eventos de geocerca, parada/pedidos, ruta vigente y metadatos del viaje; se guarda en packages/analysis/test/fixtures/e07/traza-real-V<tripNumber>-v1.json y desbloquea E08-S1/E08."
