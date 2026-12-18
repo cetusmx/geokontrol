@@ -58,18 +58,18 @@ context:
 - `apps/worker/src/jobs/device-daily-line.ts`, `daily.ts`, `index.ts` -- nuevo job `devices-daily-line`: lock local `20261222`, intervalo 60 s, lee `close_time` con `loadTrackingSettings`, candidatas ayer/hoy, transacción por fecha, `INSERT ... ON CONFLICT (close_date) DO NOTHING`, ítems/escalamientos y conteos; exportar en `daily.ts` y arrancar en `index.ts` bajo `setInterval`.
 - `apps/api/src/dispositivos/daily-line.ts`, `routes.ts` -- lecturas con `withRepeatableReadReadOnly`, acuse transaccional, reglas de fecha futura/validación, mapeo a DTOs; registrar `GET /daily-line`, `GET /escalations`, `POST /escalations/:id/ack`, `GET /board-summary` antes de `/:id`; `GET /settings` ya existe.
 - `apps/web/src/pages/dispositivos/DailyLinePanel.tsx`, `DispositivosPage.tsx`, `format.ts` -- pestaña `/dispositivos/linea-diaria` con `?date=`, estados línea con equipos/vacía/no generada/carga/error, avisos y acuse en línea solo supervisor; reemplazar marcador de S1.
-- `apps/web/src/pages/monitoreo/BoardDeviceSummary.tsx`, `MonitoreoPage.tsx`, `apps/web/src/lib/api.ts` -- tarjeta compacta (hasta 5 filas, enlace a línea completa, vacío/no generada/carga/error+Reintentar) y franja `alert-banner-warn` de pendientes; relectura al abrir/foco/cada 60 s visible conservando última lectura; tipos/métodos API.
-- Pruebas: `packages/core/test/devices.test.ts`, `apps/api/test/devices.test.ts`, `apps/worker/test/device-daily-line.test.ts`, `apps/api/test/integration/e07-dispositivos-s3.test.ts`, `apps/web/test/dispositivos-s3.test.tsx`, `apps/web/test/monitoreo.test.tsx` (mock de `board-summary` para no alterar E05), prueba estática sin SMS/correo/push/HTTP en worker.
+- `apps/web/src/pages/monitoreo/DeviceBoardPanels.tsx`, `MonitoreoPage.tsx`, `apps/web/src/lib/api.ts` -- tarjeta compacta (hasta 5 filas, enlace a línea completa, vacío/no generada/carga/error+Reintentar) y franja `alert-banner-warn` de pendientes; relectura al abrir/foco/cada 60 s visible conservando última lectura; tipos/métodos API.
+- Pruebas: `packages/core/test/devices.test.ts`, `apps/api/test/device-daily-line.test.ts`, `apps/worker/test/device-daily-line.test.ts`, `apps/api/test/integration/e07-dispositivos-s3.test.ts`, `apps/web/test/dispositivos-s3.test.tsx`, `apps/web/test/monitoreo.test.tsx` (aserción de temporizadores de 60 s ajustada sin cambiar E05), prueba estática sin SMS/correo/push/HTTP en worker.
 
 ## Tasks & Acceptance
 
 **Execution:**
-- [ ] `packages/core/src/schemas.ts` -- DTOs, enums, constantes, queries y helper de cierre local→UTC -- contrato tipado compartido.
-- [ ] `apps/worker/src/jobs/device-daily-line.ts`, `apps/worker/src/daily.ts`, `apps/worker/src/index.ts` -- job idempotente `devices-daily-line` cada 60 s con lock `20261222` -- generación al cierre.
-- [ ] `apps/api/src/dispositivos/daily-line.ts`, `apps/api/src/dispositivos/routes.ts` -- endpoints de línea, histórico, escalaciones, acuse y board-summary con roles y errores del contrato -- backend E07-S3.
-- [ ] `apps/web/src/pages/dispositivos/DailyLinePanel.tsx`, `DispositivosPage.tsx`, `format.ts`, `apps/web/src/lib/api.ts`, `apps/web/src/pages/monitoreo/BoardDeviceSummary.tsx`, `MonitoreoPage.tsx` -- UI de línea diaria y tablero con refresco 60 s sin SSE -- superficie supervisor/dueño.
-- [ ] Pruebas core/worker/API/web e integración PostgreSQL con reloj/zona controlados, punto atrasado y triggers append-only -- evidencia de aceptación.
-- [ ] `_bmad-output/initiative-geokontrol/deferred-work.md` -- registrar OQ-E07-1 y hallazgos no bloqueantes -- trazabilidad.
+- [x] `packages/core/src/schemas.ts` -- DTOs, enums, constantes, queries y helper de cierre local→UTC -- contrato tipado compartido.
+- [x] `apps/worker/src/jobs/device-daily-line.ts`, `apps/worker/src/daily.ts`, `apps/worker/src/index.ts` -- job idempotente `devices-daily-line` cada 60 s con lock `20261222` -- generación al cierre.
+- [x] `apps/api/src/dispositivos/daily-line.ts`, `apps/api/src/dispositivos/routes.ts` -- endpoints de línea, histórico, escalaciones, acuse y board-summary con roles y errores del contrato -- backend E07-S3.
+- [x] `apps/web/src/pages/dispositivos/DailyLinePanel.tsx`, `DispositivosPage.tsx`, `format.ts`, `apps/web/src/lib/api.ts`, `apps/web/src/pages/monitoreo/DeviceBoardPanels.tsx`, `MonitoreoPage.tsx` -- UI de línea diaria y tablero con refresco 60 s sin SSE -- superficie supervisor/dueño.
+- [x] Pruebas core/worker/API/web e integración PostgreSQL con reloj/zona controlados, punto atrasado y triggers append-only -- evidencia de aceptación.
+- [x] `_bmad-output/initiative-geokontrol/deferred-work.md` -- registrar OQ-E07-1 y hallazgos no bloqueantes -- trazabilidad.
 
 **Acceptance Criteria:**
 - E07-REQ-79/80/81/82: WHEN pasa la hora de cierre en `APP_TIMEZONE`, the system shall emitir una línea por `close_date` con equipos activos de unidades activas sin punto aceptado en las 24 h previas, incluyendo nunca reportados y excluyendo refacciones e inactivos, de forma idempotente.
@@ -88,6 +88,7 @@ context:
 - Pruebas añadidas: `packages/core/test/devices.test.ts`, `apps/worker/test/device-daily-line.test.ts`, `apps/api/test/device-daily-line.test.ts`, `apps/api/test/integration/e07-dispositivos-s3.test.ts`, `apps/web/test/dispositivos-s3.test.tsx` (incluye prueba estática de ausencia de SMS/correo/push y de HTTP en el job).
 - Verificación ejecutada el 2026-12-18 (`America/Mexico_City`): `pnpm -r typecheck` OK; `pnpm build` OK; core 37/37 (11:50/12:15), telemetry 205/205 (12:15), analysis 18/18 (12:16), fuel 18/18 (12:16), worker 78/78 (11:50/12:17), web 285/285 (12:04–12:06), API completa con PostgreSQL desechable `gktest` en `localhost:55432` 433/433 (12:06–12:15, incluye `e07-dispositivos-s3.test.ts` 5/5 a las 11:58). Todo verde.
 - Diferidos registrados en `_bmad-output/initiative-geokontrol/deferred-work.md`: OQ-E07-1 sin corrección de líneas emitidas; `unit_is_active` no congelado en el ítem; colisión de la llave de advisory lock `20261222` con `analysis-reconcile` (se respeta la llave del contrato); E07-S4 fuera de alcance.
+- Parches de revisión aplicados el 2026-12-18: el worker comparte constantes de `@geokontrol/core`, filtra `telemetry_points.source='localizador'` y aísla fallos por fecha para no bloquear la otra línea y reintentar; la UI valida fecha futura/inválida y conserva el selector en error, evita mostrar la línea anterior bajo otra fecha, invalida lecturas en vuelo tras acuse, distingue carga/error de avisos y usa la zona devuelta por la API al formatear horas; se añadieron pruebas de DST, último punto, unidad inactiva posterior, error/reintento de avisos/acuse/tablero y del temporizador de E05.
 
 ## Plan Change Log
 

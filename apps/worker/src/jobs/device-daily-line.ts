@@ -1,4 +1,7 @@
 import {
+  DEVICE_DAILY_LINE_ADVISORY_LOCK_KEY,
+  DEVICE_DAILY_LINE_CLOSE_TIME_DEFAULT,
+  DEVICE_DAILY_LINE_WINDOW_HOURS,
   addCalendarDays,
   getTodayInTimezone,
   localWallClockToUtc,
@@ -14,9 +17,9 @@ import { withAdvisoryLock, type DailyPool } from './advisory-lock.js';
  * Clave del trabajo de línea diaria (`AD-77`): una sola corrida local a la vez.
  * Es el valor del contrato (`20261222`).
  */
-export const DEVICES_DAILY_LINE_ADVISORY_LOCK_KEY = 20_261_222;
+export const DEVICES_DAILY_LINE_ADVISORY_LOCK_KEY = DEVICE_DAILY_LINE_ADVISORY_LOCK_KEY;
 
-const WINDOW_MS = 24 * 60 * 60 * 1000;
+const WINDOW_MS = DEVICE_DAILY_LINE_WINDOW_HOURS * 60 * 60 * 1000;
 
 export interface DevicesDailyLineOptions {
   pool: DailyPool;
@@ -111,6 +114,7 @@ async function generateDateLine(
          SELECT tp.origin_time
            FROM telemetry_points tp
           WHERE tp.device_id = d.id
+            AND tp.source = 'localizador'
             AND tp.origin_time <= $1::timestamptz
           ORDER BY tp.origin_time DESC
           LIMIT 1
@@ -247,7 +251,7 @@ export async function runDevicesDailyLine(
   const baseResult: DevicesDailyLineResult = {
     skipped: false,
     timezone: options.appTimezone,
-    closeTime: '20:00',
+    closeTime: DEVICE_DAILY_LINE_CLOSE_TIME_DEFAULT,
     generatedDates: [],
     dates: [],
   };
@@ -273,18 +277,29 @@ export async function runDevicesDailyLine(
         candidates.push(today);
       }
 
+      let firstError: unknown = null;
       for (const closeDate of candidates) {
-        const dateResult = await withTransactionOnClient(client, (tx) =>
-          generateDateLine(tx, { closeDate, closeTime, timezone, now }),
-        );
-        result.dates.push(dateResult);
-        if (dateResult.generated) {
-          result.generatedDates.push(closeDate);
+        try {
+          const dateResult = await withTransactionOnClient(client, (tx) =>
+            generateDateLine(tx, { closeDate, closeTime, timezone, now }),
+          );
+          result.dates.push(dateResult);
+          if (dateResult.generated) {
+            result.generatedDates.push(closeDate);
+            log({
+              event: 'devices_daily_line_generated',
+              closeDate,
+              itemCount: dateResult.itemCount,
+              escalatedCount: dateResult.escalatedCount,
+            });
+          }
+        } catch (error) {
+          if (firstError === null) firstError = error;
           log({
-            event: 'devices_daily_line_generated',
+            level: 'error',
+            event: 'devices_daily_line_date_failed',
             closeDate,
-            itemCount: dateResult.itemCount,
-            escalatedCount: dateResult.escalatedCount,
+            message: errorMessage(error),
           });
         }
       }
@@ -296,6 +311,7 @@ export async function runDevicesDailyLine(
         timezone,
         generatedDates: result.generatedDates,
       });
+      if (firstError !== null) throw firstError;
       return result;
     },
   });

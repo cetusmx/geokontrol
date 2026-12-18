@@ -501,7 +501,8 @@ describe('E05-S2 mapa en vivo', () => {
     // La reconciliación es lenta a propósito: un minuto, no el sondeo de 30 s
     // que `E05-REQ-25` prohíbe.
     const delays = intervalSpy.mock.calls.map((call) => Number(call[1]));
-    expect(delays).toContain(60_000);
+    // Reconciliación de flota (E05) y resumen de dispositivos (E07) a 60 s.
+    expect(delays.filter((ms) => ms === 60_000)).toHaveLength(2);
     expect(delays).not.toContain(30_000);
   });
 

@@ -76,6 +76,9 @@ export function useDeviceBoardSummary() {
   }, [load]);
 
   const applyAcknowledged = useCallback((updated: DeviceEscalation) => {
+    // Invalida cualquier lectura en vuelo iniciada antes del acuse para que no
+    // vuelva a pintar el aviso como pendiente.
+    seqRef.current += 1;
     setSummary((current) =>
       current
         ? {
@@ -332,7 +335,7 @@ export function DailyLineCompactCard({
                 <span className="font-mono">{item.imei}</span> ·{' '}
                 {item.neverReported || !item.lastSeenAt
                   ? 'Nunca reportó · Sin conexión previa'
-                  : `${formatDeviceDate(item.lastSeenAt)} · ${formatLineAge(item.lastSeenAgeSeconds)}`}
+                  : `${formatDeviceDate(item.lastSeenAt, summary.timezone)} · ${formatLineAge(item.lastSeenAgeSeconds)}`}
               </span>
               {item.escalated && (
                 <span className="inline-block rounded-full bg-[var(--warn-bg)] px-2 py-0.5 text-[10.5px] font-bold text-[var(--warn-fg)]">

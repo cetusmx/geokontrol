@@ -86,9 +86,12 @@ export function formatAge(seconds: number | null | undefined): string {
   return `hace ${days} d`;
 }
 
-export function formatDeviceDate(iso: string | null | undefined): string {
+export function formatDeviceDate(
+  iso: string | null | undefined,
+  timeZone: string = APP_TIMEZONE,
+): string {
   if (!iso) return 'sin dato';
-  return formatDateTime(iso);
+  return formatDateTime(iso, timeZone);
 }
 
 export function formatDeviceTimestamp(iso: string | null | undefined): string {

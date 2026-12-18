@@ -1,7 +1,13 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
-import type { DeviceDailyLine, DeviceEscalation } from '@geokontrol/core';
+import {
+  getTodayInTimezone,
+  isValidCalendarDate,
+  type DeviceDailyLine,
+  type DeviceEscalation,
+} from '@geokontrol/core';
 import { api } from '../../lib/api.js';
+import { APP_TIMEZONE } from '../../lib/datetime.js';
 import {
   formatCloseDateLong,
   formatDeviceDate,
@@ -30,17 +36,20 @@ function escalationLines(escalation: DeviceEscalation): string {
 function noGeneratedMessage(line: DeviceDailyLine): { title: string; detail: string | null } {
   const dateLabel = formatCloseDateLong(line.closeDate);
   const closeMeta = `${line.closeTime} (${line.timezone})`;
+  const scheduledAt = Date.parse(line.scheduledCloseAt);
+  const pendingClose = Number.isFinite(scheduledAt) && scheduledAt > Date.now();
+  const scheduleTitle = `La línea del ${dateLabel} se genera con el cierre de jornada a las ${line.closeTime} (${line.timezone}).`;
   if (!line.hasAnyLine) {
     return {
-      title: `La línea del ${dateLabel} se genera con el cierre de jornada a las ${line.closeTime} (${line.timezone}).`,
+      title: pendingClose ? scheduleTitle : `No hay línea diaria para el ${dateLabel}.`,
       detail: `Aún no hay líneas diarias generadas. La primera se emite en el próximo cierre de jornada (${line.closeTime} ${line.timezone}). La línea es una fotografía por fecha y no se recalcula al abrirla.`,
     };
   }
-  if (!line.latestCloseDate || line.closeDate > line.latestCloseDate) {
-    return {
-      title: `La línea del ${dateLabel} se genera con el cierre de jornada a las ${line.closeTime} (${line.timezone}).`,
-      detail: null,
-    };
+  if (
+    pendingClose &&
+    (!line.latestCloseDate || line.closeDate > line.latestCloseDate)
+  ) {
+    return { title: scheduleTitle, detail: null };
   }
   return {
     title: `No hay línea diaria para el ${dateLabel}.`,
@@ -56,21 +65,31 @@ export function DailyLinePanel({ canWrite }: DailyLinePanelProps) {
   const [escalations, setEscalations] = useState<DeviceEscalation[]>([]);
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState(false);
+  const [dateError, setDateError] = useState<string | null>(null);
+  const [escalationsLoading, setEscalationsLoading] = useState(true);
   const [escalationsError, setEscalationsError] = useState(false);
   const [confirmId, setConfirmId] = useState<string | null>(null);
   const [ackingId, setAckingId] = useState<string | null>(null);
   const [ackErrorId, setAckErrorId] = useState<string | null>(null);
   const [ackBanner, setAckBanner] = useState<string | null>(null);
   const loadSeqRef = useRef(0);
+  const escalationsSeqRef = useRef(0);
   const lastDateQueryRef = useRef<string | undefined>(dateParam ?? undefined);
 
   const loadEscalations = useCallback(async () => {
+    const seq = escalationsSeqRef.current + 1;
+    escalationsSeqRef.current = seq;
+    setEscalationsLoading(true);
     try {
       const response = await api.listDeviceEscalations({ status: 'todos' });
+      if (seq !== escalationsSeqRef.current) return;
       setEscalations(response.items);
       setEscalationsError(false);
     } catch {
+      if (seq !== escalationsSeqRef.current) return;
       setEscalationsError(true);
+    } finally {
+      if (seq === escalationsSeqRef.current) setEscalationsLoading(false);
     }
   }, []);
 
@@ -95,11 +114,27 @@ export function DailyLinePanel({ canWrite }: DailyLinePanelProps) {
 
   useEffect(() => {
     setDateInput(dateParam ?? '');
+    setDateError(null);
+    setLine(null);
     void loadLine(dateParam ?? undefined);
     void loadEscalations();
   }, [dateParam, loadEscalations, loadLine]);
 
+  const currentTimezone = line?.timezone ?? APP_TIMEZONE;
+  const todayForInput = getTodayInTimezone(currentTimezone);
+
   const handleDateChange = (value: string) => {
+    if (value) {
+      if (!isValidCalendarDate(value)) {
+        setDateError('La fecha seleccionada no es válida.');
+        return;
+      }
+      if (value > todayForInput) {
+        setDateError('La fecha de cierre no puede ser futura.');
+        return;
+      }
+    }
+    setDateError(null);
     setDateInput(value);
     const next = new URLSearchParams(searchParams);
     if (value) next.set('date', value);
@@ -113,12 +148,15 @@ export function DailyLinePanel({ canWrite }: DailyLinePanelProps) {
     setAckBanner(null);
     try {
       const updated = await api.acknowledgeDeviceEscalation(id);
+      // Invalida una lectura de avisos iniciada antes del acuse.
+      escalationsSeqRef.current += 1;
+      setEscalationsLoading(false);
       setEscalations((current) =>
         current.map((entry) => (entry.id === id ? updated : entry)),
       );
       setConfirmId(null);
       setAckingId(null);
-      const stamp = formatDeviceDate(updated.acknowledgedAt);
+      const stamp = formatDeviceDate(updated.acknowledgedAt, currentTimezone);
       setAckBanner(
         `Aviso marcado como atendido por ${updated.acknowledgedBy?.fullName ?? ''} · ${stamp}. Si el equipo sigue sin reporte al día siguiente se generará un aviso nuevo.`,
       );
@@ -165,6 +203,25 @@ export function DailyLinePanel({ canWrite }: DailyLinePanelProps) {
         data-testid="daily-line-panel"
       >
         <h2 className="m-0 text-[16px] font-bold">Línea diaria de equipos sin reporte</h2>
+        <div className="mt-3 flex flex-wrap items-end gap-3">
+          <label className="flex min-w-[160px] flex-col gap-1 text-[11px] font-bold uppercase tracking-wide text-[var(--ink-muted)]">
+            Fecha de cierre
+            <input
+              type="date"
+              aria-label="Fecha de cierre"
+              aria-invalid={dateError ? true : undefined}
+              max={todayForInput}
+              value={dateInput}
+              onChange={(event) => handleDateChange(event.target.value)}
+              className="gk-focus mono min-h-[34px] rounded-[8px] border border-[var(--border)] bg-[var(--card)] px-2 text-[12.5px] text-[var(--ink)]"
+            />
+          </label>
+          {dateError && (
+            <span role="alert" className="text-[12px] font-semibold text-[var(--danger-fg)]">
+              {dateError}
+            </span>
+          )}
+        </div>
         <div
           role="alert"
           className="mt-3 flex flex-wrap items-center justify-between gap-2 rounded-[8px] border border-[var(--border)] bg-[var(--danger-bg)] px-3 py-2 text-[13px] text-[var(--danger-fg)]"
@@ -215,6 +272,8 @@ export function DailyLinePanel({ canWrite }: DailyLinePanelProps) {
             <input
               type="date"
               aria-label="Fecha de cierre"
+              aria-invalid={dateError ? true : undefined}
+              max={todayForInput}
               value={dateInput}
               onChange={(event) => handleDateChange(event.target.value)}
               className="gk-focus mono min-h-[34px] rounded-[8px] border border-[var(--border)] bg-[var(--card)] px-2 text-[12.5px] text-[var(--ink)]"
@@ -225,6 +284,14 @@ export function DailyLinePanel({ canWrite }: DailyLinePanelProps) {
             Fotografía del cierre · no se recalcula al abrir. Un punto atrasado posterior no
             reescribe esta línea.
           </span>
+          {dateError && (
+            <span
+              role="alert"
+              className="w-full text-[12px] font-semibold text-[var(--danger-fg)]"
+            >
+              {dateError}
+            </span>
+          )}
         </div>
 
         {loadError && (
@@ -309,7 +376,7 @@ export function DailyLinePanel({ canWrite }: DailyLinePanelProps) {
                     <td className="px-4 py-2 tabular-nums">
                       {item.neverReported || !item.lastSeenAt
                         ? 'Nunca reportó'
-                        : formatDeviceDate(item.lastSeenAt)}
+                        : formatDeviceDate(item.lastSeenAt, line.timezone)}
                     </td>
                     <td className="px-4 py-2 tabular-nums">
                       {item.neverReported
@@ -351,9 +418,13 @@ export function DailyLinePanel({ canWrite }: DailyLinePanelProps) {
         <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--border)] px-4 py-3">
           <h3 className="m-0 text-[15px] font-bold">Avisos de escalamiento</h3>
           <span className="text-[12.5px] tabular-nums text-[var(--ink-muted)]">
-            {pendingCount > 0
-              ? `${pendingCount} pendiente${pendingCount === 1 ? '' : 's'} de acuse`
-              : 'Sin escalamientos abiertos'}
+            {escalationsLoading && escalations.length === 0
+              ? 'Cargando avisos…'
+              : escalationsError && escalations.length === 0
+                ? '—'
+                : pendingCount > 0
+                  ? `${pendingCount} pendiente${pendingCount === 1 ? '' : 's'} de acuse`
+                  : 'Sin escalamientos abiertos'}
           </span>
         </div>
 
@@ -399,8 +470,14 @@ export function DailyLinePanel({ canWrite }: DailyLinePanelProps) {
         )}
 
         <div className="px-4 py-3">
-          {escalations.length === 0 ? (
-            <p className="m-0 text-[13px] text-[var(--ink-muted)]">Sin escalamientos abiertos.</p>
+          {escalationsLoading && escalations.length === 0 ? (
+            <p className="m-0 text-[13px] text-[var(--ink-muted)]">Cargando avisos…</p>
+          ) : escalations.length === 0 ? (
+            escalationsError ? null : (
+              <p className="m-0 text-[13px] text-[var(--ink-muted)]">
+                Sin escalamientos abiertos.
+              </p>
+            )
           ) : (
             <div className="flex flex-col gap-2">
               {escalations.map((escalation) => {
@@ -438,7 +515,7 @@ export function DailyLinePanel({ canWrite }: DailyLinePanelProps) {
                           {!pending && escalation.acknowledgedBy && (
                             <span>
                               Atendido por {escalation.acknowledgedBy.fullName} ·{' '}
-                              {formatDeviceDate(escalation.acknowledgedAt)}
+                              {formatDeviceDate(escalation.acknowledgedAt, line.timezone)}
                             </span>
                           )}
                         </div>

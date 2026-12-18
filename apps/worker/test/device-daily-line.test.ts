@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { DEVICE_DAILY_LINE_ADVISORY_LOCK_KEY } from '@geokontrol/core';
 import {
   DEVICES_DAILY_LINE_ADVISORY_LOCK_KEY,
   runDevicesDailyLine,
@@ -65,11 +66,13 @@ function createFake(
     devices?: FakeDevice[];
     lines?: FakeLine[];
     items?: FakeItem[];
+    failDate?: string;
   } = {},
 ) {
   const state = {
     locked: options.locked ?? true,
     closeTime: options.closeTime ?? '20:00',
+    failDate: options.failDate ?? null,
     devices: options.devices ?? [],
     lines: new Map((options.lines ?? []).map((line) => [line.closeDate, line])),
     items: [...(options.items ?? [])],
@@ -111,12 +114,14 @@ function createFake(
     }
     if (flat.startsWith('SELECT 1 AS exists FROM device_daily_lines')) {
       const closeDate = String(params[0]);
+      if (state.failDate === closeDate) throw new Error(`fallo simulado ${closeDate}`);
       return done(state.lines.has(closeDate) ? [{ exists: 1 }] : []);
     }
     if (flat.startsWith('SELECT d.id AS device_id, d.unit_id, d.imei')) {
       expect(flat).toContain('d.is_active = true');
       expect(flat).toContain('d.unit_id IS NOT NULL');
       expect(flat).toContain('u.is_active = true');
+      expect(flat).toContain("tp.source = 'localizador'");
       expect(flat).toContain('origin_time <= $1::timestamptz');
       const closedAt = new Date(String(params[0]));
       const rows = state.devices
@@ -203,6 +208,11 @@ function createFake(
 }
 
 describe('runDevicesDailyLine - línea diaria por cierre de jornada (E07-REQ-79..82)', () => {
+  it('uses the contracted advisory lock value', () => {
+    expect(DEVICE_DAILY_LINE_ADVISORY_LOCK_KEY).toBe(20261222);
+    expect(DEVICES_DAILY_LINE_ADVISORY_LOCK_KEY).toBe(DEVICE_DAILY_LINE_ADVISORY_LOCK_KEY);
+  });
+
   it('before close generates yesterday only; after close generates yesterday and today', async () => {
     const fake = createFake({
       devices: [
@@ -426,5 +436,33 @@ describe('runDevicesDailyLine - línea diaria por cierre de jornada (E07-REQ-79.
     });
     expect(skipped.skipped).toBe(true);
     expect(busy.headerInserts).toBe(0);
+  });
+
+  it('continues with today when generating yesterday fails and rethrows for retry', async () => {
+    const fake = createFake({
+      failDate: '2026-12-17',
+      devices: [
+        {
+          id: DEVICE_C,
+          unitId: UNIT_C,
+          unitCode: 'U-03',
+          unitPlate: 'PL-03',
+          imei: '356938035643803',
+          active: true,
+          unitActive: true,
+          points: [],
+        },
+      ],
+    });
+    await expect(
+      runDevicesDailyLine({
+        pool: fake.pool,
+        appTimezone: TZ,
+        now: new Date('2026-12-19T02:01:00.000Z'),
+      }),
+    ).rejects.toThrow(/fallo simulado 2026-12-17/);
+    expect(fake.lines.has('2026-12-17')).toBe(false);
+    expect(fake.lines.has('2026-12-18')).toBe(true);
+    expect(fake.unlocked).toBe(true);
   });
 });

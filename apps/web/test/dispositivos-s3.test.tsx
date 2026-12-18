@@ -3,6 +3,7 @@ import { act, fireEvent, render, screen, waitFor, within } from '@testing-librar
 import userEvent from '@testing-library/user-event';
 import { MemoryRouter } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { addCalendarDays, getTodayInTimezone } from '@geokontrol/core';
 import type {
   DeviceBoardSummary,
   DeviceDailyLine,
@@ -326,6 +327,106 @@ describe('E07-S3 Dispositivos - línea diaria y escalamiento (web)', () => {
     await screen.findByText(/Aún no hay líneas diarias generadas\./);
     expect(screen.getByText('Sin escalamientos abiertos.')).toBeInTheDocument();
   });
+
+  it('validates future date selection locally and shows schedule message before close', async () => {
+    const calls: string[] = [];
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
+      const url = String(input);
+      calls.push(url);
+      if (url.endsWith('/auth/me')) return mockMe('supervisor');
+      if (url.includes('/devices/daily-line')) return jsonResponse(makeLine());
+      if (url.includes('/devices/escalations?')) {
+        return jsonResponse({ items: [], serverTime: ISO });
+      }
+      return jsonResponse({}, 404);
+    });
+    const first = renderAt('/dispositivos/linea-diaria?date=2026-12-17');
+    const input = await screen.findByLabelText('Fecha de cierre');
+    await screen.findByTestId('daily-line-items');
+    fireEvent.change(input, { target: { value: '2099-01-01' } });
+    await screen.findByText('La fecha de cierre no puede ser futura.');
+    expect((input as HTMLInputElement).value).toBe('2026-12-17');
+    expect(calls.some((url) => url.includes('2099-01-01'))).toBe(false);
+    first.unmount();
+
+    const today = getTodayInTimezone('America/Mexico_City');
+    const previous = addCalendarDays(today, -1);
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
+      const url = String(input);
+      if (url.endsWith('/auth/me')) return mockMe('supervisor');
+      if (url.includes('/devices/daily-line')) {
+        return jsonResponse(
+          makeLine({
+            state: 'no_generada',
+            closeDate: today,
+            hasAnyLine: true,
+            latestCloseDate: previous,
+            closedAt: null,
+            windowStart: null,
+            generatedAt: null,
+            itemCount: 0,
+            escalatedCount: 0,
+            empty: false,
+            items: [],
+            scheduledCloseAt: new Date(Date.now() + 60 * 60_000).toISOString(),
+          }),
+        );
+      }
+      if (url.includes('/devices/escalations?')) {
+        return jsonResponse({ items: [], serverTime: ISO });
+      }
+      return jsonResponse({}, 404);
+    });
+    renderAt(`/dispositivos/linea-diaria?date=${today}`);
+    await screen.findByText(
+      /La línea del .* se genera con el cierre de jornada a las 20:00 \(America\/Mexico_City\)\./,
+    );
+  });
+
+  it('shows escalation load and acknowledgement errors without false empty state and retries', async () => {
+    let escalationsAttempt = 0;
+    let ackAttempt = 0;
+    let current = makeEscalation();
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
+      const url = String(input);
+      const method = (init?.method ?? 'GET').toUpperCase();
+      if (url.endsWith('/auth/me')) return mockMe('supervisor');
+      if (url.includes('/devices/daily-line')) return jsonResponse(makeLine());
+      if (url.includes('/devices/escalations?')) {
+        escalationsAttempt += 1;
+        if (escalationsAttempt === 1) {
+          return jsonResponse({ code: 'INTERNAL_ERROR', message: 'fallo' }, 500);
+        }
+        return jsonResponse({ items: [current], serverTime: ISO });
+      }
+      if (url.endsWith(`/devices/escalations/${ESC_1}/ack`) && method === 'POST') {
+        ackAttempt += 1;
+        if (ackAttempt === 1) {
+          return jsonResponse({ code: 'INTERNAL_ERROR', message: 'fallo' }, 500);
+        }
+        current = makeEscalation({
+          status: 'atendido',
+          acknowledgedBy: { id: USER_ID, fullName: 'Supervisora López' },
+          acknowledgedAt: ISO,
+        });
+        return jsonResponse(current);
+      }
+      return jsonResponse({}, 404);
+    });
+
+    const user = userEvent.setup();
+    renderAt('/dispositivos/linea-diaria');
+    await screen.findByText('No se pudieron cargar los avisos de escalamiento.');
+    expect(screen.queryByText('Sin escalamientos abiertos.')).not.toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: 'Reintentar' }));
+    await screen.findByRole('button', { name: 'Marcar como atendido' });
+
+    await user.click(screen.getByRole('button', { name: 'Marcar como atendido' }));
+    await user.click(screen.getByRole('button', { name: 'Confirmar acuse' }));
+    await screen.findByText('No se pudo marcar el aviso como atendido.');
+    await user.click(screen.getByRole('button', { name: 'Reintentar' }));
+    await screen.findByText(/Atendido por Supervisora López/);
+  });
 });
 
 function renderMonitoreo() {
@@ -508,6 +609,21 @@ describe('E07-S3 tablero /monitoreo - tarjeta compacta y franja de escalamiento'
     await screen.findByText(
       'La línea de hoy se genera con el cierre de jornada a las 20:00 (America/Mexico_City).',
     );
+  });
+
+  it('shows initial board summary error with Reintentar and recovers on retry', async () => {
+    const state: { summary: DeviceBoardSummary | null; fail?: boolean } = {
+      summary: boardSummary({ pendingEscalations: [] }),
+      fail: true,
+    };
+    mockBoardFetch('supervisor', state);
+    const user = userEvent.setup();
+    renderMonitoreo();
+    await screen.findByText('No se pudo cargar la línea diaria.');
+    expect(screen.queryByText('Cargando línea diaria…')).not.toBeInTheDocument();
+    state.fail = false;
+    await user.click(screen.getByRole('button', { name: 'Reintentar' }));
+    await screen.findByText('356938035643811');
   });
 
   it('shows loading and error with Reintentar, keeps last reading, poll 60 s visible, pauses hidden and rereads on focus', async () => {

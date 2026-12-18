@@ -341,10 +341,21 @@ describe.skipIf(!TEST_DB_URL)(
       const inactiveUnitDevice = await createDevice(inactiveUnit.id);
       const inactiveDevice = await createDevice(inactiveDeviceUnit.id, false);
 
+      // Dos puntos por equipo: debe ganar el más reciente anterior al cierre.
+      await insertDevicePoint(
+        recentDevice.id,
+        recentUnit.id,
+        new Date('2026-12-07T12:00:00.000Z'),
+      );
       await insertDevicePoint(
         recentDevice.id,
         recentUnit.id,
         new Date('2026-12-08T12:00:00.000Z'),
+      );
+      await insertDevicePoint(
+        oldDevice.id,
+        oldUnit.id,
+        new Date('2026-12-06T12:00:00.000Z'),
       );
       await insertDevicePoint(
         oldDevice.id,
@@ -459,6 +470,21 @@ describe.skipIf(!TEST_DB_URL)(
           WHERE id = ANY($1::uuid[])`,
         [[recentUnit.id, oldUnit.id, neverUnit.id, inactiveUnit.id, inactiveDeviceUnit.id]],
       );
+
+      // La baja posterior de la unidad se refleja en isActive, pero el snapshot
+      // conserva código, placa e IMEI congelados del cierre.
+      const afterDeactivation = (await dailyLine('2026-12-08')).json() as DeviceDailyLine;
+      const oldAfter = afterDeactivation.items.find(
+        (item) => item.deviceId === oldDevice.id,
+      )!;
+      expect(oldAfter).toMatchObject({
+        imei: oldDevice.imei,
+        unit: {
+          code: 'SCOPE-U2',
+          plate: 'SCOPE-02',
+          isActive: false,
+        },
+      });
     });
 
     it('escalates the second consecutive day, acknowledges it, keeps the snapshot immutable after a late point and re-escalates on day three', async () => {

@@ -375,6 +375,10 @@ describe('E07 Dispositivos core contract (S1)', () => {
     expect(
       localWallClockToUtc('2026-01-15', '20:00', 'America/New_York').toISOString(),
     ).toBe('2026-01-16T01:00:00.000Z');
+    // 06:00 del día del salto de horario: el candidato inicial todavía usa EST.
+    expect(
+      localWallClockToUtc('2026-03-08', '06:00', 'America/New_York').toISOString(),
+    ).toBe('2026-03-08T10:00:00.000Z');
     expect(addCalendarDays('2026-12-17', -1)).toBe('2026-12-16');
     expect(addCalendarDays('2026-01-01', -1)).toBe('2025-12-31');
     expect(() => localWallClockToUtc('2026-02-30', '20:00', 'America/Mexico_City')).toThrow();
