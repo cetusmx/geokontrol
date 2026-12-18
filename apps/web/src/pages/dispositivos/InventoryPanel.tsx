@@ -92,6 +92,7 @@ export function InventoryPanel({ canWrite }: InventoryPanelProps) {
   const [refreshError, setRefreshError] = useState<string | null>(null);
   const loadSeqRef = useRef(0);
   const detailSeqRef = useRef(0);
+  const refreshInFlightRef = useRef(false);
   const selectedIdRef = useRef<string | null>(selectedId);
   const appliedFiltersRef = useRef<FilterDraft>(appliedFilters);
   const lastUpdatedAtRef = useRef<string | null>(lastUpdatedAt);
@@ -110,6 +111,7 @@ export function InventoryPanel({ canWrite }: InventoryPanelProps) {
     const seq = loadSeqRef.current + 1;
     loadSeqRef.current = seq;
     setLoading(true);
+    setRefreshing(false);
     setLoadError(false);
     setRefreshError(null);
     try {
@@ -135,11 +137,13 @@ export function InventoryPanel({ canWrite }: InventoryPanelProps) {
       if (seq !== loadSeqRef.current) return;
       setLoadError(true);
     } finally {
-      if (seq === loadSeqRef.current) setLoading(false);
+      setLoading(false);
     }
   }, []);
 
   const refreshHealth = useCallback(async () => {
+    if (refreshInFlightRef.current) return;
+    refreshInFlightRef.current = true;
     const seq = loadSeqRef.current + 1;
     loadSeqRef.current = seq;
     setRefreshing(true);
@@ -162,6 +166,7 @@ export function InventoryPanel({ canWrite }: InventoryPanelProps) {
       lastUpdatedAtRef.current = response.serverTime;
       setLoadError(false);
       setRefreshError(null);
+      setLoading(false);
 
       const detailId = selectedIdRef.current;
       if (detailId) {
@@ -193,7 +198,8 @@ export function InventoryPanel({ canWrite }: InventoryPanelProps) {
         `No se pudo actualizar la salud; se muestra la última lectura de las ${stamp}.`,
       );
     } finally {
-      if (seq === loadSeqRef.current) setRefreshing(false);
+      refreshInFlightRef.current = false;
+      setRefreshing(false);
     }
   }, []);
 

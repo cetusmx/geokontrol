@@ -92,7 +92,10 @@ function ignitionTimesFromVerification(
   }
   const step4 = stepByNumber(verification.steps, 4);
   const measured = (step4?.measured ?? {}) as Record<string, unknown>;
-  const current = typeof measured.current === 'boolean' ? measured.current : verification.device.health.ignition;
+  // La pantalla de revisión muestra el estado vivo del localizador; el
+  // `step_evaluation` congelado de la instalación no debe ocultar un cambio
+  // posterior recibido antes de la revisión.
+  const current = verification.device.health.ignition;
   const currentAt = typeof measured.currentAt === 'string' ? measured.currentAt : null;
   const previous = typeof measured.previous === 'boolean' ? measured.previous : null;
   const previousAt = typeof measured.previousAt === 'string' ? measured.previousAt : null;
@@ -124,7 +127,9 @@ export function VerificationPage({ deviceId, canWrite }: VerificationPageProps) 
   const [savingReadings, setSavingReadings] = useState(false);
   const [starting, setStarting] = useState(false);
   const [signing, setSigning] = useState(false);
-  const [uploadingKind, setUploadingKind] = useState<DevicePhotoKind | null>(null);
+  const [uploadingKinds, setUploadingKinds] = useState<
+    Partial<Record<DevicePhotoKind, boolean>>
+  >({});
   const [photoErrors, setPhotoErrors] = useState<Partial<Record<DevicePhotoKind, string>>>({});
   const [retryFile, setRetryFile] = useState<Partial<Record<DevicePhotoKind, File>>>({});
   const cameraInputRefs = useRef<Partial<Record<DevicePhotoKind, HTMLInputElement | null>>>({});
@@ -180,6 +185,14 @@ export function VerificationPage({ deviceId, canWrite }: VerificationPageProps) 
     [deviceId, verification],
   );
 
+  const applyVerification = useCallback((next: DeviceVerification) => {
+    // Cualquier mutación invalida una lectura GET en vuelo para que una
+    // respuesta vieja no pise las lecturas, fotos o firmas recién guardadas.
+    loadSeqRef.current += 1;
+    setVerification(next);
+    setLoadError(null);
+  }, []);
+
   useEffect(() => {
     setVerification(null);
     setBanner(null);
@@ -219,7 +232,7 @@ export function VerificationPage({ deviceId, canWrite }: VerificationPageProps) 
     setBanner(null);
     try {
       const response = await api.startDeviceVerification(deviceId);
-      setVerification(response);
+      applyVerification(response);
       setBanner({ tone: 'ok', text: 'Verificación en sitio iniciada con la hora del servidor.' });
     } catch (err) {
       setBanner({ tone: 'danger', text: formatApiError(err, 'No se pudo iniciar la verificación.') });
@@ -285,7 +298,7 @@ export function VerificationPage({ deviceId, canWrite }: VerificationPageProps) 
         firmware: firmware.trim() === '' ? null : firmware.trim(),
         firmwareSource: firmware.trim() === '' ? null : (firmwareSource ?? 'sitio'),
       });
-      setVerification(response);
+      applyVerification(response);
       setBanner({ tone: 'ok', text: 'Lecturas guardadas con autor y hora del servidor.' });
     } catch (err) {
       setBanner({ tone: 'danger', text: formatApiError(err, 'No se guardaron las lecturas.') });
@@ -295,13 +308,14 @@ export function VerificationPage({ deviceId, canWrite }: VerificationPageProps) 
   };
 
   const uploadPhoto = async (kind: DevicePhotoKind, file: File) => {
-    if (!deviceId || uploadingKind) return;
-    setUploadingKind(kind);
+    if (!deviceId || uploadingKinds[kind]) return;
+    setUploadingKinds((prev) => ({ ...prev, [kind]: true }));
     setPhotoErrors((prev) => ({ ...prev, [kind]: undefined }));
     setRetryFile((prev) => ({ ...prev, [kind]: file }));
     setBanner(null);
     try {
       const meta = await api.uploadDevicePhoto(deviceId, kind, file);
+      loadSeqRef.current += 1;
       setVerification((prev) => {
         if (!prev) return prev;
         return {
@@ -326,7 +340,7 @@ export function VerificationPage({ deviceId, canWrite }: VerificationPageProps) 
         [kind]: `No se subió la foto: ${formatApiError(err, 'el servicio no respondió')}.`,
       }));
     } finally {
-      setUploadingKind(null);
+      setUploadingKinds((prev) => ({ ...prev, [kind]: false }));
     }
   };
 
@@ -336,7 +350,7 @@ export function VerificationPage({ deviceId, canWrite }: VerificationPageProps) 
     setBanner(null);
     try {
       const response = await api.signDeviceVerification(deviceId);
-      setVerification(response);
+      applyVerification(response);
       const installedByName = response.installation?.installedByName ?? user?.fullName ?? '';
       const installedAt = formatDeviceTimestamp(response.installation?.installedAt);
       setBanner({
@@ -379,7 +393,7 @@ export function VerificationPage({ deviceId, canWrite }: VerificationPageProps) 
         result: reviewResult === 'sin_defectos' ? 'sin_defectos' : 'con_defectos',
         defects,
       });
-      setVerification(response);
+      applyVerification(response);
       setReviewedByName('');
       setReviewResult('');
       setReviewDefects([]);
@@ -408,7 +422,7 @@ export function VerificationPage({ deviceId, canWrite }: VerificationPageProps) 
         description: correctionDescription.trim(),
         correction: correctionText.trim(),
       });
-      setVerification(response);
+      applyVerification(response);
       setCorrectionDescription('');
       setCorrectionText('');
       setBanner({ tone: 'ok', text: 'Corrección posterior registrada como fila nueva con autor y hora.' });
@@ -835,7 +849,7 @@ export function VerificationPage({ deviceId, canWrite }: VerificationPageProps) 
                     </div>
                   )}
                 </div>
-                {uploadingKind === kind && (
+                {uploadingKinds[kind] && (
                   <div className="mt-1.5 text-[12px] text-[var(--ink-muted)]" role="status">
                     Subiendo foto…
                   </div>
@@ -887,14 +901,16 @@ export function VerificationPage({ deviceId, canWrite }: VerificationPageProps) 
                     />
                     <button
                       type="button"
-                      className="gk-focus rounded-[8px] bg-[var(--primary)] px-2.5 py-1 text-[12.5px] font-semibold text-[var(--primary-fg)]"
+                      disabled={uploadingKinds[kind] === true}
+                      className="gk-focus rounded-[8px] bg-[var(--primary)] px-2.5 py-1 text-[12.5px] font-semibold text-[var(--primary-fg)] disabled:opacity-50"
                       onClick={() => cameraInputRefs.current[kind]?.click()}
                     >
                       Tomar foto
                     </button>
                     <button
                       type="button"
-                      className="gk-focus rounded-[8px] border border-[var(--border)] bg-[var(--card)] px-2.5 py-1 text-[12.5px] font-semibold"
+                      disabled={uploadingKinds[kind] === true}
+                      className="gk-focus rounded-[8px] border border-[var(--border)] bg-[var(--card)] px-2.5 py-1 text-[12.5px] font-semibold disabled:opacity-50"
                       onClick={() => fileInputRefs.current[kind]?.click()}
                     >
                       Elegir archivo
@@ -919,7 +935,8 @@ export function VerificationPage({ deviceId, canWrite }: VerificationPageProps) 
                     />
                     <button
                       type="button"
-                      className="gk-focus rounded-[8px] border border-[var(--border)] bg-[var(--card)] px-2.5 py-1 text-[12.5px] font-semibold"
+                      disabled={uploadingKinds[kind] === true}
+                      className="gk-focus rounded-[8px] border border-[var(--border)] bg-[var(--card)] px-2.5 py-1 text-[12.5px] font-semibold disabled:opacity-50"
                       onClick={() => cameraInputRefs.current[kind]?.click()}
                     >
                       Cambiar foto

@@ -231,6 +231,11 @@ describe('E07-S2 evaluación determinista de verificación en sitio', () => {
     const noFix = evaluateVerification(evaluationInput({ lastValidFix: null }))[1]!;
     expect(noFix.status).toBe('fallido');
     expect(noFix.probableCause).toBe(VERIFICATION_CAUSES.noFix);
+
+    const noCenter = evaluateVerification(evaluationInput({ center: null }))[1]!;
+    expect(noCenter.status).toBe('fallido');
+    expect(noCenter.probableCause).toBeNull();
+    expect(noCenter.message).toBe('Sin centro de distribución configurado para evaluar el radio.');
   });
 
   it('evalúa el paso 3 con lecturas 12 V/24 V, fuera de rango, en 0 o ausentes', () => {
@@ -295,6 +300,30 @@ describe('E07-S2 evaluación determinista de verificación en sitio', () => {
     )[3]!;
     expect(beforeStart.status).toBe('fallido');
 
+    // Dos puntos consecutivos con la misma ignición no son un cambio.
+    const noChange = evaluateVerification(
+      evaluationInput({
+        ignitionPoints: [
+          { originTime: new Date('2026-12-17T16:22:00.000Z'), ignition: true },
+          { originTime: new Date('2026-12-17T16:21:00.000Z'), ignition: true },
+        ],
+      }),
+    )[3]!;
+    expect(noChange.status).toBe('fallido');
+    expect(noChange.probableCause).toBe(VERIFICATION_CAUSES.ignitionInverted);
+
+    // Un segundo reporte con el mismo estado no borra el cambio ya visto.
+    const repeatedState = evaluateVerification(
+      evaluationInput({
+        ignitionPoints: [
+          { originTime: new Date('2026-12-17T16:23:00.000Z'), ignition: true },
+          { originTime: new Date('2026-12-17T16:22:00.000Z'), ignition: true },
+          { originTime: new Date('2026-12-17T16:21:00.000Z'), ignition: false },
+        ],
+      }),
+    )[3]!;
+    expect(repeatedState.status).toBe('aprobado');
+
     const pending = evaluateVerification(evaluationInput({ draft: null }))[3]!;
     expect(pending.status).toBe('pendiente');
   });
@@ -331,6 +360,28 @@ describe('E07-S2 evaluación determinista de verificación en sitio', () => {
       }),
     )[4]!;
     expect(outsideDay.status).toBe('fallido');
+
+    // Un punto reciente en reloj pero del día local anterior debe fallar por
+    // jornada, no sólo por el desfase de reloj.
+    const boundaryNow = new Date('2026-12-18T06:01:00.000Z');
+    const boundary = evaluateVerification(
+      evaluationInput({
+        now: boundaryNow,
+        dayWindow: {
+          from: new Date('2026-12-18T06:00:00.000Z'),
+          to: new Date('2026-12-19T06:00:00.000Z'),
+        },
+        latestPoint: {
+          originTime: new Date('2026-12-18T05:59:00.000Z'),
+          unitId: UNIT_ID,
+          lat: 21.1219,
+          lng: -101.6824,
+          valid: true,
+        },
+      }),
+    )[4]!;
+    expect(boundary.status).toBe('fallido');
+    expect(boundary.measured.insideDay).toBe(false);
 
     const missing = evaluateVerification(evaluationInput({ latestPoint: null }))[4]!;
     expect(missing.status).toBe('fallido');

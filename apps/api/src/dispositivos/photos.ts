@@ -112,13 +112,23 @@ export async function storeDevicePhoto(
         FOR UPDATE`,
       [device.id],
     );
-    let installation = installationRes.rows[0];
+    let installation: { id: string; unit_id: string; signed_at: Date | null } | undefined =
+      installationRes.rows[0];
     if (installation && installation.signed_at !== null) {
       throw new AppError(
         409,
         ERROR_CODES.DEVICE_PHOTO_LOCKED,
         'La foto está bloqueada porque la instalación ya está firmada.',
       );
+    }
+    if (installation && installation.unit_id !== device.unit_id) {
+      await client.query(
+        `DELETE FROM device_installation_photos
+          WHERE installation_id = $1 AND locked_at IS NULL`,
+        [installation.id],
+      );
+      await client.query(`DELETE FROM device_installations WHERE id = $1`, [installation.id]);
+      installation = undefined;
     }
     if (!installation) {
       const inserted = await client.query<{ id: string; unit_id: string }>(

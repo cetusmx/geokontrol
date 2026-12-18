@@ -107,6 +107,30 @@ async function closeLink(
   );
 }
 
+/**
+ * Un borrador de verificación sin firmar pertenece a la unidad donde se inició;
+ * si el localizador cambia de unidad (o queda como refacción), el borrador y
+ * sus fotos aún no bloqueadas se descartan para que la unidad nueva no herede
+ * evidencia de la anterior (AD-74).
+ */
+async function discardUnsignedInstallation(client: PoolClient, deviceId: string): Promise<void> {
+  const res = await client.query<{ id: string }>(
+    `SELECT id
+       FROM device_installations
+      WHERE device_id = $1 AND signed_at IS NULL
+      FOR UPDATE`,
+    [deviceId],
+  );
+  const installation = res.rows[0];
+  if (!installation) return;
+  await client.query(
+    `DELETE FROM device_installation_photos
+      WHERE installation_id = $1 AND locked_at IS NULL`,
+    [installation.id],
+  );
+  await client.query(`DELETE FROM device_installations WHERE id = $1`, [installation.id]);
+}
+
 async function detailAfterMutation(client: PoolClient, deviceId: string) {
   const detail = await loadDeviceDetailWithDb(client, deviceId, new Date());
   if (!detail) {
@@ -197,6 +221,10 @@ export async function linkDevice(
       `UPDATE devices SET unit_id = $2, updated_at = now() WHERE id = $1`,
       [id, targetUnitId],
     );
+    await discardUnsignedInstallation(client, id);
+    if (targetLink) {
+      await discardUnsignedInstallation(client, targetLink.device_id);
+    }
 
     return detailAfterMutation(client, id);
   });
@@ -268,6 +296,8 @@ export async function replaceDevice(
       `UPDATE devices SET unit_id = $2, updated_at = now() WHERE id = $1`,
       [replacementId, unit.id],
     );
+    await discardUnsignedInstallation(client, oldId);
+    await discardUnsignedInstallation(client, replacementId);
 
     return detailAfterMutation(client, oldId);
   });
@@ -302,6 +332,7 @@ export async function unlinkDevice(
       `UPDATE devices SET unit_id = NULL, updated_at = now() WHERE id = $1`,
       [device.id],
     );
+    await discardUnsignedInstallation(client, device.id);
     return detailAfterMutation(client, device.id);
   });
 }
@@ -339,6 +370,7 @@ export async function deactivateDevice(
         WHERE id = $1`,
       [device.id, actor.id],
     );
+    await discardUnsignedInstallation(client, device.id);
     return detailAfterMutation(client, device.id);
   });
 }

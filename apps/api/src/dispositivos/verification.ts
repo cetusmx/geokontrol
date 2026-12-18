@@ -91,6 +91,12 @@ interface IgnitionRow {
   ignition: boolean;
 }
 
+interface IgnitionTransitionRow {
+  origin_time: Date;
+  ignition: boolean;
+  prev_ignition: boolean;
+}
+
 interface DeviceLockRow {
   id: string;
   imei: string;
@@ -347,8 +353,32 @@ export async function loadDeviceVerificationWithDb(
       LIMIT 1`,
     [deviceId],
   );
+  const transitionRes = await db.query<IgnitionTransitionRow>(
+    `SELECT origin_time, ignition, prev_ignition
+       FROM (
+         SELECT origin_time,
+                ignition,
+                lag(ignition) OVER (ORDER BY origin_time) AS prev_ignition
+           FROM telemetry_points
+          WHERE device_id = $1
+            AND source = 'localizador'
+            AND ignition IS NOT NULL
+       ) transitions
+      WHERE prev_ignition IS NOT NULL
+        AND ignition IS DISTINCT FROM prev_ignition
+      ORDER BY origin_time DESC
+      LIMIT 1`,
+    [deviceId],
+  );
 
-  const installationRow = installationRes.rows[0] ?? null;
+  const rawInstallationRow = installationRes.rows[0] ?? null;
+  // Un borrador sin firmar de otra unidad quedó obsoleto tras un vínculo o
+  // reasignación: no se muestra ni se firma como evidencia de la unidad nueva.
+  const staleDraft =
+    rawInstallationRow !== null &&
+    rawInstallationRow.signed_at === null &&
+    rawInstallationRow.unit_id !== item.unit?.id;
+  const installationRow = staleDraft ? null : rawInstallationRow;
   const draft = installationRow ? mapDraft(installationRow) : null;
   const draftFacts = draftFactsFromRow(installationRow);
   const installation =
@@ -404,6 +434,13 @@ export async function loadDeviceVerificationWithDb(
           originTime: new Date(row.origin_time),
           ignition: row.ignition,
         })),
+        ignitionTransition: transitionRes.rows[0]
+          ? {
+              originTime: new Date(transitionRes.rows[0].origin_time),
+              ignition: transitionRes.rows[0].ignition,
+              previousIgnition: transitionRes.rows[0].prev_ignition,
+            }
+          : null,
         latestPoint,
         linkedUnitId: linkedUnit?.id ?? null,
         linkedUnitCode: linkedUnit?.code ?? null,
@@ -521,6 +558,29 @@ async function loadInstallationForUpdate(
   return res.rows[0] ?? null;
 }
 
+/**
+ * Elimina un borrador sin firmar que quedó atado a otra unidad tras un
+ * vínculo/reasignación; sus fotos aún no bloqueadas se van con él para que la
+ * verificación nueva nazca limpia en la unidad vigente (AD-74).
+ */
+async function discardStaleDraft(
+  client: PoolClient,
+  deviceId: string,
+  currentUnitId: string,
+  existing: InstallationRow | null,
+): Promise<InstallationRow | null> {
+  if (!existing || existing.signed_at !== null || existing.unit_id === currentUnitId) {
+    return existing;
+  }
+  await client.query(
+    `DELETE FROM device_installation_photos
+      WHERE installation_id = $1 AND locked_at IS NULL`,
+    [existing.id],
+  );
+  await client.query(`DELETE FROM device_installations WHERE id = $1`, [existing.id]);
+  return null;
+}
+
 export async function startDeviceVerification(
   pool: Pool,
   actor: AuthUser,
@@ -531,7 +591,8 @@ export async function startDeviceVerification(
   return withTransaction(pool, async (client) => {
     const device = await lockDevice(client, deviceId);
     await requireActiveLink(client, device);
-    const existing = await loadInstallationForUpdate(client, device.id);
+    let existing = await loadInstallationForUpdate(client, device.id);
+    existing = await discardStaleDraft(client, device.id, device.unit_id!, existing);
     if (!existing) {
       await client.query(
         `INSERT INTO device_installations (
@@ -559,7 +620,7 @@ export async function saveDeviceVerificationReadings(
   return withTransaction(pool, async (client) => {
     const device = await lockDevice(client, deviceId);
     await requireActiveLink(client, device);
-    const existing = await loadInstallationForUpdate(client, device.id);
+    let existing = await loadInstallationForUpdate(client, device.id);
     if (existing && existing.signed_at !== null) {
       throw new AppError(
         409,
@@ -567,6 +628,7 @@ export async function saveDeviceVerificationReadings(
         'La instalación ya está firmada y no admite cambios.',
       );
     }
+    existing = await discardStaleDraft(client, device.id, device.unit_id!, existing);
     let installationId: string;
     if (existing) {
       installationId = existing.id;
@@ -668,6 +730,14 @@ export async function signDeviceInstallation(
         409,
         ERROR_CODES.DEVICE_INSTALLATION_ALREADY_SIGNED,
         'La instalación ya está firmada y no admite cambios.',
+      );
+    }
+    if (existing && existing.unit_id !== device.unit_id) {
+      throw new AppError(
+        409,
+        ERROR_CODES.DEVICE_VERIFICATION_INCOMPLETE,
+        'El borrador de verificación pertenece a otra unidad; inicia de nuevo la verificación en sitio.',
+        { missing: ['unidad'] },
       );
     }
 

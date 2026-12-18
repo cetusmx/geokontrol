@@ -125,6 +125,7 @@ export function DispositivosPage() {
               Volver a Inventario
             </Link>
             <VerificationPage
+              key={params.deviceId ?? ''}
               deviceId={params.deviceId ?? ''}
               canWrite={canWrite}
             />

@@ -166,6 +166,17 @@ describe('mapTraccarEnvelope (E05-REQ-01, E05-REQ-02, E05-REQ-05, E05-REQ-09)', 
     if (mappedOut.kind !== 'event') throw new Error('expected an event');
     expect(mappedOut.event.voltageV).toBeNull();
     expect(mappedOut.event.firmware).toBe('x');
+
+    const oversizedFirmware = fixtureCopy();
+    oversizedFirmware.position.attributes = {
+      power: 12.6,
+      softwareVersion: 'V'.repeat(101),
+    };
+    const mappedOversized = mapTraccarEnvelope(oversizedFirmware);
+    expect(mappedOversized.kind).toBe('event');
+    if (mappedOversized.kind !== 'event') throw new Error('expected an event');
+    expect(mappedOversized.event.firmware).toBeNull();
+    expect(mappedOversized.event.voltageV).toBe(12.6);
   });
 
   it('maps a negative speed to null instead of breaking the speed_kmh CHECK', () => {

@@ -194,7 +194,11 @@ export function mapTraccarEnvelope(raw: unknown): EnvelopeMapping {
   // rango queda nulo sin cuarentenar el punto (AD-71, OQ-E07-3).
   const voltageV =
     power === null || power < 0 || power > 60 ? null : Math.round(power * 100) / 100;
-  const firmware = attributes ? asString(attributes.softwareVersion) : null;
+  const rawFirmware = attributes ? asString(attributes.softwareVersion) : null;
+  // El firmware reportado es una sugerencia acotada: un atributo absurdo no
+  // debe engordar `devices` ni la respuesta de salud.
+  const firmware =
+    rawFirmware !== null && rawFirmware.length <= 100 ? rawFirmware : null;
 
   return {
     kind: 'event',

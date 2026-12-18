@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useEffect, useState } from 'react';
 import type { DevicePhotoKind, DevicePhotoMeta } from '@geokontrol/core';
 import { api } from '../../lib/api.js';
 import { formatDeviceTimestamp } from './format.js';
@@ -38,44 +38,45 @@ export function AuthenticatedPhoto({ deviceId, imei, kind, meta }: Authenticated
   const [seq, setSeq] = useState(0);
   const label = kind === 'montaje' ? 'montaje' : 'fusible';
 
-  const load = useCallback(async (): Promise<(() => void) | null> => {
+  useEffect(() => {
     if (!meta) {
       setUrl(null);
       setFailed(false);
       setLoading(false);
-      return null;
+      return;
     }
+    let cancelled = false;
+    let displayUrl: string | null = null;
+    let revoke: (() => void) | null = null;
     setLoading(true);
     setFailed(false);
-    try {
-      const blob = await api.getDevicePhoto(deviceId, kind);
-      const display = await blobToDisplayUrl(blob);
-      setUrl(display.url);
-      setLoading(false);
-      return display.revoke;
-    } catch {
-      setUrl(null);
-      setFailed(true);
-      setLoading(false);
-      return null;
-    }
-  }, [deviceId, kind, meta]);
-
-  useEffect(() => {
-    let revoke: (() => void) | null = null;
-    let cancelled = false;
-    void load().then((nextRevoke) => {
-      if (cancelled) {
-        nextRevoke?.();
-      } else {
-        revoke = nextRevoke;
+    void (async () => {
+      try {
+        const blob = await api.getDevicePhoto(deviceId, kind);
+        if (cancelled) return;
+        const display = await blobToDisplayUrl(blob);
+        if (cancelled) {
+          display.revoke?.();
+          return;
+        }
+        displayUrl = display.url;
+        revoke = display.revoke;
+        setUrl(display.url);
+        setLoading(false);
+      } catch {
+        if (cancelled) return;
+        setUrl(null);
+        setFailed(true);
+        setLoading(false);
       }
-    });
+    })();
     return () => {
       cancelled = true;
       revoke?.();
+      if (displayUrl !== null) setUrl((current) => (current === displayUrl ? null : current));
     };
-  }, [load, seq]);
+    // `meta` object identity changes when a photo is replaced; reloading is intended.
+  }, [deviceId, kind, meta, seq]);
 
   if (!meta) {
     return (

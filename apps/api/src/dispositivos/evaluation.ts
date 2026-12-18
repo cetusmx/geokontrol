@@ -37,6 +37,12 @@ export interface VerificationIgnitionPoint {
   ignition: boolean;
 }
 
+export interface VerificationIgnitionTransition {
+  originTime: Date;
+  ignition: boolean;
+  previousIgnition: boolean;
+}
+
 export interface VerificationPoint {
   originTime: Date;
   unitId: string;
@@ -54,6 +60,8 @@ export interface VerificationEvaluationInput {
   draft: VerificationDraftFacts | null;
   /** Últimos puntos con ignición no nula del localizador, del más nuevo al más viejo. */
   ignitionPoints: VerificationIgnitionPoint[];
+  /** Último cambio de ignición entre dos puntos consecutivos no nulos, si existe. */
+  ignitionTransition?: VerificationIgnitionTransition | null;
   /** Último punto aceptado del localizador en `telemetry_points`. */
   latestPoint: VerificationPoint | null;
   linkedUnitId: string | null;
@@ -278,12 +286,31 @@ function evaluateIgnition(input: VerificationEvaluationInput): DeviceVerificatio
   };
   const latest = input.ignitionPoints[0] ?? null;
   const previous = input.ignitionPoints[1] ?? null;
+  // Si el llamador no entrega la transición, se deriva de los puntos dados;
+  // así la función pura sigue siendo evaluable con sólo la lista de puntos.
+  const transition =
+    input.ignitionTransition !== undefined
+      ? input.ignitionTransition
+      : (() => {
+          for (let index = 0; index < input.ignitionPoints.length - 1; index += 1) {
+            const current = input.ignitionPoints[index]!;
+            const prior = input.ignitionPoints[index + 1]!;
+            if (current.ignition !== prior.ignition) {
+              return {
+                originTime: current.originTime,
+                ignition: current.ignition,
+                previousIgnition: prior.ignition,
+              };
+            }
+          }
+          return null;
+        })();
   const measured = {
     current: latest?.ignition ?? null,
     currentAt: latest?.originTime.toISOString() ?? null,
     previous: previous?.ignition ?? null,
     previousAt: previous?.originTime.toISOString() ?? null,
-    changeAt: null as string | null,
+    changeAt: transition?.originTime.toISOString() ?? null,
     startedAt: input.draft?.startedAt.toISOString() ?? null,
   };
 
@@ -296,7 +323,7 @@ function evaluateIgnition(input: VerificationEvaluationInput): DeviceVerificatio
       message: 'Gira la llave y espera a que el cambio llegue a Traccar y a Geokontrol.',
     };
   }
-  if (latest === null || previous === null || latest.ignition === previous.ignition) {
+  if (transition === null) {
     return {
       ...base,
       status: 'fallido',
@@ -305,16 +332,14 @@ function evaluateIgnition(input: VerificationEvaluationInput): DeviceVerificatio
       message: 'Aún no se recibe un cambio de ignición posterior al inicio de la verificación.',
     };
   }
-  const changeAt = latest.originTime;
-  const approved = changeAt.getTime() >= input.draft.startedAt.getTime();
-  measured.changeAt = changeAt.toISOString();
+  const approved = transition.originTime.getTime() >= input.draft.startedAt.getTime();
   return {
     ...base,
     status: approved ? 'aprobado' : 'fallido',
     measured,
     probableCause: approved ? null : VERIFICATION_CAUSES.ignitionInverted,
     message: approved
-      ? `Ignición actual: ${previous.ignition ? 'encendida' : 'apagada'} → ${latest.ignition ? 'encendida' : 'apagada'} · último cambio ${changeAt.toISOString()}.`
+      ? `Ignición actual: ${transition.previousIgnition ? 'encendida' : 'apagada'} → ${transition.ignition ? 'encendida' : 'apagada'} · último cambio ${transition.originTime.toISOString()}.`
       : 'El último cambio de ignición es anterior al inicio de la verificación.',
   };
 }

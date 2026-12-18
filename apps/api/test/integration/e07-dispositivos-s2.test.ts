@@ -485,6 +485,43 @@ describe.skipIf(!TEST_DB_URL)(
           expect(forbidden.json().code).toBe('FORBIDDEN');
         }
       }
+      for (const [cookies, label] of [
+        [ownerAuth(), 'owner'],
+        [vendorAuth(), 'vendor'],
+        [adminAuth(), 'admin'],
+      ] as const) {
+        for (const [method, url, payload] of [
+          ['POST', `/api/v1/devices/${deviceId}/verification/sign`, undefined],
+          [
+            'POST',
+            `/api/v1/devices/${deviceId}/verification/review`,
+            { reviewedByName: 'a.ramirez', result: 'sin_defectos', defects: [] },
+          ],
+          [
+            'POST',
+            `/api/v1/devices/${deviceId}/verification/corrections`,
+            { description: 'x', correction: 'y' },
+          ],
+        ] as const) {
+          const forbidden = await app.inject({
+            method,
+            url,
+            cookies,
+            ...(payload === undefined ? {} : { payload }),
+          });
+          expect(forbidden.statusCode, `${label} ${method} ${url}`).toBe(403);
+          expect(forbidden.json().code).toBe('FORBIDDEN');
+        }
+      }
+      for (const cookies of [vendorAuth(), adminAuth()]) {
+        const forbiddenSettings = await app.inject({
+          method: 'GET',
+          url: '/api/v1/devices/settings',
+          cookies,
+        });
+        expect(forbiddenSettings.statusCode).toBe(403);
+        expect(forbiddenSettings.json().code).toBe('FORBIDDEN');
+      }
       const ownerStart = await app.inject({
         method: 'POST',
         url: `/api/v1/devices/${deviceId}/verification/start`,
@@ -616,6 +653,21 @@ describe.skipIf(!TEST_DB_URL)(
           payload,
         });
 
+      const missingPhoto = await app.inject({
+        method: 'GET',
+        url: `/api/v1/devices/${deviceId}/photos/montaje`,
+        cookies: ownerAuth(),
+      });
+      expect(missingPhoto.statusCode).toBe(404);
+      expect(missingPhoto.json().code).toBe('DEVICE_PHOTO_NOT_FOUND');
+      const missingPhotoDevice = await app.inject({
+        method: 'GET',
+        url: '/api/v1/devices/01950000-0000-7000-8000-000000009999/photos/montaje',
+        cookies: ownerAuth(),
+      });
+      expect(missingPhotoDevice.statusCode).toBe(404);
+      expect(missingPhotoDevice.json().code).toBe('DEVICE_NOT_FOUND');
+
       const badType = await upload('montaje', PNG, 'image/gif');
       expect(badType.statusCode).toBe(415);
       expect(badType.json().code).toBe('DEVICE_PHOTO_UNSUPPORTED_TYPE');
@@ -722,6 +774,22 @@ describe.skipIf(!TEST_DB_URL)(
       expect(lockedPhoto.statusCode).toBe(409);
       expect(lockedPhoto.json().code).toBe('DEVICE_PHOTO_LOCKED');
 
+      const readingsAfterSign = await app.inject({
+        method: 'PUT',
+        url: `/api/v1/devices/${deviceId}/verification/readings`,
+        cookies: supervisorAuth(),
+        payload: {
+          voltageOffV: 12.6,
+          voltageOnV: 14.2,
+          voltageOffSource: 'sitio',
+          voltageOnSource: 'sitio',
+          firmware: '03.28.00.Rev.00',
+          firmwareSource: 'sitio',
+        },
+      });
+      expect(readingsAfterSign.statusCode).toBe(409);
+      expect(readingsAfterSign.json().code).toBe('DEVICE_INSTALLATION_ALREADY_SIGNED');
+
       const firmwareAudit = await pool.query<{
         previous_firmware: string | null;
         new_firmware: string;
@@ -779,6 +847,29 @@ describe.skipIf(!TEST_DB_URL)(
       });
       expect(sameReviewer.statusCode).toBe(409);
       expect(sameReviewer.json().code).toBe('DEVICE_REVIEWER_SAME_AS_INSTALLER');
+
+      const inconsistentSinDefectos = await app.inject({
+        method: 'POST',
+        url: `/api/v1/devices/${deviceId}/verification/review`,
+        cookies: supervisorAuth(),
+        payload: {
+          reviewedByName: 'a.ramirez',
+          result: 'sin_defectos',
+          defects: [
+            { description: 'Cable flojo', correction: 'Se sujetó', status: 'corregido' },
+          ],
+        },
+      });
+      expect(inconsistentSinDefectos.statusCode).toBe(400);
+      expect(inconsistentSinDefectos.json().code).toBe('VALIDATION_ERROR');
+      const inconsistentConDefectos = await app.inject({
+        method: 'POST',
+        url: `/api/v1/devices/${deviceId}/verification/review`,
+        cookies: supervisorAuth(),
+        payload: { reviewedByName: 'a.ramirez', result: 'con_defectos', defects: [] },
+      });
+      expect(inconsistentConDefectos.statusCode).toBe(400);
+      expect(inconsistentConDefectos.json().code).toBe('VALIDATION_ERROR');
 
       const uncorrected = await app.inject({
         method: 'POST',
@@ -990,6 +1081,69 @@ describe.skipIf(!TEST_DB_URL)(
       });
       expect(otherDay.statusCode).toBe(409);
       expect(otherDay.json().code).toBe('DEVICE_REVIEW_NOT_SAME_DAY');
+    });
+
+    it('discards an unsigned draft and its photos when the device is relinked to another unit', async () => {
+      const unit3 = await createUnit('E07S2-U3', 'S2-103');
+      const unit4 = await createUnit('E07S2-U4', 'S2-104');
+      const created = await createLinkedDevice(unit3.id);
+
+      const started = await app.inject({
+        method: 'POST',
+        url: `/api/v1/devices/${created.id}/verification/start`,
+        cookies: supervisorAuth(),
+      });
+      expect(started.statusCode, started.body).toBe(200);
+      const firstDraft = (started.json() as DeviceVerification).draft!;
+      expect(firstDraft.unitId).toBe(unit3.id);
+
+      const photo = await app.inject({
+        method: 'PUT',
+        url: `/api/v1/devices/${created.id}/photos/montaje`,
+        cookies: supervisorAuth(),
+        headers: { 'content-type': 'image/png' },
+        payload: PNG,
+      });
+      expect(photo.statusCode, photo.body).toBe(200);
+
+      const relink = await app.inject({
+        method: 'POST',
+        url: `/api/v1/devices/${created.id}/link`,
+        cookies: supervisorAuth(),
+        payload: { unitId: unit4.id, confirm: true },
+      });
+      expect(relink.statusCode, relink.body).toBe(200);
+
+      const staleRead = await app.inject({
+        method: 'GET',
+        url: `/api/v1/devices/${created.id}/verification`,
+        cookies: supervisorAuth(),
+      });
+      expect(staleRead.statusCode, staleRead.body).toBe(200);
+      const staleBody = staleRead.json() as DeviceVerification;
+      expect(staleBody.draft).toBeNull();
+      expect(staleBody.device.photos.montaje).toBeNull();
+
+      const restart = await app.inject({
+        method: 'POST',
+        url: `/api/v1/devices/${created.id}/verification/start`,
+        cookies: supervisorAuth(),
+      });
+      expect(restart.statusCode, restart.body).toBe(200);
+      const restarted = restart.json() as DeviceVerification;
+      expect(restarted.draft).not.toBeNull();
+      expect(restarted.draft!.id).not.toBe(firstDraft.id);
+      expect(restarted.draft!.unitId).toBe(unit4.id);
+      const oldDraft = await pool.query(
+        `SELECT id FROM device_installations WHERE id = $1`,
+        [firstDraft.id],
+      );
+      expect(oldDraft.rows).toHaveLength(0);
+      const oldPhoto = await pool.query(
+        `SELECT id FROM device_installation_photos WHERE device_id = $1 AND kind = 'montaje'`,
+        [created.id],
+      );
+      expect(oldPhoto.rows).toHaveLength(0);
     });
   },
 );

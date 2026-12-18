@@ -194,10 +194,17 @@ describe('normalizeAndStore — escritura única (AD-29, E05-REQ-01, E05-REQ-03)
       { contains: 'INSERT INTO telemetry_points', result: () => ({ rows: [], rowCount: 0 }) },
     ]);
 
-    const result = await normalizeAndStore(client, localizadorEvent());
+    const result = await normalizeAndStore(
+      client,
+      localizadorEvent({ voltageV: 12.6, firmware: '03.27.00' }),
+    );
 
     expect(result.outcome).toBe('duplicated');
     expect(result.pointId).toBeNull();
+    // Un duplicado no vuelve a proyectar salud, pulso ni cursor con atributos
+    // que quizá ni siquiera quedaron guardados en el punto original (AD-71).
+    expect(callsFor(client, 'UPDATE devices')).toHaveLength(0);
+    expect(callsFor(client, 'INSERT INTO ingest_cursors')).toHaveLength(0);
   });
 
   it('does not touch last_point_at when the point has no fix', async () => {
@@ -238,7 +245,19 @@ describe('normalizeAndStore — escritura única (AD-29, E05-REQ-01, E05-REQ-03)
     ]);
     expect(touch.sql).toContain('$2 > last_voltage_at');
     expect(touch.sql).toContain('$2 > last_reported_firmware_at');
+    expect(touch.sql).toContain('$4::numeric IS NOT NULL');
+    expect(touch.sql).toContain('$5::text IS NOT NULL');
     expect(touch.sql).toContain("THEN 'reporte'");
+  });
+
+  it('keeps projected voltage/firmware when a newer point lacks those attributes', async () => {
+    const client = createFakeClient([activeDeviceRoute(), acceptedPointRoute()]);
+    const newer = new Date('2026-12-11T15:00:00.000Z');
+    await normalizeAndStore(client, localizadorEvent({ originTime: newer }));
+    const touch = callsFor(client, 'UPDATE devices')[0]!;
+    expect(touch.values).toEqual([DEVICE_ID, newer, true, null, null]);
+    expect(touch.sql).toContain('$4::numeric IS NOT NULL');
+    expect(touch.sql).toContain('$5::text IS NOT NULL');
   });
 
   it('sanitizes out-of-range voltage to null without quarantining the point (AD-71)', async () => {

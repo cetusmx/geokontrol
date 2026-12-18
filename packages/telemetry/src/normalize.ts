@@ -327,18 +327,6 @@ export async function normalizeAndStore(
     ],
   );
 
-  if (deviceId !== null) {
-    await touchDevice(
-      client,
-      deviceId,
-      event.originTime,
-      valid,
-      voltageV,
-      event.firmware ?? null,
-    );
-    await upsertCursor(client, deviceId, event.originTime);
-  }
-
   const row = inserted.rows[0];
   if (!row) {
     return {
@@ -349,6 +337,20 @@ export async function normalizeAndStore(
       startTrip: null,
       closeTrip: null,
     };
+  }
+
+  // La proyección se escribe solo cuando el INSERT devolvió fila: un duplicado
+  // no vuelve a tocar el pulso, el cursor ni la salud del equipo.
+  if (deviceId !== null) {
+    await touchDevice(
+      client,
+      deviceId,
+      event.originTime,
+      valid,
+      voltageV,
+      event.firmware ?? null,
+    );
+    await upsertCursor(client, deviceId, event.originTime);
   }
 
   // El pulso es de la unidad y de cualquier fuente (AD-32): un punto del

@@ -664,6 +664,138 @@ describe('E07-S2 salud con refresco y verificación en sitio (web)', () => {
     await screen.findByAltText('Foto de montaje del localizador 356938035643809');
   });
 
+  it('starts on-site verification from the eligible not-started state', async () => {
+    const calls: Array<{ url: string; method: string }> = [];
+    let current = makeVerification({ draft: null });
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
+      const url = String(input);
+      const method = (init?.method ?? 'GET').toUpperCase();
+      calls.push({ url, method });
+      if (url.endsWith('/auth/me')) return mockMe('supervisor');
+      if (url.endsWith('/verification/start') && method === 'POST') {
+        current = makeVerification();
+        return jsonResponse(current);
+      }
+      if (url.endsWith('/verification') && method === 'GET') {
+        return jsonResponse(current);
+      }
+      return jsonResponse({}, 404);
+    });
+
+    const user = userEvent.setup();
+    renderAt(`/dispositivos/verificacion/${DEVICE_ID}`);
+    const startButton = await screen.findByRole('button', {
+      name: 'Iniciar verificación en sitio',
+    });
+    await user.click(startButton);
+    await screen.findByText('Verificación en sitio iniciada con la hora del servidor.');
+    expect(calls.some((call) => call.method === 'POST' && call.url.endsWith('/verification/start'))).toBe(true);
+    expect(screen.queryByRole('button', { name: 'Iniciar verificación en sitio' })).not.toBeInTheDocument();
+    expect(screen.getByLabelText('Motor apagado (V) *')).toBeInTheDocument();
+  });
+
+  it('registers a posterior correction as a new row after the same-day review', async () => {
+    const calls: Array<{ url: string; method: string; body?: string }> = [];
+    const signed = makeSignedVerification();
+    let current: DeviceVerification = {
+      ...signed,
+      status: 'verificada',
+      device: { ...signed.device, verificationStatus: 'verificada' },
+      review: {
+        id: '01950000-0000-7000-8000-000000006001',
+        reviewedByName: 'a.ramirez',
+        recordedBy: { id: USER_ID, fullName: 'Supervisora López' },
+        result: 'sin_defectos',
+        signedAt: SIGNED_AT,
+        localDate: '2026-12-17',
+        reviewSnapshot: {
+          lastSeenAt: ISO,
+          lastSeenAgeSeconds: 25,
+          voltageV: 12.6,
+          voltageAt: ISO,
+          ignitionCurrent: false,
+          ignitionOnAt: ISO,
+          ignitionOffAt: ISO,
+          speedKmh: 18,
+        },
+        defects: [],
+      },
+    };
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
+      const url = String(input);
+      const method = (init?.method ?? 'GET').toUpperCase();
+      calls.push({
+        url,
+        method,
+        body: typeof init?.body === 'string' ? init.body : undefined,
+      });
+      if (url.endsWith('/auth/me')) return mockMe('supervisor');
+      if (url.endsWith('/verification') && method === 'GET') return jsonResponse(current);
+      if (url.endsWith('/verification/corrections') && method === 'POST') {
+        const body = JSON.parse(String(init?.body ?? '{}')) as {
+          description: string;
+          correction: string;
+        };
+        current = {
+          ...current,
+          review: {
+            ...current.review!,
+            defects: [
+              {
+                id: '01950000-0000-7000-8000-000000007009',
+                phase: 'posterior',
+                description: body.description,
+                correction: body.correction,
+                status: 'corregido',
+                recordedBy: { id: USER_ID, fullName: 'Supervisora López' },
+                recordedAt: ISO,
+                correctedBy: { id: USER_ID, fullName: 'Supervisora López' },
+                correctedAt: ISO,
+              },
+            ],
+          },
+        };
+        return jsonResponse(current);
+      }
+      if (url.match(/\/photos\/(montaje|fusible)$/) && method === 'GET') {
+        return new Response(PNG_BYTES, {
+          status: 200,
+          headers: { 'Content-Type': 'image/png' },
+        });
+      }
+      return jsonResponse({}, 404);
+    });
+    Object.defineProperty(URL, 'createObjectURL', {
+      configurable: true,
+      value: vi.fn(() => 'blob:foto'),
+    });
+    Object.defineProperty(URL, 'revokeObjectURL', {
+      configurable: true,
+      value: vi.fn(),
+    });
+
+    const user = userEvent.setup();
+    renderAt(`/dispositivos/verificacion/${DEVICE_ID}`);
+    await screen.findByRole('button', { name: 'Registrar corrección' });
+    await user.type(
+      screen.getByLabelText('Defecto posterior detectado *'),
+      'Antena mal orientada',
+    );
+    await user.type(
+      screen.getByLabelText('Corrección posterior aplicada *'),
+      'Se reorientó y fijó',
+    );
+    await user.click(screen.getByRole('button', { name: 'Registrar corrección' }));
+    await screen.findByText('Corrección posterior registrada como fila nueva con autor y hora.');
+    const call = calls.find((entry) => entry.url.endsWith('/verification/corrections'));
+    expect(call?.method).toBe('POST');
+    expect(JSON.parse(call!.body!)).toEqual({
+      description: 'Antena mal orientada',
+      correction: 'Se reorientó y fijó',
+    });
+    expect(screen.getByText('Antena mal orientada')).toBeInTheDocument();
+  });
+
   it('shows error with Reintentar and ineligible refacción state', async () => {
     let attempts = 0;
     const ineligible = makeVerification({
