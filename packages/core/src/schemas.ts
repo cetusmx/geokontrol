@@ -2939,6 +2939,14 @@ export const DEVICE_GATE_CAPTURE_STATUSES = ['pendiente', 'exportada'] as const;
 export type DeviceGateCaptureStatus = (typeof DEVICE_GATE_CAPTURE_STATUSES)[number];
 export const DeviceGateCaptureStatusSchema = z.enum(DEVICE_GATE_CAPTURE_STATUSES);
 
+const DeviceFixtureDateSchema = z
+  .string()
+  .regex(/^\d{4}-\d{2}-\d{2}$/, 'La fecha debe tener formato YYYY-MM-DD.')
+  .refine(isValidCalendarDate, 'La fecha no es válida.');
+const DeviceSha256HexSchema = z
+  .string()
+  .regex(/^[0-9a-f]{64}$/i, 'La huella debe ser un SHA-256 hexadecimal de 64 caracteres.');
+
 export const DeviceGateReportingSignalSchema = z.object({
   status: DeviceGateSignalStatusSchema,
   reportingUnits: z.number().int().nonnegative(),
@@ -2987,10 +2995,10 @@ export const DeviceFixtureExportSchema = z.object({
   schemaName: z.literal('geokontrol.trace-fixture'),
   schemaVersion: z.literal(1),
   filename: z.string(),
-  sha256Hex: z.string(),
+  sha256Hex: DeviceSha256HexSchema,
   byteSize: z.number().int().positive(),
   exportedBy: DeviceActorRefSchema,
-  exportedAt: z.string(),
+  exportedAt: IsoDateTimeSchema,
   gateOpenAtExport: z.boolean(),
 });
 export type DeviceFixtureExport = z.infer<typeof DeviceFixtureExportSchema>;
@@ -3006,7 +3014,7 @@ export const DeviceGateResponseSchema = z.object({
   phase: DeviceGatePhaseSchema,
   phaseLabel: z.string(),
   gateOpen: z.boolean(),
-  readAt: z.string(),
+  readAt: IsoDateTimeSchema,
   signals: z.object({
     reportingUnits: DeviceGateReportingSignalSchema,
     continuity: DeviceGateContinuitySignalSchema,
@@ -3020,13 +3028,13 @@ export type DeviceGateResponse = z.infer<typeof DeviceGateResponseSchema>;
 export const DeviceEligibleTripSchema = z.object({
   tripId: z.string().uuid(),
   tripNumber: z.number().int().positive(),
-  operationalDate: z.string(),
+  operationalDate: DeviceFixtureDateSchema,
   unit: DeviceUnitRefSchema,
-  closedAt: z.string(),
+  closedAt: IsoDateTimeSchema,
   closeSource: CloseSourceSchema.nullable(),
   verdict: z.literal('completo'),
-  evaluatedAt: z.string(),
-  frozenAt: z.string().nullable(),
+  evaluatedAt: IsoDateTimeSchema,
+  frozenAt: IsoDateTimeSchema.nullable(),
   exported: z.boolean(),
   exportCount: z.number().int().nonnegative(),
   lastExportedAt: z.string().nullable(),
@@ -3053,7 +3061,7 @@ export const DeviceFixtureExportRequestSchema = z
 export type DeviceFixtureExportRequest = z.infer<typeof DeviceFixtureExportRequestSchema>;
 
 export const DeviceFixturePointSchema = z.object({
-  originTime: z.string(),
+  originTime: IsoDateTimeSchema,
   lat: z.number(),
   lng: z.number(),
   speedKmh: z.number().nullable(),
@@ -3068,7 +3076,7 @@ export const DeviceFixtureGeofenceEventSchema = z.object({
   geofenceKind: GeofenceKindSchema,
   geofenceKey: z.string(),
   event: GeofenceEventKindSchema,
-  originTime: z.string(),
+  originTime: IsoDateTimeSchema,
 });
 export type DeviceFixtureGeofenceEvent = z.infer<typeof DeviceFixtureGeofenceEventSchema>;
 
@@ -3086,7 +3094,7 @@ export const DeviceFixtureStopSchema = z.object({
   label: z.string().nullable(),
   lat: z.number().nullable(),
   lng: z.number().nullable(),
-  etaAt: z.string().nullable(),
+  etaAt: IsoDateTimeSchema.nullable(),
   orders: z.array(DeviceFixtureStopOrderSchema),
 });
 export type DeviceFixtureStop = z.infer<typeof DeviceFixtureStopSchema>;
@@ -3096,25 +3104,25 @@ export const DeviceFixtureVerdictSchema = z.object({
   coverageRatio: z.number().nullable(),
   threshold: z.number(),
   ruleVersion: z.number().int().positive(),
-  evaluatedAt: z.string(),
-  frozenAt: z.string().nullable(),
+  evaluatedAt: IsoDateTimeSchema,
+  frozenAt: IsoDateTimeSchema.nullable(),
 });
 export type DeviceFixtureVerdict = z.infer<typeof DeviceFixtureVerdictSchema>;
 
 export const DeviceFixtureTripSchema = z.object({
   id: z.string().uuid(),
   tripNumber: z.number().int().positive(),
-  operationalDate: z.string(),
+  operationalDate: DeviceFixtureDateSchema,
   status: z.literal('cerrado'),
   unit: z.object({
     id: z.string().uuid(),
     code: z.string(),
     plate: z.string().nullable(),
   }),
-  plannedDepartureAt: z.string(),
-  plannedReturnAt: z.string().nullable(),
-  startedAt: z.string(),
-  closedAt: z.string(),
+  plannedDepartureAt: IsoDateTimeSchema,
+  plannedReturnAt: IsoDateTimeSchema.nullable(),
+  startedAt: IsoDateTimeSchema,
+  closedAt: IsoDateTimeSchema,
   closeSource: CloseSourceSchema.nullable(),
   verdict: DeviceFixtureVerdictSchema,
   stops: z.array(DeviceFixtureStopSchema),
@@ -3132,14 +3140,14 @@ export const DeviceFixturePlannedRouteSchema = z.object({
   totalDurationSeconds: z.number().int().nonnegative(),
   totalDistanceMeters: z.number().int().nonnegative(),
   serviceSeconds: z.number().int().nonnegative(),
-  computedAt: z.string(),
+  computedAt: IsoDateTimeSchema,
 });
 export type DeviceFixturePlannedRoute = z.infer<typeof DeviceFixturePlannedRouteSchema>;
 
 export const DeviceFixtureV1Schema = z.object({
   schema: z.literal('geokontrol.trace-fixture'),
   schemaVersion: z.literal(1),
-  exportedAt: z.string(),
+  exportedAt: IsoDateTimeSchema,
   trip: DeviceFixtureTripSchema,
   plannedRoute: DeviceFixturePlannedRouteSchema,
   points: z.array(DeviceFixturePointSchema),

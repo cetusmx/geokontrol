@@ -14,6 +14,7 @@ import {
 } from '@geokontrol/core';
 import { ensureTelemetryPartitions } from '@geokontrol/telemetry';
 import { SESSION_COOKIE_NAME } from '../../src/auth/session.js';
+import { serializeDeviceFixture } from '../../src/dispositivos/fixture.js';
 import {
   TEST_DB_URL,
   addCorralonEvent,
@@ -302,7 +303,10 @@ describe.skipIf(!TEST_DB_URL)(
       app = env.app;
       const client = await pool.connect();
       try {
-        await ensureTelemetryPartitions(client, { now: new Date(), ahead: 2 });
+        await ensureTelemetryPartitions(client, {
+          now: new Date(Date.now() - 86_400_000),
+          ahead: 4,
+        });
       } finally {
         client.release();
       }
@@ -518,6 +522,44 @@ describe.skipIf(!TEST_DB_URL)(
         ratio: 1,
       });
 
+      // Un localizador inactivo o un vínculo cerrado no cuentan como reportando.
+      await pool.query(`UPDATE devices SET is_active = false WHERE id = $1`, [
+        units[0]!.deviceId,
+      ]);
+      gate = (await getGate()).json() as GateResponse;
+      expect(gate.signals.reportingUnits).toMatchObject({
+        status: 'rojo',
+        reportingUnits: 9,
+      });
+      await pool.query(`UPDATE devices SET is_active = true WHERE id = $1`, [
+        units[0]!.deviceId,
+      ]);
+      const activeLinkRes = await pool.query<{ id: string }>(
+        `SELECT id FROM device_links WHERE unit_id = $1 AND unlinked_at IS NULL`,
+        [units[0]!.id],
+      );
+      await pool.query(
+        `UPDATE device_links
+            SET unlinked_at = now(), unlinked_by = $2, close_reason = 'baja_vinculo'
+          WHERE id = $1`,
+        [activeLinkRes.rows[0]!.id, supervisor.userId],
+      );
+      gate = (await getGate()).json() as GateResponse;
+      expect(gate.signals.reportingUnits).toMatchObject({
+        status: 'rojo',
+        reportingUnits: 9,
+      });
+      await pool.query(
+        `INSERT INTO device_links (device_id, unit_id, linked_at, linked_by)
+         VALUES ($1, $2, now(), $3)`,
+        [units[0]!.deviceId, units[0]!.id, supervisor.userId],
+      );
+      gate = (await getGate()).json() as GateResponse;
+      expect(gate.signals.reportingUnits).toMatchObject({
+        status: 'verde',
+        reportingUnits: 10,
+      });
+
       const startedAt = new Date(Date.now() - 5 * 60 * 60 * 1000);
       const closedAt = new Date(Date.now() - 2 * 60 * 60 * 1000);
       const completeTrip = await insertTrip({
@@ -693,6 +735,18 @@ describe.skipIf(!TEST_DB_URL)(
         ratio: 0.1,
       });
       expect(gate.signals.reportingUnits.status).toBe('verde');
+      expect(gate.gateOpen).toBe(true);
+
+      // Un viaje en curso de la cohorte no cuenta como viaje de continuidad.
+      await insertTrip({
+        unitId: units[4]!.id,
+        status: 'en_curso',
+        operationalDate: startDate,
+        startedAt: new Date(Date.now() - 30 * 60 * 1000),
+      });
+      gate = (await getGate()).json() as GateResponse;
+      expect(gate.signals.continuity.totalTrips).toBe(4);
+      expect(gate.signals.continuity.status).toBe('verde');
       expect(gate.gateOpen).toBe(true);
 
       // Fase 2+ sin tanda definida: rojo defensivo con detalle pedido.
@@ -979,7 +1033,37 @@ describe.skipIf(!TEST_DB_URL)(
         exclusionReason: 'cancelado',
         evaluatedAt: new Date(),
       });
-      for (const candidate of [incompleteTrip, openTrip, cancelledTrip]) {
+      const noRouteTrip = await insertTrip({
+        unitId: units[10]!.id,
+        status: 'cerrado',
+        operationalDate: startDate,
+        startedAt: tripStarted,
+        closedAt: tripClosed,
+        closeSource: 'manual',
+      });
+      await insertVerdict(noRouteTrip, 'completo', {
+        coverageRatio: 1,
+        evaluatedAt: new Date(),
+      });
+      const eligibleWithIneligibles = await app.inject({
+        method: 'GET',
+        url: '/api/v1/devices/gate/eligible-trips?limit=50',
+        cookies: supervisorAuth(),
+      });
+      expect(eligibleWithIneligibles.statusCode, eligibleWithIneligibles.body).toBe(200);
+      const listedIds = (
+        eligibleWithIneligibles.json() as DeviceEligibleTripsResponse
+      ).items.map((item) => item.tripId);
+      expect(listedIds).toContain(tripId);
+      for (const excludedId of [
+        incompleteTrip,
+        openTrip,
+        cancelledTrip,
+        noRouteTrip,
+      ]) {
+        expect(listedIds).not.toContain(excludedId);
+      }
+      for (const candidate of [incompleteTrip, openTrip, cancelledTrip, noRouteTrip]) {
         const rejected = await app.inject({
           method: 'POST',
           url: '/api/v1/devices/gate/fixtures',
@@ -1167,6 +1251,9 @@ describe.skipIf(!TEST_DB_URL)(
       });
       expect(Buffer.from(firstRow.sha256).toString('hex')).toBe(shaHeader);
       expect(firstRow.content).toEqual(fixture);
+      expect(serializeDeviceFixture(firstRow.content as DeviceFixtureV1)).toBe(
+        bytes.toString('utf8'),
+      );
       expect(new Date(firstRow.exported_at).toISOString()).toBe(fixture.exportedAt);
 
       const gateAfterFirst = (await getGate()).json() as GateResponse;

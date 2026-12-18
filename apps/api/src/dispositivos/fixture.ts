@@ -75,6 +75,14 @@ export async function listEligibleDeviceTrips(
          ) e ON true
         WHERE t.status = 'cerrado'
           AND v.verdict = 'completo'
+          AND t.started_at IS NOT NULL
+          AND t.closed_at IS NOT NULL
+          AND EXISTS (
+            SELECT 1
+              FROM trip_planned_routes r
+             WHERE r.trip_id = t.id
+               AND r.is_current = true
+          )
         ORDER BY t.closed_at DESC, t.trip_number DESC
         LIMIT $1`,
       [limit],
@@ -103,6 +111,18 @@ export async function listEligibleDeviceTrips(
     });
     return { items };
   });
+}
+
+function canonicalJsonValue(value: unknown): unknown {
+  if (Array.isArray(value)) return value.map(canonicalJsonValue);
+  if (value !== null && typeof value === 'object') {
+    const sorted: Record<string, unknown> = {};
+    for (const key of Object.keys(value as Record<string, unknown>).sort()) {
+      sorted[key] = canonicalJsonValue((value as Record<string, unknown>)[key]);
+    }
+    return sorted;
+  }
+  return value;
 }
 
 function canonicalFixture(fixture: DeviceFixtureV1): DeviceFixtureV1 {
@@ -158,7 +178,7 @@ function canonicalFixture(fixture: DeviceFixtureV1): DeviceFixtureV1 {
         lat: point.lat,
         lng: point.lng,
       })),
-      legs: fixture.plannedRoute.legs,
+      legs: canonicalJsonValue(fixture.plannedRoute.legs) as Array<Record<string, unknown>>,
       totalDurationSeconds: fixture.plannedRoute.totalDurationSeconds,
       totalDistanceMeters: fixture.plannedRoute.totalDistanceMeters,
       serviceSeconds: fixture.plannedRoute.serviceSeconds,
@@ -265,23 +285,36 @@ export interface ExportedDeviceFixture {
 }
 
 function parseGeometry(raw: unknown): Array<{ lat: number; lng: number }> {
-  if (!Array.isArray(raw)) return [];
+  if (!Array.isArray(raw)) {
+    throw notEligibleError('La ruta planeada vigente no tiene geometría válida para exportar.');
+  }
   const points: Array<{ lat: number; lng: number }> = [];
   for (const entry of raw) {
-    if (entry === null || typeof entry !== 'object') continue;
+    if (entry === null || typeof entry !== 'object' || Array.isArray(entry)) {
+      throw notEligibleError('La ruta planeada vigente no tiene geometría válida para exportar.');
+    }
     const lat = Number((entry as { lat?: unknown }).lat);
     const lng = Number((entry as { lng?: unknown }).lng);
-    if (Number.isFinite(lat) && Number.isFinite(lng)) points.push({ lat, lng });
+    if (!Number.isFinite(lat) || !Number.isFinite(lng)) {
+      throw notEligibleError('La ruta planeada vigente no tiene geometría válida para exportar.');
+    }
+    points.push({ lat, lng });
   }
   return points;
 }
 
 function parseLegs(raw: unknown): Array<Record<string, unknown>> {
-  if (!Array.isArray(raw)) return [];
-  return raw.filter(
-    (entry): entry is Record<string, unknown> =>
-      entry !== null && typeof entry === 'object' && !Array.isArray(entry),
-  );
+  if (!Array.isArray(raw)) {
+    throw notEligibleError('La ruta planeada vigente no tiene tramos válidos para exportar.');
+  }
+  const legs: Array<Record<string, unknown>> = [];
+  for (const entry of raw) {
+    if (entry === null || typeof entry !== 'object' || Array.isArray(entry)) {
+      throw notEligibleError('La ruta planeada vigente no tiene tramos válidos para exportar.');
+    }
+    legs.push(entry as Record<string, unknown>);
+  }
+  return legs;
 }
 
 function notEligibleError(message: string): AppError {
@@ -452,13 +485,19 @@ export async function exportDeviceFixture(
       originTime: isoRequired(row.origin_time),
     }));
 
+    const geometry = parseGeometry(route.geometry);
+    if (geometry.length < 2) {
+      throw notEligibleError(
+        'La ruta planeada vigente no tiene puntos suficientes para exportar el fixture.',
+      );
+    }
     const plannedRoute: DeviceFixturePlannedRoute = {
       id: route.id,
       version: Number(route.version),
       isCurrent: true,
       orderMode: route.order_mode as DeviceFixturePlannedRoute['orderMode'],
       osrmService: route.osrm_service as DeviceFixturePlannedRoute['osrmService'],
-      geometry: parseGeometry(route.geometry),
+      geometry,
       legs: parseLegs(route.legs),
       totalDurationSeconds: Number(route.total_duration_seconds),
       totalDistanceMeters: Number(route.total_distance_meters),

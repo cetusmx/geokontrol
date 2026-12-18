@@ -121,6 +121,7 @@ export function PhaseGatePanel({ canWrite }: PhaseGatePanelProps) {
   const [exporting, setExporting] = useState(false);
   const [exportError, setExportError] = useState<string | null>(null);
   const [exportedFilename, setExportedFilename] = useState<string | null>(null);
+  const [refreshError, setRefreshError] = useState(false);
   const loadSeqRef = useRef(0);
   const eligibleSeqRef = useRef(0);
 
@@ -175,27 +176,64 @@ export function PhaseGatePanel({ canWrite }: PhaseGatePanelProps) {
     void loadEligible();
   }, [loadGate, loadEligible]);
 
+  const refreshAfterExport = useCallback(async () => {
+    try {
+      const [nextGate, nextEligible] = await Promise.all([
+        api.getDeviceGate(),
+        api.listEligibleDeviceTrips({ limit: 50 }),
+      ]);
+      setGate(nextGate);
+      setEligible(nextEligible.items);
+      setEligibleLoading(false);
+      setEligibleError(false);
+      setSelectedTripId((current) =>
+        current && nextEligible.items.some((item) => item.tripId === current)
+          ? current
+          : (nextEligible.items[0]?.tripId ?? ''),
+      );
+      setRefreshError(false);
+    } catch {
+      setRefreshError(true);
+    }
+  }, []);
+
   const handleExport = async () => {
     if (!canWrite || !selectedTripId || exporting) return;
+    const tripIdToExport = selectedTripId;
     setExporting(true);
     setExportError(null);
     setExportedFilename(null);
+    setRefreshError(false);
     try {
-      const downloaded = await api.exportDeviceFixture(selectedTripId);
+      const downloaded = await api.exportDeviceFixture(tripIdToExport);
       triggerBrowserDownload(downloaded.filename, downloaded.content);
       setExportedFilename(downloaded.filename);
-      try {
-        const [nextGate, nextEligible] = await Promise.all([
-          api.getDeviceGate(),
-          api.listEligibleDeviceTrips({ limit: 50 }),
-        ]);
-        setGate(nextGate);
-        setEligible(nextEligible.items);
-        setEligibleLoading(false);
-        setEligibleError(false);
-      } catch {
-        // La descarga y el registro ya ocurrieron; se conserva el aviso de éxito.
-      }
+      const optimisticExportedAt = new Date().toISOString();
+      setGate((current) =>
+        current
+          ? {
+              ...current,
+              capture: {
+                ...current.capture,
+                status: 'exportada',
+                exportCount: current.capture.exportCount + 1,
+              },
+            }
+          : current,
+      );
+      setEligible((current) =>
+        current.map((item) =>
+          item.tripId === tripIdToExport
+            ? {
+                ...item,
+                exported: true,
+                exportCount: item.exportCount + 1,
+                lastExportedAt: optimisticExportedAt,
+              }
+            : item,
+        ),
+      );
+      await refreshAfterExport();
     } catch (error) {
       const message = formatApiError(error, 'el servicio no respondió').replace(/\.+$/, '');
       setExportError(message);
@@ -281,17 +319,24 @@ export function PhaseGatePanel({ canWrite }: PhaseGatePanelProps) {
   const timezone = gate.settings.timezone;
   const pendingSignals: string[] = [];
   if (reporting.status === 'rojo') {
-    const denominator = reporting.denominator > 0 ? reporting.denominator : reporting.cohortUnits;
-    pendingSignals.push(`unidades reportando (${reporting.reportingUnits} de ${denominator})`);
+    pendingSignals.push(
+      reporting.denominator > 0
+        ? `unidades reportando (${reporting.reportingUnits} de ${reporting.denominator})`
+        : `unidades reportando (${reporting.detail})`,
+    );
   }
   if (continuity.status === 'rojo') {
     pendingSignals.push(
-      `veredicto de continuidad (${continuity.completeTrips} de ${continuity.nonExcludedTrips})`,
+      continuity.nonExcludedTrips > 0
+        ? `veredicto de continuidad (${continuity.completeTrips} de ${continuity.nonExcludedTrips})`
+        : 'veredicto de continuidad (sin viajes no excluidos)',
     );
   }
   if (defects.status === 'rojo') {
     pendingSignals.push(
-      `defectos de instalación (${defects.correctedUnits} de ${defects.reviewedUnits})`,
+      defects.reviewedUnits > 0
+        ? `defectos de instalación (${defects.correctedUnits} de ${defects.reviewedUnits})`
+        : 'defectos de instalación (sin revisiones firmadas)',
     );
   }
   const unitThresholdText =
@@ -504,6 +549,24 @@ export function PhaseGatePanel({ canWrite }: PhaseGatePanelProps) {
               className="mt-2 rounded-[8px] border border-[var(--danger-fg)] bg-[var(--danger-bg)] px-3 py-2 text-[12.5px] text-[var(--danger-fg)]"
             >
               No se exportó el fixture: {exportError}.
+            </div>
+          )}
+
+          {refreshError && (
+            <div
+              role="alert"
+              className="mt-2 flex flex-wrap items-center justify-between gap-2 rounded-[8px] border border-[var(--warn-fg)] bg-[var(--warn-bg)] px-3 py-2 text-[12.5px] text-[var(--warn-fg)]"
+            >
+              <span>
+                La exportación se registró, pero no se pudo actualizar la puerta y el registro.
+              </span>
+              <button
+                type="button"
+                className="gk-focus rounded-[8px] border border-[var(--border)] bg-[var(--card)] px-2.5 py-1 text-[12px] font-semibold text-[var(--ink)]"
+                onClick={() => void refreshAfterExport()}
+              >
+                Reintentar
+              </button>
             </div>
           )}
 

@@ -1129,7 +1129,14 @@ export const api = {
               code: ERROR_CODES.INTERNAL_ERROR,
               message: 'No se pudo exportar el fixture.',
             };
-      if (response.status === 401) hooks.onUnauthorized?.();
+      if (response.status === 401) {
+        hooks.onUnauthorized?.();
+      } else if (
+        response.status === 403 &&
+        envelope.code === ERROR_CODES.PASSWORD_CHANGE_REQUIRED
+      ) {
+        hooks.onPasswordChangeRequired?.();
+      }
       throw new ApiError(response.status, envelope);
     }
     const content = await response.text();

@@ -316,6 +316,37 @@ describe.skipIf(!TEST_DB_URL)(
               expect(summary.inputs.orderIds).toContain(order.orderId);
             }
           }
+          expect(summary.corridor.routeVersionId).toBe(fixture.plannedRoute.id);
+          expect(summary.corridor.pointCounts.localizador).toBe(
+            fixture.points.filter((point) => point.source === 'localizador').length,
+          );
+          expect(summary.corridor.pointCounts.phone).toBe(
+            fixture.points.filter((point) => point.source === 'telefono').length,
+          );
+          expect(summary.corridor.pointCounts.invalid).toBe(
+            fixture.points.filter((point) => !point.valid).length,
+          );
+          expect(summary.corridor.pointCounts.preferredValid).toBeGreaterThanOrEqual(2);
+          expect(summary.corridor.deviation).toMatchObject({
+            complete: true,
+            comparable: true,
+            reasons: [],
+          });
+          expect(summary.time.reasons.map((reason) => reason.code)).not.toEqual(
+            expect.arrayContaining(['sin_ruta_planeada', 'sin_started_at', 'sin_closed_at']),
+          );
+          expect(summary.stops.map((stop) => stop.tripStopId)).toEqual(
+            fixture.trip.stops
+              .filter((stop) => stop.stopType === 'entrega')
+              .map((stop) => stop.id),
+          );
+          expect(
+            summary.reasons.some((reason) =>
+              ['sin_ruta_planeada', 'sin_puntos_validos', 'puntos_insuficientes'].includes(
+                reason.code,
+              ),
+            ),
+          ).toBe(false);
           const persisted = await persistAnalysisSummary(pool, computed!, {
             now: new Date(fixture.exportedAt),
           });

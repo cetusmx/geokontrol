@@ -26,6 +26,7 @@ import {
   DeviceEscalationQuerySchema,
   DeviceEscalationSchema,
   DeviceFixtureExportRequestSchema,
+  DeviceFixtureExportSchema,
   DeviceFixtureV1Schema,
   DeviceGateResponseSchema,
   DeviceInventoryItemSchema,
@@ -563,6 +564,42 @@ describe('E07 Dispositivos core contract (S1)', () => {
         ...fixture,
         trip: { ...fixture.trip, status: 'en_curso' },
       }).success,
+    ).toBe(false);
+    expect(
+      DeviceFixtureV1Schema.safeParse({ ...fixture, exportedAt: '17/12/2026' }).success,
+    ).toBe(false);
+    expect(
+      DeviceFixtureV1Schema.safeParse({
+        ...fixture,
+        trip: { ...fixture.trip, operationalDate: '2026-02-30' },
+      }).success,
+    ).toBe(false);
+    expect(
+      DeviceFixtureV1Schema.safeParse({
+        ...fixture,
+        points: [{ ...fixture.points[0], originTime: 'sin-zona' }],
+      }).success,
+    ).toBe(false);
+    const exportDto = {
+      id: '01950000-0000-7000-8000-000000006201',
+      tripId: ID,
+      unitId: UNIT,
+      routeVersionId: ID,
+      schemaName: 'geokontrol.trace-fixture',
+      schemaVersion: 1,
+      filename: 'traza-real-V42-v1.json',
+      sha256Hex: 'a'.repeat(64),
+      byteSize: 123,
+      exportedBy: { id: ID, fullName: 'Supervisora' },
+      exportedAt: '2026-12-18T16:00:00.000Z',
+      gateOpenAtExport: true,
+    };
+    expect(DeviceFixtureExportSchema.safeParse(exportDto).success).toBe(true);
+    expect(
+      DeviceFixtureExportSchema.safeParse({ ...exportDto, sha256Hex: 'abc' }).success,
+    ).toBe(false);
+    expect(
+      DeviceFixtureExportSchema.safeParse({ ...exportDto, exportedAt: 'ayer' }).success,
     ).toBe(false);
   });
 });

@@ -41,6 +41,15 @@ function jsonResponse(body: unknown, status = 200): Response {
   });
 }
 
+function readBlobText(blob: Blob): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(String(reader.result));
+    reader.onerror = () => reject(reader.error);
+    reader.readAsText(blob);
+  });
+}
+
 function roleUser(role: Role) {
   return {
     id: USER_ID,
@@ -215,6 +224,7 @@ describe('E07-S4 Puerta Fase 1, semáforo y fixture (web)', () => {
     let gate = makeGate();
     const calls: Array<{ url: string; method: string; body?: string }> = [];
     let eligible = [makeEligible()];
+    const exportedBody = JSON.stringify({ schema: 'geokontrol.trace-fixture', schemaVersion: 1 });
     vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
       const url = String(input);
       const method = (init?.method ?? 'GET').toUpperCase();
@@ -233,7 +243,7 @@ describe('E07-S4 Puerta Fase 1, semáforo y fixture (web)', () => {
           lastExport,
         });
         eligible = [makeEligible({ exported: true, exportCount: 1, lastExportedAt: ISO })];
-        return new Response(JSON.stringify({ schema: 'geokontrol.trace-fixture' }), {
+        return new Response(exportedBody, {
           status: 200,
           headers: {
             'Content-Type': 'application/json; charset=utf-8',
@@ -245,7 +255,11 @@ describe('E07-S4 Puerta Fase 1, semáforo y fixture (web)', () => {
       }
       return jsonResponse({}, 404);
     });
-    const createObjectURL = vi.fn(() => 'blob:traza-real');
+    let capturedBlob: Blob | null = null;
+    const createObjectURL = vi.fn((blob: Blob) => {
+      capturedBlob = blob;
+      return 'blob:traza-real';
+    });
     const revokeObjectURL = vi.fn();
     Object.defineProperty(URL, 'createObjectURL', {
       configurable: true,
@@ -255,9 +269,12 @@ describe('E07-S4 Puerta Fase 1, semáforo y fixture (web)', () => {
       configurable: true,
       value: revokeObjectURL,
     });
+    let clickedAnchor: HTMLAnchorElement | null = null;
     const clickSpy = vi
       .spyOn(HTMLAnchorElement.prototype, 'click')
-      .mockImplementation(() => undefined);
+      .mockImplementation(function (this: HTMLAnchorElement) {
+        clickedAnchor = this;
+      });
 
     const user = userEvent.setup();
     renderAt('/dispositivos/puerta-fase-1');
@@ -304,6 +321,10 @@ describe('E07-S4 Puerta Fase 1, semáforo y fixture (web)', () => {
     expect(screen.getAllByText('traza-real-V42-v1.json').length).toBeGreaterThan(0);
     expect(createObjectURL).toHaveBeenCalledTimes(1);
     expect(clickSpy).toHaveBeenCalledTimes(1);
+    expect(capturedBlob).not.toBeNull();
+    expect(await readBlobText(capturedBlob!)).toBe(exportedBody);
+    expect(clickedAnchor?.download).toBe('traza-real-V42-v1.json');
+    expect(clickedAnchor?.getAttribute('href')).toBe('blob:traza-real');
     expect(
       calls.some(
         (call) =>
@@ -433,6 +454,75 @@ describe('E07-S4 Puerta Fase 1, semáforo y fixture (web)', () => {
     expect((screen.getByLabelText(/Viaje elegible/) as HTMLSelectElement).value).toBe(TRIP_ID);
     expect(screen.getByText('captura pendiente')).toBeInTheDocument();
     expect(exportAttempt).toBe(1);
+  });
+
+  it('muestra error de viajes elegibles y permite reintentar sin perder la puerta', async () => {
+    let eligibleAttempts = 0;
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
+      const url = String(input);
+      if (url.endsWith('/auth/me')) return mockMe('supervisor');
+      if (url.endsWith('/devices/gate')) return jsonResponse(makeGate());
+      if (url.includes('/devices/gate/eligible-trips')) {
+        eligibleAttempts += 1;
+        if (eligibleAttempts === 1) {
+          return jsonResponse({ code: 'INTERNAL_ERROR', message: 'fallo' }, 500);
+        }
+        return jsonResponse({ items: [makeEligible()] });
+      }
+      return jsonResponse({}, 404);
+    });
+    const user = userEvent.setup();
+    renderAt('/dispositivos/puerta-fase-1');
+    await screen.findByText('Abierta: las tres señales están en verde.');
+    await screen.findByText(/No se pudieron cargar los viajes elegibles\./);
+    expect(screen.getByRole('button', { name: 'Exportar fixture' })).toBeDisabled();
+    await user.click(screen.getByRole('button', { name: 'Reintentar' }));
+    await screen.findByRole('option', {
+      name: 'V-42 · U-01 · 17 dic 2026 · veredicto completo',
+    });
+    expect(screen.getByRole('button', { name: 'Exportar fixture' })).toBeEnabled();
+    expect(eligibleAttempts).toBe(2);
+  });
+
+  it('redirige a login si la exportación responde 401 y a cambio de contraseña si responde 403', async () => {
+    const cases: Array<{
+      status: number;
+      body: { code: string; message: string };
+      expected: string;
+    }> = [
+      {
+        status: 401,
+        body: { code: 'UNAUTHORIZED', message: 'La sesión expiró.' },
+        expected: 'Iniciar sesión',
+      },
+      {
+        status: 403,
+        body: { code: 'PASSWORD_CHANGE_REQUIRED', message: 'Debes cambiar tu contraseña.' },
+        expected: 'Define tu nueva contraseña',
+      },
+    ];
+    for (const entry of cases) {
+      vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
+        const url = String(input);
+        const method = (init?.method ?? 'GET').toUpperCase();
+        if (url.endsWith('/auth/me')) return mockMe('supervisor');
+        if (url.endsWith('/devices/gate')) return jsonResponse(makeGate());
+        if (url.includes('/devices/gate/eligible-trips')) {
+          return jsonResponse({ items: [makeEligible()] });
+        }
+        if (url.endsWith('/devices/gate/fixtures') && method === 'POST') {
+          return jsonResponse(entry.body, entry.status);
+        }
+        return jsonResponse({}, 404);
+      });
+      const user = userEvent.setup();
+      const view = renderAt('/dispositivos/puerta-fase-1');
+      await screen.findByText('Abierta: las tres señales están en verde.');
+      await user.click(screen.getByRole('button', { name: 'Exportar fixture' }));
+      expect((await screen.findAllByText(entry.expected)).length).toBeGreaterThan(0);
+      view.unmount();
+      vi.restoreAllMocks();
+    }
   });
 
   it('muestra error de carga y reintenta la lectura de la puerta', async () => {

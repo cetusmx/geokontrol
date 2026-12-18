@@ -213,6 +213,18 @@ describe('E07-S4 puerta Fase 1 — reglas puras del semáforo', () => {
         installationDefects: evaluateDefectsSignal({ correctedUnits: 2, reviewedUnits: 10 }),
       }),
     ).toBe(false);
+    expect(
+      gateOpenFromSignals({
+        ...greenSignals,
+        continuity: evaluateContinuitySignal({
+          totalTrips: 1,
+          excludedTrips: 0,
+          completeTrips: 0,
+          incompleteTrips: 1,
+          missingVerdictTrips: 0,
+        }),
+      }),
+    ).toBe(false);
   });
 });
 
@@ -248,5 +260,18 @@ describe('E07-S4 fixture v1 — serialización determinista', () => {
     ]) {
       expect(serializedText).not.toContain(forbidden);
     }
+
+    // El mismo fixture con las claves de legs en otro orden produce los mismos bytes.
+    const reordered = sampleFixture();
+    reordered.plannedRoute.legs = [
+      {
+        distanceMeters: 5000,
+        durationSeconds: 600,
+        toSequence: 1,
+        fromSequence: null,
+      },
+    ];
+    expect(serializeDeviceFixture(reordered)).toBe(first);
+    expect(serializeDeviceFixture(JSON.parse(first) as DeviceFixtureV1)).toBe(first);
   });
 });
