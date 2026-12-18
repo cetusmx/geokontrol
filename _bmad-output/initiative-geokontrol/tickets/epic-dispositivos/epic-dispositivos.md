@@ -11,6 +11,10 @@ sources:
   - "_bmad-output/initiative-geokontrol/E07-dispositivos/hoja-de-instalacion.md"
 companions:
   - "_bmad-output/initiative-geokontrol/tickets/epic-dispositivos/prd-epic-dispositivos/prd-epic-dispositivos.md"
+  - "_bmad-output/initiative-geokontrol/tickets/epic-dispositivos/arch-epic-dispositivos/arch-epic-dispositivos.md"
+  - "_bmad-output/initiative-geokontrol/tickets/epic-dispositivos/arch-epic-dispositivos/contract.yaml"
+  - "_bmad-output/initiative-geokontrol/tickets/epic-dispositivos/ux-epic-dispositivos/ux-epic-dispositivos.md"
+  - "_bmad-output/initiative-geokontrol/tickets/epic-dispositivos/ux-epic-dispositivos/EXPERIENCE.md"
   - "_bmad-output/initiative-geokontrol/arch-spine-geokontrol/arch-spine-geokontrol.md"
   - "_bmad-output/architecture-geokontrol/decisiones-tecnicas.md"
   - "_bmad-output/initiative-geokontrol/E07-dispositivos/hoja-de-instalacion.md"
@@ -55,7 +59,7 @@ El supervisor da de alta cada localizador vinculado a su unidad, verifica su ins
 - **E07-REQ-04 — Rechazo a vendedor:** IF un Usuario con rol `vendedor` solicita Dispositivos o sus API, THEN el sistema shall rechazar la consulta.
 - **E07-REQ-05 — Rechazo a administrador:** IF un Usuario con rol `administrador` solicita Dispositivos o sus API, THEN el sistema shall rechazar la consulta.
 - **E07-REQ-06 — Solo lectura del dueño:** El sistema shall no ofrecer al dueño acciones de alta, edición, reasignación, verificación, acuse ni exportación.
-- **E07-REQ-07 — Aislamiento por empresa:** El sistema shall limitar cada consulta a los datos de la empresa desplegada ([INV-15](../../../prd-geokontrol/prd-geokontrol.md#invariants)).
+- **E07-REQ-07 — Aislamiento por empresa:** El sistema shall limitar cada consulta a los datos de la empresa desplegada ([INV-15](../../prd-geokontrol/prd-geokontrol.md#invariants)).
 - **E07-REQ-08 — Inventario de localizadores:** El sistema shall listar los localizadores activos e inactivos con su unidad vigente y su última salud.
 - **E07-REQ-09 — Alta sin unidad:** El sistema shall permitir dar de alta un localizador sin unidad asignada como refacción.
 - **E07-REQ-10 — Exclusión de refacción:** IF un localizador no está vinculado a una unidad activa, THEN el sistema shall excluirlo de la línea diaria y del conteo de `KR-3.1`.
@@ -91,8 +95,8 @@ El supervisor da de alta cada localizador vinculado a su unidad, verifica su ins
 - **E07-REQ-34 — Cierre del vínculo anterior:** WHEN el supervisor confirma una reasignación, el sistema shall cerrar el vínculo anterior con autor y hora.
 - **E07-REQ-35 — Repuesto en la misma unidad:** WHEN el supervisor confirma un repuesto, el sistema shall cerrar el vínculo del localizador anterior y activar el nuevo.
 - **E07-REQ-36 — Autor y hora del vínculo:** El sistema shall guardar autor y hora en cada alta de vínculo, reasignación, reemplazo y baja.
-- **E07-REQ-37 — Historia de la unidad intacta:** El sistema shall no crear, dividir, editar ni borrar puntos, viajes o vínculos históricos al cambiar el localizador ([AD-2](../../../arch-spine-geokontrol/arch-spine-geokontrol.md#ad-2--la-unidad-es-el-sujeto-del-dato-operativo), [INV-17](../../../prd-geokontrol/prd-geokontrol.md#invariants)).
-- **E07-REQ-38 — Procedencia conservada:** El sistema shall conservar el localizador de procedencia en cada punto de telemetría ya guardado ([INV-1](../../../prd-geokontrol/prd-geokontrol.md#invariants)).
+- **E07-REQ-37 — Historia de la unidad intacta:** El sistema shall no crear, dividir, editar ni borrar puntos, viajes o vínculos históricos al cambiar el localizador ([AD-2](../../arch-spine-geokontrol/arch-spine-geokontrol.md#ad-2--la-unidad-es-el-sujeto-del-dato-operativo), [INV-17](../../prd-geokontrol/prd-geokontrol.md#invariants)).
+- **E07-REQ-38 — Procedencia conservada:** El sistema shall conservar el localizador de procedencia en cada punto de telemetría ya guardado ([INV-1](../../prd-geokontrol/prd-geokontrol.md#invariants)).
 - **E07-REQ-39 — Baja de vínculo o equipo:** El sistema shall permitir al supervisor dar de baja un vínculo o un localizador con autor y hora.
 - **E07-REQ-40 — Trazabilidad del reemplazo:** El sistema shall registrar unidad, localizador anterior, localizador nuevo, autor y hora en cada reemplazo.
 
@@ -112,7 +116,7 @@ El supervisor da de alta cada localizador vinculado a su unidad, verifica su ins
 - **E07-REQ-52 — Cadencia de refresco:** WHEN la vista de Dispositivos está abierta y visible, el sistema shall refrescar la salud cada 30–60 segundos sin crear un flujo SSE nuevo.
 - **E07-REQ-53 — Estado de reporte de la unidad:** El sistema shall mostrar el estado de reporte de la unidad desde `unit_reporting` de `E05` sin derivarlo de `devices`.
 - **E07-REQ-54 (OKR-3) — Medición de KR-3.1:** El sistema shall contar las unidades con mecanismo de localización reportando en las últimas 24 h desde `unit_reporting`.
-- **E07-REQ-55 — Lectura sin escritura:** El sistema shall leer la salud sin modificar puntos de telemetría, proyecciones ni estados de `E05` ([INV-17](../../../prd-geokontrol/prd-geokontrol.md#invariants)).
+- **E07-REQ-55 — Lectura sin escritura:** El sistema shall leer la salud sin modificar puntos de telemetría, proyecciones ni estados de `E05` ([INV-17](../../prd-geokontrol/prd-geokontrol.md#invariants)).
 - **E07-REQ-56 — Sin saldo de SIM:** El sistema shall no mostrar saldo, recarga ni consulta al operador de la SIM en esta versión.
 
 ### Verificación en sitio y evidencia
@@ -153,7 +157,7 @@ El supervisor da de alta cada localizador vinculado a su unidad, verifica su ins
 - **E07-REQ-87 — Consulta histórica:** El sistema shall permitir al supervisor y al dueño consultar las líneas diarias anteriores por fecha.
 - **E07-REQ-88 — Escalamiento al segundo día:** WHEN el mismo localizador aparece dos líneas diarias consecutivas, el sistema shall marcarlo como escalado.
 - **E07-REQ-89 — Aviso en tablero:** WHEN existe un escalamiento, el sistema shall mostrar un aviso en el tablero del supervisor y del dueño.
-- **E07-REQ-90 — Aviso solo tablero:** El sistema shall no enviar avisos de `E07` por SMS, correo ni push ([D-8](../../../../architecture-geokontrol/decisiones-tecnicas.md)).
+- **E07-REQ-90 — Aviso solo tablero:** El sistema shall no enviar avisos de `E07` por SMS, correo ni push ([D-8](../../../architecture-geokontrol/decisiones-tecnicas.md)).
 - **E07-REQ-91 — Acuse del supervisor:** El sistema shall permitir al supervisor marcar el aviso como atendido guardando autor y hora.
 - **E07-REQ-92 — Acuse obligatorio del supervisor:** El sistema shall exigir el acuse del supervisor para cerrar el aviso del día.
 - **E07-REQ-93 — Dueño sin acuse:** El sistema shall permitir al dueño ver el escalamiento en solo lectura sin exigirle acuse.
@@ -174,7 +178,7 @@ El supervisor da de alta cada localizador vinculado a su unidad, verifica su ins
 - **E07-REQ-105 — Contenido del fixture:** El sistema shall incluir en el fixture puntos del localizador, eventos de geocerca, versión de ruta vigente y metadatos del viaje.
 - **E07-REQ-106 — Formato versionado:** El sistema shall generar el fixture como archivo JSON con versión de esquema.
 - **E07-REQ-107 — Destino del fixture:** El sistema shall entregar el fixture como archivo descargable para guardarlo en el repositorio.
-- **E07-REQ-108 — Lectura sin cambios:** El sistema shall exportar el fixture sin modificar telemetría, ruta planeada ni veredicto ([INV-10](../../../prd-geokontrol/prd-geokontrol.md#invariants), [INV-17](../../../prd-geokontrol/prd-geokontrol.md#invariants)).
+- **E07-REQ-108 — Lectura sin cambios:** El sistema shall exportar el fixture sin modificar telemetría, ruta planeada ni veredicto ([INV-10](../../prd-geokontrol/prd-geokontrol.md#invariants), [INV-17](../../prd-geokontrol/prd-geokontrol.md#invariants)).
 - **E07-REQ-109 — Registro de exportación:** WHEN el supervisor exporta el fixture, el sistema shall guardar viaje, autor, hora y huella del archivo.
 - **E07-REQ-110 — Entrega a E08:** El sistema shall identificar el fixture exportado como entregable de la compuerta Fase 1 que desbloquea el cierre de `E08`.
 - **E07-REQ-111 — Estado de compuerta E08:** El sistema shall mostrar si la captura de la traza real está pendiente o exportada en la puerta Fase 1.
@@ -205,4 +209,5 @@ El supervisor da de alta cada localizador vinculado a su unidad, verifica su ins
 ## Notes
 
 - Decision: 2026-12-05 — Umbrales de puerta Fase 1 (10 de 10 unidades, ≤ 1 de 10 defectos), aviso solo en tablero (D-8) y línea diaria con escalamiento al segundo día confirmados por el dueño en `hoja-de-instalacion.md`.
+- Decision: 2026-12-17 — Desglose de historias en borrador adoptado verbatim del mapa de 4 historias del PRD de épica (`E07-S1` Alta por lote, vínculo y repuesto; `E07-S2` Salud del dispositivo, verificación en sitio y evidencia; `E07-S3` Línea diaria de equipos sin reporte y escalamiento; `E07-S4` Puerta Fase 1, semáforo y fixture de traza real para E08) con la matriz 100 % de requisitos del PRD, incluida la cobertura compartida de `E07-REQ-01..07` en las cuatro historias, `E07-REQ-10` en S1/S3, `E07-REQ-54` en S2/S4 y `E07-REQ-78` en S2/S4. Orden y dependencias: S1 tras `epic-seguimiento-en-vivo`; S2 tras S1; S3 tras S2; S4 tras S3 por la línea ordenada de módulo API/core/web y compartir tablas/contrato; la captura real del fixture de S4 es compuerta operativa de `E08-S1`/`E08` (`hitl: true`). Riesgo propuesto para las cuatro historias: `high` por el impacto operativo y de auditoría si falla la historia de la unidad, la evidencia firmada, la vigilancia diaria o la compuerta de E08; la épica conserva `risk: medium` hasta que el dueño confirme el riesgo de las entradas. Las cuatro historias quedan con `refined: false` y `refine = true` en espera de aprobación del dueño; `OQ-E07-1` (snapshot sin corrección por puntos atrasados), `OQ-E07-2` (tanda Fase 2+ sin definir, señal en rojo con motivo) y `OQ-E07-3` (atributos de Traccar a confirmar en prueba de humo) quedan como supuestos o preguntas abiertas no bloqueantes en S3, S4 y S2 respectivamente.
 - Decision: 2026-12-17 — Adoptado `prd-epic-dispositivos` v1.0.0 (final) en un solo pase: 112 requisitos `E07-REQ-01`..`E07-REQ-112`, cuatro historias propuestas (`E07-S1`..`E07-S4`) y catorce decisiones de producto cerradas (`E07-OQ-01`..`E07-OQ-14`). Quedan cerradas las preguntas de salud y cadencia (última conexión, último fix válido, voltaje e ignición, velocidad km/h, firmware, SIM ICCID/estado y metadatos de instalación; refresco 30–60 s al abrir la vista; sin saldo ni recarga), alta por lote (escaneo con excepción manual marcada, MCIB0 obligatorio, lote parcial, duplicados y reasignación confirmada por repuesto sin partir historia AD-2), línea diaria (24 h móviles al cierre configurable 20:00 `America/Mexico_City`, vacía explícita, escalamiento al segundo día con aviso en tablero para supervisor y dueño, acuse obligatorio del supervisor y dueño en solo lectura, sin canales externos D-8), evidencia obligatoria de montaje y fusible visible para supervisor y dueño, roles (supervisor administra; dueño lee; vendedor y administrador rechazados), verificación en sitio automática con voltaje y firmware guardados por `E07`, radio de ciudad configurable de 100 km por defecto, puerta Fase 1 con semáforo para supervisor y dueño, y fixture JSON versionado de un viaje cerrado completo exportado desde E07 para desbloquear `E08-S1` y `E08`. No quedan preguntas de producto abiertas; las compuertas no bloqueantes y deltas al padre están en la sección `Open questions` y `Changes to the parent` del PRD de épica.

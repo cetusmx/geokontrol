@@ -1,0 +1,68 @@
+# Desglose de E07 Dispositivos (`tickets/tickets.toml`) en borrador para revisión del dueño.
+# Corte adoptado verbatim del "Chunky story slice map" de `prd-epic-dispositivos` v1.0.0
+# y del contrato `geokontrol-e07-dispositivos` v1.0.0 (AD-70..AD-80): cuatro historias
+# `E07-S1`..`E07-S4` en orden de construcción 1 -> 4 (S1 tras E05; S2 tras S1; S3 tras S2;
+# S4 tras S3 por línea ordenada de módulo API/core/web). La cobertura 112/112 sigue la
+# matriz del PRD, con requisitos compartidos: 01..07 en las cuatro historias, 10 en S1/S3,
+# 54 y 78 en S2/S4. Las cuatro entradas quedan con `refine = true` y los archivos con
+# `refined: false` en espera de aprobación del dueño.
+
+[[entry]]
+id = 1
+type = "story"
+title = "Alta por lote, vínculo y repuesto"
+description = "El supervisor da de alta localizadores FMC130 MCIB0 por lote con escaneo o excepción manual marcada, corrige rechazos por fila y los vincula, reasigna o reemplaza por repuesto sin partir la historia de la unidad. El inventario conserva autor, hora, firmware, SIM e historial de vínculos."
+verify = "Un lote mixto acepta las filas válidas y rechaza cada inválida con motivo sin habilitar su verificación; vincular, reasignar y reemplazar por repuesto cierran el vínculo anterior con autor y hora sin tocar puntos ni viajes."
+covers = ["E07-REQ-01", "E07-REQ-02", "E07-REQ-03", "E07-REQ-04", "E07-REQ-05", "E07-REQ-06", "E07-REQ-07", "E07-REQ-08", "E07-REQ-09", "E07-REQ-10", "E07-REQ-12", "E07-REQ-13", "E07-REQ-14", "E07-REQ-15", "E07-REQ-16", "E07-REQ-17", "E07-REQ-18", "E07-REQ-19", "E07-REQ-20", "E07-REQ-21", "E07-REQ-22", "E07-REQ-23", "E07-REQ-24", "E07-REQ-25", "E07-REQ-26", "E07-REQ-27", "E07-REQ-28", "E07-REQ-29", "E07-REQ-30", "E07-REQ-31", "E07-REQ-32", "E07-REQ-33", "E07-REQ-34", "E07-REQ-35", "E07-REQ-36", "E07-REQ-37", "E07-REQ-38", "E07-REQ-39", "E07-REQ-40"]
+okrs = []
+invariants = ["INV-1", "INV-15", "INV-17"]
+context = ["_bmad-output/initiative-geokontrol/tickets/epic-dispositivos/epic-dispositivos.md", "_bmad-output/initiative-geokontrol/tickets/epic-dispositivos/prd-epic-dispositivos/prd-epic-dispositivos.md", "_bmad-output/initiative-geokontrol/tickets/epic-dispositivos/arch-epic-dispositivos/arch-epic-dispositivos.md", "_bmad-output/initiative-geokontrol/tickets/epic-dispositivos/arch-epic-dispositivos/contract.yaml", "_bmad-output/initiative-geokontrol/tickets/epic-dispositivos/ux-epic-dispositivos/EXPERIENCE.md", "_bmad-output/initiative-geokontrol/tickets/epic-dispositivos/ux-epic-dispositivos/mockups/dispositivos-1.html", "_bmad-output/initiative-geokontrol/ux-system-geokontrol/DESIGN.md", "_bmad-output/initiative-geokontrol/ux-system-geokontrol/EXPERIENCE.md", "_bmad-output/initiative-geokontrol/arch-spine-geokontrol/arch-spine-geokontrol.md", "_bmad-output/initiative-geokontrol/E07-dispositivos/hoja-de-instalacion.md", "_bmad-output/initiative-geokontrol/tickets/epic-seguimiento-en-vivo/arch-epic-seguimiento-en-vivo/contract.yaml", "_bmad-output/initiative-geokontrol/tickets/epic-combustible/arch-epic-combustible/contract.yaml"]
+after = ["epic-seguimiento-en-vivo"]
+hitl = false
+risk = "high"
+refine = true
+
+[[entry]]
+id = 2
+type = "story"
+title = "Salud del dispositivo, verificación en sitio y evidencia"
+description = "Supervisor y dueño ven la salud de cada localizador y el estado de reporte de la unidad, y el supervisor completa la verificación en sitio de cinco pasos con dos fotos obligatorias, firma inmutable y revisión del mismo día por otra persona. El semáforo de salud refresca cada 45 s sin SSE nuevo y la evidencia firmada no se puede alterar."
+verify = "La salud muestra «sin dato» en faltantes y refresca cada 45 s; el supervisor no firma con un paso fallido o sin foto de montaje y fusible, el revisor distinto del mismo día firma con defectos corregidos y las fotos quedan bloqueadas tras firmar."
+covers = ["E07-REQ-01", "E07-REQ-02", "E07-REQ-03", "E07-REQ-04", "E07-REQ-05", "E07-REQ-06", "E07-REQ-07", "E07-REQ-11", "E07-REQ-41", "E07-REQ-42", "E07-REQ-43", "E07-REQ-44", "E07-REQ-45", "E07-REQ-46", "E07-REQ-47", "E07-REQ-48", "E07-REQ-49", "E07-REQ-50", "E07-REQ-51", "E07-REQ-52", "E07-REQ-53", "E07-REQ-54", "E07-REQ-55", "E07-REQ-56", "E07-REQ-57", "E07-REQ-58", "E07-REQ-59", "E07-REQ-60", "E07-REQ-61", "E07-REQ-62", "E07-REQ-63", "E07-REQ-64", "E07-REQ-65", "E07-REQ-66", "E07-REQ-67", "E07-REQ-68", "E07-REQ-69", "E07-REQ-70", "E07-REQ-71", "E07-REQ-72", "E07-REQ-73", "E07-REQ-74", "E07-REQ-75", "E07-REQ-76", "E07-REQ-77", "E07-REQ-78"]
+okrs = ["OKR-3"]
+invariants = ["INV-2", "INV-15", "INV-17"]
+context = ["_bmad-output/initiative-geokontrol/tickets/epic-dispositivos/epic-dispositivos.md", "_bmad-output/initiative-geokontrol/tickets/epic-dispositivos/prd-epic-dispositivos/prd-epic-dispositivos.md", "_bmad-output/initiative-geokontrol/tickets/epic-dispositivos/arch-epic-dispositivos/arch-epic-dispositivos.md", "_bmad-output/initiative-geokontrol/tickets/epic-dispositivos/arch-epic-dispositivos/contract.yaml", "_bmad-output/initiative-geokontrol/tickets/epic-dispositivos/ux-epic-dispositivos/EXPERIENCE.md", "_bmad-output/initiative-geokontrol/tickets/epic-dispositivos/ux-epic-dispositivos/mockups/dispositivos-1.html", "_bmad-output/initiative-geokontrol/ux-system-geokontrol/DESIGN.md", "_bmad-output/initiative-geokontrol/ux-system-geokontrol/EXPERIENCE.md", "_bmad-output/initiative-geokontrol/arch-spine-geokontrol/arch-spine-geokontrol.md", "_bmad-output/initiative-geokontrol/E07-dispositivos/hoja-de-instalacion.md", "_bmad-output/initiative-geokontrol/tickets/epic-seguimiento-en-vivo/arch-epic-seguimiento-en-vivo/contract.yaml", "_bmad-output/initiative-geokontrol/tickets/epic-combustible/arch-epic-combustible/contract.yaml", "docs/decisions/adr-voltaje-y-firmware-de-localizador-por-extension-aditiva-de-e05.md", "docs/decisions/adr-foto-comprobante-en-postgresql.md"]
+after = [1]
+hitl = false
+risk = "high"
+refine = true
+
+[[entry]]
+id = 3
+type = "story"
+title = "Línea diaria de equipos sin reporte y escalamiento"
+description = "Al cierre de jornada configurable el worker genera por fecha la línea diaria de localizadores activos de unidades activas sin reporte en 24 h, con vacío explícito y sin recalcular el snapshot. El tablero avisa al supervisor y al dueño de escalamientos al segundo día consecutivo y solo el supervisor acusa con autor y hora."
+verify = "Al pasar la hora de cierre la línea incluye nunca reportados y excluye refacciones; un equipo repetido dos fechas consecutivas genera escalamiento reincidente y el acuse del supervisor guarda autor y hora sin canales externos."
+covers = ["E07-REQ-01", "E07-REQ-02", "E07-REQ-03", "E07-REQ-04", "E07-REQ-05", "E07-REQ-06", "E07-REQ-07", "E07-REQ-10", "E07-REQ-79", "E07-REQ-80", "E07-REQ-81", "E07-REQ-82", "E07-REQ-83", "E07-REQ-84", "E07-REQ-85", "E07-REQ-86", "E07-REQ-87", "E07-REQ-88", "E07-REQ-89", "E07-REQ-90", "E07-REQ-91", "E07-REQ-92", "E07-REQ-93", "E07-REQ-94", "E07-REQ-95"]
+okrs = ["OKR-3"]
+invariants = ["INV-15"]
+context = ["_bmad-output/initiative-geokontrol/tickets/epic-dispositivos/epic-dispositivos.md", "_bmad-output/initiative-geokontrol/tickets/epic-dispositivos/prd-epic-dispositivos/prd-epic-dispositivos.md", "_bmad-output/initiative-geokontrol/tickets/epic-dispositivos/arch-epic-dispositivos/arch-epic-dispositivos.md", "_bmad-output/initiative-geokontrol/tickets/epic-dispositivos/arch-epic-dispositivos/contract.yaml", "_bmad-output/initiative-geokontrol/tickets/epic-dispositivos/ux-epic-dispositivos/EXPERIENCE.md", "_bmad-output/initiative-geokontrol/tickets/epic-dispositivos/ux-epic-dispositivos/mockups/dispositivos-2.html", "_bmad-output/initiative-geokontrol/ux-system-geokontrol/DESIGN.md", "_bmad-output/initiative-geokontrol/ux-system-geokontrol/EXPERIENCE.md", "_bmad-output/initiative-geokontrol/arch-spine-geokontrol/arch-spine-geokontrol.md", "_bmad-output/initiative-geokontrol/E07-dispositivos/hoja-de-instalacion.md", "_bmad-output/initiative-geokontrol/tickets/epic-seguimiento-en-vivo/arch-epic-seguimiento-en-vivo/contract.yaml"]
+after = [2]
+hitl = false
+risk = "high"
+refine = true
+
+[[entry]]
+id = 4
+type = "story"
+title = "Puerta Fase 1, semáforo y fixture de traza real para E08"
+description = "Supervisor y dueño consultan en solo lectura la puerta entre fases con las tres señales y el supervisor exporta el fixture JSON versionado de un viaje cerrado con veredicto completo sin modificar fuentes. El archivo descargado se guarda como fixture de E07 y queda identificado como entregable que desbloquea E08-S1 y E08."
+verify = "La puerta solo aparece abierta con las tres señales en verde; la exportación de un viaje elegible descarga traza-real-V<n>-v1.json sin sobres crudos, registra viaje, autor, hora y huella y un viaje no elegible responde DEVICE_TRIP_NOT_ELIGIBLE; la captura real queda como compuerta operativa de E08."
+covers = ["E07-REQ-01", "E07-REQ-02", "E07-REQ-03", "E07-REQ-04", "E07-REQ-05", "E07-REQ-06", "E07-REQ-07", "E07-REQ-54", "E07-REQ-78", "E07-REQ-96", "E07-REQ-97", "E07-REQ-98", "E07-REQ-99", "E07-REQ-100", "E07-REQ-101", "E07-REQ-102", "E07-REQ-103", "E07-REQ-104", "E07-REQ-105", "E07-REQ-106", "E07-REQ-107", "E07-REQ-108", "E07-REQ-109", "E07-REQ-110", "E07-REQ-111", "E07-REQ-112"]
+okrs = ["OKR-3"]
+invariants = ["INV-15", "INV-17"]
+context = ["_bmad-output/initiative-geokontrol/tickets/epic-dispositivos/epic-dispositivos.md", "_bmad-output/initiative-geokontrol/tickets/epic-dispositivos/prd-epic-dispositivos/prd-epic-dispositivos.md", "_bmad-output/initiative-geokontrol/tickets/epic-dispositivos/arch-epic-dispositivos/arch-epic-dispositivos.md", "_bmad-output/initiative-geokontrol/tickets/epic-dispositivos/arch-epic-dispositivos/contract.yaml", "_bmad-output/initiative-geokontrol/tickets/epic-dispositivos/ux-epic-dispositivos/EXPERIENCE.md", "_bmad-output/initiative-geokontrol/tickets/epic-dispositivos/ux-epic-dispositivos/mockups/dispositivos-2.html", "_bmad-output/initiative-geokontrol/ux-system-geokontrol/DESIGN.md", "_bmad-output/initiative-geokontrol/ux-system-geokontrol/EXPERIENCE.md", "_bmad-output/initiative-geokontrol/arch-spine-geokontrol/arch-spine-geokontrol.md", "_bmad-output/initiative-geokontrol/E07-dispositivos/hoja-de-instalacion.md", "_bmad-output/initiative-geokontrol/tickets/epic-seguimiento-en-vivo/arch-epic-seguimiento-en-vivo/contract.yaml", "_bmad-output/initiative-geokontrol/tickets/epic-agrupacion-y-asignacion/arch-epic-agrupacion-y-asignacion/contract.yaml", "_bmad-output/initiative-geokontrol/tickets/epic-planeado-contra-real/epic-planeado-contra-real.md", "_bmad-output/initiative-geokontrol/tickets/epic-planeado-contra-real/arch-epic-planeado-contra-real/contract.yaml", "docs/decisions/adr-fixture-de-traza-real-de-e07-para-e08.md"]
+after = [3]
+hitl = true
+risk = "high"
+refine = true
