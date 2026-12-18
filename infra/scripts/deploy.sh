@@ -11,8 +11,8 @@ fi
 
 COMPOSE="docker compose -f infra/docker-compose.yml --env-file .env"
 
-echo "[1/5] Iniciando postgres y osrm..."
-${COMPOSE} up -d postgres osrm
+echo "[1/5] Iniciando postgres, osrm y Traccar (traccar-db, traccar, traccar-cleanup)..."
+${COMPOSE} up -d postgres osrm traccar-db traccar traccar-cleanup
 
 # Una migración puede cambiar llaves o funciones que el código anterior sigue
 # usando: se detienen los escritores antes de migrar y se levantan de nuevo al final.
