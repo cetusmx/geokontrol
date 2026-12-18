@@ -3,7 +3,7 @@ title: 'Alta por lote, vínculo y repuesto'
 type: feature
 ticket: '1'
 created: '2026-12-17'
-status: 'built'
+status: done
 baseline_revision: '098636258e34e0e1e941432c1188e8bd50ad94c7'
 route: 'full'
 route_source: 'auto'
