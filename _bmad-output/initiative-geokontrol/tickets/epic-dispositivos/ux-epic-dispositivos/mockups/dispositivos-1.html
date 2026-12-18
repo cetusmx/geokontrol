@@ -1,0 +1,928 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Geokontrol - Dispositivos E07 / Inventario y verificación</title>
+<style>
+  :root{
+    --surface:#F4F7FA; --card:#FFFFFF; --muted:#E6ECF2;
+    --ink:#0F172A; --ink-muted:#475569;
+    --primary:#0B4F8A; --primary-fg:#FFFFFF;
+    --accent:#0B6E6D; --accent-fg:#FFFFFF;
+    --route-deviation:#DC2626;
+    --border:#CBD5E1; --focus:#0B4F8A;
+    --ok-bg:#D1FAE5; --ok-fg:#065F46;
+    --warn-bg:#FEF3C7; --warn-fg:#78350F;
+    --danger-bg:#FEE2E2; --danger-fg:#991B1B;
+    --shadow:0 1px 0 rgba(15,23,42,.04);
+  }
+  [data-theme="night"]{
+    --surface:#0B121B; --card:#121C29; --muted:#192638;
+    --ink:#E8EEF5; --ink-muted:#9FB0C4;
+    --primary:#5AA9F0; --primary-fg:#091624;
+    --accent:#2EC4B6; --accent-fg:#081C1A;
+    --route-deviation:#F87171;
+    --border:#233246; --focus:#5AA9F0;
+    --ok-bg:#0E2E24; --ok-fg:#6EE7B7;
+    --warn-bg:#2B200B; --warn-fg:#FCD34D;
+    --danger-bg:#321318; --danger-fg:#FCA5A5;
+    --shadow:none;
+  }
+  *{box-sizing:border-box}
+  body{margin:0;background:var(--surface);color:var(--ink);
+    font-family:Inter,system-ui,"Segoe UI",sans-serif;font-size:14px;line-height:1.45}
+  .tnum{font-variant-numeric:tabular-nums}
+  .mono{font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-weight:600;font-size:12.5px}
+  .muted{color:var(--ink-muted)}
+  button:focus-visible,.focusable:focus-visible{outline:2px solid var(--focus);outline-offset:1px;border-radius:8px}
+  .hidden{display:none !important}
+
+  /* review chrome */
+  .review{background:#0B121B;color:#D7E2EE;padding:8px 12px;display:flex;flex-wrap:wrap;gap:6px;align-items:center;position:sticky;top:0;z-index:60}
+  .review b{font-size:10.5px;letter-spacing:.08em;text-transform:uppercase;opacity:.7;margin-right:4px}
+  .review button{font:inherit;font-size:12px;cursor:pointer;border:1px solid #2B3A4C;background:#16222F;color:#D7E2EE;border-radius:6px;padding:4px 9px}
+  .review button[aria-pressed="true"]{background:#E8EEF5;color:#0B121B;border-color:#E8EEF5;font-weight:700}
+  .review .spacer{flex:1}
+  .review .theme{border-color:#3B5A78;background:#12222F}
+
+  /* shell */
+  .wrap{max-width:1480px;margin:0 auto}
+  .app{min-height:100vh;display:flex;flex-direction:column;background:var(--surface);border:1px solid var(--border);border-radius:0 0 12px 12px;overflow:hidden}
+  header.top{height:52px;flex:0 0 52px;display:flex;align-items:center;justify-content:space-between;gap:12px;
+    background:var(--card);border-bottom:1px solid var(--border);padding:0 16px}
+  .top-left{display:flex;align-items:center;gap:10px;min-width:0}
+  .icon-btn{width:32px;height:32px;border:1px solid var(--border);background:var(--card);color:var(--ink);
+    border-radius:8px;cursor:pointer;font-size:12px}
+  .badge{width:26px;height:26px;border-radius:8px;background:var(--primary);color:var(--primary-fg);
+    display:grid;place-items:center;font-weight:800;font-size:13px}
+  .brand{font-weight:700;font-size:15px;letter-spacing:-.01em}
+  .crumb{font-size:12.5px;color:var(--ink-muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .role-chip{background:var(--muted);color:var(--ink);border-radius:999px;padding:2px 10px;font-size:11px;
+    font-weight:700;text-transform:uppercase;letter-spacing:.04em;white-space:nowrap}
+  .top-right{display:flex;align-items:center;gap:12px;font-size:12.5px;color:var(--ink-muted);white-space:nowrap}
+  .top-right b{color:var(--ink);font-family:ui-monospace,Consolas,monospace;font-weight:600}
+
+  .layout{display:flex;flex:1;min-height:0}
+  aside.side{width:205px;flex:0 0 205px;background:var(--card);border-right:1px solid var(--border);padding:14px 10px;
+    display:flex;flex-direction:column;gap:2px;transition:flex-basis .15s ease,width .15s ease,padding .15s ease}
+  .app.collapsed aside.side{width:0;flex-basis:0;padding:0;overflow:hidden;border-right:0}
+  .side h2{margin:8px 0 6px 10px;font-size:11px;text-transform:uppercase;letter-spacing:.04em;color:var(--ink-muted)}
+  .side h2:first-child{margin-top:0}
+  .nav{display:flex;align-items:center;gap:7px;padding:8px 10px;border-radius:8px;font-size:13.5px;font-weight:600;color:var(--ink)}
+  .nav.child{padding-left:20px;font-size:13px}
+  .nav.active{background:var(--muted);color:var(--primary);box-shadow:inset 3px 0 0 var(--primary)}
+  .side-note{margin-top:auto;border:1px solid var(--border);background:var(--surface);border-radius:8px;
+    padding:10px;font-size:11.5px;color:var(--ink-muted);line-height:1.35}
+  main{flex:1;min-width:0;padding:16px 20px 24px}
+
+  .page-head{display:flex;align-items:flex-start;justify-content:space-between;gap:16px;flex-wrap:wrap}
+  .eyebrow{margin:0 0 2px;font-size:11px;font-weight:700;text-transform:uppercase;letter-spacing:.05em;color:var(--ink-muted)}
+  .page-head h1{margin:0;font-size:22px;font-weight:700;letter-spacing:-.02em}
+  .page-head p{margin:3px 0 0;font-size:13px;color:var(--ink-muted);max-width:92ch}
+  .head-meta{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+
+  .panel{background:var(--card);border:1px solid var(--border);border-radius:12px;overflow:hidden;box-shadow:var(--shadow);margin-top:12px}
+  .panel-head{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:10px 14px;border-bottom:1px solid var(--border);flex-wrap:wrap}
+  .panel-head h3{margin:0;font-size:15px;font-weight:700}
+  .panel-tools{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+  .meta{font-size:12.5px;color:var(--ink-muted);font-variant-numeric:tabular-nums}
+  .panel-note{padding:9px 14px;border-bottom:1px solid var(--border);background:var(--surface);font-size:12px;color:var(--ink-muted);line-height:1.45}
+  .panel-note.warn{background:var(--warn-bg);color:var(--warn-fg)}
+
+  .tabs{display:flex;flex-wrap:wrap;gap:2px;border-bottom:1px solid var(--border);padding:10px 0 0;background:transparent}
+  .tab{border:1px solid transparent;border-bottom:none;border-radius:8px 8px 0 0;padding:8px 13px;font-size:13px;
+    font-weight:600;color:var(--ink-muted);background:transparent;cursor:pointer;margin-bottom:-1px;font-family:inherit}
+  .tab.active{background:var(--card);border-color:var(--border);color:var(--ink);font-weight:700}
+
+  .strip{display:flex;gap:10px;align-items:flex-start;border:1px solid var(--border);
+    border-radius:8px;padding:10px 12px;font-size:13px;background:var(--card);margin-top:10px}
+  .strip.ok{background:var(--ok-bg);color:var(--ok-fg);border-color:var(--ok-fg)}
+  .strip.danger{background:var(--danger-bg);color:var(--danger-fg);border-color:var(--danger-fg)}
+  .strip.warn{background:var(--warn-bg);color:var(--warn-fg);border-color:var(--warn-fg)}
+  .strip .tag{font-size:10px;font-weight:800;letter-spacing:.06em;text-transform:uppercase;border:1px solid currentColor;
+    border-radius:4px;padding:1px 6px;flex:0 0 auto;margin-top:1px}
+  .strip .grow{flex:1}
+  .strip .btn{margin-top:0}
+
+  .filters{display:flex;flex-wrap:wrap;gap:10px;align-items:flex-end;padding:12px 14px;border-bottom:1px solid var(--border);background:var(--card)}
+  .filter{display:flex;flex-direction:column;gap:4px;min-width:115px}
+  .filter.wide{min-width:180px}
+  .filter label{font-size:11px;font-weight:700;text-transform:uppercase;letter-spacing:.04em;color:var(--ink-muted)}
+  .input,select.input{min-height:34px;display:flex;align-items:center;gap:6px;padding:0 9px;border:1px solid var(--border);
+    border-radius:8px;background:var(--card);color:var(--ink);font-size:13px;font-family:inherit;width:100%}
+  .input.mono{font-size:12px}
+  .input.invalid{border:2px solid var(--danger-fg);background:var(--danger-bg)}
+  .input.disabled{opacity:.7;background:var(--surface)}
+  .filters-foot{display:flex;justify-content:flex-end;gap:8px;align-items:center;padding:0 0 0;flex-wrap:wrap;margin-left:auto}
+
+  .table-wrap{overflow-x:auto}
+  table{width:100%;border-collapse:collapse}
+  thead th{text-align:left;padding:8px 10px;border-bottom:1px solid var(--border);background:var(--surface);
+    font-size:10.5px;font-weight:700;text-transform:uppercase;letter-spacing:.04em;color:var(--ink-muted);white-space:nowrap}
+  thead th.r, tbody td.r{text-align:right}
+  tbody td{padding:8px 10px;border-bottom:1px solid var(--border);font-size:12px;vertical-align:middle}
+  tbody tr:last-child td{border-bottom:none}
+  tbody tr.sel{background:var(--muted);box-shadow:inset 3px 0 0 var(--primary)}
+  .cell-sub{display:block;font-size:10.5px;color:var(--ink-muted);margin-top:2px;font-weight:400}
+  .cell-sub.warn{color:var(--warn-fg);font-weight:600}
+  .cell-sub.ok{color:var(--ok-fg);font-weight:600}
+  .cell-sub.danger{color:var(--danger-fg);font-weight:600}
+
+  .btn{display:inline-flex;align-items:center;justify-content:center;gap:6px;min-height:34px;padding:0 11px;
+    border-radius:8px;border:1px solid var(--border);background:var(--card);color:var(--ink);
+    font-size:12.5px;font-weight:600;cursor:pointer;font-family:inherit;white-space:nowrap}
+  .btn.sm{min-height:30px;font-size:12px;padding:0 9px}
+  .btn.primary{background:var(--primary);border-color:var(--primary);color:var(--primary-fg)}
+  .btn.ghost{background:var(--surface)}
+  .btn.danger{background:var(--danger-bg);border-color:var(--danger-fg);color:var(--danger-fg)}
+  .btn[disabled]{opacity:.55;cursor:not-allowed}
+
+  .pill{display:inline-block;border-radius:999px;padding:2px 9px;font-size:11px;font-weight:700;white-space:nowrap}
+  .pill.ok{background:var(--ok-bg);color:var(--ok-fg)}
+  .pill.warn{background:var(--warn-bg);color:var(--warn-fg)}
+  .pill.danger{background:var(--danger-bg);color:var(--danger-fg)}
+  .pill.neutral{background:var(--muted);color:var(--ink);border:1px dashed var(--border)}
+  .pills{display:flex;flex-wrap:wrap;gap:4px;align-items:center}
+
+  .drawer{border-left:4px solid var(--primary);background:var(--surface);padding:14px 16px;border-top:1px solid var(--border)}
+  .drawer-head{display:flex;align-items:flex-start;justify-content:space-between;gap:10px;margin-bottom:8px;flex-wrap:wrap}
+  .drawer-head h4{margin:0;font-size:16px;font-weight:700}
+  .drawer-head .who{font-size:12px;color:var(--ink-muted);margin-top:2px}
+  .drawer h5{margin:14px 0 7px;font-size:11.5px;font-weight:700;text-transform:uppercase;letter-spacing:.04em;color:var(--ink-muted);display:flex;gap:6px;align-items:center;flex-wrap:wrap}
+  .drawer h5:first-child{margin-top:0}
+
+  .metric-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px}
+  .metric-grid.four{grid-template-columns:repeat(4,minmax(0,1fr))}
+  .metric-grid.two{grid-template-columns:repeat(2,minmax(0,1fr))}
+  @media (max-width:760px){.metric-grid,.metric-grid.four,.metric-grid.two{grid-template-columns:1fr}}
+  .metric{border:1px solid var(--border);border-radius:10px;background:var(--card);padding:9px 11px}
+  .metric .k{font-size:10.5px;font-weight:700;text-transform:uppercase;letter-spacing:.04em;color:var(--ink-muted)}
+  .metric .v{font-size:16px;font-weight:700;margin-top:2px;font-variant-numeric:tabular-nums;letter-spacing:-.01em}
+  .metric .v.sm{font-size:13px}
+  .metric .s{font-size:11px;color:var(--ink-muted);margin-top:2px;line-height:1.4}
+  .metric .s.warn{color:var(--warn-fg);font-weight:600}
+  .metric .s.ok{color:var(--ok-fg);font-weight:600}
+  .metric .s.danger{color:var(--danger-fg);font-weight:600}
+  .metric.highlight{border-color:var(--primary);box-shadow:inset 3px 0 0 var(--primary)}
+
+  .box{border:1px solid var(--border);border-radius:10px;background:var(--card);padding:9px 11px;font-size:12.5px}
+  .box.warn{background:var(--warn-bg);color:var(--warn-fg);border-color:var(--warn-fg)}
+  .box.ok{background:var(--ok-bg);color:var(--ok-fg);border-color:var(--ok-fg)}
+  .box.danger{background:var(--danger-bg);color:var(--danger-fg);border-color:var(--danger-fg)}
+  .box.soft{background:var(--surface)}
+  .box ul{margin:5px 0 0;padding-left:18px}
+  .box li{margin:2px 0}
+  .stack{display:flex;flex-direction:column;gap:8px}
+  .inline-note{font-size:11.5px;color:var(--ink-muted);line-height:1.45}
+  .actions{display:flex;flex-wrap:wrap;gap:6px;margin-top:8px}
+
+  .footer-meta{margin-top:12px;padding-top:10px;border-top:1px solid var(--border);display:grid;gap:4px;font-size:12px;color:var(--ink-muted)}
+  .footer-meta b{color:var(--ink)}
+
+  .empty{padding:34px 16px;text-align:center}
+  .empty .big{font-size:14px;font-weight:700}
+  .empty .small{font-size:12.5px;color:var(--ink-muted);margin-top:4px;max-width:68ch;margin-left:auto;margin-right:auto}
+  .empty .btn{margin-top:12px}
+  .skeleton{height:10px;border-radius:4px;background:var(--muted)}
+
+  /* forms */
+  .form-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px}
+  .form-grid.two{grid-template-columns:repeat(2,minmax(0,1fr))}
+  @media (max-width:760px){.form-grid,.form-grid.two{grid-template-columns:1fr}}
+  .field{display:flex;flex-direction:column;gap:4px;min-width:0}
+  .field label,.label{font-size:11px;font-weight:700;text-transform:uppercase;letter-spacing:.04em;color:var(--ink-muted)}
+  .field .hint{font-size:11.5px;color:var(--ink-muted);line-height:1.4}
+  .field .err{font-size:11.5px;font-weight:600;color:var(--danger-fg)}
+  .opt{font-weight:400;text-transform:none;letter-spacing:0;color:var(--ink-muted)}
+  .check{display:flex;align-items:flex-start;gap:6px;font-size:12px;color:var(--ink);padding-top:20px}
+  .check input{margin-top:2px}
+  .filebox{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+  .link-btn{border:none;background:transparent;color:var(--primary);font:inherit;font-size:12px;font-weight:600;cursor:pointer;padding:0;text-decoration:underline}
+  .manual-box{border:1px solid var(--warn-fg);background:var(--warn-bg);color:var(--warn-fg);border-radius:8px;padding:8px 10px;font-size:12px}
+
+  .photo-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}
+  @media (max-width:680px){.photo-grid{grid-template-columns:1fr}}
+  .photo-card{border:1px solid var(--border);border-radius:10px;background:var(--card);padding:10px;display:flex;flex-direction:column;gap:8px}
+  .photo-card .thumb{height:110px;border:1px dashed var(--border);border-radius:8px;background:var(--surface);display:grid;place-items:center;color:var(--ink-muted);font-size:11.5px;text-align:center;padding:8px}
+  .photo-card .thumb.filled{border-style:solid;background:var(--muted);color:var(--ink)}
+  .photo-card .meta{font-size:11.5px;color:var(--ink-muted);line-height:1.45}
+
+  .step-list{display:flex;flex-direction:column;gap:8px}
+  .step{border:1px solid var(--border);border-radius:10px;background:var(--card);padding:10px 12px;display:grid;grid-template-columns:28px 1fr auto;gap:10px;align-items:start}
+  .step .num{width:26px;height:26px;border-radius:999px;background:var(--muted);display:grid;place-items:center;font-weight:700;font-size:12px}
+  .step.ok{border-left:4px solid var(--ok-fg)}
+  .step.danger{border-left:4px solid var(--danger-fg)}
+  .step.pending{border-left:4px solid var(--border)}
+  .step h6{margin:0;font-size:13px;font-weight:700}
+  .step .detail{font-size:12px;color:var(--ink-muted);margin-top:3px;line-height:1.45}
+  .step .detail b{color:var(--ink)}
+  .step .cause{font-size:12px;color:var(--danger-fg);font-weight:600;margin-top:3px}
+  .step .controls{grid-column:2 / -1;display:flex;flex-wrap:wrap;gap:8px;align-items:flex-end;margin-top:2px}
+  .step .controls .field{min-width:135px}
+
+  .card{border:1px solid var(--border);border-radius:12px;background:var(--card);padding:12px 14px;margin-top:12px}
+  .card h3{margin:0;font-size:15px;font-weight:700}
+  .card h4{margin:0;font-size:13px;font-weight:700}
+  .card p{margin:4px 0 0;font-size:12.5px;color:var(--ink-muted);line-height:1.45}
+  .card .head{display:flex;justify-content:space-between;gap:10px;align-items:flex-start;flex-wrap:wrap;margin-bottom:8px}
+  .breadcrumb{font-size:12px;color:var(--ink-muted);margin-bottom:4px}
+  .breadcrumb a{color:var(--primary);font-weight:600;text-decoration:none}
+
+  .timeline{list-style:none;margin:0;padding:0;display:grid;gap:6px}
+  .timeline li{border:1px solid var(--border);border-radius:8px;background:var(--card);padding:7px 9px;font-size:12px;display:flex;gap:8px;flex-wrap:wrap;align-items:baseline}
+  .timeline .ev{font-weight:700}
+  .timeline .who{color:var(--ink-muted);margin-left:auto;font-variant-numeric:tabular-nums}
+
+  .restricted{max-width:560px;margin:48px auto;padding:24px;text-align:center;border:1px solid var(--border);border-radius:12px;background:var(--card)}
+  .restricted h2{margin:0 0 6px;font-size:18px}
+  .restricted p{margin:0 0 10px;color:var(--ink-muted);font-size:13px}
+  .caption{max-width:1380px;margin:10px auto 0;font-size:12px;color:var(--ink-muted);line-height:1.55;padding-bottom:16px}
+  .caption b{color:var(--ink)}
+  .caption .ids{font-family:ui-monospace,Consolas,monospace;font-size:11px}
+  .shell-pad{padding-top:10px}
+</style>
+</head>
+<body>
+
+<div class="review" role="group" aria-label="Estados del mockup de Dispositivos E07">
+  <b>Mockup E07 · 1</b>
+  <button type="button" data-target="inventario" aria-pressed="true">Inventario</button>
+  <button type="button" data-target="alta-lote" aria-pressed="false">Alta por lote</button>
+  <button type="button" data-target="alta-rechazos" aria-pressed="false">Alta: rechazos</button>
+  <button type="button" data-target="vinculo" aria-pressed="false">Vínculo / repuesto</button>
+  <button type="button" data-target="verificacion" aria-pressed="false">Verificación</button>
+  <button type="button" data-target="verificacion-fallida" aria-pressed="false">Verificación fallida</button>
+  <button type="button" data-target="revision" aria-pressed="false">Revisión del día</button>
+  <button type="button" data-target="revision-bloqueada" aria-pressed="false">Revisión bloqueada</button>
+  <button type="button" data-target="dueno" aria-pressed="false">Dueño (lectura)</button>
+  <button type="button" data-target="cargando" aria-pressed="false">Cargando</button>
+  <button type="button" data-target="vacio" aria-pressed="false">Vacío</button>
+  <button type="button" data-target="error" aria-pressed="false">Error</button>
+  <button type="button" data-target="sin-permiso" aria-pressed="false">Sin permiso</button>
+  <span class="spacer"></span>
+  <button type="button" class="theme" id="theme-toggle" aria-pressed="false">Modo Noche</button>
+</div>
+
+<div id="root"></div>
+
+<script>
+function sideNav(roleKey, activeTab){
+  const deviceActive = activeTab === 'dispositivos' ? ' active' : '';
+  if(roleKey === 'dueno'){
+    return `
+      <h2>Operación</h2>
+      <span class="nav">Mapa en vivo</span>
+      <span class="nav">Combustible</span>
+      <span class="nav${deviceActive}">Dispositivos</span>
+      <h2>Análisis</h2>
+      <span class="nav">Planeado contra real</span>
+      <span class="nav">Comparación histórica</span>
+      <div class="side-note">Consulta en solo lectura. No administra localizadores, no verifica, no acusa y no exporta.</div>`;
+  }
+  if(roleKey === 'vendedor'){
+    return `
+      <h2>Mostrador</h2>
+      <span class="nav active">Pedidos del día</span>
+      <span class="nav">Captura con pin</span>
+      <div class="side-note">Dispositivos no está disponible para este rol.</div>`;
+  }
+  if(roleKey === 'administrador'){
+    return `
+      <h2>Administración</h2>
+      <span class="nav">Cuentas y roles</span>
+      <span class="nav">Empresa y centro</span>
+      <span class="nav">Catálogos operativos</span>
+      <div class="side-note">Sin permisos operativos ni de dispositivos (AD-14). Dispositivos no está disponible para este rol.</div>`;
+  }
+  return `
+    <h2>Operación</h2>
+    <span class="nav">Despacho</span>
+    <span class="nav">Mapa en vivo</span>
+    <span class="nav">Combustible</span>
+    <span class="nav">Mostrador sin teléfono</span>
+    <span class="nav${deviceActive}">Dispositivos</span>
+    <h2>Análisis</h2>
+    <span class="nav">Planeado contra real</span>
+    <span class="nav">Comparación histórica</span>
+    <div class="side-note">Administra localizadores, vínculos, verificación en sitio, acuse y exportación. Todo cambio guarda autor y hora.</div>`;
+}
+
+function shell(opts){
+  const role = opts.role || 'Supervisor';
+  const roleKey = opts.roleKey || 'supervisor';
+  const crumb = opts.crumb || (role + ' › Dispositivos');
+  const user = opts.user || (roleKey === 'supervisor' ? 'm.lopez' : roleKey === 'dueno' ? 'd.ramirez' : roleKey === 'vendedor' ? 'a.soto' : 'r.ortega');
+  const clock = opts.clock || 'Jueves 17 dic 2026 · 10:25';
+  return `
+  <div class="wrap shell-pad">
+    <div class="app" id="frame">
+      <header class="top">
+        <div class="top-left">
+          <button type="button" class="icon-btn focusable" id="toggle-side" aria-label="Ocultar o mostrar el menú lateral">=</button>
+          <span class="badge">G</span>
+          <span class="brand">Geokontrol</span>
+          <span class="crumb">${crumb}</span>
+        </div>
+        <div class="top-right">
+          <span class="role-chip">${role}</span>
+          <span class="tnum">${clock}</span>
+          <span>${user.split('.').map(s => `<b>${s}</b>`).join('.')}</span>
+          <button type="button" class="btn sm ghost focusable">Cerrar sesión</button>
+        </div>
+      </header>
+      <div class="layout">
+        <aside class="side" aria-label="Menú del rol">${sideNav(roleKey, opts.activeTab)}</aside>
+        <main>${opts.body}</main>
+      </div>
+    </div>
+  </div>`;
+}
+
+function pageHead(opts){
+  const o = opts || {};
+  const roleKey = o.roleKey || 'supervisor';
+  const sub = roleKey === 'dueno'
+    ? 'Consulta en solo lectura los localizadores, su verificación, la línea diaria y la puerta Fase 1.'
+    : 'Administra localizadores, verifica su instalación en sitio, vigila su salud, la línea diaria y la puerta Fase 1.';
+  const extra = o.extra || (roleKey === 'supervisor'
+    ? '<button type="button" class="btn primary focusable">＋ Alta por lote</button>'
+    : '<span class="pill neutral">solo lectura</span>');
+  return `
+    <div class="page-head">
+      <div>
+        <p class="eyebrow">Dispositivos</p>
+        <h1>${o.title || 'Dispositivos'}</h1>
+        <p>${o.sub || sub}</p>
+      </div>
+      <div class="head-meta">${extra}</div>
+    </div>`;
+}
+
+function tabs(active){
+  return `
+    <div class="tabs" role="tablist" aria-label="Secciones de Dispositivos">
+      <button type="button" class="tab${active === 'inventario' ? ' active' : ''}" role="tab" aria-selected="${active === 'inventario'}">Inventario</button>
+      <button type="button" class="tab${active === 'linea' ? ' active' : ''}" role="tab" aria-selected="${active === 'linea'}">Línea diaria</button>
+      <button type="button" class="tab${active === 'puerta' ? ' active' : ''}" role="tab" aria-selected="${active === 'puerta'}">Puerta Fase 1</button>
+    </div>`;
+}
+
+function filters(isDueno){
+  return `
+    <div class="panel">
+      ${tabs('inventario')}
+      <div class="filters" role="group" aria-label="Filtros de Inventario">
+        <div class="filter wide"><label>Buscar</label><div class="input">IMEI o ICCID</div></div>
+        <div class="filter"><label>Unidad</label><div class="input">Todas</div></div>
+        <div class="filter"><label>Vínculo</label><div class="input">Todas</div></div>
+        <div class="filter"><label>Verificación</label><div class="input">Todas</div></div>
+        <div class="filter"><label>Estado</label><div class="input">Todos</div></div>
+        <div class="filters-foot">
+          <button type="button" class="btn sm ghost focusable">Limpiar filtros</button>
+          <button type="button" class="btn sm primary focusable">Aplicar filtros</button>
+        </div>
+      </div>
+    </div>`;
+}
+
+const ROWS = [
+  { id:'356938035643809', imei:'356938035643809', variant:'MCIB0', manual:false, unit:'U-01 · JHM-2481-A', unitSub:'', conn:'17 dic 10:24', connAge:'hace 25 s', fix:'17 dic 10:23', fixAge:'hace 1 min', volt:'12.6 V', voltSub:'Rango 11.5–14.5 V / 23–28 V', ign:'apagada', speed:'0 km/h', fw:'03.27.07.Rev.00', iccid:'8952140000000012345', sim:'activa', verif:'verificada', verifOk:true, state:'activo', selected:true },
+  { id:'359633101234567', imei:'359633101234567', variant:'MCIB0', manual:false, unit:'U-02 · GTO-7742-B', unitSub:'', conn:'17 dic 10:23', connAge:'hace 1 min', fix:'17 dic 10:22', fixAge:'hace 2 min', volt:'12.4 V', voltSub:'Rango 11.5–14.5 V / 23–28 V', ign:'encendida', speed:'42 km/h', fw:'03.27.07.Rev.00', iccid:'8952140000000012362', sim:'activa', verif:'pendiente de revisión', verifOk:false, state:'activo', selected:false },
+  { id:'357770012345678', imei:'357770012345678', variant:'MCIB0', manual:true, unit:'Refacción', unitSub:'Sin unidad activa', conn:'sin dato', connAge:'Sin conexión registrada', fix:'sin dato', fixAge:'Sin fix registrado', volt:'sin dato', voltSub:'Rango 11.5–14.5 V / 23–28 V', ign:'sin dato', speed:'sin dato', fw:'03.27.07.Rev.00', iccid:'8952140000000012388', sim:'sin_datos', verif:'sin verificar', verifOk:false, state:'activo', selected:false },
+  { id:'354480098765432', imei:'354480098765432', variant:'MCIB0', manual:false, unit:'Refacción', unitSub:'Sin unidad activa', conn:'15 dic 18:02', connAge:'hace 1 d 16 h', fix:'15 dic 18:02', fixAge:'hace 1 d 16 h', volt:'12.2 V', voltSub:'Rango 11.5–14.5 V / 23–28 V', ign:'apagada', speed:'0 km/h', fw:'03.27.05.Rev.00', iccid:'8952140000000012404', sim:'suspendida', verif:'sin verificar', verifOk:false, state:'inactivo', selected:false }
+];
+
+function simPill(sim){
+  if(sim === 'activa') return '<span class="pill ok">activa</span>';
+  if(sim === 'sin_datos') return '<span class="pill warn">sin_datos</span>';
+  if(sim === 'suspendida') return '<span class="pill danger">suspendida</span>';
+  return '<span class="muted">sin dato</span>';
+}
+function verifPill(r){
+  if(r.verifOk) return '<span class="pill ok">verificada</span>';
+  if(r.verif === 'pendiente de revisión') return '<span class="pill warn">pendiente de revisión</span>';
+  return '<span class="pill neutral">sin verificar</span>';
+}
+function statePill(s){
+  return s === 'activo' ? '<span class="pill neutral">activo</span>' : '<span class="pill neutral" style="opacity:.75">inactivo</span>';
+}
+
+function inventoryTable(compact){
+  const cols = compact
+    ? '<tr><th>Localizador</th><th>Unidad</th><th>Última conexión</th><th>Último fix válido</th><th>Voltaje</th><th>SIM</th><th>Verificación</th><th>Estado</th></tr>'
+    : '<tr><th>Localizador</th><th>Unidad</th><th>Última conexión</th><th>Último fix válido</th><th>Voltaje</th><th>Ignición</th><th>Velocidad</th><th>Firmware</th><th>SIM</th><th>Verificación</th><th>Estado</th></tr>';
+  const rows = ROWS.map(r => {
+    const manualPill = r.manual ? ' <span class="pill warn">excepción manual</span>' : '';
+    const common = `
+      <td><span class="mono">${r.imei}</span><span class="cell-sub">${r.variant}${manualPill}</span></td>
+      <td>${r.unit === 'Refacción' ? '<span class="muted">Refacción</span>' : `<span class="mono">${r.unit.split(' · ')[0]}</span> · ${r.unit.split(' · ')[1] || ''}`}<span class="cell-sub">${r.unitSub}</span></td>
+      <td class="tnum"><span class="${r.conn === 'sin dato' ? 'muted' : ''}">${r.conn}</span><span class="cell-sub${r.conn === 'sin dato' ? '' : ' ok'}">${r.connAge}</span></td>
+      <td class="tnum"><span class="${r.fix === 'sin dato' ? 'muted' : ''}">${r.fix}</span><span class="cell-sub${r.fix === 'sin dato' ? '' : ' ok'}">${r.fixAge}</span></td>
+      <td class="tnum"><span class="${r.volt === 'sin dato' ? 'muted' : ''}">${r.volt}</span><span class="cell-sub">${r.voltSub}</span></td>`;
+    if(compact){
+      return `<tr class="${r.selected ? 'sel' : ''}" tabindex="0" aria-selected="${r.selected}">
+        ${common}
+        <td><span class="mono">${r.iccid}</span><span class="cell-sub">${simPill(r.sim)}</span></td>
+        <td>${verifPill(r)}</td>
+        <td>${statePill(r.state)}</td>
+      </tr>`;
+    }
+    return `<tr class="${r.selected ? 'sel' : ''}" tabindex="0" aria-selected="${r.selected}">
+      ${common}
+      <td>${r.ign === 'sin dato' ? '<span class="muted">sin dato</span>' : r.ign}</td>
+      <td class="tnum">${r.speed === 'sin dato' ? '<span class="muted">sin dato</span>' : r.speed}</td>
+      <td class="mono">${r.fw}</td>
+      <td><span class="mono">${r.iccid}</span><span class="cell-sub">${simPill(r.sim)}</span></td>
+      <td>${verifPill(r)}</td>
+      <td>${statePill(r.state)}</td>
+    </tr>`;
+  }).join('');
+  return `
+    <div class="table-wrap">
+      <table data-testid="devices-inventory-table" aria-label="Inventario de localizadores">
+        <thead>${cols}</thead>
+        <tbody>${rows}</tbody>
+      </table>
+    </div>`;
+}
+
+function healthDrawer(opts){
+  const o = opts || {};
+  const dueno = !!o.dueno;
+  const actions = dueno ? '' : `
+    <div class="actions">
+      <button type="button" class="btn sm primary focusable">Reasignar a otra unidad</button>
+      <button type="button" class="btn sm focusable">Reemplazar por repuesto</button>
+      <button type="button" class="btn sm focusable">Dar de baja vínculo</button>
+      <button type="button" class="btn sm danger focusable">Dar de baja localizador</button>
+    </div>`;
+  const extraNote = dueno ? '<div class="box soft" style="margin-top:10px">Solo lectura: no hay acciones de alta, vínculo, reasignación, verificación, firmware, SIM ni baja.</div>' : '';
+  return `
+  <div class="drawer" aria-label="Ficha de salud del localizador 356938035643809">
+    <div class="drawer-head">
+      <div>
+        <h4>Localizador <span class="mono">356938035643809</span></h4>
+        <div class="who">U-01 · JHM-2481-A · <span class="tnum">Actualizado 17 dic 10:24:35</span> · refresco cada 45 s mientras la pestaña está visible · <a href="#" class="focusable" style="color:var(--primary);font-weight:600">Actualizar ahora</a></div>
+      </div>
+      <div class="pills">
+        <span class="pill neutral">MCIB0</span>
+        <span class="pill neutral">activo</span>
+        <span class="pill ok">verificada</span>
+      </div>
+    </div>
+    ${extraNote}
+    <h5>Salud del localizador <span class="pill neutral">hora del servidor 10:24:35</span></h5>
+    <div class="metric-grid">
+      <div class="metric"><div class="k">Última conexión</div><div class="v sm">17 dic 10:24:10</div><div class="s ok">hace 25 s</div></div>
+      <div class="metric"><div class="k">Último fix válido</div><div class="v sm">17 dic 10:23:05</div><div class="s ok">hace 1 min 30 s</div></div>
+      <div class="metric"><div class="k">Voltaje</div><div class="v sm">12.6 V</div><div class="s">Rango esperado: 11.5–14.5 V (12 V) o 23–28 V (24 V)</div></div>
+      <div class="metric"><div class="k">Ignición</div><div class="v sm">apagada</div><div class="s">Último estado conocido</div></div>
+      <div class="metric"><div class="k">Velocidad</div><div class="v sm">0 km/h</div><div class="s">Convertida de nudos por el backend</div></div>
+      <div class="metric"><div class="k">Firmware</div><div class="v sm mono">03.27.07.Rev.00</div><div class="s">Registrado por m.lopez · 16 dic 09:10</div></div>
+    </div>
+    <div class="metric-grid two" style="margin-top:8px">
+      <div class="metric"><div class="k">SIM · ICCID</div><div class="v sm mono">8952140000000012345</div><div class="s"><span class="pill ok">activa</span> · Estado registrado por m.lopez · 16 dic 09:12</div></div>
+      <div class="metric"><div class="k">Estado de reporte de la unidad (E05)</div><div class="v sm"><span class="pill ok">reportando</span></div><div class="s">Leído de unit_reporting de E05; no se deriva de la salud del localizador.</div></div>
+    </div>
+    <div class="inline-note" style="margin-top:6px">No se consulta saldo, recarga ni estado con el operador; el estado de la SIM lo registra el supervisor.</div>
+    ${dueno ? '' : `<div class="actions">
+      <button type="button" class="btn sm focusable">Cambiar firmware</button>
+      <button type="button" class="btn sm focusable">Cambiar estado de SIM</button>
+    </div>`}
+    <h5>Instalación y evidencia</h5>
+    <div class="metric-grid four">
+      <div class="metric"><div class="k">Instaló</div><div class="v sm">m.lopez</div><div class="s">17 dic 10:30</div></div>
+      <div class="metric"><div class="k">Revisó</div><div class="v sm">a.ramirez</div><div class="s">17 dic 17:40</div></div>
+      <div class="metric"><div class="k">Variante</div><div class="v sm">MCIB0</div><div class="s">Unidad U-01</div></div>
+      <div class="metric"><div class="k">Verificación</div><div class="v sm"><span class="pill ok">verificada</span></div><div class="s"><a href="#" class="focusable" style="color:var(--primary);font-weight:600">Ver verificación</a></div></div>
+    </div>
+    <div class="photo-grid" style="margin-top:8px">
+      <div class="photo-box photo-card" style="padding:9px">
+        <div class="thumb filled">Foto de montaje<br/><b>visible por API autenticada</b></div>
+        <div class="meta">Foto de montaje · m.lopez · 17 dic 10:29 · <a href="#" class="focusable" style="color:var(--primary);font-weight:600">Ver foto</a></div>
+      </div>
+      <div class="photo-card" style="padding:9px">
+        <div class="thumb filled">Foto de fusible<br/><b>visible por API autenticada</b></div>
+        <div class="meta">Foto de fusible · m.lopez · 17 dic 10:29 · <a href="#" class="focusable" style="color:var(--primary);font-weight:600">Ver foto</a></div>
+      </div>
+    </div>
+    <h5>Vínculo vigente e historial</h5>
+    <div class="box soft">Vínculo vigente: <b>U-01 · JHM-2481-A</b> · localizador <span class="mono">356938035643809</span> · alta por m.lopez · 16 dic 09:15. Una unidad tiene un solo localizador vigente.</div>
+    <ul class="timeline" style="margin-top:8px">
+      <li><span class="ev">alta</span><span>U-01 · <span class="mono">356938035643809</span></span><span class="who">m.lopez · 16 dic 09:15</span></li>
+      <li><span class="ev">verificación firmada</span><span>m.lopez · revisión a.ramirez</span><span class="who">17 dic 10:30 / 17:40</span></li>
+    </ul>
+    <div class="inline-note" style="margin-top:6px">Los puntos y viajes ya guardados de la unidad no se editan ni se borran; cada punto conserva su localizador de procedencia (AD-2, INV-17).</div>
+    ${actions}
+  </div>`;
+}
+
+function batchPanel(opts){
+  const o = opts || {};
+  const results = !!o.results;
+  const rows = results ? [
+    { n:1, imei:'356938035643810', iccid:'8952140000000012501', variant:'MCIB0', label:true, fw:'03.27.07.Rev.00', sim:'activa', unit:'U-03 · GTO-9031-C', manual:false, result:'aceptada', reason:'Localizador registrado.' },
+    { n:2, imei:'357770012345679', iccid:'8952140000000012527', variant:'MCIB0', label:true, fw:'03.27.07.Rev.00', sim:'sin_datos', unit:'Refacción', manual:true, result:'aceptada', reason:'Localizador registrado. Origen: excepción manual confirmada.' },
+    { n:3, imei:'356938035643809', iccid:'8952140000000012543', variant:'MCIB0', label:true, fw:'03.27.07.Rev.00', sim:'activa', unit:'U-04 · JHM-3350-D', manual:false, result:'rechazada', reason:'IMEI duplicado: ya existe en el inventario.' },
+    { n:4, imei:'359633101234599', iccid:'8952140000000012345', variant:'MCIB0', label:true, fw:'03.27.07.Rev.00', sim:'activa', unit:'U-04 · JHM-3350-D', manual:false, result:'rechazada', reason:'ICCID duplicado: ya está asignado a otro localizador.' },
+    { n:5, imei:'359633101234600', iccid:'8952140000000012560', variant:'Otra', label:true, fw:'03.27.07.Rev.00', sim:'activa', unit:'U-04 · JHM-3350-D', manual:false, result:'rechazada', reason:'Variante incorrecta: el equipo no es MCIB0 y no se instala.' },
+    { n:6, imei:'356938035643809', iccid:'8952140000000012345', variant:'MCIB0', label:true, fw:'03.27.07.Rev.00', sim:'activa', unit:'U-01 · JHM-2481-A', manual:false, result:'existente', reason:'El equipo ya está activo en U-01; no se duplicó.' }
+  ] : [
+    { n:1, imei:'356938035643810', iccid:'8952140000000012501', variant:'MCIB0', label:true, fw:'03.27.07.Rev.00', sim:'activa', unit:'U-03 · GTO-9031-C', manual:false },
+    { n:2, imei:'357770012345679', iccid:'8952140000000012527', variant:'MCIB0', label:true, fw:'03.27.07.Rev.00', sim:'sin_datos', unit:'Refacción', manual:true, manualChecked:true }
+  ];
+  const body = rows.map(r => {
+    let resultCell = '';
+    if(results){
+      const tone = r.result === 'aceptada' ? 'ok' : r.result === 'rechazada' ? 'danger' : 'neutral';
+      resultCell = `<td><span class="pill ${tone}">${r.result}</span><span class="cell-sub${r.result === 'rechazada' ? ' danger' : ''}">${r.reason}</span>${r.result === 'rechazada' ? '<span class="cell-sub">Sin verificación habilitada</span>' : ''}</td>`;
+    }
+    return `<tr>
+      <td class="tnum">${r.n}</td>
+      <td><span class="mono">${r.imei}</span>${r.manual ? '<span class="cell-sub"><span class="pill warn">excepción manual</span></span>' : ''}</td>
+      <td><span class="mono">${r.iccid}</span>${r.manual && !results ? `<div class="manual-box" style="margin-top:5px">Confirmación obligatoria: <b>Confirmo que capturo ICCID manualmente; quedará marcada como excepción auditada.</b> <label style="display:flex;gap:4px;align-items:flex-start;margin-top:4px;font-weight:600"><input type="checkbox" ${r.manualChecked ? 'checked' : ''}/> Confirmo captura manual</label></div>` : ''}</td>
+      <td><span class="pill ${r.variant === 'MCIB0' ? 'ok' : 'danger'}">${r.variant}</span></td>
+      <td>${r.label ? '<span class="pill ok">confirmado</span>' : '<span class="pill danger">falta confirmar</span>'}</td>
+      <td class="mono">${r.fw}</td>
+      <td>${simPill(r.sim)}</td>
+      <td>${r.unit === 'Refacción' ? '<span class="muted">Refacción</span>' : r.unit}</td>
+      <td>${r.manual ? '<span class="pill warn">excepción manual</span>' : 'escaneo'}</td>
+      ${resultCell}
+      <td><button type="button" class="btn sm ghost focusable">Quitar fila</button></td>
+    </tr>`;
+  }).join('');
+  return `
+  <div class="panel" aria-label="Alta por lote de localizadores">
+    <div class="panel-head">
+      <div>
+        <h3>Alta por lote de localizadores</h3>
+        <div class="meta">Escanea IMEI e ICCID de cada FMC130 MCIB0, confirma la variante y la etiqueta por fila y registra firmware y estado de SIM.</div>
+      </div>
+      <div class="panel-tools">
+        <button type="button" class="btn sm ghost focusable">Agregar fila</button>
+        <button type="button" class="btn sm focusable">Cancelar</button>
+        <button type="button" class="btn sm primary focusable" ${results ? 'disabled' : ''}>${results ? 'Registrar lote' : 'Registrar lote'}</button>
+      </div>
+    </div>
+    ${results ? `
+      <div style="padding:10px 14px 0"><div class="strip ok" role="status" style="margin-top:0">
+        <span class="tag">Lote parcial</span>
+        <span>Lote procesado: 2 aceptadas · 3 rechazadas · 1 existente. Las filas válidas quedaron registradas; las rechazadas no habilitan verificación y puedes corregirlas y reenviarlas.</span>
+      </div></div>` : ''}
+    <div class="table-wrap" style="margin-top:10px">
+      <table aria-label="Filas del alta por lote">
+        <thead><tr>
+          <th>#</th><th>IMEI * (escaneo)</th><th>ICCID * (escaneo)</th><th>Variante *</th><th>IMEI coincide con etiqueta *</th><th>Firmware *</th><th>Estado de SIM *</th><th>Unidad (opcional)</th><th>Origen</th>${results ? '<th>Resultado y motivo</th>' : ''}<th></th>
+        </tr></thead>
+        <tbody>${body}</tbody>
+      </table>
+    </div>
+    <div class="panel-note" style="border-top:1px solid var(--border);border-bottom:none">
+      La captura manual solo se acepta con confirmación explícita y queda marcada como excepción auditada. Variante MCIB0 obligatoria; si no dice MCIB0 o el IMEI no coincide con la etiqueta, la fila se rechaza y no se instala. Un lote parcial conserva las filas válidas.
+    </div>
+  </div>`;
+}
+
+function reassignPanel(){
+  return `
+  <div class="panel">
+    <div class="panel-head">
+      <h3>Confirmaciones de vínculo</h3>
+      <span class="meta">Solo supervisor · se registran autor y hora</span>
+    </div>
+    <div style="padding:12px 14px;display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px">
+      <div class="card" style="margin-top:0">
+        <h4>Confirmar reasignación</h4>
+        <p><b>Localizador:</b> <span class="mono">359633101234567</span> (MCIB0) — vínculo vigente en <b>U-02 · GTO-7742-B</b>.<br/>
+        <b>Unidad destino:</b> <b>U-01 · JHM-2481-A</b>.<br/>
+        Al confirmar se cerrará el vínculo con U-02 con autor y hora y se activará en U-01.</p>
+        <div class="box warn" style="margin-top:8px">Los puntos y viajes ya guardados de ambas unidades no se modifican ni se dividen; cada punto conserva su localizador de procedencia (AD-2, INV-17).</div>
+        <div class="actions">
+          <button type="button" class="btn sm focusable">Cancelar</button>
+          <button type="button" class="btn sm primary focusable">Confirmar reasignación</button>
+        </div>
+      </div>
+      <div class="card" style="margin-top:0">
+        <h4>Reemplazar por repuesto en U-01 · JHM-2481-A</h4>
+        <div class="field" style="margin-top:8px"><label>Localizador de repuesto *</label><div class="input"><span class="mono">357770012345678</span> · MCIB0 · Refacción</div></div>
+        <p style="margin-top:8px">Se cerrará el vínculo vigente del localizador <span class="mono">356938035643809</span> y se activará <span class="mono">357770012345678</span> en U-01.<br/>
+        Se registrarán unidad, localizador anterior, localizador nuevo, autor y hora.</p>
+        <div class="box soft" style="margin-top:8px">Los puntos y viajes ya guardados de la unidad no se editan ni se borran; cada punto conserva su localizador de procedencia (AD-2, INV-17).</div>
+        <div class="actions">
+          <button type="button" class="btn sm focusable">Cancelar</button>
+          <button type="button" class="btn sm primary focusable">Confirmar repuesto</button>
+        </div>
+      </div>
+    </div>
+    <div style="padding:0 14px 12px">
+      <div class="strip ok" role="status">
+        <span class="tag">Guardado</span>
+        <span>Repuesto en U-01: localizador <span class="mono">357770012345678</span> activo; vínculo anterior <span class="mono">356938035643809</span> cerrado por m.lopez el 17 dic 10:32. Se registraron unidad, localizador anterior, localizador nuevo, autor y hora.</span>
+      </div>
+    </div>
+  </div>`;
+}
+
+function verificationHeader(opts){
+  const o = opts || {};
+  const roleKey = o.roleKey || 'supervisor';
+  const state = o.state || 'sin verificar · 5 pasos aprobados';
+  const statePill = o.statePill || '<span class="pill ok">5 pasos aprobados</span>';
+  return `
+  <div class="page-head">
+    <div>
+      <div class="breadcrumb"><a href="#" class="focusable">Volver a Inventario</a> › Dispositivos › Verificación en sitio</div>
+      <p class="eyebrow">Dispositivos · Verificación en sitio</p>
+      <h1>Verificación en sitio · <span class="mono" style="font-size:19px">356938035643809</span></h1>
+      <p>U-01 · JHM-2481-A · Cinco comprobaciones en orden, dos fotos obligatorias de montaje y fusible y revisión del mismo día por una segunda persona.</p>
+    </div>
+    <div class="head-meta">
+      <span class="pill neutral">MCIB0</span>
+      ${statePill}
+      ${roleKey === 'dueno' ? '<span class="pill neutral">solo lectura</span>' : ''}
+    </div>
+  </div>`;
+}
+
+function stepsBlock(mode){
+  const failed = mode === 'failed';
+  const pending = mode === 'pending';
+  const step1 = `<div class="step ok"><div class="num">1</div><div><h6>Última conexión menor a 2 minutos</h6><div class="detail">Última conexión <b class="tnum">17 dic 10:24:10</b> · hace <b>25 s</b> (hora del servidor 10:24:35). Regla: menos de 2 minutos respecto de la hora del servidor.</div></div><span class="pill ok">aprobado</span></div>`;
+  const step2 = `<div class="step ok"><div class="num">2</div><div><h6>Fix válido dentro del radio configurable</h6><div class="detail">Fix válido <b>a 14.2 km del centro de distribución</b> · radio configurable <b>100 km</b>. No hay geocerca de ciudad: se evalúa el radio alrededor del centro.</div></div><span class="pill ok">aprobado</span></div>`;
+  const step3 = failed
+    ? `<div class="step danger">
+        <div class="num">3</div>
+        <div><h6>Voltaje con motor apagado y encendido</h6>
+          <div class="detail">Rango válido: 11.5–14.5 V (12 V) o 23–28 V (24 V), en ambas lecturas. Las lecturas se guardan en E07 con autor y hora.</div>
+          <div class="cause">Lectura fuera de rango: 10.8 V · Causa probable: Voltaje en 0: masa mala.</div>
+        </div>
+        <span class="pill danger">fallido</span>
+        <div class="controls">
+          <div class="field"><label>Motor apagado (V) *</label><div class="input mono invalid">10.8</div><div class="err">Fuera de rango 11.5–14.5 V / 23–28 V</div></div>
+          <div class="field"><label>Motor encendido (V) *</label><div class="input mono">14.2</div><div class="hint">Capturado en sitio</div></div>
+          <div class="field"><label>Firmware leído del equipo *</label><div class="input mono">03.27.07.Rev.00</div><div class="hint">Leído del último reporte</div></div>
+          <button type="button" class="btn sm focusable">Leer del último reporte</button>
+        </div>
+      </div>`
+    : `<div class="step ok">
+        <div class="num">3</div>
+        <div><h6>Voltaje con motor apagado y encendido</h6>
+          <div class="detail">Rango válido: 11.5–14.5 V (12 V) o 23–28 V (24 V), en ambas lecturas. Las lecturas se guardan en E07 con autor y hora.</div>
+        </div>
+        <span class="pill ok">aprobado</span>
+        <div class="controls">
+          <div class="field"><label>Motor apagado (V) *</label><div class="input mono">12.6</div><div class="hint">Capturado en sitio</div></div>
+          <div class="field"><label>Motor encendido (V) *</label><div class="input mono">14.2</div><div class="hint">Leído del último reporte</div></div>
+          <div class="field"><label>Firmware leído del equipo *</label><div class="input mono">03.27.07.Rev.00</div><div class="hint">Leído del último reporte</div></div>
+          <button type="button" class="btn sm focusable">Leer del último reporte</button>
+        </div>
+      </div>`;
+  const step4 = pending
+    ? `<div class="step pending"><div class="num">4</div><div><h6>Cambio de ignición llega a Traccar y a Geokontrol</h6><div class="detail">Gira la llave y espera a que el cambio llegue a Traccar y a Geokontrol.</div></div><span class="pill neutral">pendiente</span></div>`
+    : `<div class="step ok"><div class="num">4</div><div><h6>Cambio de ignición llega a Traccar y a Geokontrol</h6><div class="detail">Ignición actual: <b>apagada → encendida</b> · último cambio recibido 10:25:40.</div></div><span class="pill ok">aprobado</span></div>`;
+  const step5 = pending
+    ? `<div class="step pending"><div class="num">5</div><div><h6>Punto en la jornada de E05 de la unidad correcta con hora UTC</h6><div class="detail">Esperando un punto aceptado en la jornada de U-01 con hora de origen UTC.</div></div><span class="pill neutral">pendiente</span></div>`
+    : `<div class="step ok"><div class="num">5</div><div><h6>Punto en la jornada de E05 de la unidad correcta con hora UTC</h6><div class="detail">Punto <b class="tnum">17 dic 10:27:05 UTC</b> · <b>U-01</b> · visible en la jornada de E05.</div></div><span class="pill ok">aprobado</span></div>`;
+  return `<div class="step-list">${step1}${step2}${step3}${step4}${step5}</div>`;
+}
+
+function evidenceBlock(missingFusible){
+  return `
+  <div class="card">
+    <div class="head"><h3>Evidencia fotográfica de instalación</h3><span class="meta">2 fotos obligatorias · API autenticada</span></div>
+    <div class="photo-grid">
+      <div class="photo-card">
+        <h4>Foto de montaje *</h4>
+        <div class="thumb filled">Foto de montaje<br/><b>vista previa guardada</b></div>
+        <div class="meta">m.lopez · 17 dic 10:29 · vinculada a U-01 y al localizador <span class="mono">356938035643809</span>.</div>
+        <div class="actions"><button type="button" class="btn sm focusable">Cambiar foto</button><button type="button" class="btn sm ghost focusable">Ver foto</button></div>
+      </div>
+      <div class="photo-card">
+        <h4>Foto de fusible *</h4>
+        ${missingFusible
+          ? `<div class="thumb">Falta foto de fusible.<br/>Toma la foto del fusible o elige un archivo.</div>
+             <div class="filebox"><button type="button" class="btn sm primary focusable">Tomar foto</button><button type="button" class="btn sm focusable">Elegir archivo</button></div>
+             <div class="meta">Obligatoria para firmar · se guarda vinculada al localizador y a la unidad con autor y hora · se sirve por API autenticada, nunca por URL pública.</div>`
+          : `<div class="thumb filled">Foto de fusible<br/><b>vista previa guardada</b></div>
+             <div class="meta">m.lopez · 17 dic 10:29 · vinculada a U-01 y al localizador <span class="mono">356938035643809</span>.</div>
+             <div class="actions"><button type="button" class="btn sm focusable">Cambiar foto</button><button type="button" class="btn sm focusable">Ver foto</button></div>`}
+      </div>
+    </div>
+  </div>`;
+}
+
+function installSignBlock(opts){
+  const o = opts || {};
+  const dueno = !!o.dueno;
+  const signed = !!o.signed;
+  const blocked = !!o.blocked;
+  if(dueno){
+    return `<div class="card"><div class="head"><h3>Instalación y firma</h3><span class="pill ok">instalación firmada</span></div>
+      <div class="metric-grid three">
+        <div class="metric"><div class="k">Instaló</div><div class="v sm">m.lopez</div><div class="s">17 dic 10:30</div></div>
+        <div class="metric"><div class="k">Revisó</div><div class="v sm">a.ramirez</div><div class="s">17 dic 17:40</div></div>
+        <div class="metric"><div class="k">Estado</div><div class="v sm"><span class="pill ok">verificada</span></div><div class="s">Sin acciones de escritura</div></div>
+      </div></div>`;
+  }
+  if(signed){
+    return `<div class="card">
+      <div class="head"><h3>Instalación y firma</h3><span class="pill warn">pendiente de revisión</span></div>
+      <div class="strip ok" role="status" style="margin-top:0"><span class="tag">Firmado</span><span>Verificación en sitio firmada por m.lopez · 17 dic 10:30. Queda pendiente la revisión del mismo día por una segunda persona.</span></div>
+      <div class="inline-note" style="margin-top:8px">Instaló: m.lopez (sesión) · Hora de instalación: 17 dic 10:30 (hora del servidor). Evidencia y pasos en solo lectura.</div>
+    </div>`;
+  }
+  return `<div class="card">
+    <div class="head"><h3>Instalación y firma</h3>${blocked ? '<span class="pill danger">sin verificar · paso fallido</span>' : '<span class="pill neutral">lista para firmar</span>'}</div>
+    <div class="metric-grid two">
+      <div class="metric"><div class="k">Instaló</div><div class="v sm">m.lopez</div><div class="s">Tomado de la sesión · hora del servidor al firmar</div></div>
+      <div class="metric"><div class="k">Condición para firmar</div><div class="v sm">${blocked ? 'Faltan: paso 3, foto de fusible.' : '5 pasos aprobados + 2 fotos + firmware'}</div><div class="s">${blocked ? 'La firma se habilita solo con todo aprobado.' : 'Se registran nombre y hora de quien instala.'}</div></div>
+    </div>
+    <div class="actions">
+      <button type="button" class="btn primary focusable" ${blocked ? 'disabled' : ''}>Firmar verificación en sitio</button>
+      <span class="inline-note">${blocked ? 'No se puede firmar: falta aprobar el paso 3 y la foto de fusible.' : 'El dueño también podrá ver la verificación y las fotos en solo lectura.'}</span>
+    </div>
+  </div>`;
+}
+
+function reviewBlock(mode){
+  if(mode === 'disabled'){
+    return `<div class="card"><div class="head"><h3>Revisión del mismo día</h3><span class="pill neutral">se habilita al firmar</span></div>
+      <p>La revisión del mismo día se habilita después de firmar la instalación.</p></div>`;
+  }
+  const blocked = mode === 'blocked';
+  return `<div class="card">
+    <div class="head"><h3>Revisión del mismo día</h3><span class="meta">Segunda persona distinta de quien instaló · antes de que la unidad salga a ruta</span></div>
+    <div class="metric-grid four">
+      <div class="metric"><div class="k">Última conexión</div><div class="v sm">17 dic 10:29:50</div><div class="s ok">hace 45 s</div></div>
+      <div class="metric"><div class="k">Voltaje del reporte</div><div class="v sm">12.6 V</div><div class="s">Rango 11.5–14.5 V</div></div>
+      <div class="metric"><div class="k">Ignición encendida y apagada</div><div class="v sm">apagada 10:25:10 · encendida 10:25:40</div><div class="s">Ambos estados registrados</div></div>
+      <div class="metric"><div class="k">Velocidad</div><div class="v sm">18 km/h</div><div class="s">Un punto en movimiento con velocidad coherente en km/h</div></div>
+    </div>
+    <div class="form-grid three" style="margin-top:10px">
+      <div class="field"><label>Revisó *</label><div class="input${blocked ? ' invalid' : ''}">${blocked ? 'm.lopez' : 'a.ramirez'}</div>${blocked ? '<div class="err">El revisor debe ser una persona distinta de quien instaló.</div>' : '<div class="hint">Nombre de la segunda persona.</div>'}</div>
+      <div class="field"><label>Resultado de la revisión *</label><div class="input">${blocked ? 'Con defectos' : 'Con defectos'}</div><div class="hint">Sin defectos / Con defectos</div></div>
+      <div class="field"><label>Hora de revisión</label><div class="input disabled">17 dic 17:40 · hora del servidor</div></div>
+    </div>
+    <div style="margin-top:10px">
+      <div class="box ${blocked ? 'danger' : 'soft'}">
+        <b>Defecto detectado *</b><br/>
+        Cable sujeto con tensión sobre el conector.<br/>
+        <b>Corrección aplicada *</b><br/>
+        ${blocked ? 'Sin corrección registrada.' : 'Se aflojó y sujetó el cable cada 25 cm; terminal firmada.'}<br/>
+        Estado: ${blocked ? '<span class="pill danger">sin corregir</span>' : '<span class="pill ok">corregido</span>'} · autor y hora del servidor
+      </div>
+      <div class="actions"><button type="button" class="btn sm ghost focusable">Agregar defecto</button></div>
+    </div>
+    ${blocked ? `<div class="strip danger" role="alert"><span class="tag">Bloqueado</span><span>No se puede firmar la revisión: hay un defecto sin corregir. Corrígelo o registra su corrección.</span></div>` : `<div class="strip ok" role="status"><span class="tag">Listo</span><span>Sin defectos sin corregir. Los defectos corregidos cuentan para la señal de defectos de la puerta Fase 1.</span></div>`}
+    <div class="actions">
+      <button type="button" class="btn primary focusable" ${blocked ? 'disabled' : ''}>Firmar revisión</button>
+      <span class="inline-note">${blocked ? 'Corrige el revisor y el defecto para habilitar la firma.' : 'Al firmar, la unidad queda verificada y se registra la hora del servidor.'}</span>
+    </div>
+  </div>`;
+}
+
+function verificationScreen(opts){
+  const o = opts || {};
+  return shell({
+    role: o.role || 'Supervisor',
+    roleKey: o.roleKey || 'supervisor',
+    crumb: (o.role || 'Supervisor') + ' › Dispositivos › Verificación en sitio',
+    body: `
+      ${verificationHeader(o)}
+      <div class="card">
+        <div class="head"><h3>Comprobaciones en sitio</h3><div class="panel-tools"><span class="meta">Evaluado 10:24:35 · hora del servidor</span><button type="button" class="btn sm focusable">Actualizar comprobaciones</button></div></div>
+        ${stepsBlock(o.stepsMode || 'ok')}
+        ${o.stepsMode === 'failed' ? '<div class="strip danger" role="alert" style="margin-top:8px"><span class="tag">Fallo</span><span>Paso 3 fallido: lectura fuera de rango. Causa probable: Voltaje en 0: masa mala. La verificación no se firma hasta aprobar los cinco pasos.</span></div>' : ''}
+      </div>
+      ${evidenceBlock(o.missingFusible)}
+      ${installSignBlock({ signed:o.signed, blocked:o.blocked, dueno:!!o.dueno })}
+      ${reviewBlock(o.reviewMode || 'disabled')}
+    `
+  });
+}
+
+function inventoryScreen(opts){
+  const o = opts || {};
+  const roleKey = o.roleKey || 'supervisor';
+  const role = roleKey === 'dueno' ? 'Dueño' : 'Supervisor';
+  return shell({
+    role,
+    roleKey,
+    activeTab: 'dispositivos',
+    body: `
+      ${pageHead({ roleKey, title: 'Dispositivos', extra: o.extra })}
+      ${filters(roleKey === 'dueno')}
+      ${o.panel || ''}
+      <div class="panel">
+        <div class="panel-head">
+          <h3>Localizadores</h3>
+          <span class="meta">${o.count === undefined ? '4 localizadores' : o.count}</span>
+        </div>
+        ${o.table || inventoryTable(o.compact)}
+        ${o.drawer === false ? '' : healthDrawer({ dueno: roleKey === 'dueno' })}
+      </div>
+    `
+  });
+}
+
+const VIEWS = {
+  inventario: () => inventoryScreen({}),
+  'alta-lote': () => inventoryScreen({ panel: batchPanel({ results:false }), drawer:false }),
+  'alta-rechazos': () => inventoryScreen({ panel: batchPanel({ results:true }), drawer:false }),
+  vinculo: () => inventoryScreen({ panel: reassignPanel(), drawer:false }),
+  verificacion: () => verificationScreen({ stepsMode:'ok', roleKey:'supervisor' }),
+  'verificacion-fallida': () => verificationScreen({ stepsMode:'failed', missingFusible:true, blocked:true, roleKey:'supervisor' }),
+  revision: () => verificationScreen({ stepsMode:'ok', signed:true, reviewMode:'open', roleKey:'supervisor' }),
+  'revision-bloqueada': () => verificationScreen({ stepsMode:'ok', signed:true, reviewMode:'blocked', roleKey:'supervisor' }),
+  dueno: () => inventoryScreen({ roleKey:'dueno', compact:false }),
+  cargando: () => shell({
+    role:'Supervisor', roleKey:'supervisor', activeTab:'dispositivos',
+    body: `
+      ${pageHead({ roleKey:'supervisor' })}
+      <div class="panel">${tabs('inventario')}
+        <div class="filters" role="group" aria-label="Filtros de Inventario">
+          <div class="filter wide"><label>Buscar</label><div class="skeleton" style="width:150px;height:34px"></div></div>
+          <div class="filter"><label>Unidad</label><div class="skeleton" style="width:110px;height:34px"></div></div>
+          <div class="filter"><label>Vínculo</label><div class="skeleton" style="width:110px;height:34px"></div></div>
+          <div class="filter"><label>Verificación</label><div class="skeleton" style="width:110px;height:34px"></div></div>
+          <div class="filter"><label>Estado</label><div class="skeleton" style="width:110px;height:34px"></div></div>
+        </div>
+      </div>
+      <div class="panel">
+        <div class="panel-head"><h3>Localizadores</h3><span class="meta">—</span></div>
+        ${[1,2,3,4].map(() => `<div style="padding:12px 14px;border-bottom:1px solid var(--border);display:grid;grid-template-columns:1.5fr 1.2fr 1fr 1fr 1fr;gap:10px"><div class="skeleton"></div><div class="skeleton"></div><div class="skeleton"></div><div class="skeleton"></div><div class="skeleton"></div></div>`).join('')}
+      </div>
+    `
+  }),
+  vacio: () => shell({
+    role:'Supervisor', roleKey:'supervisor', activeTab:'dispositivos',
+    body: `
+      ${pageHead({ roleKey:'supervisor' })}
+      <div class="panel">${tabs('inventario')}
+        <div class="empty">
+          <div class="big">Sin localizadores registrados.</div>
+          <div class="small">Registra el primer lote de FMC130 MCIB0 escaneando IMEI e ICCID; confirma la variante MCIB0 y la etiqueta por fila.</div>
+          <button type="button" class="btn primary focusable">＋ Alta por lote</button>
+        </div>
+      </div>
+    `
+  }),
+  error: () => inventoryScreen({
+    panel: `<div class="strip danger" role="alert" style="margin-top:12px"><span class="tag">Error</span><span class="grow"><b>No se pudieron cargar los localizadores.</b> Revisa la conexión e inténtalo de nuevo; se conservan tus filtros.</span><button type="button" class="btn sm focusable">Reintentar</button></div>`,
+    drawer:false
+  }),
+  'sin-permiso': () => {
+    const roleKey = 'vendedor';
+    return shell({
+      role:'Vendedor', roleKey, user:'a.soto',
+      body: `
+        <div class="restricted">
+          <div class="pill warn" style="margin-bottom:10px">Acceso restringido</div>
+          <h2>Sin permiso para Dispositivos</h2>
+          <p><b>Dispositivos</b> no está disponible para el rol Vendedor. La URL directa <span class="mono">/dispositivos</span> redirige a <span class="mono">/mostrador</span>; no se muestran localizadores, filtros, verificación ni fotos.</p>
+          <p>El vendedor y el administrador no acceden a Dispositivos ni a la evidencia de instalación. Solo supervisor administra y dueño consulta en solo lectura.</p>
+          <button type="button" class="btn primary focusable">Ir a Mostrador</button>
+        </div>
+      `
+    });
+  }
+};
+
+const CAPTIONS = {
+  inventario: '<b>A1.</b> Inventario y ficha de salud: tabla con localizadores activos e inactivos, salud completa (última conexión, último fix válido y antigüedad, voltaje y rango, ignición, velocidad km/h, firmware, SIM ICCID/estado), metadata de instalación, fotos por API autenticada, estado de reporte de la unidad leído de <b>E05</b>, vínculo vigente e historial; refresco 45 s solo con pestaña visible, <b>sin SSE nuevo</b>. Valores faltantes dicen <b>sin dato</b>, nunca cero. <span class="ids">E07-REQ-08, 32..56</span>',
+  'alta-lote': '<b>A2.</b> Alta por lote en línea: IMEI e ICCID por escaneo; la fila 2 usa <b>Captura manual</b> con confirmación explícita y queda con pill <b>excepción manual</b> auditada; variante MCIB0 y confirmación contra etiqueta por fila; firmware y estado de SIM; unidad activa o <b>Refacción</b>. <span class="ids">E07-REQ-12..24, E07-UJ-1</span>',
+  'alta-rechazos': '<b>A3.</b> Lote parcial: las filas válidas entran y las rechazadas informan motivo (IMEI duplicado, ICCID duplicado, variante incorrecta); el equipo ya activo en la misma unidad se reporta <b>existente</b> sin duplicar; una fila rechazada no habilita verificación. <span class="ids">E07-REQ-19, 25..30</span>',
+  vinculo: '<b>A4.</b> Reasignación desde otra unidad y repuesto en la misma unidad con confirmación en línea: se enumera el vínculo que se cierra, el nuevo, la unidad y el registro de autor y hora; nota de historia intacta (AD-2, INV-17). <span class="ids">E07-REQ-31..40, E07-UJ-3</span>',
+  verificacion: '<b>A5.</b> Verificación en sitio: cinco comprobaciones en orden con detalle y origen de lecturas de voltaje y firmware guardadas por E07; dos fotos obligatorias por cámara o archivo con vista previa por API autenticada; firma de instalación habilitada solo con los cinco pasos aprobados, dos fotos y firmware. <span class="ids">E07-REQ-57..72</span>',
+  'verificacion-fallida': '<b>A6.</b> Paso 3 fallido: lectura fuera de rango y causa probable de la hoja (<b>Voltaje en 0: masa mala.</b>); falta foto de fusible; la firma queda deshabilitada con la razón <b>Faltan: paso 3, foto de fusible.</b> Las lecturas capturadas no se pierden. <span class="ids">E07-REQ-62, 65..68</span>',
+  revision: '<b>A7.</b> Revisión del mismo día por segunda persona: pantalla con última conexión, voltaje, ignición encendida y apagada y velocidad en km/h; revisor distinto; defecto registrado con corrección <b>corregido</b>; firma habilitada y nota de que el defecto corregido cuenta para la señal de defectos de la puerta. <span class="ids">E07-REQ-73..78</span>',
+  'revision-bloqueada': '<b>A8.</b> Revisión bloqueada: revisor igual a quien instaló marca error <b>El revisor debe ser una persona distinta de quien instaló.</b>; un defecto <b>sin corregir</b> impide firmar con mensaje explícito. <span class="ids">E07-REQ-74, 77</span>',
+  dueno: '<b>A9.</b> Dueño en solo lectura: misma tabla y ficha de salud, verificación y fotos visibles; sin botones de alta, vínculo, reasignación, repuesto, baja, firmware, SIM ni verificación; pill <b>solo lectura</b>. <span class="ids">E07-REQ-03, 06, 70</span>',
+  cargando: '<b>A10.</b> Carga inicial: esqueletos por fila y filtros, conteo <b>—</b>, barra lateral y pestañas operables; sin ceros provisionales ni franja de error. <span class="ids">estado carga inicial del sistema</span>',
+  vacio: '<b>A11.</b> Inventario vacío: <b>Sin localizadores registrados.</b> con siguiente paso <b>＋ Alta por lote</b> solo para supervisor; el conteo es 0 localizadores. <span class="ids">E07-REQ-08, 12</span>',
+  error: '<b>A12.</b> Error al cargar el inventario: franja <b>danger</b> (<span class="mono">role="alert"</span>) <b>No se pudieron cargar los localizadores.</b> con <b>Reintentar</b>; conserva filtros y no inventa valores. <span class="ids">estado error con Reintentar</span>',
+  'sin-permiso': '<b>A13.</b> Sin permiso: <b>vendedor</b> y <b>administrador</b> no ven Dispositivos en su navegación y la URL directa redirige a <span class="mono">/mostrador</span> o <span class="mono">/admin/cuentas</span>; la API también rechaza consultas y evidencia. <span class="ids">E07-REQ-04, 05, 71 · AD-14</span>'
+};
+
+let current = 'inventario';
+function render(key){
+  current = key;
+  document.getElementById('root').innerHTML = VIEWS[key]() + '<p class="caption">' + CAPTIONS[key] + '</p>';
+  document.querySelectorAll('.review button[data-target]').forEach(b => b.setAttribute('aria-pressed', String(b.dataset.target === key)));
+  const frame = document.getElementById('frame');
+  const toggle = document.getElementById('toggle-side');
+  if (toggle && frame) toggle.addEventListener('click', () => frame.classList.toggle('collapsed'));
+  window.scrollTo({ top: 0 });
+}
+document.querySelectorAll('.review button[data-target]').forEach(b => b.addEventListener('click', () => render(b.dataset.target)));
+document.getElementById('theme-toggle').addEventListener('click', (event) => {
+  const night = document.documentElement.getAttribute('data-theme') === 'night';
+  document.documentElement.setAttribute('data-theme', night ? 'day' : 'night');
+  event.currentTarget.textContent = night ? 'Modo Noche' : 'Modo Día';
+  event.currentTarget.setAttribute('aria-pressed', String(!night));
+});
+render('inventario');
+</script>
+</body>
+</html>
