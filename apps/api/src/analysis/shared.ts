@@ -82,7 +82,7 @@ export interface AnalysisTripRow {
   calculated_at: Date | string | null;
 }
 
-export const ANALYSIS_TRIP_SELECT = `SELECT t.id,
+const ANALYSIS_TRIP_SELECT_COLUMNS = `SELECT t.id,
        t.trip_number,
        t.operational_date::text AS operational_date,
        t.status,
@@ -119,13 +119,22 @@ export const ANALYSIS_TRIP_SELECT = `SELECT t.id,
        ue.full_name AS excluded_by_name,
        v.exclusion_reason,
        s.status AS summary_status,
-       s.calculated_at
-  FROM trips t
+       s.calculated_at`;
+
+const ANALYSIS_TRIP_FROM = `  FROM trips t
   JOIN units u ON u.id = t.unit_id
   LEFT JOIN users uc ON uc.id = t.closed_by
   LEFT JOIN trip_verdicts v ON v.trip_id = t.id
   LEFT JOIN users ue ON ue.id = v.excluded_by
   LEFT JOIN analysis_trip_summaries s ON s.trip_id = t.id`;
+
+export const ANALYSIS_TRIP_SELECT = `${ANALYSIS_TRIP_SELECT_COLUMNS}
+${ANALYSIS_TRIP_FROM}`;
+
+export const ANALYSIS_SUMMARIES_SELECT = `${ANALYSIS_TRIP_SELECT_COLUMNS},
+       s.content,
+       s.fuel
+${ANALYSIS_TRIP_FROM}`;
 
 export function mapAnalysisTripListItem(row: AnalysisTripRow): AnalysisTripListItem {
   const status = row.status;

@@ -18,8 +18,10 @@ import {
   analysisReason,
   assembleSummary,
   buildVerdictBlock,
+  collectSummaryReasons,
   compareStopArrivals,
   compareTripTime,
+  computeFreeze,
   evaluateCorridorDeviation,
   shapeFuelAttribution,
   type DeliveryStopInput,
@@ -483,11 +485,38 @@ export async function computeAnalysisSummary(
         calculatorVersion: storedContent.calculatorVersion ?? calculatorVersion,
         fuel,
       });
+      let summary: AnalysisSummaryPayload | null = null;
+      let content = storedContent;
+      if (merged.success) {
+        const base = merged.data;
+        const reasons = collectSummaryReasons({
+          verdict: base.verdict,
+          time: base.time,
+          stops: base.stops,
+          corridor: base.corridor,
+          fuel: base.fuel,
+        });
+        const fuelSegmentIds = [
+          ...new Set(base.fuel.items.map((item) => item.segmentId)),
+        ];
+        const updated: AnalysisSummaryPayload = {
+          ...base,
+          reasons,
+          inputs: { ...base.inputs, fuelSegmentIds },
+          freeze: computeFreeze(base.verdict, base.fuel),
+        };
+        const parsedUpdated = AnalysisSummaryPayloadSchema.safeParse(updated);
+        if (parsedUpdated.success) {
+          summary = parsedUpdated.data;
+          const { fuel: _fuel, ...contentWithoutFuel } = parsedUpdated.data;
+          content = contentWithoutFuel as unknown as Record<string, unknown>;
+        }
+      }
       return {
         tripId: trip.id,
-        summary: merged.success ? merged.data : null,
+        summary,
         cancelledSummary: null,
-        content: storedContent,
+        content,
         fuel,
         contentFrozenAt: new Date(existing.content_frozen_at),
         fuelFrozenAt:
@@ -696,11 +725,7 @@ export async function persistAnalysisSummary(
            END,
            calculated_at = $2,
            calculator_version = $3,
-           content = CASE
-             WHEN analysis_trip_summaries.content_frozen_at IS NOT NULL
-               THEN analysis_trip_summaries.content
-             ELSE $4::jsonb
-           END,
+           content = $4::jsonb,
            fuel = CASE
              WHEN analysis_trip_summaries.fuel_frozen_at IS NOT NULL
                THEN analysis_trip_summaries.fuel

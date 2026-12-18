@@ -555,6 +555,45 @@ describe('Infrastructure, INV-15 DDL, and OSRM isolation', () => {
     expect(sql).toContain('DROP COLUMN IF EXISTS telemetry_settings_updated_at');
     expect(sql).toContain('DROP COLUMN IF EXISTS telemetry_settings_updated_by');
   });
+
+  it('declara la migración reversible de resúmenes con cinco triggers de solo encolado (E08)', async () => {
+    const migrationsDir = path.join(REPO_ROOT, 'infra', 'migrations');
+    const sql = await fs.readFile(
+      path.join(migrationsDir, '202612170001_analysis_trip_summaries.sql'),
+      'utf8',
+    );
+
+    expect(sql).toContain('-- migrate:up');
+    expect(sql).toContain('-- migrate:down');
+    expect(sql.toLowerCase()).not.toContain('empresa_id');
+    expect(sql).toContain('CREATE TABLE analysis_trip_summaries');
+    expect(sql).toContain('TRIGGER trips_analysis_enqueue');
+    expect(sql).toContain('TRIGGER trip_verdicts_analysis_enqueue');
+    expect(sql).toContain('TRIGGER fuel_segment_trips_analysis_enqueue');
+    expect(sql).toContain('TRIGGER fuel_segments_analysis_enqueue');
+    expect(sql).toContain('TRIGGER fuel_recalc_requests_analysis_enqueue');
+    expect(sql).toContain('content_frozen_at TIMESTAMPTZ');
+    expect(sql).toContain('fuel_frozen_at TIMESTAMPTZ');
+    expect(sql).toContain('request_version BIGINT NOT NULL DEFAULT 1');
+    expect(sql).toContain('analysis_summary_claim_coherent');
+    expect(sql).toContain('analysis_summary_listo_coherent');
+    // Solo encola la fila de resumen: no escribe tablas fuente.
+    expect(sql).not.toMatch(/UPDATE\s+(trips|trip_verdicts|telemetry_points|geofence_events|fuel_segments|fuel_segment_trips)\b/i);
+    expect(sql).not.toMatch(/DELETE\s+FROM\s+(trips|trip_verdicts|telemetry_points|geofence_events|fuel_segments|fuel_segment_trips)\b/i);
+    const down = sql.slice(sql.indexOf('-- migrate:down'));
+    for (const name of [
+      'trips_analysis_enqueue',
+      'trip_verdicts_analysis_enqueue',
+      'fuel_segment_trips_analysis_enqueue',
+      'fuel_segments_analysis_enqueue',
+      'fuel_recalc_requests_analysis_enqueue',
+    ]) {
+      expect(down).toContain(`DROP TRIGGER IF EXISTS ${name}`);
+    }
+    expect(down).toContain('DROP FUNCTION IF EXISTS analysis_request_summary(UUID, TEXT)');
+    expect(down).toContain('DROP INDEX IF EXISTS trips_analysis_list_idx');
+    expect(down).toContain('DROP TABLE IF EXISTS analysis_trip_summaries');
+  });
 });
 
 describe('Password scrypt hashing & migration guard', () => {

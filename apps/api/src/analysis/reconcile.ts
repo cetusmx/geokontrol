@@ -249,7 +249,11 @@ export async function reconcileAnalysis(
     options.appTimezone ?? process.env.APP_TIMEZONE ?? 'America/Mexico_City';
   const calculatorVersion =
     options.calculatorVersion ?? ANALYSIS_SUMMARY_CALCULATOR_VERSION;
-  const batchSize = options.batchSize ?? ANALYSIS_RECONCILE_BATCH_SIZE;
+  const requestedBatchSize = options.batchSize ?? ANALYSIS_RECONCILE_BATCH_SIZE;
+  const batchSize = Math.min(
+    Math.max(Math.trunc(requestedBatchSize), 1),
+    ANALYSIS_RECONCILE_BATCH_SIZE,
+  );
   const budgetMs = options.budgetMs ?? ANALYSIS_RECONCILE_RUN_BUDGET_MS;
   const staleMinutes = options.staleMinutes ?? ANALYSIS_CLAIM_STALE_MINUTES;
   const log = options.log ?? (() => undefined);

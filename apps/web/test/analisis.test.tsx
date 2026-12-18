@@ -917,3 +917,394 @@ describe('Análisis / Combustible atribuido (E08-S2)', () => {
     assertOnlyReads(calls);
   });
 });
+
+describe('Análisis / No comparables, congelamiento y relectura (E08-S3)', () => {
+  function attributedFuel(comparable = true): AnalysisFuelBlock {
+    return {
+      status: 'con_atribucion',
+      attributionKind: 'reparto_del_tramo',
+      complete: comparable,
+      comparable,
+      items: [
+        {
+          segmentId: '01950000-0000-7000-8000-000000000601',
+          segmentStatus: 'cerrado',
+          openedAt: '2026-12-15T14:15:00.000Z',
+          closedAt: '2026-12-16T23:05:00.000Z',
+          segmentFrozenAt: '2026-12-17T09:00:00.000Z',
+          portion: 'completa',
+          attributionKind: 'reparto_del_tramo',
+          distanceObservedM: 12000,
+          distanceEstimatedM: 0,
+          distanceM: 12000,
+          verdict: comparable ? 'completo' : 'excluido',
+          shareRatio: '1.00000000',
+          litersAttributed: '10.00',
+          costMxnAttributed: '250.00',
+          calculatedAt: '2026-12-16T23:30:00.000Z',
+          segmentCompleteness: comparable ? 'completo' : 'incompleto',
+          segmentIncompleteReasons: [],
+          isComplete: comparable,
+          isFrozen: true,
+        },
+      ],
+      totals: { liters: '10.00', costMxn: '250.00' },
+      openSegment: null,
+      frozenAt: '2026-12-17T09:00:00.000Z',
+      isFrozen: true,
+      reasons: [],
+    };
+  }
+
+  beforeEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  it('marca en la lista cancelados, excluidos, incompletos y sin veredicto como no comparables con motivo', async () => {
+    const cancelled = baseListItem({
+      id: '01950000-0000-7000-8000-000000001001',
+      tripNumber: 47,
+      status: 'cancelado',
+      verdict: null,
+      nonComparable: true,
+      nonComparableCode: 'cancelado',
+      nonComparableReason: 'El pedido se canceló antes de salir',
+      cancelledAt: '2026-12-16T13:45:00.000Z',
+      cancelReason: 'El pedido se canceló antes de salir',
+    });
+    const excluded = baseListItem({
+      id: '01950000-0000-7000-8000-000000001002',
+      tripNumber: 46,
+      verdict: 'excluido',
+      nonComparable: true,
+      nonComparableCode: 'excluido',
+      nonComparableReason: 'Carga ajena al viaje',
+      exclusionReason: 'Carga ajena al viaje',
+    });
+    const incomplete = baseListItem({
+      id: '01950000-0000-7000-8000-000000001003',
+      tripNumber: 45,
+      verdict: 'incompleto',
+      nonComparable: true,
+      nonComparableCode: 'incompleto',
+      nonComparableReason: 'Veredicto incompleto de continuidad',
+    });
+    const noVerdict = baseListItem({
+      id: '01950000-0000-7000-8000-000000001004',
+      tripNumber: 44,
+      verdict: null,
+      nonComparable: true,
+      nonComparableCode: 'sin_veredicto',
+      nonComparableReason: 'Sin veredicto (pendiente de evaluación)',
+    });
+
+    const { calls } = renderAt('/analisis/planeado-contra-real?modo=lista', 'supervisor', {
+      listItems: [cancelled, excluded, incomplete, noVerdict],
+    });
+    await screen.findByText('V-47');
+
+    const cancelledRow = within(screen.getByTestId(`trip-row-${cancelled.id}`));
+    expect(cancelledRow.getByText('cancelado')).toBeInTheDocument();
+    expect(cancelledRow.getAllByText('no comparable').length).toBeGreaterThanOrEqual(1);
+    expect(
+      cancelledRow.getByText('Cancelado: El pedido se canceló antes de salir'),
+    ).toBeInTheDocument();
+
+    const excludedRow = within(screen.getByTestId(`trip-row-${excluded.id}`));
+    expect(excludedRow.getByText('excluido')).toBeInTheDocument();
+    expect(excludedRow.getAllByText('no comparable').length).toBeGreaterThanOrEqual(1);
+    expect(excludedRow.getByText('Excluido: Carga ajena al viaje')).toBeInTheDocument();
+
+    const incompleteRow = within(screen.getByTestId(`trip-row-${incomplete.id}`));
+    expect(incompleteRow.getByText('incompleto')).toBeInTheDocument();
+    expect(incompleteRow.getAllByText('no comparable').length).toBeGreaterThanOrEqual(1);
+    expect(
+      incompleteRow.getByText('Veredicto incompleto de continuidad'),
+    ).toBeInTheDocument();
+
+    const noVerdictRow = within(screen.getByTestId(`trip-row-${noVerdict.id}`));
+    expect(noVerdictRow.getByText('Sin veredicto (pendiente)')).toBeInTheDocument();
+    expect(noVerdictRow.getAllByText('no comparable').length).toBeGreaterThanOrEqual(1);
+    expect(
+      noVerdictRow.getByText('Sin veredicto (pendiente de evaluación)'),
+    ).toBeInTheDocument();
+    expect(calls.every((call) => call.method === 'GET')).toBe(true);
+  });
+
+  it('muestra excluido con motivo, autor y hora y conserva sus datos marcados no comparable', async () => {
+    const summary = baseSummary();
+    const excludedDetail = detailResponse({
+      verdict: 'excluido',
+      nonComparable: true,
+      nonComparableCode: 'excluido',
+      nonComparableReason: 'Carga ajena al viaje',
+      excludedByName: 'Supervisora López',
+      excludedAt: '2026-12-16T23:30:00.000Z',
+      exclusionReason: 'Carga ajena al viaje',
+      reasons: [
+        {
+          code: 'veredicto_excluido',
+          scope: 'veredicto',
+          tripStopId: null,
+          orderId: null,
+          detail: 'Carga ajena al viaje',
+        },
+      ],
+    });
+    const excludedSummary = {
+      ...summary,
+      verdict: {
+        ...summary.verdict,
+        verdict: 'excluido' as const,
+        comparable: false,
+        excludedByName: 'Supervisora López',
+        excludedAt: '2026-12-16T23:30:00.000Z',
+        exclusionReason: 'Carga ajena al viaje',
+        reasons: excludedDetail.reasons,
+      },
+      time: { ...summary.time, comparable: false },
+      stops: summary.stops.map((stop) => ({
+        ...stop,
+        comparable: false,
+        orders: stop.orders,
+      })),
+      corridor: {
+        ...summary.corridor,
+        deviation: { ...summary.corridor.deviation, comparable: false },
+      },
+      fuel: attributedFuel(false),
+    };
+    renderAt(`/analisis/planeado-contra-real?modo=lista&trip=${TRIP_ID}`, 'supervisor', {
+      listItems: [
+        baseListItem({
+          verdict: 'excluido',
+          nonComparable: true,
+          nonComparableCode: 'excluido',
+          exclusionReason: 'Carga ajena al viaje',
+        }),
+      ],
+      detail: (id) => ({ ...excludedDetail, id, summary: excludedSummary }),
+    });
+
+    await screen.findByText('No comparable: viaje excluido de la comparación.');
+    expect(
+      screen.getByText(
+        /Excluido por Supervisora López el .* Motivo: «Carga ajena al viaje»/,
+      ),
+    ).toBeInTheDocument();
+    expect(screen.getByText('Tiempo del viaje')).toBeInTheDocument();
+    expect(screen.getByText('Pedidos y paradas')).toBeInTheDocument();
+    expect(screen.getByText('Trayectoria y corredor')).toBeInTheDocument();
+    expect(screen.getByText('Combustible atribuido')).toBeInTheDocument();
+    expect(screen.getAllByText('no comparable').length).toBeGreaterThanOrEqual(4);
+    expect(screen.getByText('10.00 L (reparto del tramo)')).toBeInTheDocument();
+  });
+
+  it('muestra incompleto con su motivo y sin veredicto como pendiente de evaluación', async () => {
+    const summary = baseSummary();
+    const incompleteDetail = detailResponse({
+      verdict: 'incompleto',
+      nonComparable: true,
+      nonComparableCode: 'incompleto',
+      nonComparableReason: 'Veredicto incompleto de continuidad',
+      reasons: [
+        {
+          code: 'veredicto_incompleto',
+          scope: 'veredicto',
+          tripStopId: null,
+          orderId: null,
+          detail: 'Veredicto incompleto de continuidad',
+        },
+      ],
+    });
+    renderAt(`/analisis/planeado-contra-real?modo=lista&trip=${TRIP_ID}`, 'dueno', {
+      detail: (id) => ({
+        ...incompleteDetail,
+        id,
+        summary: {
+          ...summary,
+          verdict: { ...summary.verdict, verdict: 'incompleto', comparable: false },
+          time: { ...summary.time, comparable: false },
+        },
+      }),
+    });
+    await screen.findByText('Incompleto: no comparable a un viaje completo (INV-9).');
+    expect(screen.getAllByText('Veredicto incompleto de continuidad').length).toBeGreaterThanOrEqual(1);
+    expect(screen.getByText('Tiempo del viaje').parentElement).toHaveTextContent('no comparable');
+    cleanup();
+    vi.restoreAllMocks();
+
+    const noVerdictDetail = detailResponse({
+      verdict: null,
+      nonComparable: true,
+      nonComparableCode: 'sin_veredicto',
+      nonComparableReason: 'Sin veredicto (pendiente de evaluación)',
+      reasons: [
+        {
+          code: 'veredicto_pendiente',
+          scope: 'veredicto',
+          tripStopId: null,
+          orderId: null,
+          detail: 'Sin veredicto (pendiente de evaluación)',
+        },
+      ],
+    });
+    renderAt(`/analisis/planeado-contra-real?modo=lista&trip=${TRIP_ID}`, 'dueno', {
+      detail: (id) => ({
+        ...noVerdictDetail,
+        id,
+        summary: {
+          ...summary,
+          verdict: { ...summary.verdict, verdict: null, comparable: false },
+          time: { ...summary.time, comparable: false },
+        },
+      }),
+    });
+    await screen.findByText('Sin veredicto (pendiente de evaluación).');
+    expect(
+      screen.getByText('No comparable hasta que E05 guarde el veredicto del viaje.'),
+    ).toBeInTheDocument();
+    expect(screen.getAllByText('no comparable').length).toBeGreaterThanOrEqual(2);
+  });
+
+  it('muestra cancelado con hora y motivo sin métricas aunque el resumen esté pendiente', async () => {
+    const cancelledItem = baseListItem({
+      status: 'cancelado',
+      verdict: null,
+      startedAt: null,
+      closedAt: null,
+      closeSource: null,
+      closedByName: null,
+      closeReason: null,
+      cancelledAt: '2026-12-16T13:45:00.000Z',
+      cancelReason: 'El pedido se canceló antes de salir',
+      nonComparable: true,
+      nonComparableCode: 'cancelado',
+      nonComparableReason: 'El pedido se canceló antes de salir',
+      summaryStatus: 'pendiente',
+      calculatedAt: null,
+    });
+    const { calls } = renderAt(
+      `/analisis/planeado-contra-real?modo=lista&trip=${TRIP_ID}`,
+      'supervisor',
+      {
+        listItems: [cancelledItem],
+        detail: (id) => ({
+          ...cancelledItem,
+          id,
+          summary: null,
+          map: null,
+          reasons: [
+            {
+              code: 'resumen_pendiente',
+              scope: 'resumen',
+              tripStopId: null,
+              orderId: null,
+              detail: 'Resumen pendiente: no se calcula al abrir la vista',
+            },
+          ],
+        }),
+      },
+    );
+    await screen.findByText('Viaje cancelado');
+    expect(screen.getByText('Estado: cancelado')).toBeInTheDocument();
+    expect(screen.getByText(/Hora de cancelación:/)).toBeInTheDocument();
+    expect(screen.getByText(/Motivo: «El pedido se canceló antes de salir»/)).toBeInTheDocument();
+    expect(screen.queryByTestId('summary-pending')).not.toBeInTheDocument();
+    expect(screen.queryByText('Tiempo del viaje')).not.toBeInTheDocument();
+    expect(screen.getByText('El viaje se canceló antes de salir; no hay trayectoria que comparar.')).toBeInTheDocument();
+    expect(calls.some((call) => call.url.includes('/track'))).toBe(false);
+  });
+
+  it('muestra el pie de congelamiento por componente y la relectura de cálculo sin recalcular', async () => {
+    const frozenTime = '2026-12-19T09:00:00.000Z';
+    const { calls } = renderAt(
+      `/analisis/planeado-contra-real?modo=lista&trip=${TRIP_ID}`,
+      'dueno',
+      {
+        detail: (id) =>
+          detailResponse(
+            { id },
+            {
+              fuel: attributedFuel(true),
+              freeze: {
+                time: { state: 'firme', frozenAt: frozenTime },
+                corridor: { state: 'firme', frozenAt: frozenTime },
+                verdict: { state: 'firme', frozenAt: frozenTime },
+                fuel: { state: 'firme', frozenAt: frozenTime },
+              },
+            },
+          ),
+      },
+    );
+    await screen.findByTestId('summary-state-footer');
+    const footer = screen.getByTestId('summary-state-footer');
+    expect(footer).toHaveTextContent('Tiempo, pedidos y desvío:');
+    expect(footer).toHaveTextContent('firme desde');
+    expect(footer).toHaveTextContent('Combustible:');
+    expect(footer).toHaveTextContent('firme');
+    expect(footer).toHaveTextContent('Resumen generado');
+    cleanup();
+    vi.restoreAllMocks();
+
+    const intervals: Array<{ fn: () => void; ms: number }> = [];
+    vi.spyOn(globalThis, 'setInterval').mockImplementation(((
+      fn: () => void,
+      ms?: number,
+    ) => {
+      intervals.push({ fn, ms: ms ?? 0 });
+      return intervals.length as unknown as ReturnType<typeof setInterval>;
+    }) as typeof setInterval);
+    vi.spyOn(globalThis, 'clearInterval').mockImplementation(() => undefined);
+    Object.defineProperty(document, 'visibilityState', {
+      value: 'visible',
+      configurable: true,
+    });
+
+    let detailCalls = 0;
+    const calculatingDetail = detailResponse(
+      {
+        summaryStatus: 'en_calculo',
+        summary: null,
+        map: null,
+        reasons: [
+          {
+            code: 'resumen_en_calculo',
+            scope: 'resumen',
+            tripStopId: null,
+            orderId: null,
+            detail: 'Resumen en cálculo: se está actualizando',
+          },
+        ],
+      },
+    );
+    const ready = detailResponse();
+    const reRead = renderAt(
+      `/analisis/planeado-contra-real?modo=lista&trip=${TRIP_ID}`,
+      'supervisor',
+      {
+        detail: (id) => {
+          detailCalls += 1;
+          if (detailCalls === 1) return { ...calculatingDetail, id };
+          if (detailCalls === 2) return new Response('{}', { status: 500 });
+          return { ...ready, id };
+        },
+      },
+    );
+    await screen.findByTestId('summary-calculating');
+    const autoInterval = intervals.find((entry) => entry.ms === 10_000);
+    expect(autoInterval).toBeDefined();
+    expect(detailCalls).toBe(1);
+    autoInterval!.fn();
+    await screen.findByRole('alert');
+    expect(screen.getByText('No se pudo cargar el resumen del viaje.')).toBeInTheDocument();
+    expect(screen.getByTestId('summary-calculating')).toBeInTheDocument();
+    autoInterval!.fn();
+    await screen.findByText('Tiempo del viaje');
+    expect(detailCalls).toBe(3);
+    expect(reRead.calls.every((call) => call.method === 'GET')).toBe(true);
+    expect(
+      reRead.calls.some((call) => /\/internal\/|reconcile/i.test(call.url)),
+    ).toBe(false);
+  });
+});

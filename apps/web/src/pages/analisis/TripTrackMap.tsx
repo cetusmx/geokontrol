@@ -196,14 +196,14 @@ export function TripTrackMap(props: TripTrackMapProps) {
         small="Revisa la conexión y vuelve a intentar."
       />
     );
-  } else if (detail && detail.summaryStatus === 'pendiente') {
-    body = <Placeholder big="Sin trayectoria mientras falta el resumen." />;
-  } else if (detail && detail.summaryStatus === 'en_calculo') {
-    body = <Placeholder big="Cargando trayectoria del resumen…" />;
   } else if (cancelled) {
     body = (
       <Placeholder big="El viaje se canceló antes de salir; no hay trayectoria que comparar." />
     );
+  } else if (detail && detail.summaryStatus === 'pendiente') {
+    body = <Placeholder big="Sin trayectoria mientras falta el resumen." />;
+  } else if (detail && detail.summaryStatus === 'en_calculo') {
+    body = <Placeholder big="Cargando trayectoria del resumen…" />;
   } else if (props.trackLoading) {
     body = <Placeholder big="Cargando trayectoria…" />;
   } else if (props.trackError) {

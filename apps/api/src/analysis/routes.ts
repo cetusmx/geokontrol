@@ -2,6 +2,8 @@ import type { FastifyInstance } from 'fastify';
 import type { ZodTypeProvider } from 'fastify-type-provider-zod';
 import type { Pool } from 'pg';
 import {
+  AnalysisSummariesQuerySchema,
+  AnalysisSummariesResponseSchema,
   AnalysisTripDetailSchema,
   AnalysisTripIdParamsSchema,
   AnalysisTripListQuerySchema,
@@ -11,6 +13,7 @@ import {
 } from '@geokontrol/core';
 import { listAnalysisTrips } from './list.js';
 import { loadAnalysisTripDetail } from './detail.js';
+import { loadAnalysisSummariesByRange } from './summaries.js';
 import { reconcileAnalysis } from './reconcile.js';
 
 export interface AnalysisRoutesOptions {
@@ -51,6 +54,22 @@ export async function analysisRoutes(
     },
     async (request) =>
       loadAnalysisTripDetail(options.pool, request.params.id.toLowerCase()),
+  );
+
+  app.get(
+    '/api/v1/analysis/summaries',
+    {
+      config: { roles: ['supervisor', 'dueno'] },
+      schema: {
+        querystring: AnalysisSummariesQuerySchema,
+        response: { 200: AnalysisSummariesResponseSchema },
+      },
+    },
+    async (request) =>
+      loadAnalysisSummariesByRange(options.pool, request.query, {
+        appTimezone: options.appTimezone,
+        env: process.env,
+      }),
   );
 
   // Costura interna de E08: la llama `apps/worker` cada 60 s con

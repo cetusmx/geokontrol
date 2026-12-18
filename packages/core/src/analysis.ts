@@ -23,6 +23,8 @@ export const ANALYSIS_DEFAULT_WINDOW_DAYS = 7;
 export const ANALYSIS_RETENTION_MIN_MONTHS = 36;
 export const ANALYSIS_LIST_LIMIT_DEFAULT = 50;
 export const ANALYSIS_LIST_LIMIT_MAX = 200;
+export const ANALYSIS_SUMMARIES_LIMIT_DEFAULT = 50;
+export const ANALYSIS_SUMMARIES_LIMIT_MAX = 200;
 export const ANALYSIS_CORRIDOR_HYSTERESIS_POINTS = 2;
 export const ANALYSIS_CORRIDOR_HYSTERESIS_MINUTES = 5;
 export const ANALYSIS_MIN_PREFERRED_VALID_POINTS = 2;
@@ -545,6 +547,23 @@ export const AnalysisTripIdParamsSchema = z.object({
   id: z.string().uuid('ID de viaje inválido.'),
 });
 export type AnalysisTripIdParams = z.infer<typeof AnalysisTripIdParamsSchema>;
+
+export const AnalysisSummariesQuerySchema = z.object({
+  from: AnalysisCalendarDateSchema.optional(),
+  to: AnalysisCalendarDateSchema.optional(),
+  unitId: z.string().uuid('unitId inválido.').optional(),
+  verdict: AnalysisVerdictFilterSchema.optional(),
+  summaryStatus: AnalysisSummaryStatusSchema.optional(),
+  limit: z.coerce
+    .number()
+    .int()
+    .min(1)
+    .max(ANALYSIS_SUMMARIES_LIMIT_MAX)
+    .optional()
+    .default(ANALYSIS_SUMMARIES_LIMIT_DEFAULT),
+  cursor: z.string().uuid('cursor inválido.').optional(),
+});
+export type AnalysisSummariesQuery = z.infer<typeof AnalysisSummariesQuerySchema>;
 
 /** Minutos enteros con signo, redondeo medio lejos de cero. */
 export function roundSignedMinutes(seconds: number | null): number | null {

@@ -608,6 +608,51 @@ function FuelSection({
   );
 }
 
+function ComparabilityBanner({ detail }: { detail: AnalysisTripDetail }) {
+  if (detail.verdict === 'incompleto' || detail.nonComparableCode === 'incompleto') {
+    const reasons = detail.reasons.filter((reason) => reason.scope !== 'resumen');
+    return (
+      <div
+        role="status"
+        className="mt-3 rounded-[10px] border border-[var(--warn-fg)] bg-[var(--warn-bg)] p-2.5 text-[12px] text-[var(--warn-fg)]"
+      >
+        <div className="font-bold">Incompleto: no comparable a un viaje completo (INV-9).</div>
+        {reasons.length > 0 ? (
+          <ReasonList reasons={reasons} />
+        ) : detail.nonComparableReason ? (
+          <div className="mt-1">{detail.nonComparableReason}</div>
+        ) : null}
+      </div>
+    );
+  }
+  if (detail.verdict === 'excluido' || detail.nonComparableCode === 'excluido') {
+    return (
+      <div
+        role="status"
+        className="mt-3 rounded-[10px] border border-[var(--warn-fg)] bg-[var(--warn-bg)] p-2.5 text-[12px] text-[var(--warn-fg)]"
+      >
+        <div className="font-bold">No comparable: viaje excluido de la comparación.</div>
+        <div className="mt-1">
+          Excluido por {detail.excludedByName ?? '—'} el {formatDateTime(detail.excludedAt)}.
+          Motivo: «{detail.exclusionReason ?? detail.nonComparableReason ?? 'Sin motivo registrado'}».
+        </div>
+      </div>
+    );
+  }
+  if (detail.verdict === null) {
+    return (
+      <div
+        role="status"
+        className="mt-3 rounded-[10px] border border-[var(--warn-fg)] bg-[var(--warn-bg)] p-2.5 text-[12px] text-[var(--warn-fg)]"
+      >
+        <div className="font-bold">Sin veredicto (pendiente de evaluación).</div>
+        <div className="mt-1">No comparable hasta que E05 guarde el veredicto del viaje.</div>
+      </div>
+    );
+  }
+  return null;
+}
+
 function SummaryFooter({ detail, summary }: { detail: AnalysisTripDetail; summary: AnalysisSummaryPayload }) {
   const freeze = summary.freeze;
   return (
@@ -803,7 +848,9 @@ export function TripDetailDrawer(props: TripDetailDrawerProps) {
         </div>
       ) : null}
 
-      {detail && detail.summaryStatus === 'pendiente' ? (
+      {detail && item.status !== 'cancelado' ? <ComparabilityBanner detail={detail} /> : null}
+
+      {detail && detail.summaryStatus === 'pendiente' && item.status !== 'cancelado' ? (
         <div
           data-testid="summary-pending"
           className="mt-3 rounded-[10px] border border-[var(--border)] bg-[var(--card)] p-3"
@@ -822,7 +869,7 @@ export function TripDetailDrawer(props: TripDetailDrawerProps) {
         </div>
       ) : null}
 
-      {detail && detail.summaryStatus === 'en_calculo' ? (
+      {detail && detail.summaryStatus === 'en_calculo' && item.status !== 'cancelado' ? (
         <div data-testid="summary-calculating" className="mt-3 grid gap-2">
           <div className="rounded-[10px] border border-[var(--warn-fg)] bg-[var(--warn-bg)] p-2.5 text-[12.5px] text-[var(--warn-fg)]">
             Resumen en cálculo: se está actualizando; vuelve a consultar en unos segundos.
@@ -840,7 +887,7 @@ export function TripDetailDrawer(props: TripDetailDrawerProps) {
         </div>
       ) : null}
 
-      {detail && detail.summaryStatus === 'listo' && item.status === 'cancelado' ? (
+      {detail && item.status === 'cancelado' ? (
         <div data-testid="cancelled-summary" className="mt-3 rounded-[10px] border border-[var(--border)] bg-[var(--card)] p-3">
           <div className="text-[14px] font-bold">Viaje cancelado</div>
           <div className="mt-1 text-[12.5px]">Estado: cancelado</div>
@@ -854,7 +901,11 @@ export function TripDetailDrawer(props: TripDetailDrawerProps) {
             El viaje nunca salió: no hay métricas de tiempo, pedidos, corredor ni combustible que comparar.
           </p>
           <div className="mt-2 text-[11.5px] text-[var(--ink-muted)]">
-            Resumen generado {formatDateTime(detail.calculatedAt)} · leído sin recalcular (AD-6).
+            {detail.summaryStatus === 'listo'
+              ? `Resumen generado ${formatDateTime(detail.calculatedAt)} · leído sin recalcular (AD-6).`
+              : detail.summaryStatus === 'en_calculo'
+                ? 'Resumen en cálculo · leído sin recalcular (AD-6).'
+                : 'Resumen pendiente de materializar · leído sin recalcular (AD-6).'}
           </div>
         </div>
       ) : null}
@@ -865,35 +916,6 @@ export function TripDetailDrawer(props: TripDetailDrawerProps) {
       detail.summary &&
       !('cancelled' in detail.summary) ? (
         <div className="mt-3">
-          {detail.verdict === 'incompleto' || detail.nonComparableCode === 'incompleto' ? (
-            <div
-              role="status"
-              className="rounded-[10px] border border-[var(--warn-fg)] bg-[var(--warn-bg)] p-2.5 text-[12px] text-[var(--warn-fg)]"
-            >
-              <div className="font-bold">Incompleto: no comparable a un viaje completo (INV-9).</div>
-              <ReasonList reasons={detail.reasons} />
-            </div>
-          ) : detail.verdict === 'excluido' || detail.nonComparableCode === 'excluido' ? (
-            <div
-              role="status"
-              className="rounded-[10px] border border-[var(--warn-fg)] bg-[var(--warn-bg)] p-2.5 text-[12px] text-[var(--warn-fg)]"
-            >
-              <div className="font-bold">No comparable: viaje excluido de la comparación.</div>
-              <div className="mt-1">
-                Excluido por {detail.excludedByName ?? '—'} el {formatDateTime(detail.excludedAt)}.
-                Motivo: «{detail.exclusionReason ?? 'Sin motivo registrado'}».
-              </div>
-            </div>
-          ) : detail.verdict === null ? (
-            <div
-              role="status"
-              className="rounded-[10px] border border-[var(--warn-fg)] bg-[var(--warn-bg)] p-2.5 text-[12px] text-[var(--warn-fg)]"
-            >
-              <div className="font-bold">Sin veredicto (pendiente de evaluación).</div>
-              <div className="mt-1">No comparable hasta que E05 guarde el veredicto del viaje.</div>
-            </div>
-          ) : null}
-
           <TimeSection summary={detail.summary} />
           <ClosureOrigin detail={detail} />
           <StopsSection summary={detail.summary} />

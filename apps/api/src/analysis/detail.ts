@@ -11,7 +11,7 @@ import {
   type AnalysisSummaryPayload,
   type AnalysisTripDetail,
 } from '@geokontrol/core';
-import { analysisReason, computeFreeze } from '@geokontrol/analysis';
+import { analysisReason, collectSummaryReasons, computeFreeze } from '@geokontrol/analysis';
 import { withRepeatableReadReadOnly, type DbClient } from '../db.js';
 import {
   ANALYSIS_TRIP_SELECT,
@@ -72,7 +72,7 @@ async function loadPlannedRoute(
   };
 }
 
-function normalizeSummary(
+export function normalizeSummary(
   content: Record<string, unknown>,
   fuel: Record<string, unknown>,
 ):
@@ -90,8 +90,20 @@ function normalizeSummary(
   });
   if (!parsed.success) return null;
   const summary = parsed.data;
+  const reasons = collectSummaryReasons({
+    verdict: summary.verdict,
+    time: summary.time,
+    stops: summary.stops,
+    corridor: summary.corridor,
+    fuel: summary.fuel,
+  });
   return {
     ...summary,
+    reasons,
+    inputs: {
+      ...summary.inputs,
+      fuelSegmentIds: [...new Set(summary.fuel.items.map((item) => item.segmentId))],
+    },
     freeze: computeFreeze(summary.verdict, summary.fuel),
   };
 }

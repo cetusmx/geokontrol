@@ -996,9 +996,14 @@ export function AnalisisPage() {
                                       </span>
                                     </>
                                   ) : (
-                                    <span className="rounded-full bg-[var(--warn-bg)] px-2 py-0.5 text-[11px] font-bold text-[var(--warn-fg)]">
-                                      Sin veredicto (pendiente)
-                                    </span>
+                                    <>
+                                      <span className="rounded-full bg-[var(--warn-bg)] px-2 py-0.5 text-[11px] font-bold text-[var(--warn-fg)]">
+                                        Sin veredicto (pendiente)
+                                      </span>
+                                      <span className="rounded-full bg-[var(--warn-bg)] px-2 py-0.5 text-[11px] font-bold text-[var(--warn-fg)]">
+                                        no comparable
+                                      </span>
+                                    </>
                                   )}
                                 </span>
                               </td>

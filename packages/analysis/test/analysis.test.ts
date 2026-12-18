@@ -4,6 +4,7 @@ import {
   buildVerdictBlock,
   compareStopArrivals,
   compareTripTime,
+  computeFreeze,
   evaluateCorridorDeviation,
   shapeFuelAttribution,
 } from '../src/index.js';
@@ -672,5 +673,126 @@ describe('@geokontrol/analysis — veredicto y combustible', () => {
     expect(summary.corridor.deviation.comparable).toBe(false);
     expect(summary.freeze.fuel.state).toBe('sin_atribucion');
     expect(summary.reasons.length).toBeGreaterThan(0);
+  });
+
+  it('congela por componentes: contenido con el veredicto y combustible con sus tramos', () => {
+    const frozenVerdict = buildVerdictBlock({
+      verdict: 'completo',
+      coverageRatio: 1,
+      threshold: 0.8,
+      ruleVersion: 1,
+      evaluatedAt: d('2026-12-17T09:00:00.000Z'),
+      frozenAt: d('2026-12-19T09:00:00.000Z'),
+      excludedBy: null,
+      excludedByName: null,
+      exclusionReason: null,
+    });
+    const sinAtribucion = shapeFuelAttribution({
+      pieces: [],
+      recalcPendingSegmentIds: [],
+      openSegment: null,
+      trip: {
+        startedAt: d('2026-12-16T14:00:00.000Z'),
+        closedAt: d('2026-12-16T23:00:00.000Z'),
+        plannedDepartureAt: d('2026-12-16T14:00:00.000Z'),
+        cancelled: false,
+        now: d('2026-12-19T10:00:00.000Z'),
+      },
+      verdictComparable: true,
+    });
+    const freezeSinAtribucion = computeFreeze(frozenVerdict, sinAtribucion);
+    expect(freezeSinAtribucion.time).toEqual({
+      state: 'firme',
+      frozenAt: '2026-12-19T09:00:00.000Z',
+    });
+    expect(freezeSinAtribucion.corridor).toEqual(freezeSinAtribucion.time);
+    expect(freezeSinAtribucion.verdict).toEqual(freezeSinAtribucion.time);
+    expect(freezeSinAtribucion.fuel).toEqual({ state: 'sin_atribucion', frozenAt: null });
+
+    const attributed = shapeFuelAttribution({
+      pieces: [
+        {
+          segmentId: '01960000-0000-7000-8000-000000000010',
+          segmentStatus: 'cerrado',
+          openedAt: d('2026-12-15T14:00:00.000Z'),
+          closedAt: d('2026-12-16T23:05:00.000Z'),
+          segmentFrozenAt: d('2026-12-18T09:00:00.000Z'),
+          portion: 'completa',
+          attributionKind: 'reparto_del_tramo',
+          distanceObservedM: 12000,
+          distanceEstimatedM: 0,
+          distanceM: 12000,
+          verdict: 'completo',
+          shareRatio: '1.00000000',
+          litersAttributed: '10.00',
+          costMxnAttributed: '250.00',
+          calculatedAt: d('2026-12-17T09:00:00.000Z'),
+          segmentCompleteness: 'completo',
+          segmentIncompleteReasons: [],
+        },
+      ],
+      recalcPendingSegmentIds: [],
+      openSegment: null,
+      trip: {
+        startedAt: d('2026-12-16T14:00:00.000Z'),
+        closedAt: d('2026-12-16T23:00:00.000Z'),
+        plannedDepartureAt: d('2026-12-16T14:00:00.000Z'),
+        cancelled: false,
+        now: d('2026-12-19T10:00:00.000Z'),
+      },
+      verdictComparable: true,
+    });
+    expect(computeFreeze(frozenVerdict, attributed).fuel).toEqual({
+      state: 'firme',
+      frozenAt: '2026-12-18T09:00:00.000Z',
+    });
+
+    const unfrozenVerdict = buildVerdictBlock({
+      verdict: 'incompleto',
+      coverageRatio: 0.5,
+      threshold: 0.8,
+      ruleVersion: 1,
+      evaluatedAt: d('2026-12-17T09:00:00.000Z'),
+      frozenAt: null,
+      excludedBy: null,
+      excludedByName: null,
+      exclusionReason: null,
+    });
+    const unfrozenFuel = shapeFuelAttribution({
+      pieces: [
+        {
+          segmentId: '01960000-0000-7000-8000-000000000010',
+          segmentStatus: 'cerrado',
+          openedAt: d('2026-12-15T14:00:00.000Z'),
+          closedAt: d('2026-12-16T23:05:00.000Z'),
+          segmentFrozenAt: null,
+          portion: 'completa',
+          attributionKind: 'reparto_del_tramo',
+          distanceObservedM: 12000,
+          distanceEstimatedM: 0,
+          distanceM: 12000,
+          verdict: 'incompleto',
+          shareRatio: '1.00000000',
+          litersAttributed: '10.00',
+          costMxnAttributed: '250.00',
+          calculatedAt: d('2026-12-17T09:00:00.000Z'),
+          segmentCompleteness: 'incompleto',
+          segmentIncompleteReasons: [{ code: 'viaje_incompleto', tripId: null, detail: null }],
+        },
+      ],
+      recalcPendingSegmentIds: [],
+      openSegment: null,
+      trip: {
+        startedAt: d('2026-12-16T14:00:00.000Z'),
+        closedAt: d('2026-12-16T23:00:00.000Z'),
+        plannedDepartureAt: d('2026-12-16T14:00:00.000Z'),
+        cancelled: false,
+        now: d('2026-12-19T10:00:00.000Z'),
+      },
+      verdictComparable: false,
+    });
+    const pending = computeFreeze(unfrozenVerdict, unfrozenFuel);
+    expect(pending.time).toEqual({ state: 'en_conciliacion', frozenAt: null });
+    expect(pending.fuel).toEqual({ state: 'en_conciliacion', frozenAt: null });
   });
 });
