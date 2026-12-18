@@ -3,7 +3,7 @@ title: 'Salud del dispositivo, verificación en sitio y evidencia'
 type: feature
 ticket: '2'
 created: '2026-12-17'
-status: built
+status: done
 baseline_revision: '82c67fb1883dd250e3ea36ca235da08fe1147ec4'
 route: 'full'
 route_source: 'auto'
