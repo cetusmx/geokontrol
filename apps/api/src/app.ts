@@ -119,6 +119,35 @@ export async function buildApp(options: BuildAppOptions): Promise<FastifyInstanc
         });
       }
     }
+    if (
+      request.method === 'PUT' &&
+      /^\/api\/v1\/devices\/[^/]+\/photos\/(?:montaje|fusible)(?:\?.*)?$/.test(
+        request.url,
+      )
+    ) {
+      if (
+        fastifyErr.statusCode === 413 ||
+        fastifyErr.code === 'FST_ERR_CTP_BODY_TOO_LARGE'
+      ) {
+        const message = 'La foto supera el máximo de 10 MiB.';
+        return reply.status(413).send({
+          code: ERROR_CODES.DEVICE_PHOTO_TOO_LARGE,
+          message,
+          fields: { photo: [message] },
+        });
+      }
+      if (
+        fastifyErr.statusCode === 415 ||
+        fastifyErr.code === 'FST_ERR_CTP_INVALID_MEDIA_TYPE'
+      ) {
+        const message = 'Formato no admitido: usa JPEG, PNG o WebP.';
+        return reply.status(415).send({
+          code: ERROR_CODES.DEVICE_PHOTO_UNSUPPORTED_TYPE,
+          message,
+          fields: { photo: [message] },
+        });
+      }
+    }
     if (typeof fastifyErr.statusCode === 'number' && fastifyErr.statusCode < 500) {
       return reply.status(fastifyErr.statusCode).send({
         code: fastifyErr.code ?? ERROR_CODES.VALIDATION_ERROR,

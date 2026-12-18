@@ -1,5 +1,9 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react';
-import { ERROR_CODES, type AdminTrackingSettings } from '@geokontrol/core';
+import {
+  ERROR_CODES,
+  type AdminTrackingSettings,
+  type DeviceGatePhase,
+} from '@geokontrol/core';
 import { ApiError, api } from '../../lib/api.js';
 import { APP_TIMEZONE, formatLastChange } from '../../lib/datetime.js';
 import type { CatalogStrip } from './CatalogListPanel.js';
@@ -10,7 +14,9 @@ type ParamKey =
   | 'corralonExpectedArrival'
   | 'corralonToleranceMinutes'
   | 'verdictMinCoverage'
-  | 'verdictReconciliationHours';
+  | 'verdictReconciliationHours'
+  | 'deviceCityRadiusKm'
+  | 'deviceGatePhase';
 
 type ParamValues = Record<ParamKey, string>;
 type ParamErrors = Partial<Record<ParamKey, string>>;
@@ -28,7 +34,7 @@ interface ParamCard {
   unit: string | null;
   /** Efecto del parámetro: qué cambia al guardarlo. */
   hint: string;
-  kind: 'int' | 'hour' | 'coverage';
+  kind: 'int' | 'hour' | 'coverage' | 'gate';
   min?: number;
   max?: number;
 }
@@ -66,12 +72,12 @@ const CARDS: ParamCard[] = [
   },
   {
     key: 'corralonExpectedArrival',
-    title: 'Hora esperada en el corralón',
-    subject: 'La hora esperada del corralón',
-    missing: 'Ingresa la hora esperada del corralón.',
+    title: 'Hora de cierre de jornada y hora esperada del corralón',
+    subject: 'La hora de cierre de jornada (hora esperada del corralón)',
+    missing: 'Ingresa la hora de cierre de jornada.',
     range: 'HH:MM, de 00:00 a 23:59',
     unit: null,
-    hint: 'Hora local a la que la unidad debería estar de vuelta en el patio.',
+    hint: 'Hora local a la que cierra la jornada y la unidad debería estar de vuelta en el patio.',
     kind: 'hour',
   },
   {
@@ -108,6 +114,28 @@ const CARDS: ParamCard[] = [
     min: 1,
     max: 720,
   },
+  {
+    key: 'deviceCityRadiusKm',
+    title: 'Radio de ciudad para verificación',
+    subject: 'El radio de ciudad',
+    missing: 'Ingresa el radio de ciudad.',
+    range: 'De 1 a 1000 km',
+    unit: 'km',
+    hint: 'Radio configurable alrededor del centro de distribución para el paso 2 de la verificación en sitio. No crea una geocerca de ciudad.',
+    kind: 'int',
+    min: 1,
+    max: 1000,
+  },
+  {
+    key: 'deviceGatePhase',
+    title: 'Fase de la puerta',
+    subject: 'La fase de la puerta',
+    missing: 'Selecciona la fase de la puerta.',
+    range: 'Fase 1 o Fase 2+',
+    unit: null,
+    hint: 'Fase vigente de la puerta entre fases. La Fase 2+ queda deshabilitada hasta cerrar OQ-E07-2.',
+    kind: 'gate',
+  },
 ];
 
 const EMPTY_VALUES: ParamValues = {
@@ -117,6 +145,8 @@ const EMPTY_VALUES: ParamValues = {
   corralonToleranceMinutes: '',
   verdictMinCoverage: '',
   verdictReconciliationHours: '',
+  deviceCityRadiusKm: '',
+  deviceGatePhase: 'fase_1',
 };
 
 function valuesFromSettings(settings: AdminTrackingSettings | null): ParamValues {
@@ -128,6 +158,8 @@ function valuesFromSettings(settings: AdminTrackingSettings | null): ParamValues
     corralonToleranceMinutes: String(settings.corralonToleranceMinutes),
     verdictMinCoverage: String(settings.verdictMinCoverage),
     verdictReconciliationHours: String(settings.verdictReconciliationHours),
+    deviceCityRadiusKm: String(settings.deviceCityRadiusKm ?? 100),
+    deviceGatePhase: settings.deviceGatePhase ?? 'fase_1',
   };
 }
 
@@ -145,6 +177,12 @@ function fieldError(card: ParamCard, raw: string): string | null {
     return /^([01]\d|2[0-3]):[0-5]\d$/.test(trimmed)
       ? null
       : `${card.subject} debe tener formato HH:MM, de 00:00 a 23:59.`;
+  }
+
+  if (card.kind === 'gate') {
+    return trimmed === 'fase_1' || trimmed === 'fase_2_plus'
+      ? null
+      : `${card.subject} debe ser fase_1 o fase_2_plus.`;
   }
 
   if (card.kind === 'coverage') {
@@ -304,6 +342,8 @@ export function TrackingSettingsPanel(props: TrackingSettingsPanelProps) {
         corralonToleranceMinutes: Number(values.corralonToleranceMinutes.trim()),
         verdictMinCoverage: parseCoverage(values.verdictMinCoverage),
         verdictReconciliationHours: Number(values.verdictReconciliationHours.trim()),
+        deviceCityRadiusKm: Number(values.deviceCityRadiusKm.trim()),
+        deviceGatePhase: values.deviceGatePhase.trim() as DeviceGatePhase,
       });
       if (!mountedRef.current) return;
       props.onSaved(saved);
@@ -363,25 +403,49 @@ export function TrackingSettingsPanel(props: TrackingSettingsPanelProps) {
                   {card.range} · vigente {current}
                 </p>
                 <div className="flex items-center gap-2">
-                  <input
-                    id={inputId}
-                    type="text"
-                    inputMode={card.kind === 'hour' ? 'numeric' : 'decimal'}
-                    value={values[card.key]}
-                    onChange={(event) => changeValue(card.key, event.target.value)}
-                    disabled={noData}
-                    readOnly={saving}
-                    aria-required
-                    aria-invalid={error ? true : undefined}
-                    aria-describedby={
-                      error ? `${rangeId} ${hintId} ${errorId}` : `${rangeId} ${hintId}`
-                    }
-                    className={`tnum min-h-[36px] w-28 rounded-[8px] border px-2.5 text-right font-mono text-[13.5px] text-[var(--ink)] ${
-                      error
-                        ? 'border-2 border-[var(--danger-fg)] bg-[var(--danger-bg)]'
-                        : 'border-[var(--border)] bg-[var(--card)]'
-                    } disabled:opacity-60`}
-                  />
+                  {card.kind === 'gate' ? (
+                    <select
+                      id={inputId}
+                      value={values[card.key]}
+                      onChange={(event) => changeValue(card.key, event.target.value)}
+                      disabled={noData}
+                      aria-required
+                      aria-invalid={error ? true : undefined}
+                      aria-describedby={
+                        error ? `${rangeId} ${hintId} ${errorId}` : `${rangeId} ${hintId}`
+                      }
+                      className={`min-h-[36px] rounded-[8px] border px-2.5 text-[13px] text-[var(--ink)] ${
+                        error
+                          ? 'border-2 border-[var(--danger-fg)] bg-[var(--danger-bg)]'
+                          : 'border-[var(--border)] bg-[var(--card)]'
+                      } disabled:opacity-60`}
+                    >
+                      <option value="fase_1">Fase 1</option>
+                      <option value="fase_2_plus" disabled>
+                        Fase 2+ (no disponible)
+                      </option>
+                    </select>
+                  ) : (
+                    <input
+                      id={inputId}
+                      type="text"
+                      inputMode={card.kind === 'hour' ? 'numeric' : 'decimal'}
+                      value={values[card.key]}
+                      onChange={(event) => changeValue(card.key, event.target.value)}
+                      disabled={noData}
+                      readOnly={saving}
+                      aria-required
+                      aria-invalid={error ? true : undefined}
+                      aria-describedby={
+                        error ? `${rangeId} ${hintId} ${errorId}` : `${rangeId} ${hintId}`
+                      }
+                      className={`tnum min-h-[36px] w-28 rounded-[8px] border px-2.5 text-right font-mono text-[13.5px] text-[var(--ink)] ${
+                        error
+                          ? 'border-2 border-[var(--danger-fg)] bg-[var(--danger-bg)]'
+                          : 'border-[var(--border)] bg-[var(--card)]'
+                      } disabled:opacity-60`}
+                    />
+                  )}
                   {card.unit && (
                     <span className="text-[12px] text-[var(--ink-muted)]">{card.unit}</span>
                   )}
@@ -389,6 +453,11 @@ export function TrackingSettingsPanel(props: TrackingSettingsPanelProps) {
                 <p id={hintId} className="mt-2.5 mb-0 text-[12px] text-[var(--ink-muted)]">
                   {card.hint}
                 </p>
+                {card.kind === 'gate' && (
+                  <p className="mt-1.5 mb-0 rounded-[6px] bg-[var(--warn-bg)] px-2 py-1 text-[11.5px] text-[var(--warn-fg)]">
+                    La opción Fase 2+ está deshabilitada con nota visible hasta cerrar OQ-E07-2.
+                  </p>
+                )}
                 {error && (
                   <p
                     id={errorId}

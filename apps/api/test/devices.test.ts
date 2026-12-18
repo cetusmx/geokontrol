@@ -7,6 +7,11 @@ import {
   ERROR_CODES,
   type DeviceIntakeRowRequest,
 } from '@geokontrol/core';
+import {
+  VERIFICATION_CAUSES,
+  evaluateVerification,
+  type VerificationEvaluationInput,
+} from '../src/dispositivos/evaluation.js';
 import { normalizeIntakeRow } from '../src/dispositivos/intake.js';
 
 function baseRow(overrides: Partial<DeviceIntakeRowRequest> = {}): DeviceIntakeRowRequest {
@@ -117,5 +122,217 @@ describe('E07-S1 Dispositivos — validación de dominio y contrato', () => {
     ).toBe(true);
     expect(DeviceListQuerySchema.safeParse({ link: 'cualquiera' }).success).toBe(false);
     expect(DeviceListQuerySchema.safeParse({ unitId: 'no-uuid' }).success).toBe(false);
+  });
+});
+
+const NOW = new Date('2026-12-17T16:24:35.000Z');
+const UNIT_ID = '01950000-0000-7000-8000-000000000101';
+const OTHER_UNIT_ID = '01950000-0000-7000-8000-000000000102';
+const DRAFT = {
+  startedAt: new Date('2026-12-17T16:20:00.000Z'),
+  voltageOffV: 12.6,
+  voltageOnV: 14.2,
+  voltageOffSource: 'sitio' as const,
+  voltageOnSource: 'sitio' as const,
+  firmware: '03.27.07.Rev.00',
+  firmwareSource: 'sitio' as const,
+};
+
+function evaluationInput(
+  overrides: Partial<VerificationEvaluationInput> = {},
+): VerificationEvaluationInput {
+  return {
+    now: NOW,
+    cityRadiusKm: 100,
+    center: { lat: 21.10421, lng: -101.62184 },
+    lastSeenAt: new Date(NOW.getTime() - 25_000),
+    lastValidFix: {
+      originTime: new Date(NOW.getTime() - 60_000),
+      unitId: UNIT_ID,
+      lat: 21.1219,
+      lng: -101.6824,
+      valid: true,
+    },
+    draft: DRAFT,
+    ignitionPoints: [
+      { originTime: new Date('2026-12-17T16:22:00.000Z'), ignition: true },
+      { originTime: new Date('2026-12-17T16:21:00.000Z'), ignition: false },
+    ],
+    latestPoint: {
+      originTime: new Date(NOW.getTime() - 10_000),
+      unitId: UNIT_ID,
+      lat: 21.1219,
+      lng: -101.6824,
+      valid: true,
+    },
+    linkedUnitId: UNIT_ID,
+    linkedUnitCode: 'U-01',
+    dayWindow: {
+      from: new Date('2026-12-17T06:00:00.000Z'),
+      to: new Date('2026-12-18T06:00:00.000Z'),
+    },
+    ...overrides,
+  };
+}
+
+describe('E07-S2 evaluación determinista de verificación en sitio', () => {
+  it('siempre devuelve cinco pasos en orden 1..5 con sus claves', () => {
+    const steps = evaluateVerification(evaluationInput());
+    expect(steps.map((step) => step.step)).toEqual([1, 2, 3, 4, 5]);
+    expect(steps.map((step) => step.key)).toEqual([
+      'ultima_conexion',
+      'fix_y_radio',
+      'voltaje',
+      'ignicion',
+      'punto_vinculado',
+    ]);
+  });
+
+  it('aprueba el paso 1 a 119 s y falla a 121 s, con causa de la hoja', () => {
+    const ok = evaluateVerification(
+      evaluationInput({ lastSeenAt: new Date(NOW.getTime() - 119_000) }),
+    )[0]!;
+    expect(ok.status).toBe('aprobado');
+    expect(ok.measured.ageSeconds).toBe(119);
+    expect(ok.probableCause).toBeNull();
+
+    const late = evaluateVerification(
+      evaluationInput({ lastSeenAt: new Date(NOW.getTime() - 121_000) }),
+    )[0]!;
+    expect(late.status).toBe('fallido');
+    expect(late.probableCause).toBe(VERIFICATION_CAUSES.noConnection);
+
+    const missing = evaluateVerification(evaluationInput({ lastSeenAt: null }))[0]!;
+    expect(missing.status).toBe('fallido');
+    expect(missing.probableCause).toContain('No aparece en Traccar');
+  });
+
+  it('evalúa el paso 2 con Haversine y radio configurable, y distingue sin fix', () => {
+    const ok = evaluateVerification(evaluationInput())[1]!;
+    expect(ok.status).toBe('aprobado');
+    expect(Number(ok.measured.distanceKm)).toBeGreaterThan(5);
+    expect(Number(ok.measured.distanceKm)).toBeLessThan(10);
+
+    const far = evaluateVerification(
+      evaluationInput({
+        cityRadiusKm: 100,
+        lastValidFix: {
+          originTime: new Date(NOW.getTime() - 60_000),
+          unitId: UNIT_ID,
+          lat: 22.3,
+          lng: -101.62184,
+          valid: true,
+        },
+      }),
+    )[1]!;
+    expect(far.status).toBe('fallido');
+    expect(far.message).toMatch(/Fix fuera del radio configurable/);
+
+    const noFix = evaluateVerification(evaluationInput({ lastValidFix: null }))[1]!;
+    expect(noFix.status).toBe('fallido');
+    expect(noFix.probableCause).toBe(VERIFICATION_CAUSES.noFix);
+  });
+
+  it('evalúa el paso 3 con lecturas 12 V/24 V, fuera de rango, en 0 o ausentes', () => {
+    const ok12 = evaluateVerification(evaluationInput())[2]!;
+    expect(ok12.status).toBe('aprobado');
+
+    const ok24 = evaluateVerification(
+      evaluationInput({
+        draft: { ...DRAFT, voltageOffV: 24.5, voltageOnV: 27.1 },
+      }),
+    )[2]!;
+    expect(ok24.status).toBe('aprobado');
+
+    const outOfRange = evaluateVerification(
+      evaluationInput({ draft: { ...DRAFT, voltageOffV: 10.8 } }),
+    )[2]!;
+    expect(outOfRange.status).toBe('fallido');
+    expect(outOfRange.probableCause).toBe(VERIFICATION_CAUSES.voltageZero);
+    expect(outOfRange.message).toContain('10.8');
+
+    const zero = evaluateVerification(
+      evaluationInput({ draft: { ...DRAFT, voltageOffV: 0 } }),
+    )[2]!;
+    expect(zero.status).toBe('fallido');
+    expect(zero.probableCause).toContain('Voltaje en 0');
+
+    const pending = evaluateVerification(
+      evaluationInput({ draft: null }),
+    )[2]!;
+    expect(pending.status).toBe('pendiente');
+
+    const missing = evaluateVerification(
+      evaluationInput({
+        draft: { ...DRAFT, voltageOffV: null, voltageOnV: null, firmware: null, firmwareSource: null },
+      }),
+    )[2]!;
+    expect(missing.status).toBe('pendiente');
+
+    const missingFirmware = evaluateVerification(
+      evaluationInput({ draft: { ...DRAFT, firmware: null } }),
+    )[2]!;
+    expect(missingFirmware.status).toBe('fallido');
+  });
+
+  it('evalúa el paso 4 con cambio de ignición posterior a started_at', () => {
+    const ok = evaluateVerification(evaluationInput())[3]!;
+    expect(ok.status).toBe('aprobado');
+
+    const oldChange = evaluateVerification(
+      evaluationInput({ ignitionPoints: [] }),
+    )[3]!;
+    expect(oldChange.status).toBe('fallido');
+    expect(oldChange.probableCause).toBe(VERIFICATION_CAUSES.ignitionInverted);
+
+    const beforeStart = evaluateVerification(
+      evaluationInput({
+        ignitionPoints: [
+          { originTime: new Date('2026-12-17T16:10:00.000Z'), ignition: true },
+          { originTime: new Date('2026-12-17T16:09:00.000Z'), ignition: false },
+        ],
+      }),
+    )[3]!;
+    expect(beforeStart.status).toBe('fallido');
+
+    const pending = evaluateVerification(evaluationInput({ draft: null }))[3]!;
+    expect(pending.status).toBe('pendiente');
+  });
+
+  it('evalúa el paso 5 por unidad, jornada local y reloj UTC ±300 s', () => {
+    const ok = evaluateVerification(evaluationInput())[4]!;
+    expect(ok.status).toBe('aprobado');
+
+    const otherUnit = evaluateVerification(
+      evaluationInput({
+        latestPoint: { ...evaluationInput().latestPoint!, unitId: OTHER_UNIT_ID },
+      }),
+    )[4]!;
+    expect(otherUnit.status).toBe('fallido');
+    expect(otherUnit.probableCause).toContain('Puntos duplicados');
+
+    const skewed = evaluateVerification(
+      evaluationInput({
+        latestPoint: {
+          ...evaluationInput().latestPoint!,
+          originTime: new Date(NOW.getTime() - 301_000),
+        },
+      }),
+    )[4]!;
+    expect(skewed.status).toBe('fallido');
+    expect(skewed.probableCause).toBe(VERIFICATION_CAUSES.clockSkew);
+
+    const outsideDay = evaluateVerification(
+      evaluationInput({
+        latestPoint: {
+          ...evaluationInput().latestPoint!,
+          originTime: new Date('2026-12-17T05:59:00.000Z'),
+        },
+      }),
+    )[4]!;
+    expect(outsideDay.status).toBe('fallido');
+
+    const missing = evaluateVerification(evaluationInput({ latestPoint: null }))[4]!;
+    expect(missing.status).toBe('fallido');
   });
 });

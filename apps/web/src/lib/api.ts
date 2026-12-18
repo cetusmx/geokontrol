@@ -29,6 +29,7 @@ import {
   type CreateUserRequest,
   type CrewAvailability,
   type CustomerSearchResponse,
+  type CreateCorrectionRequest,
   type DeviceConfirmRequest,
   type DeviceDetail,
   type DeviceIntakeBatchResult,
@@ -36,7 +37,13 @@ import {
   type DeviceInventoryResponse,
   type DeviceLinkRequest,
   type DeviceListQuery,
+  type DevicePhotoKind,
+  type DevicePhotoMeta,
   type DeviceReplaceRequest,
+  type DeviceSettings,
+  type DeviceVerification,
+  type SaveReadingsRequest,
+  type SignReviewRequest,
   type UpdateFirmwareRequest,
   type UpdateSimRequest,
   type DispatchBoard,
@@ -1021,5 +1028,91 @@ export const api = {
       method: 'PATCH',
       body: JSON.stringify(body),
     });
+  },
+
+  getDeviceSettings(options?: { signal?: AbortSignal }): Promise<DeviceSettings> {
+    return requestJson<DeviceSettings>('/devices/settings', {
+      method: 'GET',
+      signal: options?.signal,
+    });
+  },
+
+  getDeviceVerification(id: string, options?: { signal?: AbortSignal }): Promise<DeviceVerification> {
+    return requestJson<DeviceVerification>(`/devices/${id}/verification`, {
+      method: 'GET',
+      signal: options?.signal,
+    });
+  },
+
+  startDeviceVerification(id: string): Promise<DeviceVerification> {
+    return requestJson<DeviceVerification>(`/devices/${id}/verification/start`, {
+      method: 'POST',
+    });
+  },
+
+  saveDeviceVerificationReadings(
+    id: string,
+    body: SaveReadingsRequest,
+  ): Promise<DeviceVerification> {
+    return requestJson<DeviceVerification>(`/devices/${id}/verification/readings`, {
+      method: 'PUT',
+      body: JSON.stringify(body),
+    });
+  },
+
+  signDeviceVerification(id: string): Promise<DeviceVerification> {
+    return requestJson<DeviceVerification>(`/devices/${id}/verification/sign`, {
+      method: 'POST',
+    });
+  },
+
+  reviewDeviceVerification(id: string, body: SignReviewRequest): Promise<DeviceVerification> {
+    return requestJson<DeviceVerification>(`/devices/${id}/verification/review`, {
+      method: 'POST',
+      body: JSON.stringify(body),
+    });
+  },
+
+  createDeviceVerificationCorrection(
+    id: string,
+    body: CreateCorrectionRequest,
+  ): Promise<DeviceVerification> {
+    return requestJson<DeviceVerification>(`/devices/${id}/verification/corrections`, {
+      method: 'POST',
+      body: JSON.stringify(body),
+    });
+  },
+
+  uploadDevicePhoto(
+    id: string,
+    kind: DevicePhotoKind,
+    file: Blob & { type: string },
+  ): Promise<DevicePhotoMeta> {
+    return requestJson<DevicePhotoMeta>(`/devices/${id}/photos/${kind}`, {
+      method: 'PUT',
+      headers: { 'Content-Type': file.type },
+      body: file,
+    });
+  },
+
+  async getDevicePhoto(id: string, kind: DevicePhotoKind): Promise<Blob> {
+    const response = await fetch(apiUrl(`/devices/${id}/photos/${kind}`), {
+      method: 'GET',
+      credentials: 'include',
+    });
+    if (!response.ok) {
+      const contentType = response.headers.get('content-type') ?? '';
+      const payload = contentType.includes('application/json') ? await response.json() : null;
+      const envelope: ErrorEnvelope =
+        payload && typeof payload.code === 'string' && typeof payload.message === 'string'
+          ? (payload as ErrorEnvelope)
+          : {
+              code: ERROR_CODES.INTERNAL_ERROR,
+              message: 'No se pudo cargar la foto.',
+            };
+      if (response.status === 401) hooks.onUnauthorized?.();
+      throw new ApiError(response.status, envelope);
+    }
+    return response.blob();
   },
 };

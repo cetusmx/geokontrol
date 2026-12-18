@@ -41,6 +41,10 @@ export interface TelemetryEvent {
   speedKmh: number | null;
   headingDeg: number | null;
   ignition: boolean | null;
+  /** Voltaje del reporte en voltios (AD-71); opcional, nunca cuarentena. */
+  voltageV?: number | null;
+  /** Versión de firmware reportada por el equipo (AD-71); opcional. */
+  firmware?: string | null;
   valid: boolean;
   accuracyM: number | null;
   /** Sobre original, para guardarlo crudo si acaba en cuarentena. */
@@ -185,6 +189,12 @@ export function mapTraccarEnvelope(raw: unknown): EnvelopeMapping {
   const attributes = isRecord(position!.attributes) ? position!.attributes : null;
   const ignition =
     attributes && typeof attributes.ignition === 'boolean' ? attributes.ignition : null;
+  const power = attributes ? asNumber(attributes.power) : null;
+  // `telemetry_points.voltage_v` admite 0..60 V: un atributo ausente o fuera de
+  // rango queda nulo sin cuarentenar el punto (AD-71, OQ-E07-3).
+  const voltageV =
+    power === null || power < 0 || power > 60 ? null : Math.round(power * 100) / 100;
+  const firmware = attributes ? asString(attributes.softwareVersion) : null;
 
   return {
     kind: 'event',
@@ -202,6 +212,8 @@ export function mapTraccarEnvelope(raw: unknown): EnvelopeMapping {
       speedKmh: knots === null || knots < 0 ? null : knotsToKmh(knots),
       headingDeg: course === null ? null : normalizeHeading(course),
       ignition,
+      voltageV,
+      firmware,
       // Un `valid: false` sí es un dato: se guarda y no se descarta.
       valid: position!.valid !== false,
       accuracyM: null,

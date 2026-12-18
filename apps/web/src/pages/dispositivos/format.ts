@@ -1,6 +1,9 @@
 import type { DeviceUnitRef, DeviceVerificationStatus } from '@geokontrol/core';
 import { APP_TIMEZONE, formatDateTime } from '../../lib/datetime.js';
 
+/** Cadencia de refresco de salud mientras la pestaña está visible (30–60 s). */
+export const DEVICES_HEALTH_REFRESH_MS = 45_000;
+
 export function formatAge(seconds: number | null | undefined): string {
   if (seconds === null || seconds === undefined || !Number.isFinite(seconds)) {
     return 'sin dato';

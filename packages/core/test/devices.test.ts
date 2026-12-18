@@ -3,17 +3,25 @@ import {
   DEVICE_INTAKE_REASON_CODES,
   DEVICE_LINK_CLOSE_REASONS,
   DEVICE_LINK_EVENTS,
+  DEVICE_PHOTO_MAX_BYTES,
   DEVICE_SIM_STATUSES,
+  DEVICE_VERIFY_CITY_RADIUS_DEFAULT_KM,
   DeviceConfirmRequestSchema,
   DeviceDetailSchema,
   DeviceInventoryItemSchema,
   DeviceIntakeBatchResultSchema,
   DeviceIntakeRequestSchema,
   DeviceLinkRequestSchema,
+  DevicePhotoParamsSchema,
   DeviceReplaceRequestSchema,
+  DeviceSettingsSchema,
+  DeviceVerificationStepSchema,
   ERROR_CODES,
+  SaveReadingsRequestSchema,
+  SignReviewRequestSchema,
   UpdateFirmwareRequestSchema,
   UpdateSimRequestSchema,
+  UpdateTrackingSettingsRequestSchema,
   isVoltageInRange,
 } from '../src/index.js';
 
@@ -166,5 +174,101 @@ describe('E07 Dispositivos core contract (S1)', () => {
       }).success,
     ).toBe(true);
     expect(ERROR_CODES.DEVICE_TRIP_NOT_ELIGIBLE).toBe('DEVICE_TRIP_NOT_ELIGIBLE');
+  });
+
+  it('defines E07-S2 verification, photo and settings contract schemas', () => {
+    expect(DEVICE_PHOTO_MAX_BYTES).toBe(10485760);
+    expect(DEVICE_VERIFY_CITY_RADIUS_DEFAULT_KM).toBe(100);
+    expect(
+      DeviceVerificationStepSchema.safeParse({
+        step: 1,
+        key: 'ultima_conexion',
+        title: 'Última conexión',
+        status: 'aprobado',
+        measured: { ageSeconds: 25 },
+        probableCause: null,
+        message: 'ok',
+      }).success,
+    ).toBe(true);
+    expect(DeviceVerificationStepSchema.safeParse({ step: 6, key: 'otra' }).success).toBe(false);
+    expect(
+      DevicePhotoParamsSchema.safeParse({ id: ID, kind: 'montaje' }).success,
+    ).toBe(true);
+    expect(DevicePhotoParamsSchema.safeParse({ id: ID, kind: 'otra' }).success).toBe(false);
+    expect(
+      DeviceSettingsSchema.safeParse({
+        dayCloseTime: '20:00',
+        timezone: 'America/Mexico_City',
+        cityRadiusKm: 100,
+        gatePhase: 'fase_1',
+        updatedAt: null,
+        updatedByName: null,
+      }).success,
+    ).toBe(true);
+    expect(
+      DeviceSettingsSchema.safeParse({
+        dayCloseTime: '20:00',
+        timezone: 'America/Mexico_City',
+        cityRadiusKm: 0,
+        gatePhase: 'fase_2_plus',
+        updatedAt: null,
+        updatedByName: null,
+      }).success,
+    ).toBe(false);
+  });
+
+  it('validates readings, review requests and additive admin fields', () => {
+    expect(
+      SaveReadingsRequestSchema.parse({
+        voltageOffV: 12.6,
+        voltageOnV: 14.2,
+        voltageOffSource: 'sitio',
+        voltageOnSource: 'reporte',
+        firmware: ' 03.27.07 ',
+        firmwareSource: 'reporte',
+      }),
+    ).toEqual({
+      voltageOffV: 12.6,
+      voltageOnV: 14.2,
+      voltageOffSource: 'sitio',
+      voltageOnSource: 'reporte',
+      firmware: '03.27.07',
+      firmwareSource: 'reporte',
+    });
+    expect(SaveReadingsRequestSchema.safeParse({ voltageOffV: 61 }).success).toBe(false);
+    expect(
+      SignReviewRequestSchema.safeParse({
+        reviewedByName: '  a.ramirez ',
+        result: 'sin_defectos',
+        defects: [],
+      }).success,
+    ).toBe(true);
+    expect(
+      SignReviewRequestSchema.safeParse({ reviewedByName: '', result: 'con_defectos' }).success,
+    ).toBe(false);
+
+    const base = {
+      corridorWidthM: 500,
+      stopRadiusM: 150,
+      corralonExpectedArrival: '20:00',
+      corralonToleranceMinutes: 90,
+      verdictMinCoverage: 0.8,
+      verdictReconciliationHours: 72,
+    };
+    expect(UpdateTrackingSettingsRequestSchema.safeParse(base).success).toBe(true);
+    expect(
+      UpdateTrackingSettingsRequestSchema.safeParse({
+        ...base,
+        deviceCityRadiusKm: 250,
+        deviceGatePhase: 'fase_2_plus',
+      }).success,
+    ).toBe(true);
+    expect(
+      UpdateTrackingSettingsRequestSchema.safeParse({ ...base, deviceCityRadiusKm: 0 }).success,
+    ).toBe(false);
+    expect(
+      UpdateTrackingSettingsRequestSchema.safeParse({ ...base, deviceGatePhase: 'fase_3' })
+        .success,
+    ).toBe(false);
   });
 });

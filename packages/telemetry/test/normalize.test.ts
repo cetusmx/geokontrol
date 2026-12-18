@@ -149,6 +149,7 @@ describe('normalizeAndStore — escritura única (AD-29, E05-REQ-01, E05-REQ-03)
       true,
       null,
       computeContentHash(localizadorEvent()),
+      null,
     ]);
 
     const touch = callsFor(client, 'UPDATE devices')[0]!;
@@ -156,7 +157,15 @@ describe('normalizeAndStore — escritura única (AD-29, E05-REQ-01, E05-REQ-03)
     // mostraría `reportando` a un equipo mudo.
     expect(touch.sql).toContain('last_seen_at = LEAST(GREATEST(last_seen_at, $2), now())');
     expect(touch.sql).toContain('WHEN $3 THEN LEAST(GREATEST(last_point_at, $2), now())');
-    expect(touch.values).toEqual([DEVICE_ID, new Date('2026-12-11T14:32:10.000Z'), true]);
+    expect(touch.sql).toContain('last_voltage_v');
+    expect(touch.sql).toContain('last_reported_firmware');
+    expect(touch.values).toEqual([
+      DEVICE_ID,
+      new Date('2026-12-11T14:32:10.000Z'),
+      true,
+      null,
+      null,
+    ]);
 
     const cursor = callsFor(client, 'INSERT INTO ingest_cursors')[0]!;
     expect(cursor.sql).toContain('last_swept_at');
@@ -201,6 +210,53 @@ describe('normalizeAndStore — escritura única (AD-29, E05-REQ-01, E05-REQ-03)
     expect(insert.values[9]).toBe(false);
     const touch = callsFor(client, 'UPDATE devices')[0]!;
     expect(touch.values[2]).toBe(false);
+  });
+
+  it('persists voltage_v and projects reported voltage/firmware by origin_time (AD-71)', async () => {
+    const client = createFakeClient([activeDeviceRoute(), acceptedPointRoute()]);
+
+    const result = await normalizeAndStore(
+      client,
+      localizadorEvent({
+        voltageV: 12.6,
+        firmware: '03.27.07.Rev.00',
+      }),
+    );
+
+    expect(result.outcome).toBe('accepted');
+    const insert = callsFor(client, 'INSERT INTO telemetry_points')[0]!;
+    expect(insert.sql).toContain('voltage_v');
+    expect(insert.values.at(-1)).toBe(12.6);
+
+    const touch = callsFor(client, 'UPDATE devices')[0]!;
+    expect(touch.values).toEqual([
+      DEVICE_ID,
+      new Date('2026-12-11T14:32:10.000Z'),
+      true,
+      12.6,
+      '03.27.07.Rev.00',
+    ]);
+    expect(touch.sql).toContain('$2 > last_voltage_at');
+    expect(touch.sql).toContain('$2 > last_reported_firmware_at');
+    expect(touch.sql).toContain("THEN 'reporte'");
+  });
+
+  it('sanitizes out-of-range voltage to null without quarantining the point (AD-71)', async () => {
+    const client = createFakeClient([activeDeviceRoute(), acceptedPointRoute()]);
+    const result = await normalizeAndStore(client, localizadorEvent({ voltageV: 99 }));
+    expect(result.outcome).toBe('accepted');
+    const insert = callsFor(client, 'INSERT INTO telemetry_points')[0]!;
+    expect(insert.values.at(-1)).toBeNull();
+    const touch = callsFor(client, 'UPDATE devices')[0]!;
+    expect(touch.values[3]).toBeNull();
+  });
+
+  it('does not write voltage/firmware for phone points', async () => {
+    const client = createFakeClient([acceptedPointRoute()]);
+    await normalizeAndStore(client, phoneEvent());
+    const insert = callsFor(client, 'INSERT INTO telemetry_points')[0]!;
+    expect(insert.values.at(-1)).toBeNull();
+    expect(callsFor(client, 'UPDATE devices')).toHaveLength(0);
   });
 });
 

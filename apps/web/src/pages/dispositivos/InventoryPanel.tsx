@@ -11,8 +11,10 @@ import { ApiError, api } from '../../lib/api.js';
 import { BatchIntakePanel } from './BatchIntakePanel.js';
 import { DeviceHealthDrawer } from './DeviceHealthDrawer.js';
 import {
+  DEVICES_HEALTH_REFRESH_MS,
   formatAge,
   formatDeviceDate,
+  formatDeviceTimestamp,
   formatUnitLabel,
   verificationLabel,
   verificationTone,
@@ -85,14 +87,31 @@ export function InventoryPanel({ canWrite }: InventoryPanelProps) {
   const [detail, setDetail] = useState<DeviceDetail | null>(null);
   const [detailLoading, setDetailLoading] = useState(false);
   const [detailError, setDetailError] = useState<string | null>(null);
+  const [lastUpdatedAt, setLastUpdatedAt] = useState<string | null>(null);
+  const [refreshing, setRefreshing] = useState(false);
+  const [refreshError, setRefreshError] = useState<string | null>(null);
   const loadSeqRef = useRef(0);
   const detailSeqRef = useRef(0);
+  const selectedIdRef = useRef<string | null>(selectedId);
+  const appliedFiltersRef = useRef<FilterDraft>(appliedFilters);
+  const lastUpdatedAtRef = useRef<string | null>(lastUpdatedAt);
+
+  useEffect(() => {
+    selectedIdRef.current = selectedId;
+  }, [selectedId]);
+  useEffect(() => {
+    appliedFiltersRef.current = appliedFilters;
+  }, [appliedFilters]);
+  useEffect(() => {
+    lastUpdatedAtRef.current = lastUpdatedAt;
+  }, [lastUpdatedAt]);
 
   const loadInventory = useCallback(async (nextFilters: FilterDraft) => {
     const seq = loadSeqRef.current + 1;
     loadSeqRef.current = seq;
     setLoading(true);
     setLoadError(false);
+    setRefreshError(null);
     try {
       const query = toQuery(nextFilters);
       const filtered = Object.keys(query).length > 0;
@@ -108,7 +127,10 @@ export function InventoryPanel({ canWrite }: InventoryPanelProps) {
       } else {
         setAllItems(response.items);
       }
+      setLastUpdatedAt(response.serverTime);
+      lastUpdatedAtRef.current = response.serverTime;
       setLoadError(false);
+      setRefreshError(null);
     } catch {
       if (seq !== loadSeqRef.current) return;
       setLoadError(true);
@@ -116,6 +138,98 @@ export function InventoryPanel({ canWrite }: InventoryPanelProps) {
       if (seq === loadSeqRef.current) setLoading(false);
     }
   }, []);
+
+  const refreshHealth = useCallback(async () => {
+    const seq = loadSeqRef.current + 1;
+    loadSeqRef.current = seq;
+    setRefreshing(true);
+    try {
+      const query = toQuery(appliedFiltersRef.current);
+      const filtered = Object.keys(query).length > 0;
+      const [response, allResponse] = await Promise.all([
+        api.listDevices(query),
+        filtered ? api.listDevices({}) : Promise.resolve(null),
+      ]);
+      if (seq !== loadSeqRef.current) return;
+      setItems(response.items);
+      setTotal(response.total);
+      if (allResponse) {
+        setAllItems(allResponse.items);
+      } else {
+        setAllItems(response.items);
+      }
+      setLastUpdatedAt(response.serverTime);
+      lastUpdatedAtRef.current = response.serverTime;
+      setLoadError(false);
+      setRefreshError(null);
+
+      const detailId = selectedIdRef.current;
+      if (detailId) {
+        const detailSeq = detailSeqRef.current + 1;
+        detailSeqRef.current = detailSeq;
+        try {
+          const nextDetail = await api.getDevice(detailId);
+          if (detailSeq === detailSeqRef.current && selectedIdRef.current === detailId) {
+            setDetail(nextDetail);
+            setDetailError(null);
+          }
+        } catch (err) {
+          if (detailSeq !== detailSeqRef.current) return;
+          if (err instanceof ApiError && err.status === 404) {
+            setDetail(null);
+            setDetailError('El localizador ya no está disponible.');
+          } else {
+            const stamp = formatDeviceTimestamp(lastUpdatedAtRef.current);
+            setRefreshError(
+              `No se pudo actualizar la salud; se muestra la última lectura de las ${stamp}.`,
+            );
+          }
+        }
+      }
+    } catch {
+      if (seq !== loadSeqRef.current) return;
+      const stamp = formatDeviceTimestamp(lastUpdatedAtRef.current);
+      setRefreshError(
+        `No se pudo actualizar la salud; se muestra la última lectura de las ${stamp}.`,
+      );
+    } finally {
+      if (seq === loadSeqRef.current) setRefreshing(false);
+    }
+  }, []);
+
+  // Refresco de 45 s sólo con la pestaña visible; al ocultarse pausa y al
+  // volver a visible relee de inmediato. No crea un SSE nuevo (AD-80).
+  useEffect(() => {
+    let timer: ReturnType<typeof setInterval> | null = null;
+    const stop = () => {
+      if (timer !== null) {
+        clearInterval(timer);
+        timer = null;
+      }
+    };
+    const start = () => {
+      stop();
+      if (document.visibilityState === 'visible') {
+        timer = setInterval(() => {
+          if (document.visibilityState === 'visible') void refreshHealth();
+        }, DEVICES_HEALTH_REFRESH_MS);
+      }
+    };
+    const onVisibilityChange = () => {
+      if (document.visibilityState === 'visible') {
+        start();
+        void refreshHealth();
+      } else {
+        stop();
+      }
+    };
+    start();
+    document.addEventListener('visibilitychange', onVisibilityChange);
+    return () => {
+      stop();
+      document.removeEventListener('visibilitychange', onVisibilityChange);
+    };
+  }, [refreshHealth]);
 
   const loadUnits = useCallback(async () => {
     try {
@@ -279,6 +393,12 @@ export function InventoryPanel({ canWrite }: InventoryPanelProps) {
             <p className="mt-0.5 mb-0 text-[12.5px] text-[var(--ink-muted)]">
               {items === null ? 'Cargando localizadores…' : `${total} ${total === 1 ? 'localizador' : 'localizadores'}`}
             </p>
+            {lastUpdatedAt && (
+              <p className="tnum mt-0.5 mb-0 text-[11.5px] text-[var(--ink-muted)]">
+                Actualizado {formatDeviceTimestamp(lastUpdatedAt)} · refresco cada 45 s mientras la pestaña está visible
+                {refreshing ? ' · Actualizando salud…' : ''}
+              </p>
+            )}
           </div>
           {canWrite && (items === null || items.length > 0) && (
             <button
@@ -404,6 +524,22 @@ export function InventoryPanel({ canWrite }: InventoryPanelProps) {
               type="button"
               className="gk-focus rounded-[8px] border border-[var(--border)] bg-[var(--card)] px-2.5 py-1 text-[12px] font-semibold text-[var(--ink)]"
               onClick={() => void loadInventory(appliedFilters)}
+            >
+              Reintentar
+            </button>
+          </div>
+        )}
+
+        {refreshError && (
+          <div
+            role="status"
+            className="mt-3 flex flex-wrap items-center justify-between gap-2 rounded-[8px] border border-[var(--border)] bg-[var(--warn-bg)] px-3 py-2 text-[13px] text-[var(--warn-fg)]"
+          >
+            <span>{refreshError}</span>
+            <button
+              type="button"
+              className="gk-focus rounded-[8px] border border-[var(--border)] bg-[var(--card)] px-2.5 py-1 text-[12px] font-semibold text-[var(--ink)]"
+              onClick={() => void refreshHealth()}
             >
               Reintentar
             </button>
@@ -626,6 +762,9 @@ export function InventoryPanel({ canWrite }: InventoryPanelProps) {
               canWrite={canWrite}
               units={units}
               allDevices={allItems}
+              serverTime={lastUpdatedAt}
+              refreshing={refreshing}
+              onRefresh={() => void refreshHealth()}
               onClose={clearSelection}
               onMutated={handleMutated}
             />

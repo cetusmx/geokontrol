@@ -10,6 +10,8 @@ import {
   type DeviceLinkCloseReason,
   type DeviceLinkEvent,
   type DeviceLinkRecord,
+  type DevicePhotoKind,
+  type DevicePhotoMeta,
   type DeviceReadingSource,
   type DeviceSimStatus,
   type DeviceUnitRef,
@@ -397,9 +399,76 @@ function mapInstallation(row: DeviceBaseRow): DeviceInstallationSummary | null {
   };
 }
 
+export type DevicePhotosByKind = Record<DevicePhotoKind, DevicePhotoMeta | null>;
+
+interface DevicePhotoRow {
+  device_id: string;
+  installation_id: string;
+  kind: string;
+  media_type: string;
+  byte_size: number;
+  sha256: Buffer;
+  uploaded_by: string;
+  uploaded_by_name: string;
+  uploaded_at: Date;
+  locked_at: Date | null;
+}
+
+function mapDevicePhotoMeta(row: DevicePhotoRow): DevicePhotoMeta {
+  const kind = row.kind as DevicePhotoKind;
+  return {
+    deviceId: row.device_id,
+    installationId: row.installation_id,
+    kind,
+    mediaType: row.media_type,
+    byteSize: row.byte_size,
+    sha256Hex: Buffer.from(row.sha256).toString('hex'),
+    uploadedById: row.uploaded_by,
+    uploadedByName: row.uploaded_by_name,
+    uploadedAt: isoRequired(row.uploaded_at),
+    lockedAt: iso(row.locked_at),
+    url: `/api/v1/devices/${row.device_id}/photos/${kind}`,
+  };
+}
+
+export function emptyPhotos(): DevicePhotosByKind {
+  return { montaje: null, fusible: null };
+}
+
+export async function loadDevicePhotosWithDb(
+  db: Queryable,
+  deviceIds: string[],
+): Promise<Map<string, DevicePhotosByKind>> {
+  const result = new Map<string, DevicePhotosByKind>();
+  if (deviceIds.length === 0) return result;
+  const res = await db.query<DevicePhotoRow>(
+    `SELECT p.device_id,
+            p.installation_id,
+            p.kind,
+            p.media_type,
+            p.byte_size,
+            p.sha256,
+            p.uploaded_by,
+            u.full_name AS uploaded_by_name,
+            p.uploaded_at,
+            p.locked_at
+       FROM device_installation_photos p
+       JOIN users u ON u.id = p.uploaded_by
+      WHERE p.device_id = ANY($1::uuid[])`,
+    [deviceIds],
+  );
+  for (const row of res.rows) {
+    const entry = result.get(row.device_id) ?? emptyPhotos();
+    entry[row.kind as DevicePhotoKind] = mapDevicePhotoMeta(row);
+    result.set(row.device_id, entry);
+  }
+  return result;
+}
+
 function mapInventoryItem(
   row: DeviceBaseRow,
   link: DeviceLinkRecord | null,
+  photos: DevicePhotosByKind,
   now: Date,
 ): DeviceInventoryItem {
   return {
@@ -423,7 +492,7 @@ function mapInventoryItem(
     unitReporting: mapUnitReporting(row, now),
     verificationStatus: mapVerificationStatus(row),
     installation: mapInstallation(row),
-    photos: { montaje: null, fusible: null },
+    photos,
   };
 }
 
@@ -488,11 +557,17 @@ export async function listDevicesWithDb(
       ORDER BY d.is_active DESC, u.code ASC NULLS LAST, d.imei ASC`,
     params,
   );
-  const links = await loadActiveLinksForDevices(
-    db,
-    res.rows.map((row) => row.id),
+  const deviceIds = res.rows.map((row) => row.id);
+  const links = await loadActiveLinksForDevices(db, deviceIds);
+  const photos = await loadDevicePhotosWithDb(db, deviceIds);
+  const items = res.rows.map((row) =>
+    mapInventoryItem(
+      row,
+      links.get(row.id) ?? null,
+      photos.get(row.id) ?? emptyPhotos(),
+      now,
+    ),
   );
-  const items = res.rows.map((row) => mapInventoryItem(row, links.get(row.id) ?? null, now));
   return {
     items,
     total: items.length,
@@ -562,7 +637,13 @@ export async function loadDeviceDetailWithDb(
     [deviceId],
   );
 
-  const item = mapInventoryItem(row, activeLink, now);
+  const photos = await loadDevicePhotosWithDb(db, [deviceId]);
+  const item = mapInventoryItem(
+    row,
+    activeLink,
+    photos.get(deviceId) ?? emptyPhotos(),
+    now,
+  );
   return {
     ...item,
     linksHistory: linksRes.rows.map(mapLinkRow),
@@ -582,6 +663,29 @@ export async function loadDeviceDetailWithDb(
       changedAt: isoRequired(change.changed_at),
     })),
   };
+}
+
+export async function loadInventoryItemWithDb(
+  db: Queryable,
+  deviceId: string,
+  now: Date,
+): Promise<DeviceInventoryItem | null> {
+  const res = await db.query<DeviceBaseRow>(
+    `${DEVICE_BASE_SELECT}
+      WHERE d.id = $1
+      LIMIT 1`,
+    [deviceId],
+  );
+  const row = res.rows[0];
+  if (!row) return null;
+  const activeLink = await loadActiveLinkForDevice(db, deviceId);
+  const photos = await loadDevicePhotosWithDb(db, [deviceId]);
+  return mapInventoryItem(
+    row,
+    activeLink,
+    photos.get(deviceId) ?? emptyPhotos(),
+    now,
+  );
 }
 
 export type DeviceTransactionClient = PoolClient;

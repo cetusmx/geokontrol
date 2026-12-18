@@ -7,6 +7,7 @@ import type {
   FuelUnitOption,
 } from '@geokontrol/core';
 import { ApiError, api, formatApiError } from '../../lib/api.js';
+import { AuthenticatedPhoto } from './AuthenticatedPhoto.js';
 import {
   formatAge,
   formatDeviceDate,
@@ -25,6 +26,9 @@ interface DeviceHealthDrawerProps {
   canWrite: boolean;
   units: FuelUnitOption[];
   allDevices: DeviceInventoryItem[];
+  serverTime?: string | null;
+  refreshing?: boolean;
+  onRefresh?: () => void;
   onClose: () => void;
   onMutated: (detail: DeviceDetail, message: string) => void | Promise<void>;
 }
@@ -68,6 +72,9 @@ export function DeviceHealthDrawer({
   canWrite,
   units,
   allDevices,
+  serverTime,
+  refreshing = false,
+  onRefresh,
   onClose,
   onMutated,
 }: DeviceHealthDrawerProps) {
@@ -304,14 +311,32 @@ export function DeviceHealthDrawer({
             )}
           </div>
         </div>
-        <button
-          type="button"
-          className="gk-focus rounded-[8px] border border-[var(--border)] bg-[var(--card)] px-2.5 py-1 text-[12.5px] font-semibold"
-          onClick={onClose}
-        >
-          Cerrar
-        </button>
+        <div className="flex flex-wrap items-center gap-2">
+          {onRefresh && (
+            <button
+              type="button"
+              className="gk-focus rounded-[8px] border border-[var(--border)] bg-[var(--card)] px-2.5 py-1 text-[12.5px] font-semibold"
+              onClick={onRefresh}
+            >
+              Actualizar ahora
+            </button>
+          )}
+          <button
+            type="button"
+            className="gk-focus rounded-[8px] border border-[var(--border)] bg-[var(--card)] px-2.5 py-1 text-[12.5px] font-semibold"
+            onClick={onClose}
+          >
+            Cerrar
+          </button>
+        </div>
       </div>
+
+      {serverTime && (
+        <p className="tnum mt-1 mb-0 text-[11.5px] text-[var(--ink-muted)]">
+          Actualizado {formatDeviceTimestamp(serverTime)} · refresco cada 45 s mientras la pestaña está visible
+          {refreshing ? ' · Actualizando salud…' : ''}
+        </p>
+      )}
 
       {banner && (
         <div
@@ -586,11 +611,30 @@ export function DeviceHealthDrawer({
                     ? formatDeviceTimestamp(device.installation.reviewedAt)
                     : 'sin revisión'}
                 </div>
+                <div>
+                  Instalación: {formatDeviceTimestamp(device.installation.installedAt)}
+                  {device.installation.reviewedAt
+                    ? ` · Revisión: ${formatDeviceTimestamp(device.installation.reviewedAt)}`
+                    : ''}
+                </div>
               </>
             ) : (
               <div>Sin instalación firmada.</div>
             )}
-            <div>Sin foto registrada.</div>
+            <div className="mt-1 grid gap-2 sm:grid-cols-2">
+              <AuthenticatedPhoto
+                deviceId={device.id}
+                imei={device.imei}
+                kind="montaje"
+                meta={device.photos.montaje}
+              />
+              <AuthenticatedPhoto
+                deviceId={device.id}
+                imei={device.imei}
+                kind="fusible"
+                meta={device.photos.fusible}
+              />
+            </div>
             {activeUnit && activeUnit.isActive && device.isActive ? (
               <Link
                 to={`/dispositivos/verificacion/${device.id}`}

@@ -56,6 +56,13 @@ function sanitizeAccuracy(value: number | null): number | null {
   return Math.min(Math.round(value), MAX_ACCURACY_M);
 }
 
+/** `voltage_v` es `NUMERIC(5,2)` con `CHECK 0..60`; fuera de rango es nulo. */
+function sanitizeVoltage(value: number | null | undefined): number | null {
+  if (value === null || value === undefined || !Number.isFinite(value)) return null;
+  if (value < 0 || value > 60) return null;
+  return Math.round(value * 100) / 100;
+}
+
 export type StoreOutcome = 'accepted' | 'duplicated' | 'quarantined';
 
 export interface StoreResult {
@@ -291,12 +298,14 @@ export async function normalizeAndStore(
   const valid = isPointValid(event);
   const contentHash = computeContentHash(event);
 
+  const voltageV = sanitizeVoltage(event.voltageV);
   const inserted = await client.query<{ id: string }>(
     `INSERT INTO telemetry_points (
        unit_id, device_id, source, origin_time, lat, lng,
-       speed_kmh, heading_deg, ignition, valid, accuracy_m, content_hash
+       speed_kmh, heading_deg, ignition, valid, accuracy_m, content_hash,
+       voltage_v
      )
-     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)
+     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)
      ON CONFLICT ON CONSTRAINT telemetry_points_content_key DO NOTHING
      RETURNING id`,
     [
@@ -314,11 +323,19 @@ export async function normalizeAndStore(
       // columna y convertir el punto en un 5xx que Traccar reintenta sin fin.
       sanitizeAccuracy(event.accuracyM),
       contentHash,
+      voltageV,
     ],
   );
 
   if (deviceId !== null) {
-    await touchDevice(client, deviceId, event.originTime, valid);
+    await touchDevice(
+      client,
+      deviceId,
+      event.originTime,
+      valid,
+      voltageV,
+      event.firmware ?? null,
+    );
     await upsertCursor(client, deviceId, event.originTime);
   }
 
@@ -414,7 +431,13 @@ async function touchDevice(
   deviceId: string,
   originTime: Date,
   valid: boolean,
+  voltageV: number | null,
+  firmware: string | null,
 ): Promise<void> {
+  // La proyección de voltaje y firmware reportado avanza sólo si el punto es
+  // más nuevo por `origin_time` que lo ya proyectado (AD-71). Un punto atrasado
+  // actualiza `last_seen_at` con la misma regla, pero no pisa el último voltaje
+  // ni la sugerencia de firmware.
   await client.query(
     `UPDATE devices
         SET last_seen_at = LEAST(GREATEST(last_seen_at, $2), now()),
@@ -422,9 +445,39 @@ async function touchDevice(
               WHEN $3 THEN LEAST(GREATEST(last_point_at, $2), now())
               ELSE last_point_at
             END,
+            last_voltage_v = CASE
+              WHEN $4::numeric IS NOT NULL
+               AND (last_voltage_at IS NULL OR $2 > last_voltage_at)
+              THEN $4::numeric
+              ELSE last_voltage_v
+            END,
+            last_voltage_at = CASE
+              WHEN $4::numeric IS NOT NULL
+               AND (last_voltage_at IS NULL OR $2 > last_voltage_at)
+              THEN LEAST($2, now())
+              ELSE last_voltage_at
+            END,
+            last_voltage_source = CASE
+              WHEN $4::numeric IS NOT NULL
+               AND (last_voltage_at IS NULL OR $2 > last_voltage_at)
+              THEN 'reporte'
+              ELSE last_voltage_source
+            END,
+            last_reported_firmware = CASE
+              WHEN $5::text IS NOT NULL
+               AND (last_reported_firmware_at IS NULL OR $2 > last_reported_firmware_at)
+              THEN $5::text
+              ELSE last_reported_firmware
+            END,
+            last_reported_firmware_at = CASE
+              WHEN $5::text IS NOT NULL
+               AND (last_reported_firmware_at IS NULL OR $2 > last_reported_firmware_at)
+              THEN LEAST($2, now())
+              ELSE last_reported_firmware_at
+            END,
             updated_at = now()
       WHERE id = $1`,
-    [deviceId, originTime, valid],
+    [deviceId, originTime, valid, voltageV, firmware],
   );
 }
 

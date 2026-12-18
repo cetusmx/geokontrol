@@ -404,3 +404,15 @@
 - source_plan: `_bmad-output/initiative-geokontrol/tickets/epic-dispositivos/tickets/story-alta-por-lote-vinculo-y-repuesto-plan.md`
   summary: Endurecer la reversión de `infra/migrations/202612170004_dispositivos_intake_schema.sql` si se ejecuta sobre una base con filas de lote que violan los checks originales; el `down` re-agrega las constraints como `NOT VALID` para no fallar con tablas append-only y un rollback completo con datos requiere archivar o limpiar `device_intake_rows`.
   evidence: `device_intake_rows` tiene trigger append-only y el lote parcial persiste filas rechazadas con captura manual sin confirmar y variante `otra`; la reversión no puede normalizar esas filas sin borrar auditoría.
+
+- source_plan: `_bmad-output/initiative-geokontrol/tickets/epic-dispositivos/tickets/story-salud-del-dispositivo-verificacion-en-sitio-y-evidencia-plan.md`
+  summary: Confirmar en la prueba de humo de E05 contra la versión fijada de Traccar el nombre exacto de los atributos de voltaje y firmware (`attributes.power` y `attributes.softwareVersion`, OQ-E07-3).
+  evidence: E07-S2 dejó la costura aditiva de E05 (mapeo opcional sin cuarentena, `telemetry_points.voltage_v`, proyección `last_voltage_*`/`last_reported_firmware*` por `origin_time`) y el supuesto de OQ-E07-3 documentado en la historia; si la prueba de humo confirma otro nombre solo cambia el mapeo en `packages/telemetry/src/traccar.ts` sin tocar el contrato de E07.
+
+- source_plan: `_bmad-output/initiative-geokontrol/tickets/epic-dispositivos/tickets/story-salud-del-dispositivo-verificacion-en-sitio-y-evidencia-plan.md`
+  summary: Mantener `fase_2_plus` deshabilitada en `TrackingSettingsPanel.tsx` con nota visible hasta que el dueño cierre la definición de la tanda Fase 2+ (OQ-E07-2); el backend conserva el campo y la respuesta defensiva.
+  evidence: Decisión del dueño del 2026-12-17 incorporada en AD-76 y E07-S2; la opción queda visible pero deshabilitada en el panel de parámetros y el endpoint `PUT /api/v1/admin/seguimiento/parametros` sigue aceptando el valor para cuando se cierre la pregunta.
+
+- source_plan: `_bmad-output/initiative-geokontrol/tickets/epic-dispositivos/tickets/story-salud-del-dispositivo-verificacion-en-sitio-y-evidencia-plan.md`
+  summary: E07-S2 entregó salud con refresco de 45 s, verificación/fotos/firma/revisión y la extensión aditiva de parámetros; quedan fuera por diseño las pestañas Línea diaria y Puerta Fase 1 (E07-S3/S4) y la señal de defectos de la puerta se queda en los datos `device_reviews`/`device_review_defects` listos para S4.
+  evidence: El alcance de S2 excluye job de línea diaria, escalamientos, acuse, puerta Fase 1 y fixture; el inventario ya sirve fotos reales y la verificación/revisión firmadas quedan inmutables por API y triggers.

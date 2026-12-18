@@ -32,6 +32,8 @@ const DEFAULTS = {
   corralonToleranceMinutes: 90,
   verdictMinCoverage: 0.8,
   verdictReconciliationHours: 72,
+  deviceCityRadiusKm: 100,
+  deviceGatePhase: 'fase_1' as const,
 } as const;
 
 interface CorralonRow {
@@ -52,6 +54,8 @@ interface TrackingSettingsRow {
   corralon_tolerance_minutes: number | string | null;
   verdict_min_coverage: number | string | null;
   verdict_reconciliation_hours: number | string | null;
+  device_city_radius_km?: number | string | null;
+  device_gate_phase?: string | null;
   telemetry_settings_updated_at: Date | null;
   updated_by_name?: string | null;
 }
@@ -95,6 +99,11 @@ function mapSettings(row: TrackingSettingsRow | undefined): AdminTrackingSetting
     verdictReconciliationHours: Number(
       row.verdict_reconciliation_hours ?? DEFAULTS.verdictReconciliationHours,
     ),
+    deviceCityRadiusKm: Number(
+      row.device_city_radius_km ?? DEFAULTS.deviceCityRadiusKm,
+    ),
+    deviceGatePhase:
+      row.device_gate_phase === 'fase_2_plus' ? 'fase_2_plus' : DEFAULTS.deviceGatePhase,
     updatedAt: row.telemetry_settings_updated_at
       ? iso(row.telemetry_settings_updated_at)
       : null,
@@ -130,6 +139,8 @@ async function loadTracking(client: DbClient): Promise<AdminTracking> {
             c.corralon_tolerance_minutes,
             c.verdict_min_coverage,
             c.verdict_reconciliation_hours,
+            c.device_city_radius_km,
+            c.device_gate_phase,
             c.telemetry_settings_updated_at,
             a.full_name AS updated_by_name
        FROM company_settings c
@@ -295,6 +306,8 @@ export async function adminTrackingRoutes(
         corralonToleranceMinutes,
         verdictMinCoverage,
         verdictReconciliationHours,
+        deviceCityRadiusKm = null,
+        deviceGatePhase = null,
       } = request.body;
 
       return withTransaction(options.pool, async (client) => {
@@ -308,9 +321,11 @@ export async function adminTrackingRoutes(
              verdict_min_coverage,
              verdict_reconciliation_hours,
              telemetry_settings_updated_by,
-             telemetry_settings_updated_at
+             telemetry_settings_updated_at,
+             device_city_radius_km,
+             device_gate_phase
            )
-           VALUES (1, $1, $2, $3::time, $4, $5, $6, $7, now())
+           VALUES (1, $1, $2, $3::time, $4, $5, $6, $7, now(), COALESCE($8, 100), COALESCE($9, 'fase_1'))
            ON CONFLICT (id) DO UPDATE SET
              telemetry_corridor_width_m = EXCLUDED.telemetry_corridor_width_m,
              telemetry_stop_radius_m = EXCLUDED.telemetry_stop_radius_m,
@@ -318,6 +333,8 @@ export async function adminTrackingRoutes(
              corralon_tolerance_minutes = EXCLUDED.corralon_tolerance_minutes,
              verdict_min_coverage = EXCLUDED.verdict_min_coverage,
              verdict_reconciliation_hours = EXCLUDED.verdict_reconciliation_hours,
+             device_city_radius_km = COALESCE($8, company_settings.device_city_radius_km),
+             device_gate_phase = COALESCE($9, company_settings.device_gate_phase),
              telemetry_settings_updated_by = EXCLUDED.telemetry_settings_updated_by,
              telemetry_settings_updated_at = now()
            RETURNING telemetry_corridor_width_m,
@@ -326,6 +343,8 @@ export async function adminTrackingRoutes(
                      corralon_tolerance_minutes,
                      verdict_min_coverage,
                      verdict_reconciliation_hours,
+                     device_city_radius_km,
+                     device_gate_phase,
                      telemetry_settings_updated_at`,
           [
             corridorWidthM,
@@ -335,6 +354,8 @@ export async function adminTrackingRoutes(
             verdictMinCoverage,
             verdictReconciliationHours,
             actor.id,
+            deviceCityRadiusKm,
+            deviceGatePhase,
           ],
         );
         return mapSettings({ ...result.rows[0]!, updated_by_name: actor.fullName });

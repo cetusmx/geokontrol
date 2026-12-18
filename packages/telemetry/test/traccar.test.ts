@@ -133,6 +133,39 @@ describe('mapTraccarEnvelope (E05-REQ-01, E05-REQ-02, E05-REQ-05, E05-REQ-09)', 
     expect(mapped.event.speedKmh).toBeNull();
     expect(mapped.event.headingDeg).toBeNull();
     expect(mapped.event.ignition).toBeNull();
+    // Los atributos de voltaje y firmware son opcionales y faltantes = null.
+    expect(mapped.event.voltageV).toBeNull();
+    expect(mapped.event.firmware).toBeNull();
+  });
+
+  it('maps optional attributes.power and softwareVersion without quarantining (AD-71)', () => {
+    const payload = fixtureCopy();
+    payload.position.attributes = {
+      ignition: true,
+      power: 12.6,
+      softwareVersion: ' 03.27.07.Rev.00 ',
+    };
+    const mapped = mapTraccarEnvelope(payload);
+    expect(mapped.kind).toBe('event');
+    if (mapped.kind !== 'event') throw new Error('expected an event');
+    expect(mapped.event.voltageV).toBe(12.6);
+    expect(mapped.event.firmware).toBe('03.27.07.Rev.00');
+
+    const stringPower = fixtureCopy();
+    stringPower.position.attributes = { power: '24.1', softwareVersion: '' };
+    const mappedString = mapTraccarEnvelope(stringPower);
+    expect(mappedString.kind).toBe('event');
+    if (mappedString.kind !== 'event') throw new Error('expected an event');
+    expect(mappedString.event.voltageV).toBe(24.1);
+    expect(mappedString.event.firmware).toBeNull();
+
+    const outOfRange = fixtureCopy();
+    outOfRange.position.attributes = { power: 99, softwareVersion: 'x' };
+    const mappedOut = mapTraccarEnvelope(outOfRange);
+    expect(mappedOut.kind).toBe('event');
+    if (mappedOut.kind !== 'event') throw new Error('expected an event');
+    expect(mappedOut.event.voltageV).toBeNull();
+    expect(mappedOut.event.firmware).toBe('x');
   });
 
   it('maps a negative speed to null instead of breaking the speed_kmh CHECK', () => {

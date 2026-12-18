@@ -1546,7 +1546,11 @@ export const TraccarForwardedPositionSchema = z
         course: z.number().nullable().optional(),
         valid: z.boolean().optional(),
         attributes: z
-          .object({ ignition: z.boolean().nullable().optional() })
+          .object({
+            ignition: z.boolean().nullable().optional(),
+            power: z.union([z.number(), z.string()]).nullable().optional(),
+            softwareVersion: z.string().nullable().optional(),
+          })
           .loose()
           .nullable()
           .optional(),
@@ -2031,6 +2035,10 @@ export type AdminCorralon = z.infer<typeof AdminCorralonSchema>;
  * Con `updatedAt` y `updatedByName` nulos la fila la sembró la instalación y la
  * tarjeta dice «sin cambios desde la instalación».
  */
+export const DEVICE_GATE_PHASES = ['fase_1', 'fase_2_plus'] as const;
+export type DeviceGatePhase = (typeof DEVICE_GATE_PHASES)[number];
+export const DeviceGatePhaseSchema = z.enum(DEVICE_GATE_PHASES);
+
 export const AdminTrackingSettingsSchema = z.object({
   corridorWidthM: z.number().int(),
   stopRadiusM: z.number().int(),
@@ -2039,6 +2047,10 @@ export const AdminTrackingSettingsSchema = z.object({
   corralonToleranceMinutes: z.number().int(),
   verdictMinCoverage: z.number(),
   verdictReconciliationHours: z.number().int(),
+  /** Radio configurable alrededor del centro para el paso 2 de verificación (AD-76). */
+  deviceCityRadiusKm: z.number().int(),
+  /** Fase vigente de la puerta entre fases (AD-76). */
+  deviceGatePhase: DeviceGatePhaseSchema,
   updatedAt: z.string().nullable(),
   updatedByName: z.string().nullable(),
 });
@@ -2098,11 +2110,13 @@ export type UpdateCorralonRequest = z.infer<typeof UpdateCorralonRequestSchema>;
  * backend la guarda en `TIME` y la devuelve con `to_char`.
  */
 const TrackingArrivalSchema = z
-  .string({ error: 'La hora esperada del corralón debe tener formato HH:MM.' })
+  .string({
+    error: 'La hora de cierre de jornada (hora esperada del corralón) debe tener formato HH:MM.',
+  })
   .trim()
   .regex(
     /^([01]\d|2[0-3]):[0-5]\d$/,
-    'La hora esperada del corralón debe tener formato HH:MM, de 00:00 a 23:59.',
+    'La hora de cierre de jornada (hora esperada del corralón) debe tener formato HH:MM, de 00:00 a 23:59.',
   );
 
 /**
@@ -2132,6 +2146,10 @@ export const UpdateTrackingSettingsRequestSchema = z
       1,
       720,
     ),
+    // Campos aditivos de E07 (AD-76): opcionales; si faltan, la ruta conserva
+    // el valor vigente y nunca los inventa desde el cuerpo.
+    deviceCityRadiusKm: trackingIntSchema('El radio de ciudad', 1, 1000).optional(),
+    deviceGatePhase: DeviceGatePhaseSchema.optional(),
   })
   .strict();
 export type UpdateTrackingSettingsRequest = z.infer<typeof UpdateTrackingSettingsRequestSchema>;
@@ -2501,3 +2519,258 @@ export const UpdateSimRequestSchema = z
   })
   .strict();
 export type UpdateSimRequest = z.infer<typeof UpdateSimRequestSchema>;
+
+/* ------------------------------------------------------------------ *
+ * Dispositivos (E07-S2: salud, verificación en sitio y evidencia)
+ * ------------------------------------------------------------------ */
+
+export const DEVICE_VERIFY_LAST_SEEN_MAX_AGE_SECONDS = 120;
+export const DEVICE_VERIFY_CITY_RADIUS_DEFAULT_KM = 100;
+export const DEVICE_VERIFY_CITY_RADIUS_MIN_KM = 1;
+export const DEVICE_VERIFY_CITY_RADIUS_MAX_KM = 1000;
+export const DEVICE_VERIFY_STEP5_CLOCK_TOLERANCE_SECONDS = 300;
+export const DEVICE_PHOTO_MAX_BYTES = 10485760;
+export const DEVICE_PHOTO_MEDIA_TYPES = ['image/jpeg', 'image/png', 'image/webp'] as const;
+export type DevicePhotoMediaType = (typeof DEVICE_PHOTO_MEDIA_TYPES)[number];
+
+export const DEVICE_STEP_STATUSES = ['aprobado', 'fallido', 'pendiente'] as const;
+export type DeviceStepStatus = (typeof DEVICE_STEP_STATUSES)[number];
+export const DeviceStepStatusSchema = z.enum(DEVICE_STEP_STATUSES);
+
+export const DEVICE_STEP_KEYS = [
+  'ultima_conexion',
+  'fix_y_radio',
+  'voltaje',
+  'ignicion',
+  'punto_vinculado',
+] as const;
+export type DeviceStepKey = (typeof DEVICE_STEP_KEYS)[number];
+export const DeviceStepKeySchema = z.enum(DEVICE_STEP_KEYS);
+
+export const DEVICE_PHOTO_MEDIA_TYPE_SCHEMA = z.enum(DEVICE_PHOTO_MEDIA_TYPES);
+
+export const DeviceVerificationStepSchema = z.object({
+  step: z.union([z.literal(1), z.literal(2), z.literal(3), z.literal(4), z.literal(5)]),
+  key: DeviceStepKeySchema,
+  title: z.string(),
+  status: DeviceStepStatusSchema,
+  measured: z.record(z.string(), z.unknown()),
+  probableCause: z.string().nullable(),
+  message: z.string(),
+});
+export type DeviceVerificationStep = z.infer<typeof DeviceVerificationStepSchema>;
+
+export const DeviceSettingsSchema = z.object({
+  dayCloseTime: z
+    .string()
+    .regex(/^([01]\d|2[0-3]):[0-5]\d$/, 'La hora de cierre debe tener formato HH:MM.'),
+  timezone: z.string(),
+  cityRadiusKm: z
+    .number()
+    .int()
+    .min(DEVICE_VERIFY_CITY_RADIUS_MIN_KM)
+    .max(DEVICE_VERIFY_CITY_RADIUS_MAX_KM),
+  gatePhase: DeviceGatePhaseSchema,
+  updatedAt: z.string().nullable(),
+  updatedByName: z.string().nullable(),
+});
+export type DeviceSettings = z.infer<typeof DeviceSettingsSchema>;
+
+export const DeviceVerificationLastReportSchema = z.object({
+  voltageV: z.number().nullable(),
+  voltageAt: z.string().nullable(),
+  voltageSource: DeviceReadingSourceSchema.nullable(),
+  firmware: z.string().nullable(),
+  firmwareAt: z.string().nullable(),
+});
+export type DeviceVerificationLastReport = z.infer<typeof DeviceVerificationLastReportSchema>;
+
+export const DeviceInstallationDraftSchema = z.object({
+  id: z.string().uuid(),
+  deviceId: z.string().uuid(),
+  unitId: z.string().uuid(),
+  startedAt: z.string(),
+  startedBy: DeviceActorRefSchema,
+  voltageOffV: z.number().nullable(),
+  voltageOnV: z.number().nullable(),
+  voltageOffSource: DeviceReadingSourceSchema.nullable(),
+  voltageOnSource: DeviceReadingSourceSchema.nullable(),
+  firmware: z.string().nullable(),
+  firmwareSource: DeviceReadingSourceSchema.nullable(),
+  readingsRecordedBy: DeviceActorRefSchema.nullable(),
+  readingsRecordedAt: z.string().nullable(),
+});
+export type DeviceInstallationDraft = z.infer<typeof DeviceInstallationDraftSchema>;
+
+const nullableVoltageInput = z
+  .number({ error: 'La lectura de voltaje debe ser un número entre 0 y 60 V.' })
+  .min(0, 'La lectura de voltaje debe estar entre 0 y 60 V.')
+  .max(60, 'La lectura de voltaje debe estar entre 0 y 60 V.')
+  .nullable()
+  .optional()
+  .transform((value) => value ?? null);
+
+const nullableReadingSourceInput = DeviceReadingSourceSchema.nullable()
+  .optional()
+  .transform((value) => value ?? null);
+
+const nullableFirmwareInput = z
+  .string()
+  .trim()
+  .max(100, 'La versión de firmware no puede exceder 100 caracteres.')
+  .nullable()
+  .optional()
+  .transform((value) => (value === undefined || value === null || value === '' ? null : value));
+
+export const SaveReadingsRequestSchema = z
+  .object({
+    voltageOffV: nullableVoltageInput,
+    voltageOnV: nullableVoltageInput,
+    voltageOffSource: nullableReadingSourceInput,
+    voltageOnSource: nullableReadingSourceInput,
+    firmware: nullableFirmwareInput,
+    firmwareSource: nullableReadingSourceInput,
+  })
+  .strict();
+export type SaveReadingsRequest = z.infer<typeof SaveReadingsRequestSchema>;
+
+export const DeviceInstallationSignatureSchema = z.object({
+  id: z.string().uuid(),
+  deviceId: z.string().uuid(),
+  unitId: z.string().uuid(),
+  installedById: z.string().uuid(),
+  installedByName: z.string(),
+  installedAt: z.string(),
+  localDate: z.string(),
+  firmware: z.string(),
+  voltageOffV: z.number(),
+  voltageOnV: z.number(),
+  voltageOffSource: DeviceReadingSourceSchema,
+  voltageOnSource: DeviceReadingSourceSchema,
+  stepEvaluation: z.array(DeviceVerificationStepSchema),
+  photos: z.object({
+    montaje: DevicePhotoMetaSchema.nullable(),
+    fusible: DevicePhotoMetaSchema.nullable(),
+  }),
+});
+export type DeviceInstallationSignature = z.infer<typeof DeviceInstallationSignatureSchema>;
+
+export const DEVICE_REVIEW_RESULTS = ['sin_defectos', 'con_defectos'] as const;
+export type DeviceReviewResult = (typeof DEVICE_REVIEW_RESULTS)[number];
+export const DeviceReviewResultSchema = z.enum(DEVICE_REVIEW_RESULTS);
+
+export const DEVICE_DEFECT_STATUSES = ['sin_corregir', 'corregido'] as const;
+export type DeviceDefectStatus = (typeof DEVICE_DEFECT_STATUSES)[number];
+export const DeviceDefectStatusSchema = z.enum(DEVICE_DEFECT_STATUSES);
+
+export const DEVICE_DEFECT_PHASES = ['revision_dia', 'posterior'] as const;
+export type DeviceDefectPhase = (typeof DEVICE_DEFECT_PHASES)[number];
+export const DeviceDefectPhaseSchema = z.enum(DEVICE_DEFECT_PHASES);
+
+export const DeviceReviewDefectSchema = z.object({
+  id: z.string().uuid(),
+  phase: DeviceDefectPhaseSchema,
+  description: z.string(),
+  correction: z.string().nullable(),
+  status: DeviceDefectStatusSchema,
+  recordedBy: DeviceActorRefSchema,
+  recordedAt: z.string(),
+  correctedBy: DeviceActorRefSchema.nullable(),
+  correctedAt: z.string().nullable(),
+});
+export type DeviceReviewDefect = z.infer<typeof DeviceReviewDefectSchema>;
+
+export const DeviceReviewSnapshotSchema = z.object({
+  lastSeenAt: z.string().nullable(),
+  lastSeenAgeSeconds: z.number().int().nonnegative().nullable(),
+  voltageV: z.number().nullable(),
+  voltageAt: z.string().nullable(),
+  ignitionCurrent: z.boolean().nullable(),
+  ignitionOnAt: z.string().nullable(),
+  ignitionOffAt: z.string().nullable(),
+  speedKmh: z.number().nullable(),
+});
+export type DeviceReviewSnapshot = z.infer<typeof DeviceReviewSnapshotSchema>;
+
+export const DeviceReviewSchema = z.object({
+  id: z.string().uuid(),
+  reviewedByName: z.string(),
+  recordedBy: DeviceActorRefSchema,
+  result: DeviceReviewResultSchema,
+  signedAt: z.string(),
+  localDate: z.string(),
+  reviewSnapshot: DeviceReviewSnapshotSchema,
+  defects: z.array(DeviceReviewDefectSchema),
+});
+export type DeviceReview = z.infer<typeof DeviceReviewSchema>;
+
+export const DeviceVerificationSchema = z.object({
+  device: DeviceInventoryItemSchema,
+  serverTime: z.string(),
+  status: DeviceVerificationStatusSchema,
+  eligible: z.boolean(),
+  ineligibleReason: z.string().nullable(),
+  settings: z.object({
+    dayCloseTime: z.string(),
+    timezone: z.string(),
+    cityRadiusKm: z.number().int(),
+  }),
+  lastReport: DeviceVerificationLastReportSchema,
+  steps: z.array(DeviceVerificationStepSchema),
+  draft: DeviceInstallationDraftSchema.nullable(),
+  installation: DeviceInstallationSignatureSchema.nullable(),
+  review: DeviceReviewSchema.nullable(),
+});
+export type DeviceVerification = z.infer<typeof DeviceVerificationSchema>;
+
+export const SignReviewDefectRequestSchema = z
+  .object({
+    description: z
+      .string()
+      .trim()
+      .min(1, 'Describe el defecto detectado.')
+      .max(500, 'El defecto no puede exceder 500 caracteres.'),
+    correction: z
+      .string()
+      .trim()
+      .min(1, 'Describe la corrección aplicada.')
+      .max(500, 'La corrección no puede exceder 500 caracteres.'),
+    status: DeviceDefectStatusSchema,
+  })
+  .strict();
+export type SignReviewDefectRequest = z.infer<typeof SignReviewDefectRequestSchema>;
+
+export const SignReviewRequestSchema = z
+  .object({
+    reviewedByName: z
+      .string()
+      .trim()
+      .min(1, 'Ingresa el nombre de quien revisó.')
+      .max(150, 'El nombre del revisor no puede exceder 150 caracteres.'),
+    result: DeviceReviewResultSchema,
+    defects: z.array(SignReviewDefectRequestSchema).max(50).optional().default([]),
+  })
+  .strict();
+export type SignReviewRequest = z.infer<typeof SignReviewRequestSchema>;
+
+export const CreateCorrectionRequestSchema = z
+  .object({
+    description: z
+      .string()
+      .trim()
+      .min(1, 'Describe el defecto detectado.')
+      .max(500, 'El defecto no puede exceder 500 caracteres.'),
+    correction: z
+      .string()
+      .trim()
+      .min(1, 'Describe la corrección aplicada.')
+      .max(500, 'La corrección no puede exceder 500 caracteres.'),
+  })
+  .strict();
+export type CreateCorrectionRequest = z.infer<typeof CreateCorrectionRequestSchema>;
+
+export const DevicePhotoParamsSchema = z.object({
+  id: z.string().uuid(),
+  kind: DevicePhotoKindSchema,
+});
+export type DevicePhotoParams = z.infer<typeof DevicePhotoParamsSchema>;

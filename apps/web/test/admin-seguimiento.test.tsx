@@ -24,6 +24,8 @@ function makeSettings(overrides: Partial<AdminTrackingSettings> = {}): AdminTrac
     corralonToleranceMinutes: 90,
     verdictMinCoverage: 0.8,
     verdictReconciliationHours: 72,
+    deviceCityRadiusKm: 100,
+    deviceGatePhase: 'fase_1',
     updatedAt: null,
     updatedByName: null,
     ...overrides,
@@ -417,6 +419,8 @@ describe('E09-S4 corralón y parámetros del seguimiento (web)', () => {
       corralonToleranceMinutes: 45,
       verdictMinCoverage: 0.95,
       verdictReconciliationHours: 72,
+      deviceCityRadiusKm: 100,
+      deviceGatePhase: 'fase_1',
     });
   });
 
@@ -488,7 +492,9 @@ describe('E09-S4 corralón y parámetros del seguimiento (web)', () => {
     const user = userEvent.setup();
     renderPage();
 
-    const hour = await screen.findByLabelText('Hora esperada en el corralón *');
+    const hour = await screen.findByLabelText(
+      'Hora de cierre de jornada y hora esperada del corralón *',
+    );
     await waitFor(() => expect(hour).toHaveValue('20:00'));
     const coverage = screen.getByLabelText('Cobertura mínima del viaje *');
 
@@ -499,7 +505,7 @@ describe('E09-S4 corralón y parámetros del seguimiento (web)', () => {
     await user.click(screen.getByRole('button', { name: 'Guardar parámetros' }));
 
     await screen.findByText(
-      'La hora esperada del corralón debe tener formato HH:MM, de 00:00 a 23:59.',
+      'La hora de cierre de jornada (hora esperada del corralón) debe tener formato HH:MM, de 00:00 a 23:59.',
     );
     expect(
       screen.getByText('La cobertura mínima debe estar entre 0.0001 y 1.'),
@@ -564,5 +570,37 @@ describe('E09-S4 corralón y parámetros del seguimiento (web)', () => {
     expect(mock.trackingGets()).toHaveLength(1);
     expect(screen.getByLabelText('Nombre del corralón *')).toHaveValue('Patio Editado');
     expect(screen.getByText('Corralón configurado')).toBeInTheDocument();
+  });
+
+  it('expone radio de ciudad y fase con Fase 2+ deshabilitada por OQ-E07-2 y rótulo de hora de cierre', async () => {
+    const mock = setupFetch({
+      tracking: makeTracking({
+        settings: makeSettings({ deviceCityRadiusKm: 180, deviceGatePhase: 'fase_1' }),
+      }),
+    });
+
+    const user = userEvent.setup();
+    renderPage();
+
+    await screen.findByText('Parámetros del seguimiento');
+    const radius = await screen.findByLabelText('Radio de ciudad para verificación *');
+    await waitFor(() => expect(radius).toHaveValue('180'));
+    expect(
+      screen.getByLabelText('Hora de cierre de jornada y hora esperada del corralón *'),
+    ).toBeInTheDocument();
+    expect(screen.getByLabelText('Fase de la puerta *')).toHaveValue('fase_1');
+    const phaseTwo = screen.getByRole('option', { name: /Fase 2\+/ });
+    expect(phaseTwo).toBeDisabled();
+    expect(screen.getAllByText(/OQ-E07-2/).length).toBeGreaterThan(0);
+
+    await user.clear(radius);
+    await user.type(radius, '250');
+    await user.click(screen.getByRole('button', { name: 'Guardar parámetros' }));
+    await screen.findByText(/Parámetros del seguimiento guardados/);
+    const put = mock.puts().find((call) => call.url.endsWith('/admin/seguimiento/parametros'));
+    expect(put?.body).toMatchObject({
+      deviceCityRadiusKm: 250,
+      deviceGatePhase: 'fase_1',
+    });
   });
 });

@@ -4,6 +4,7 @@ import { ROLE_LABELS } from '@geokontrol/core';
 import { useAuth } from '../../auth/AuthContext.js';
 import { ThemeToggle } from '../../components/ThemeToggle.js';
 import { InventoryPanel } from './InventoryPanel.js';
+import { VerificationPage } from './VerificationPage.js';
 
 const TABS = [
   { id: 'inventario', label: 'Inventario', path: '/dispositivos' },
@@ -123,22 +124,10 @@ export function DispositivosPage() {
             >
               Volver a Inventario
             </Link>
-            <div>
-              <p className="m-0 text-[11px] font-bold uppercase tracking-wide text-[var(--ink-muted)]">
-                Dispositivos · Verificación en sitio
-              </p>
-              <h1 className="m-0 text-[22px] font-bold tracking-[-0.02em]">
-                Verificación en sitio ·{' '}
-                <span className="font-mono text-[19px]">{params.deviceId ?? ''}</span>
-              </h1>
-              <p className="mt-1 mb-0 max-w-[82ch] text-[13px] text-[var(--ink-muted)]">
-                Cinco comprobaciones en orden, dos fotos obligatorias de montaje y fusible y
-                revisión del mismo día por una segunda persona.
-              </p>
-            </div>
-            <section className="rounded-[12px] border border-[var(--border)] bg-[var(--card)] p-4 text-[13px] text-[var(--ink-muted)]">
-              La verificación en sitio se habilita en una historia posterior de Dispositivos.
-            </section>
+            <VerificationPage
+              deviceId={params.deviceId ?? ''}
+              canWrite={canWrite}
+            />
           </>
         ) : (
           <>

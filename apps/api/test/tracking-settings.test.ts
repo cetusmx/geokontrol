@@ -42,6 +42,8 @@ interface CompanyRecord {
   corralon_tolerance_minutes: number;
   verdict_min_coverage: number;
   verdict_reconciliation_hours: number;
+  device_city_radius_km?: number;
+  device_gate_phase?: 'fase_1' | 'fase_2_plus';
   telemetry_settings_updated_by: string | null;
   telemetry_settings_updated_at: Date | null;
   stop_service_minutes: number;
@@ -267,6 +269,14 @@ function createTrackingPool() {
         corralon_tolerance_minutes: Number(params[3]),
         verdict_min_coverage: Number(params[4]),
         verdict_reconciliation_hours: Number(params[5]),
+        device_city_radius_km:
+          params[7] === null || params[7] === undefined
+            ? (company?.device_city_radius_km ?? 100)
+            : Number(params[7]),
+        device_gate_phase:
+          params[8] === null || params[8] === undefined
+            ? (company?.device_gate_phase ?? 'fase_1')
+            : (String(params[8]) as 'fase_1' | 'fase_2_plus'),
         telemetry_settings_updated_by: String(params[6]),
         telemetry_settings_updated_at: new Date(),
         stop_service_minutes: company?.stop_service_minutes ?? 15,
@@ -355,6 +365,8 @@ function seedCompany(
     corralon_tolerance_minutes: overrides.corralon_tolerance_minutes ?? 90,
     verdict_min_coverage: overrides.verdict_min_coverage ?? 0.8,
     verdict_reconciliation_hours: overrides.verdict_reconciliation_hours ?? 72,
+    device_city_radius_km: overrides.device_city_radius_km ?? 100,
+    device_gate_phase: overrides.device_gate_phase ?? 'fase_1',
     telemetry_settings_updated_by: overrides.telemetry_settings_updated_by ?? null,
     telemetry_settings_updated_at: overrides.telemetry_settings_updated_at ?? null,
     stop_service_minutes: overrides.stop_service_minutes ?? 15,
@@ -456,6 +468,8 @@ describe('E09-S4 corralón y parámetros del seguimiento (doble de Pool)', () =>
         corralonToleranceMinutes: 90,
         verdictMinCoverage: 0.8,
         verdictReconciliationHours: 72,
+        deviceCityRadiusKm: 100,
+        deviceGatePhase: 'fase_1',
         // Sin autor ni hora: la tarjeta dirá «sin cambios desde la instalación».
         updatedAt: null,
         updatedByName: null,
@@ -694,6 +708,8 @@ describe('E09-S4 corralón y parámetros del seguimiento (doble de Pool)', () =>
         corralonToleranceMinutes: 90,
         verdictMinCoverage: 0.8,
         verdictReconciliationHours: 72,
+        deviceCityRadiusKm: 100,
+        deviceGatePhase: 'fase_1',
         updatedAt: null,
         updatedByName: null,
       },
@@ -841,6 +857,67 @@ describe('E09-S4 corralón y parámetros del seguimiento (doble de Pool)', () =>
     expect(name.json().code).toBe('VALIDATION_ERROR');
     expect(name.json().fields.name).toBeTruthy();
     expect(JSON.stringify(name.json())).not.toMatch(/geofences_kind_name_uidx/);
+
+    await ctx.app.close();
+  });
+
+  it('guarda radio y fase aditivos y conserva el vigente cuando se omiten (AD-76)', async () => {
+    const ctx: Ctx = await setup();
+    seedCompany(ctx.pool);
+    const base = {
+      corridorWidthM: 500,
+      stopRadiusM: 150,
+      corralonExpectedArrival: '20:00',
+      corralonToleranceMinutes: 90,
+      verdictMinCoverage: 0.8,
+      verdictReconciliationHours: 72,
+    };
+
+    const saved = await ctx.app.inject({
+      method: 'PUT',
+      url: PARAMS_URL,
+      cookies: ctx.adminCookie,
+      payload: { ...base, deviceCityRadiusKm: 250, deviceGatePhase: 'fase_2_plus' },
+    });
+    expect(saved.statusCode, JSON.stringify(saved.json())).toBe(200);
+    expect(saved.json()).toMatchObject({
+      deviceCityRadiusKm: 250,
+      deviceGatePhase: 'fase_2_plus',
+      updatedByName: 'Roberto Seguimiento',
+    });
+
+    const omitted = await ctx.app.inject({
+      method: 'PUT',
+      url: PARAMS_URL,
+      cookies: ctx.adminCookie,
+      payload: base,
+    });
+    expect(omitted.statusCode, JSON.stringify(omitted.json())).toBe(200);
+    expect(omitted.json()).toMatchObject({
+      deviceCityRadiusKm: 250,
+      deviceGatePhase: 'fase_2_plus',
+    });
+    expect(ctx.pool.getCompany()).toMatchObject({
+      device_city_radius_km: 250,
+      device_gate_phase: 'fase_2_plus',
+    });
+
+    for (const payload of [
+      { ...base, deviceCityRadiusKm: 0 },
+      { ...base, deviceCityRadiusKm: 1001 },
+      { ...base, deviceCityGatePhase: 'fase_3' },
+      { ...base, deviceGatePhase: 'fase_3' },
+      { ...base, extraDevice: true },
+    ]) {
+      const invalid = await ctx.app.inject({
+        method: 'PUT',
+        url: PARAMS_URL,
+        cookies: ctx.adminCookie,
+        payload,
+      });
+      expect(invalid.statusCode, JSON.stringify(payload)).toBe(400);
+      expect(invalid.json().code).toBe('VALIDATION_ERROR');
+    }
 
     await ctx.app.close();
   });
