@@ -3,7 +3,7 @@ title: 'Línea diaria de equipos sin reporte y escalamiento'
 type: feature
 ticket: '3'
 created: '2026-12-18'
-status: built
+status: done
 baseline_revision: '1c3b411f7a5dcb9cac106c24351c83ac5baa8aba'
 route: 'full'
 route_source: 'auto'
