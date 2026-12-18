@@ -386,7 +386,7 @@
   evidence: La compuerta dura (`E08-OQ-02`) exige puntos del localizador, eventos de geocerca y versión de ruta vigente de un viaje completo capturado en la puerta Fase 1 de E07; hoy solo hay dobles deterministas y la integración PostgreSQL con datos sintéticos. El bloque `fuel` completo queda en 8.2 y la reconciliación, congelamiento por componentes y API por rango para E06 en 8.3; la ruta positiva de `E08-REQ-26` espera el contrato de E03.
 
 - source_plan: `_bmad-output/initiative-geokontrol/tickets/epic-planeado-contra-real/tickets/story-viajes-no-comparables-reconciliacion-y-base-para-e06-plan.md`
-  summary: E08-S3 quedó construida en `built` con la API por rango para E06; el informe mensual, la banda KR-2.1 y la comparación multi-periodo siguen fuera de E08 y corresponden a `E06`, y el cierre de E08 en `done` sigue sujeto a la compuerta de traza real de E07 Fase 1 ya registrada.
+  summary: E08-S3 quedó construida y cerrada en `done` (`a009d5b`) con la API por rango para E06; el informe mensual, la banda KR-2.1 y la comparación multi-periodo siguen fuera de E08 y corresponden a `E06`, y el cierre de E08 en `done` sigue sujeto a la compuerta de traza real de E07 Fase 1 ya registrada.
   evidence: El alcance de la historia excluye expresamente el informe mensual y la comparación multi-periodo; `GET /api/v1/analysis/summaries` entrega los resúmenes materializados y su congelamiento para que E06 agregue sin recalcular. La compuerta dura de E07 Fase 1 sigue pendiente para 8.1/E08.
 
 - source_plan: `_bmad-output/initiative-geokontrol/tickets/epic-planeado-contra-real/tickets/story-viajes-no-comparables-reconciliacion-y-base-para-e06-plan.md`

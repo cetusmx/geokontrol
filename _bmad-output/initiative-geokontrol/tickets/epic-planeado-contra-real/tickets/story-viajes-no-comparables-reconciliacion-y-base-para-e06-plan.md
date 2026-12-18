@@ -3,7 +3,7 @@ title: 'Viajes no comparables, reconciliación y base para E06'
 type: feature
 ticket: '3'
 created: '2026-12-17'
-status: built
+status: done
 baseline_revision: '2f822a91a9e5ef5d1b80f1eed497c15b2d2ad5b9'
 route: full
 route_source: auto
