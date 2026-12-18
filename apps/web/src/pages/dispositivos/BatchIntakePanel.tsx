@@ -87,6 +87,11 @@ export function BatchIntakePanel({ units, onClose, onCompleted }: BatchIntakePan
       prev.map((row) => {
         if (row.key !== key) return row;
         const next = { ...row, ...patch };
+        if ('imeiSource' in patch || 'iccidSource' in patch) {
+          const stillManual =
+            next.imeiSource === 'manual' || next.iccidSource === 'manual';
+          if (!stillManual) next.manualConfirmed = false;
+        }
         if (row.result?.status === 'rechazada' && !('result' in patch)) {
           next.result = null;
         }
@@ -96,17 +101,23 @@ export function BatchIntakePanel({ units, onClose, onCompleted }: BatchIntakePan
   };
 
   const addRow = () => {
-    setRows((prev) => [...prev, emptyDraft()]);
-    setTimeout(() => firstInputRef.current?.focus(), 0);
+    if (rows.length >= 100) return;
+    const nextRow = emptyDraft();
+    setRows((prev) => [...prev, nextRow]);
+    setTimeout(() => document.getElementById(`intake-imei-${nextRow.key}`)?.focus(), 0);
   };
 
   const removeRow = (key: number) => {
     setRows((prev) => prev.filter((row) => row.key !== key));
   };
 
+  const pendingRows = rows.filter(
+    (row) => row.result === null || row.result.status === 'rechazada',
+  );
+
   const hasUnsubmittedData = rows.some(
     (row) =>
-      !row.result &&
+      (!row.result || row.result.status === 'rechazada') &&
       (row.imei.trim() !== '' ||
         row.iccid.trim() !== '' ||
         row.firmware.trim() !== '' ||
@@ -120,6 +131,7 @@ export function BatchIntakePanel({ units, onClose, onCompleted }: BatchIntakePan
   );
 
   const handleCancel = () => {
+    if (submitting) return;
     if (!hasUnsubmittedData) {
       onClose();
       return;
@@ -133,12 +145,13 @@ export function BatchIntakePanel({ units, onClose, onCompleted }: BatchIntakePan
 
   const handleSubmit = async (event: FormEvent) => {
     event.preventDefault();
-    if (rows.length === 0 || submitting) return;
+    if (pendingRows.length === 0 || submitting) return;
+    const submittedRows = pendingRows;
     setSubmitting(true);
     setSubmitted(true);
     setBanner(null);
     setCancelWarning(false);
-    const requestRows: DeviceIntakeRowRequest[] = rows.map((row) => ({
+    const requestRows: DeviceIntakeRowRequest[] = submittedRows.map((row) => ({
       imei: row.imei,
       iccid: row.iccid,
       imeiCaptureSource: row.imeiSource,
@@ -154,8 +167,12 @@ export function BatchIntakePanel({ units, onClose, onCompleted }: BatchIntakePan
       const response = await api.createDeviceIntakeBatch({ rows: requestRows });
       const resultByIndex = new Map(response.rows.map((row) => [row.rowIndex, row]));
       setRows((prev) =>
-        prev.map((row, index) => {
-          const result = resultByIndex.get(index) ?? null;
+        prev.map((row) => {
+          const submittedIndex = submittedRows.findIndex(
+            (submittedRow) => submittedRow.key === row.key,
+          );
+          if (submittedIndex === -1) return row;
+          const result = resultByIndex.get(submittedIndex) ?? null;
           if (!result) return row;
           return { ...row, result };
         }),
@@ -194,9 +211,9 @@ export function BatchIntakePanel({ units, onClose, onCompleted }: BatchIntakePan
         <div className="flex flex-wrap items-center gap-2">
           <button
             type="button"
-            className="gk-focus rounded-[8px] border border-[var(--border)] bg-[var(--card)] px-3 py-1.5 text-[13px] font-semibold"
+            className="gk-focus rounded-[8px] border border-[var(--border)] bg-[var(--card)] px-3 py-1.5 text-[13px] font-semibold disabled:opacity-50"
             onClick={addRow}
-            disabled={submitting}
+            disabled={submitting || rows.length >= 100}
           >
             Agregar fila
           </button>
@@ -204,14 +221,15 @@ export function BatchIntakePanel({ units, onClose, onCompleted }: BatchIntakePan
             type="submit"
             form="batch-intake-form"
             className="gk-focus rounded-[8px] bg-[var(--primary)] px-3 py-1.5 text-[13px] font-semibold text-[var(--primary-fg)] disabled:opacity-50"
-            disabled={submitting || rows.length === 0}
+            disabled={submitting || pendingRows.length === 0}
           >
             {submitting ? 'Registrando lote…' : 'Registrar lote'}
           </button>
           <button
             type="button"
-            className="gk-focus rounded-[8px] border border-[var(--border)] bg-[var(--card)] px-3 py-1.5 text-[13px] font-semibold"
+            className="gk-focus rounded-[8px] border border-[var(--border)] bg-[var(--card)] px-3 py-1.5 text-[13px] font-semibold disabled:opacity-50"
             onClick={handleCancel}
+            disabled={submitting}
           >
             Cancelar
           </button>

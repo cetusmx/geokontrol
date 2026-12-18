@@ -1,5 +1,5 @@
 import type { DeviceUnitRef, DeviceVerificationStatus } from '@geokontrol/core';
-import { formatDateTime } from '../../lib/datetime.js';
+import { APP_TIMEZONE, formatDateTime } from '../../lib/datetime.js';
 
 export function formatAge(seconds: number | null | undefined): string {
   if (seconds === null || seconds === undefined || !Number.isFinite(seconds)) {
@@ -25,6 +25,8 @@ export function formatDeviceDate(iso: string | null | undefined): string {
 
 export function formatDeviceTimestamp(iso: string | null | undefined): string {
   if (!iso) return 'sin dato';
+  const date = new Date(iso);
+  if (Number.isNaN(date.getTime())) return 'sin dato';
   return new Intl.DateTimeFormat('es-MX', {
     day: '2-digit',
     month: 'short',
@@ -32,8 +34,8 @@ export function formatDeviceTimestamp(iso: string | null | undefined): string {
     minute: '2-digit',
     second: '2-digit',
     hourCycle: 'h23',
-    timeZone: 'America/Mexico_City',
-  }).format(new Date(iso));
+    timeZone: APP_TIMEZONE,
+  }).format(date);
 }
 
 export function formatUnitLabel(unit: DeviceUnitRef): string {

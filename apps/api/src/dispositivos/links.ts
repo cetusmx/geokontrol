@@ -115,6 +115,34 @@ async function detailAfterMutation(client: PoolClient, deviceId: string) {
   return detail;
 }
 
+function isDeadlock(err: unknown): boolean {
+  return (
+    typeof err === 'object' &&
+    err !== null &&
+    (err as { code?: unknown }).code === '40P01'
+  );
+}
+
+/** Reintenta una transacción de vínculo si PostgreSQL elige abortar por deadlock. */
+async function withLinkTransaction<T>(
+  pool: Pool,
+  fn: (client: PoolClient) => Promise<T>,
+): Promise<T> {
+  for (let attempt = 0; attempt < 3; attempt += 1) {
+    try {
+      return await withTransaction(pool, fn);
+    } catch (err) {
+      if (isDeadlock(err) && attempt < 2) continue;
+      throw err;
+    }
+  }
+  throw new AppError(
+    409,
+    ERROR_CODES.DEVICE_CONFIRMATION_REQUIRED,
+    'No se pudo completar el vínculo por concurrencia; intenta de nuevo.',
+  );
+}
+
 export async function linkDevice(
   pool: Pool,
   actor: AuthUser,
@@ -123,7 +151,7 @@ export async function linkDevice(
 ) {
   const id = deviceId.toLowerCase();
   const targetUnitId = request.unitId.toLowerCase();
-  return withTransaction(pool, async (client) => {
+  return withLinkTransaction(pool, async (client) => {
     const device = await lockDevice(client, id);
     if (!device.is_active) {
       throw new AppError(409, ERROR_CODES.DEVICE_INACTIVE, 'El localizador está inactivo.');
@@ -182,7 +210,7 @@ export async function replaceDevice(
 ) {
   const oldId = deviceId.toLowerCase();
   const replacementId = request.replacementDeviceId.toLowerCase();
-  return withTransaction(pool, async (client) => {
+  return withLinkTransaction(pool, async (client) => {
     const oldDevice = await lockDevice(client, oldId);
     if (!oldDevice.is_active) {
       throw new AppError(409, ERROR_CODES.DEVICE_INACTIVE, 'El localizador está inactivo.');

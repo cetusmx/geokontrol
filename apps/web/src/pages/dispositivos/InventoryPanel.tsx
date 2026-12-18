@@ -70,6 +70,7 @@ function simTone(status: string): 'ok' | 'warn' | 'danger' {
 export function InventoryPanel({ canWrite }: InventoryPanelProps) {
   const [searchParams, setSearchParams] = useSearchParams();
   const [items, setItems] = useState<DeviceInventoryItem[] | null>(null);
+  const [allItems, setAllItems] = useState<DeviceInventoryItem[]>([]);
   const [total, setTotal] = useState(0);
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState(false);
@@ -93,10 +94,20 @@ export function InventoryPanel({ canWrite }: InventoryPanelProps) {
     setLoading(true);
     setLoadError(false);
     try {
-      const response = await api.listDevices(toQuery(nextFilters));
+      const query = toQuery(nextFilters);
+      const filtered = Object.keys(query).length > 0;
+      const [response, allResponse] = await Promise.all([
+        api.listDevices(query),
+        filtered ? api.listDevices({}) : Promise.resolve(null),
+      ]);
       if (seq !== loadSeqRef.current) return;
       setItems(response.items);
       setTotal(response.total);
+      if (allResponse) {
+        setAllItems(allResponse.items);
+      } else {
+        setAllItems(response.items);
+      }
       setLoadError(false);
     } catch {
       if (seq !== loadSeqRef.current) return;
@@ -123,6 +134,7 @@ export function InventoryPanel({ canWrite }: InventoryPanelProps) {
   const loadDetail = useCallback(async (id: string) => {
     const seq = detailSeqRef.current + 1;
     detailSeqRef.current = seq;
+    setDetail(null);
     setDetailLoading(true);
     setDetailError(null);
     try {
@@ -606,13 +618,14 @@ export function InventoryPanel({ canWrite }: InventoryPanelProps) {
           </div>
         )}
 
-        {detail && (
+        {detail && detail.id === selectedId && (
           <div className="mt-3">
             <DeviceHealthDrawer
+              key={detail.id}
               device={detail}
               canWrite={canWrite}
               units={units}
-              allDevices={items ?? []}
+              allDevices={allItems}
               onClose={clearSelection}
               onMutated={handleMutated}
             />

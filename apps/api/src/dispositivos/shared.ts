@@ -447,9 +447,10 @@ export async function listDevicesWithDb(
 
   const search = query.search?.trim();
   if (search) {
-    const like = `%${search}%`;
-    const p = push(like);
-    conditions.push(`(d.imei ILIKE ${p} OR COALESCE(d.iccid, '') ILIKE ${p})`);
+    const p = push(search);
+    conditions.push(
+      `(strpos(lower(d.imei), lower(${p})) > 0 OR strpos(lower(COALESCE(d.iccid, '')), lower(${p})) > 0)`,
+    );
   }
   const unitId = query.unitId?.toLowerCase();
   if (unitId) conditions.push(`d.unit_id = ${push(unitId)}`);

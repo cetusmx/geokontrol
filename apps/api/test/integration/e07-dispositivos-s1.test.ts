@@ -147,6 +147,28 @@ describe.skipIf(!TEST_DB_URL)(
       expect(missing.statusCode).toBe(404);
       expect(missing.json().code).toBe('DEVICE_NOT_FOUND');
 
+      const ownerMissing = await app.inject({
+        method: 'GET',
+        url: '/api/v1/devices/00000000-0000-7000-8000-000000000099',
+        cookies: ownerAuth(),
+      });
+      expect(ownerMissing.statusCode).toBe(404);
+      for (const cookies of [vendorAuth(), adminAuth()]) {
+        const detailForbidden = await app.inject({
+          method: 'GET',
+          url: '/api/v1/devices/00000000-0000-7000-8000-000000000099',
+          cookies,
+        });
+        expect(detailForbidden.statusCode).toBe(403);
+        const writeForbidden = await app.inject({
+          method: 'POST',
+          url: '/api/v1/devices/00000000-0000-7000-8000-000000000099/link',
+          cookies,
+          payload: { unitId: '00000000-0000-7000-8000-000000000098', confirm: true },
+        });
+        expect(writeForbidden.statusCode).toBe(403);
+      }
+
       const ownerWrite = await app.inject({
         method: 'POST',
         url: '/api/v1/devices/intake-batches',
@@ -552,6 +574,38 @@ describe.skipIf(!TEST_DB_URL)(
       expect((search.json() as DeviceInventoryResponse).items.map((item) => item.id)).toEqual([
         deviceLinkedId,
       ]);
+
+      const searchByIccid = await app.inject({
+        method: 'GET',
+        url: `/api/v1/devices?search=${row0.iccid}`,
+        cookies: supervisorAuth(),
+      });
+      expect((searchByIccid.json() as DeviceInventoryResponse).items.map((item) => item.id)).toEqual([
+        deviceLinkedId,
+      ]);
+
+      const wildcardLiteral = await app.inject({
+        method: 'GET',
+        url: '/api/v1/devices?search=%25',
+        cookies: supervisorAuth(),
+      });
+      expect((wildcardLiteral.json() as DeviceInventoryResponse).total).toBe(0);
+
+      const linkedOnly = await app.inject({
+        method: 'GET',
+        url: '/api/v1/devices?link=con_unidad',
+        cookies: supervisorAuth(),
+      });
+      expect((linkedOnly.json() as DeviceInventoryResponse).items.map((item) => item.id)).toEqual([
+        deviceLinkedId,
+      ]);
+
+      const activeOnly = await app.inject({
+        method: 'GET',
+        url: '/api/v1/devices?status=activo',
+        cookies: supervisorAuth(),
+      });
+      expect((activeOnly.json() as DeviceInventoryResponse).total).toBe(3);
 
       const filteredVerification = await app.inject({
         method: 'GET',

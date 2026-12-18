@@ -157,8 +157,17 @@ export function DeviceHealthDrawer({
       const oldImei = device.imei;
       const unitLabel = currentUnit ? formatUnitPlain(currentUnit) : '';
       const replacementImei = selectedReplacement?.imei ?? '';
-      await api.replaceDevice(device.id, { replacementDeviceId: replaceId, confirm: true });
-      const updated = await api.getDevice(replaceId);
+      const oldDetail = await api.replaceDevice(device.id, {
+        replacementDeviceId: replaceId,
+        confirm: true,
+      });
+      let updated = oldDetail;
+      try {
+        updated = await api.getDevice(replaceId);
+      } catch {
+        // La mutación ya quedó confirmada; el refresco del inventario conserva
+        // el resultado aunque falle la lectura de la ficha nueva.
+      }
       const message = `Repuesto en ${unitLabel}: localizador ${replacementImei} activo; vínculo anterior ${oldImei} cerrado con autor y hora. Se registraron unidad, localizador anterior, localizador nuevo, autor y hora.`;
       setBanner(null);
       closeAction();

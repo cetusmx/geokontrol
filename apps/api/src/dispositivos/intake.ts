@@ -53,6 +53,8 @@ export interface NormalizedIntakeRow {
  * chequeos que dependen de la base (unidad, duplicados) se hacen después.
  */
 export function normalizeIntakeRow(row: DeviceIntakeRowRequest): NormalizedIntakeRow {
+  // La confirmación manual solo es significativa cuando algún origen es manual.
+  // Las filas rechazadas también guardan la coherencia real del origen.
   const imei = row.imei.trim();
   const iccid = row.iccid.trim();
   const imeiSource = row.imeiCaptureSource;
@@ -82,7 +84,7 @@ export function normalizeIntakeRow(row: DeviceIntakeRowRequest): NormalizedIntak
     iccidSource,
     manualException,
     manualConfirmed: manualException ? rawManualConfirmation : false,
-    rawManualConfirmation,
+    rawManualConfirmation: manualException ? rawManualConfirmation : false,
     variantConfirmed,
     labelConfirmed,
     firmware,
@@ -219,9 +221,20 @@ async function processRow(
   }
 
   if (normalized.unitId) {
-    if (!requestedUnit || !requestedUnit.is_active) {
-      return rejected(rowIndex, normalized, 'UNIT_NOT_ACTIVE', requestedUnitRef);
+    // Relectura con bloqueo compartido: una baja concurrente de la unidad no
+    // puede colarse entre el snapshot del lote y el alta del localizador.
+    const lockedUnitRes = await client.query<UnitRow>(
+      `SELECT id, code, plate, is_active
+         FROM units
+        WHERE id = $1
+        FOR SHARE`,
+      [normalized.unitId],
+    );
+    const lockedUnit = lockedUnitRes.rows[0];
+    if (!lockedUnit || !lockedUnit.is_active) {
+      return rejected(rowIndex, normalized, 'UNIT_NOT_ACTIVE', unitRef(lockedUnit));
     }
+    units.map.set(lockedUnit.id, lockedUnit);
   }
 
   const existing = await existingDeviceByImei(client, normalized.imei);
@@ -343,39 +356,38 @@ async function classifyConflict(
   const requestedUnitRef = unitRef(requestedUnit);
   const constraint = err.constraint ?? '';
 
-  if (constraint.includes('devices_imei_uidx') || constraint.includes('imei')) {
-    const existing = await existingDeviceByImei(client, normalized.imei);
-    const outcome = classifyExisting(
-      rowIndex,
-      normalized,
-      existing,
-      requestedUnit,
-      normalized.unitId,
-    );
-    if (outcome) return outcome;
-    return rejected(rowIndex, normalized, 'IMEI_DUPLICATE', requestedUnitRef);
+  switch (constraint) {
+    case 'devices_imei_uidx': {
+      const existing = await existingDeviceByImei(client, normalized.imei);
+      const outcome = classifyExisting(
+        rowIndex,
+        normalized,
+        existing,
+        requestedUnit,
+        normalized.unitId,
+      );
+      if (outcome) return outcome;
+      return rejected(rowIndex, normalized, 'IMEI_DUPLICATE', requestedUnitRef);
+    }
+    case 'devices_iccid_uidx':
+      return rejected(rowIndex, normalized, 'ICCID_DUPLICATE', requestedUnitRef);
+    case 'device_links_active_unit_uidx':
+      return rejected(rowIndex, normalized, 'UNIT_ALREADY_LINKED', requestedUnitRef);
+    case 'device_links_active_device_uidx': {
+      const existing = await existingDeviceByImei(client, normalized.imei);
+      const outcome = classifyExisting(
+        rowIndex,
+        normalized,
+        existing,
+        requestedUnit,
+        normalized.unitId,
+      );
+      if (outcome) return outcome;
+      throw err;
+    }
+    default:
+      throw err;
   }
-  if (constraint.includes('iccid')) {
-    return rejected(rowIndex, normalized, 'ICCID_DUPLICATE', requestedUnitRef);
-  }
-  if (constraint.includes('device_links_active_unit_uidx')) {
-    return rejected(rowIndex, normalized, 'UNIT_ALREADY_LINKED', requestedUnitRef);
-  }
-  if (constraint.includes('device_links_active_device_uidx')) {
-    const existing = await existingDeviceByImei(client, normalized.imei);
-    const outcome = classifyExisting(
-      rowIndex,
-      normalized,
-      existing,
-      requestedUnit,
-      normalized.unitId,
-    );
-    if (outcome) return outcome;
-  }
-  if (err.code === '23505') {
-    return rejected(rowIndex, normalized, 'IMEI_DUPLICATE', requestedUnitRef);
-  }
-  throw err;
 }
 
 export async function createIntakeBatch(
@@ -447,9 +459,7 @@ export async function createIntakeBatch(
           normalized.iccid,
           normalized.imeiSource,
           normalized.iccidSource,
-          outcome.result.status === 'rechazada'
-            ? normalized.rawManualConfirmation
-            : normalized.manualConfirmed,
+          normalized.manualConfirmed,
           normalized.variantConfirmed,
           normalized.labelConfirmed,
           normalized.firmware,
