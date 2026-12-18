@@ -165,8 +165,11 @@ async function enqueueBackfill(
            started_version = NULL,
            next_attempt_at = $3::timestamptz,
            last_error = NULL
-     WHERE analysis_trip_summaries.content_frozen_at IS NULL
-        OR analysis_trip_summaries.fuel_frozen_at IS NULL
+     WHERE analysis_trip_summaries.status = 'listo'
+       AND (
+         analysis_trip_summaries.content_frozen_at IS NULL
+         OR analysis_trip_summaries.fuel_frozen_at IS NULL
+       )
      RETURNING trip_id`,
     [retentionStartDate, calculatorVersion, now],
   );
@@ -250,8 +253,11 @@ export async function reconcileAnalysis(
   const calculatorVersion =
     options.calculatorVersion ?? ANALYSIS_SUMMARY_CALCULATOR_VERSION;
   const requestedBatchSize = options.batchSize ?? ANALYSIS_RECONCILE_BATCH_SIZE;
+  const finiteBatchSize = Number.isFinite(requestedBatchSize)
+    ? Math.trunc(requestedBatchSize)
+    : ANALYSIS_RECONCILE_BATCH_SIZE;
   const batchSize = Math.min(
-    Math.max(Math.trunc(requestedBatchSize), 1),
+    Math.max(finiteBatchSize, 1),
     ANALYSIS_RECONCILE_BATCH_SIZE,
   );
   const budgetMs = options.budgetMs ?? ANALYSIS_RECONCILE_RUN_BUDGET_MS;

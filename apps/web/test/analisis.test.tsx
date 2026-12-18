@@ -1216,6 +1216,41 @@ describe('Análisis / No comparables, congelamiento y relectura (E08-S3)', () =>
     expect(calls.some((call) => call.url.includes('/track'))).toBe(false);
   });
 
+  it('muestra el aviso de no comparable aunque el resumen todavía esté pendiente', async () => {
+    const incompleteItem = baseListItem({
+      verdict: 'incompleto',
+      nonComparable: true,
+      nonComparableCode: 'incompleto',
+      nonComparableReason: 'Veredicto incompleto de continuidad',
+      summaryStatus: 'pendiente',
+      calculatedAt: null,
+    });
+    renderAt(`/analisis/planeado-contra-real?modo=lista&trip=${TRIP_ID}`, 'supervisor', {
+      listItems: [incompleteItem],
+      detail: (id) => ({
+        ...incompleteItem,
+        id,
+        summary: null,
+        map: null,
+        reasons: [
+          {
+            code: 'resumen_pendiente',
+            scope: 'resumen',
+            tripStopId: null,
+            orderId: null,
+            detail: 'Resumen pendiente: no se calcula al abrir la vista',
+          },
+        ],
+      }),
+    });
+    await screen.findByText('Incompleto: no comparable a un viaje completo (INV-9).');
+    expect(
+      screen.getAllByText('Veredicto incompleto de continuidad').length,
+    ).toBeGreaterThanOrEqual(2);
+    expect(screen.getByTestId('summary-pending')).toBeInTheDocument();
+    expect(screen.queryByText('Tiempo del viaje')).not.toBeInTheDocument();
+  });
+
   it('muestra el pie de congelamiento por componente y la relectura de cálculo sin recalcular', async () => {
     const frozenTime = '2026-12-19T09:00:00.000Z';
     const { calls } = renderAt(

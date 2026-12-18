@@ -132,6 +132,11 @@ export interface ComputedAnalysisSummary {
   contentFrozenAt: Date | null;
   fuelFrozenAt: Date | null;
   calculatorVersion: number;
+  /**
+   * Cuando el contenido congelado no se puede interpretar, conserva el JSONB
+   * existente intacto en lugar de reescribirlo con una nueva versión.
+   */
+  preserveFrozenContent?: boolean;
 }
 
 async function loadStops(
@@ -468,6 +473,7 @@ export async function computeAnalysisSummary(
       const cancelled = await computeCancelledSummary(client, trip, { now, calculatorVersion });
       if (existing?.content_frozen_at != null) {
         cancelled.contentFrozenAt = new Date(existing.content_frozen_at);
+        cancelled.preserveFrozenContent = true;
       }
       return cancelled;
     }
@@ -487,6 +493,7 @@ export async function computeAnalysisSummary(
       });
       let summary: AnalysisSummaryPayload | null = null;
       let content = storedContent;
+      let recomposed = false;
       if (merged.success) {
         const base = merged.data;
         const reasons = collectSummaryReasons({
@@ -510,6 +517,7 @@ export async function computeAnalysisSummary(
           summary = parsedUpdated.data;
           const { fuel: _fuel, ...contentWithoutFuel } = parsedUpdated.data;
           content = contentWithoutFuel as unknown as Record<string, unknown>;
+          recomposed = true;
         }
       }
       return {
@@ -526,6 +534,7 @@ export async function computeAnalysisSummary(
               ? null
               : new Date(existing.fuel_frozen_at),
         calculatorVersion,
+        preserveFrozenContent: !recomposed,
       };
     }
 
@@ -692,6 +701,7 @@ export async function computeAnalysisSummary(
             ? new Date(parsedFuel.frozenAt)
             : null,
       calculatorVersion,
+      preserveFrozenContent: existing?.content_frozen_at != null,
     };
   });
 }
@@ -725,7 +735,11 @@ export async function persistAnalysisSummary(
            END,
            calculated_at = $2,
            calculator_version = $3,
-           content = $4::jsonb,
+           content = CASE
+             WHEN $10::boolean AND analysis_trip_summaries.content_frozen_at IS NOT NULL
+               THEN analysis_trip_summaries.content
+             ELSE $4::jsonb
+           END,
            fuel = CASE
              WHEN analysis_trip_summaries.fuel_frozen_at IS NOT NULL
                THEN analysis_trip_summaries.fuel
@@ -749,6 +763,7 @@ export async function persistAnalysisSummary(
       computed.fuelFrozenAt,
       options.startedVersion ?? null,
       versioned,
+      computed.preserveFrozenContent === true,
     ],
   );
   return res.rows[0]?.status ?? 'pendiente';

@@ -1,5 +1,5 @@
 import crypto from 'node:crypto';
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import type { FastifyInstance } from 'fastify';
 import type { Pool } from 'pg';
 import {
@@ -1116,6 +1116,87 @@ describe.skipIf(!TEST_DB_URL)(
         false,
       );
       expect(sinWithFuel.inputs.fuelSegmentIds).toEqual([sinSeg]);
+
+      const persistedSin = await pool.query<{
+        content: Record<string, unknown>;
+        fuel: Record<string, unknown>;
+      }>(
+        `SELECT content, fuel FROM analysis_trip_summaries WHERE trip_id = $1`,
+        [sinTripId],
+      );
+      const persistedContent = persistedSin.rows[0]!.content as {
+        reasons: Array<{ code: string }>;
+        inputs: { fuelSegmentIds: string[] };
+        freeze: { fuel: { state: string; frozenAt: string | null } };
+      };
+      expect(persistedContent.reasons.some((reason) => reason.code === 'sin_atribucion')).toBe(
+        false,
+      );
+      expect(persistedContent.inputs.fuelSegmentIds).toEqual([sinSeg]);
+      expect(persistedContent.freeze.fuel).toEqual({
+        state: 'en_conciliacion',
+        frozenAt: null,
+      });
+      expect(persistedSin.rows[0]!.fuel.status).toBe('con_atribucion');
+
+      // Lectura sin reconciliar: una fila con content añejo y fuel nuevo se
+      // recompone solo en la proyección de detalle y summaries.
+      await pool.query(
+        `UPDATE analysis_trip_summaries SET content = $2::jsonb WHERE trip_id = $1`,
+        [sinTripId, JSON.stringify(sinSaved)],
+      );
+      const readRecomposed = summaryOf(await getDetail(sinTripId));
+      expect(
+        readRecomposed.reasons.some((reason) => reason.code === 'sin_atribucion'),
+      ).toBe(false);
+      expect(readRecomposed.inputs.fuelSegmentIds).toEqual([sinSeg]);
+      expect(readRecomposed.freeze.fuel).toEqual({ state: 'en_conciliacion', frozenAt: null });
+      const summariesRecomposed = await getSummaries(`from=${day}&to=${day}&unitId=${unitSin}`);
+      const record = summariesRecomposed.items.find((item) => item.id === sinTripId);
+      const recordSummary = record?.summary as AnalysisSummaryPayload;
+      expect(recordSummary.reasons.some((reason) => reason.code === 'sin_atribucion')).toBe(
+        false,
+      );
+      expect(recordSummary.inputs.fuelSegmentIds).toEqual([sinSeg]);
+      expect(record?.freeze?.fuel).toEqual({ state: 'en_conciliacion', frozenAt: null });
+
+      // Contenido congelado corrupto no se reescribe al reconciliar.
+      const corruptUnit = await makeUnit('S3-COR');
+      const corruptTrip = await insertTrip(corruptUnit);
+      await insertPointsForTrip(corruptUnit, corruptTrip);
+      await upsertVerdict(corruptTrip, 'completo', {
+        evaluatedAt: at(18),
+        frozenAt: verdictFrozenAt,
+      });
+      const corruptFirst = await reconcileViaHttp({ tripIds: [corruptTrip] });
+      expect(corruptFirst.statusCode, corruptFirst.body).toBe(200);
+      expect(corruptFirst.json()).toMatchObject({ processed: 1, failed: 0 });
+      const corruptBefore = await pool.query<{ content_frozen_at: Date }>(
+        `UPDATE analysis_trip_summaries
+            SET content = '[]'::jsonb
+          WHERE trip_id = $1
+          RETURNING content_frozen_at`,
+        [corruptTrip],
+      );
+      await pool.query(
+        `UPDATE trips SET planned_return_at = planned_return_at + interval '3 minutes' WHERE id = $1`,
+        [corruptTrip],
+      );
+      const corruptAgain = await reconcileViaHttp({ tripIds: [corruptTrip] });
+      expect(corruptAgain.statusCode, corruptAgain.body).toBe(200);
+      expect(corruptAgain.json()).toMatchObject({ processed: 1, failed: 0 });
+      const corruptAfter = await pool.query<{
+        content: unknown;
+        content_frozen_at: Date;
+      }>(
+        `SELECT content, content_frozen_at
+           FROM analysis_trip_summaries WHERE trip_id = $1`,
+        [corruptTrip],
+      );
+      expect(corruptAfter.rows[0]!.content).toEqual([]);
+      expect(corruptAfter.rows[0]!.content_frozen_at.toISOString()).toBe(
+        corruptBefore.rows[0]!.content_frozen_at.toISOString(),
+      );
     }, 60_000);
 
     it('GET /analysis/summaries por rango para E06: roles, validación, filtros, paginación, freeze e insumos sin recalcular', async () => {
@@ -1405,6 +1486,29 @@ describe.skipIf(!TEST_DB_URL)(
       expect(mismatchedCursor.statusCode).toBe(400);
       expect(mismatchedCursor.json().fields.cursor).toBeTruthy();
 
+      const mismatchedStatusCursor = await app.inject({
+        method: 'GET',
+        url: `/api/v1/analysis/summaries?from=${day}&to=${day}&unitId=${unitId}&summaryStatus=pendiente&cursor=${readyTripId}`,
+        cookies: cookieFor(ownerCookie),
+      });
+      expect(mismatchedStatusCursor.statusCode).toBe(400);
+      expect(mismatchedStatusCursor.json().fields.cursor).toBeTruthy();
+
+      const outsideRangeCursor = await app.inject({
+        method: 'GET',
+        url: `/api/v1/analysis/summaries?from=${addCalendarDays(day, -1)}&to=${addCalendarDays(day, -1)}&unitId=${unitId}&cursor=${readyTripId}`,
+        cookies: cookieFor(ownerCookie),
+      });
+      expect(outsideRangeCursor.statusCode).toBe(400);
+      expect(outsideRangeCursor.json().fields.cursor).toBeTruthy();
+
+      const unauthenticated = await app.inject({
+        method: 'GET',
+        url: `/api/v1/analysis/summaries?from=${day}&to=${day}`,
+      });
+      expect(unauthenticated.statusCode).toBe(401);
+      expect(unauthenticated.json()).toMatchObject({ code: 'UNAUTHORIZED' });
+
       const badCursor = await app.inject({
         method: 'GET',
         url: `/api/v1/analysis/summaries?from=${day}&to=${day}&cursor=${crypto.randomUUID()}`,
@@ -1506,7 +1610,7 @@ describe.skipIf(!TEST_DB_URL)(
       const first = await reconcileAnalysis(
         pool,
         { tripIds, includeBackfill: false },
-        { now, budgetMs: 60_000 },
+        { now, budgetMs: 60_000, batchSize: 50 },
       );
       expect(first.processed).toBe(20);
       expect(first.failed).toBe(0);
@@ -1531,18 +1635,34 @@ describe.skipIf(!TEST_DB_URL)(
 
       const budgetUnit = await makeUnit('S3-BGT');
       const budgetTrips: string[] = [];
-      for (let index = 0; index < 2; index += 1) {
+      for (let index = 0; index < 3; index += 1) {
         const tripId = await insertTrip(budgetUnit, { fireTrigger: false });
         await upsertVerdict(tripId, 'completo', { evaluatedAt: at(18) });
         budgetTrips.push(tripId);
       }
-      const budgetRun = await reconcileAnalysis(
+      // Límite inferior del lote: 0 se acota a 1.
+      const minBatchRun = await reconcileAnalysis(
         pool,
         { tripIds: budgetTrips, includeBackfill: false },
+        { now: new Date(now.getTime() + 1500), budgetMs: 60_000, batchSize: 0 },
+      );
+      expect(minBatchRun).toMatchObject({ processed: 1, failed: 0 });
+      const afterMinBatch = await pool.query<{ trip_id: string; status: string }>(
+        `SELECT trip_id, status FROM analysis_trip_summaries WHERE trip_id = ANY($1::uuid[])`,
+        [budgetTrips],
+      );
+      expect(afterMinBatch.rows.filter((row) => row.status === 'listo')).toHaveLength(1);
+      const remainingBudgetTrips = afterMinBatch.rows
+        .filter((row) => row.status === 'pendiente')
+        .map((row) => row.trip_id);
+      expect(remainingBudgetTrips).toHaveLength(2);
+
+      const budgetRun = await reconcileAnalysis(
+        pool,
+        { tripIds: remainingBudgetTrips, includeBackfill: false },
         { now: new Date(now.getTime() + 2000), budgetMs: 0 },
       );
       expect(budgetRun).toMatchObject({ processed: 0, failed: 0 });
-      expect(budgetRun.remaining).toBeGreaterThanOrEqual(2);
       const budgetRows = await pool.query<{
         status: string;
         started_at: Date | null;
@@ -1550,15 +1670,57 @@ describe.skipIf(!TEST_DB_URL)(
       }>(
         `SELECT status, started_at, started_version
            FROM analysis_trip_summaries WHERE trip_id = ANY($1::uuid[])`,
-        [budgetTrips],
+        [remainingBudgetTrips],
       );
       expect(budgetRows.rows).toEqual([
         { status: 'pendiente', started_at: null, started_version: null },
         { status: 'pendiente', started_at: null, started_version: null },
       ]);
+
+      // Presupuesto agotado a mitad del lote: conserva lo procesado y libera el resto.
+      const midUnit = await makeUnit('S3-MID');
+      const midTrips: string[] = [];
+      for (let index = 0; index < 3; index += 1) {
+        const tripId = await insertTrip(midUnit, { fireTrigger: false });
+        await upsertVerdict(tripId, 'completo', { evaluatedAt: at(18) });
+        midTrips.push(tripId);
+      }
+      const nowSpy = vi.spyOn(Date, 'now');
+      let clockCalls = 0;
+      nowSpy.mockImplementation(() => {
+        clockCalls += 1;
+        return clockCalls <= 2 ? 1000 : 2000;
+      });
+      try {
+        const midRun = await reconcileAnalysis(
+          pool,
+          { tripIds: midTrips, includeBackfill: false },
+          { now: new Date(now.getTime() + 2500), budgetMs: 50 },
+        );
+        expect(midRun.processed).toBe(1);
+        expect(midRun.failed).toBe(0);
+      } finally {
+        nowSpy.mockRestore();
+      }
+      const midRows = await pool.query<{
+        trip_id: string;
+        status: string;
+        started_at: Date | null;
+        started_version: string | null;
+      }>(
+        `SELECT trip_id, status, started_at, started_version
+           FROM analysis_trip_summaries WHERE trip_id = ANY($1::uuid[])`,
+        [midTrips],
+      );
+      expect(midRows.rows.filter((row) => row.status === 'listo')).toHaveLength(1);
+      const releasedRows = midRows.rows.filter((row) => row.status === 'pendiente');
+      expect(releasedRows).toHaveLength(2);
+      expect(releasedRows.every((row) => row.started_at === null && row.started_version === null)).toBe(
+        true,
+      );
       await pool.query(
         `DELETE FROM analysis_trip_summaries WHERE trip_id = ANY($1::uuid[])`,
-        [budgetTrips],
+        [[...budgetTrips, ...midTrips]],
       );
     }, 120_000);
 
@@ -1776,6 +1938,70 @@ describe.skipIf(!TEST_DB_URL)(
         request_version: frozenRow.rows[0]!.request_version,
         calculator_version: 1,
       });
+
+      // Backfill no pisa el backoff de reintentos ni una fila en_calculo fresca.
+      const backoffTrip = await insertTrip(unitId, { fireTrigger: false });
+      const inflightTrip = await insertTrip(unitId, { fireTrigger: false });
+      const backoffNext = new Date(now.getTime() + 30 * 60_000);
+      await pool.query(
+        `INSERT INTO analysis_trip_summaries (
+           trip_id, status, requested_at, requested_reason, request_version,
+           next_attempt_at, attempts, last_error, calculator_version, content, fuel
+         )
+         VALUES ($1, 'pendiente', now(), 'backfill', 5, $2, 2, 'fallo previo', 1,
+                 NULL, NULL)`,
+        [backoffTrip, backoffNext],
+      );
+      const inflightStarted = new Date(now.getTime() + 1000);
+      await pool.query(
+        `INSERT INTO analysis_trip_summaries (
+           trip_id, status, requested_at, requested_reason, request_version,
+           started_at, started_version, next_attempt_at, calculator_version
+         )
+         VALUES ($1, 'en_calculo', now(), 'backfill', 4, $2, 4, now(), 1)`,
+        [inflightTrip, inflightStarted],
+      );
+      const guardedBackfill = await reconcileAnalysis(
+        pool,
+        { includeBackfill: true },
+        { now, calculatorVersion: 2, budgetMs: 120_000 },
+      );
+      expect(guardedBackfill.processed).toBe(0);
+      expect(guardedBackfill.failed).toBe(0);
+      const backoffAfter = await pool.query<{
+        status: string;
+        attempts: number;
+        request_version: string;
+        last_error: string | null;
+        next_attempt_at: Date;
+      }>(
+        `SELECT status, attempts, request_version, last_error, next_attempt_at
+           FROM analysis_trip_summaries WHERE trip_id = $1`,
+        [backoffTrip],
+      );
+      expect(backoffAfter.rows[0]).toMatchObject({
+        status: 'pendiente',
+        attempts: 2,
+        request_version: '5',
+        last_error: 'fallo previo',
+      });
+      expect(backoffAfter.rows[0]!.next_attempt_at.toISOString()).toBe(
+        backoffNext.toISOString(),
+      );
+      const inflightAfter = await pool.query<{
+        status: string;
+        started_at: Date;
+        request_version: string;
+      }>(
+        `SELECT status, started_at, request_version
+           FROM analysis_trip_summaries WHERE trip_id = $1`,
+        [inflightTrip],
+      );
+      expect(inflightAfter.rows[0]?.status).toBe('en_calculo');
+      expect(inflightAfter.rows[0]?.request_version).toBe('4');
+      expect(inflightAfter.rows[0]!.started_at.toISOString()).toBe(
+        inflightStarted.toISOString(),
+      );
     }, 120_000);
   },
 );
