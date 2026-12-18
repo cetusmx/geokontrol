@@ -20,7 +20,7 @@ context: [
   _bmad-output/initiative-geokontrol/tickets/epic-seguimiento-en-vivo/arch-epic-seguimiento-en-vivo/contract.yaml
 ]
 after: [2]
-refined: false
+refined: true
 hitl: false
 risk: high
 ---

@@ -21,7 +21,7 @@ context: [
   _bmad-output/initiative-geokontrol/tickets/epic-combustible/arch-epic-combustible/contract.yaml
 ]
 after: [epic-seguimiento-en-vivo]
-refined: false
+refined: true
 hitl: false
 risk: high
 ---
