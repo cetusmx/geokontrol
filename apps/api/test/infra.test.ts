@@ -594,6 +594,51 @@ describe('Infrastructure, INV-15 DDL, and OSRM isolation', () => {
     expect(down).toContain('DROP INDEX IF EXISTS trips_analysis_list_idx');
     expect(down).toContain('DROP TABLE IF EXISTS analysis_trip_summaries');
   });
+
+  it('declara las migraciones reversibles de Dispositivos sin empresa_id ni escritura de telemetría (E07-S1)', async () => {
+    const migrationsDir = path.join(REPO_ROOT, 'infra', 'migrations');
+    const files = [
+      '202612170002_dispositivos_devices.sql',
+      '202612170003_dispositivos_operations.sql',
+      '202612170004_dispositivos_intake_schema.sql',
+    ];
+    for (const file of files) {
+      const sql = await fs.readFile(path.join(migrationsDir, file), 'utf8');
+      expect(sql).toContain('-- migrate:up');
+      expect(sql).toContain('-- migrate:down');
+      expect(sql.toLowerCase()).not.toContain('empresa_id');
+      expect(sql).not.toMatch(/UPDATE\s+(telemetry_points|trips|trip_planned_routes|trip_verdicts|geofence_events|unit_reporting)\b/i);
+      expect(sql).not.toMatch(/DELETE\s+FROM\s+(telemetry_points|trips|trip_planned_routes|trip_verdicts|geofence_events|unit_reporting)\b/i);
+    }
+    const devices = await fs.readFile(path.join(migrationsDir, files[0]!), 'utf8');
+    expect(devices).toContain('ADD COLUMN voltage_v NUMERIC(5, 2)');
+    expect(devices).toContain('ADD COLUMN iccid TEXT');
+    expect(devices).toContain('devices_iccid_uidx');
+    expect(devices).toContain('device_city_radius_km');
+    expect(devices).toContain('device_gate_phase');
+    expect(devices).not.toMatch(/ALTER TABLE devices[\s\S]*ALTER COLUMN (imei|unit_id|is_active|last_seen_at|last_point_at)/i);
+
+    const operations = await fs.readFile(path.join(migrationsDir, files[1]!), 'utf8');
+    for (const table of [
+      'device_intake_batches',
+      'device_intake_rows',
+      'device_links',
+      'device_firmware_changes',
+      'device_sim_changes',
+    ]) {
+      expect(operations).toContain(`CREATE TABLE ${table}`);
+      expect(operations).toContain(`DROP TABLE IF EXISTS ${table}`);
+    }
+    expect(operations).toContain('device_links_active_unit_uidx');
+    expect(operations).toContain('device_links_active_device_uidx');
+    expect(operations).toContain('dispositivos_links_guard');
+    expect(operations).toContain('dispositivos_reject_mutation');
+
+    const intakeFix = await fs.readFile(path.join(migrationsDir, files[2]!), 'utf8');
+    expect(intakeFix).toContain('device_intake_rows_manual_exception_check');
+    expect(intakeFix).toContain('device_intake_rows_variant_confirmed_check');
+    expect(intakeFix).toContain("status = 'rechazada'");
+  });
 });
 
 describe('Password scrypt hashing & migration guard', () => {
@@ -669,6 +714,9 @@ describe('Password scrypt hashing & migration guard', () => {
               { version: '202612160001' },
               { version: '202612160002' },
               { version: '202612170001' },
+              { version: '202612170002' },
+              { version: '202612170003' },
+              { version: '202612170004' },
             ],
           }),
         } as never,

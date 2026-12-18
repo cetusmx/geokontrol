@@ -17,6 +17,7 @@ import { LoginPage } from './pages/LoginPage.js';
 import { MonitoreoPage } from './pages/MonitoreoPage.js';
 import { MostradorPage } from './pages/MostradorPage.js';
 import { AnalisisPage } from './pages/analisis/AnalisisPage.js';
+import { DispositivosPage } from './pages/dispositivos/DispositivosPage.js';
 
 function LoadingScreen() {
   return (
@@ -185,6 +186,46 @@ export function AppRoutes() {
         element={
           <RequireRole roles={['supervisor', 'dueno']}>
             <Navigate to="/analisis/planeado-contra-real" replace />
+          </RequireRole>
+        }
+      />
+      <Route
+        path="/dispositivos"
+        element={
+          <RequireRole roles={['supervisor', 'dueno']}>
+            <DispositivosPage />
+          </RequireRole>
+        }
+      />
+      <Route
+        path="/dispositivos/linea-diaria"
+        element={
+          <RequireRole roles={['supervisor', 'dueno']}>
+            <DispositivosPage />
+          </RequireRole>
+        }
+      />
+      <Route
+        path="/dispositivos/puerta-fase-1"
+        element={
+          <RequireRole roles={['supervisor', 'dueno']}>
+            <DispositivosPage />
+          </RequireRole>
+        }
+      />
+      <Route
+        path="/dispositivos/verificacion/:deviceId"
+        element={
+          <RequireRole roles={['supervisor', 'dueno']}>
+            <DispositivosPage />
+          </RequireRole>
+        }
+      />
+      <Route
+        path="/dispositivos/*"
+        element={
+          <RequireRole roles={['supervisor', 'dueno']}>
+            <Navigate to="/dispositivos" replace />
           </RequireRole>
         }
       />

@@ -90,6 +90,13 @@ export function CombustiblePage() {
           >
             Análisis
           </button>
+          <button
+            type="button"
+            onClick={() => navigate('/dispositivos')}
+            className="gk-focus rounded-[8px] border border-[var(--border)] bg-[var(--card)] px-2.5 py-1 font-semibold text-[var(--ink)]"
+          >
+            Dispositivos
+          </button>
           <ThemeToggle />
           <span>
             usuario: <strong className="font-mono text-[var(--ink)]">{user?.username}</strong>

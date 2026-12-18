@@ -46,6 +46,9 @@ export const MIGRATION_FILES = [
     file: '202612160002_fuel_reconciliation_cache_dead_letter.sql',
   },
   { version: '202612170001', file: '202612170001_analysis_trip_summaries.sql' },
+  { version: '202612170002', file: '202612170002_dispositivos_devices.sql' },
+  { version: '202612170003', file: '202612170003_dispositivos_operations.sql' },
+  { version: '202612170004', file: '202612170004_dispositivos_intake_schema.sql' },
 ] as const;
 
 function extractMigrationSection(sql: string, section: 'up' | 'down'): string {

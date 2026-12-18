@@ -29,6 +29,16 @@ import {
   type CreateUserRequest,
   type CrewAvailability,
   type CustomerSearchResponse,
+  type DeviceConfirmRequest,
+  type DeviceDetail,
+  type DeviceIntakeBatchResult,
+  type DeviceIntakeRequest,
+  type DeviceInventoryResponse,
+  type DeviceLinkRequest,
+  type DeviceListQuery,
+  type DeviceReplaceRequest,
+  type UpdateFirmwareRequest,
+  type UpdateSimRequest,
   type DispatchBoard,
   type DispatchShipmentRouteResponse,
   type DispatchCatalogs,
@@ -934,5 +944,82 @@ export const api = {
         body: JSON.stringify(body),
       },
     );
+  },
+
+  /* ------------------------------------------------------------------ *
+   * Dispositivos (E07-S1)
+   * ------------------------------------------------------------------ */
+
+  listDevices(
+    params: DeviceListQuery = {},
+    options?: { signal?: AbortSignal },
+  ): Promise<DeviceInventoryResponse> {
+    const search = new URLSearchParams();
+    if (params.search) search.set('search', params.search);
+    if (params.unitId) search.set('unitId', params.unitId);
+    if (params.link) search.set('link', params.link);
+    if (params.verification) search.set('verification', params.verification);
+    if (params.status) search.set('status', params.status);
+    const qs = search.toString();
+    return requestJson<DeviceInventoryResponse>(`/devices${qs ? `?${qs}` : ''}`, {
+      method: 'GET',
+      signal: options?.signal,
+    });
+  },
+
+  getDevice(id: string, options?: { signal?: AbortSignal }): Promise<DeviceDetail> {
+    return requestJson<DeviceDetail>(`/devices/${id}`, {
+      method: 'GET',
+      signal: options?.signal,
+    });
+  },
+
+  createDeviceIntakeBatch(body: DeviceIntakeRequest): Promise<DeviceIntakeBatchResult> {
+    return requestJson<DeviceIntakeBatchResult>('/devices/intake-batches', {
+      method: 'POST',
+      body: JSON.stringify(body),
+    });
+  },
+
+  linkDevice(id: string, body: DeviceLinkRequest): Promise<DeviceDetail> {
+    return requestJson<DeviceDetail>(`/devices/${id}/link`, {
+      method: 'POST',
+      body: JSON.stringify(body),
+    });
+  },
+
+  replaceDevice(id: string, body: DeviceReplaceRequest): Promise<DeviceDetail> {
+    return requestJson<DeviceDetail>(`/devices/${id}/replace`, {
+      method: 'POST',
+      body: JSON.stringify(body),
+    });
+  },
+
+  unlinkDevice(id: string, body: DeviceConfirmRequest): Promise<DeviceDetail> {
+    return requestJson<DeviceDetail>(`/devices/${id}/unlink`, {
+      method: 'POST',
+      body: JSON.stringify(body),
+    });
+  },
+
+  deactivateDevice(id: string, body: DeviceConfirmRequest): Promise<DeviceDetail> {
+    return requestJson<DeviceDetail>(`/devices/${id}/deactivate`, {
+      method: 'POST',
+      body: JSON.stringify(body),
+    });
+  },
+
+  updateDeviceFirmware(id: string, body: UpdateFirmwareRequest): Promise<DeviceDetail> {
+    return requestJson<DeviceDetail>(`/devices/${id}/firmware`, {
+      method: 'PATCH',
+      body: JSON.stringify(body),
+    });
+  },
+
+  updateDeviceSim(id: string, body: UpdateSimRequest): Promise<DeviceDetail> {
+    return requestJson<DeviceDetail>(`/devices/${id}/sim`, {
+      method: 'PATCH',
+      body: JSON.stringify(body),
+    });
   },
 };

@@ -1415,7 +1415,8 @@ describe.skipIf(!TEST_DB_URL)('PostgreSQL 18 integration & concurrency suite —
       // INV-15: `company_settings` conserva exactamente sus columnas, sin
       // `empresa_id` ni ninguna otra llave de empresa. Los seis parámetros del
       // seguimiento llegan con E05 (`AD-39`) y su par de auditoría con la
-      // migración aditiva de E09-S4, que no duplica el `updated_by` genérico.
+      // migración aditiva de E09-S4, que no duplica el `updated_by` genérico;
+      // E07 suma el radio de ciudad y la fase de puerta sin columna de empresa.
       const companyColumns = await pool.query<{ column_name: string }>(
         `SELECT column_name
          FROM information_schema.columns
@@ -1425,6 +1426,8 @@ describe.skipIf(!TEST_DB_URL)('PostgreSQL 18 integration & concurrency suite —
         'address_text',
         'corralon_expected_arrival',
         'corralon_tolerance_minutes',
+        'device_city_radius_km',
+        'device_gate_phase',
         'dispatch_reservation_minutes',
         'dispatch_settings_updated_at',
         'dispatch_settings_updated_by',

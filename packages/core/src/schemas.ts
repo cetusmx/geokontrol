@@ -2135,3 +2135,369 @@ export const UpdateTrackingSettingsRequestSchema = z
   })
   .strict();
 export type UpdateTrackingSettingsRequest = z.infer<typeof UpdateTrackingSettingsRequestSchema>;
+
+/* ------------------------------------------------------------------ *
+ * Dispositivos (E07-S1: alta por lote, vínculo y repuesto)
+ * ------------------------------------------------------------------ */
+
+export const DEVICE_VARIANTS = ['MCIB0'] as const;
+export type DeviceVariant = (typeof DEVICE_VARIANTS)[number];
+export const DeviceVariantSchema = z.enum(DEVICE_VARIANTS);
+
+export const DEVICE_CAPTURE_SOURCES = ['escaneo', 'manual'] as const;
+export type DeviceCaptureSource = (typeof DEVICE_CAPTURE_SOURCES)[number];
+export const DeviceCaptureSourceSchema = z.enum(DEVICE_CAPTURE_SOURCES);
+
+export const DEVICE_SIM_STATUSES = ['activa', 'sin_datos', 'suspendida'] as const;
+export type DeviceSimStatus = (typeof DEVICE_SIM_STATUSES)[number];
+export const DeviceSimStatusSchema = z.enum(DEVICE_SIM_STATUSES);
+
+export const DEVICE_READING_SOURCES = ['reporte', 'sitio'] as const;
+export type DeviceReadingSource = (typeof DEVICE_READING_SOURCES)[number];
+export const DeviceReadingSourceSchema = z.enum(DEVICE_READING_SOURCES);
+
+export const DEVICE_INTAKE_ROW_STATUSES = ['aceptada', 'rechazada', 'existente'] as const;
+export type DeviceIntakeRowStatus = (typeof DEVICE_INTAKE_ROW_STATUSES)[number];
+export const DeviceIntakeRowStatusSchema = z.enum(DEVICE_INTAKE_ROW_STATUSES);
+
+export const DEVICE_INTAKE_REASON_CODES = [
+  'IMEI_INVALID',
+  'ICCID_INVALID',
+  'MANUAL_CAPTURE_UNCONFIRMED',
+  'VARIANT_NOT_MCIB0',
+  'VARIANT_NOT_CONFIRMED',
+  'LABEL_NOT_CONFIRMED',
+  'FIRMWARE_REQUIRED',
+  'SIM_STATUS_REQUIRED',
+  'UNIT_NOT_ACTIVE',
+  'UNIT_ALREADY_LINKED',
+  'IMEI_DUPLICATE',
+  'ICCID_DUPLICATE',
+  'DEVICE_ALREADY_ACTIVE_IN_UNIT',
+] as const;
+export type DeviceIntakeReasonCode = (typeof DEVICE_INTAKE_REASON_CODES)[number];
+export const DeviceIntakeReasonCodeSchema = z.enum(DEVICE_INTAKE_REASON_CODES);
+
+export const DEVICE_LINK_CLOSE_REASONS = [
+  'reasignacion',
+  'repuesto',
+  'baja_vinculo',
+  'baja_localizador',
+] as const;
+export type DeviceLinkCloseReason = (typeof DEVICE_LINK_CLOSE_REASONS)[number];
+export const DeviceLinkCloseReasonSchema = z.enum(DEVICE_LINK_CLOSE_REASONS);
+
+export const DEVICE_LINK_EVENTS = [
+  'alta',
+  'vinculo',
+  'reasignacion',
+  'repuesto',
+  'baja_vinculo',
+  'baja_localizador',
+] as const;
+export type DeviceLinkEvent = (typeof DEVICE_LINK_EVENTS)[number];
+export const DeviceLinkEventSchema = z.enum(DEVICE_LINK_EVENTS);
+
+export const DEVICE_VERIFICATION_STATUSES = [
+  'sin_verificar',
+  'pendiente_revision',
+  'verificada',
+] as const;
+export type DeviceVerificationStatus = (typeof DEVICE_VERIFICATION_STATUSES)[number];
+export const DeviceVerificationStatusSchema = z.enum(DEVICE_VERIFICATION_STATUSES);
+
+export const DEVICE_PHOTO_KINDS = ['montaje', 'fusible'] as const;
+export type DevicePhotoKind = (typeof DEVICE_PHOTO_KINDS)[number];
+export const DevicePhotoKindSchema = z.enum(DEVICE_PHOTO_KINDS);
+
+export const DEVICE_IMEI_PATTERN = /^\d{15}$/;
+export const DEVICE_ICCID_PATTERN = /^\d{18,22}$/;
+
+export const DEVICE_VOLTAGE_RANGES = [
+  { low: 11.5, high: 14.5, label: '12 V' },
+  { low: 23.0, high: 28.0, label: '24 V' },
+] as const;
+
+export function isVoltageInRange(voltage: number | null | undefined): boolean | null {
+  if (voltage === null || voltage === undefined) return null;
+  return DEVICE_VOLTAGE_RANGES.some((range) => voltage >= range.low && voltage <= range.high);
+}
+
+export const DeviceActorRefSchema = z.object({
+  id: z.string().uuid(),
+  fullName: z.string(),
+});
+export type DeviceActorRef = z.infer<typeof DeviceActorRefSchema>;
+
+export const DeviceUnitRefSchema = z.object({
+  id: z.string().uuid(),
+  code: z.string(),
+  plate: z.string().nullable(),
+  isActive: z.boolean(),
+});
+export type DeviceUnitRef = z.infer<typeof DeviceUnitRefSchema>;
+
+export const DevicePhotoMetaSchema = z.object({
+  deviceId: z.string().uuid(),
+  installationId: z.string().uuid(),
+  kind: DevicePhotoKindSchema,
+  mediaType: z.string(),
+  byteSize: z.number().int().nonnegative(),
+  sha256Hex: z.string(),
+  uploadedById: z.string().uuid(),
+  uploadedByName: z.string(),
+  uploadedAt: z.string(),
+  lockedAt: z.string().nullable(),
+  url: z.string(),
+});
+export type DevicePhotoMeta = z.infer<typeof DevicePhotoMetaSchema>;
+
+export const DeviceHealthSchema = z.object({
+  lastSeenAt: z.string().nullable(),
+  lastSeenAgeSeconds: z.number().int().nonnegative().nullable(),
+  lastFixAt: z.string().nullable(),
+  lastFixAgeSeconds: z.number().int().nonnegative().nullable(),
+  voltageV: z.number().nullable(),
+  voltageAt: z.string().nullable(),
+  voltageSource: DeviceReadingSourceSchema.nullable(),
+  voltageInRange: z.boolean().nullable(),
+  ignition: z.boolean().nullable(),
+  speedKmh: z.number().nullable(),
+  firmware: z.string().nullable(),
+  firmwareRecordedByName: z.string().nullable(),
+  firmwareRecordedAt: z.string().nullable(),
+  lastReportedFirmware: z.string().nullable(),
+  lastReportedFirmwareAt: z.string().nullable(),
+  simStatus: DeviceSimStatusSchema.nullable(),
+  simStatusUpdatedByName: z.string().nullable(),
+  simStatusUpdatedAt: z.string().nullable(),
+});
+export type DeviceHealth = z.infer<typeof DeviceHealthSchema>;
+
+export const DeviceCaptureInfoSchema = z.object({
+  imeiSource: DeviceCaptureSourceSchema.nullable(),
+  iccidSource: DeviceCaptureSourceSchema.nullable(),
+  manualException: z.boolean(),
+  manualExceptionConfirmedAt: z.string().nullable(),
+  labelConfirmed: z.boolean(),
+  registeredBy: DeviceActorRefSchema.nullable(),
+  registeredAt: z.string(),
+});
+export type DeviceCaptureInfo = z.infer<typeof DeviceCaptureInfoSchema>;
+
+export const DeviceInstallationSummarySchema = z.object({
+  id: z.string().uuid(),
+  unitId: z.string().uuid(),
+  installedById: z.string().uuid(),
+  installedByName: z.string(),
+  installedAt: z.string(),
+  reviewedByName: z.string().nullable(),
+  recordedByName: z.string().nullable(),
+  reviewedAt: z.string().nullable(),
+  reviewResult: z.enum(['sin_defectos', 'con_defectos']).nullable(),
+  firmware: z.string(),
+  voltageOffV: z.number(),
+  voltageOnV: z.number(),
+  voltageOffSource: DeviceReadingSourceSchema,
+  voltageOnSource: DeviceReadingSourceSchema,
+});
+export type DeviceInstallationSummary = z.infer<typeof DeviceInstallationSummarySchema>;
+
+export const DeviceLinkRecordSchema = z.object({
+  id: z.string().uuid(),
+  deviceId: z.string().uuid(),
+  unit: DeviceUnitRefSchema,
+  linkedAt: z.string(),
+  linkedBy: DeviceActorRefSchema,
+  unlinkedAt: z.string().nullable(),
+  unlinkedBy: DeviceActorRefSchema.nullable(),
+  closeReason: DeviceLinkCloseReasonSchema.nullable(),
+  replacedDeviceId: z.string().uuid().nullable(),
+  replacedByDeviceId: z.string().uuid().nullable(),
+  eventType: DeviceLinkEventSchema,
+});
+export type DeviceLinkRecord = z.infer<typeof DeviceLinkRecordSchema>;
+
+export const FirmwareChangeSchema = z.object({
+  id: z.string().uuid(),
+  previousFirmware: z.string().nullable(),
+  newFirmware: z.string(),
+  reason: z.string(),
+  actor: DeviceActorRefSchema,
+  changedAt: z.string(),
+});
+export type FirmwareChange = z.infer<typeof FirmwareChangeSchema>;
+
+export const SimChangeSchema = z.object({
+  id: z.string().uuid(),
+  previousSimStatus: DeviceSimStatusSchema.nullable(),
+  newSimStatus: DeviceSimStatusSchema,
+  actor: DeviceActorRefSchema,
+  changedAt: z.string(),
+});
+export type SimChange = z.infer<typeof SimChangeSchema>;
+
+export const DeviceInventoryItemSchema = z.object({
+  id: z.string().uuid(),
+  imei: z.string(),
+  iccid: z.string().nullable(),
+  variant: DeviceVariantSchema.nullable(),
+  isActive: z.boolean(),
+  capture: DeviceCaptureInfoSchema,
+  unit: DeviceUnitRefSchema.nullable(),
+  link: DeviceLinkRecordSchema.nullable(),
+  health: DeviceHealthSchema,
+  unitReporting: ReportingStatusSchema.nullable(),
+  verificationStatus: DeviceVerificationStatusSchema,
+  installation: DeviceInstallationSummarySchema.nullable(),
+  photos: z.object({
+    montaje: DevicePhotoMetaSchema.nullable(),
+    fusible: DevicePhotoMetaSchema.nullable(),
+  }),
+});
+export type DeviceInventoryItem = z.infer<typeof DeviceInventoryItemSchema>;
+
+export const DeviceDetailSchema = DeviceInventoryItemSchema.extend({
+  linksHistory: z.array(DeviceLinkRecordSchema),
+  firmwareChanges: z.array(FirmwareChangeSchema),
+  simChanges: z.array(SimChangeSchema),
+});
+export type DeviceDetail = z.infer<typeof DeviceDetailSchema>;
+
+export const DeviceListQuerySchema = z
+  .object({
+    search: z.string().trim().max(120).optional(),
+    unitId: z.string().uuid().optional(),
+    link: z.enum(['con_unidad', 'refaccion']).optional(),
+    verification: DeviceVerificationStatusSchema.optional(),
+    status: z.enum(['activo', 'inactivo']).optional(),
+  })
+  .strict();
+export type DeviceListQuery = z.infer<typeof DeviceListQuerySchema>;
+
+export const DeviceListFiltersSchema = z.object({
+  search: z.string().nullable(),
+  unitId: z.string().uuid().nullable(),
+  link: z.enum(['con_unidad', 'refaccion']).nullable(),
+  verification: DeviceVerificationStatusSchema.nullable(),
+  status: z.enum(['activo', 'inactivo']).nullable(),
+});
+
+export const DeviceInventoryResponseSchema = z.object({
+  items: z.array(DeviceInventoryItemSchema),
+  total: z.number().int().nonnegative(),
+  serverTime: z.string(),
+  filters: DeviceListFiltersSchema,
+});
+export type DeviceInventoryResponse = z.infer<typeof DeviceInventoryResponseSchema>;
+
+export const DeviceIdParamsSchema = z.object({
+  id: z.string().uuid(),
+});
+export type DeviceIdParams = z.infer<typeof DeviceIdParamsSchema>;
+
+/**
+ * El cuerpo del alta no valida formato de IMEI/ICCID aquí: una fila inválida
+ * debe responder 200 como fila `rechazada` con su motivo, no como 400 del lote.
+ */
+export const DeviceIntakeRowRequestSchema = z
+  .object({
+    imei: z.string(),
+    iccid: z.string(),
+    imeiCaptureSource: DeviceCaptureSourceSchema,
+    iccidCaptureSource: DeviceCaptureSourceSchema,
+    manualConfirmation: z.boolean().optional().default(false),
+    variantConfirmed: z.enum(['MCIB0', 'otra']).nullable().optional().default(null),
+    labelConfirmed: z.boolean().optional().default(false),
+    firmware: z.string().nullable().optional().default(null),
+    simStatus: DeviceSimStatusSchema.nullable().optional().default(null),
+    unitId: z.string().uuid().nullable().optional().default(null),
+  })
+  .strict();
+export type DeviceIntakeRowRequest = z.infer<typeof DeviceIntakeRowRequestSchema>;
+
+export const DeviceIntakeRequestSchema = z
+  .object({
+    rows: z
+      .array(DeviceIntakeRowRequestSchema)
+      .min(1, 'Envía al menos una fila.')
+      .max(100, 'Un lote admite como máximo 100 filas.'),
+  })
+  .strict();
+export type DeviceIntakeRequest = z.infer<typeof DeviceIntakeRequestSchema>;
+
+export const DeviceIntakeRowResultSchema = z.object({
+  rowIndex: z.number().int().nonnegative(),
+  imei: z.string(),
+  iccid: z.string(),
+  status: DeviceIntakeRowStatusSchema,
+  reasonCode: DeviceIntakeReasonCodeSchema.nullable(),
+  reasonText: z.string().nullable(),
+  deviceId: z.string().uuid().nullable(),
+  manualException: z.boolean(),
+  capture: z.object({
+    imei: DeviceCaptureSourceSchema,
+    iccid: DeviceCaptureSourceSchema,
+  }),
+  unit: DeviceUnitRefSchema.nullable(),
+});
+export type DeviceIntakeRowResult = z.infer<typeof DeviceIntakeRowResultSchema>;
+
+export const DeviceIntakeBatchResultSchema = z.object({
+  batchId: z.string().uuid(),
+  createdAt: z.string(),
+  actor: DeviceActorRefSchema,
+  counts: z.object({
+    accepted: z.number().int().nonnegative(),
+    rejected: z.number().int().nonnegative(),
+    existing: z.number().int().nonnegative(),
+  }),
+  rows: z.array(DeviceIntakeRowResultSchema),
+});
+export type DeviceIntakeBatchResult = z.infer<typeof DeviceIntakeBatchResultSchema>;
+
+export const DeviceLinkRequestSchema = z
+  .object({
+    unitId: z.string().uuid(),
+    confirm: z.boolean().optional().default(false),
+  })
+  .strict();
+export type DeviceLinkRequest = z.infer<typeof DeviceLinkRequestSchema>;
+
+export const DeviceReplaceRequestSchema = z
+  .object({
+    replacementDeviceId: z.string().uuid(),
+    confirm: z.boolean().optional().default(false),
+  })
+  .strict();
+export type DeviceReplaceRequest = z.infer<typeof DeviceReplaceRequestSchema>;
+
+export const DeviceConfirmRequestSchema = z
+  .object({
+    confirm: z.boolean().optional().default(false),
+  })
+  .strict();
+export type DeviceConfirmRequest = z.infer<typeof DeviceConfirmRequestSchema>;
+
+export const UpdateFirmwareRequestSchema = z
+  .object({
+    firmware: z
+      .string()
+      .trim()
+      .min(1, 'Ingresa la nueva versión de firmware.')
+      .max(100, 'La versión de firmware no puede exceder 100 caracteres.'),
+    reason: z
+      .string()
+      .trim()
+      .min(1, 'Ingresa el motivo del cambio.')
+      .max(300, 'El motivo no puede exceder 300 caracteres.'),
+  })
+  .strict();
+export type UpdateFirmwareRequest = z.infer<typeof UpdateFirmwareRequestSchema>;
+
+export const UpdateSimRequestSchema = z
+  .object({
+    simStatus: DeviceSimStatusSchema,
+  })
+  .strict();
+export type UpdateSimRequest = z.infer<typeof UpdateSimRequestSchema>;

@@ -25,6 +25,7 @@ import { telemetryRoutes } from './telemetry/routes.js';
 import { boardNoticesRoutes } from './notices/board-notices-routes.js';
 import { fuelRoutes } from './fuel/routes.js';
 import { analysisRoutes } from './analysis/routes.js';
+import { deviceRoutes } from './dispositivos/routes.js';
 import { parsePositiveInt } from './config.js';
 import { createOsrmClient } from './routing/osrm-client.js';
 
@@ -240,6 +241,11 @@ export async function buildApp(options: BuildAppOptions): Promise<FastifyInstanc
   });
 
   await app.register(analysisRoutes, {
+    pool: options.pool,
+    appTimezone: options.appTimezone || process.env.APP_TIMEZONE || 'America/Mexico_City',
+  });
+
+  await app.register(deviceRoutes, {
     pool: options.pool,
     appTimezone: options.appTimezone || process.env.APP_TIMEZONE || 'America/Mexico_City',
   });
