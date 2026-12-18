@@ -4,6 +4,71 @@ import { APP_TIMEZONE, formatDateTime } from '../../lib/datetime.js';
 /** Cadencia de refresco de salud mientras la pestaña está visible (30–60 s). */
 export const DEVICES_HEALTH_REFRESH_MS = 45_000;
 
+const MONTHS_SHORT_ES = [
+  'ene',
+  'feb',
+  'mar',
+  'abr',
+  'may',
+  'jun',
+  'jul',
+  'ago',
+  'sep',
+  'oct',
+  'nov',
+  'dic',
+] as const;
+
+/** `17 dic 2026` a partir de `YYYY-MM-DD`, sin desplazar el día por zona. */
+export function formatCloseDateLong(date: string): string {
+  const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(date);
+  if (!match) return date;
+  const year = match[1]!;
+  const month = Number(match[2]);
+  const day = Number(match[3]);
+  const monthLabel = MONTHS_SHORT_ES[month - 1] ?? match[2]!;
+  return `${day} ${monthLabel} ${year}`;
+}
+
+/** `16 y 17 dic 2026`, `30 nov y 1 dic 2026` o con año en ambos extremos. */
+export function formatEscalationSpan(previous: string, close: string): string {
+  const parse = (value: string) => {
+    const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(value);
+    if (!match) return null;
+    const month = Number(match[2]);
+    return {
+      year: match[1]!,
+      month,
+      day: Number(match[3]),
+      monthLabel: MONTHS_SHORT_ES[month - 1] ?? match[2]!,
+    };
+  };
+  const left = parse(previous);
+  const right = parse(close);
+  if (!left || !right) return `${formatCloseDateLong(previous)} y ${formatCloseDateLong(close)}`;
+  if (left.year === right.year && left.month === right.month) {
+    return `${left.day} y ${right.day} ${right.monthLabel} ${right.year}`;
+  }
+  if (left.year === right.year) {
+    return `${left.day} ${left.monthLabel} y ${right.day} ${right.monthLabel} ${right.year}`;
+  }
+  return `${formatCloseDateLong(previous)} y ${formatCloseDateLong(close)}`;
+}
+
+/** `1 d 1 h 50 min`, `11 h 20 min` o `45 min` para la antigüedad al cierre. */
+export function formatLineAge(seconds: number | null | undefined): string {
+  if (seconds === null || seconds === undefined || !Number.isFinite(seconds)) {
+    return 'Sin conexión previa';
+  }
+  const totalMinutes = Math.max(0, Math.floor(seconds / 60));
+  const days = Math.floor(totalMinutes / (24 * 60));
+  const hours = Math.floor((totalMinutes % (24 * 60)) / 60);
+  const minutes = totalMinutes % 60;
+  if (days > 0) return `${days} d ${hours} h ${minutes} min`;
+  if (hours > 0) return `${hours} h ${minutes} min`;
+  return `${minutes} min`;
+}
+
 export function formatAge(seconds: number | null | undefined): string {
   if (seconds === null || seconds === undefined || !Number.isFinite(seconds)) {
     return 'sin dato';

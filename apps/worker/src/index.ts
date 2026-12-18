@@ -3,12 +3,14 @@ import path from 'node:path';
 import { Pool } from 'pg';
 import {
   ANALYSIS_RECONCILE_INTERVAL_SECONDS,
+  DEVICE_DAILY_LINE_JOB_INTERVAL_SECONDS,
   FUEL_RECONCILE_INTERVAL_MINUTES,
 } from '@geokontrol/core';
 import { DEFAULT_APP_TIMEZONE, SWEEP_INTERVAL_MINUTES } from '@geokontrol/telemetry';
 import {
   runAnalysisReconcileCheck,
   runCorralonCheck,
+  runDevicesDailyLine,
   runFuelReconcileCheck,
   runMuteStartCheck,
   runOpenShipmentsCheck,
@@ -248,6 +250,23 @@ async function main(): Promise<void> {
     }
   };
 
+  /** Línea diaria de equipos sin reporte cada 60 s (`AD-77`, E07-S3). */
+  const devicesDailyLine = async (): Promise<void> => {
+    try {
+      await runDevicesDailyLine({
+        pool,
+        appTimezone,
+        log: (extra) => log('info', 'devices_daily_line', extra),
+      });
+    } catch (err) {
+      // La línea de cada fecha es idempotente en su propia transacción: un
+      // fallo revierte esa fecha y el siguiente ciclo de 60 s la reintenta.
+      log('error', 'devices_daily_line_crashed', {
+        message: err instanceof Error ? err.message : String(err),
+      });
+    }
+  };
+
   /** Reconciliación de tramos de combustible cada cinco minutos (`E04-REQ-53`). */
   const fuelReconcile = async (): Promise<void> => {
     try {
@@ -297,7 +316,12 @@ async function main(): Promise<void> {
   void freezeVerdicts();
   void fuelReconcile();
   void analysisReconcile();
+  void devicesDailyLine();
   const sweepTimer = setInterval(() => void sweep(), SWEEP_INTERVAL_MINUTES * 60_000);
+  const devicesDailyLineTimer = setInterval(
+    () => void devicesDailyLine(),
+    DEVICE_DAILY_LINE_JOB_INTERVAL_SECONDS * 1000,
+  );
   const analysisReconcileTimer = setInterval(
     () => void analysisReconcile(),
     ANALYSIS_RECONCILE_INTERVAL_SECONDS * 1000,
@@ -323,6 +347,7 @@ async function main(): Promise<void> {
     clearInterval(sweepTimer);
     clearInterval(analysisReconcileTimer);
     clearInterval(fuelReconcileTimer);
+    clearInterval(devicesDailyLineTimer);
     clearInterval(partitionTimer);
     clearInterval(corralonTimer);
     clearInterval(pendingStartTimer);

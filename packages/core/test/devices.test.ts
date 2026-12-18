@@ -1,13 +1,20 @@
 import { describe, expect, it } from 'vitest';
 import {
+  DEVICE_DAILY_LINE_ADVISORY_LOCK_KEY,
+  DEVICE_DAILY_LINE_JOB_INTERVAL_SECONDS,
   DEVICE_INTAKE_REASON_CODES,
   DEVICE_LINK_CLOSE_REASONS,
   DEVICE_LINK_EVENTS,
   DEVICE_PHOTO_MAX_BYTES,
   DEVICE_SIM_STATUSES,
   DEVICE_VERIFY_CITY_RADIUS_DEFAULT_KM,
+  DeviceBoardSummarySchema,
   DeviceConfirmRequestSchema,
+  DeviceDailyLineQuerySchema,
+  DeviceDailyLineSchema,
   DeviceDetailSchema,
+  DeviceEscalationQuerySchema,
+  DeviceEscalationSchema,
   DeviceInventoryItemSchema,
   DeviceIntakeBatchResultSchema,
   DeviceIntakeRequestSchema,
@@ -22,7 +29,9 @@ import {
   UpdateFirmwareRequestSchema,
   UpdateSimRequestSchema,
   UpdateTrackingSettingsRequestSchema,
+  addCalendarDays,
   isVoltageInRange,
+  localWallClockToUtc,
 } from '../src/index.js';
 
 const ID = '01950000-0000-7000-8000-000000000001';
@@ -270,5 +279,105 @@ describe('E07 Dispositivos core contract (S1)', () => {
       UpdateTrackingSettingsRequestSchema.safeParse({ ...base, deviceGatePhase: 'fase_3' })
         .success,
     ).toBe(false);
+  });
+
+  it('defines E07-S3 daily line, escalation and board summary contract schemas', () => {
+    expect(DEVICE_DAILY_LINE_ADVISORY_LOCK_KEY).toBe(20261222);
+    expect(DEVICE_DAILY_LINE_JOB_INTERVAL_SECONDS).toBe(60);
+    expect(ERROR_CODES.DEVICE_ESCALATION_NOT_FOUND).toBe('DEVICE_ESCALATION_NOT_FOUND');
+    expect(ERROR_CODES.DEVICE_ESCALATION_ALREADY_ACKNOWLEDGED).toBe(
+      'DEVICE_ESCALATION_ALREADY_ACKNOWLEDGED',
+    );
+
+    expect(
+      DeviceDailyLineQuerySchema.safeParse({ date: '2026-12-17' }).success,
+    ).toBe(true);
+    expect(DeviceDailyLineQuerySchema.safeParse({ date: '2026-02-30' }).success).toBe(false);
+    expect(DeviceDailyLineQuerySchema.safeParse({ date: 'x', extra: true }).success).toBe(false);
+    expect(DeviceEscalationQuerySchema.parse({}).status).toBe('pendiente');
+    expect(DeviceEscalationQuerySchema.safeParse({ status: 'todos' }).success).toBe(true);
+    expect(DeviceEscalationQuerySchema.safeParse({ status: 'otro' }).success).toBe(false);
+
+    const item = {
+      id: ID,
+      closeDate: '2026-12-17',
+      deviceId: ID,
+      unitId: UNIT,
+      unit: { id: UNIT, code: 'U-04', plate: 'JHM-3350-D', isActive: true },
+      imei: '356938035643811',
+      lastSeenAt: null,
+      lastSeenAgeSeconds: null,
+      neverReported: true,
+      escalated: true,
+    };
+    expect(DeviceDailyLineSchema.safeParse({
+      state: 'generada',
+      closeDate: '2026-12-17',
+      hasAnyLine: true,
+      latestCloseDate: '2026-12-17',
+      closeTime: '20:00',
+      timezone: 'America/Mexico_City',
+      scheduledCloseAt: '2026-12-18T02:00:00.000Z',
+      closedAt: '2026-12-18T02:00:00.000Z',
+      windowStart: '2026-12-17T02:00:00.000Z',
+      generatedAt: '2026-12-18T02:00:05.000Z',
+      itemCount: 1,
+      escalatedCount: 1,
+      empty: false,
+      items: [item],
+    }).success).toBe(true);
+
+    const escalation = {
+      id: ID,
+      deviceId: ID,
+      unitId: UNIT,
+      unit: { id: UNIT, code: 'U-04', plate: 'JHM-3350-D', isActive: true },
+      imei: '356938035643811',
+      closeDate: '2026-12-17',
+      previousCloseDate: '2026-12-16',
+      status: 'pendiente',
+      createdAt: '2026-12-18T02:00:05.000Z',
+      acknowledgedBy: null,
+      acknowledgedAt: null,
+    };
+    expect(DeviceEscalationSchema.safeParse(escalation).success).toBe(true);
+    expect(DeviceBoardSummarySchema.safeParse({
+      serverTime: '2026-12-18T02:01:00.000Z',
+      closeTime: '20:00',
+      timezone: 'America/Mexico_City',
+      dailyLine: {
+        state: 'no_generada',
+        closeDate: '2026-12-18',
+        hasAnyLine: false,
+        latestCloseDate: null,
+        closeTime: '20:00',
+        timezone: 'America/Mexico_City',
+        scheduledCloseAt: '2026-12-19T02:00:00.000Z',
+        closedAt: null,
+        windowStart: null,
+        generatedAt: null,
+        itemCount: 0,
+        escalatedCount: 0,
+        empty: false,
+        items: [],
+      },
+      pendingEscalations: [escalation],
+    }).success).toBe(true);
+  });
+
+  it('converts local close date/time in APP_TIMEZONE to UTC and adds calendar days', () => {
+    expect(
+      localWallClockToUtc('2026-12-17', '20:00', 'America/Mexico_City').toISOString(),
+    ).toBe('2026-12-18T02:00:00.000Z');
+    expect(
+      localWallClockToUtc('2026-07-15', '20:00', 'America/New_York').toISOString(),
+    ).toBe('2026-07-16T00:00:00.000Z');
+    expect(
+      localWallClockToUtc('2026-01-15', '20:00', 'America/New_York').toISOString(),
+    ).toBe('2026-01-16T01:00:00.000Z');
+    expect(addCalendarDays('2026-12-17', -1)).toBe('2026-12-16');
+    expect(addCalendarDays('2026-01-01', -1)).toBe('2025-12-31');
+    expect(() => localWallClockToUtc('2026-02-30', '20:00', 'America/Mexico_City')).toThrow();
+    expect(() => localWallClockToUtc('2026-12-17', '25:00', 'America/Mexico_City')).toThrow();
   });
 });

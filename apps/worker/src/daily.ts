@@ -85,3 +85,12 @@ export type {
   AnalysisReconcileOptions,
   AnalysisReconcileResult,
 } from './jobs/analysis-reconcile.js';
+export {
+  DEVICES_DAILY_LINE_ADVISORY_LOCK_KEY,
+  runDevicesDailyLine,
+} from './jobs/device-daily-line.js';
+export type {
+  DevicesDailyLineDateResult,
+  DevicesDailyLineOptions,
+  DevicesDailyLineResult,
+} from './jobs/device-daily-line.js';

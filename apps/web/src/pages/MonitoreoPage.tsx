@@ -6,6 +6,11 @@ import { ThemeToggle } from '../components/ThemeToggle.js';
 import { api } from '../lib/api.js';
 import { reconcileUnits, useTelemetryStream } from '../lib/telemetry-stream.js';
 import { AlertasPanel } from './monitoreo/AlertasPanel.js';
+import {
+  DailyLineCompactCard,
+  EscalationBanner,
+  useDeviceBoardSummary,
+} from './monitoreo/DeviceBoardPanels.js';
 import { JornadaPanel } from './monitoreo/JornadaPanel.js';
 import { UnidadesMapa } from './monitoreo/UnidadesMapa.js';
 import { UnidadesTabla } from './monitoreo/UnidadesTabla.js';
@@ -122,6 +127,7 @@ export function MonitoreoPage() {
     onJourneyChanged: jornada.bumpJourneyVersion,
   });
   const alertas = useAlertasEnVivo({ stream });
+  const deviceBoard = useDeviceBoardSummary();
 
   const handleLogout = async () => {
     await logout();
@@ -203,6 +209,14 @@ export function MonitoreoPage() {
         </div>
       )}
 
+      {deviceBoard.summary && deviceBoard.summary.pendingEscalations.length > 0 && (
+        <EscalationBanner
+          escalations={deviceBoard.summary.pendingEscalations}
+          canWrite={user?.role === 'supervisor'}
+          onAcknowledged={deviceBoard.applyAcknowledged}
+        />
+      )}
+
       <main className="grid flex-1 grid-cols-1 lg:min-h-0 lg:grid-cols-[40fr_60fr] lg:overflow-hidden">
         <section className="flex min-w-0 flex-col gap-3 border-b border-[var(--border)] bg-[var(--surface)] p-4 lg:min-h-0 lg:overflow-y-auto lg:border-b-0 lg:border-r">
           <UnidadesTabla
@@ -238,6 +252,13 @@ export function MonitoreoPage() {
             resolvingAlertId={alertas.resolvingAlertId}
             onNoteChange={alertas.setAlertNote}
             onResolve={alertas.resolveAlert}
+          />
+
+          <DailyLineCompactCard
+            summary={deviceBoard.summary}
+            loading={deviceBoard.loading}
+            error={deviceBoard.error}
+            onRetry={() => void deviceBoard.reload()}
           />
         </section>
 

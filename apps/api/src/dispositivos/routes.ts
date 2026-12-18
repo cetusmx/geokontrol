@@ -6,8 +6,15 @@ import {
   CreateCorrectionRequestSchema,
   DEVICE_PHOTO_MAX_BYTES,
   DEVICE_PHOTO_MEDIA_TYPES,
+  DeviceBoardSummarySchema,
   DeviceConfirmRequestSchema,
+  DeviceDailyLineQuerySchema,
+  DeviceDailyLineSchema,
   DeviceDetailSchema,
+  DeviceEscalationListSchema,
+  DeviceEscalationParamsSchema,
+  DeviceEscalationQuerySchema,
+  DeviceEscalationSchema,
   DeviceIdParamsSchema,
   DeviceIntakeBatchResultSchema,
   DeviceIntakeRequestSchema,
@@ -27,6 +34,12 @@ import {
   type AuthUser,
   type DevicePhotoMediaType,
 } from '@geokontrol/core';
+import {
+  acknowledgeDeviceEscalation,
+  loadDeviceBoardSummary,
+  loadDeviceDailyLine,
+  loadDeviceEscalations,
+} from './daily-line.js';
 import { listDevices, loadDeviceDetail } from './inventory.js';
 import { createIntakeBatch } from './intake.js';
 import {
@@ -124,6 +137,64 @@ export async function deviceRoutes(
       schema: { response: { 200: DeviceSettingsSchema } },
     },
     async () => loadDeviceSettingsWithDb(options.pool, options.appTimezone),
+  );
+
+  app.get(
+    '/api/v1/devices/daily-line',
+    {
+      config: { roles: ['supervisor', 'dueno'] },
+      schema: {
+        querystring: DeviceDailyLineQuerySchema,
+        response: { 200: DeviceDailyLineSchema },
+      },
+    },
+    async (request) =>
+      loadDeviceDailyLine(
+        options.pool,
+        request.query,
+        new Date(),
+        options.appTimezone,
+      ),
+  );
+
+  app.get(
+    '/api/v1/devices/escalations',
+    {
+      config: { roles: ['supervisor', 'dueno'] },
+      schema: {
+        querystring: DeviceEscalationQuerySchema,
+        response: { 200: DeviceEscalationListSchema },
+      },
+    },
+    async (request) =>
+      loadDeviceEscalations(options.pool, request.query, new Date()),
+  );
+
+  app.post(
+    '/api/v1/devices/escalations/:id/ack',
+    {
+      config: { roles: ['supervisor'] },
+      schema: {
+        params: DeviceEscalationParamsSchema,
+        response: { 200: DeviceEscalationSchema },
+      },
+    },
+    async (request) =>
+      acknowledgeDeviceEscalation(
+        options.pool,
+        actorOf(request),
+        request.params.id,
+        new Date(),
+      ),
+  );
+
+  app.get(
+    '/api/v1/devices/board-summary',
+    {
+      config: { roles: ['supervisor', 'dueno'] },
+      schema: { response: { 200: DeviceBoardSummarySchema } },
+    },
+    async () => loadDeviceBoardSummary(options.pool, new Date(), options.appTimezone),
   );
 
   app.get(

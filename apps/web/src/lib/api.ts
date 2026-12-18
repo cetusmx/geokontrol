@@ -30,8 +30,13 @@ import {
   type CrewAvailability,
   type CustomerSearchResponse,
   type CreateCorrectionRequest,
+  type DeviceBoardSummary,
   type DeviceConfirmRequest,
+  type DeviceDailyLine,
   type DeviceDetail,
+  type DeviceEscalation,
+  type DeviceEscalationList,
+  type DeviceEscalationStatus,
   type DeviceIntakeBatchResult,
   type DeviceIntakeRequest,
   type DeviceInventoryResponse,
@@ -1032,6 +1037,46 @@ export const api = {
 
   getDeviceSettings(options?: { signal?: AbortSignal }): Promise<DeviceSettings> {
     return requestJson<DeviceSettings>('/devices/settings', {
+      method: 'GET',
+      signal: options?.signal,
+    });
+  },
+
+  getDeviceDailyLine(
+    params: { date?: string } = {},
+    options?: { signal?: AbortSignal },
+  ): Promise<DeviceDailyLine> {
+    const search = new URLSearchParams();
+    if (params.date) search.set('date', params.date);
+    const qs = search.toString();
+    return requestJson<DeviceDailyLine>(`/devices/daily-line${qs ? `?${qs}` : ''}`, {
+      method: 'GET',
+      signal: options?.signal,
+    });
+  },
+
+  listDeviceEscalations(
+    params: { status?: DeviceEscalationStatus | 'todos' } = {},
+    options?: { signal?: AbortSignal },
+  ): Promise<DeviceEscalationList> {
+    const search = new URLSearchParams();
+    if (params.status) search.set('status', params.status);
+    const qs = search.toString();
+    return requestJson<DeviceEscalationList>(`/devices/escalations${qs ? `?${qs}` : ''}`, {
+      method: 'GET',
+      signal: options?.signal,
+    });
+  },
+
+  acknowledgeDeviceEscalation(id: string): Promise<DeviceEscalation> {
+    return requestJson<DeviceEscalation>(`/devices/escalations/${id}/ack`, {
+      method: 'POST',
+      body: JSON.stringify({}),
+    });
+  },
+
+  getDeviceBoardSummary(options?: { signal?: AbortSignal }): Promise<DeviceBoardSummary> {
+    return requestJson<DeviceBoardSummary>('/devices/board-summary', {
       method: 'GET',
       signal: options?.signal,
     });

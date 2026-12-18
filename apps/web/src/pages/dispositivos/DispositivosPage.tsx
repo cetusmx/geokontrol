@@ -3,6 +3,7 @@ import { Link, Navigate, useLocation, useNavigate, useParams } from 'react-route
 import { ROLE_LABELS } from '@geokontrol/core';
 import { useAuth } from '../../auth/AuthContext.js';
 import { ThemeToggle } from '../../components/ThemeToggle.js';
+import { DailyLinePanel } from './DailyLinePanel.js';
 import { InventoryPanel } from './InventoryPanel.js';
 import { VerificationPage } from './VerificationPage.js';
 
@@ -184,16 +185,7 @@ export function DispositivosPage() {
               aria-labelledby={`devices-tab-${activeTab}`}
             >
               {activeTab === 'inventario' && <InventoryPanel canWrite={canWrite} />}
-              {activeTab === 'linea-diaria' && (
-                <section className="rounded-[12px] border border-[var(--border)] bg-[var(--card)] p-4 text-[13px] text-[var(--ink-muted)]">
-                  <h2 className="m-0 text-[16px] font-bold text-[var(--ink)]">
-                    Línea diaria de equipos sin reporte
-                  </h2>
-                  <p className="mt-1 mb-0">
-                    Esta pestaña se habilita en una historia posterior de Dispositivos.
-                  </p>
-                </section>
-              )}
+              {activeTab === 'linea-diaria' && <DailyLinePanel canWrite={canWrite} />}
               {activeTab === 'puerta-fase-1' && (
                 <section className="rounded-[12px] border border-[var(--border)] bg-[var(--card)] p-4 text-[13px] text-[var(--ink-muted)]">
                   <h2 className="m-0 text-[16px] font-bold text-[var(--ink)]">Puerta entre fases · Fase 1</h2>

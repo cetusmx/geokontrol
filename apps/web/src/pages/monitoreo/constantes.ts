@@ -19,3 +19,6 @@ export const LIVE_REFRESH_MS = 60_000;
  * respuesta buena restaura la cadencia base y limpia el error (`E05-REQ-45`).
  */
 export const LIVE_MAX_REFRESH_MS = 5 * 60_000;
+
+/** Relectura de la línea diaria y escalamientos del tablero (`AD-80`, E07-S3). */
+export const DEVICES_BOARD_REFRESH_MS = 60_000;

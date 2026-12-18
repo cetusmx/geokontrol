@@ -416,3 +416,19 @@
 - source_plan: `_bmad-output/initiative-geokontrol/tickets/epic-dispositivos/tickets/story-salud-del-dispositivo-verificacion-en-sitio-y-evidencia-plan.md`
   summary: E07-S2 entregó salud con refresco de 45 s, verificación/fotos/firma/revisión y la extensión aditiva de parámetros; quedan fuera por diseño las pestañas Línea diaria y Puerta Fase 1 (E07-S3/S4) y la señal de defectos de la puerta se queda en los datos `device_reviews`/`device_review_defects` listos para S4.
   evidence: El alcance de S2 excluye job de línea diaria, escalamientos, acuse, puerta Fase 1 y fixture; el inventario ya sirve fotos reales y la verificación/revisión firmadas quedan inmutables por API y triggers.
+
+- source_plan: `_bmad-output/initiative-geokontrol/tickets/epic-dispositivos/tickets/story-linea-diaria-de-equipos-sin-reporte-y-escalamiento-plan.md`
+  summary: OQ-E07-1 queda como supuesto construido: la línea diaria y su escalamiento no se recalculan ni corrigen ante un punto atrasado posterior; si el dueño o el arquitecto piden una corrección explícita de una línea emitida, será un cambio posterior con su propio registro y migración.
+  evidence: E07-S3 implementa snapshot append-only por `close_date` (`device_daily_lines`/`device_daily_line_items`) y el trigger de base rechaza `UPDATE`/`DELETE`; la integración PostgreSQL con reloj controlado inserta un punto atrasado con hora anterior al primer cierre después de acusar el primer aviso y demuestra que la primera línea y su escalamiento no cambian, mientras la tercera línea marca al mismo equipo como escalado y crea un aviso nuevo.
+
+- source_plan: `_bmad-output/initiative-geokontrol/tickets/epic-dispositivos/tickets/story-linea-diaria-de-equipos-sin-reporte-y-escalamiento-plan.md`
+  summary: `device_daily_line_items` guarda la instantánea de `unit_id`, `unit_code`, `unit_plate` e `imei`, pero no una columna `unit_is_active`; el DTO `DeviceDailyLineItem.unit.isActive` toma el estado corriente de `units` para poder mostrar `Unidad inactiva` si la unidad se da de baja después del cierre, sin alterar código/placa/IMEI congelados. Si se exige congelar también `isActive`, añadir una migración aditiva reversible.
+  evidence: El contrato y la migración `202612170003_dispositivos_operations.sql` definen la tabla de ítems con esas columnas y `DeviceUnitRef` exige `isActive`; no se editó la migración aplicada.
+
+- source_plan: `_bmad-output/initiative-geokontrol/tickets/epic-dispositivos/tickets/story-linea-diaria-de-equipos-sin-reporte-y-escalamiento-plan.md`
+  summary: El advisory lock local `20261222` que exige el contrato para `devices-daily-line` coincide con el número usado por el job existente `analysis-reconcile` (`20_261_222`); si ambos ciclos se solapan, uno de los dos puede saltarse ese ciclo de 60 s y reintentar en el siguiente. No bloquea la entrega porque ambos jobs son idempotentes y de corta duración; si se quiere eliminar la serialización, renumerar la llave de uno de los jobs con acuerdo de contrato.
+  evidence: `apps/worker/src/jobs/analysis-reconcile.ts` usa `20_261_222` y `contract.yaml` (`device_daily_line_advisory_lock_key: 20261222`) fija el mismo valor para `devices-daily-line`; E07-S3 respeta la llave del contrato.
+
+- source_plan: `_bmad-output/initiative-geokontrol/tickets/epic-dispositivos/tickets/story-linea-diaria-de-equipos-sin-reporte-y-escalamiento-plan.md`
+  summary: Queda fuera de E07-S3, por alcance, la puerta Fase 1, el semáforo de tres señales y la exportación del fixture de traza real (E07-S4).
+  evidence: La historia E07-S3 termina en línea diaria, escalamiento/acuse y tablero; E07-S4 sigue en backlog con `after: [3]` y `hitl: true`.

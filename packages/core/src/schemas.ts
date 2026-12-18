@@ -377,6 +377,38 @@ export function dayRangeInTimezone(
   };
 }
 
+/**
+ * Instante UTC de una fecha y hora de reloj locales en `timeZone`
+ * (`YYYY-MM-DD` + `HH:MM[:SS]`). Se resuelve a punto fijo como la medianoche
+ * de `dayRangeInTimezone` para que un cambio de horario caiga del lado
+ * correcto.
+ */
+export function localWallClockToUtc(
+  dateStr: string,
+  timeStr: string,
+  timeZone: string,
+): Date {
+  if (!isValidCalendarDate(dateStr)) {
+    throw new RangeError(`La fecha no es válida: ${dateStr}`);
+  }
+  const match = /^([01]\d|2[0-3]):([0-5]\d)(?::([0-5]\d))?$/.exec(timeStr.trim());
+  if (!match) {
+    throw new RangeError(`La hora no es válida: ${timeStr}`);
+  }
+  const [year, month, day] = dateStr.split('-').map(Number);
+  const hours = Number(match[1]);
+  const minutes = Number(match[2]);
+  const seconds = match[3] === undefined ? 0 : Number(match[3]);
+  const wallClock = Date.UTC(year!, month! - 1, day!, hours, minutes, seconds);
+  let candidate = wallClock - timeZoneOffsetMs(new Date(wallClock), timeZone);
+  for (let pass = 0; pass < MIDNIGHT_MAX_PASSES; pass += 1) {
+    const corrected = wallClock - timeZoneOffsetMs(new Date(candidate), timeZone);
+    if (corrected === candidate) break;
+    candidate = corrected;
+  }
+  return new Date(candidate);
+}
+
 export function normalizeCustomerName(name: string): string {
   return name
     .normalize('NFD')
@@ -2774,3 +2806,108 @@ export const DevicePhotoParamsSchema = z.object({
   kind: DevicePhotoKindSchema,
 });
 export type DevicePhotoParams = z.infer<typeof DevicePhotoParamsSchema>;
+
+/* ------------------------------------------------------------------ *
+ * Dispositivos (E07-S3: línea diaria y escalamiento)
+ * ------------------------------------------------------------------ */
+
+export const DEVICE_DAILY_LINE_WINDOW_HOURS = 24;
+export const DEVICE_DAILY_LINE_CLOSE_TIME_DEFAULT = '20:00';
+export const DEVICE_DAILY_LINE_JOB_INTERVAL_SECONDS = 60;
+export const DEVICE_DAILY_LINE_ADVISORY_LOCK_KEY = 20_261_222;
+
+export const DEVICE_DAILY_LINE_STATES = ['generada', 'no_generada'] as const;
+export type DeviceDailyLineState = (typeof DEVICE_DAILY_LINE_STATES)[number];
+export const DeviceDailyLineStateSchema = z.enum(DEVICE_DAILY_LINE_STATES);
+
+export const DEVICE_ESCALATION_STATUSES = ['pendiente', 'atendido'] as const;
+export type DeviceEscalationStatus = (typeof DEVICE_ESCALATION_STATUSES)[number];
+export const DeviceEscalationStatusSchema = z.enum(DEVICE_ESCALATION_STATUSES);
+
+const DeviceCloseTimeSchema = z
+  .string()
+  .regex(/^([01]\d|2[0-3]):[0-5]\d$/, 'La hora de cierre debe tener formato HH:MM.');
+
+export const DeviceDailyLineItemSchema = z.object({
+  id: z.string().uuid(),
+  closeDate: z.string(),
+  deviceId: z.string().uuid(),
+  unitId: z.string().uuid(),
+  unit: DeviceUnitRefSchema,
+  imei: z.string(),
+  lastSeenAt: z.string().nullable(),
+  lastSeenAgeSeconds: z.number().int().nonnegative().nullable(),
+  neverReported: z.boolean(),
+  escalated: z.boolean(),
+});
+export type DeviceDailyLineItem = z.infer<typeof DeviceDailyLineItemSchema>;
+
+export const DeviceDailyLineSchema = z.object({
+  state: DeviceDailyLineStateSchema,
+  closeDate: z.string(),
+  hasAnyLine: z.boolean(),
+  latestCloseDate: z.string().nullable(),
+  closeTime: DeviceCloseTimeSchema,
+  timezone: z.string(),
+  scheduledCloseAt: z.string(),
+  closedAt: z.string().nullable(),
+  windowStart: z.string().nullable(),
+  generatedAt: z.string().nullable(),
+  itemCount: z.number().int().nonnegative(),
+  escalatedCount: z.number().int().nonnegative(),
+  empty: z.boolean(),
+  items: z.array(DeviceDailyLineItemSchema),
+});
+export type DeviceDailyLine = z.infer<typeof DeviceDailyLineSchema>;
+
+export const DeviceEscalationSchema = z.object({
+  id: z.string().uuid(),
+  deviceId: z.string().uuid(),
+  unitId: z.string().uuid(),
+  unit: DeviceUnitRefSchema,
+  imei: z.string(),
+  closeDate: z.string(),
+  previousCloseDate: z.string(),
+  status: DeviceEscalationStatusSchema,
+  createdAt: z.string(),
+  acknowledgedBy: DeviceActorRefSchema.nullable(),
+  acknowledgedAt: z.string().nullable(),
+});
+export type DeviceEscalation = z.infer<typeof DeviceEscalationSchema>;
+
+export const DeviceEscalationListSchema = z.object({
+  items: z.array(DeviceEscalationSchema),
+  serverTime: z.string(),
+});
+export type DeviceEscalationList = z.infer<typeof DeviceEscalationListSchema>;
+
+export const DeviceBoardSummarySchema = z.object({
+  serverTime: z.string(),
+  closeTime: DeviceCloseTimeSchema,
+  timezone: z.string(),
+  dailyLine: DeviceDailyLineSchema,
+  pendingEscalations: z.array(DeviceEscalationSchema),
+});
+export type DeviceBoardSummary = z.infer<typeof DeviceBoardSummarySchema>;
+
+export const DeviceDailyLineQuerySchema = z
+  .object({
+    date: z
+      .string()
+      .refine(isValidCalendarDate, 'La fecha debe ser una fecha calendario válida YYYY-MM-DD.')
+      .optional(),
+  })
+  .strict();
+export type DeviceDailyLineQuery = z.infer<typeof DeviceDailyLineQuerySchema>;
+
+export const DeviceEscalationQuerySchema = z
+  .object({
+    status: z.enum(['pendiente', 'atendido', 'todos']).optional().default('pendiente'),
+  })
+  .strict();
+export type DeviceEscalationQuery = z.infer<typeof DeviceEscalationQuerySchema>;
+
+export const DeviceEscalationParamsSchema = z.object({
+  id: z.string().uuid(),
+});
+export type DeviceEscalationParams = z.infer<typeof DeviceEscalationParamsSchema>;
