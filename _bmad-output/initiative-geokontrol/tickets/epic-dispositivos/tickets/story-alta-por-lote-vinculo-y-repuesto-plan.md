@@ -13,12 +13,19 @@ review_source: ''
 lenses_ran: []
 review_loop_iteration: 0
 context:
+  - '_bmad-output/initiative-geokontrol/tickets/epic-dispositivos/epic-dispositivos.md'
+  - '_bmad-output/initiative-geokontrol/tickets/epic-dispositivos/prd-epic-dispositivos/prd-epic-dispositivos.md'
+  - '_bmad-output/initiative-geokontrol/tickets/epic-dispositivos/arch-epic-dispositivos/arch-epic-dispositivos.md'
   - '_bmad-output/initiative-geokontrol/tickets/epic-dispositivos/tickets/story-alta-por-lote-vinculo-y-repuesto.md'
   - '_bmad-output/initiative-geokontrol/tickets/epic-dispositivos/arch-epic-dispositivos/contract.yaml'
   - '_bmad-output/initiative-geokontrol/tickets/epic-dispositivos/ux-epic-dispositivos/EXPERIENCE.md'
   - '_bmad-output/initiative-geokontrol/tickets/epic-dispositivos/ux-epic-dispositivos/mockups/dispositivos-1.html'
+  - '_bmad-output/initiative-geokontrol/ux-system-geokontrol/DESIGN.md'
+  - '_bmad-output/initiative-geokontrol/ux-system-geokontrol/EXPERIENCE.md'
   - '_bmad-output/initiative-geokontrol/arch-spine-geokontrol/arch-spine-geokontrol.md'
   - '_bmad-output/initiative-geokontrol/E07-dispositivos/hoja-de-instalacion.md'
+  - '_bmad-output/initiative-geokontrol/tickets/epic-seguimiento-en-vivo/arch-epic-seguimiento-en-vivo/contract.yaml'
+  - '_bmad-output/initiative-geokontrol/tickets/epic-combustible/arch-epic-combustible/contract.yaml'
 ---
 
 <frozen-after-approval reason="human-owned intent — do not modify unless human renegotiates">

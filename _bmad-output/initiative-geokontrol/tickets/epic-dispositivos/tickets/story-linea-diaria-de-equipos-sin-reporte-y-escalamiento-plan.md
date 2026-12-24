@@ -13,6 +13,9 @@ review_source: ''
 lenses_ran: []
 review_loop_iteration: 0
 context:
+  - '_bmad-output/initiative-geokontrol/tickets/epic-dispositivos/epic-dispositivos.md'
+  - '_bmad-output/initiative-geokontrol/tickets/epic-dispositivos/prd-epic-dispositivos/prd-epic-dispositivos.md'
+  - '_bmad-output/initiative-geokontrol/tickets/epic-dispositivos/arch-epic-dispositivos/arch-epic-dispositivos.md'
   - '_bmad-output/initiative-geokontrol/tickets/epic-dispositivos/tickets/story-linea-diaria-de-equipos-sin-reporte-y-escalamiento.md'
   - '_bmad-output/initiative-geokontrol/tickets/epic-dispositivos/arch-epic-dispositivos/contract.yaml'
   - '_bmad-output/initiative-geokontrol/tickets/epic-dispositivos/ux-epic-dispositivos/EXPERIENCE.md'
