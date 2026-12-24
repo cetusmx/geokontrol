@@ -253,9 +253,12 @@
   <button type="button" data-target="vinculo" aria-pressed="false">Vínculo / repuesto</button>
   <button type="button" data-target="verificacion" aria-pressed="false">Verificación</button>
   <button type="button" data-target="verificacion-fallida" aria-pressed="false">Verificación fallida</button>
+  <button type="button" data-target="verificacion-traccar" aria-pressed="false">Verificación · Traccar pendiente</button>
   <button type="button" data-target="revision" aria-pressed="false">Revisión del día</button>
   <button type="button" data-target="revision-bloqueada" aria-pressed="false">Revisión bloqueada</button>
   <button type="button" data-target="dueno" aria-pressed="false">Dueño (lectura)</button>
+  <button type="button" data-target="traccar-pendiente" aria-pressed="false">Traccar pendiente</button>
+  <button type="button" data-target="traccar-error" aria-pressed="false">Traccar error</button>
   <button type="button" data-target="cargando" aria-pressed="false">Cargando</button>
   <button type="button" data-target="vacio" aria-pressed="false">Vacío</button>
   <button type="button" data-target="error" aria-pressed="false">Error</button>
@@ -387,17 +390,43 @@ function filters(isDueno){
 }
 
 const ROWS = [
-  { id:'356938035643809', imei:'356938035643809', variant:'MCIB0', manual:false, unit:'U-01 · JHM-2481-A', unitSub:'', conn:'17 dic 10:24', connAge:'hace 25 s', fix:'17 dic 10:23', fixAge:'hace 1 min', volt:'12.6 V', voltSub:'Rango 11.5–14.5 V / 23–28 V', ign:'apagada', speed:'0 km/h', fw:'03.27.07.Rev.00', iccid:'8952140000000012345', sim:'activa', verif:'verificada', verifOk:true, state:'activo', selected:true },
-  { id:'359633101234567', imei:'359633101234567', variant:'MCIB0', manual:false, unit:'U-02 · GTO-7742-B', unitSub:'', conn:'17 dic 10:23', connAge:'hace 1 min', fix:'17 dic 10:22', fixAge:'hace 2 min', volt:'12.4 V', voltSub:'Rango 11.5–14.5 V / 23–28 V', ign:'encendida', speed:'42 km/h', fw:'03.27.07.Rev.00', iccid:'8952140000000012362', sim:'activa', verif:'pendiente de revisión', verifOk:false, state:'activo', selected:false },
-  { id:'357770012345678', imei:'357770012345678', variant:'MCIB0', manual:true, unit:'Refacción', unitSub:'Sin unidad activa', conn:'sin dato', connAge:'Sin conexión registrada', fix:'sin dato', fixAge:'Sin fix registrado', volt:'sin dato', voltSub:'Rango 11.5–14.5 V / 23–28 V', ign:'sin dato', speed:'sin dato', fw:'03.27.07.Rev.00', iccid:'8952140000000012388', sim:'sin_datos', verif:'sin verificar', verifOk:false, state:'activo', selected:false },
-  { id:'354480098765432', imei:'354480098765432', variant:'MCIB0', manual:false, unit:'Refacción', unitSub:'Sin unidad activa', conn:'15 dic 18:02', connAge:'hace 1 d 16 h', fix:'15 dic 18:02', fixAge:'hace 1 d 16 h', volt:'12.2 V', voltSub:'Rango 11.5–14.5 V / 23–28 V', ign:'apagada', speed:'0 km/h', fw:'03.27.05.Rev.00', iccid:'8952140000000012404', sim:'suspendida', verif:'sin verificar', verifOk:false, state:'inactivo', selected:false }
+  { id:'356938035643809', imei:'356938035643809', variant:'MCIB0', manual:false, unit:'U-01 · JHM-2481-A', unitSub:'', conn:'17 dic 10:24', connAge:'hace 25 s', fix:'17 dic 10:23', fixAge:'hace 1 min', volt:'12.6 V', voltSub:'Rango 11.5–14.5 V / 23–28 V', ign:'apagada', speed:'0 km/h', fw:'03.27.07.Rev.00', iccid:'8952140000000012345', sim:'activa', sync:'registrado', verif:'verificada', verifOk:true, state:'activo', selected:true },
+  { id:'359633101234567', imei:'359633101234567', variant:'MCIB0', manual:false, unit:'U-02 · GTO-7742-B', unitSub:'', conn:'17 dic 10:23', connAge:'hace 1 min', fix:'17 dic 10:22', fixAge:'hace 2 min', volt:'12.4 V', voltSub:'Rango 11.5–14.5 V / 23–28 V', ign:'encendida', speed:'42 km/h', fw:'03.27.07.Rev.00', iccid:'8952140000000012362', sim:'activa', sync:'pendiente', verif:'pendiente de revisión', verifOk:false, state:'activo', selected:false },
+  { id:'357770012345678', imei:'357770012345678', variant:'MCIB0', manual:true, unit:'Refacción', unitSub:'Sin unidad activa', conn:'sin dato', connAge:'Sin conexión registrada', fix:'sin dato', fixAge:'Sin fix registrado', volt:'sin dato', voltSub:'Rango 11.5–14.5 V / 23–28 V', ign:'sin dato', speed:'sin dato', fw:'03.27.07.Rev.00', iccid:'8952140000000012388', sim:'sin_datos', sync:'error', verif:'sin verificar', verifOk:false, state:'activo', selected:false },
+  { id:'354480098765432', imei:'354480098765432', variant:'MCIB0', manual:false, unit:'Refacción', unitSub:'Sin unidad activa', conn:'15 dic 18:02', connAge:'hace 1 d 16 h', fix:'15 dic 18:02', fixAge:'hace 1 d 16 h', volt:'12.2 V', voltSub:'Rango 11.5–14.5 V / 23–28 V', ign:'apagada', speed:'0 km/h', fw:'03.27.05.Rev.00', iccid:'8952140000000012404', sim:'suspendida', sync:'registrado', verif:'sin verificar', verifOk:false, state:'inactivo', selected:false }
 ];
+
+const SYNC_DETAILS = {
+  registrado: { status:'registrado', tone:'ok', attempts:'2', lastAttemptAt:'17 dic 10:23:05', lastSyncedAt:'17 dic 10:23:05', error:null, inactive:false },
+  pendiente: { status:'pendiente', tone:'warn', attempts:'0 · sin intentos todavía', lastAttemptAt:'sin dato', lastSyncedAt:'sin dato', error:null, inactive:false },
+  error: { status:'error', tone:'danger', attempts:'3', lastAttemptAt:'17 dic 10:24:30', lastSyncedAt:'sin dato', error:'Traccar tiene más de un dispositivo con este IMEI. No se creó ni borró ninguno; requiere revisión de operación.', errorCode:'TRACCAR_DUPLICATE_UNIQUE_ID', inactive:false }
+};
 
 function simPill(sim){
   if(sim === 'activa') return '<span class="pill ok">activa</span>';
   if(sim === 'sin_datos') return '<span class="pill warn">sin_datos</span>';
   if(sim === 'suspendida') return '<span class="pill danger">suspendida</span>';
   return '<span class="muted">sin dato</span>';
+}
+function syncPill(status){
+  if(status === 'registrado') return '<span class="pill ok" aria-label="Sincronización con Traccar: registrado">registrado</span>';
+  if(status === 'pendiente') return '<span class="pill warn" aria-label="Sincronización con Traccar: pendiente">pendiente</span>';
+  if(status === 'error') return '<span class="pill danger" aria-label="Sincronización con Traccar: error">error</span>';
+  return '<span class="muted">sin dato</span>';
+}
+function syncSection(detail){
+  const d = detail || SYNC_DETAILS.registrado;
+  return `
+    <h5>Sincronización con Traccar</h5>
+    <div class="metric-grid four">
+      <div class="metric"><div class="k">Estado</div><div class="v sm">${syncPill(d.status)}</div><div class="s">Leído de traccarSync; no se deriva de la salud.</div></div>
+      <div class="metric"><div class="k">Intentos</div><div class="v sm tnum">${d.attempts}</div><div class="s">${d.lastAttemptAt === 'sin dato' ? 'Aún sin intentos' : 'Reintento automático cada 60 s'}</div></div>
+      <div class="metric"><div class="k">Último intento</div><div class="v sm tnum">${d.lastAttemptAt}</div><div class="s">Hora local de America/Mexico_City</div></div>
+      <div class="metric"><div class="k">Última sincronización</div><div class="v sm tnum">${d.lastSyncedAt}</div><div class="s">${d.status === 'registrado' ? 'IMEI reconocido en Traccar' : 'Se registra al confirmarse'}</div></div>
+    </div>
+    ${d.error ? `<div class="box danger" style="margin-top:8px" role="status"><b>Error de sincronización:</b> ${d.error}<br/><span class="mono">${d.errorCode}</span></div>` : ''}
+    <div class="inline-note" style="margin-top:6px">El reintento es automático cada 60 s por el worker; no hay botón de reintento manual. El alta no depende de Traccar: el localizador sigue activo aunque la sincronización esté pendiente o en error. La baja en Geokontrol no borra el dispositivo en Traccar.</div>
+    ${d.inactive ? '<div class="inline-note" style="margin-top:4px">Localizador inactivo: el worker ya no reintenta su sincronización y su dispositivo no se borra de Traccar.</div>' : ''}`;
 }
 function verifPill(r){
   if(r.verifOk) return '<span class="pill ok">verificada</span>';
@@ -408,27 +437,29 @@ function statePill(s){
   return s === 'activo' ? '<span class="pill neutral">activo</span>' : '<span class="pill neutral" style="opacity:.75">inactivo</span>';
 }
 
-function inventoryTable(compact){
+function inventoryTable(compact, focusSync){
   const cols = compact
-    ? '<tr><th>Localizador</th><th>Unidad</th><th>Última conexión</th><th>Último fix válido</th><th>Voltaje</th><th>SIM</th><th>Verificación</th><th>Estado</th></tr>'
-    : '<tr><th>Localizador</th><th>Unidad</th><th>Última conexión</th><th>Último fix válido</th><th>Voltaje</th><th>Ignición</th><th>Velocidad</th><th>Firmware</th><th>SIM</th><th>Verificación</th><th>Estado</th></tr>';
+    ? '<tr><th>Localizador</th><th>Traccar</th><th>Unidad</th><th>Última conexión</th><th>Último fix válido</th><th>Voltaje</th><th>SIM</th><th>Verificación</th><th>Estado</th></tr>'
+    : '<tr><th>Localizador</th><th>Traccar</th><th>Unidad</th><th>Última conexión</th><th>Último fix válido</th><th>Voltaje</th><th>Ignición</th><th>Velocidad</th><th>Firmware</th><th>SIM</th><th>Verificación</th><th>Estado</th></tr>';
   const rows = ROWS.map(r => {
     const manualPill = r.manual ? ' <span class="pill warn">excepción manual</span>' : '';
+    const isSelected = focusSync ? (r.id !== '354480098765432' && r.sync === focusSync) : r.selected;
     const common = `
       <td><span class="mono">${r.imei}</span><span class="cell-sub">${r.variant}${manualPill}</span></td>
+      <td>${syncPill(r.sync)}</td>
       <td>${r.unit === 'Refacción' ? '<span class="muted">Refacción</span>' : `<span class="mono">${r.unit.split(' · ')[0]}</span> · ${r.unit.split(' · ')[1] || ''}`}<span class="cell-sub">${r.unitSub}</span></td>
       <td class="tnum"><span class="${r.conn === 'sin dato' ? 'muted' : ''}">${r.conn}</span><span class="cell-sub${r.conn === 'sin dato' ? '' : ' ok'}">${r.connAge}</span></td>
       <td class="tnum"><span class="${r.fix === 'sin dato' ? 'muted' : ''}">${r.fix}</span><span class="cell-sub${r.fix === 'sin dato' ? '' : ' ok'}">${r.fixAge}</span></td>
       <td class="tnum"><span class="${r.volt === 'sin dato' ? 'muted' : ''}">${r.volt}</span><span class="cell-sub">${r.voltSub}</span></td>`;
     if(compact){
-      return `<tr class="${r.selected ? 'sel' : ''}" tabindex="0" aria-selected="${r.selected}">
+      return `<tr class="${isSelected ? 'sel' : ''}" tabindex="0" aria-selected="${isSelected}">
         ${common}
         <td><span class="mono">${r.iccid}</span><span class="cell-sub">${simPill(r.sim)}</span></td>
         <td>${verifPill(r)}</td>
         <td>${statePill(r.state)}</td>
       </tr>`;
     }
-    return `<tr class="${r.selected ? 'sel' : ''}" tabindex="0" aria-selected="${r.selected}">
+    return `<tr class="${isSelected ? 'sel' : ''}" tabindex="0" aria-selected="${isSelected}">
       ${common}
       <td>${r.ign === 'sin dato' ? '<span class="muted">sin dato</span>' : r.ign}</td>
       <td class="tnum">${r.speed === 'sin dato' ? '<span class="muted">sin dato</span>' : r.speed}</td>
@@ -450,6 +481,8 @@ function inventoryTable(compact){
 function healthDrawer(opts){
   const o = opts || {};
   const dueno = !!o.dueno;
+  const syncDetail = o.syncDetail || SYNC_DETAILS.registrado;
+  const dev = o.device || { imei:'356938035643809', unit:'U-01 · JHM-2481-A', pills:'<span class="pill neutral">MCIB0</span><span class="pill neutral">activo</span><span class="pill ok">verificada</span>' };
   const actions = dueno ? '' : `
     <div class="actions">
       <button type="button" class="btn sm primary focusable">Reasignar a otra unidad</button>
@@ -459,16 +492,14 @@ function healthDrawer(opts){
     </div>`;
   const extraNote = dueno ? '<div class="box soft" style="margin-top:10px">Solo lectura: no hay acciones de alta, vínculo, reasignación, verificación, firmware, SIM ni baja.</div>' : '';
   return `
-  <div class="drawer" aria-label="Ficha de salud del localizador 356938035643809">
+  <div class="drawer" aria-label="Ficha de salud del localizador ${dev.imei}">
     <div class="drawer-head">
       <div>
-        <h4>Localizador <span class="mono">356938035643809</span></h4>
-        <div class="who">U-01 · JHM-2481-A · <span class="tnum">Actualizado 17 dic 10:24:35</span> · refresco cada 45 s mientras la pestaña está visible · <a href="#" class="focusable" style="color:var(--primary);font-weight:600">Actualizar ahora</a></div>
+        <h4>Localizador <span class="mono">${dev.imei}</span></h4>
+        <div class="who">${dev.unit} · <span class="tnum">Actualizado 17 dic 10:24:35</span> · refresco cada 45 s mientras la pestaña está visible · <a href="#" class="focusable" style="color:var(--primary);font-weight:600">Actualizar ahora</a></div>
       </div>
       <div class="pills">
-        <span class="pill neutral">MCIB0</span>
-        <span class="pill neutral">activo</span>
-        <span class="pill ok">verificada</span>
+        ${dev.pills}
       </div>
     </div>
     ${extraNote}
@@ -490,6 +521,7 @@ function healthDrawer(opts){
       <button type="button" class="btn sm focusable">Cambiar firmware</button>
       <button type="button" class="btn sm focusable">Cambiar estado de SIM</button>
     </div>`}
+    ${syncSection(syncDetail)}
     <h5>Instalación y evidencia</h5>
     <div class="metric-grid four">
       <div class="metric"><div class="k">Instaló</div><div class="v sm">m.lopez</div><div class="s">17 dic 10:30</div></div>
@@ -568,7 +600,7 @@ function batchPanel(opts){
     ${results ? `
       <div style="padding:10px 14px 0"><div class="strip ok" role="status" style="margin-top:0">
         <span class="tag">Lote parcial</span>
-        <span>Lote procesado: 2 aceptadas · 3 rechazadas · 1 existente. Las filas válidas quedaron registradas; las rechazadas no habilitan verificación y puedes corregirlas y reenviarlas.</span>
+        <span>Lote procesado: 2 aceptadas · 3 rechazadas · 1 existente. Las filas válidas quedaron registradas; las rechazadas no habilitan verificación y puedes corregirlas y reenviarlas. El alta no depende de Traccar: cada localizador aceptado queda activo y su sincronización se registra como pendiente y se reintenta automáticamente cada 60 s.</span>
       </div></div>` : ''}
     <div class="table-wrap" style="margin-top:10px">
       <table aria-label="Filas del alta por lote">
@@ -579,7 +611,7 @@ function batchPanel(opts){
       </table>
     </div>
     <div class="panel-note" style="border-top:1px solid var(--border);border-bottom:none">
-      La captura manual solo se acepta con confirmación explícita y queda marcada como excepción auditada. Variante MCIB0 obligatoria; si no dice MCIB0 o el IMEI no coincide con la etiqueta, la fila se rechaza y no se instala. Un lote parcial conserva las filas válidas.
+      La captura manual solo se acepta con confirmación explícita y queda marcada como excepción auditada. Variante MCIB0 obligatoria; si no dice MCIB0 o el IMEI no coincide con la etiqueta, la fila se rechaza y no se instala. Un lote parcial conserva las filas válidas. Una fila rechazada nunca se registra en Traccar; si Traccar está caído o mal configurado el alta igual queda aceptada y la sincronización nace pendiente con reintento automático cada 60 s.
     </div>
   </div>`;
 }
@@ -782,6 +814,16 @@ function reviewBlock(mode){
   </div>`;
 }
 
+function syncNoticeBlock(mode){
+  if(!mode) return '';
+  const error = mode === 'error';
+  return `<div class="box ${error ? 'warn' : 'soft'}" role="status" style="margin-top:10px">
+    <b>Sincronización con Traccar:</b> ${syncPill(mode)} ${error
+      ? 'Traccar tiene más de un dispositivo con este IMEI. No se creó ni borró ninguno; requiere revisión de operación. No es un paso de la verificación ni bloquea la firma; si los pasos 1, 4 o 5 fallan, revisa la causa probable.'
+      : 'El localizador aún no está registrado en Traccar; el worker reintenta cada 60 s. No es un paso de la verificación ni bloquea la firma; los pasos 1, 4 y 5 pueden fallar mientras no esté registrado.'}
+  </div>`;
+}
+
 function verificationScreen(opts){
   const o = opts || {};
   return shell({
@@ -790,6 +832,7 @@ function verificationScreen(opts){
     crumb: (o.role || 'Supervisor') + ' › Dispositivos › Verificación en sitio',
     body: `
       ${verificationHeader(o)}
+      ${syncNoticeBlock(o.syncNotice)}
       <div class="card">
         <div class="head"><h3>Comprobaciones en sitio</h3><div class="panel-tools"><span class="meta">Evaluado 10:24:35 · hora del servidor</span><button type="button" class="btn sm focusable">Actualizar comprobaciones</button></div></div>
         ${stepsBlock(o.stepsMode || 'ok')}
@@ -806,6 +849,12 @@ function inventoryScreen(opts){
   const o = opts || {};
   const roleKey = o.roleKey || 'supervisor';
   const role = roleKey === 'dueno' ? 'Dueño' : 'Supervisor';
+  const focusSync = o.focusSync || null;
+  const syncDetail = o.syncDetail || (focusSync ? SYNC_DETAILS[focusSync] : SYNC_DETAILS.registrado);
+  const focusDevices = {
+    pendiente: { imei:'359633101234567', unit:'U-02 · GTO-7742-B', pills:'<span class="pill neutral">MCIB0</span><span class="pill neutral">activo</span><span class="pill warn">pendiente de revisión</span>' },
+    error: { imei:'357770012345678', unit:'Refacción · Sin unidad activa', pills:'<span class="pill neutral">MCIB0</span><span class="pill neutral">activo</span><span class="pill neutral">sin verificar</span>' }
+  };
   return shell({
     role,
     roleKey,
@@ -819,8 +868,8 @@ function inventoryScreen(opts){
           <h3>Localizadores</h3>
           <span class="meta">${o.count === undefined ? '4 localizadores' : o.count}</span>
         </div>
-        ${o.table || inventoryTable(o.compact)}
-        ${o.drawer === false ? '' : healthDrawer({ dueno: roleKey === 'dueno' })}
+        ${o.table || inventoryTable(o.compact, focusSync)}
+        ${o.drawer === false ? '' : healthDrawer({ dueno: roleKey === 'dueno', syncDetail, device: focusSync ? focusDevices[focusSync] : null })}
       </div>
     `
   });
@@ -833,9 +882,12 @@ const VIEWS = {
   vinculo: () => inventoryScreen({ panel: reassignPanel(), drawer:false }),
   verificacion: () => verificationScreen({ stepsMode:'ok', roleKey:'supervisor' }),
   'verificacion-fallida': () => verificationScreen({ stepsMode:'failed', missingFusible:true, blocked:true, roleKey:'supervisor' }),
+  'verificacion-traccar': () => verificationScreen({ stepsMode:'ok', syncNotice:'pendiente', roleKey:'supervisor' }),
   revision: () => verificationScreen({ stepsMode:'ok', signed:true, reviewMode:'open', roleKey:'supervisor' }),
   'revision-bloqueada': () => verificationScreen({ stepsMode:'ok', signed:true, reviewMode:'blocked', roleKey:'supervisor' }),
   dueno: () => inventoryScreen({ roleKey:'dueno', compact:false }),
+  'traccar-pendiente': () => inventoryScreen({ focusSync:'pendiente' }),
+  'traccar-error': () => inventoryScreen({ focusSync:'error' }),
   cargando: () => shell({
     role:'Supervisor', roleKey:'supervisor', activeTab:'dispositivos',
     body: `
@@ -890,15 +942,18 @@ const VIEWS = {
 };
 
 const CAPTIONS = {
-  inventario: '<b>A1.</b> Inventario y ficha de salud: tabla con localizadores activos e inactivos, salud completa (última conexión, último fix válido y antigüedad, voltaje y rango, ignición, velocidad km/h, firmware, SIM ICCID/estado), metadata de instalación, fotos por API autenticada, estado de reporte de la unidad leído de <b>E05</b>, vínculo vigente e historial; refresco 45 s solo con pestaña visible, <b>sin SSE nuevo</b>. Valores faltantes dicen <b>sin dato</b>, nunca cero. <span class="ids">E07-REQ-08, 32..56</span>',
+  inventario: '<b>A1.</b> Inventario y ficha de salud: tabla con localizadores activos e inactivos, columna discreta <b>Traccar</b> con pill <b>registrado</b>/<b>pendiente</b>/<b>error</b>, salud completa (última conexión, último fix válido y antigüedad, voltaje y rango, ignición, velocidad km/h, firmware, SIM ICCID/estado), ficha con sección <b>Sincronización con Traccar</b> (estado, intentos, último intento, última sincronización y error legible; sin botón de reintento manual), metadata de instalación, fotos por API autenticada, estado de reporte de la unidad leído de <b>E05</b>, vínculo vigente e historial; refresco 45 s solo con pestaña visible, <b>sin SSE nuevo</b>. Valores faltantes dicen <b>sin dato</b>, nunca cero. <span class="ids">E07-REQ-08, 32..56, 121, 122</span>',
   'alta-lote': '<b>A2.</b> Alta por lote en línea: IMEI e ICCID por escaneo; la fila 2 usa <b>Captura manual</b> con confirmación explícita y queda con pill <b>excepción manual</b> auditada; variante MCIB0 y confirmación contra etiqueta por fila; firmware y estado de SIM; unidad activa o <b>Refacción</b>. <span class="ids">E07-REQ-12..24, E07-UJ-1</span>',
-  'alta-rechazos': '<b>A3.</b> Lote parcial: las filas válidas entran y las rechazadas informan motivo (IMEI duplicado, ICCID duplicado, variante incorrecta); el equipo ya activo en la misma unidad se reporta <b>existente</b> sin duplicar; una fila rechazada no habilita verificación. <span class="ids">E07-REQ-19, 25..30</span>',
+  'alta-rechazos': '<b>A3.</b> Lote parcial: las filas válidas entran y las rechazadas informan motivo (IMEI duplicado, ICCID duplicado, variante incorrecta); el equipo ya activo en la misma unidad se reporta <b>existente</b> sin duplicar; una fila rechazada no habilita verificación. El alta no se bloquea ni se revierte si Traccar falla: cada fila aceptada queda activa con sincronización <b>pendiente</b> y reintento automático cada 60 s; una fila rechazada nunca se registra en Traccar. <span class="ids">E07-REQ-19, 25..30, 118..120</span>',
   vinculo: '<b>A4.</b> Reasignación desde otra unidad y repuesto en la misma unidad con confirmación en línea: se enumera el vínculo que se cierra, el nuevo, la unidad y el registro de autor y hora; nota de historia intacta (AD-2, INV-17). <span class="ids">E07-REQ-31..40, E07-UJ-3</span>',
   verificacion: '<b>A5.</b> Verificación en sitio: cinco comprobaciones en orden con detalle y origen de lecturas de voltaje y firmware guardadas por E07; dos fotos obligatorias por cámara o archivo con vista previa por API autenticada; firma de instalación habilitada solo con los cinco pasos aprobados, dos fotos y firmware. <span class="ids">E07-REQ-57..72</span>',
   'verificacion-fallida': '<b>A6.</b> Paso 3 fallido: lectura fuera de rango y causa probable de la hoja (<b>Voltaje en 0: masa mala.</b>); falta foto de fusible; la firma queda deshabilitada con la razón <b>Faltan: paso 3, foto de fusible.</b> Las lecturas capturadas no se pierden. <span class="ids">E07-REQ-62, 65..68</span>',
+  'verificacion-traccar': '<b>A14.</b> Verificación con sincronización con Traccar pendiente: aviso discreto <b>role="status"</b> bajo la cabecera y encima de los pasos; <b>no es un sexto paso</b>, no altera la numeración 1–5 ni bloquea la firma, y la firma sigue habilitada con los cinco pasos aprobados. Con <b>registrado</b> no se muestra aviso. <span class="ids">E07-REQ-113..122</span>',
   revision: '<b>A7.</b> Revisión del mismo día por segunda persona: pantalla con última conexión, voltaje, ignición encendida y apagada y velocidad en km/h; revisor distinto; defecto registrado con corrección <b>corregido</b>; firma habilitada y nota de que el defecto corregido cuenta para la señal de defectos de la puerta. <span class="ids">E07-REQ-73..78</span>',
   'revision-bloqueada': '<b>A8.</b> Revisión bloqueada: revisor igual a quien instaló marca error <b>El revisor debe ser una persona distinta de quien instaló.</b>; un defecto <b>sin corregir</b> impide firmar con mensaje explícito. <span class="ids">E07-REQ-74, 77</span>',
-  dueno: '<b>A9.</b> Dueño en solo lectura: misma tabla y ficha de salud, verificación y fotos visibles; sin botones de alta, vínculo, reasignación, repuesto, baja, firmware, SIM ni verificación; pill <b>solo lectura</b>. <span class="ids">E07-REQ-03, 06, 70</span>',
+  dueno: '<b>A9.</b> Dueño en solo lectura: misma tabla (con columna <b>Traccar</b>) y ficha de salud (con sección de sincronización), verificación y fotos visibles; sin botones de alta, vínculo, reasignación, repuesto, baja, firmware, SIM, verificación ni reintento manual de Traccar; pill <b>solo lectura</b>. <span class="ids">E07-REQ-03, 06, 70, 121</span>',
+  'traccar-pendiente': '<b>A15.</b> Inventario y ficha con sincronización con Traccar <b>pendiente</b>: la columna <b>Traccar</b> muestra la pill <b>pendiente</b> (<span class="mono">warn</span>) en la fila; la ficha muestra estado, intentos (<b>0 · sin intentos todavía</b>), último intento <b>sin dato</b>, última sincronización <b>sin dato</b> y la nota de reintento automático cada 60 s por el worker, sin botón de reintento manual. La carga, los filtros y el refresco siguen funcionando. <span class="ids">E07-REQ-118, 119, 121, 122</span>',
+  'traccar-error': '<b>A16.</b> Inventario y ficha con sincronización con Traccar en <b>error</b>: pill <b>error</b> (<span class="mono">danger</span>) en la columna; la ficha muestra intentos, último intento, última sincronización <b>sin dato</b> y error legible (<b>Traccar tiene más de un dispositivo con este IMEI…</b>) con el código <span class="mono">TRACCAR_DUPLICATE_UNIQUE_ID</span> como texto secundario. No bloquea el localizador ni la verificación; el worker reintenta cada 60 s; sin botón de reintento manual. <span class="ids">E07-REQ-121, 122, 123</span>',
   cargando: '<b>A10.</b> Carga inicial: esqueletos por fila y filtros, conteo <b>—</b>, barra lateral y pestañas operables; sin ceros provisionales ni franja de error. <span class="ids">estado carga inicial del sistema</span>',
   vacio: '<b>A11.</b> Inventario vacío: <b>Sin localizadores registrados.</b> con siguiente paso <b>＋ Alta por lote</b> solo para supervisor; el conteo es 0 localizadores. <span class="ids">E07-REQ-08, 12</span>',
   error: '<b>A12.</b> Error al cargar el inventario: franja <b>danger</b> (<span class="mono">role="alert"</span>) <b>No se pudieron cargar los localizadores.</b> con <b>Reintentar</b>; conserva filtros y no inventa valores. <span class="ids">estado error con Reintentar</span>',
