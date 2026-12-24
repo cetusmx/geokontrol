@@ -2,7 +2,7 @@
 title: "E07: Dispositivos — Epic PRD"
 template: prd-epic
 label: "Epic PRD"
-version: 1.0.0
+version: 1.2.0
 description: "One capability's requirements, with or without a parent PRD: journeys, EARS requirements, rules, measures."
 not_for: "Work with several capabilities, which needs its outcomes and epic map first (`prd`); a hobby project, or an idea to try before committing (`prototype-plan`); a single story, which is a story ticket from Sofia (`bmad-agent-po`); a regulated or contracted baseline (`srs`)."
 agents: [bmad-agent-pm]
@@ -12,7 +12,7 @@ rubric: C:/Users/rodro/Documents/workspace/Proyectos-Spec-Driven/BMAD/Geokontrol
 lint: uv run "{project-root}/_bmad/method/scripts/spec_lint.py" "{doc}"
 status: final
 created: "2026-12-17"
-updated: "2026-12-17"
+updated: "2026-12-24"
 view: offer
 mode: freeform
 sources:
@@ -30,28 +30,29 @@ sources:
   - "infra/migrations/202612110001_telemetry_devices.sql, 202612110003_telemetry_live.sql, 202612110004_telemetry_geofences_alerts.sql, 202612110010_trip_verdicts.sql"
   - "packages/telemetry/src/normalize.ts, packages/telemetry/src/traccar.ts, apps/api/src/telemetry/routes.ts"
   - "Respuestas del dueño al refinamiento de E07 (2026-12-17)"
+  - "Decisión del dueño (2026-12-24): registro automático de localizadores en Traccar por API interna con token"
 ---
 
 # E07: Dispositivos — Epic PRD
 
 ## Table of Contents
 
-- [Context](#context) — objetivo, `CAP-7`, `OKR-3 / KR-3.1 y KR-3.2`, decisiones cerradas el 2026-12-17, supuestos y fuera de alcance
+- [Context](#context) — objetivo, `CAP-7`, `OKR-3 / KR-3.1 y KR-3.2`, decisiones cerradas el 2026-12-17, delta v1.2.0 del 2026-12-24, supuestos y fuera de alcance
 - [Invariants](#invariants) — invariantes del padre que obligan esta épica
 - [Journeys and flows](#journeys-and-flows) — seis recorridos entre supervisor y dueño
-- [Rules, edge cases and failure modes](#rules-edge-cases-and-failure-modes) — altas, salud, verificación, línea diaria, puerta y fixture
-- [Requirements](#requirements) — 112 requisitos atómicos en sintaxis EARS
+- [Rules, edge cases and failure modes](#rules-edge-cases-and-failure-modes) — altas, sincronización con Traccar, salud, verificación, línea diaria, puerta y fixture
+- [Requirements](#requirements) — 125 requisitos atómicos en sintaxis EARS
 - [Instrumentation](#instrumentation) — medición de `KR-3.1`, soporte de `KR-3.2`, puerta y entregable para `E08`
 - [Seams](#seams) — costuras con `E05`, `E08`, `E02`/`E09`, `E01`, Traccar y la evidencia de `E04`
 - [Product specifics](#product-specifics) — no aplica
 - [Changes to the parent](#changes-to-the-parent) — deltas propuestos al PRD de la iniciativa y a la espina
-- [Chunky story slice map](#chunky-story-slice-map) — cuatro historias y matriz de cobertura
-- [Open questions](#open-questions) — catorce decisiones cerradas, compuertas no bloqueantes y supuestos
+- [Chunky story slice map](#chunky-story-slice-map) — cinco historias activas, `E07-S6` planificada y matriz de cobertura
+- [Open questions](#open-questions) — catorce decisiones cerradas, delta v1.2.0, compuertas no bloqueantes y supuestos
 
 ## Context
 
 - **Documento padre:** [PRD de la iniciativa](../../../prd-geokontrol/prd-geokontrol.md) · [Ticket de la épica](../epic-dispositivos.md) · [Hoja de instalación](../../../E07-dispositivos/hoja-de-instalacion.md) · [Espina de arquitectura](../../../arch-spine-geokontrol/arch-spine-geokontrol.md) · [Registro de decisiones](../../../../architecture-geokontrol/decisiones-tecnicas.md).
-- **Objetivo de la épica:** el supervisor da de alta por lote localizadores Teltonika FMC130 variante MCIB0 escaneando IMEI e ICCID, los vincula o reasigna a unidades sin partir la historia operativa (AD-2), verifica su instalación en sitio y su evidencia, vigila su salud y la línea diaria de equipos sin reporte con escalamiento al dueño, y en la puerta Fase 1 muestra el semáforo de apertura y exporta la traza real completa que desbloquea el cierre de `E08`.
+- **Objetivo de la épica:** el supervisor da de alta por lote localizadores Teltonika FMC130 variante MCIB0 escaneando IMEI e ICCID; al aceptar una fila y crear el dispositivo activo, el sistema asegura su registro idempotente en Traccar por IMEI (`uniqueId`) vía API interna con token, sin panel manual ni puertos nuevos; luego los vincula o reasigna a unidades sin partir la historia operativa (AD-2), verifica su instalación en sitio y su evidencia, vigila su salud y la línea diaria de equipos sin reporte con escalamiento al dueño, y en la puerta Fase 1 muestra el semáforo de apertura y exporta la traza real completa que desbloquea el cierre de `E08`.
 - **Capacidad cubierta:** Administración de dispositivos localizadores por IMEI/SIM y salud diaria ([CAP-7](../../../prd-geokontrol/prd-geokontrol.md#capabilities-matrix)).
 - **OKRs que mueve:** [OKR-3 / KR-3.1](../../../prd-geokontrol/prd-geokontrol.md#okrs) — «Unidades con mecanismo de localización reportando»: `Passable` 80 %, `Good` 95 %, `Excellent` 100 %; puerta Fase 1 de `E07`: 10 de 10 y ≥ 95 % de la tanda desde Fase 2. `E07` instrumenta el conteo desde `unit_reporting` de `E05` y la línea diaria de equipos sin reporte. [OKR-3 / KR-3.2](../../../prd-geokontrol/prd-geokontrol.md#okrs) — «Noches con la unidad registrada en el corralón a la hora esperada»: `E07` no recalcula la métrica; su salud, verificación y línea diaria sostienen la presencia que `E05` mide con `geofence_events`.
 - **Invariantes vinculantes:** fuente declarada ([INV-1](../../../prd-geokontrol/prd-geokontrol.md#invariants)), hora por fuente ([INV-2](../../../prd-geokontrol/prd-geokontrol.md#invariants)), aislamiento por empresa ([INV-15](../../../prd-geokontrol/prd-geokontrol.md#invariants)) y punto de telemetría inmutable ([INV-17](../../../prd-geokontrol/prd-geokontrol.md#invariants)).
@@ -71,6 +72,15 @@ sources:
 10. **«Dentro de la ciudad»:** el paso 2 exige fix válido dentro de un radio configurable alrededor del centro de distribución, con 100 km por defecto; no se crea una geocerca de ciudad.
 11. **Compuerta de traza real para `E08`:** en la puerta Fase 1, el supervisor exporta desde `E07` un archivo JSON versionado con puntos del localizador, eventos de geocerca, versión de ruta vigente y metadatos del viaje, para guardarlo como fixture en el repositorio; `E07` registra la exportación con autor, hora y huella. No incluye sobres crudos de Traccar. La traza elegida es un viaje cerrado con veredicto completo. Ese fixture es el entregable de `E07` que desbloquea el cierre de `E08-S1` y de `E08`.
 
+**Delta v1.2.0 — Decisión del dueño del 2026-12-24 (registro automático en Traccar):**
+
+- Al aceptar una fila del alta por lote y crear el dispositivo activo en Geokontrol, el sistema asegura su registro en Traccar por IMEI (`uniqueId`), de forma idempotente (`E07-REQ-113`, `E07-REQ-114`).
+- El registro se hace vía API interna de Traccar con el token configurado, sin alta manual en el panel y sin abrir puertos nuevos (`E07-REQ-115`..`E07-REQ-117`).
+- Si Traccar no está disponible, el alta en Geokontrol no se revierte; la sincronización queda pendiente y se reintenta (`E07-REQ-118`, `E07-REQ-119`).
+- Una fila rechazada nunca se registra en Traccar (`E07-REQ-120`).
+- El sistema guarda y muestra el estado de sincronización (`registrado`, `pendiente` o `error`) con trazabilidad e intentos, sin duplicados; la baja en Geokontrol no borra el dispositivo en Traccar (`E07-REQ-121`..`E07-REQ-124`).
+- Aplica a los FMC130 que faltan de la Fase 1 y a los equipos futuros, incluido FMC003 (`E07-REQ-125`). No cambia la compuerta de captura FMC130/E08 ni el alcance de la Fase 1.
+
 **Supuestos de trabajo:**
 
 - `E05` ya fija el esquema mínimo de `devices` (`imei` único, `unit_id` nullable, `is_active`, `last_seen_at`, `last_point_at`) y `E07` lo administra sin renombrar ni cambiar tipo o nulabilidad de esas cinco columnas (AD-41); `E07` agrega de forma aditiva lo que necesita (ICCID, firmware, estado de SIM, último voltaje, identificación e instalación).
@@ -82,6 +92,7 @@ sources:
 - La fase vigente de la puerta se muestra según la configuración operativa; la Fase 1 usa 10 de 10 y desde la Fase 2 se usa ≥ 95 % de la tanda. La definición operativa de la tanda para Fase 2+ queda como pregunta no bloqueante.
 - Las fotografías siguen el patrón ya usado por `E04` (almacenamiento en PostgreSQL y descarga por API autenticada, nunca URL pública); el diseño técnico fija formato, límite de tamaño y endpoint.
 - El formato exacto del fixture, su ruta en el repositorio y el esquema JSON los fija el arquitecto en el diseño de `E07`, respetando el contenido y la versión de esquema exigidos aquí.
+- La URL interna de Traccar, el token configurado, el esquema de reintentos y la persistencia del estado de sincronización los fija el arquitecto en el diseño del delta v1.2.0; el alta en Geokontrol no depende de que Traccar responda en el momento.
 
 **Fuera de alcance de esta épica:**
 
@@ -90,7 +101,9 @@ sources:
 - Recalcular el veredicto de continuidad, las métricas de consumo, el cruce de geocercas o las noches en corralón: pertenecen a `E05`, `E04` y `E08`.
 - Configurar equipos Teltonika, cambiar APN, servidor o firmware de forma remota, o adaptar el módulo CAN; la hoja fija la configuración en sitio y el firmware se registra sin actualizarse sin orden.
 - Consultar saldo, recarga o estado de la SIM contra el operador; el estado de SIM es el que registra el supervisor.
-- Exponer el panel de administración de Traccar; sigue siendo interno por túnel (AD-40).
+- Exponer el panel de administración de Traccar; sigue siendo interno por túnel (AD-40). El alta automática usa la API interna con token, sin abrir puertos nuevos y sin alta manual en el panel.
+- Borrar dispositivos en Traccar al dar de baja un localizador en Geokontrol.
+- Construir el soporte de equipos FMC003 en esta versión; el registro automático lo contempla como equipo futuro y su soporte queda en la historia planificada `E07-S6`.
 - Llamar a OSRM o calcular rutas, distancias planeadas o ETAs (INV-11).
 - Comparar periodos, calcular bandas de consumo o construir la ficha planeado contra real: son de `E06` y `E08`.
 
@@ -109,10 +122,11 @@ Esta épica no agrega invariantes locales. Rigen, sin reescritura, la [fuente de
 - **Recorrido:**
   1. Abre el alta por lote y escanea IMEI e ICCID de cada equipo; si un dato no se puede escanear, lo captura a mano con confirmación explícita y queda marcada la excepción. Confirma la variante MCIB0 y que el IMEI coincide con la etiqueta (`E07-REQ-12`..`E07-REQ-20`).
   2. El sistema valida formato, duplicados y variante por fila; acepta las filas válidas y rechaza las inválidas con su motivo; un equipo rechazado no se puede instalar (`E07-REQ-25`..`E07-REQ-30`).
-  3. Registra o lee el firmware y el estado de la SIM de cada equipo; el sistema guarda autor y hora de los cambios (`E07-REQ-21`..`E07-REQ-24`).
-  4. Vincula cada equipo a la unidad activa del catálogo de `E09`; puede dejar equipos sin unidad como refacción (`E07-REQ-08`, `E07-REQ-09`, `E07-REQ-31`).
-  5. **Momento de valor:** el inventario muestra cada localizador con su IMEI, ICCID, variante MCIB0, unidad vigente y origen de captura; las filas rechazadas explican qué corregir (`E07-REQ-08`, `E07-REQ-25`).
-- **Resolución:** el supervisor tiene los equipos identificados y vinculados, o rechazados con motivo; vendedor y administrador no entran (`E07-REQ-01`..`E07-REQ-06`).
+  3. Al aceptar cada fila y crear el dispositivo activo, el sistema asegura su registro idempotente en Traccar por IMEI (`uniqueId`) vía API interna con token; si Traccar no está disponible, el alta no se revierte y la sincronización queda pendiente para reintento; una fila rechazada nunca se registra en Traccar (`E07-REQ-113`..`E07-REQ-120`).
+  4. Registra o lee el firmware y el estado de la SIM de cada equipo; el sistema guarda autor y hora de los cambios (`E07-REQ-21`..`E07-REQ-24`).
+  5. Vincula cada equipo a la unidad activa del catálogo de `E09`; puede dejar equipos sin unidad como refacción (`E07-REQ-08`, `E07-REQ-09`, `E07-REQ-31`).
+  6. **Momento de valor:** el inventario muestra cada localizador con su IMEI, ICCID, variante MCIB0, unidad vigente, origen de captura y estado de sincronización con Traccar (`registrado`, `pendiente` o `error`); las filas rechazadas explican qué corregir (`E07-REQ-08`, `E07-REQ-25`, `E07-REQ-121`).
+- **Resolución:** el supervisor tiene los equipos identificados, registrados en Traccar (o con sincronización pendiente reintentable) y vinculados, o rechazados con motivo; vendedor y administrador no entran (`E07-REQ-01`..`E07-REQ-06`, `E07-REQ-113`..`E07-REQ-123`).
 
 ### E07-UJ-2 — El supervisor verifica en sitio la instalación, guarda evidencia y registra la revisión del día
 
@@ -203,6 +217,11 @@ flowchart TD
 | Variante incorrecta | Si la etiqueta no dice MCIB0 o el supervisor no confirma la variante, la fila se rechaza y no se instala (`E07-REQ-18`, `E07-REQ-19`). |
 | IMEI contra etiqueta | El supervisor confirma que el IMEI escaneado coincide con la etiqueta; sin esa confirmación la fila no avanza (`E07-REQ-20`). |
 | Fila inválida en lote | El lote es parcial: las filas válidas se aceptan y cada fila rechazada informa su motivo; no se deshace el lote completo (`E07-REQ-25`, `E07-REQ-26`). |
+| Registro automático en Traccar | Al aceptar una fila y crear el dispositivo activo, el sistema lo registra en Traccar por IMEI (`uniqueId`) de forma idempotente, vía API interna con token, sin panel manual ni puertos nuevos (`E07-REQ-113`..`E07-REQ-117`). |
+| Traccar no disponible | El alta en Geokontrol no se revierte: el dispositivo queda activo y la sincronización con Traccar queda pendiente con reintento automático (`E07-REQ-118`, `E07-REQ-119`). |
+| Fila rechazada en Traccar | Una fila rechazada del alta por lote nunca se registra en Traccar (`E07-REQ-120`). |
+| Estado de sincronización | El supervisor y el dueño ven por localizador `registrado`, `pendiente` o `error`, con intentos, hora y error trazados; no hay duplicados por `uniqueId`; la baja en Geokontrol no borra el dispositivo en Traccar (`E07-REQ-121`..`E07-REQ-124`). |
+| Alcance del registro automático | Aplica a los FMC130 restantes de Fase 1 y a equipos futuros, incluido FMC003; no cambia la compuerta de captura FMC130/E08 ni el alcance de la Fase 1 (`E07-REQ-125`). |
 | Duplicado de IMEI o ICCID | IMEI ya existente o ICCID ya asignado a otro localizador rechaza la fila con motivo de duplicado (`E07-REQ-27`, `E07-REQ-28`). |
 | Equipo ya activo en la misma unidad | No se crea duplicado; se informa como existente (`E07-REQ-29`). |
 | Equipo sin unidad | Se admite como refacción; queda fuera de la línea diaria y del conteo de `KR-3.1` mientras no tenga unidad activa (`E07-REQ-09`, `E07-REQ-10`). |
@@ -382,13 +401,29 @@ stateDiagram-v2
 - **E07-REQ-111 — Estado de compuerta E08:** El sistema shall mostrar si la captura de la traza real está pendiente o exportada en la puerta Fase 1.
 - **E07-REQ-112 — Fixture sin sobres crudos:** El sistema shall no incluir sobres crudos de Traccar en el fixture de `E08`.
 
+### Registro automático en Traccar
+
+- **E07-REQ-113 — Registro automático en Traccar:** WHEN el alta por lote acepta una fila y crea un dispositivo activo, el sistema shall registrarlo en Traccar por IMEI (`uniqueId`).
+- **E07-REQ-114 — Registro idempotente:** El sistema shall reutilizar el dispositivo de Traccar con el mismo `uniqueId` y no crear duplicados ante reintentos.
+- **E07-REQ-115 — API interna con token:** El sistema shall registrar el dispositivo mediante la API interna de Traccar con el token configurado.
+- **E07-REQ-116 — Sin panel manual:** El sistema shall registrar el dispositivo sin requerir alta manual en el panel de Traccar.
+- **E07-REQ-117 — Sin puertos nuevos:** El sistema shall llamar a la API interna de Traccar por la red interna existente sin abrir puertos nuevos.
+- **E07-REQ-118 — Alta no revertida:** IF Traccar no está disponible, THEN el sistema shall mantener el dispositivo activo en Geokontrol sin revertir el alta.
+- **E07-REQ-119 — Pendiente y reintento:** IF el registro en Traccar falla, THEN el sistema shall dejar la sincronización pendiente y reintentarla automáticamente.
+- **E07-REQ-120 — Fila rechazada excluida:** El sistema shall no registrar en Traccar ningún dispositivo de una fila rechazada del alta por lote.
+- **E07-REQ-121 — Estado de sincronización visible:** El sistema shall mostrar al supervisor y al dueño el estado de sincronización por localizador: `registrado`, `pendiente` o `error`.
+- **E07-REQ-122 — Trazabilidad de sincronización:** El sistema shall guardar por localizador el estado de sincronización, los intentos, la hora del último intento y el error.
+- **E07-REQ-123 — Sin duplicados en Traccar:** El sistema shall garantizar un solo dispositivo de Traccar por `uniqueId` y rechazar altas duplicadas.
+- **E07-REQ-124 — Baja sin borrado en Traccar:** WHEN el supervisor da de baja un localizador en Geokontrol, el sistema shall no borrar su dispositivo de Traccar.
+- **E07-REQ-125 — Alcance de equipos:** El sistema shall aplicar el registro automático en Traccar a los FMC130 pendientes de la Fase 1 y a los equipos futuros, incluido FMC003.
+
 ## Instrumentation
 
 - **`OKR-3 / KR-3.1` — medición de la banda:** el PRD de la iniciativa mide «Unidades con mecanismo de localización reportando» con el estado diario del dispositivo; `E07` lo instrumenta desde `unit_reporting.last_seen_at` de `E05`, que acepta cualquier fuente (localizador o teléfono) y se escribe con cada punto aceptado. La puerta Fase 1 exige 10 de 10 unidades y desde Fase 2 ≥ 95 % de la tanda. `E07-REQ-54 (OKR-3)`, `E07-REQ-95 (OKR-3)` y `E07-REQ-97 (OKR-3)` son las cláusulas medibles del sistema: conteo diario desde `unit_reporting`, línea diaria que detecta el localizador muerto sin viaje abierto y señal de la puerta Fase 1. `E07` no recalcula ni reescribe `unit_reporting`.
 - **`OKR-3 / KR-3.2` — soporte, no medición:** «Noches con la unidad registrada en el corralón a la hora esperada» se mide en `E05` con `geofence_events` de entrada al corralón dentro de la ventana de `corralon_expected_arrival` y tolerancia vigentes. `E07` sostiene esa métrica al mantener los localizadores identificados, instalados, verificados y con salud visible —última conexión, último fix válido, voltaje, ignición, firmware— y al mostrar la línea diaria de equipos sin reporte; no recalcula noches, geocercas ni veredictos.
 - **Contramétrica «Unidades que reportan con huecos»:** la vista de salud separa última conexión (cualquier punto aceptado) de último fix válido y muestra voltaje, ignición, velocidad en km/h y firmware, para que un localizador que reporta pero no sirve sea visible (`E07-REQ-42`..`E07-REQ-51`). La línea diaria complementa la detección del equipo mudo en corralón (`E07-REQ-95`).
 - **Puerta Fase 1 — tres señales:** unidades reportando contra umbral de fase (`E07-REQ-97`, `E07-REQ-98`), conteo y proporción de veredictos de continuidad de la tanda leídos de `trip_verdicts` de `E05` sin recalcular (`E07-REQ-99`) y proporción de unidades corregidas en la revisión del día contra ≤ 1 de 10 (`E07-REQ-78`, `E07-REQ-100`). La puerta abre solo con las tres en verde (`E07-REQ-101`) y el semáforo es de solo lectura (`E07-REQ-102`).
-- **Trazabilidad de actos:** alta con excepción manual (`E07-REQ-15`), cambios de firmware y SIM (`E07-REQ-22`, `E07-REQ-24`), vínculos, reasignaciones, reemplazos y bajas (`E07-REQ-36`, `E07-REQ-40`), evidencia y verificación (`E07-REQ-69`, `E07-REQ-72`, `E07-REQ-73`, `E07-REQ-76`), acuse del supervisor (`E07-REQ-91`) y exportación del fixture (`E07-REQ-109`) guardan autor y hora para auditoría.
+- **Trazabilidad de actos:** alta con excepción manual (`E07-REQ-15`), cambios de firmware y SIM (`E07-REQ-22`, `E07-REQ-24`), vínculos, reasignaciones, reemplazos y bajas (`E07-REQ-36`, `E07-REQ-40`), evidencia y verificación (`E07-REQ-69`, `E07-REQ-72`, `E07-REQ-73`, `E07-REQ-76`), sincronización con Traccar (`E07-REQ-121`, `E07-REQ-122`), acuse del supervisor (`E07-REQ-91`) y exportación del fixture (`E07-REQ-109`) guardan autor y hora para auditoría.
 - **Datos que hereda `E08`:** el fixture de traza real exportado desde la puerta Fase 1 (`E07-REQ-103`..`E07-REQ-112`) es la compuerta dura de cierre de `E08-S1` y de `E08`; `E08` lo consume como fixture de aceptación y lo verifica de punta a punta además de sus dobles.
 - **Lectura de roles:** supervisor opera y exporta; dueño lee Dispositivos, verificación, línea diaria y semáforo en solo lectura; vendedor y administrador reciben rechazo (`E07-REQ-01`..`E07-REQ-06`, `E07-REQ-71`).
 
@@ -397,7 +432,7 @@ stateDiagram-v2
 | Lado externo / épica | Qué cruza | Quién manda | Qué pasa si no está disponible |
 |---|---|---|---|
 | `E05` — seguimiento en vivo | `devices` (`imei`, `unit_id`, `is_active`, `last_seen_at`, `last_point_at`, AD-41), `telemetry_points` (hora UTC, lat/lng, `valid`, `speed_kmh`, `ignition`, `source`, `device_id`), `unit_reporting`, `geofence_events`, `trip_verdicts`, `trip_planned_routes`, `GET /api/v1/telemetry/units/:id/journey` y cuarentena | `E05` escribe y posee la ingesta, la telemetría, el pulso de la unidad, las geocercas y el veredicto. `E07` lee y amplía `devices` de forma aditiva sin renombrar ni cambiar tipo o nulabilidad de sus cinco columnas (AD-41); no escribe telemetría ni búfer (`E07-REQ-11`, `E07-REQ-55`) | Sin punto o sin conexión reciente la verificación no pasa y la salud muestra «sin dato»; sin `unit_reporting` la señal de `KR-3.1` queda en cero y se declara; `E07` no inventa telemetría |
-| Traccar (puente de protocolo) | Última conexión y último reporte del equipo; lectura de voltaje o estado del último reporte; envío de ignición y puntos que `E05` ya normaliza | `E05` es dueño del contrato de ingesta y del barrido (D-4, D-5, AD-29, AD-30). `E07` consume estado y última posición sin duplicar la ingesta ni exponer el panel interno (AD-40) | Sin Traccar accesible, la verificación en sitio no aprueba los pasos que dependen de reporte y muestra la causa probable; la salud conserva la última marca conocida y la línea diaria puede marcar equipos sin reporte |
+| Traccar (puente de protocolo) | Última conexión y último reporte del equipo; lectura de voltaje o estado del último reporte; envío de ignición y puntos que `E05` ya normaliza; alta y sincronización del dispositivo por IMEI (`uniqueId`) vía API interna con token configurado (`E07-REQ-113`..`E07-REQ-120`) | `E05` es dueño del contrato de ingesta, del barrido y del cliente interno de Traccar (D-4, D-5, AD-29, AD-30). `E07` consume estado y última posición sin duplicar la ingesta ni exponer el panel interno (AD-40); el registro automático usa la API interna con token por la red interna existente, sin abrir puertos nuevos (`E07-REQ-115`..`E07-REQ-117`) | Sin Traccar accesible, el alta en Geokontrol no se revierte: la sincronización queda pendiente y se reintenta (`E07-REQ-118`, `E07-REQ-119`); la verificación en sitio no aprueba los pasos que dependen de reporte y muestra la causa probable; la salud conserva la última marca conocida y la línea diaria puede marcar equipos sin reporte |
 | `E08` — planeado contra real | Fixture de traza real de un viaje cerrado con veredicto completo: puntos del localizador, eventos de geocerca, versión de ruta vigente y metadatos; archivo JSON versionado exportado desde la puerta Fase 1 | `E07` / operación ejecuta la captura y exportación en la puerta Fase 1; `E08` la usa como fixture de aceptación de `E08-S1` y no la recalcula | Sin la captura real, `E08-S1` puede construirse pero no cerrarse y `E08` no se cierra; `E07` deja la exportación pendiente hasta que exista el viaje real completo |
 | `E02` / `E09` — despacho y catálogos | Unidades activas e inactivas del catálogo, viajes cerrados y `trip_planned_routes` versionada para el fixture y la puerta | `E02`/`E09` mandan sobre unidades, viajes, paradas y ruta planeada; `E07` solo los lee para vincular, verificar la unidad y exportar el fixture sin modificar (`E07-REQ-31`, `E07-REQ-105`, `E07-REQ-108`) | Sin unidad activa no se puede vincular ni verificar; sin ruta vigente o sin viaje cerrado completo no hay traza exportable y la puerta muestra la señal de continuidad solo con `E05` |
 | `E01` — sesión y roles (AD-14) | Cookie de sesión `gk_session` y cuatro roles web: `supervisor`, `dueño`, `vendedor`, `administrador` | `E01` autentica y autoriza; `E07` acepta supervisor para escritura y dueño para lectura; vendedor y administrador reciben rechazo (`E07-REQ-01`..`E07-REQ-07`) | Sin sesión válida no hay acceso; otro rol recibe rechazo |
@@ -410,8 +445,9 @@ No aplica: la épica es una vista web interna de administración de dispositivos
 
 ## Changes to the parent
 
-Deltas acordados el 2026-12-17 que el PRD de la iniciativa y la espina deben reflejar; no se editaron aquí para no mezclar el PRD padre con el refinamiento de una épica (Sofía y el arquitecto los sincronizan):
+Deltas acordados el 2026-12-17 que el PRD de la iniciativa y la espina deben reflejar; no se editaron aquí para no mezclar el PRD padre con el refinamiento de una épica (Sofía y el arquitecto los sincronizan). El delta v1.2.0 del 2026-12-24 suma el registro automático en Traccar:
 
+- **Registro automático en Traccar (delta v1.2.0, dueño 2026-12-24):** `E07` suma `E07-REQ-113`..`E07-REQ-125` y la historia `E07-S5` «Registro automático de localizadores en Traccar» después de 7.4; la historia planificada de FMC003 se renumera como `E07-S6`. El alta por lote registra el dispositivo activo en Traccar por IMEI (`uniqueId`) de forma idempotente vía API interna con token configurado, sin panel manual ni puertos nuevos; si Traccar falla, el alta no se revierte y la sincronización queda pendiente con reintento; una fila rechazada nunca se registra; el estado (`registrado`, `pendiente`, `error`), los intentos y el error quedan trazados sin duplicados; la baja en Geokontrol no borra en Traccar; aplica a los FMC130 restantes de Fase 1 y a equipos futuros incluido FMC003. No cambia la compuerta de captura FMC130/E08 ni el alcance de la Fase 1, ni `INV-1`, `INV-2`, `INV-10`, `INV-15`, `INV-17`, `CAP-7`, `KR-3.1` o `KR-3.2`. El contrato y el diseño de `E07` deben fijar la URL interna/token de Traccar, los reintentos y la persistencia del estado de sincronización; el panel de Traccar sigue interno (AD-40).
 - **Entrada `E07` del mapa de épicas:** «Lo usa el supervisor, con apoyo del proveedor al instalar» pasa a «lo usa el supervisor, con apoyo en sitio al instalar; el dueño lee en solo lectura la vista, la verificación, la línea diaria y la puerta Fase 1»; «Guardado para esta épica» suma el alta por lote con escaneo y excepción manual marcada, la variante MCIB0 obligatoria, el lote parcial y la reasignación confirmada sin partir la historia (AD-2), los indicadores y cadencia de salud, la verificación en sitio automatizada con voltaje y firmware guardados por `E07` y evidencia fotográfica obligatoria, la línea diaria de 24 h al cierre configurable de 20:00 local con escalamiento y acuse del supervisor, el semáforo de la puerta Fase 1 y la exportación del fixture de traza real para `E08`.
 - **UJ y PRD padre:** no hay un recorrido UJ de dispositivos en el PRD de la iniciativa; el PRD de épica añade sus seis recorridos (`E07-UJ-1`..`E07-UJ-6`). El mapa de épicas ya decía que la captura de traza real de la puerta Fase 1 es compuerta de cierre de `E08-S1` y `E08`; se precisa que `E07` la exporta como JSON versionado desde la puerta y registra la exportación.
 - **Invariantes, OKRs y sustantivos:** sin cambios en `INV-1`, `INV-2`, `INV-15`, `INV-17`, `KR-3.1`, `KR-3.2`, `CAP-7`. El sustantivo `Dispositivo` suma los estados de salud y la distinción entre vínculo vigente e histórico; `Línea diaria de equipos sin reporte` es un registro de `E07`, no un sustantivo operativo compartido nuevo. No se agrega columna de empresa (AD-1 / INV-15).
@@ -430,20 +466,22 @@ Deltas acordados el 2026-12-17 que el PRD de la iniciativa y la espina deben ref
 | **E07-S2 — Salud del dispositivo, verificación en sitio y evidencia** | Supervisor y dueño ven por localizador última conexión, último fix válido con antigüedad, voltaje e ignición, velocidad en km/h, firmware, SIM (ICCID y estado) y metadatos de instalación; la vista refresca cada 30–60 segundos al abrirla o mantenerla visible sin SSE nuevo, muestra el estado de reporte de la unidad desde `unit_reporting` de `E05` sin recalcular `KR-3.1` y marca «sin dato» cuando falta un valor; el supervisor verifica en sitio las cinco comprobaciones en orden contra Traccar/telemetría/`E05` —última conexión < 2 min, fix válido dentro del radio configurable al centro (100 km por defecto), voltaje 11,5–14,5 V o 23–28 V con motor apagado y encendido, cambio de ignición y punto en jornada con unidad correcta y hora UTC— con causa probable si falla; no firma sin los cinco pasos y dos fotos obligatorias de montaje y fusible; registra instaló/revisó con nombre y hora, exige revisor distinto el mismo día con revisión en pantalla de conexión, voltaje, ignición encendida/apagada y velocidad en km/h, registra defectos con su corrección y cuenta cada unidad corregida para la puerta; supervisor y dueño ven la evidencia, vendedor y administrador reciben rechazo. | `E07-UJ-2`, `E07-UJ-6` |
 | **E07-S3 — Línea diaria de equipos sin reporte y escalamiento** | Al cierre de jornada configurable —20:00 en `America/Mexico_City` por defecto— el sistema genera la línea diaria de localizadores activos de unidades activas sin punto aceptado en las 24 h previas al cierre, incluidos los que nunca reportaron y excluidas las refacciones sin unidad; la línea aparece en el tablero para supervisor y dueño, dice explícitamente cuando está vacía y muestra unidad, IMEI, última conexión y antigüedad; se conserva por fecha y se consulta sin recalcular; si el mismo equipo aparece dos días consecutivos se marca escalado y aparece un aviso en el tablero de supervisor y dueño, sin SMS, correo ni push (D-8); el supervisor acusa con autor y hora y el dueño ve el escalamiento en solo lectura sin acuse obligatorio; si el equipo sigue sin reporte al día siguiente hay un nuevo escalamiento. | `E07-UJ-4` |
 | **E07-S4 — Puerta Fase 1, semáforo y fixture de traza real para E08** | Supervisor y dueño consultan la puerta entre fases en solo lectura con las tres señales: unidades reportando en 24 h desde `unit_reporting` de `E05` contra el umbral de la fase (10 de 10 en Fase 1; ≥ 95 % de la tanda desde Fase 2), conteo y proporción de veredictos de continuidad de la tanda leídos de `E05` sin recalcular y proporción de unidades corregidas en la revisión del día contra ≤ 1 de 10; la puerta se muestra abierta solo con las tres en verde y no modifica umbrales ni datos de `E05`; en la puerta, el supervisor exporta un fixture JSON versionado de un viaje cerrado con veredicto completo —puntos del localizador, eventos de geocerca, versión de ruta vigente y metadatos, sin sobres crudos de Traccar— descargable para guardarlo en el repositorio, con viaje, autor, hora y huella registrados y estado pendiente/exportado visible; ese fixture es el entregable de `E07` que desbloquea el cierre de `E08-S1` y de `E08`. | `E07-UJ-5` |
+| **E07-S5 — Registro automático de localizadores en Traccar** | Al aceptar una fila del alta por lote y crear el dispositivo activo en Geokontrol, el sistema asegura su registro en Traccar por IMEI (`uniqueId`) de forma idempotente vía API interna con token configurado, sin alta manual en el panel y sin abrir puertos nuevos; si Traccar no está disponible, el alta en Geokontrol no se revierte y la sincronización queda `pendiente` con reintento automático; una fila rechazada nunca se registra; supervisor y dueño ven el estado `registrado`, `pendiente` o `error` con intentos, hora y error trazados y sin duplicados por `uniqueId`; la baja en Geokontrol no borra el dispositivo en Traccar; aplica a los FMC130 restantes de Fase 1 y a los equipos futuros, incluido FMC003, sin cambiar la compuerta de captura FMC130/E08 ni el alcance de la Fase 1. | `E07-UJ-1` |
+| **E07-S6 — Soporte de localizadores FMC003** | Historia planificada para la incorporación futura de equipos FMC003, renumerada como `E07-S6` al insertar `E07-S5` después de 7.4; queda fuera de la Fase 1 y sin requisitos asignados en esta versión. | — |
 
-Las preguntas `E07-OQ-01`..`E07-OQ-14` quedaron cerradas el 2026-12-17; sus respuestas ya están incorporadas en los requisitos y en las historias. `E07-S4` es la historia que entrega el fixture de la compuerta Fase 1 para `E08`; la captura real en campo depende de que exista el viaje completo instalado.
+Las preguntas `E07-OQ-01`..`E07-OQ-14` quedaron cerradas el 2026-12-17; sus respuestas ya están incorporadas en los requisitos y en las historias. `E07-S4` es la historia que entrega el fixture de la compuerta Fase 1 para `E08`; la captura real en campo depende de que exista el viaje completo instalado. `E07-S5` es la historia del delta v1.2.0 que registra automáticamente los localizadores en Traccar sin panel manual; la compuerta de captura FMC130/E08 y el alcance de la Fase 1 no cambian. `E07-S6` queda planificada para FMC003.
 
 ### 100% REQ Coverage Matrix
 
 | Requisito / Invariante | Historia dueña |
 |---|---|
-| `E07-REQ-01` — Vista Dispositivos | `E07-S1`, `E07-S2`, `E07-S3`, `E07-S4` |
-| `E07-REQ-02` — Administración del supervisor | `E07-S1`, `E07-S2`, `E07-S3`, `E07-S4` |
-| `E07-REQ-03` — Lectura del dueño | `E07-S1`, `E07-S2`, `E07-S3`, `E07-S4` |
-| `E07-REQ-04` — Rechazo a vendedor | `E07-S1`, `E07-S2`, `E07-S3`, `E07-S4` |
-| `E07-REQ-05` — Rechazo a administrador | `E07-S1`, `E07-S2`, `E07-S3`, `E07-S4` |
-| `E07-REQ-06` — Solo lectura del dueño | `E07-S1`, `E07-S2`, `E07-S3`, `E07-S4` |
-| `E07-REQ-07` — Aislamiento por empresa | `E07-S1`, `E07-S2`, `E07-S3`, `E07-S4` |
+| `E07-REQ-01` — Vista Dispositivos | `E07-S1`, `E07-S2`, `E07-S3`, `E07-S4`, `E07-S5` |
+| `E07-REQ-02` — Administración del supervisor | `E07-S1`, `E07-S2`, `E07-S3`, `E07-S4`, `E07-S5` |
+| `E07-REQ-03` — Lectura del dueño | `E07-S1`, `E07-S2`, `E07-S3`, `E07-S4`, `E07-S5` |
+| `E07-REQ-04` — Rechazo a vendedor | `E07-S1`, `E07-S2`, `E07-S3`, `E07-S4`, `E07-S5` |
+| `E07-REQ-05` — Rechazo a administrador | `E07-S1`, `E07-S2`, `E07-S3`, `E07-S4`, `E07-S5` |
+| `E07-REQ-06` — Solo lectura del dueño | `E07-S1`, `E07-S2`, `E07-S3`, `E07-S4`, `E07-S5` |
+| `E07-REQ-07` — Aislamiento por empresa | `E07-S1`, `E07-S2`, `E07-S3`, `E07-S4`, `E07-S5` |
 | `E07-REQ-08` — Inventario de localizadores | `E07-S1` |
 | `E07-REQ-09` — Alta sin unidad | `E07-S1` |
 | `E07-REQ-10` — Exclusión de refacción | `E07-S1`, `E07-S3` |
@@ -549,18 +587,31 @@ Las preguntas `E07-OQ-01`..`E07-OQ-14` quedaron cerradas el 2026-12-17; sus resp
 | `E07-REQ-110` — Entrega a E08 | `E07-S4` |
 | `E07-REQ-111` — Estado de compuerta E08 | `E07-S4` |
 | `E07-REQ-112` — Fixture sin sobres crudos | `E07-S4` |
+| `E07-REQ-113` — Registro automático en Traccar | `E07-S5` |
+| `E07-REQ-114` — Registro idempotente | `E07-S5` |
+| `E07-REQ-115` — API interna con token | `E07-S5` |
+| `E07-REQ-116` — Sin panel manual | `E07-S5` |
+| `E07-REQ-117` — Sin puertos nuevos | `E07-S5` |
+| `E07-REQ-118` — Alta no revertida | `E07-S5` |
+| `E07-REQ-119` — Pendiente y reintento | `E07-S5` |
+| `E07-REQ-120` — Fila rechazada excluida | `E07-S5` |
+| `E07-REQ-121` — Estado de sincronización visible | `E07-S5` |
+| `E07-REQ-122` — Trazabilidad de sincronización | `E07-S5` |
+| `E07-REQ-123` — Sin duplicados en Traccar | `E07-S5` |
+| `E07-REQ-124` — Baja sin borrado en Traccar | `E07-S5` |
+| `E07-REQ-125` — Alcance de equipos | `E07-S5` |
 | `INV-1` — Fuente declarada | `E07-S1` |
 | `INV-2` — Hora por fuente | `E07-S2` |
-| `INV-15` — Aislamiento por empresa | `E07-S1`, `E07-S2`, `E07-S3`, `E07-S4` |
+| `INV-15` — Aislamiento por empresa | `E07-S1`, `E07-S2`, `E07-S3`, `E07-S4`, `E07-S5` |
 | `INV-17` — Punto de telemetría inmutable | `E07-S1`, `E07-S2`, `E07-S4` |
 | `KR-3.1` — medición (OKR-3) | `E07-S2`, `E07-S3`, `E07-S4` |
 | `KR-3.2` — soporte por salud del localizador (OKR-3) | `E07-S2`, `E07-S3` |
 
-Cobertura: 112/112 requisitos, 3/3 mediciones `OKR-3` y 4/4 invariantes vinculantes con historia dueña.
+Cobertura: 125/125 requisitos, 3/3 mediciones `OKR-3` y 4/4 invariantes vinculantes con historia dueña. `E07-S6` queda planificada y sin requisitos asignados en esta versión.
 
 ## Open questions
 
-Las catorce preguntas de producto quedaron cerradas con el dueño el 2026-12-17. No quedan preguntas de producto abiertas que bloqueen esta épica.
+Las catorce preguntas de producto quedaron cerradas con el dueño el 2026-12-17. El delta v1.2.0 del 2026-12-24 incorpora el registro automático en Traccar sin abrir preguntas de producto nuevas. No quedan preguntas de producto abiertas que bloqueen esta épica.
 
 | ID | Decisión cerrada (dueño, 2026-12-17) |
 |---|---|
@@ -584,6 +635,7 @@ Las catorce preguntas de producto quedaron cerradas con el dueño el 2026-12-17.
 - **Definición operativa de la «tanda» para Fase 2+** — dueño/Sofía; se necesita antes de aplicar el umbral de ≥ 95 % de la tanda al abrir la Fase 2, no para construir la Fase 1. En Fase 1 el umbral es 10 de 10.
 - **Reconciliación de la línea diaria con puntos atrasados** — dueño/arquitecto; la fotografía del día se conserva y un punto atrasado posterior no la reescribe; confirmar si se requiere una corrección explícita de la línea cuando el búfer de Traccar entregue un punto con hora anterior al cierre. No bloquea construir la línea con corte fijo.
 - **Diseño técnico y contrato de `E07`** — arquitecto; debe fijar tablas/columnas aditivas de `devices`, almacenamiento de fotos, fuente exacta del último voltaje (último reporte de Traccar o captura en sitio), endpoints, migración reversible, formato y ruta del fixture y permisos de API; se necesita antes de construir. `E07` no agrega ingesta ni búfer y no cambia `E05` ni `E02` salvo lo que el contrato exija.
+- **Diseño técnico y contrato del delta v1.2.0 (Traccar)** — arquitecto; debe fijar la URL y el token interno de Traccar, el cliente compartido con `E05`, el esquema de reintentos, la persistencia y exposición del estado de sincronización (`registrado`, `pendiente`, `error`) y los cambios de contrato/UX para `E07-S5`; se necesita antes de refinar y construir `E07-S5`.
 - **Diseño UX de `/dispositivos` y del tablero** — Sally/UX; se necesita `EXPERIENCE.md` de épica y la línea diaria/escalamiento en el tablero antes de construir la web; el sistema UX ya fija paleta, proporción y modo día/noche.
 - **Captura real del fixture en la puerta Fase 1** — operación/`E07`; requiere que existan las 10 unidades instaladas y un viaje real cerrado con veredicto completo. Sin esa captura, `E07-S4` puede construirse y probarse con datos sembrados, pero `E08-S1` no pasa a `done` y `E08` no se cierra. Hoy no existe el equipo instalado ni el fixture real.
 - **Sincronización del PRD padre y de la espina** — Sofía/arquitecto; se necesita al abrir el refinamiento de historias, con los deltas de [Changes to the parent](#changes-to-the-parent).

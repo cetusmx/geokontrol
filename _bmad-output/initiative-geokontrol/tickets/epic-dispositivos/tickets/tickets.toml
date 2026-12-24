@@ -1,11 +1,12 @@
-# Desglose de E07 Dispositivos (`tickets/tickets.toml`) en borrador para revisión del dueño.
-# Corte adoptado verbatim del "Chunky story slice map" de `prd-epic-dispositivos` v1.0.0
-# y del contrato `geokontrol-e07-dispositivos` v1.0.0 (AD-70..AD-80): cuatro historias
-# `E07-S1`..`E07-S4` en orden de construcción 1 -> 4 (S1 tras E05; S2 tras S1; S3 tras S2;
-# S4 tras S3 por línea ordenada de módulo API/core/web). La cobertura 112/112 sigue la
-# matriz del PRD, con requisitos compartidos: 01..07 en las cuatro historias, 10 en S1/S3,
-# 54 y 78 en S2/S4. Las cuatro entradas quedan con `refine = true` y los archivos con
-# `refined: false` en espera de aprobación del dueño.
+# Desglose de E07 Dispositivos (`tickets/tickets.toml`) alineado al "Chunky story slice map"
+# de `prd-epic-dispositivos` v1.2.0 (delta del dueño 2026-12-24) y al contrato
+# `geokontrol-e07-dispositivos` v1.0.0 (AD-70..AD-80): historias `E07-S1`..`E07-S4`
+# en orden de construcción 1 -> 4 (S1 tras E05; S2 tras S1; S3 tras S2; S4 tras S3 por línea
+# ordenada de módulo API/core/web), más `E07-S5` Registro automático de localizadores en
+# Traccar después de 7.4 (`after = [4]`) y `E07-S6` planificada para FMC003. La cobertura
+# 125/125 sigue la matriz del PRD, con requisitos compartidos: 01..07 en las cinco historias
+# activas, 10 en S1/S3, 54 y 78 en S2/S4, y 113..125 en S5. No cambia la compuerta de
+# captura FMC130/E08 ni el alcance de la Fase 1.
 
 [[entry]]
 id = 1
@@ -66,3 +67,33 @@ after = [3]
 hitl = true
 risk = "high"
 refine = true
+
+[[entry]]
+id = 5
+type = "story"
+title = "Registro automático de localizadores en Traccar"
+description = "Al aceptar una fila del alta por lote y crear el dispositivo activo en Geokontrol, el sistema asegura su registro idempotente en Traccar por IMEI (uniqueId) vía API interna con token configurado, sin alta manual en el panel y sin abrir puertos nuevos. Si Traccar no está disponible, el alta no se revierte y la sincronización queda pendiente con reintento automático; una fila rechazada nunca se registra. Supervisor y dueño ven el estado registrado, pendiente o error con intentos, hora y error trazados, sin duplicados; la baja en Geokontrol no borra el dispositivo en Traccar. Aplica a los FMC130 restantes de Fase 1 y a los equipos futuros, incluido FMC003, sin cambiar la compuerta de captura FMC130/E08 ni el alcance de la Fase 1."
+verify = "Aceptar una fila del lote crea el dispositivo activo y lo registra una sola vez en Traccar por uniqueId; reintentar no duplica; con Traccar caído el alta permanece activa con estado pendiente y se reintenta; una fila rechazada nunca aparece en Traccar; el estado registrado/pendiente/error y sus intentos son visibles para supervisor y dueño; dar de baja no borra en Traccar."
+covers = ["E07-REQ-01", "E07-REQ-02", "E07-REQ-03", "E07-REQ-04", "E07-REQ-05", "E07-REQ-06", "E07-REQ-07", "E07-REQ-113", "E07-REQ-114", "E07-REQ-115", "E07-REQ-116", "E07-REQ-117", "E07-REQ-118", "E07-REQ-119", "E07-REQ-120", "E07-REQ-121", "E07-REQ-122", "E07-REQ-123", "E07-REQ-124", "E07-REQ-125"]
+okrs = []
+invariants = ["INV-15"]
+context = ["_bmad-output/initiative-geokontrol/tickets/epic-dispositivos/epic-dispositivos.md", "_bmad-output/initiative-geokontrol/tickets/epic-dispositivos/prd-epic-dispositivos/prd-epic-dispositivos.md", "_bmad-output/initiative-geokontrol/tickets/epic-dispositivos/arch-epic-dispositivos/arch-epic-dispositivos.md", "_bmad-output/initiative-geokontrol/tickets/epic-dispositivos/arch-epic-dispositivos/contract.yaml", "_bmad-output/initiative-geokontrol/tickets/epic-dispositivos/ux-epic-dispositivos/EXPERIENCE.md", "_bmad-output/initiative-geokontrol/tickets/epic-dispositivos/ux-epic-dispositivos/mockups/dispositivos-1.html", "_bmad-output/initiative-geokontrol/arch-spine-geokontrol/arch-spine-geokontrol.md", "_bmad-output/initiative-geokontrol/E07-dispositivos/hoja-de-instalacion.md", "_bmad-output/initiative-geokontrol/tickets/epic-seguimiento-en-vivo/arch-epic-seguimiento-en-vivo/contract.yaml", "infra/docker-compose.yml"]
+after = [4]
+hitl = false
+risk = "high"
+refine = true
+
+[[entry]]
+id = 6
+type = "story"
+title = "Soporte de localizadores FMC003"
+description = "Historia planificada para la incorporación futura de equipos FMC003, renumerada como E07-S6 al insertar E07-S5 después de 7.4. Queda fuera de la Fase 1 y sin requisitos asignados en esta versión."
+verify = "Pendiente de refinamiento cuando se aborde el soporte de FMC003; no tiene requisitos asignados en v1.2.0."
+covers = []
+okrs = []
+invariants = []
+context = ["_bmad-output/initiative-geokontrol/tickets/epic-dispositivos/epic-dispositivos.md", "_bmad-output/initiative-geokontrol/tickets/epic-dispositivos/prd-epic-dispositivos/prd-epic-dispositivos.md"]
+after = [5]
+hitl = false
+risk = "high"
+refine = false
