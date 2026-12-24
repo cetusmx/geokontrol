@@ -1,6 +1,6 @@
 # Desglose de E07 Dispositivos (`tickets/tickets.toml`) alineado al "Chunky story slice map"
 # de `prd-epic-dispositivos` v1.2.0 (delta del dueño 2026-12-24) y al contrato
-# `geokontrol-e07-dispositivos` v1.0.0 (AD-70..AD-80): historias `E07-S1`..`E07-S4`
+# `geokontrol-e07-dispositivos` v1.1.0 (AD-70..AD-81): historias `E07-S1`..`E07-S4`
 # en orden de construcción 1 -> 4 (S1 tras E05; S2 tras S1; S3 tras S2; S4 tras S3 por línea
 # ordenada de módulo API/core/web), más `E07-S5` Registro automático de localizadores en
 # Traccar después de 7.4 (`after = [4]`) y `E07-S6` planificada para FMC003. La cobertura

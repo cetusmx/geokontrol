@@ -2,14 +2,17 @@
 title: "E07: Dispositivos — Diseño Técnico de Épica"
 template: arch-epic
 label: "Epic Technical Design"
-version: 1.0.0
+version: 1.1.0
 category: delivery
 status: final
 created: "2026-12-17"
-updated: "2026-12-17"
+updated: "2026-12-24"
 sources:
   - "_bmad-output/initiative-geokontrol/tickets/epic-dispositivos/epic-dispositivos.md"
-  - "_bmad-output/initiative-geokontrol/tickets/epic-dispositivos/prd-epic-dispositivos/prd-epic-dispositivos.md (v1.0.0, 112 requisitos)"
+  - "_bmad-output/initiative-geokontrol/tickets/epic-dispositivos/prd-epic-dispositivos/prd-epic-dispositivos.md (v1.2.0, 125 requisitos; delta Traccar 2026-12-24)"
+  - "_bmad-output/initiative-geokontrol/tickets/epic-dispositivos/tickets/story-registro-automatico-de-localizadores-en-traccar.md (E07-S5)"
+  - "docs/decisions/adr-registro-automatico-de-localizadores-en-traccar.md"
+  - "infra/migrations/202612240001_dispositivos_traccar_sync.sql"
   - "_bmad-output/initiative-geokontrol/tickets/epic-dispositivos/ux-epic-dispositivos/ux-epic-dispositivos.md"
   - "_bmad-output/initiative-geokontrol/tickets/epic-dispositivos/ux-epic-dispositivos/EXPERIENCE.md"
   - "_bmad-output/initiative-geokontrol/E07-dispositivos/hoja-de-instalacion.md"
@@ -34,21 +37,22 @@ sources:
 - [Context and inherited spine](#context-and-inherited-spine) — alcance, OKR, invariantes, decisiones y huecos UX resueltos
 - [Codebase grounding](#codebase-grounding) — módulos reales, esquema aplicado y huecos concretos
 - [Story seam contracts](#story-seam-contracts) — API, DTOs, errores, permisos, configuración, costura E05 y fixture E08
-- [Data schema and migrations](#data-schema-and-migrations) — migraciones `202612170002` y `202612170003`, triggers y reversibilidad
-- [Component and state flows](#component-and-state-flows) — alta, vínculo, salud, verificación, línea diaria, puerta y fixture
+- [Data schema and migrations](#data-schema-and-migrations) — migraciones `202612170002`, `202612170003` y `202612240001` (Traccar), triggers y reversibilidad
+- [Component and state flows](#component-and-state-flows) — alta, vínculo, salud, verificación, línea diaria, puerta y fixture; job `devices-traccar-sync` del delta v1.2.0
 - [AI and probabilistic boundaries](#ai-and-probabilistic-boundaries) — no aplica
-- [Requirement coverage 112/112](#requirement-coverage-112112) — matriz por historia y requisitos
-- [Invariants and decisions](#invariants-and-decisions) — `AD-70` a `AD-80`
+- [Requirement coverage 125/125](#requirement-coverage-125125) — matriz por historia y requisitos
+- [Invariants and decisions](#invariants-and-decisions) — `AD-70` a `AD-81`
 - [Stack](#stack) — sin dependencias nuevas
 - [Spine impact and deferred](#spine-impact-and-deferred) — cambios a E05/E08/E01/E09/web y diferidos
 - [Open questions](#open-questions) — preguntas no bloqueantes y supuestos
 
 ## Context and inherited spine
 
-- **Documentos rectores:** [Ticket E07](../epic-dispositivos.md) · [PRD de épica v1.0.0](../prd-epic-dispositivos/prd-epic-dispositivos.md) · [UX de épica](../ux-epic-dispositivos/ux-epic-dispositivos.md) · [EXPERIENCE E07](../ux-epic-dispositivos/EXPERIENCE.md) · [Hoja de instalación](../../../E07-dispositivos/hoja-de-instalacion.md) · [Espina de arquitectura](../../../arch-spine-geokontrol/arch-spine-geokontrol.md) · [Registro de decisiones](../../../../architecture-geokontrol/decisiones-tecnicas.md).
-- **Contrato legible por máquina:** [contract.yaml](contract.yaml) (v1.0.0). Todos los errores usan el sobre único `{ code, message, fields? }` de `apps/api/src/app.ts`.
+- **Documentos rectores:** [Ticket E07](../epic-dispositivos.md) · [PRD de épica v1.2.0](../prd-epic-dispositivos/prd-epic-dispositivos.md) · [UX de épica](../ux-epic-dispositivos/ux-epic-dispositivos.md) · [EXPERIENCE E07](../ux-epic-dispositivos/EXPERIENCE.md) · [Hoja de instalación](../../../E07-dispositivos/hoja-de-instalacion.md) · [Espina de arquitectura](../../../arch-spine-geokontrol/arch-spine-geokontrol.md) · [Registro de decisiones](../../../../architecture-geokontrol/decisiones-tecnicas.md) · [ADR de registro automático en Traccar](../../../../docs/decisions/adr-registro-automatico-de-localizadores-en-traccar.md).
+- **Contrato legible por máquina:** [contract.yaml](contract.yaml) (v1.1.0). Todos los errores usan el sobre único `{ code, message, fields? }` de `apps/api/src/app.ts`.
 - **Capacidad y OKR:** `CAP-7` — administración de dispositivos localizadores y su salud. Mueve `OKR-3 / KR-3.1` («Unidades con mecanismo de localización reportando»: `Passable` 80 %, `Good` 95 %, `Excellent` 100 %; puerta Fase 1: 10 de 10; Fase 2+: ≥ 95 % de la tanda) y sostiene `KR-3.2` con salud, verificación y línea diaria sin recalcular noches ni geocercas de E05.
-- **Historias que el contrato sostiene:** `E07-S1` alta por lote, vínculo y repuesto; `E07-S2` salud, verificación en sitio y evidencia; `E07-S3` línea diaria y escalamiento; `E07-S4` puerta Fase 1, semáforo y fixture de traza real para E08.
+- **Historias que el contrato sostiene:** `E07-S1` alta por lote, vínculo y repuesto; `E07-S2` salud, verificación en sitio y evidencia; `E07-S3` línea diaria y escalamiento; `E07-S4` puerta Fase 1, semáforo y fixture de traza real para E08; `E07-S5` registro automático de localizadores en Traccar (delta v1.2.0, `E07-REQ-113`..`E07-REQ-125`). `E07-S6` (soporte FMC003) sigue planificada e independiente, sin requisitos asignados en esta versión.
+- **Delta v1.2.0 (2026-12-24):** al aceptar una fila del alta por lote y crear el dispositivo activo, `E07` asegura su registro idempotente en Traccar por IMEI (`uniqueId`) mediante el job `devices-traccar-sync` del worker, vía API interna con `TRACCAR_BASE_URL`/`TRACCAR_API_TOKEN`, sin panel manual ni puertos nuevos, con estado `registrado|pendiente|error` trazado y reintento automático. No cambia la compuerta de captura FMC130/E08, el alcance de la Fase 1, ni E05/E08.
 - **Invariantes vinculantes:** fuente declarada (`INV-1`), hora por fuente (`INV-2`), aislamiento por empresa (`INV-15`, cumplido por `AD-1`) y punto de telemetría inmutable (`INV-17`). Al exportar el fixture también rige ruta planeada intacta (`INV-10`); al rendir cuentas del cierre y del acuse rige cierre trazable (`INV-5`).
 
 **Decisiones de producto cerradas el 2026-12-17 (incorporadas, no se reabren):**
@@ -61,8 +65,9 @@ sources:
 6. La verificación en sitio y las fotos firmadas son inmutables; una corrección posterior se registra como defecto/revisión con autor y hora y no edita la firma.
 7. `supervisor` administra, verifica, acusa y exporta; `dueño` lee todo sin acciones de escritura; `vendedor` y `administrador` reciben rechazo en API y guard de UI.
 8. Sin canales externos de aviso (D-8): ni SMS, ni correo, ni push. El escalamiento vive en la sesión abierta del tablero y en la sección Dispositivos.
+9. **Registro automático en Traccar (delta v1.2.0, 2026-12-24):** al aceptar una fila del alta por lote y crear el dispositivo activo, `E07` asegura su registro en Traccar por IMEI (`uniqueId`) de forma idempotente mediante el job `devices-traccar-sync` del worker, vía API interna con `TRACCAR_BASE_URL`/`TRACCAR_API_TOKEN`, sin panel manual ni puertos nuevos; si Traccar no está disponible o falta configuración, el alta no se revierte y la sincronización queda `pendiente` con reintento; una fila rechazada nunca crea dispositivo ni se registra; estado `registrado|pendiente|error` con intentos, hora y error trazados; la baja en Geokontrol no borra en Traccar; aplica a los FMC130 restantes de Fase 1 y a equipos futuros incluido FMC003; no cambia la compuerta FMC130/E08 ni E05/E08 (`E07-REQ-113`..`E07-REQ-125`).
 
-**Decisiones heredadas que atan el diseño:** `D-1` (FMC130 MCIB0), `D-2`/`D-4` (Traccar como puente con búfer corto, no fuente de verdad ni panel expuesto), `D-3`/`D-5`/`D-6` (normalizador único, ingesta idempotente, nada se descarta en silencio), `D-7` (SIM IoT de datos; sin saldo ni recarga), `D-8` (aviso solo por tablero), `D-9`/`AD-1` (sin columna de empresa), `D-11`/`AD-14` (sesión opaca y cuatro roles). De la espina: `AD-2` (la unidad es el sujeto del dato operativo), `AD-3` (PostgreSQL único), `AD-7` (compose), `AD-8` (una sola ingesta), `AD-10` (geometría en backend), `AD-11` (`api` y `worker` separados), `AD-41` (E07 administra `devices` de forma aditiva sin tocar las cinco columnas fijadas por E05). Se reutiliza el patrón de foto en PostgreSQL por API autenticada de E04 (`AD-51`).
+**Decisiones heredadas que atan el diseño:** `D-1` (FMC130 MCIB0), `D-2`/`D-4` (Traccar como puente con búfer corto, no fuente de verdad ni panel expuesto), `D-3`/`D-5`/`D-6` (normalizador único, ingesta idempotente, nada se descarta en silencio), `D-7` (SIM IoT de datos; sin saldo ni recarga), `D-8` (aviso solo por tablero), `D-9`/`AD-1` (sin columna de empresa), `D-11`/`AD-14` (sesión opaca y cuatro roles). De la espina: `AD-2` (la unidad es el sujeto del dato operativo), `AD-3` (PostgreSQL único), `AD-7` (compose), `AD-8` (una sola ingesta), `AD-10` (geometría en backend), `AD-11` (`api` y `worker` separados), `AD-41` (E07 administra `devices` de forma aditiva sin tocar las cinco columnas fijadas por E05). Se reutiliza el patrón de foto en PostgreSQL por API autenticada de E04 (`AD-51`). El delta v1.2.0 se apoya en `AD-40` (Traccar interno por red interna, sin panel expuesto ni puertos nuevos) y en `AD-11` (`apps/worker` hace el trabajo asíncrono de sincronización, sin acoplar la transacción del alta a la red de Traccar).
 
 **Huecos UX resueltos por este contrato (`GAP-E07-UX-01`..`GAP-E07-UX-12`):**
 
@@ -80,6 +85,7 @@ sources:
 | `GAP-E07-UX-10` unidades y filtros | Se reutiliza `GET /api/v1/fuel/units` de E04 (`AD-55`), roles `supervisor` y `dueno`, con activas e inactivas; E07 no expone listado equivalente; inventario sin paginación por tamaño de flota (decenas) y filtros en backend | `AD-80` |
 | `GAP-E07-UX-11` auditoría y trazabilidad | `DeviceDetail.linksHistory`, `firmwareChanges`, `simChanges`; `device_links`, `device_firmware_changes`, `device_sim_changes`, `device_review_defects`, `device_fixture_exports` con autor y hora; el frontend no reconstruye historia | `AD-72`, `AD-74`, `AD-79` |
 | `GAP-E07-UX-12` integración con `/monitoreo` | `GET /api/v1/devices/board-summary` entrega línea más reciente y escalamientos pendientes al tablero; la web relee al abrir, al enfocar y cada 60 s mientras la pestaña está visible, sin SSE nuevo; el acuse reutiliza `POST /escalations/:id/ack` | `AD-77`, `AD-80` |
+| `GAP-E07-UX-13` estado de sincronización con Traccar (delta v1.2.0) | `DeviceInventoryItem.traccarSync` aditivo en `GET /api/v1/devices` y `GET /api/v1/devices/:id` (`registrado|pendiente|error`, `attempts`, `lastAttemptAt`, `lastSyncedAt`, `lastError`); sin endpoint nuevo; la UI puede mostrarlo en inventario/ficha cuando se construya `E07-S5` sin cambiar rutas ni DTOs existentes | `AD-81` |
 
 ## Codebase grounding
 
@@ -102,12 +108,13 @@ Se inspeccionaron los módulos vivos que E07 extiende sin reemplazarlos:
 | `apps/api/src/telemetry/routes.ts`, `packages/telemetry/src/settings.ts` | `loadUnitJourney`, `loadTripTrack`, `deriveDeviceStatus` (ventana de 15 min), `DEVICE_REPORTING_WINDOW_MINUTES`; `loadTrackingSettings` lee los seis parámetros. | E07 lee `device_status` de `unit_reporting` con la misma ventana y reutiliza la condición de jornada para el paso 5. No modifica la ingesta ni el barrido de E05. |
 | `apps/api/src/dispatch/trips.ts` e `infra/migrations/202612090003_dispatch_trips.sql` | `trips` con `operational_date`, `status`, `started_at`, `closed_at`, `close_source`; `trip_stops`, `trip_stop_orders`, `trip_planned_routes` con `is_current`, `geometry`, `legs`, totales y `computed_at`. | E07 lee viajes cerrados, ruta vigente, paradas y pedidos para el fixture; nunca escribe ni recalcula ruta (`E07-REQ-105`, `E07-REQ-108`, `INV-10`). |
 | `infra/migrations/202612090001_dispatch_catalogs.sql` | `units(id, code, plate, is_active)`; `GET /api/v1/fuel/units` de E04 devuelve `FuelUnitOption[]` con activas e inactivas. | E07 reutiliza `GET /api/v1/fuel/units` para selectores y filtros; no duplica catálogo de unidades (AD-55). |
-| `apps/worker/src/index.ts`, `daily.ts`, `jobs/advisory-lock.ts` | Trabajos por intervalo con `withAdvisoryLock` (`pg_try_advisory_lock`) local; patrón de jobs idempotentes que escriben directo en base (`fuel-reconcile`, `analysis-reconcile`, cierres). | Agrega `devices-daily-line` con intervalo 60 s, advisory lock `20261222` y transacción idempotente; escribe directo en base, sin costura HTTP y sin estado en memoria (`AD-11`, AD-77). |
+| `apps/worker/src/index.ts`, `daily.ts`, `jobs/advisory-lock.ts` | Trabajos por intervalo con `withAdvisoryLock` (`pg_try_advisory_lock`) local; patrón de jobs idempotentes que escriben directo en base (`fuel-reconcile`, `analysis-reconcile`, cierres). | Agrega `devices-daily-line` con intervalo 60 s, advisory lock `20261222` y transacción idempotente; escribe directo en base, sin costura HTTP y sin estado en memoria (`AD-11`, AD-77). El delta v1.2.0 agrega `devices-traccar-sync` (60 s, advisory lock `20261224` distinto de `20261222`) en `jobs/device-traccar-sync.ts`, que sí llama a Traccar por la red interna existente y escribe `device_traccar_sync` (`AD-11`, `AD-40`, `AD-81`). |
+| `apps/worker/src/traccar.ts` y `apps/worker/src/sweep.ts` | Cliente interno de Traccar de E05 (`createTraccarFromEnv`, `listDevices`, `listPositions`) con `TRACCAR_BASE_URL`, `TRACCAR_API_TOKEN` en `Authorization: Bearer` y `TRACCAR_TIMEOUT_MS`; el `docker-compose` ya pasa esas variables al worker y Traccar vive en la red interna (`http://traccar:8082`). | El delta v1.2.0 reutiliza este mismo cliente y le agrega de forma aditiva `createDevice({ name, uniqueId })` (`POST /api/devices`); no crea un segundo cliente ni una segunda ingesta, no cambia el barrido de E05 y no agrega puertos ni variables. `device_traccar_sync` se lee por API desde `apps/api` y se escribe desde el job (`AD-40`, `AD-81`). |
 | `packages/core/src/errors.ts` y `schemas.ts` | `ERROR_CODES` centralizado; schemas Zod con `type X = z.infer<typeof X>`; sobre `{ code, message, fields? }`; patrón de validación en `app.ts`. | Agrega los 21 códigos de E07 y los schemas DTO; no cambia códigos existentes. |
 | `apps/web/src/App.tsx`, `components/RoleShell.tsx`, `pages/MonitoreoPage.tsx` | `RequireRole` redirige según `REDIRECT_MAP`; `/monitoreo` y `/combustible` ya atienden a `supervisor` y `dueno`; `/analisis` usa el guard de dos roles. | Agrega rutas `/dispositivos`, `/dispositivos/linea-diaria`, `/dispositivos/puerta-fase-1`, `/dispositivos/verificacion/:deviceId` con `RequireRole(['supervisor','dueno'])`; suma entrada de navegación y en `/monitoreo` la tarjeta de línea y la franja de escalamiento con polling 60 s, sin SSE nuevo (AD-80). |
 | `apps/api/test/`, `apps/worker/test/`, `packages/*/test/` | Vitest con dobles de `Pool` y suites que aplican todas las migraciones arriba/abajo con `TEST_DATABASE_URL`; `createUnitWithDevice` y pruebas E05 insertan `devices` sin columnas nuevas y con más de un equipo activo por unidad en un caso de `ingest/status`. | Las migraciones nuevas son aditivas y no rompen los inserts existentes; las pruebas de E07 usan el mismo patrón y el fixture de E08 vive en `packages/analysis/test/fixtures/e07/`. |
 
-**Huecos concretos del estado actual.** No existe el módulo `dispositivos`, ni columnas de ICCID/firmware/SIM/voltaje, ni tablas de alta, vínculos, verificación, fotos, línea diaria, escalamiento o exportación; `telemetry_points` no guarda voltaje; `devices` no tiene índice único de vínculo vigente por unidad ni historia; `company_settings` no tiene radio de ciudad ni fase; el normalizador descarta cualquier atributo distinto de `ignition`; no existe el fixture de traza real v1 ni carpeta de fixtures de E07.
+**Huecos concretos del estado actual.** No existe el módulo `dispositivos`, ni columnas de ICCID/firmware/SIM/voltaje, ni tablas de alta, vínculos, verificación, fotos, línea diaria, escalamiento o exportación; `telemetry_points` no guarda voltaje; `devices` no tiene índice único de vínculo vigente por unidad ni historia; `company_settings` no tiene radio de ciudad ni fase; el normalizador descarta cualquier atributo distinto de `ignition`; no existe el fixture de traza real v1 ni carpeta de fixtures de E07. Para el delta v1.2.0 todavía no existen `device_traccar_sync`, el job `devices-traccar-sync`, `createDevice` en el cliente del worker ni `traccarSync` en los DTOs; el `docker-compose` y `.env.example` ya tienen `TRACCAR_BASE_URL`/`TRACCAR_API_TOKEN` para el worker y el cliente actual ya hace `GET /api/devices` con Bearer, así que la base de red y autenticación ya está en el repositorio.
 
 ## Story seam contracts
 
@@ -125,14 +132,14 @@ El contrato completo (DTOs, enums, constantes, endpoints, errores, tablas y ancl
 
 | Operación | Método y ruta | Roles | Respuesta y notas |
 |---|---|---|---|
-| Inventario y salud | `GET /api/v1/devices` | `supervisor`, `dueno` | `DeviceInventoryResponse` con `items`, `total`, `serverTime` y filtros efectivos (`search`, `unitId`, `link`, `verification`, `status`). Orden activos primero, `unit.code`, `imei`. Sin paginación por flota de decenas. Lee `devices` y `unit_reporting` de E05 sin escribir. |
-| Ficha | `GET /api/v1/devices/:id` | `supervisor`, `dueno` | `DeviceDetail` con salud, vínculo vigente, historial de vínculos, cambios de firmware y SIM con autor/hora, verificación resumida y fotos. `404 DEVICE_NOT_FOUND`. |
+| Inventario y salud | `GET /api/v1/devices` | `supervisor`, `dueno` | `DeviceInventoryResponse` con `items`, `total`, `serverTime` y filtros efectivos (`search`, `unitId`, `link`, `verification`, `status`). Cada item incluye `traccarSync` aditivo (estado, intentos, última hora de intento, última sincronización y error) leído de `device_traccar_sync`; si falta fila se sintetiza `pendiente`/`attempts=0`/nulls. Orden activos primero, `unit.code`, `imei`. Sin paginación por flota de decenas. Lee `devices`, `device_traccar_sync` y `unit_reporting` de E05 sin escribir. |
+| Ficha | `GET /api/v1/devices/:id` | `supervisor`, `dueno` | `DeviceDetail` con salud, vínculo vigente, historial de vínculos, cambios de firmware y SIM con autor/hora, verificación resumida, fotos y `traccarSync` aditivo. `404 DEVICE_NOT_FOUND`. |
 | Configuración de solo lectura | `GET /api/v1/devices/settings` | `supervisor`, `dueno` | `DeviceSettings`: `dayCloseTime` (alias de `corralon_expected_arrival`), `timezone`, `cityRadiusKm`, `gatePhase`, autor y hora. E07 nunca escribe `company_settings`. |
-| Alta por lote | `POST /api/v1/devices/intake-batches` | `supervisor` | `DeviceIntakeBatchResult` con conteos y filas `aceptada`/`rechazada`/`existente`, `reasonCode`/`reasonText`, `manualException`, `deviceId` y `unit`. Lote parcial: errores de fila no cancelan el lote; solo un cuerpo inválido devuelve `400`. |
+| Alta por lote | `POST /api/v1/devices/intake-batches` | `supervisor` | `DeviceIntakeBatchResult` con conteos y filas `aceptada`/`rechazada`/`existente`, `reasonCode`/`reasonText`, `manualException`, `deviceId` y `unit`. Lote parcial: errores de fila no cancelan el lote; solo un cuerpo inválido devuelve `400`. Cada fila aceptada crea `devices` y su fila `device_traccar_sync` en estado `pendiente` en la misma transacción, sin llamar a Traccar; una fila rechazada no crea ninguna de las dos ni se registra en Traccar. Si Traccar está caído o mal configurado el alta igual queda aceptada. |
 | Vincular o reasignar | `POST /api/v1/devices/:id/link` | `supervisor` | `DeviceLinkRequest { unitId, confirm }`; si hay reasignación o unidad destino ocupada, `confirm=true` obligatorio (`409 DEVICE_CONFIRMATION_REQUIRED`). Cierra vínculo anterior con autor/hora y crea el nuevo; no toca telemetría ni viajes. |
 | Reemplazar por repuesto | `POST /api/v1/devices/:id/replace` | `supervisor` | `DeviceReplaceRequest { replacementDeviceId, confirm }`; cierra el vínculo vigente con `close_reason=repuesto`, enlaza el repuesto activo sin unidad y registra unidad, anterior, nuevo, autor y hora. |
-| Baja de vínculo | `POST /api/v1/devices/:id/unlink` | `supervisor` | `{ confirm: true }`; cierre `baja_vinculo`, `devices.unit_id = NULL`, localizador sigue activo como refacción. |
-| Baja de localizador | `POST /api/v1/devices/:id/deactivate` | `supervisor` | `{ confirm: true }`; cierra vínculo si existe, `is_active=false`, `unit_id=NULL`, `deactivated_by/at`; conserva evidencia e historial. |
+| Baja de vínculo | `POST /api/v1/devices/:id/unlink` | `supervisor` | `{ confirm: true }`; cierre `baja_vinculo`, `devices.unit_id = NULL`, localizador sigue activo como refacción. No toca `device_traccar_sync` ni Traccar: el dispositivo permanece registrado en Traccar. |
+| Baja de localizador | `POST /api/v1/devices/:id/deactivate` | `supervisor` | `{ confirm: true }`; cierra vínculo si existe, `is_active=false`, `unit_id=NULL`, `deactivated_by/at`; conserva evidencia, historial y `device_traccar_sync`. Nunca borra el dispositivo en Traccar; el job `devices-traccar-sync` omite inactivos. |
 | Cambiar firmware | `PATCH /api/v1/devices/:id/firmware` | `supervisor` | `UpdateFirmwareRequest { firmware, reason }`; guarda autor, hora, motivo y versión anterior/nueva en `device_firmware_changes`. `409 DEVICE_NO_CHANGE` si repite la versión. |
 | Cambiar estado de SIM | `PATCH /api/v1/devices/:id/sim` | `supervisor` | `UpdateSimRequest { simStatus }`; guarda autor y hora en `device_sim_changes`. No consulta al operador. |
 | Verificación en sitio (lectura) | `GET /api/v1/devices/:id/verification` | `supervisor`, `dueno` | `DeviceVerification` con `steps` 1..5 en orden, `lastReport`, `draft`, `installation`, `review` y `settings`. No escribe; `Leer del último reporte` usa `lastReport` y luego `PUT readings` con origen `reporte`. |
@@ -161,6 +168,7 @@ El contrato completo (DTOs, enums, constantes, endpoints, errores, tablas y ancl
 - **Línea diaria (`DeviceDailyLine`):** `state` `generada|no_generada`, `closeDate`, `closeTime`, `timezone`, `scheduledCloseAt`, `closedAt`, `windowStart`, `generatedAt`, `itemCount`, `escalatedCount`, `empty` (true solo si `generada` con `itemCount=0`), `items[]` con `unit`, `imei`, `lastSeenAt`, `lastSeenAgeSeconds`, `neverReported`, `escalated`. `hasAnyLine` y `latestCloseDate` permiten distinguir «aún no hay líneas» de «fecha sin línea».
 - **Puerta (`DeviceGateResponse`):** `phase` `fase_1|fase_2_plus`; `signals.reportingUnits` con `reportingUnits`, `cohortUnits`, `targetUnits`, `denominator`, `ratio`, `status`, `thresholdLabel`, `source='unit_reporting'`; `signals.continuity` con `totalTrips`, `excludedTrips`, `nonExcludedTrips`, `completeTrips`, `incompleteTrips`, `missingVerdictTrips`, `ratio`, `status`, `source='trip_verdicts'`; `signals.installationDefects` con `correctedUnits`, `reviewedUnits`, `ratio`, `thresholdRatio=0.1`, `thresholdLabel='<= 1 de 10'`, `status`, `source='device_reviews'`; `capture` con `status` `pendiente|exportada`, `exportCount`, `lastExport`; `gateOpen` es verdadero solo con las tres señales en `verde`.
 - **Fixture (`DeviceFixtureV1`):** esquema JSON exacto versionado en [contract.yaml](contract.yaml). Top-level `schema='geokontrol.trace-fixture'`, `schemaVersion=1`, `exportedAt`; `trip` con identidad, unidad, relojes, `closeSource`, `verdict` completo y `stops[]` (con `orders[]`); `plannedRoute` vigente completo (`version`, `geometry`, `legs`, totales, `computedAt`); `points[]` normalizados de la ventana `[started_at, closed_at]` ordenados por `originTime` con `source`, `valid`, `ignition`, `speedKmh`, `headingDeg`; `geofenceEvents[]` con `geofenceKind`, `geofenceKey`, `event`, `originTime`. No contiene sobres crudos de Traccar, ni `device.id`, `position.id`, `position.deviceId`, ni `raw`.
+- **Sincronización con Traccar (`DeviceTraccarSync`, delta v1.2.0):** campo aditivo `traccarSync` en `DeviceInventoryItem` (y por extensión en `DeviceDetail` y en el `device` embebido de `DeviceVerification`): `status` ∈ `registrado|pendiente|error`, `attempts` entero ≥ 0, `lastAttemptAt`, `lastSyncedAt` (UTC ISO o null), `lastError` (texto ≤ 500 o null). Se lee de `device_traccar_sync` con `LEFT JOIN`; si no hay fila se devuelve `status='pendiente'`, `attempts=0` y marcas/error null, nunca `null`. No hay endpoint nuevo ni cambio de roles; `vendedor` y `administrador` siguen recibiendo `403 FORBIDDEN`.
 
 ### Configuración y edición del administrador
 
@@ -174,6 +182,7 @@ El contrato completo (DTOs, enums, constantes, endpoints, errores, tablas y ancl
 - **Nuevos (21):** `DEVICE_NOT_FOUND` (404), `DEVICE_INACTIVE` (409), `DEVICE_UNIT_NOT_ACTIVE` (409), `DEVICE_NOT_LINKED` (409), `DEVICE_CONFIRMATION_REQUIRED` (409), `DEVICE_NO_CHANGE` (409), `DEVICE_VERIFICATION_INCOMPLETE` (409, con `fields.missing`), `DEVICE_INSTALLATION_ALREADY_SIGNED` (409), `DEVICE_REVIEW_NOT_AVAILABLE` (409), `DEVICE_REVIEW_ALREADY_SIGNED` (409), `DEVICE_REVIEWER_SAME_AS_INSTALLER` (409), `DEVICE_REVIEW_NOT_SAME_DAY` (409), `DEVICE_REVIEW_INCOMPLETE` (409), `DEVICE_PHOTO_NOT_FOUND` (404), `DEVICE_PHOTO_INVALID` (400), `DEVICE_PHOTO_TOO_LARGE` (413), `DEVICE_PHOTO_UNSUPPORTED_TYPE` (415), `DEVICE_PHOTO_LOCKED` (409), `DEVICE_ESCALATION_NOT_FOUND` (404), `DEVICE_ESCALATION_ALREADY_ACKNOWLEDGED` (409), `DEVICE_TRIP_NOT_ELIGIBLE` (409).
 - **Filas rechazadas del lote:** no son errores HTTP; viajan en `rows[].reasonCode` con el catálogo `device_intake_reason_code` (`IMEI_INVALID`, `ICCID_INVALID`, `MANUAL_CAPTURE_UNCONFIRMED`, `VARIANT_NOT_MCIB0`, `VARIANT_NOT_CONFIRMED`, `LABEL_NOT_CONFIRMED`, `FIRMWARE_REQUIRED`, `SIM_STATUS_REQUIRED`, `UNIT_NOT_ACTIVE`, `UNIT_ALREADY_LINKED`, `IMEI_DUPLICATE`, `ICCID_DUPLICATE`, `DEVICE_ALREADY_ACTIVE_IN_UNIT`).
 - **Reutilizados:** `VALIDATION_ERROR` (400 con `fields`), `UNAUTHORIZED` (401), `FORBIDDEN` (403), `TRIP_NOT_FOUND` (404), `INTERNAL_ERROR` (500).
+- **Delta v1.2.0 (Traccar):** no agrega códigos HTTP nuevos. Los fallos de sincronización viven en `DeviceTraccarSync.lastError` (`TRACCAR_NOT_CONFIGURED`, `TRACCAR_DUPLICATE_UNIQUE_ID`, `TRACCAR_CONFLICT_UNRESOLVED` y detalles de respuesta/red acotados) y no alteran la respuesta del alta ni de las lecturas.
 
 ### Costura aditiva con E05: voltaje y firmware
 
@@ -184,6 +193,25 @@ El FMC130 reporta voltaje en los atributos del sobre de Traccar, pero el normali
 3. `touchDevice` actualiza `devices.last_voltage_v`, `last_voltage_at` y `last_voltage_source='reporte'` y, si llega, `last_reported_firmware`/`last_reported_firmware_at`, con la misma regla de avance por `origin_time` que `last_seen_at`/`last_point_at` (un punto atrasado no pisa la proyección).
 4. E07 lee `devices.last_voltage_*` y `devices.last_reported_firmware*` para la salud y para `lastReport` de la verificación; nunca escribe `telemetry_points`. `firmware` registrado en `devices.firmware` solo cambia por actos auditados de E07 (alta, cambio con motivo o firma de verificación); la sugerencia del reporte no pisa el registrado (`E07-REQ-21`, `E07-REQ-22`).
 5. En `PUT verification/readings` y al firmar, las lecturas capturadas en sitio se guardan en `device_installations` y actualizan `devices.last_voltage_*` con `last_voltage_source='sitio'`, autor y hora (`E07-REQ-45`, `E07-REQ-62`).
+
+### Registro automático en Traccar (delta v1.2.0, `AD-81`)
+
+- **Alcance y autoridad:** el worker es el único que registra equipos en Traccar mediante el job `devices-traccar-sync` (`apps/worker/src/jobs/device-traccar-sync.ts`, cada 60 s bajo advisory lock local `20261224`, distinto del `20261222` de `devices-daily-line` y `analysis-reconcile`). La API del alta solo deja la intención `pendiente` en `device_traccar_sync` dentro de la transacción del lote; nunca hace HTTP a Traccar ni revierte el alta por un fallo de Traccar (`E07-REQ-113`, `E07-REQ-118`).
+- **Configuración y red:** reutiliza `TRACCAR_BASE_URL`, `TRACCAR_API_TOKEN` (en `Authorization: Bearer`, nunca en URL) y `TRACCAR_TIMEOUT_MS` (default 10 000 ms), ya presentes en `infra/docker-compose.yml` para el worker y documentados en `.env.example`; el destino interno es `http://traccar:8082` por la red `internal`. No hay variables, puertos, contenedor, panel ni servicio nuevos (AD-40, `E07-REQ-115`..`E07-REQ-117`).
+- **Cliente compartido:** se reutiliza `apps/worker/src/traccar.ts` (el cliente interno de E05) y se le agrega de forma aditiva `createDevice({ name, uniqueId })` que hace `POST /api/devices`; `listDevices` ya hace `GET /api/devices`. No se crea un segundo cliente ni una segunda ingesta y no se modifica el barrido de E05.
+- **Selección:** lee solo `devices` con `is_active=true` cuya fila `device_traccar_sync` falte o no sea `registrado`; si a un activo le falta la fila, la crea `pendiente` y lo procesa. Los inactivos quedan fuera y jamás se borran en Traccar (`E07-REQ-124`).
+- **Algoritmo por ciclo:**
+  1. Toma el advisory lock; si está ocupado registra `devices_traccar_sync_skipped` y termina.
+  2. Si falta `TRACCAR_BASE_URL` o `TRACCAR_API_TOKEN`, no hace llamadas HTTP; deja/actualiza los activos no registrados en `pendiente` con `lastError` que empieza por `TRACCAR_NOT_CONFIGURED` y los reintenta. El alta en Geokontrol no falla.
+  3. Hace un `GET /api/devices` con Bearer y arma el índice `uniqueId → dispositivos`. Si la llamada falla por red, timeout, `429` o `5xx`, los candidatos quedan `pendiente` con el error acotado; si falla por `4xx`, quedan `error`; en ambos casos se reintentan en el siguiente ciclo.
+  4. Por cada candidato: si existe exactamente un dispositivo en Traccar con `uniqueId === imei`, lo reconoce y lo marca `registrado` sin `POST` (`E07-REQ-114`, `E07-REQ-116`); si falta, hace `POST /api/devices` con `{ name: 'Localizador <IMEI>', uniqueId: '<IMEI>' }`; si `GET` devuelve más de un dispositivo con el mismo `uniqueId`, no crea ni borra y marca `error` con `TRACCAR_DUPLICATE_UNIQUE_ID` (`E07-REQ-123`).
+  5. `POST 2xx` marca `registrado`, limpia `lastError` y fija `lastSyncedAt`. Un `409` o conflicto de duplicado se resuelve con una relectura de `GET /api/devices`: si el IMEI ya aparece queda `registrado`; si no, queda `error` con `TRACCAR_CONFLICT_UNRESOLVED`. Un `4xx` deja `error` con el detalle; red, timeout, `429` o `5xx` deja `pendiente`. Cada procesamiento incrementa `attempts` y fija `lastAttemptAt`; el error se trunca a 500 caracteres y nunca incluye el token. Un fallo de un equipo no cancela los demás.
+- **Estados:** `registrado` = el `uniqueId` existe en Traccar (reconocido o creado); `pendiente` = sin intento, falta de configuración o fallo reintentable; `error` = Traccar rechazó la petición, conflicto sin resolver o duplicado en `GET`. `pendiente` y `error` se reintentan automáticamente cada ciclo; `registrado` no vuelve a llamar `POST`.
+- **Identidad y no borrado:** la identidad es `devices.imei` = `uniqueId`; no se usa ni guarda `device.id`, `position.id` ni `position.deviceId` de Traccar. Ningún flujo ejecuta `DELETE /api/devices`; dar de baja en Geokontrol solo cambia `is_active`/`unit_id` y conserva la fila de sincronización.
+- **Fila rechazada:** una fila rechazada del lote no crea `devices` ni `device_traccar_sync`, por lo que nunca entra a la selección del job ni se registra en Traccar (`E07-REQ-120`).
+- **Lectura y UI:** el estado se expone sin endpoint nuevo en `traccarSync` de `GET /api/v1/devices` y `GET /api/v1/devices/:id` (`supervisor` y `dueño`); la UI actual puede ignorarlo y `E07-S5` lo muestra en inventario/ficha cuando se construya la web (`E07-REQ-121`, `E07-REQ-122`).
+- **Observabilidad y pruebas:** logs JSON del worker con resumen por ciclo (`devices_traccar_sync_finished` con candidatos, creados, reconocidos, pendientes, errores y conflictos), `devices_traccar_sync_config_missing`, `devices_traccar_sync_skipped` y `devices_traccar_sync_failed`, sin secretos; el estado por localizador es consultable en base y por API. Pruebas unitarias del job con cliente simulado y pool falso (alta, existente, reintento idempotente, `409` con relectura, duplicado en `GET`, `4xx`, `5xx`/timeout, configuración ausente, inactivo omitido, lock ocupado), integración con lote aceptado/rechazado y Traccar caído/recuperado, baja sin `DELETE`, lectura por rol y migración arriba/abajo/re-arriba en `prepareDatabase`.
+- **Alcance de equipos:** aplica a todos los `devices` activos, incluidos los FMC130 restantes de Fase 1 y equipos futuros como FMC003; no requiere cambios en el alta ni en la compuerta de captura FMC130/E08 y `E07-S6` (FMC003) sigue independiente (`E07-REQ-125`).
 
 ### Puerta Fase 1: regla de las tres señales
 
@@ -204,7 +232,7 @@ El FMC130 reporta voltaje en los atributos del sobre de Traccar, pero el normali
 
 ## Data schema and migrations
 
-Dos migraciones `dbmate` reversibles con `SET lock_timeout = '5s'`, posteriores a `202612170001_analysis_trip_summaries.sql`; no se edita ninguna migración aplicada, no hay columna de empresa (`AD-1`), no hay PostGIS (`AD-10`) y no se escribe `telemetry_points`/`trips`/`trip_planned_routes`/`trip_verdicts` desde E07 (`INV-10`, `INV-17`).
+Tres migraciones `dbmate` reversibles con `SET lock_timeout = '5s'`, posteriores a `202612170001_analysis_trip_summaries.sql`; no se edita ninguna migración aplicada, no hay columna de empresa (`AD-1`), no hay PostGIS (`AD-10`) y no se escribe `telemetry_points`/`trips`/`trip_planned_routes`/`trip_verdicts` desde E07 (`INV-10`, `INV-17`). La tercera (`202612240001`) es el delta v1.2.0 de sincronización con Traccar y solo crea una tabla aditiva propia de E07.
 
 ### `202612170002_dispositivos_devices.sql`
 
@@ -260,14 +288,24 @@ Dos migraciones `dbmate` reversibles con `SET lock_timeout = '5s'`, posteriores 
 
 - `device_fixture_exports(id, trip_id FK trips, unit_id FK units, route_version_id FK trip_planned_routes, schema_name, schema_version CHECK = 1, filename, sha256 BYTEA 32, byte_size, content JSONB, exported_by FK users, exported_at, gate_open_at_export)` con índices por viaje y fecha y trigger append-only. Cada reexportación es una fila nueva.
 
-**Reversibilidad:** `-- migrate:down` de la primera migración elimina las columnas, constraints e índice en orden inverso (dejando `telemetry_points` y `devices` como estaban); la segunda elimina triggers, funciones, tablas e índices en orden inverso sin tocar tablas de otras épicas. Las pruebas de integración aplican todas las migraciones arriba y abajo.
+### `202612240001_dispositivos_traccar_sync.sql` (delta v1.2.0, `AD-81`)
+
+**`device_traccar_sync` (tabla aditiva de E07, una fila por localizador):**
+
+- `device_id UUID PRIMARY KEY REFERENCES devices(id)`; `status TEXT NOT NULL DEFAULT 'pendiente' CHECK (status IN ('registrado','pendiente','error'))`; `attempts INTEGER NOT NULL DEFAULT 0 CHECK (attempts >= 0)`; `last_attempt_at TIMESTAMPTZ`; `last_synced_at TIMESTAMPTZ`; `last_error TEXT CHECK (last_error IS NULL OR char_length(last_error) <= 500)`; `created_at TIMESTAMPTZ NOT NULL DEFAULT now()`; `updated_at TIMESTAMPTZ NOT NULL DEFAULT now()`.
+- No guarda el identificador numérico de Traccar (`device.id`/`position.deviceId`): la identidad es `devices.imei` = `uniqueId`. No lleva columna de empresa (`AD-1`, `INV-15`).
+- Índice parcial `device_traccar_sync_pending_idx ON device_traccar_sync (status, device_id) WHERE status IN ('pendiente','error')` para la selección del job.
+- Backfill: `INSERT INTO device_traccar_sync (device_id, status) SELECT id, 'pendiente' FROM devices ON CONFLICT (device_id) DO NOTHING;` para que los localizadores existentes (incluidos los FMC130 restantes de Fase 1) entren al reintento automático. El job solo procesa activos; los inactivos quedan sin alta en Traccar.
+- `-- migrate:down` elimina el índice y la tabla en orden inverso; no toca tablas de E05, E02 ni E09 ni pierde datos de otras épicas.
+
+**Reversibilidad:** `-- migrate:down` de la primera migración elimina las columnas, constraints e índice en orden inverso (dejando `telemetry_points` y `devices` como estaban); la segunda elimina triggers, funciones, tablas e índices en orden inverso sin tocar tablas de otras épicas; la tercera elimina `device_traccar_sync` y su índice. Las pruebas de integración aplican todas las migraciones arriba, abajo y arriba de nuevo (`apps/api/test/support/index.ts#prepareDatabase`, incluida `202612240001_dispositivos_traccar_sync.sql`).
 
 ## Component and state flows
 
 ### Módulo y frontera
 
-- `apps/api/src/dispositivos/` concentra el módulo HTTP y dominio (`routes.ts`, `inventory.ts`, `intake.ts`, `links.ts`, `verification.ts`, `photos.ts`, `daily-line.ts`, `gate.ts`, `fixture.ts`, `settings.ts`); `packages/core` contiene schemas Zod, enums y constantes; `apps/worker` suma `jobs/device-daily-line.ts`; `apps/web` agrega `pages/dispositivos/`.
-- E07 no importa ni crea un segundo cliente de Traccar (`AD-40`), no llama OSRM (`INV-11`) y no escribe tablas operativas de E05/E02/E09.
+- `apps/api/src/dispositivos/` concentra el módulo HTTP y dominio (`routes.ts`, `inventory.ts`, `intake.ts`, `links.ts`, `verification.ts`, `photos.ts`, `daily-line.ts`, `gate.ts`, `fixture.ts`, `settings.ts`); `packages/core` contiene schemas Zod, enums y constantes; `apps/worker` suma `jobs/device-daily-line.ts` y, en el delta v1.2.0, `jobs/device-traccar-sync.ts`; `apps/web` agrega `pages/dispositivos/`.
+- E07 no crea un segundo cliente de Traccar: el delta v1.2.0 reutiliza el cliente interno del worker (`apps/worker/src/traccar.ts`, el mismo del sweep de E05) y le agrega `createDevice` de forma aditiva (`AD-40`, `AD-81`). E07 no llama OSRM (`INV-11`) y no escribe tablas operativas de E05/E02/E09.
 - Todo acto manual usa `request.authUser` de la sesión opaca y hora del servidor; ningún autor se acepta del cuerpo.
 
 ### Alta por lote (secuencia)
@@ -276,7 +314,20 @@ Dos migraciones `dbmate` reversibles con `SET lock_timeout = '5s'`, posteriores 
 2. La API abre una transacción, carga unidades activas/colegios y crea la cabecera; por cada fila abre un `SAVEPOINT` y valida en orden: formato IMEI/ICCID, confirmación manual si origen manual, variante MCIB0, confirmación de etiqueta, firmware, estado de SIM, unidad activa, duplicados/existente.
 3. Para fila válida: crea `devices` con `iccid`, `variant='MCIB0'`, `firmware`, `sim_status`, fuentes de captura, `manual_exception`, `label_confirmed`, `registered_by/at`; inserta fila inicial en `device_firmware_changes` (motivo `Alta por lote`) y `device_sim_changes`; si trae unidad crea `device_links` vigente y fija `devices.unit_id`; si la unidad ya tiene vínculo vigente rechaza la fila con `UNIT_ALREADY_LINKED` (para reemplazo existe el flujo explícito de repuesto).
 4. Para duplicado: IMEI existente activo con la misma `unit_id` (incluida refacción nula) devuelve `existente` con `DEVICE_ALREADY_ACTIVE_IN_UNIT` sin crear; en cualquier otro caso `IMEI_DUPLICATE`; ICCID ya asignado a otro equipo `ICCID_DUPLICATE`. Si la inserción choca con un índice único por carrera, el savepoint se revierte y la fila se clasifica como duplicado/existente.
-5. Se insertan todas las filas de resultado y la cabecera con conteos; las filas rechazadas nunca crean `devices`, no crean vínculo y no habilitan verificación (`E07-REQ-25`..`E07-REQ-30`). La respuesta 200 devuelve el lote parcial; el frontend conserva las rechazadas para corregir.
+5. Se insertan todas las filas de resultado y la cabecera con conteos; las filas rechazadas nunca crean `devices`, no crean vínculo, no crean `device_traccar_sync` y no habilitan verificación (`E07-REQ-25`..`E07-REQ-30`, `E07-REQ-120`). La respuesta 200 devuelve el lote parcial; el frontend conserva las rechazadas para corregir.
+6. Para cada fila aceptada, la misma transacción inserta `device_traccar_sync (device_id, status='pendiente', attempts=0)`; no hace ninguna llamada HTTP a Traccar ni lee `TRACCAR_*` en la API. Si Traccar no está disponible o falta configuración, el lote y el dispositivo activo quedan creados y el job los registrará o reintentará (`E07-REQ-113`, `E07-REQ-118`, `E07-REQ-119`).
+
+### Registro automático en Traccar (secuencia del job `devices-traccar-sync`)
+
+1. **Job cada 60 s:** `apps/worker/src/index.ts` invoca `runDevicesTraccarSync` en el arranque y cada 60 s; toma `pg_try_advisory_lock(20261224)` con `withAdvisoryLock`. Si está ocupado, registra `devices_traccar_sync_skipped` y no hace nada.
+2. **Configuración:** obtiene `TRACCAR_BASE_URL` y `TRACCAR_API_TOKEN` del entorno (mismas variables del worker); si falta alguna, no hace HTTP y deja los activos no registrados en `pendiente` con `last_error` de `TRACCAR_NOT_CONFIGURED`, sin afectar el alta ni el proceso.
+3. **Selección:** `SELECT` sobre `devices` activos (`is_active=true`) con `LEFT JOIN device_traccar_sync`; candidatos con fila ausente o `status <> 'registrado'`. Para un activo sin fila, crea `pendiente` (`ON CONFLICT DO NOTHING`); nunca selecciona inactivos.
+4. **Sincronización:** `GET /api/devices` con Bearer y timeout; índice por `uniqueId`. Por cada candidato:
+   - existe una sola coincidencia `uniqueId === imei` → `UPDATE device_traccar_sync SET status='registrado', attempts=attempts+1, last_attempt_at=now, last_synced_at=now, last_error=NULL, updated_at=now`;
+   - no existe → `POST /api/devices` con `{ name: 'Localizador <IMEI>', uniqueId: '<IMEI>' }`; `2xx` → igual que el anterior; `409`/duplicado → relectura de `GET /api/devices` y si aparece marca `registrado`, si no `error` con `TRACCAR_CONFLICT_UNRESOLVED`;
+   - más de una coincidencia en `GET` → no crea ni borra, marca `error` con `TRACCAR_DUPLICATE_UNIQUE_ID`;
+   - error de transporte/timeout/`429`/`5xx` → `pendiente`; `4xx` → `error`; en todos los fallos incrementa `attempts`, fija `last_attempt_at` y guarda `last_error` acotado a 500 caracteres.
+5. **Cierre del ciclo:** registra `devices_traccar_sync_finished` con conteos; no ejecuta `DELETE` ni llama a E05/E02/E08; `attempts` y `last_error` quedan visibles en `traccarSync` y en base. Los inactivos conservan su estado y nunca se borran en Traccar (`E07-REQ-124`).
 
 ### Vínculo, reasignación, repuesto y baja
 
@@ -333,9 +384,9 @@ Dos migraciones `dbmate` reversibles con `SET lock_timeout = '5s'`, posteriores 
 
 No aplica. E07 es administración determinista de dispositivos, verificación en sitio con reglas fijas de la hoja, salud de lecturas de E05 y una puerta de señales calculadas. No usa modelos generativos, inferencia probabilística ni hardware embebido. Las decisiones de negocio cerradas (umbrales, radios, ventanas) se prueban con dobles y con el fixture real de E08.
 
-## Requirement coverage 112/112
+## Requirement coverage 125/125
 
-Cobertura: `112/112` requisitos `E07-REQ-01`..`E07-REQ-112`, `3/3` mediciones `OKR-3` (`E07-REQ-54`, `E07-REQ-95`, `E07-REQ-97`) y `4/4` invariantes vinculantes (`INV-1`, `INV-2`, `INV-15`, `INV-17`). Los anclajes exactos por endpoint, tabla y decisión están en [contract.yaml](contract.yaml) (`requirements` y `requirements_anchor_map`).
+Cobertura: `125/125` requisitos `E07-REQ-01`..`E07-REQ-125`, `3/3` mediciones `OKR-3` (`E07-REQ-54`, `E07-REQ-95`, `E07-REQ-97`) y `4/4` invariantes vinculantes (`INV-1`, `INV-2`, `INV-15`, `INV-17`). Los anclajes exactos por endpoint, tabla y decisión están en [contract.yaml](contract.yaml) (`requirements` y `requirements_anchor_map`). `E07-S6` (FMC003) queda planificada y sin requisitos asignados en esta versión.
 
 | Requisitos | Historia dueña | Anclaje principal en este diseño |
 |---|---|---|
@@ -348,7 +399,8 @@ Cobertura: `112/112` requisitos `E07-REQ-01`..`E07-REQ-112`, `3/3` mediciones `O
 | `E07-REQ-68`..`78` | S2 | `device_installation_photos`, `PUT/GET photos`, `device_installations`, `device_reviews`, `device_review_defects`, `sign`/`review`/`corrections` (AD-74, AD-75) |
 | `E07-REQ-79`..`95` | S3 | `devices-daily-line`, `daily-line`, `escalations`, `ack`, `board-summary`, snapshot inmutable y reincidencia (AD-76, AD-77) |
 | `E07-REQ-96`..`112` | S4 | `GET /gate`, `eligible-trips`, `POST /gate/fixtures`, `device_fixture_exports`, `DeviceFixtureV1` v1 (AD-78, AD-79) |
-| `INV-1`, `INV-2`, `INV-15`, `INV-17` | S1, S2, S4 | `source` y `device_id` conservados; `origin_time` UTC; sin `empresa_id`; E07 nunca escribe `telemetry_points` ni fuentes del fixture |
+| `E07-REQ-113`..`125` | S5 | `POST /intake-batches` crea `device_traccar_sync` pendiente por fila aceptada; `devices-traccar-sync` (lock `20261224`), `GET/POST /api/devices` con Bearer, tabla `device_traccar_sync`, `DeviceTraccarSync` en `GET /devices` y `/:id`, `deactivate` sin `DELETE` (AD-81); E07-S6 independiente |
+| `INV-1`, `INV-2`, `INV-15`, `INV-17` | S1, S2, S4, S5 | `source` y `device_id` conservados; `origin_time` UTC; sin `empresa_id`; E07 nunca escribe `telemetry_points` ni fuentes del fixture; la sincronización con Traccar no toca E05/E02/E09 |
 | `OKR-3 / KR-3.1`, `KR-3.2` | S2, S3, S4 | `unit_reporting` leído en inventario y puerta; línea diaria como vigilancia; sin recalcular métricas de E05 (`E07-REQ-54`, `E07-REQ-95`, `E07-REQ-97`) |
 
 ## Invariants and decisions
@@ -430,28 +482,37 @@ Cobertura: `112/112` requisitos `E07-REQ-01`..`E07-REQ-112`, `3/3` mediciones `O
 - **Rule:** las rutas de E07 declaran `config.roles=['supervisor','dueno']` para lectura y `['supervisor']` para escritura; el guard web de `/dispositivos/*` acepta solo esos dos roles y redirige con `REDIRECT_MAP`; el dueño no tiene acciones de escritura, acuse ni exportación; `/monitoreo` consume `GET /devices/board-summary` cada 60 s al estar visible y al enfocar, sin SSE nuevo; la salud refresca cada 45 s con el mismo patrón; no hay columna de empresa (`AD-1`, INV-15).
 - **Why:** `E07-REQ-01`..`E07-REQ-07`, `E07-REQ-52`, `E07-REQ-71`, `E07-REQ-93`, D-8, D-11 y AD-9/AD-14.
 
+### AD-81 — Registro automático en Traccar por job del worker y estado propio por localizador
+
+- **Binds:** E07, E05 (cliente interno reutilizado sin cambio de contrato), Traccar (API interna), web (lectura aditiva).
+- **Prevents:** acoplar la transacción del alta a la disponibilidad de Traccar; duplicar dispositivos por `uniqueId` ante reintentos o carreras; usar `device.id`/`position.deviceId` como identidad; registrar filas rechazadas; borrar en Traccar al dar de baja; exponer o abrir puertos nuevos; crear un segundo cliente/ingesta; y dejar el estado de sincronización sin trazabilidad.
+- **Rule:** el alta por lote solo crea `devices` y `device_traccar_sync (status='pendiente', attempts=0)` para filas aceptadas en la misma transacción; nunca llama a Traccar ni falla por Traccar. El job `devices-traccar-sync` de `apps/worker` corre cada 60 s bajo advisory lock local `20261224` (distinto de `20261222`), reutiliza `TRACCAR_BASE_URL`/`TRACCAR_API_TOKEN` y el cliente interno del worker (`listDevices` existente + `createDevice` aditivo), lee solo `devices` activos no registrados y sincroniza por `uniqueId === imei`: `GET /api/devices` primero, `POST /api/devices` con `{ name: 'Localizador <IMEI>', uniqueId: '<IMEI>' }` solo si falta, relectura ante `409`, `error` ante duplicado en `GET` o `4xx`, `pendiente` ante red/timeout/`429`/`5xx` o configuración ausente, y reintento automático de `pendiente`/`error`; nunca ejecuta `DELETE /api/devices` ni toca inactivos. `device_traccar_sync` guarda `status` (`registrado|pendiente|error`), `attempts`, `last_attempt_at`, `last_synced_at` y `last_error` (≤ 500 caracteres, sin token); `traccarSync` se expone de forma aditiva en `GET /api/v1/devices` y `GET /api/v1/devices/:id` sin endpoint nuevo. No se agrega puerto, variable, panel ni servicio; no se modifica E05 ni E08.
+- **Why:** `E07-REQ-113`..`E07-REQ-125`, decisión del dueño 2026-12-24 (PRD v1.2.0), `E07-S5`, AD-11, AD-40, AD-29, AD-41; la sincronización asíncrona en el worker mantiene el alta rápida y reversible y el estado auditable.
+
 ## Stack
 
 | Name | Version | Nota |
 |---|---|---|
 | Node.js | 26 LTS (26.x) | Sin cambio; E07 reutiliza `@geokontrol/core`, `@geokontrol/telemetry` y `@geokontrol/fuel` (solo lectura de `GET /fuel/units` no requiere dependencia nueva). |
-| PostgreSQL | 18.x | Tablas nuevas, `BYTEA`, `JSONB`, índices únicos parciales y triggers PL/pgSQL; sin extensiones nuevas (sin PostGIS). |
+| PostgreSQL | 18.x | Tablas nuevas, `BYTEA`, `JSONB`, índices únicos parciales y triggers PL/pgSQL; el delta v1.2.0 agrega la tabla aditiva `device_traccar_sync` (migración `202612240001`); sin extensiones nuevas (sin PostGIS). |
 | Fastify | el vigente en el monorepo | Reutiliza `fastify-type-provider-zod`, `config.roles` y el manejador de errores; se agrega el parser binario para fotos con `bodyLimit` de 10 MiB. |
 | React | 19.x | Reutiliza tokens y componentes existentes (`DESIGN.md` sin cambios); sin dependencias nuevas. |
 | Vitest | el vigente en el monorepo | Dobles de `Pool` e integración con `TEST_DATABASE_URL`; fixture JSON de E08. |
 
-No se agrega un paquete workspace nuevo: el dominio de E07 vive en `apps/api/src/dispositivos` y los schemas en `packages/core`, con el trabajo diario en `apps/worker`. Si el tamaño del módulo lo pide al construir, se puede extraer lógica pura a `packages/core` sin cambiar el contrato.
+No se agrega un paquete workspace nuevo ni dependencias nuevas: el dominio de E07 vive en `apps/api/src/dispositivos` y los schemas en `packages/core`, con el trabajo diario y la sincronización con Traccar en `apps/worker` (reutilizando `fetch` y el cliente interno ya existente). Si el tamaño del módulo lo pide al construir, se puede extraer lógica pura a `packages/core` sin cambiar el contrato.
 
 ## Spine impact and deferred
 
 ### Impacto en `arch-spine-geokontrol.md` (propuesto para sincronizar)
 
-- **Contract Index:** actualizar la fila «Alta de dispositivos por lote» para apuntar a este diseño y `contract.yaml`; actualizar «Estado del dispositivo y línea diaria» con dueño `E07`, consumidor `web` y contrato `contract.yaml`; agregar la fila «Fixture de traza real de la puerta Fase 1» con dueño `E07` y consumidor `E08` ([este diseño](arch-epic-dispositivos.md), `contract.yaml`).
-- **Mapa de capacidades:** `E07` conserva el módulo `dispositivos` y las decisiones `AD-70`..`AD-80`; `E07` lee `unit_reporting`, `telemetry_points`, `geofence_events`, `trip_verdicts`, `units`, `trips` y `trip_planned_routes` sin escribirlas y suma `AD-1`, `AD-2`, `AD-8`, `AD-10`, `AD-11`, `AD-14`, `AD-41`.
-- **Contract Index de `E05`:** documentar la extensión aditiva de voltaje/firmware (`AD-71`) y la ampliación aditiva de `/api/v1/admin/seguimiento/parametros` (`AD-76`); las cinco columnas de `devices` no cambian.
-- **Decisiones diferidas:** la compuerta de traza real de `E07` Fase 1 es compuerta de cierre de `E08-S1` y `E08`; `E07` no bloquea el inicio de otras épicas salvo esa captura operativa.
+- **Contract Index:** actualizar la fila «Alta de dispositivos por lote» para apuntar a este diseño y `contract.yaml` v1.1.0; actualizar «Estado del dispositivo y línea diaria» con dueño `E07`, consumidor `web` y contrato `contract.yaml`; agregar la fila «Fixture de traza real de la puerta Fase 1» con dueño `E07` y consumidor `E08`; agregar «Registro automático de dispositivos en Traccar» con dueño `E07`, consumidor Traccar/API interna y `AD-81` ([este diseño](arch-epic-dispositivos.md), `contract.yaml`).
+- **Mapa de capacidades:** `E07` conserva el módulo `dispositivos` y las decisiones `AD-70`..`AD-81`; `E07` lee `unit_reporting`, `telemetry_points`, `geofence_events`, `trip_verdicts`, `units`, `trips` y `trip_planned_routes` sin escribirlas y suma `AD-1`, `AD-2`, `AD-8`, `AD-10`, `AD-11`, `AD-14`, `AD-41`.
+- **Contract Index de `E05`:** documentar la extensión aditiva de voltaje/firmware (`AD-71`) y la ampliación aditiva de `/api/v1/admin/seguimiento/parametros` (`AD-76`); las cinco columnas de `devices` no cambian. El delta v1.2.0 no agrega cambios a `E05` (`AD-81`).
+- **Decisiones diferidas:** la compuerta de traza real de `E07` Fase 1 es compuerta de cierre de `E08-S1` y `E08`; `E07` no bloquea el inicio de otras épicas salvo esa captura operativa. `E07-S6` (FMC003) queda independiente y fuera de la Fase 1.
 
 ### Cambios que exige este contrato a otras épicas / piezas
+
+El delta v1.2.0 (Traccar) **no exige cambios a `E05` ni a `E08`**: reutiliza `TRACCAR_BASE_URL`/`TRACCAR_API_TOKEN` y el cliente interno del worker (`apps/worker/src/traccar.ts`) agregándole `createDevice` de forma aditiva, sin tocar el contrato, las rutas ni la ingesta de E05; la compuerta FMC130/E08 y `E07-S6` (FMC003) no cambian. Las filas de `E05`/`E08` de la tabla son del contrato base v1.0.0 ya vigente.
 
 | Destino | Cambio exigido | Bloqueante para construir |
 |---|---|---|
@@ -461,7 +522,9 @@ No se agrega un paquete workspace nuevo: el dominio de E07 vive en `apps/api/src
 | `E01` (`apps/api/src/auth`, `apps/web/src/App.tsx`) | Guard web de `/dispositivos/*` con `supervisor` y `dueno`; `REDIRECT_MAP` ya redirige a los otros dos roles. Sin cambios en auth plugin ni sesión. | No; se agrega al construir la web de E07. |
 | `E09` / `E02` | Sin cambios de esquema en `units`, `trips`, `trip_stops`, `trip_stop_orders`, `orders` ni `trip_planned_routes`; E07 solo los lee y reutiliza `GET /api/v1/fuel/units` de E04. | No. |
 | `apps/web` (E05 `/monitoreo`) | Sumar entrada `Dispositivos` en navegación de supervisor y dueño; en `/monitoreo` tarjeta compacta y franja de escalamiento con `GET /devices/board-summary` cada 60 s y acuse por `POST /devices/escalations/:id/ack`, sin SSE nuevo; enlaces de retorno. | No; es la superficie de E07-S3. |
-| `apps/worker` | Nuevo job `devices-daily-line` (cada 60 s, advisory lock `20261222`, sin costura HTTP). | No para E07-S1/S2/S4; sí para E07-S3. |
+| `apps/worker` | Nuevo job `devices-daily-line` (cada 60 s, advisory lock `20261222`, sin costura HTTP) y, por el delta v1.2.0, `devices-traccar-sync` (cada 60 s, advisory lock `20261224`, sin puertos nuevos, con `createDevice` aditivo en el cliente interno de Traccar). | No para E07-S1/S2/S4; sí para E07-S3 y E07-S5. |
+| `apps/api` (E07) | Extender `DeviceInventoryItem`/`DeviceDetail` con `traccarSync` aditivo, crear `device_traccar_sync` pendiente en el alta y conservar la fila en la baja; sin endpoint nuevo ni cambio de roles. | No para E07-S1/S2/S4; sí para E07-S5. |
+| `infra` / Traccar | Sin cambios: se reutilizan `TRACCAR_BASE_URL`/`TRACCAR_API_TOKEN` del worker, la red `internal`, el contenedor y el panel interno; no se abren puertos ni se agrega servicio. | No. |
 
 ### Diferido a `bmad-build`
 
@@ -470,6 +533,7 @@ No se agrega un paquete workspace nuevo: el dominio de E07 vive en `apps/api/src
 - Implementación del parser binario de fotos con `bodyLimit` (10 MiB), validación de firma mágica y cabeceras de descarga.
 - Detalle de consultas `LATERAL`/`DISTINCT ON` para el último punto por `device_id` y la lectura de jornada del paso 5.
 - Sembrado de fixtures de prueba y el archivo real del fixture de E08 (operación lo captura en la puerta Fase 1).
+- Implementación de `apps/worker/src/jobs/device-traccar-sync.ts`, `createDevice` en el cliente del worker, la escritura de `device_traccar_sync` en el alta/baja y el campo `traccarSync` en los DTOs/consultas de lectura; pruebas unitarias/integración y log JSON del delta v1.2.0 (E07-S5).
 
 ### Diferido a otras épicas
 
@@ -493,3 +557,4 @@ Las catorce preguntas de producto `E07-OQ-01`..`E07-OQ-14` quedaron cerradas el 
 - **Captura real del fixture en la puerta Fase 1:** requiere 10 unidades instaladas y un viaje real cerrado con veredicto completo. Sin captura, `E07-S4` se construye y prueba con datos sembrados, pero `E08-S1` no pasa a `done` y `E08` no se cierra.
 - **Sincronización de la espina y del PRD padre:** este documento registra los deltas en [Spine impact and deferred](#spine-impact-and-deferred); Sofía/arquitectura la aplican al abrir historias.
 - **Validación del atributo de Traccar:** `OQ-E07-3`; la columna y la costura aditiva existen desde la migración para no bloquear la construcción.
+- **Diseño técnico y contrato del delta v1.2.0 (Traccar):** resuelto en este documento v1.1.0 y `contract.yaml` v1.1.0 (`AD-81`, migración `202612240001`, `E07-S5` anclada); `E07-S5` puede refinarse y construirse sin preguntas de producto nuevas. `E07-S6` (FMC003) sigue independiente.

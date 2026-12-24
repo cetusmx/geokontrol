@@ -49,6 +49,7 @@ export const MIGRATION_FILES = [
   { version: '202612170002', file: '202612170002_dispositivos_devices.sql' },
   { version: '202612170003', file: '202612170003_dispositivos_operations.sql' },
   { version: '202612170004', file: '202612170004_dispositivos_intake_schema.sql' },
+  { version: '202612240001', file: '202612240001_dispositivos_traccar_sync.sql' },
 ] as const;
 
 function extractMigrationSection(sql: string, section: 'up' | 'down'): string {

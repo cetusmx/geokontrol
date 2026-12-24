@@ -79,7 +79,7 @@ Verify: al aceptar una fila del alta se crea el dispositivo activo y se registra
 
 - parent — _bmad-output/initiative-geokontrol/tickets/epic-dispositivos/epic-dispositivos.md, section Requirements (E07-REQ-01..07, 113..125)
 - prd-epic — _bmad-output/initiative-geokontrol/tickets/epic-dispositivos/prd-epic-dispositivos/prd-epic-dispositivos.md, sections Context (delta v1.2.0), E07-UJ-1, Rules, edge cases and failure modes, Requirements, Seams, Chunky story slice map
-- architecture — _bmad-output/initiative-geokontrol/tickets/epic-dispositivos/arch-epic-dispositivos/arch-epic-dispositivos.md y contract.yaml (pendientes de actualizar para el delta v1.2.0)
+- architecture — _bmad-output/initiative-geokontrol/tickets/epic-dispositivos/arch-epic-dispositivos/arch-epic-dispositivos.md y contract.yaml v1.1.0 (`AD-81`, job `devices-traccar-sync`, `DeviceTraccarSync`, migración `202612240001_dispositivos_traccar_sync.sql`; E07-S5 anclada al contrato)
 - checklist — _bmad-output/initiative-geokontrol/E07-dispositivos/hoja-de-instalacion.md, sections Identificación y Verificación en el sitio
 - design — _bmad-output/initiative-geokontrol/tickets/epic-dispositivos/ux-epic-dispositivos/EXPERIENCE.md y mockups/dispositivos-1.html (pendientes de actualizar para el estado de sincronización)
 - contracts — _bmad-output/initiative-geokontrol/tickets/epic-seguimiento-en-vivo/arch-epic-seguimiento-en-vivo/contract.yaml (devices, ingesta y Traccar)
@@ -87,6 +87,6 @@ Verify: al aceptar una fila del alta se crea el dispositivo activo y se registra
 ## Notes
 
 - Decision: 2026-12-24 — delta v1.2.0 aprobado por el dueño: el alta de un localizador registra automáticamente el equipo en Traccar; no se acepta el alta manual en el panel como paso operativo. Aplica a los FMC130 restantes de Fase 1 y a los equipos futuros, incluido FMC003.
-- Assumption: la URL y el token interno de Traccar, el esquema de reintentos y la persistencia/exposición del estado de sincronización los fija el arquitecto en el contrato y el diseño del delta v1.2.0; el cliente interno usa la red interna existente sin abrir puertos nuevos (AD-40).
+- Assumption: la URL y el token interno de Traccar (`TRACCAR_BASE_URL`/`TRACCAR_API_TOKEN`), el esquema de reintentos y la persistencia/exposición del estado de sincronización quedan fijados por el arquitecto en el contrato y el diseño v1.1.0 (`AD-81`, job `devices-traccar-sync` cada 60 s, `device_traccar_sync`, `DeviceTraccarSync` aditivo); el cliente interno reutiliza la red interna existente sin abrir puertos nuevos (AD-40).
 - Assumption: el soporte de equipos FMC003 queda planificado como `E07-S6`, fuera de la Fase 1 y fuera del alcance de esta historia; el registro automático lo contempla como equipo futuro.
 - Out of scope: no cambia la compuerta de captura FMC130/E08 ni el alcance de la Fase 1; no borra dispositivos en Traccar al dar de baja en Geokontrol; no crea segunda ingesta ni búfer de Traccar.

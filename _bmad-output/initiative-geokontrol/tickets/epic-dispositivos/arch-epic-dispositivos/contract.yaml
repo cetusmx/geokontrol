@@ -1,17 +1,19 @@
 contract: geokontrol-e07-dispositivos
-version: 1.0.0
+version: 1.1.0
 epic: epic-dispositivos
 status: final
 design: arch-epic-dispositivos.md
-decisions: [AD-70, AD-71, AD-72, AD-73, AD-74, AD-75, AD-76, AD-77, AD-78, AD-79, AD-80]
+decisions: [AD-70, AD-71, AD-72, AD-73, AD-74, AD-75, AD-76, AD-77, AD-78, AD-79, AD-80, AD-81]
 owners:
-  producer: "E07 (apps/api • módulo dispositivos; apps/worker • trabajo devices-daily-line; packages/core • DTOs y constantes)"
+  producer: "E07 (apps/api • módulo dispositivos; apps/worker • trabajos devices-daily-line y devices-traccar-sync; packages/core • DTOs y constantes)"
   consumers:
-    - "apps/web (Dispositivos • supervisor y dueño; tablero /monitoreo con tarjeta y franja)"
-    - "E05 (extensión aditiva del contrato de ingesta para voltaje y firmware; lectura de unit_reporting y telemetría)"
-    - "E08 (fixture de traza real de la puerta Fase 1 como compuerta dura)"
+    - "apps/web (Dispositivos • supervisor y dueño; tablero /monitoreo con tarjeta y franja; lectura opcional de traccarSync)"
+    - "E05 (extensión aditiva del contrato de ingesta para voltaje y firmware; lectura de unit_reporting y telemetría; el delta v1.2.0 no cambia E05)"
+    - "E08 (fixture de traza real de la puerta Fase 1 como compuerta dura; el delta v1.2.0 no cambia E08)"
   required_by:
     - "E08-S1 y E08 (captura real de traza en Fase 1)"
+  stories:
+    - "E07-S5 (Registro automático de localizadores en Traccar) consume este contrato; E07-S6 (FMC003) queda independiente y sin requisitos asignados en esta versión"
 inherits:
   contracts:
     - contract: geokontrol-e01-comercial-auth
@@ -43,6 +45,8 @@ conventions:
   no_telemetry_writes: "E07 nunca inserta, actualiza ni borra telemetry_points, geofence_events ni trip_verdicts. Solo lee tablas de E05/E02/E09 y escribe sus propias tablas y las columnas aditivas de administración de devices que le corresponden (AD-2, INV-17)."
   no_osrm: "E07 no llama a OSRM (INV-11). El fixture no contiene ruteo ni ETA calculados por E07."
   no_external_channels: "E07 no envía SMS, correo ni push (D-8). El escalamiento vive solo en la sesión abierta del tablero y en la sección Dispositivos."
+  traccar_registration: "El registro del localizador en Traccar usa la API interna con TRACCAR_BASE_URL y TRACCAR_API_TOKEN por la red interna existente, sin puertos nuevos ni panel expuesto (AD-40). La identidad es devices.imei = uniqueId; nunca se usa ni guarda position.deviceId/device.id de Traccar ni se borra un dispositivo en Traccar desde E07. El delta v1.2.0 no crea segunda ingesta ni búfer."
+  no_traccar_delete: "Ningún flujo de E07 ejecuta DELETE en Traccar (E07-REQ-124)."
 roles:
   read: [supervisor, dueno]
   write: [supervisor]
@@ -129,6 +133,10 @@ enums:
   device_gate_capture_status:
     - pendiente
     - exportada
+  device_traccar_sync_status:
+    - registrado
+    - pendiente
+    - error
   reused:
     - device_status
     - telemetry_source
@@ -172,6 +180,14 @@ constants:
   device_fixture_schema_version: 1
   device_fixture_filename_pattern: "traza-real-V<tripNumber>-v1.json"
   device_fixture_repo_dir: "packages/analysis/test/fixtures/e07"
+  device_traccar_sync_job_interval_seconds: 60
+  device_traccar_sync_advisory_lock_key: 20261224
+  device_traccar_sync_advisory_lock_note: "distinto de 20261222 (devices-daily-line y analysis-reconcile)"
+  device_traccar_sync_name_pattern: "Localizador <IMEI>"
+  device_traccar_sync_list_request: "GET {TRACCAR_BASE_URL}/api/devices con Authorization: Bearer TRACCAR_API_TOKEN y accept: application/json"
+  device_traccar_sync_create_request: "POST {TRACCAR_BASE_URL}/api/devices con Authorization: Bearer TRACCAR_API_TOKEN, Content-Type: application/json y body { name: 'Localizador <IMEI>', uniqueId: '<IMEI>' }"
+  device_traccar_sync_timeout_ms_default: 10000
+  device_traccar_sync_last_error_max_length: 500
   notes:
     device_imei_iccid: "El servidor es la autoridad; la UI no valida como única defensa. No se exige dígito verificador Luhn para no rechazar equipos válidos antes de la prueba de campo."
     device_verify_step2: "fix válido = último punto del device con valid=true; distancia Haversine al centro de distribución configurado (dist_center_lat/lng) <= device_city_radius_km. Sin geocerca de ciudad."
@@ -184,6 +200,9 @@ constants:
     device_gate_continuity: "Viajes con status cerrado o cancelado de la cohorte desde la fecha local del primer vínculo de la cohorte, con operational_date >= esa fecha. Excluido no cuenta; sin veredicto o incompleto cuentan como no completos. Verde solo si nonExcludedTrips > 0 y completeTrips = nonExcludedTrips."
     device_gate_defects: "Unidades de la cohorte con revisión del mismo día firmada; ratio = unidades con al menos un defecto revision_dia en estado corregido / unidades con revisión firmada. Verde si reviewedUnits > 0 y ratio <= 0.1."
     device_fixture: "La exportación se permite con la puerta abierta o cerrada si hay viaje elegible. Reexportar crea otra fila de registro; nunca modifica telemetría, ruta planeada ni veredicto."
+    device_traccar_sync_identity: "La identidad del equipo en Traccar es uniqueId = devices.imei; no se usa ni guarda device.id ni position.deviceId. Si GET /api/devices devuelve más de un dispositivo con el mismo uniqueId no se crea ni se borra nada: queda status=error y se reintenta."
+    device_traccar_sync_retry: "Pendiente = sin intento o fallo reintentable (red, timeout, 429, 5xx) o falta TRACCAR_BASE_URL/TRACCAR_API_TOKEN; error = Traccar rechazó la petición (4xx), conflicto no resuelto tras relectura o duplicado en GET; ambos estados se reintentan en el siguiente ciclo. Registrado = uniqueId presente en GET o creado con POST 2xx; se limpia last_error y se fija last_synced_at. Cada llamada incrementa attempts y fija last_attempt_at; el last_error se trunca a 500 caracteres y nunca contiene el token."
+    device_traccar_sync_scope: "El job lee solo devices activos (is_active=true) con fila ausente o status<>'registrado'; jamás toca is_active=false ni ejecuta DELETE en Traccar. La baja en Geokontrol conserva el dispositivo de Traccar. Aplica a los FMC130 restantes de Fase 1 y a cualquier equipo futuro activo, incluido FMC003, sin cambiar la compuerta FMC130/E08 ni el alcance de la Fase 1."
 settings:
   company_settings:
     reused:
@@ -201,8 +220,9 @@ settings:
     read_only_by_e07: true
     requirements: [E07-REQ-61, E07-REQ-80]
   env:
-    reused: [APP_TIMEZONE, DATABASE_URL]
+    reused: [APP_TIMEZONE, DATABASE_URL, TRACCAR_BASE_URL, TRACCAR_API_TOKEN, TRACCAR_TIMEOUT_MS]
     new: []
+    notes: "TRACCAR_BASE_URL y TRACCAR_API_TOKEN ya los usa el barrido de E05 y ya están en worker de docker-compose y .env.example; TRACCAR_BASE_URL apunta a http://traccar:8082 en la red interna. Sin URL o sin token el job de sincronización no llama a Traccar y deja `pendiente` con error de configuración; no se agregan variables ni puertos."
 dtos:
   DeviceActorRef:
     id: uuid
@@ -251,6 +271,12 @@ dtos:
     labelConfirmed: boolean
     registeredBy: DeviceActorRef | null
     registeredAt: utc_iso8601
+  DeviceTraccarSync:
+    status: device_traccar_sync_status
+    attempts: number
+    lastAttemptAt: utc_iso8601 | null
+    lastSyncedAt: utc_iso8601 | null
+    lastError: string | null
   DeviceInstallationSummary:
     id: uuid
     unitId: uuid
@@ -277,6 +303,7 @@ dtos:
     link: "DeviceLinkRecord | null (vínculo vigente)"
     health: DeviceHealth
     unitReporting: "ReportingStatus | null (E05; null si no hay unidad o fila)"
+    traccarSync: "DeviceTraccarSync (si falta fila en device_traccar_sync se sintetiza status='pendiente', attempts=0 y marcas/error null; nunca null)"
     verificationStatus: device_verification_status
     installation: DeviceInstallationSummary | null
     photos: "Record<device_photo_kind, DevicePhotoMeta | null>"
@@ -665,8 +692,8 @@ endpoints:
       query: "{ search?: string, unitId?: uuid, link?: 'con_unidad | refaccion', verification?: 'sin_verificar | pendiente_revision | verificada', status?: 'activo | inactivo' }"
       response_200: DeviceInventoryResponse
       errors: [400 VALIDATION_ERROR, 401 UNAUTHORIZED, 403 FORBIDDEN]
-      notes: "Inventario activo e inactivo con salud, vínculo vigente, estado de verificación y estado de reporte de la unidad desde unit_reporting de E05. Orden: activos primero, unit.code, imei. No pagina porque la flota es de decenas de localizadores; los filtros se aplican en backend. serverTime es la referencia de antigüedad."
-      requirements: [E07-REQ-01, E07-REQ-02, E07-REQ-03, E07-REQ-04, E07-REQ-05, E07-REQ-06, E07-REQ-07, E07-REQ-08, E07-REQ-09, E07-REQ-10, E07-REQ-41, E07-REQ-42, E07-REQ-43, E07-REQ-44, E07-REQ-45, E07-REQ-46, E07-REQ-47, E07-REQ-48, E07-REQ-49, E07-REQ-50, E07-REQ-51, E07-REQ-52, E07-REQ-53, E07-REQ-54, E07-REQ-55, E07-REQ-56]
+      notes: "Inventario activo e inactivo con salud, vínculo vigente, estado de verificación, estado de reporte de la unidad desde unit_reporting de E05 y traccarSync aditivo (registrado, pendiente o error; attempts, lastAttemptAt, lastSyncedAt, lastError) sin endpoint nuevo. Orden: activos primero, unit.code, imei. No pagina porque la flota es de decenas de localizadores; los filtros se aplican en backend. serverTime es la referencia de antigüedad."
+      requirements: [E07-REQ-01, E07-REQ-02, E07-REQ-03, E07-REQ-04, E07-REQ-05, E07-REQ-06, E07-REQ-07, E07-REQ-08, E07-REQ-09, E07-REQ-10, E07-REQ-41, E07-REQ-42, E07-REQ-43, E07-REQ-44, E07-REQ-45, E07-REQ-46, E07-REQ-47, E07-REQ-48, E07-REQ-49, E07-REQ-50, E07-REQ-51, E07-REQ-52, E07-REQ-53, E07-REQ-54, E07-REQ-55, E07-REQ-56, E07-REQ-121, E07-REQ-122]
     - method: GET
       path: /api/v1/devices/settings
       roles: [supervisor, dueno]
@@ -702,8 +729,8 @@ endpoints:
       roles: [supervisor, dueno]
       response_200: DeviceDetail
       errors: [401 UNAUTHORIZED, 403 FORBIDDEN, 404 DEVICE_NOT_FOUND]
-      notes: "Ficha de salud: incluye historial de vínculos, cambios de firmware y de SIM con autor y hora, verificación resumida y evidencia. Lectura sin escritura."
-      requirements: [E07-REQ-02, E07-REQ-03, E07-REQ-06, E07-REQ-07, E07-REQ-41, E07-REQ-42, E07-REQ-43, E07-REQ-44, E07-REQ-45, E07-REQ-46, E07-REQ-47, E07-REQ-48, E07-REQ-49, E07-REQ-50, E07-REQ-51, E07-REQ-52, E07-REQ-53, E07-REQ-55, E07-REQ-56]
+      notes: "Ficha de salud: incluye historial de vínculos, cambios de firmware y de SIM con autor y hora, verificación resumida, evidencia y traccarSync aditivo (estado de sincronización, intentos, última hora de intento, última sincronización y error). Lectura sin escritura; la ficha muestra el estado cuando la UI de E07-S5 lo consuma, sin cambiar rutas ni DTOs obligatorios fuera de este campo."
+      requirements: [E07-REQ-02, E07-REQ-03, E07-REQ-06, E07-REQ-07, E07-REQ-41, E07-REQ-42, E07-REQ-43, E07-REQ-44, E07-REQ-45, E07-REQ-46, E07-REQ-47, E07-REQ-48, E07-REQ-49, E07-REQ-50, E07-REQ-51, E07-REQ-52, E07-REQ-53, E07-REQ-55, E07-REQ-56, E07-REQ-121, E07-REQ-122]
     - method: GET
       path: /api/v1/devices/:id/verification
       roles: [supervisor, dueno]
@@ -742,8 +769,8 @@ endpoints:
       response_200: DeviceIntakeBatchResult
       errors: [400 VALIDATION_ERROR, 401 UNAUTHORIZED, 403 FORBIDDEN]
       transactional: true
-      notes: "Alta parcial: cada fila válida se acepta y cada inválida se rechaza con reasonCode/reasonText sin revertir el lote; una fila existente no crea duplicado. Las filas aceptadas crean devices y, si traen unidad, device_links vigente. Rechazadas y existentes quedan auditadas en device_intake_rows sin crear vínculo ni habilitar verificación. Los duplicados concurrentes se resuelven con savepoint por fila y los índices únicos."
-      requirements: [E07-REQ-05, E07-REQ-12, E07-REQ-13, E07-REQ-14, E07-REQ-15, E07-REQ-16, E07-REQ-17, E07-REQ-18, E07-REQ-19, E07-REQ-20, E07-REQ-21, E07-REQ-22, E07-REQ-23, E07-REQ-24, E07-REQ-25, E07-REQ-26, E07-REQ-27, E07-REQ-28, E07-REQ-29, E07-REQ-30, E07-REQ-36]
+      notes: "Alta parcial: cada fila válida se acepta y cada inválida se rechaza con reasonCode/reasonText sin revertir el lote; una fila existente no crea duplicado. Las filas aceptadas crean devices, su fila device_traccar_sync con status='pendiente' (attempts=0) en la misma transacción y, si traen unidad, device_links vigente. Rechazadas y existentes quedan auditadas en device_intake_rows sin crear vínculo, sin fila de sincronización, sin registro en Traccar y sin habilitar verificación. El lote nunca hace llamadas HTTP a Traccar ni revierte el alta si Traccar está caído o mal configurado; el job devices-traccar-sync registra después. Los duplicados concurrentes se resuelven con savepoint por fila y los índices únicos."
+      requirements: [E07-REQ-05, E07-REQ-12, E07-REQ-13, E07-REQ-14, E07-REQ-15, E07-REQ-16, E07-REQ-17, E07-REQ-18, E07-REQ-19, E07-REQ-20, E07-REQ-21, E07-REQ-22, E07-REQ-23, E07-REQ-24, E07-REQ-25, E07-REQ-26, E07-REQ-27, E07-REQ-28, E07-REQ-29, E07-REQ-30, E07-REQ-36, E07-REQ-113, E07-REQ-114, E07-REQ-118, E07-REQ-119, E07-REQ-120, E07-REQ-125]
     - method: POST
       path: /api/v1/devices/:id/link
       roles: [supervisor]
@@ -769,8 +796,8 @@ endpoints:
       response_200: DeviceDetail
       errors: [400 VALIDATION_ERROR, 401 UNAUTHORIZED, 403 FORBIDDEN, 404 DEVICE_NOT_FOUND, 409 DEVICE_CONFIRMATION_REQUIRED, 409 DEVICE_NOT_LINKED]
       transactional: true
-      notes: "Baja de vínculo vigente con close_reason=baja_vinculo, autor y hora; devices.unit_id queda nulo y el localizador sigue activo como refacción. Exige confirm=true."
-      requirements: [E07-REQ-36, E07-REQ-39]
+      notes: "Baja de vínculo vigente con close_reason=baja_vinculo, autor y hora; devices.unit_id queda nulo y el localizador sigue activo como refacción. Exige confirm=true. No toca device_traccar_sync ni Traccar: el dispositivo no se borra en Traccar (E07-REQ-124)."
+      requirements: [E07-REQ-36, E07-REQ-39, E07-REQ-124]
     - method: POST
       path: /api/v1/devices/:id/deactivate
       roles: [supervisor]
@@ -778,8 +805,8 @@ endpoints:
       response_200: DeviceDetail
       errors: [400 VALIDATION_ERROR, 401 UNAUTHORIZED, 403 FORBIDDEN, 404 DEVICE_NOT_FOUND, 409 DEVICE_CONFIRMATION_REQUIRED, 409 DEVICE_INACTIVE]
       transactional: true
-      notes: "Baja del localizador: cierra el vínculo si existe con close_reason=baja_localizador, deja is_active=false, unit_id nulo, deactivated_by/at y conserva fotos, verificación e historial. Exige confirm=true; no se puede vincular ni verificar un inactivo."
-      requirements: [E07-REQ-08, E07-REQ-36, E07-REQ-39]
+      notes: "Baja del localizador: cierra el vínculo si existe con close_reason=baja_localizador, deja is_active=false, unit_id nulo, deactivated_by/at y conserva fotos, verificación, historial y su fila device_traccar_sync. Exige confirm=true; no se puede vincular ni verificar un inactivo. No llama ni ejecuta DELETE en Traccar: el dispositivo permanece en Traccar y el job devices-traccar-sync omite los inactivos."
+      requirements: [E07-REQ-08, E07-REQ-36, E07-REQ-39, E07-REQ-124]
     - method: PATCH
       path: /api/v1/devices/:id/firmware
       roles: [supervisor]
@@ -896,6 +923,25 @@ automation:
     snapshot: "device_daily_lines y device_daily_line_items son inmutables tras generarse; un punto atrasado posterior no reescribe la línea emitida (OQ-E07-1)."
     effects: "Solo inserta en device_daily_lines, device_daily_line_items y device_daily_line_escalations; no toca E05."
     requirements: [E07-REQ-79, E07-REQ-80, E07-REQ-81, E07-REQ-82, E07-REQ-83, E07-REQ-84, E07-REQ-85, E07-REQ-86, E07-REQ-87, E07-REQ-88, E07-REQ-89, E07-REQ-90, E07-REQ-91, E07-REQ-92, E07-REQ-93, E07-REQ-94, E07-REQ-95]
+  traccar_sync:
+    process: apps/worker
+    job: devices-traccar-sync
+    interval_seconds: 60
+    lock: "pg_try_advisory_lock(DEVICE_TRACCAR_SYNC_ADVISORY_LOCK_KEY=20261224) local del worker; la tabla device_traccar_sync y la operación idempotente por IMEI son la autoridad. La clave es distinta de 20261222 usada por devices-daily-line y analysis-reconcile."
+    config: "Reutiliza apps/worker/src/traccar.ts (cliente interno ya usado por el sweep de E05) con método aditivo createDevice (POST /api/devices) y createTraccarFromEnv; TRACCAR_BASE_URL (http://traccar:8082 en la red interna), TRACCAR_API_TOKEN en Authorization: Bearer y TRACCAR_TIMEOUT_MS (default 10000 ms). No agrega puertos, servicio, panel ni variables nuevas; no duplica ingesta ni búfer."
+    selection: "Lee solo devices con is_active=true cuya fila device_traccar_sync falte o tenga status<>'registrado'; si falta la fila de un activo la crea pendiente y lo procesa; jamás toca is_active=false."
+    algorithm:
+      - "Si falta TRACCAR_BASE_URL o TRACCAR_API_TOKEN: no hace llamadas HTTP; deja/actualiza los activos no registrados en status='pendiente' con last_error='TRACCAR_NOT_CONFIGURED: ...' y los reintenta; el alta en Geokontrol nunca falla por esto."
+      - "GET {TRACCAR_BASE_URL}/api/devices indexado por uniqueId; si la llamada falla por red, timeout, 429 o 5xx deja los candidatos en pendiente con last_error acotado; si falla por 4xx deja error con last_error acotado."
+      - "Por cada activo no registrado: si uniqueId===imei existe exactamente una vez en GET -> marca registrado sin POST; si falta -> POST /api/devices { name: 'Localizador <IMEI>', uniqueId: imei }; si GET devuelve más de una coincidencia del mismo uniqueId -> error TRACCAR_DUPLICATE_UNIQUE_ID sin POST ni DELETE."
+      - "POST 2xx -> registrado, limpia last_error y fija last_synced_at; POST 409 o conflicto de uniqueId -> relectura de GET /api/devices: si aparece el IMEI -> registrado, si no -> error TRACCAR_CONFLICT_UNRESOLVED; POST 4xx -> error con detalle; POST red/timeout/429/5xx -> pendiente con detalle."
+      - "Cada procesamiento incrementa attempts y fija last_attempt_at (también cuando reconoce un existente); last_error se trunca a 500 caracteres y nunca incluye el token; un fallo de un equipo no cancela los demás."
+    idempotency: "La llave natural es uniqueId=IMEI; el advisory lock evita dos corridas locales y GET antes de POST evita duplicados ante reintentos y conflictos; los duplicados de IMEI en Geokontrol siguen bloqueados por devices.imei único; no se guarda ningún id numérico de Traccar."
+    no_delete: "Ninguna ruta ni el job ejecutan DELETE en Traccar; la baja en Geokontrol solo cambia is_active/unit_id y conserva la fila device_traccar_sync."
+    rejected_rows: "Una fila rechazada del lote no crea devices, no crea device_traccar_sync y por tanto nunca entra al job ni se registra en Traccar (E07-REQ-120)."
+    logging: "Logs JSON del worker con eventos devices_traccar_sync_finished (candidatos, created, alreadyRegistered, pending, errors, conflicts), devices_traccar_sync_skipped (advisory_lock_busy), devices_traccar_sync_config_missing y devices_traccar_sync_failed; sin tokens. El estado por localizador queda consultable en device_traccar_sync y en traccarSync de GET /api/v1/devices y /:id."
+    tests: "Unitarias del job con cliente Traccar simulado y pool falso (alta, existente, reintento idempotente, conflicto 409 con relectura, duplicado en GET, 4xx, 5xx/timeout, configuración ausente, inactivo omitido, lock ocupado); integración PostgreSQL con lote aceptado/rechazado, Traccar caído y recuperación posterior, baja sin DELETE y lectura traccarSync por rol; migración arriba/abajo/re-arriba en el ciclo de prepareDatabase."
+    requirements: [E07-REQ-113, E07-REQ-114, E07-REQ-115, E07-REQ-116, E07-REQ-117, E07-REQ-118, E07-REQ-119, E07-REQ-120, E07-REQ-121, E07-REQ-122, E07-REQ-123, E07-REQ-124, E07-REQ-125]
   verification:
     evaluation: "Determinista en apps/api al leer y al firmar; pasos en orden fijo 1 última conexión (<120 s vs now del servidor), 2 último punto valid=true en radio device_city_radius_km respecto de dist_center_lat/lng, 3 voltaje de borrador (ambas lecturas en rango) y firmware, 4 cambio de ignición en dos puntos consecutivos con ignition no nulo desde started_at, 5 punto aceptado del device en la unidad vinculada y jornada local con origin_time a ±300 s del servidor (UTC)."
     causes: "Causa probable de la hoja: paso 1 'No aparece en Traccar: APN o puerto mal; SIM sin datos.'; paso 2 sin fix 'Aparece sin fix: montaje bajo metal o antena tapada.'; paso 3 cero 'Voltaje en 0: masa mala.'; paso 4 'Ignición invertida: ramal equivocado.'; paso 5 'Hora corrida: zona horaria local en el equipo.' o 'Puntos duplicados: no es del equipo: revisar la llave de ingesta.'"
@@ -977,9 +1023,26 @@ tables_created_by_this_epic:
         - "device_daily_line_escalations_guard: rechaza DELETE y solo permite pending->atendido con autor y hora"
       reversible: true
       notes: "down elimina tablas, triggers y funciones en orden inverso; no deja residuos ni toca datos de otras tablas."
+    - file: infra/migrations/202612240001_dispositivos_traccar_sync.sql
+      creates:
+        - device_traccar_sync
+      columns:
+        - "device_id UUID PRIMARY KEY REFERENCES devices(id)"
+        - "status TEXT NOT NULL DEFAULT 'pendiente' CHECK IN ('registrado','pendiente','error')"
+        - "attempts INTEGER NOT NULL DEFAULT 0 CHECK >= 0"
+        - "last_attempt_at TIMESTAMPTZ"
+        - "last_synced_at TIMESTAMPTZ"
+        - "last_error TEXT CHECK NULL o char_length <= 500"
+        - "created_at TIMESTAMPTZ NOT NULL DEFAULT now()"
+        - "updated_at TIMESTAMPTZ NOT NULL DEFAULT now()"
+      indexes:
+        - "device_traccar_sync_pending_idx ON device_traccar_sync (status, device_id) WHERE status IN ('pendiente','error')"
+      backfill: "INSERT INTO device_traccar_sync (device_id, status) SELECT id, 'pendiente' FROM devices ON CONFLICT (device_id) DO NOTHING; el job solo procesa activos."
+      reversible: true
+      notes: "down elimina el índice y la tabla en orden inverso. No guarda el id numérico de Traccar, no lleva columna de empresa y no toca tablas de E05/E02/E09."
   writers:
     devices: "E05 actualiza unit_id/is_active/last_seen_at/last_point_at y las proyecciones last_voltage_*/last_reported_firmware; E07 administra identidad (iccid, variant, firmware, sim_status, capture/label, registered_by, deactivated_by/at) y unit_id/is_active en actos de vínculo y baja."
-    e07_owned_tables: "Solo apps/api (módulo dispositivos) y el trabajo devices-daily-line de apps/worker escriben las tablas de E07."
+    e07_owned_tables: "Solo apps/api (módulo dispositivos), el trabajo devices-daily-line de apps/worker y el trabajo devices-traccar-sync de apps/worker (este último solo lee devices y escribe device_traccar_sync) escriben las tablas de E07."
   invariants_enforced_in_schema:
     - "devices_iccid_uidx -> un ICCID asignado no se repite (E07-REQ-28)"
     - "device_links_active_unit_uidx -> un solo vínculo vigente por unidad (E07-REQ-32)"
@@ -991,6 +1054,7 @@ tables_created_by_this_epic:
     - "device_daily_lines PK close_date + triggers append-only -> snapshot único e inmutable por fecha (E07-REQ-86)"
     - "device_daily_line_escalations UNIQUE(device_id, close_date) + ack coherente -> un aviso por equipo y día, acuse con autor y hora (E07-REQ-88, E07-REQ-91, E07-REQ-94)"
     - "device_fixture_exports append-only -> cada exportación con viaje, autor, hora y huella (E07-REQ-109)"
+    - "device_traccar_sync PK device_id + CHECK status/attempts/last_error -> un estado trazable por localizador y un solo registro por IMEI vía devices.imei único y uniqueId (E07-REQ-114, E07-REQ-121, E07-REQ-122, E07-REQ-123)"
     - "Sin columna de empresa en ninguna tabla -> AD-1 / INV-15"
     - "Ninguna tabla de E07 escribe telemetry_points, trips, trip_planned_routes ni trip_verdicts -> AD-2 / INV-10 / INV-17"
   schema_ownership:
@@ -1011,16 +1075,20 @@ tables_created_by_this_epic:
       users: [id, full_name]
     written_by_e07:
       devices: [unit_id, is_active, iccid, variant, firmware, firmware_recorded_by, firmware_recorded_at, sim_status, sim_status_updated_by, sim_status_updated_at, last_voltage_v, last_voltage_at, last_voltage_source, imei_capture_source, iccid_capture_source, manual_exception, manual_exception_confirmed_at, label_confirmed, registered_by, deactivated_by, deactivated_at]
-      e07_tables: "device_intake_batches, device_intake_rows, device_links, device_firmware_changes, device_sim_changes, device_installations, device_reviews, device_review_defects, device_installation_photos, device_daily_lines, device_daily_line_escalations, device_daily_line_items, device_fixture_exports"
+      e07_tables: "device_intake_batches, device_intake_rows, device_links, device_firmware_changes, device_sim_changes, device_installations, device_reviews, device_review_defects, device_installation_photos, device_daily_lines, device_daily_line_escalations, device_daily_line_items, device_fixture_exports, device_traccar_sync"
+    read_by_e07_device_traccar_sync:
+      device_traccar_sync: [device_id, status, attempts, last_attempt_at, last_synced_at, last_error, created_at, updated_at]
 changes_required:
   e05:
     - "Additive ingestion: TelemetryEvent gains optional voltageV and firmware; mapTraccarEnvelope maps attributes.power and attributes.softwareVersion if present; normalizeAndStore writes telemetry_points.voltage_v; touchDevice projects last_voltage_v/at/source='reporte' and last_reported_firmware/at for newer accepted points. No second ingest, no new route, no quarantine for missing attributes."
     - "Document the additive fields in E05 contract and bump/mark its version; existing five devices columns keep name, type and nullability (AD-41)."
     - "Extend GET/PUT /api/v1/admin/seguimiento/parametros additively with deviceCityRadiusKm and deviceGatePhase; keep corralon_expected_arrival as the single day-close clock; E07 never writes company_settings."
     - "No changes to sweep, push routes, unit_reporting, geofence_events or trip_verdicts."
+    - "Delta v1.2.0 (Traccar): sin cambios en el contrato de E05. Se reutilizan TRACCAR_BASE_URL/TRACCAR_API_TOKEN y el cliente interno del worker; se le agrega de forma aditiva createDevice para POST /api/devices sin tocar el mapeo, barrido, deduplicación ni unit_reporting."
   e08:
     - "Consume the E07 fixture v1 as the hard gate for E08-S1 and E08: operator saves the downloaded file in packages/analysis/test/fixtures/e07/traza-real-V<tripNumber>-v1.json; E08 test verifies the accepted fixture end to end in addition to doubles."
     - "No change to E08 DTOs, endpoints or summary table; fixture schema is read-only input to verification tests."
+    - "Delta v1.2.0 (Traccar): sin cambios en E08 ni en la compuerta FMC130/E08."
   e01:
     - "Web guard for /dispositivos/* accepts supervisor and dueno; REDIRECT_MAP already sends vendedor to /mostrador and administrador to /admin/cuentas."
     - "Auth plugin config.roles enforces the same roles in API; no new role or session change."
@@ -1028,8 +1096,10 @@ changes_required:
     - "Admin tracking settings screen includes the two additive fields (deviceCityRadiusKm, deviceGatePhase) and labels corralonExpectedArrival as day close; units remain owned by E09 and are read through GET /api/v1/fuel/units."
   web:
     - "Add Dispositivos navigation and routes /dispositivos, /dispositivos/linea-diaria, /dispositivos/puerta-fase-1, /dispositivos/verificacion/:deviceId; health polling 45 s when visible; /monitoreo polls GET /api/v1/devices/board-summary every 60 s on visible/focus; no new SSE; owner has no write/export/ack controls."
+    - "Delta v1.2.0: mostrar traccarSync (registrado, pendiente o error; intentos, hora y error) en inventario/ficha es opcional para E07-S5 y se apoya en el campo aditivo ya expuesto; no hay ruta ni endpoint nuevos."
   worker:
     - "Add devices-daily-line job (interval 60 s, advisory lock 20261222) writing snapshot lines and escalations; no HTTP call needed; same image as api/worker per AD-11."
+    - "Add devices-traccar-sync job (interval 60 s, advisory lock 20261224 distinto de 20261222) reading active devices and syncing them to Traccar by uniqueId=IMEI; extend apps/worker/src/traccar.ts additively with createDevice(POST /api/devices); reuse TRACCAR_BASE_URL/TRACCAR_API_TOKEN and existing internal network, no new ports; the intake API makes no HTTP call to Traccar."
 error_codes_added:
   - DEVICE_NOT_FOUND
   - DEVICE_INACTIVE
@@ -1077,6 +1147,8 @@ requirements_anchor_map:
     anchors: "endpoints daily-line, escalations, ack, board-summary; automation.daily_line; tables device_daily_lines/items/escalations; AD-76, AD-77"
   - requirements: E07-REQ-96..112
     anchors: "endpoints gate, eligible-trips, fixtures; dtos DeviceGate*, DeviceFixtureV1; tables device_fixture_exports; AD-78, AD-79"
+  - requirements: E07-REQ-113..125
+    anchors: "E07-S5; endpoints intake-batches/deactivate y lectura devices/:/:id; dtos DeviceTraccarSync; tables device_traccar_sync; automation.traccar_sync; AD-81; E07-S6 queda independiente"
   - requirements: INV-1, INV-2, INV-15, INV-17
     anchors: "conventions.no_telemetry_writes, isolation, schema_ownership, device_fixture_exports read-only, verification point UTC, no empresa_id"
   - requirements: OKR-3/KR-3.1, KR-3.2
@@ -1106,3 +1178,5 @@ contract_notes:
     decision: "La costura de voltaje y firmware es una extensión aditiva documentada de E05 (atributos opcionales, telemetry_points.voltage_v y proyección en devices); no se crea un segundo camino de ingesta ni se búfer de Traccar."
   - date: "2026-12-17"
     decision: "El fixture de traza real se fija como geokontrol.trace-fixture v1, con puntos normalizados, eventos de geocerca, parada/pedidos, ruta vigente y metadatos del viaje; se guarda en packages/analysis/test/fixtures/e07/traza-real-V<tripNumber>-v1.json y desbloquea E08-S1/E08."
+  - date: "2026-12-24"
+    decision: "Contrato v1.1.0 de E07 Dispositivos alineado al PRD v1.2.0 y anclado a E07-S5 (E07-REQ-113..125): registro automático idempotente en Traccar por uniqueId=IMEI mediante job devices-traccar-sync de apps/worker cada 60 s bajo advisory lock 20261224 distinto de 20261222; reutiliza TRACCAR_BASE_URL/TRACCAR_API_TOKEN y el cliente interno de Traccar del worker (POST /api/devices con name Localizador <IMEI>, uniqueId=IMEI), sin puertos nuevos, panel expuesto ni id numérico de Traccar como identidad; tabla aditiva device_traccar_sync con estado registrado/pendiente/error, attempts, last_attempt_at, last_synced_at y last_error (migración reversible 202612240001); si Traccar no responde o falta configuración el alta no se revierte y queda pendiente para reintento; fila rechazada no crea devices ni sincronización; la baja no borra en Traccar; traccarSync se expone aditivamente en GET /api/v1/devices y /:id; sin cambios en E05 ni E08; E07-S6 (FMC003) sigue independiente."

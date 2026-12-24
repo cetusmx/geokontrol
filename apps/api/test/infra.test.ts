@@ -639,6 +639,32 @@ describe('Infrastructure, INV-15 DDL, and OSRM isolation', () => {
     expect(intakeFix).toContain('device_intake_rows_variant_confirmed_check');
     expect(intakeFix).toContain("status = 'rechazada'");
   });
+
+  it('declara la migración reversible de sincronización con Traccar del delta E07 v1.2.0 (AD-81)', async () => {
+    const migrationsDir = path.join(REPO_ROOT, 'infra', 'migrations');
+    const sql = await fs.readFile(
+      path.join(migrationsDir, '202612240001_dispositivos_traccar_sync.sql'),
+      'utf8',
+    );
+
+    expect(sql).toContain('-- migrate:up');
+    expect(sql).toContain('-- migrate:down');
+    expect(sql.toLowerCase()).not.toContain('empresa_id');
+    expect(sql).not.toMatch(/UPDATE\s+(telemetry_points|trips|trip_planned_routes|trip_verdicts|geofence_events|unit_reporting|devices)\b/i);
+    expect(sql).not.toMatch(/DELETE\s+FROM\s+(telemetry_points|trips|trip_planned_routes|trip_verdicts|geofence_events|unit_reporting|devices)\b/i);
+    expect(sql).toContain('CREATE TABLE device_traccar_sync');
+    expect(sql).toContain('device_id UUID PRIMARY KEY REFERENCES devices(id)');
+    expect(sql).toContain("CHECK (status IN ('registrado', 'pendiente', 'error'))");
+    expect(sql).toContain('attempts INTEGER NOT NULL DEFAULT 0 CHECK (attempts >= 0)');
+    expect(sql).toContain('last_error TEXT CHECK (last_error IS NULL OR char_length(last_error) <= 500)');
+    expect(sql).not.toContain('traccar_device_id');
+    expect(sql).toContain('INSERT INTO device_traccar_sync');
+    expect(sql).toContain('ON CONFLICT (device_id) DO NOTHING');
+
+    const down = sql.slice(sql.indexOf('-- migrate:down'));
+    expect(down).toContain('DROP INDEX IF EXISTS device_traccar_sync_pending_idx');
+    expect(down).toContain('DROP TABLE IF EXISTS device_traccar_sync');
+  });
 });
 
 describe('Password scrypt hashing & migration guard', () => {
@@ -717,6 +743,7 @@ describe('Password scrypt hashing & migration guard', () => {
               { version: '202612170002' },
               { version: '202612170003' },
               { version: '202612170004' },
+              { version: '202612240001' },
             ],
           }),
         } as never,
