@@ -64,6 +64,16 @@ services:
       DATABASE_URL: jdbc:postgresql://traccar-db:5432/${TRACCAR_DB_NAME:-traccar}
       DATABASE_USER: ${TRACCAR_DB_USER:-traccar}
       DATABASE_PASSWORD: ${TRACCAR_DB_PASSWORD:-change_me_traccar_db_password}
+      # Reenvío JSON de posiciones a la API interna (E05). El token viaja en
+      # cabecera, nunca en la URL (AD-40); sin INTERNAL_API_TOKEN la API
+      # responde 401 y Traccar reintenta.
+      FORWARD_TYPE: "json"
+      FORWARD_URL: "http://api:3000/api/v1/internal/telemetry/positions"
+      FORWARD_HEADER: "X-Internal-Token: ${INTERNAL_API_TOKEN:-}"
+      FORWARD_RETRY_ENABLE: "true"
+      FORWARD_RETRY_DELAY: "${TRACCAR_FORWARD_RETRY_DELAY:-1000}"
+      FORWARD_RETRY_COUNT: "${TRACCAR_FORWARD_RETRY_COUNT:-3}"
+      FORWARD_RETRY_LIMIT: "${TRACCAR_FORWARD_RETRY_LIMIT:-100}"
     ports:
       # Solo el puerto del protocolo Teltonika sale al host: por ahí reportan
       # los equipos.
