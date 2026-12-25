@@ -2,7 +2,7 @@
 title: "E07: Dispositivos — Epic PRD"
 template: prd-epic
 label: "Epic PRD"
-version: 1.2.1
+version: 1.3.0
 description: "One capability's requirements, with or without a parent PRD: journeys, EARS requirements, rules, measures."
 not_for: "Work with several capabilities, which needs its outcomes and epic map first (`prd`); a hobby project, or an idea to try before committing (`prototype-plan`); a single story, which is a story ticket from Sofia (`bmad-agent-po`); a regulated or contracted baseline (`srs`)."
 agents: [bmad-agent-pm]
@@ -32,28 +32,30 @@ sources:
   - "Respuestas del dueño al refinamiento de E07 (2026-12-17)"
   - "Decisión del dueño (2026-12-24): registro automático de localizadores en Traccar por API interna con token"
   - "Decisión del dueño (2026-12-25): captura del fixture real con una sola unidad FMC130 instalada y verificada y un viaje real cerrado"
+  - "Decisión del dueño (2026-12-25): admitir Teltonika FMC003-MCIB0 como segundo modelo soportado para vehículos candidatos después de la puerta Fase 1"
+  - "_bmad-output/initiative-geokontrol/tickets/epic-dispositivos/arch-epic-dispositivos/contract.yaml (v1.1.0; devices aún sin columna model)"
 ---
 
 # E07: Dispositivos — Epic PRD
 
 ## Table of Contents
 
-- [Context](#context) — objetivo, `CAP-7`, `OKR-3 / KR-3.1 y KR-3.2`, decisiones cerradas el 2026-12-17, deltas v1.2.0 del 2026-12-24 y v1.2.1 del 2026-12-25, supuestos y fuera de alcance
+- [Context](#context) — objetivo, `CAP-7`, `OKR-3 / KR-3.1 y KR-3.2`, decisiones cerradas el 2026-12-17, deltas v1.2.0 del 2026-12-24, v1.2.1 y v1.3.0 del 2026-12-25, supuestos y fuera de alcance
 - [Invariants](#invariants) — invariantes del padre que obligan esta épica
 - [Journeys and flows](#journeys-and-flows) — seis recorridos entre supervisor y dueño
-- [Rules, edge cases and failure modes](#rules-edge-cases-and-failure-modes) — altas, sincronización con Traccar, salud, verificación, línea diaria, puerta y fixture
-- [Requirements](#requirements) — 125 requisitos atómicos en sintaxis EARS
+- [Rules, edge cases and failure modes](#rules-edge-cases-and-failure-modes) — altas, modelo, sincronización con Traccar, salud, verificación, evidencia, línea diaria, puerta y fixture
+- [Requirements](#requirements) — 143 requisitos atómicos en sintaxis EARS
 - [Instrumentation](#instrumentation) — medición de `KR-3.1`, soporte de `KR-3.2`, puerta y entregable para `E08`
 - [Seams](#seams) — costuras con `E05`, `E08`, `E02`/`E09`, `E01`, Traccar y la evidencia de `E04`
 - [Product specifics](#product-specifics) — no aplica
 - [Changes to the parent](#changes-to-the-parent) — deltas propuestos al PRD de la iniciativa y a la espina
-- [Chunky story slice map](#chunky-story-slice-map) — cinco historias activas, `E07-S6` planificada y matriz de cobertura
-- [Open questions](#open-questions) — catorce decisiones cerradas, deltas v1.2.0 y v1.2.1, compuertas no bloqueantes y supuestos
+- [Chunky story slice map](#chunky-story-slice-map) — cinco historias activas, `E07-S6` en borrador y matriz de cobertura
+- [Open questions](#open-questions) — catorce decisiones cerradas, deltas v1.2.0, v1.2.1 y v1.3.0, compuertas no bloqueantes y supuestos
 
 ## Context
 
 - **Documento padre:** [PRD de la iniciativa](../../../prd-geokontrol/prd-geokontrol.md) · [Ticket de la épica](../epic-dispositivos.md) · [Hoja de instalación](../../../E07-dispositivos/hoja-de-instalacion.md) · [Espina de arquitectura](../../../arch-spine-geokontrol/arch-spine-geokontrol.md) · [Registro de decisiones](../../../../architecture-geokontrol/decisiones-tecnicas.md).
-- **Objetivo de la épica:** el supervisor da de alta por lote localizadores Teltonika FMC130 variante MCIB0 escaneando IMEI e ICCID; al aceptar una fila y crear el dispositivo activo, el sistema asegura su registro idempotente en Traccar por IMEI (`uniqueId`) vía API interna con token, sin panel manual ni puertos nuevos; luego los vincula o reasigna a unidades sin partir la historia operativa (AD-2), verifica su instalación en sitio y su evidencia, vigila su salud y la línea diaria de equipos sin reporte con escalamiento al dueño, y en la puerta Fase 1 muestra el semáforo de apertura y exporta la traza real completa que desbloquea el cierre de `E08`.
+- **Objetivo de la épica:** el supervisor da de alta por lote localizadores Teltonika FMC130 o FMC003, ambos variante MCIB0, escaneando IMEI e ICCID y confirmando el modelo por fila; al aceptar una fila y crear el dispositivo activo, el sistema asegura su registro idempotente en Traccar por IMEI (`uniqueId`) vía API interna con token, sin panel manual ni puertos nuevos; luego los vincula o reasigna a unidades sin partir la historia operativa (AD-2), verifica su instalación en sitio y su evidencia según el modelo, vigila su salud y la línea diaria de equipos sin reporte con escalamiento al dueño, y en la puerta Fase 1 muestra el semáforo de apertura y exporta la traza real completa que desbloquea el cierre de `E08`. La Fase 1 y la captura de la traza real se mantienen con FMC130; FMC003 se habilita para vehículos candidatos después de la puerta Fase 1 y el sistema acepta ambos modelos sin bloqueo duro por fase.
 - **Capacidad cubierta:** Administración de dispositivos localizadores por IMEI/SIM y salud diaria ([CAP-7](../../../prd-geokontrol/prd-geokontrol.md#capabilities-matrix)).
 - **OKRs que mueve:** [OKR-3 / KR-3.1](../../../prd-geokontrol/prd-geokontrol.md#okrs) — «Unidades con mecanismo de localización reportando»: `Passable` 80 %, `Good` 95 %, `Excellent` 100 %; puerta Fase 1 de `E07`: 10 de 10 y ≥ 95 % de la tanda desde Fase 2. `E07` instrumenta el conteo desde `unit_reporting` de `E05` y la línea diaria de equipos sin reporte. [OKR-3 / KR-3.2](../../../prd-geokontrol/prd-geokontrol.md#okrs) — «Noches con la unidad registrada en el corralón a la hora esperada»: `E07` no recalcula la métrica; su salud, verificación y línea diaria sostienen la presencia que `E05` mide con `geofence_events`.
 - **Invariantes vinculantes:** fuente declarada ([INV-1](../../../prd-geokontrol/prd-geokontrol.md#invariants)), hora por fuente ([INV-2](../../../prd-geokontrol/prd-geokontrol.md#invariants)), aislamiento por empresa ([INV-15](../../../prd-geokontrol/prd-geokontrol.md#invariants)) y punto de telemetría inmutable ([INV-17](../../../prd-geokontrol/prd-geokontrol.md#invariants)).
@@ -62,14 +64,14 @@ sources:
 **Decisiones cerradas con el dueño el 2026-12-17 (para que John cierre `E07-OQ-01`..`E07-OQ-14`):**
 
 1. **Salud del localizador:** la vista muestra última conexión, último fix válido, voltaje e ignición, velocidad en km/h, firmware, SIM (ICCID y estado registrado por el supervisor) y metadatos de instalación. No muestra saldo ni recarga olvidada de la SIM en esta versión. Se actualiza al abrir la vista y con refresco periódico cada 30–60 segundos mientras la pestaña está visible, sin un flujo SSE nuevo.
-2. **Alta por lote:** IMEI e ICCID se escanean; una captura manual solo se acepta con confirmación explícita y marca de excepción auditada; la variante MCIB0 se confirma por fila y un equipo no MCIB0 se rechaza y no se instala.
+2. **Alta por lote:** IMEI e ICCID se escanean; una captura manual solo se acepta con confirmación explícita y marca de excepción auditada; el modelo (`FMC130` o `FMC003`) y la variante MCIB0 se confirman y validan por fila; un modelo desconocido o un equipo no MCIB0 se rechaza y no se instala.
 3. **Duplicados y repuesto:** el lote es parcial (filas válidas entran, filas rechazadas informan motivo); IMEI o ICCID duplicados se rechazan; un equipo ya activo en la misma unidad no duplica; reasignar un equipo de otra unidad exige confirmación, cierra el vínculo anterior con autor y hora y conserva la historia de ambas unidades (AD-2); el reemplazo por repuesto cierra el vínculo del equipo anterior y activa el nuevo.
 4. **«Sin reporte» y cierre de jornada:** al cierre de jornada, que por defecto es 20:00 en `America/Mexico_City` y es configurable por empresa, está sin reporte el localizador activo de unidad activa sin ningún punto aceptado en las 24 horas previas al cierre. Un equipo nunca reportado también aparece. La refacción sin unidad activa queda fuera de la línea y del conteo de `KR-3.1`.
 5. **Escalamiento:** si el mismo equipo aparece dos líneas diarias consecutivas, la línea se marca escalada y se muestra un aviso en el tablero del supervisor y del dueño en sesión abierta; el supervisor debe marcar el aviso como atendido guardando autor y hora; el dueño lo ve en solo lectura y su acuse no es obligatorio. Sin SMS, correo ni push (D-8).
-6. **Evidencia de instalación:** se guardan dos fotografías obligatorias —montaje y fusible— más instaló y revisó con nombre y hora; el supervisor captura y el dueño y el supervisor las ven en solo lectura; vendedor y administrador no acceden.
+6. **Evidencia de instalación:** se guardan dos fotografías obligatorias según el modelo —`montaje` y `fusible` en FMC130; `montaje` y `conexion_obd` en FMC003— más instaló y revisó con nombre y hora; la firma es inmutable y sus correcciones posteriores se registran como revisión o defecto; el supervisor captura y el dueño y el supervisor las ven en solo lectura; vendedor y administrador no acceden.
 7. **Roles:** el supervisor administra dispositivos, vínculos, verificación, evidencia, acuse y exportación; el dueño lee Dispositivos, verificación, línea diaria y puerta Fase 1 en solo lectura; vendedor y administrador no acceden.
 8. **Puerta Fase 1:** `E07` muestra al supervisor y al dueño el semáforo de las tres señales de la hoja —unidades reportando, conteo de veredicto de continuidad leído de `E05` y defectos de instalación corregidos en la revisión del día— y si la puerta está abierta; no modifica umbrales ni datos de `E05`.
-9. **Verificación en sitio:** los pasos de última conexión, fix válido, ignición, velocidad y punto vinculado con hora UTC se evalúan desde Traccar, la telemetría y la jornada de `E05`; el voltaje y el firmware los captura o lee `E07` del último reporte y los guarda; la verificación no se firma hasta cumplir los cinco pasos y las dos fotografías.
+9. **Verificación en sitio:** los cinco pasos —última conexión, fix válido y radio, voltaje apagado/encendido, cambio de ignición y punto vinculado con hora UTC— se evalúan en el mismo orden y con la misma lógica para ambos modelos, con guía de causas probables propia del modelo; el voltaje y el firmware los captura o lee `E07` del último reporte y los guarda; la verificación no se firma hasta cumplir los cinco pasos y las dos fotografías obligatorias del modelo. En FMC003 la ignición se configura por voltaje (umbrales de 12 V o 24 V) o por RPM mediante OBD y la verificación advierte que el puerto OBD-II no es conmutado y que el conector puede desconectarse; no hay requisito ni lista de elegibilidad OBD-II como bloqueo de producto.
 10. **«Dentro de la ciudad»:** el paso 2 exige fix válido dentro de un radio configurable alrededor del centro de distribución, con 100 km por defecto; no se crea una geocerca de ciudad.
 11. **Compuerta de traza real para `E08`:** en la puerta Fase 1, el supervisor exporta desde `E07` un archivo JSON versionado con puntos del localizador, eventos de geocerca, versión de ruta vigente y metadatos del viaje, para guardarlo como fixture en el repositorio; `E07` registra la exportación con autor, hora y huella. No incluye sobres crudos de Traccar. La traza elegida es un viaje cerrado con veredicto completo de una unidad con localizador; para liberar la captura basta una sola unidad FMC130 instalada y verificada y no hace falta abrir el semáforo 10/10 (decisión del dueño del 2026-12-25). Ese fixture es el entregable de `E07` que desbloquea el cierre de `E08-S1` y de `E08`.
 
@@ -88,6 +90,20 @@ sources:
 - El umbral operativo de Fase 1 —10 de 10 unidades reportando y ≤ 1 de 10 defectos de instalación (`E07-REQ-97`, `E07-REQ-98`, `E07-REQ-100`, `E07-REQ-101`)— sigue siendo solo la compuerta para abrir la puerta entre fases y escalar la flota; no bloquea la liberación del software ni el cierre de `E07-S4` ni de `E08-S1`.
 - La exportación ya se permite con la puerta cerrada si hay un viaje elegible; el ADR del fixture ya hablaba de una unidad con localizador. No cambian los umbrales de la puerta ni el texto normativo de los requisitos; se aclara su alcance respecto del cierre de historias.
 
+**Delta v1.3.0 — Decisión del dueño del 2026-12-25 (segundo modelo FMC003-MCIB0):**
+
+- Se agrega el modelo Teltonika FMC003-MCIB0 como segundo modelo soportado de localizadores para vehículos candidatos; `MCIB0` sigue siendo obligatorio para ambos modelos (`E07-REQ-126`..`E07-REQ-130`).
+- El alta por lote captura, confirma y valida el modelo `FMC130` o `FMC003` por fila; un modelo desconocido se rechaza y no se instala (`E07-REQ-126`..`E07-REQ-128`). El sistema acepta ambos modelos sin bloqueo duro por fase (`E07-REQ-130`).
+- El modelo es visible en inventario y ficha para supervisor y dueño (`E07-REQ-131`).
+- La evidencia fotográfica obligatoria depende del modelo: `montaje` + `fusible` en FMC130; `montaje` + `conexion_obd` en FMC003; siempre dos fotos obligatorias, firma inmutable y correcciones posteriores como revisión o defecto (`E07-REQ-132`..`E07-REQ-135`).
+- La verificación en sitio conserva los cinco pasos y su lógica —última conexión, fix/radio, voltaje apagado/encendido, cambio de ignición y punto vinculado UTC— para ambos modelos, con guía de causas por modelo (`E07-REQ-136`, `E07-REQ-137`).
+- FMC003 no usa entradas/salidas, 1-Wire, impulsos ni adaptador CAN; los datos OBD de odómetro y combustible quedan fuera de alcance (`E07-REQ-142`, `E07-REQ-143`).
+- La ignición de FMC003 se configura por voltaje (umbrales por 12 V o 24 V) o por RPM mediante OBD, con advertencia de puerto OBD-II no conmutado y riesgo de desconexión (`E07-REQ-138`, `E07-REQ-139`). No se agrega requisito ni lista de elegibilidad OBD-II como bloqueo de producto; la verificación de cinco pasos bloquea la firma si voltaje o ignición no cumplen (`E07-REQ-140`, `E07-REQ-141`).
+- La Fase 1 y la captura de la traza real de `E07-S4`/`E08-S1` se mantienen con FMC130 (una unidad instalada y verificada más un viaje real cerrado completo); la cohorte operativa de Fase 1 sigue siendo solo FMC130 y FMC003 se habilita para vehículos candidatos después de la puerta Fase 1. Esta decisión no cambia la compuerta FMC130/E08 ni el alcance ya construido de `E07-S1`..`E07-S5`.
+- El registro automático en Traccar de `E07-S5` aplica a ambos modelos; el nombre exacto del dispositivo en Traccar que incluya modelo lo define arquitectura (hoy `Localizador <IMEI>`).
+- `OQ-E07-3` se prueba en humo real con el primer FMC003 al recibirlo (`attributes.power` en voltios, `softwareVersion` e ignición configurada); no bloquea construir `E07-S6` con datos sembrados.
+- El soporte de FMC003 queda en `E07-S6` «Soporte de localizadores FMC003» con los requisitos `E07-REQ-126`..`E07-REQ-143` y la ampliación de `E07-REQ-68` asignados en borrador (`refined: false`).
+
 **Supuestos de trabajo:**
 
 - `E05` ya fija el esquema mínimo de `devices` (`imei` único, `unit_id` nullable, `is_active`, `last_seen_at`, `last_point_at`) y `E07` lo administra sin renombrar ni cambiar tipo o nulabilidad de esas cinco columnas (AD-41); `E07` agrega de forma aditiva lo que necesita (ICCID, firmware, estado de SIM, último voltaje, identificación e instalación).
@@ -100,6 +116,9 @@ sources:
 - Las fotografías siguen el patrón ya usado por `E04` (almacenamiento en PostgreSQL y descarga por API autenticada, nunca URL pública); el diseño técnico fija formato, límite de tamaño y endpoint.
 - El formato exacto del fixture, su ruta en el repositorio y el esquema JSON los fija el arquitecto en el diseño de `E07`, respetando el contenido y la versión de esquema exigidos aquí.
 - La URL interna de Traccar, el token configurado, el esquema de reintentos y la persistencia del estado de sincronización los fija el arquitecto en el diseño del delta v1.2.0; el alta en Geokontrol no depende de que Traccar responda en el momento.
+- El modelo del localizador se persiste junto al equipo y se expone en inventario y ficha; el nombre exacto de columna, DTO, tipo de foto `conexion_obd` y la configuración de ignición FMC003 los fija el arquitecto en el diseño de `E07-S6`.
+- `OQ-E07-3` para FMC003 se confirma en prueba de humo real con el primer equipo recibido (`attributes.power` en voltios, `softwareVersion` e ignición configurada); construir `E07-S6` con datos sembrados no espera esa prueba.
+- La guía de causas de la verificación para FMC003 vive en el anexo de la hoja de instalación; no se agrega lista ni requisito de elegibilidad OBD-II como bloqueo de producto, y la verificación de cinco pasos decide la firma.
 
 **Fuera de alcance de esta épica:**
 
@@ -107,10 +126,12 @@ sources:
 - Enviar avisos por SMS, correo, push o cualquier proveedor de mensajería (D-8).
 - Recalcular el veredicto de continuidad, las métricas de consumo, el cruce de geocercas o las noches en corralón: pertenecen a `E05`, `E04` y `E08`.
 - Configurar equipos Teltonika, cambiar APN, servidor o firmware de forma remota, o adaptar el módulo CAN; la hoja fija la configuración en sitio y el firmware se registra sin actualizarse sin orden.
+- Usar en FMC003 entradas/salidas, 1-Wire, impulsos ni adaptador CAN; usar datos OBD de odómetro o combustible en esta versión (`E07-REQ-142`, `E07-REQ-143`).
+- Exigir una lista o requisito de elegibilidad OBD-II como bloqueo de producto para FMC003; la verificación de cinco pasos bloquea la firma si voltaje o ignición no cumplen (`E07-REQ-140`, `E07-REQ-141`).
 - Consultar saldo, recarga o estado de la SIM contra el operador; el estado de SIM es el que registra el supervisor.
 - Exponer el panel de administración de Traccar; sigue siendo interno por túnel (AD-40). El alta automática usa la API interna con token, sin abrir puertos nuevos y sin alta manual en el panel.
 - Borrar dispositivos en Traccar al dar de baja un localizador en Geokontrol.
-- Construir el soporte de equipos FMC003 en esta versión; el registro automático lo contempla como equipo futuro y su soporte queda en la historia planificada `E07-S6`.
+- Incluir equipos FMC003 en la cohorte operativa de Fase 1 ni en la captura de la traza real de `E07-S4`/`E08-S1`; el soporte de FMC003 se construye en `E07-S6` tras la puerta Fase 1, sin bloqueo duro por fase en el sistema.
 - Llamar a OSRM o calcular rutas, distancias planeadas o ETAs (INV-11).
 - Comparar periodos, calcular bandas de consumo o construir la ficha planeado contra real: son de `E06` y `E08`.
 
@@ -122,29 +143,29 @@ Esta épica no agrega invariantes locales. Rigen, sin reescritura, la [fuente de
 
 ## Journeys and flows
 
-### E07-UJ-1 — El supervisor da de alta un lote de FMC130 MCIB0 y los vincula a unidades
+### E07-UJ-1 — El supervisor da de alta un lote de localizadores FMC130/FMC003 MCIB0 y los vincula a unidades
 
 - **Protagonista:** `supervisor` en `apps/web`, sección Dispositivos.
-- **Inicio:** llegan equipos FMC130 MCIB0 con sus SIM y hay que registrarlos antes de instalarlos.
+- **Inicio:** llegan equipos FMC130 o FMC003 MCIB0 con sus SIM y hay que registrarlos antes de instalarlos.
 - **Recorrido:**
-  1. Abre el alta por lote y escanea IMEI e ICCID de cada equipo; si un dato no se puede escanear, lo captura a mano con confirmación explícita y queda marcada la excepción. Confirma la variante MCIB0 y que el IMEI coincide con la etiqueta (`E07-REQ-12`..`E07-REQ-20`).
-  2. El sistema valida formato, duplicados y variante por fila; acepta las filas válidas y rechaza las inválidas con su motivo; un equipo rechazado no se puede instalar (`E07-REQ-25`..`E07-REQ-30`).
+  1. Abre el alta por lote y escanea IMEI e ICCID de cada equipo; si un dato no se puede escanear, lo captura a mano con confirmación explícita y queda marcada la excepción. Confirma el modelo (`FMC130` o `FMC003`), la variante MCIB0 y que el IMEI coincide con la etiqueta (`E07-REQ-12`..`E07-REQ-20`, `E07-REQ-126`..`E07-REQ-130`).
+  2. El sistema valida formato, duplicados, modelo y variante por fila; acepta las filas válidas y rechaza las inválidas con su motivo; un modelo desconocido o un equipo rechazado no se puede instalar (`E07-REQ-25`..`E07-REQ-30`, `E07-REQ-127`, `E07-REQ-128`).
   3. Al aceptar cada fila y crear el dispositivo activo, el sistema asegura su registro idempotente en Traccar por IMEI (`uniqueId`) vía API interna con token; si Traccar no está disponible, el alta no se revierte y la sincronización queda pendiente para reintento; una fila rechazada nunca se registra en Traccar (`E07-REQ-113`..`E07-REQ-120`).
   4. Registra o lee el firmware y el estado de la SIM de cada equipo; el sistema guarda autor y hora de los cambios (`E07-REQ-21`..`E07-REQ-24`).
   5. Vincula cada equipo a la unidad activa del catálogo de `E09`; puede dejar equipos sin unidad como refacción (`E07-REQ-08`, `E07-REQ-09`, `E07-REQ-31`).
-  6. **Momento de valor:** el inventario muestra cada localizador con su IMEI, ICCID, variante MCIB0, unidad vigente, origen de captura y estado de sincronización con Traccar (`registrado`, `pendiente` o `error`); las filas rechazadas explican qué corregir (`E07-REQ-08`, `E07-REQ-25`, `E07-REQ-121`).
-- **Resolución:** el supervisor tiene los equipos identificados, registrados en Traccar (o con sincronización pendiente reintentable) y vinculados, o rechazados con motivo; vendedor y administrador no entran (`E07-REQ-01`..`E07-REQ-06`, `E07-REQ-113`..`E07-REQ-123`).
+  6. **Momento de valor:** el inventario muestra cada localizador con su modelo (`FMC130` o `FMC003`), IMEI, ICCID, variante MCIB0, unidad vigente, origen de captura y estado de sincronización con Traccar (`registrado`, `pendiente` o `error`); las filas rechazadas explican qué corregir (`E07-REQ-08`, `E07-REQ-25`, `E07-REQ-121`, `E07-REQ-131`).
+- **Resolución:** el supervisor tiene los equipos identificados, registrados en Traccar (o con sincronización pendiente reintentable) y vinculados, o rechazados con motivo; vendedor y administrador no entran (`E07-REQ-01`..`E07-REQ-06`, `E07-REQ-113`..`E07-REQ-123`). El sistema acepta ambos modelos sin bloqueo duro por fase; la cohorte operativa de Fase 1 sigue siendo solo FMC130 (`E07-REQ-130`).
 
 ### E07-UJ-2 — El supervisor verifica en sitio la instalación, guarda evidencia y registra la revisión del día
 
 - **Protagonista:** `supervisor` que instala y una segunda persona que revisa el mismo día; el `dueño` consulta en solo lectura.
 - **Inicio:** el localizador ya está instalado en la unidad y hay que comprobar que reporta y que el montaje quedó bien.
 - **Recorrido:**
-  1. Inicia la verificación en sitio del equipo vinculado; el sistema evalúa en orden las cinco comprobaciones de la hoja: última conexión menor a 2 minutos, fix válido dentro del radio configurable al centro, voltaje en rango con motor apagado y encendido, cambio de ignición que llega a Traccar y punto que aparece en la jornada de `E05` con la unidad correcta y hora UTC (`E07-REQ-57`..`E07-REQ-65`).
-  2. Si un paso falla, ve el resultado y la causa probable de la hoja; no puede firmar (`E07-REQ-65`..`E07-REQ-67`).
-  3. Adjunta las dos fotografías obligatorias —montaje y fusible— y registra al instalador con nombre y hora (`E07-REQ-68`, `E07-REQ-69`, `E07-REQ-72`).
+  1. Inicia la verificación en sitio del equipo vinculado; el sistema evalúa en orden las cinco comprobaciones de la hoja con la misma lógica para FMC130 y FMC003: última conexión menor a 2 minutos, fix válido dentro del radio configurable al centro, voltaje en rango con motor apagado y encendido, cambio de ignición que llega a Traccar y punto que aparece en la jornada de `E05` con la unidad correcta y hora UTC (`E07-REQ-57`..`E07-REQ-65`, `E07-REQ-136`). En FMC003 la ignición se configura por umbral de voltaje de 12 V o 24 V o por RPM mediante OBD y la pantalla advierte que el puerto OBD-II no es conmutado y que el conector puede desconectarse (`E07-REQ-138`, `E07-REQ-139`).
+  2. Si un paso falla, ve el resultado y la causa probable de la hoja según el modelo del localizador; no puede firmar (`E07-REQ-65`..`E07-REQ-67`, `E07-REQ-137`, `E07-REQ-141`).
+  3. Adjunta las dos fotografías obligatorias del modelo —`montaje` y `fusible` en FMC130; `montaje` y `conexion_obd` en FMC003— y registra al instalador con nombre y hora (`E07-REQ-68`, `E07-REQ-69`, `E07-REQ-72`, `E07-REQ-132`..`E07-REQ-134`).
   4. **Momento de valor:** la segunda persona revisa contra la pantalla de `E07` última conexión, voltaje, ignición encendida y apagada y un punto en movimiento con velocidad coherente en km/h; registra nombre, hora y el resultado de la revisión (`E07-REQ-70`, `E07-REQ-73`..`E07-REQ-75`).
-  5. Si encuentra un defecto, lo registra con su corrección; un defecto sin corregir impide firmar y un defecto corregido cuenta para la señal de defectos de la puerta (`E07-REQ-76`..`E07-REQ-78`).
+  5. Si encuentra un defecto, lo registra con su corrección; un defecto sin corregir impide firmar, un defecto corregido cuenta para la señal de defectos de la puerta y la evidencia firmada es inmutable con correcciones posteriores como revisión o defecto (`E07-REQ-76`..`E07-REQ-78`, `E07-REQ-135`).
 - **Resolución y diferencias de rol:** supervisor y dueño leen la verificación y las fotos; solo el supervisor opera y firma; vendedor y administrador reciben rechazo (`E07-REQ-03`..`E07-REQ-06`, `E07-REQ-70`, `E07-REQ-71`).
 
 ### E07-UJ-3 — El supervisor reasigna un localizador por repuesto sin partir la historia de la unidad
@@ -187,20 +208,20 @@ Esta épica no agrega invariantes locales. Rigen, sin reescritura, la [fuente de
 - **Protagonista:** `dueño` en `apps/web`, sección Dispositivos, y en el tablero.
 - **Inicio:** el dueño quiere saber si los localizadores están vivos, con fix y con voltaje antes de confiar en la vigilancia.
 - **Recorrido:**
-  1. Abre Dispositivos y ve por localizador última conexión, último fix válido, su antigüedad, voltaje e ignición, velocidad en km/h, firmware, SIM (ICCID y estado) y metadatos de instalación; la vista se refresca cada 30–60 segundos al abrirla o mantenerla visible (`E07-REQ-41`..`E07-REQ-53`).
+  1. Abre Dispositivos y ve por localizador modelo (`FMC130` o `FMC003`), última conexión, último fix válido, su antigüedad, voltaje e ignición, velocidad en km/h, firmware, SIM (ICCID y estado) y metadatos de instalación; la vista se refresca cada 30–60 segundos al abrirla o mantenerla visible (`E07-REQ-41`..`E07-REQ-53`, `E07-REQ-131`).
   2. Ve el estado de reporte de la unidad desde `unit_reporting` de `E05`, sin confundirlo con la salud del equipo; si falta un dato, la vista dice «sin dato» y no inventa cero (`E07-REQ-46`, `E07-REQ-47`, `E07-REQ-53`).
   3. **Momento de valor:** comprueba en la misma vista la línea diaria, el escalamiento y el semáforo de la puerta Fase 1, todo en solo lectura (`E07-REQ-03`, `E07-REQ-06`, `E07-REQ-83`, `E07-REQ-96`).
 - **Resolución:** el dueño consulta sin acciones de edición, acuse ni exportación; la escritura sigue siendo del supervisor (`E07-REQ-02`, `E07-REQ-06`).
 
 ```mermaid
 flowchart TD
-  A["Supervisor escanea lote de FMC130 MCIB0"] --> B{"¿Fila válida: formato, duplicado, MCIB0?"}
+  A["Supervisor escanea lote de FMC130/FMC003 MCIB0"] --> B{"¿Fila válida: formato, duplicado, modelo, MCIB0?"}
   B -->|"No"| C["Fila rechazada con motivo; no se instala"]
-  B -->|"Sí"| D["Equipo registrado con IMEI, ICCID, firmware y SIM"]
+  B -->|"Sí"| D["Equipo registrado con modelo, IMEI, ICCID, firmware y SIM"]
   D --> E{"¿Unidad asignada?"}
   E -->|"No"| F["Refacción en inventario; fuera de línea diaria"]
   E -->|"Sí"| G["Vínculo vigente con la unidad"]
-  G --> H["Verificación en sitio de cinco pasos + fotos"]
+  G --> H["Verificación en sitio de cinco pasos + fotos del modelo"]
   H --> I{"¿Cinco pasos y dos fotos?"}
   I -->|"No"| J["Sin firma; causa probable mostrada"]
   I -->|"Sí"| K["Instalador firma; segunda persona revisa el mismo día"]
@@ -221,7 +242,10 @@ flowchart TD
 | Caso | Comportamiento del producto |
 |---|---|
 | Captura por escaneo | IMEI e ICCID entran por escaneo; una captura manual solo pasa con confirmación explícita y marca de excepción auditada (`E07-REQ-13`..`E07-REQ-15`). |
-| Variante incorrecta | Si la etiqueta no dice MCIB0 o el supervisor no confirma la variante, la fila se rechaza y no se instala (`E07-REQ-18`, `E07-REQ-19`). |
+| Modelo de localizador | El supervisor confirma y el sistema valida por fila el modelo `FMC130` o `FMC003`; un modelo desconocido se rechaza y no se instala (`E07-REQ-126`..`E07-REQ-128`). |
+| Variante incorrecta | Si la etiqueta no dice MCIB0 o el supervisor no confirma la variante, la fila se rechaza y no se instala en cualquiera de los dos modelos (`E07-REQ-18`, `E07-REQ-19`, `E07-REQ-129`). |
+| Sin bloqueo duro por fase | El sistema acepta `FMC130` y `FMC003` en el alta sin bloqueo duro por fase; la cohorte de Fase 1 sigue siendo solo FMC130 (`E07-REQ-130`). |
+| Modelo visible | Inventario y ficha muestran el modelo `FMC130` o `FMC003` al supervisor y al dueño (`E07-REQ-131`). |
 | IMEI contra etiqueta | El supervisor confirma que el IMEI escaneado coincide con la etiqueta; sin esa confirmación la fila no avanza (`E07-REQ-20`). |
 | Fila inválida en lote | El lote es parcial: las filas válidas se aceptan y cada fila rechazada informa su motivo; no se deshace el lote completo (`E07-REQ-25`, `E07-REQ-26`). |
 | Registro automático en Traccar | Al aceptar una fila y crear el dispositivo activo, el sistema lo registra en Traccar por IMEI (`uniqueId`) de forma idempotente, vía API interna con token, sin panel manual ni puertos nuevos (`E07-REQ-113`..`E07-REQ-117`). |
@@ -244,7 +268,13 @@ flowchart TD
 | Ignición (paso 4) | El cambio de estado al girar la llave llega a Traccar y a Geokontrol (`E07-REQ-63`). |
 | Punto vinculado (paso 5) | El punto aparece en la jornada de `E05` de la unidad correcta con hora de origen UTC (`E07-REQ-64`, INV-2). |
 | Fallo de verificación | Se muestra el paso fallido y la causa probable de la hoja; la verificación no se firma hasta aprobar los cinco pasos (`E07-REQ-65`..`E07-REQ-67`). |
-| Evidencia de instalación | Dos fotos obligatorias —montaje y fusible— vinculadas al localizador y a la unidad con autor y hora; las ven supervisor y dueño; vendedor y administrador reciben rechazo (`E07-REQ-68`..`E07-REQ-71`). |
+| Evidencia de instalación | Dos fotos obligatorias según el modelo: `montaje` + `fusible` en FMC130 y `montaje` + `conexion_obd` en FMC003; vinculadas al localizador y a la unidad con autor y hora; las ven supervisor y dueño; vendedor y administrador reciben rechazo (`E07-REQ-68`..`E07-REQ-71`, `E07-REQ-132`..`E07-REQ-134`). |
+| Firma y corrección posterior | La evidencia y la firma son inmutables; una corrección posterior se registra como revisión o defecto, no edita lo firmado (`E07-REQ-135`). |
+| Verificación por modelo | Los cinco pasos y su lógica son iguales para FMC130 y FMC003; si un paso falla se muestra la causa probable de la hoja según el modelo, y el fallo de voltaje o ignición bloquea la firma (`E07-REQ-136`, `E07-REQ-137`, `E07-REQ-141`). |
+| Ignición FMC003 | La ignición se configura por umbral de voltaje de 12 V o 24 V o por RPM mediante OBD, con advertencia de que el puerto OBD-II no es conmutado y el conector puede desconectarse (`E07-REQ-138`, `E07-REQ-139`). |
+| Límites FMC003 | FMC003 no usa entradas/salidas, 1-Wire, impulsos ni adaptador CAN; los datos OBD de odómetro y combustible quedan fuera de alcance (`E07-REQ-142`, `E07-REQ-143`). |
+| Sin bloqueo de elegibilidad OBD-II | No hay requisito ni lista de elegibilidad OBD-II como bloqueo de producto; la verificación de cinco pasos bloquea la firma si voltaje o ignición no cumplen (`E07-REQ-140`, `E07-REQ-141`). |
+| OQ-E07-3 con FMC003 | Se prueba en humo real con el primer FMC003 (`attributes.power` en voltios, `softwareVersion` e ignición configurada); no bloquea construir con datos sembrados (supuesto de trabajo). |
 | Revisión del mismo día | La hace una segunda persona distinta de quien instaló, con nombre y hora; revisa última conexión, voltaje, ignición encendida y apagada y un punto en movimiento con velocidad coherente (`E07-REQ-73`..`E07-REQ-75`). |
 | Defecto de revisión | Se registra con su corrección y autor y hora; un defecto sin corregir impide firmar; cada unidad corregida cuenta para la señal de defectos de la puerta (`E07-REQ-76`..`E07-REQ-78`). |
 | Línea diaria vacía | Si no hay equipos sin reporte, la línea muestra un mensaje explícito; una línea vacía es información, no ausencia de dato (`E07-REQ-84`). |
@@ -356,7 +386,7 @@ stateDiagram-v2
 - **E07-REQ-65 — Resultado por paso:** El sistema shall mostrar el resultado aprobado o fallido de cada comprobación.
 - **E07-REQ-66 — Diagnóstico de fallo:** WHEN una comprobación falla, el sistema shall mostrar la causa probable de la hoja de instalación.
 - **E07-REQ-67 — Sin firma con fallo:** IF una de las cinco comprobaciones falla, THEN el sistema shall impedir firmar la verificación en sitio.
-- **E07-REQ-68 — Evidencia fotográfica obligatoria:** El sistema shall exigir fotografías de montaje y de fusible para firmar la verificación.
+- **E07-REQ-68 — Evidencia fotográfica obligatoria:** El sistema shall exigir las dos fotografías obligatorias del modelo del localizador para firmar la verificación.
 - **E07-REQ-69 — Registro de fotografías:** El sistema shall guardar las fotografías vinculadas al localizador y a la unidad con autor y hora.
 - **E07-REQ-70 — Visibilidad de evidencia:** El sistema shall permitir al supervisor y al dueño consultar las fotografías de instalación.
 - **E07-REQ-71 — Rechazo de evidencia a otros roles:** IF un Usuario con rol `vendedor` o `administrador` solicita las fotografías, THEN el sistema shall rechazar la consulta.
@@ -426,13 +456,37 @@ Nota de alcance (delta v1.2.1): `E07-REQ-103`..`E07-REQ-112` no exigen abrir el 
 - **E07-REQ-124 — Baja sin borrado en Traccar:** WHEN el supervisor da de baja un localizador en Geokontrol, el sistema shall no borrar su dispositivo de Traccar.
 - **E07-REQ-125 — Alcance de equipos:** El sistema shall aplicar el registro automático en Traccar a los FMC130 pendientes de la Fase 1 y a los equipos futuros, incluido FMC003.
 
+### Soporte de localizadores FMC003
+
+- **E07-REQ-126 — Captura de modelo por fila:** El sistema shall exigir confirmar el modelo `FMC130` o `FMC003` en cada fila del alta por lote.
+- **E07-REQ-127 — Validación de modelo:** El sistema shall validar por fila que el modelo confirmado sea `FMC130` o `FMC003`.
+- **E07-REQ-128 — Rechazo de modelo desconocido:** IF la fila declara un modelo distinto de `FMC130` o `FMC003`, THEN el sistema shall rechazarla con motivo e impedir la instalación.
+- **E07-REQ-129 — Variante MCIB0 para ambos modelos:** El sistema shall exigir la variante MCIB0 en `FMC130` y en `FMC003` y rechazar la fila sin MCIB0.
+- **E07-REQ-130 — Sin bloqueo duro por fase:** El sistema shall aceptar `FMC130` y `FMC003` en el alta sin bloqueo duro por fase operativa.
+- **E07-REQ-131 — Modelo visible:** El sistema shall conservar y mostrar el modelo del localizador en inventario y ficha para supervisor y dueño.
+- **E07-REQ-132 — Evidencia FMC130:** El sistema shall exigir las fotografías `montaje` y `fusible` para firmar la verificación de un `FMC130`.
+- **E07-REQ-133 — Evidencia FMC003:** El sistema shall exigir las fotografías `montaje` y `conexion_obd` para firmar la verificación de un `FMC003`.
+- **E07-REQ-134 — Dos fotos obligatorias por modelo:** El sistema shall exigir las dos fotografías del modelo y no firmar la verificación si falta alguna.
+- **E07-REQ-135 — Firma inmutable y corrección posterior:** El sistema shall mantener inmutable la evidencia firmada y registrar sus correcciones posteriores como revisión o defecto.
+- **E07-REQ-136 — Cinco pasos para ambos modelos:** El sistema shall evaluar los cinco pasos en el mismo orden y con la misma lógica para `FMC130` y `FMC003`.
+- **E07-REQ-137 — Guía de causas por modelo:** WHEN una comprobación falla, el sistema shall mostrar la causa probable de la hoja según el modelo del localizador.
+- **E07-REQ-138 — Ignición FMC003:** El sistema shall admitir en `FMC003` la ignición por umbral de voltaje de 12 V o 24 V, o por RPM mediante OBD.
+- **E07-REQ-139 — Advertencia de puerto OBD:** El sistema shall advertir en la verificación de `FMC003` que el puerto OBD-II no es conmutado y el conector puede desconectarse.
+- **E07-REQ-140 — Sin bloqueo de elegibilidad OBD-II:** El sistema shall no exigir lista ni requisito de elegibilidad OBD-II como bloqueo de producto para `FMC003`.
+- **E07-REQ-141 — Bloqueo por voltaje e ignición:** El sistema shall impedir la firma si la verificación de cinco pasos no aprueba voltaje e ignición.
+- **E07-REQ-142 — Límites de periféricos FMC003:** El sistema shall no usar entradas/salidas, 1-Wire, impulsos ni adaptador CAN con `FMC003`.
+- **E07-REQ-143 — OBD de odómetro y combustible fuera de alcance:** El sistema shall no usar datos OBD de odómetro ni combustible de `FMC003` en esta versión.
+
+Nota de alcance (delta v1.3.0): `E07-REQ-126`..`E07-REQ-143` y la ampliación de `E07-REQ-68` describen el soporte FMC003 asignado en borrador a `E07-S6` (`refined: false`). No cambian la lógica de los cinco pasos, la compuerta FMC130/E08, la captura del fixture con una unidad FMC130 ya verificada ni el alcance construido de `E07-S1`..`E07-S5`; la cohorte operativa de Fase 1 sigue siendo solo FMC130.
+
 ## Instrumentation
 
 - **`OKR-3 / KR-3.1` — medición de la banda:** el PRD de la iniciativa mide «Unidades con mecanismo de localización reportando» con el estado diario del dispositivo; `E07` lo instrumenta desde `unit_reporting.last_seen_at` de `E05`, que acepta cualquier fuente (localizador o teléfono) y se escribe con cada punto aceptado. La puerta Fase 1 exige 10 de 10 unidades y desde Fase 2 ≥ 95 % de la tanda. `E07-REQ-54 (OKR-3)`, `E07-REQ-95 (OKR-3)` y `E07-REQ-97 (OKR-3)` son las cláusulas medibles del sistema: conteo diario desde `unit_reporting`, línea diaria que detecta el localizador muerto sin viaje abierto y señal de la puerta Fase 1. `E07` no recalcula ni reescribe `unit_reporting`.
 - **`OKR-3 / KR-3.2` — soporte, no medición:** «Noches con la unidad registrada en el corralón a la hora esperada» se mide en `E05` con `geofence_events` de entrada al corralón dentro de la ventana de `corralon_expected_arrival` y tolerancia vigentes. `E07` sostiene esa métrica al mantener los localizadores identificados, instalados, verificados y con salud visible —última conexión, último fix válido, voltaje, ignición, firmware— y al mostrar la línea diaria de equipos sin reporte; no recalcula noches, geocercas ni veredictos.
 - **Contramétrica «Unidades que reportan con huecos»:** la vista de salud separa última conexión (cualquier punto aceptado) de último fix válido y muestra voltaje, ignición, velocidad en km/h y firmware, para que un localizador que reporta pero no sirve sea visible (`E07-REQ-42`..`E07-REQ-51`). La línea diaria complementa la detección del equipo mudo en corralón (`E07-REQ-95`).
 - **Puerta Fase 1 — tres señales:** unidades reportando contra umbral de fase (`E07-REQ-97`, `E07-REQ-98`), conteo y proporción de veredictos de continuidad de la tanda leídos de `trip_verdicts` de `E05` sin recalcular (`E07-REQ-99`) y proporción de unidades corregidas en la revisión del día contra ≤ 1 de 10 (`E07-REQ-78`, `E07-REQ-100`). La puerta abre solo con las tres en verde (`E07-REQ-101`) y el semáforo es de solo lectura (`E07-REQ-102`). Este semáforo es la compuerta operativa para abrir la puerta entre fases y escalar la flota; no es requisito para exportar el fixture ni para cerrar `E07-S4`/`E08-S1` (delta v1.2.1).
-- **Trazabilidad de actos:** alta con excepción manual (`E07-REQ-15`), cambios de firmware y SIM (`E07-REQ-22`, `E07-REQ-24`), vínculos, reasignaciones, reemplazos y bajas (`E07-REQ-36`, `E07-REQ-40`), evidencia y verificación (`E07-REQ-69`, `E07-REQ-72`, `E07-REQ-73`, `E07-REQ-76`), sincronización con Traccar (`E07-REQ-121`, `E07-REQ-122`), acuse del supervisor (`E07-REQ-91`) y exportación del fixture (`E07-REQ-109`) guardan autor y hora para auditoría.
+- **Trazabilidad de actos:** alta con excepción manual y modelo capturado (`E07-REQ-15`, `E07-REQ-126`..`E07-REQ-129`), cambios de firmware y SIM (`E07-REQ-22`, `E07-REQ-24`), vínculos, reasignaciones, reemplazos y bajas (`E07-REQ-36`, `E07-REQ-40`), evidencia por modelo y verificación (`E07-REQ-69`, `E07-REQ-72`, `E07-REQ-73`, `E07-REQ-76`, `E07-REQ-132`..`E07-REQ-135`), sincronización con Traccar (`E07-REQ-121`, `E07-REQ-122`), acuse del supervisor (`E07-REQ-91`) y exportación del fixture (`E07-REQ-109`) guardan autor y hora para auditoría.
+- **Cohorte y alcance por modelo:** `KR-3.1` se sigue midiendo sobre `unit_reporting` de `E05` y la puerta Fase 1 conserva la cohorte operativa de solo FMC130; el modelo `FMC003` no altera la medición ni el umbral 10 de 10, y su habilitación para vehículos candidatos ocurre después de la puerta Fase 1 sin bloqueo duro en el alta (`E07-REQ-130`, `E07-REQ-131`). La prueba de humo de `OQ-E07-3` con el primer FMC003 (`attributes.power` en voltios, `softwareVersion` e ignición configurada) es una compuerta operativa no bloqueante para construir `E07-S6` con datos sembrados.
 - **Datos que hereda `E08`:** el fixture de traza real exportado desde la puerta Fase 1 (`E07-REQ-103`..`E07-REQ-112`) es la compuerta dura de cierre de `E08-S1` y de `E08`; basta una unidad FMC130 instalada y verificada y un viaje real cerrado con veredicto completo, y la puerta puede estar cerrada al exportar. `E08` lo consume como fixture de aceptación y lo verifica de punta a punta además de sus dobles.
 - **Lectura de roles:** supervisor opera y exporta; dueño lee Dispositivos, verificación, línea diaria y semáforo en solo lectura; vendedor y administrador reciben rechazo (`E07-REQ-01`..`E07-REQ-06`, `E07-REQ-71`).
 
@@ -445,17 +499,18 @@ Nota de alcance (delta v1.2.1): `E07-REQ-103`..`E07-REQ-112` no exigen abrir el 
 | `E08` — planeado contra real | Fixture de traza real de un viaje cerrado con veredicto completo de una unidad con localizador: puntos del localizador, eventos de geocerca, versión de ruta vigente y metadatos; archivo JSON versionado exportado desde la puerta Fase 1 con la puerta abierta o cerrada | `E07` / operación ejecuta la captura y exportación en la puerta Fase 1 con una sola unidad FMC130 instalada y verificada; `E08` la usa como fixture de aceptación de `E08-S1` y no la recalcula | Sin la captura real, `E08-S1` puede construirse pero no cerrarse y `E08` no se cierra; `E07` deja la exportación pendiente hasta que exista un viaje cerrado completo de una unidad verificada |
 | `E02` / `E09` — despacho y catálogos | Unidades activas e inactivas del catálogo, viajes cerrados y `trip_planned_routes` versionada para el fixture y la puerta | `E02`/`E09` mandan sobre unidades, viajes, paradas y ruta planeada; `E07` solo los lee para vincular, verificar la unidad y exportar el fixture sin modificar (`E07-REQ-31`, `E07-REQ-105`, `E07-REQ-108`) | Sin unidad activa no se puede vincular ni verificar; sin ruta vigente o sin viaje cerrado completo no hay traza exportable y la puerta muestra la señal de continuidad solo con `E05` |
 | `E01` — sesión y roles (AD-14) | Cookie de sesión `gk_session` y cuatro roles web: `supervisor`, `dueño`, `vendedor`, `administrador` | `E01` autentica y autoriza; `E07` acepta supervisor para escritura y dueño para lectura; vendedor y administrador reciben rechazo (`E07-REQ-01`..`E07-REQ-07`) | Sin sesión válida no hay acceso; otro rol recibe rechazo |
-| `E04` — patrón de evidencia fotográfica | Almacenamiento de fotos en PostgreSQL y descarga por API autenticada bajo `/api/v1/...`, con metadatos de autor, hora y tipo | `E04` fija el patrón operativo; `E07` lo reutiliza para las fotos de montaje y fusible con sus propias reglas de visibilidad (`E07-REQ-68`..`E07-REQ-71`) | Sin el patrón, el diseño de `E07` define su propio almacenamiento autenticado; nunca una URL pública |
+| `E04` — patrón de evidencia fotográfica | Almacenamiento de fotos en PostgreSQL y descarga por API autenticada bajo `/api/v1/...`, con metadatos de autor, hora y tipo | `E04` fija el patrón operativo; `E07` lo reutiliza para las fotos de montaje, fusible y `conexion_obd` con sus propias reglas de visibilidad por modelo (`E07-REQ-68`..`E07-REQ-71`, `E07-REQ-132`..`E07-REQ-135`) | Sin el patrón, el diseño de `E07` define su propio almacenamiento autenticado; nunca una URL pública |
 | OSRM (red interna) | Ninguno | `E07` no lo consulta (INV-11); el fixture no incluye ruteo ni ETA | No aplica; si falta OSRM el armado del viaje es de `E02` y `E07` no interviene |
 
 ## Product specifics
 
-No aplica: la épica es una vista web interna de administración de dispositivos, verificación en sitio, salud y tablero; no usa modelos generativos, no es producto de consumo ni hardware embebido. El localizador FMC130 MCIB0 es el hardware fijado por D-1 y su operación se gobierna por la hoja de instalación.
+No aplica: la épica es una vista web interna de administración de dispositivos, verificación en sitio, salud y tablero; no usa modelos generativos, no es producto de consumo ni hardware embebido. Los localizadores FMC130 MCIB0 y FMC003 MCIB0 son el hardware admitido por D-1 y su operación se gobierna por la hoja de instalación y su anexo FMC003.
 
 ## Changes to the parent
 
-Deltas acordados el 2026-12-17 que el PRD de la iniciativa y la espina deben reflejar; no se editaron aquí para no mezclar el PRD padre con el refinamiento de una épica (Sofía y el arquitecto los sincronizan). El delta v1.2.0 del 2026-12-24 suma el registro automático en Traccar y el delta v1.2.1 del 2026-12-25 aclara el alcance de la captura del fixture:
+Deltas acordados el 2026-12-17 que el PRD de la iniciativa y la espina deben reflejar; no se editaron aquí para no mezclar el PRD padre con el refinamiento de una épica (Sofía y el arquitecto los sincronizan). El delta v1.2.0 del 2026-12-24 suma el registro automático en Traccar, el delta v1.2.1 del 2026-12-25 aclara el alcance de la captura del fixture y el delta v1.3.0 del 2026-12-25 suma el segundo modelo FMC003-MCIB0:
 
+- **Segundo modelo FMC003-MCIB0 (delta v1.3.0, dueño 2026-12-25):** `E07` suma `E07-REQ-126`..`E07-REQ-143` y amplía `E07-REQ-68` para admitir Teltonika FMC003-MCIB0 en vehículos candidatos después de la puerta Fase 1, con MCIB0 obligatorio para ambos modelos y sin bloqueo duro por fase en el sistema. La Fase 1 y la captura de la traza real de `E07-S4`/`E08-S1` se mantienen con FMC130; la cohorte operativa de Fase 1 sigue siendo solo FMC130. La evidencia de FMC003 es `montaje` + `conexion_obd`; la verificación conserva los cinco pasos con causas por modelo; la ignición FMC003 es por voltaje 12/24 V o RPM por OBD con advertencia de puerto OBD-II no conmutado y riesgo de desconexión; no se agrega bloqueo ni lista de elegibilidad OBD-II; quedan fuera de alcance I/O, 1-Wire, impulsos, CAN y datos OBD de odómetro/combustible. El registro automático en Traccar de `E07-S5` aplica a ambos modelos. El soporte queda en `E07-S6` con requisitos asignados en borrador (`refined: false`); no cambia `INV-1`, `INV-2`, `INV-10`, `INV-15`, `INV-17`, `CAP-7`, `KR-3.1`, `KR-3.2` ni el alcance construido de `E07-S1`..`E07-S5`. El contrato/arquitectura de `E07-S6` deben fijar la columna/DTO del modelo, el tipo de foto `conexion_obd`, la configuración de ignición FMC003 y el nombre exacto en Traccar si incluye modelo.
 - **Alcance de la captura del fixture (delta v1.2.1, dueño 2026-12-25):** la captura real del fixture para `E07-S4`/`E08-S1` se libera con una sola unidad FMC130 instalada y verificada y un viaje real cerrado con veredicto completo; la exportación se permite con la puerta cerrada si hay viaje elegible, y el ADR del fixture ya hablaba de una unidad con localizador. El umbral 10 de 10 y ≤ 1 de 10 de `E07-REQ-97`/`98`/`100`/`101` se mantiene como compuerta operativa para abrir la puerta entre fases y escalar la flota, no como requisito de liberación del software ni de cierre de `E07-S4`/`E08-S1`. Sin cambios en `INV-1`, `INV-2`, `INV-10`, `INV-15`, `INV-17`, `CAP-7`, `KR-3.1`, `KR-3.2` ni en el texto normativo de los requisitos.
 - **Registro automático en Traccar (delta v1.2.0, dueño 2026-12-24):** `E07` suma `E07-REQ-113`..`E07-REQ-125` y la historia `E07-S5` «Registro automático de localizadores en Traccar» después de 7.4; la historia planificada de FMC003 se renumera como `E07-S6`. El alta por lote registra el dispositivo activo en Traccar por IMEI (`uniqueId`) de forma idempotente vía API interna con token configurado, sin panel manual ni puertos nuevos; si Traccar falla, el alta no se revierte y la sincronización queda pendiente con reintento; una fila rechazada nunca se registra; el estado (`registrado`, `pendiente`, `error`), los intentos y el error quedan trazados sin duplicados; la baja en Geokontrol no borra en Traccar; aplica a los FMC130 restantes de Fase 1 y a equipos futuros incluido FMC003. No cambia la compuerta de captura FMC130/E08 ni el alcance de la Fase 1, ni `INV-1`, `INV-2`, `INV-10`, `INV-15`, `INV-17`, `CAP-7`, `KR-3.1` o `KR-3.2`. El contrato y el diseño de `E07` deben fijar la URL interna/token de Traccar, los reintentos y la persistencia del estado de sincronización; el panel de Traccar sigue interno (AD-40).
 - **Entrada `E07` del mapa de épicas:** «Lo usa el supervisor, con apoyo del proveedor al instalar» pasa a «lo usa el supervisor, con apoyo en sitio al instalar; el dueño lee en solo lectura la vista, la verificación, la línea diaria y la puerta Fase 1»; «Guardado para esta épica» suma el alta por lote con escaneo y excepción manual marcada, la variante MCIB0 obligatoria, el lote parcial y la reasignación confirmada sin partir la historia (AD-2), los indicadores y cadencia de salud, la verificación en sitio automatizada con voltaje y firmware guardados por `E07` y evidencia fotográfica obligatoria, la línea diaria de 24 h al cierre configurable de 20:00 local con escalamiento y acuse del supervisor, el semáforo de la puerta Fase 1 y la exportación del fixture de traza real para `E08`.
@@ -477,9 +532,9 @@ Deltas acordados el 2026-12-17 que el PRD de la iniciativa y la espina deben ref
 | **E07-S3 — Línea diaria de equipos sin reporte y escalamiento** | Al cierre de jornada configurable —20:00 en `America/Mexico_City` por defecto— el sistema genera la línea diaria de localizadores activos de unidades activas sin punto aceptado en las 24 h previas al cierre, incluidos los que nunca reportaron y excluidas las refacciones sin unidad; la línea aparece en el tablero para supervisor y dueño, dice explícitamente cuando está vacía y muestra unidad, IMEI, última conexión y antigüedad; se conserva por fecha y se consulta sin recalcular; si el mismo equipo aparece dos días consecutivos se marca escalado y aparece un aviso en el tablero de supervisor y dueño, sin SMS, correo ni push (D-8); el supervisor acusa con autor y hora y el dueño ve el escalamiento en solo lectura sin acuse obligatorio; si el equipo sigue sin reporte al día siguiente hay un nuevo escalamiento. | `E07-UJ-4` |
 | **E07-S4 — Puerta Fase 1, semáforo y fixture de traza real para E08** | Supervisor y dueño consultan la puerta entre fases en solo lectura con las tres señales: unidades reportando en 24 h desde `unit_reporting` de `E05` contra el umbral de la fase (10 de 10 en Fase 1; ≥ 95 % de la tanda desde Fase 2), conteo y proporción de veredictos de continuidad de la tanda leídos de `E05` sin recalcular y proporción de unidades corregidas en la revisión del día contra ≤ 1 de 10; la puerta se muestra abierta solo con las tres en verde y no modifica umbrales ni datos de `E05`; en la puerta, con la puerta abierta o cerrada si hay viaje elegible, el supervisor exporta un fixture JSON versionado de un viaje cerrado con veredicto completo de una unidad con localizador —puntos del localizador, eventos de geocerca, versión de ruta vigente y metadatos, sin sobres crudos de Traccar— descargable para guardarlo en el repositorio, con viaje, autor, hora y huella registrados y estado pendiente/exportado visible; ese fixture es el entregable de `E07` que desbloquea el cierre de `E08-S1` y de `E08`. La captura no exige abrir el semáforo 10/10: basta una unidad FMC130 instalada y verificada y un viaje real cerrado, y el umbral 10 de 10 queda como compuerta operativa para abrir la puerta entre fases y escalar la flota. | `E07-UJ-5` |
 | **E07-S5 — Registro automático de localizadores en Traccar** | Al aceptar una fila del alta por lote y crear el dispositivo activo en Geokontrol, el sistema asegura su registro en Traccar por IMEI (`uniqueId`) de forma idempotente vía API interna con token configurado, sin alta manual en el panel y sin abrir puertos nuevos; si Traccar no está disponible, el alta en Geokontrol no se revierte y la sincronización queda `pendiente` con reintento automático; una fila rechazada nunca se registra; supervisor y dueño ven el estado `registrado`, `pendiente` o `error` con intentos, hora y error trazados y sin duplicados por `uniqueId`; la baja en Geokontrol no borra el dispositivo en Traccar; aplica a los FMC130 restantes de Fase 1 y a los equipos futuros, incluido FMC003, sin cambiar la compuerta de captura FMC130/E08 ni el alcance de la Fase 1. | `E07-UJ-1` |
-| **E07-S6 — Soporte de localizadores FMC003** | Historia planificada para la incorporación futura de equipos FMC003, renumerada como `E07-S6` al insertar `E07-S5` después de 7.4; queda fuera de la Fase 1 y sin requisitos asignados en esta versión. | — |
+| **E07-S6 — Soporte de localizadores FMC003** | Historia en borrador (`refined: false`) que agrega FMC003-MCIB0 como segundo modelo soportado para vehículos candidatos después de la puerta Fase 1, sin bloqueo duro por fase y sin cambiar la cohorte Fase 1 (solo FMC130) ni la captura FMC130/E08: captura, confirmación y validación del modelo por fila con rechazo del desconocido y MCIB0 obligatorio; modelo visible en inventario y ficha; fotos obligatorias `montaje` + `conexion_obd` con firma inmutable y correcciones posteriores como revisión/defecto; verificación de cinco pasos con la misma lógica y causas por modelo; ignición por voltaje 12/24 V o RPM por OBD con advertencia de puerto OBD-II no conmutado y riesgo de desconexión; sin bloqueo de elegibilidad OBD-II; sin entradas/salidas, 1-Wire, impulsos, CAN ni datos OBD de odómetro/combustible. `OQ-E07-3` se prueba en humo real con el primer FMC003 (`attributes.power` en voltios, `softwareVersion` e ignición configurada) sin bloquear construir con datos sembrados. | `E07-UJ-1`, `E07-UJ-2`, `E07-UJ-6` |
 
-Las preguntas `E07-OQ-01`..`E07-OQ-14` quedaron cerradas el 2026-12-17; sus respuestas ya están incorporadas en los requisitos y en las historias. `E07-S4` es la historia que entrega el fixture de la compuerta Fase 1 para `E08`; la captura real en campo se libera con una unidad FMC130 instalada y verificada y un viaje real cerrado con veredicto completo (delta v1.2.1, dueño 2026-12-25), sin exigir abrir el semáforo 10/10. `E07-S5` es la historia del delta v1.2.0 que registra automáticamente los localizadores en Traccar sin panel manual; la compuerta de captura FMC130/E08 y el alcance de la Fase 1 no cambian. `E07-S6` queda planificada para FMC003.
+Las preguntas `E07-OQ-01`..`E07-OQ-14` quedaron cerradas el 2026-12-17; sus respuestas ya están incorporadas en los requisitos y en las historias. `E07-S4` es la historia que entrega el fixture de la compuerta Fase 1 para `E08`; la captura real en campo se libera con una unidad FMC130 instalada y verificada y un viaje real cerrado con veredicto completo (delta v1.2.1, dueño 2026-12-25), sin exigir abrir el semáforo 10/10. `E07-S5` es la historia del delta v1.2.0 que registra automáticamente los localizadores en Traccar sin panel manual; la compuerta de captura FMC130/E08 y el alcance de la Fase 1 no cambian. `E07-S6` queda en borrador con los requisitos `E07-REQ-126`..`E07-REQ-143` y la ampliación de `E07-REQ-68` asignados, pendiente de refinamiento y de que arquitectura actualice contrato y diseño; no cambia el alcance construido de `E07-S1`..`E07-S5`.
 
 ### 100% REQ Coverage Matrix
 
@@ -552,7 +607,7 @@ Las preguntas `E07-OQ-01`..`E07-OQ-14` quedaron cerradas el 2026-12-17; sus resp
 | `E07-REQ-65` — Resultado por paso | `E07-S2` |
 | `E07-REQ-66` — Diagnóstico de fallo | `E07-S2` |
 | `E07-REQ-67` — Sin firma con fallo | `E07-S2` |
-| `E07-REQ-68` — Evidencia fotográfica obligatoria | `E07-S2` |
+| `E07-REQ-68` — Evidencia fotográfica obligatoria | `E07-S2`, `E07-S6` |
 | `E07-REQ-69` — Registro de fotografías | `E07-S2` |
 | `E07-REQ-70` — Visibilidad de evidencia | `E07-S2` |
 | `E07-REQ-71` — Rechazo de evidencia a otros roles | `E07-S2` |
@@ -610,6 +665,24 @@ Las preguntas `E07-OQ-01`..`E07-OQ-14` quedaron cerradas el 2026-12-17; sus resp
 | `E07-REQ-123` — Sin duplicados en Traccar | `E07-S5` |
 | `E07-REQ-124` — Baja sin borrado en Traccar | `E07-S5` |
 | `E07-REQ-125` — Alcance de equipos | `E07-S5` |
+| `E07-REQ-126` — Captura de modelo por fila | `E07-S6` |
+| `E07-REQ-127` — Validación de modelo | `E07-S6` |
+| `E07-REQ-128` — Rechazo de modelo desconocido | `E07-S6` |
+| `E07-REQ-129` — Variante MCIB0 para ambos modelos | `E07-S6` |
+| `E07-REQ-130` — Sin bloqueo duro por fase | `E07-S6` |
+| `E07-REQ-131` — Modelo visible | `E07-S6` |
+| `E07-REQ-132` — Evidencia FMC130 | `E07-S6` |
+| `E07-REQ-133` — Evidencia FMC003 | `E07-S6` |
+| `E07-REQ-134` — Dos fotos obligatorias por modelo | `E07-S6` |
+| `E07-REQ-135` — Firma inmutable y corrección posterior | `E07-S6` |
+| `E07-REQ-136` — Cinco pasos para ambos modelos | `E07-S6` |
+| `E07-REQ-137` — Guía de causas por modelo | `E07-S6` |
+| `E07-REQ-138` — Ignición FMC003 | `E07-S6` |
+| `E07-REQ-139` — Advertencia de puerto OBD | `E07-S6` |
+| `E07-REQ-140` — Sin bloqueo de elegibilidad OBD-II | `E07-S6` |
+| `E07-REQ-141` — Bloqueo por voltaje e ignición | `E07-S6` |
+| `E07-REQ-142` — Límites de periféricos FMC003 | `E07-S6` |
+| `E07-REQ-143` — OBD de odómetro y combustible fuera de alcance | `E07-S6` |
 | `INV-1` — Fuente declarada | `E07-S1` |
 | `INV-2` — Hora por fuente | `E07-S2` |
 | `INV-15` — Aislamiento por empresa | `E07-S1`, `E07-S2`, `E07-S3`, `E07-S4`, `E07-S5` |
@@ -617,25 +690,25 @@ Las preguntas `E07-OQ-01`..`E07-OQ-14` quedaron cerradas el 2026-12-17; sus resp
 | `KR-3.1` — medición (OKR-3) | `E07-S2`, `E07-S3`, `E07-S4` |
 | `KR-3.2` — soporte por salud del localizador (OKR-3) | `E07-S2`, `E07-S3` |
 
-Cobertura: 125/125 requisitos, 3/3 mediciones `OKR-3` y 4/4 invariantes vinculantes con historia dueña. `E07-S6` queda planificada y sin requisitos asignados en esta versión.
+Cobertura: 143/143 requisitos, 3/3 mediciones `OKR-3` y 4/4 invariantes vinculantes con historia dueña. `E07-S6` queda en borrador con 19 requisitos asignados (`E07-REQ-126`..`E07-REQ-143` nuevos y `E07-REQ-68` ampliado a evidencia por modelo), pendiente de refinamiento (`refined: false`).
 
 ## Open questions
 
-Las catorce preguntas de producto quedaron cerradas con el dueño el 2026-12-17. El delta v1.2.0 del 2026-12-24 incorpora el registro automático en Traccar y el delta v1.2.1 del 2026-12-25 fija el alcance de la captura del fixture con una sola unidad FMC130 verificada y un viaje real cerrado, sin abrir preguntas de producto nuevas. No quedan preguntas de producto abiertas que bloqueen esta épica.
+Las catorce preguntas de producto quedaron cerradas con el dueño el 2026-12-17. El delta v1.2.0 del 2026-12-24 incorpora el registro automático en Traccar, el delta v1.2.1 del 2026-12-25 fija el alcance de la captura del fixture con una sola unidad FMC130 verificada y un viaje real cerrado, y el delta v1.3.0 del 2026-12-25 suma el segundo modelo FMC003-MCIB0 sin abrir preguntas de producto nuevas. No quedan preguntas de producto abiertas que bloqueen esta épica.
 
 | ID | Decisión cerrada (dueño, 2026-12-17) |
 |---|---|
 | `E07-OQ-01` | **Salud del localizador:** se muestran última conexión, último fix válido, voltaje e ignición, velocidad en km/h, firmware, SIM (ICCID y estado registrado por el supervisor) y metadatos de instalación. No se muestra saldo ni recarga olvidada de la SIM en esta versión. |
 | `E07-OQ-02` | **Cadencia de salud:** la vista consulta al abrir y refresca cada 30–60 segundos mientras la pestaña está visible, sin crear un flujo SSE nuevo. |
-| `E07-OQ-03` | **Captura y variante:** IMEI e ICCID se escanean; la captura manual solo se acepta con confirmación explícita y marca de excepción auditada; la variante MCIB0 se confirma por fila y un equipo no MCIB0 se rechaza y no se instala. |
+| `E07-OQ-03` | **Captura, modelo y variante:** IMEI e ICCID se escanean; la captura manual solo se acepta con confirmación explícita y marca de excepción auditada; el modelo (`FMC130` o `FMC003`) y la variante MCIB0 se confirman y validan por fila; un modelo desconocido o un equipo no MCIB0 se rechaza y no se instala. |
 | `E07-OQ-04` | **Duplicados y repuesto:** el lote es parcial y reporta resultado por fila; IMEI o ICCID duplicados se rechazan; un equipo ya activo en la misma unidad no duplica; reasignar de otra unidad exige confirmación, cierra el vínculo anterior con autor y hora y conserva la historia de ambas unidades (AD-2); el reemplazo por repuesto cierra el vínculo anterior y activa el nuevo. |
 | `E07-OQ-05` | **«Sin reporte»:** localizador activo de unidad activa sin ningún punto aceptado en las 24 horas móviles previas al cierre; un equipo nunca reportado también aparece; la refacción sin unidad activa queda fuera de la línea y del conteo de `KR-3.1`. |
 | `E07-OQ-06` | **Cierre de jornada:** 20:00 en `America/Mexico_City` por defecto, configurable por empresa. |
 | `E07-OQ-07` | **Escalamiento:** al segundo día consecutivo con el mismo equipo sin reporte, la línea se marca escalada y se muestra aviso en el tablero del supervisor y del dueño en sesión abierta; el supervisor debe marcar como atendido guardando autor y hora; el dueño ve en solo lectura y su acuse no es obligatorio; sin SMS, correo ni push (D-8); si persiste al día siguiente hay nuevo escalamiento. |
-| `E07-OQ-08` | **Evidencia de instalación:** dos fotografías obligatorias —montaje y fusible—, más instaló y revisó con nombre y hora; el supervisor captura y el dueño y el supervisor las ven en solo lectura; vendedor y administrador no acceden. |
+| `E07-OQ-08` | **Evidencia de instalación:** dos fotografías obligatorias según el modelo —`montaje` y `fusible` en FMC130; `montaje` y `conexion_obd` en FMC003—, firma inmutable con correcciones posteriores como revisión o defecto, más instaló y revisó con nombre y hora; el supervisor captura y el dueño y el supervisor las ven en solo lectura; vendedor y administrador no acceden. |
 | `E07-OQ-09` | **Roles:** el supervisor administra dispositivos, vínculos, verificación, evidencia, acuse y exportación; el dueño lee Dispositivos, verificación, línea diaria y puerta Fase 1 en solo lectura; vendedor y administrador no acceden. |
 | `E07-OQ-10` | **Puerta Fase 1:** `E07` muestra al supervisor y al dueño el semáforo de las tres señales de la hoja y si la puerta está abierta; no modifica umbrales, parámetros ni datos de `E05`. |
-| `E07-OQ-11` | **Verificación en sitio:** última conexión, fix válido, ignición, velocidad y punto vinculado con hora UTC se evalúan desde Traccar, la telemetría y la jornada de `E05`; el voltaje y el firmware los captura o lee `E07` del último reporte y los guarda; no se firma hasta cumplir los cinco pasos y las dos fotografías. |
+| `E07-OQ-11` | **Verificación en sitio:** última conexión, fix válido y radio, voltaje apagado/encendido, cambio de ignición y punto vinculado con hora UTC se evalúan con la misma lógica para FMC130 y FMC003, con causas probables según el modelo; en FMC003 la ignición es por voltaje 12/24 V o RPM por OBD y se advierte que el puerto OBD-II no es conmutado y el conector puede desconectarse; no se firma hasta cumplir los cinco pasos y las dos fotografías del modelo. |
 | `E07-OQ-12` | **«Dentro de la ciudad»:** fix válido dentro de un radio configurable alrededor del centro de distribución, con 100 km por defecto; no se crea una geocerca de ciudad. |
 | `E07-OQ-13` | **Captura del fixture:** el supervisor exporta desde la puerta Fase 1 un archivo JSON versionado con puntos del localizador, eventos de geocerca, versión de ruta vigente y metadatos del viaje, para guardarlo como fixture en el repositorio; se registra viaje, autor, hora y huella; no incluye sobres crudos de Traccar. |
 | `E07-OQ-14` | **Traza completa para `E08`:** se exige un viaje cerrado con veredicto completo; ese fixture es el entregable de `E07` que desbloquea el cierre de `E08-S1` y de `E08`. |
@@ -646,6 +719,8 @@ Las catorce preguntas de producto quedaron cerradas con el dueño el 2026-12-17.
 - **Reconciliación de la línea diaria con puntos atrasados** — dueño/arquitecto; la fotografía del día se conserva y un punto atrasado posterior no la reescribe; confirmar si se requiere una corrección explícita de la línea cuando el búfer de Traccar entregue un punto con hora anterior al cierre. No bloquea construir la línea con corte fijo.
 - **Diseño técnico y contrato de `E07`** — arquitecto; debe fijar tablas/columnas aditivas de `devices`, almacenamiento de fotos, fuente exacta del último voltaje (último reporte de Traccar o captura en sitio), endpoints, migración reversible, formato y ruta del fixture y permisos de API; se necesita antes de construir. `E07` no agrega ingesta ni búfer y no cambia `E05` ni `E02` salvo lo que el contrato exija.
 - **Diseño técnico y contrato del delta v1.2.0 (Traccar)** — arquitecto; debe fijar la URL y el token interno de Traccar, el cliente compartido con `E05`, el esquema de reintentos, la persistencia y exposición del estado de sincronización (`registrado`, `pendiente`, `error`) y los cambios de contrato/UX para `E07-S5`; se necesita antes de refinar y construir `E07-S5`.
+- **Diseño técnico y contrato de `E07-S6` (FMC003)** — arquitecto; debe fijar la columna/DTO de modelo en `devices`, los valores `FMC130`/`FMC003`, la validación y motivo de rechazo en alta, el tipo de foto `conexion_obd` y su visibilidad, la configuración de ignición FMC003 por voltaje 12/24 V o RPM OBD, la advertencia de puerto OBD-II no conmutado, la guía de causas por modelo y el nombre exacto del dispositivo en Traccar si incluye modelo; se necesita antes de refinar `E07-S6`. No agrega requisito/lista de elegibilidad OBD-II ni cambia la regla de cinco pasos.
+- **Prueba de humo real de `OQ-E07-3` con el primer FMC003** — operación/arquitecto; al recibir el primer equipo se confirman `attributes.power` en voltios, `softwareVersion` e ignición configurada; no bloquea construir `E07-S6` con datos sembrados. El dispositivo FMC003 no entra en la cohorte Fase 1 ni en la captura FMC130/E08.
 - **Diseño UX de `/dispositivos` y del tablero** — Sally/UX; se necesita `EXPERIENCE.md` de épica y la línea diaria/escalamiento en el tablero antes de construir la web; el sistema UX ya fija paleta, proporción y modo día/noche.
 - **Captura real del fixture en la puerta Fase 1** — operación/`E07`; liberada con una sola unidad FMC130 instalada y verificada y un viaje real cerrado con veredicto completo (decisión del dueño del 2026-12-25). El umbral 10 de 10 de la puerta Fase 1 es solo la compuerta operativa para abrir la puerta entre fases y escalar la flota; no bloquea la liberación del software ni el cierre de `E07-S4`/`E08-S1`, y la exportación se permite con la puerta cerrada si hay viaje elegible. Hoy falta la unidad instalada y el viaje real; sin esa captura, `E07-S4` puede construirse y probarse con datos sembrados, pero `E08-S1` no pasa a `done` y `E08` no se cierra.
 - **Sincronización del PRD padre y de la espina** — Sofía/arquitecto; se necesita al abrir el refinamiento de historias, con los deltas de [Changes to the parent](#changes-to-the-parent).

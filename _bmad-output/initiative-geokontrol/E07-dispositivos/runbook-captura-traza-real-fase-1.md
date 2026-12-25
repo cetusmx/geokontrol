@@ -11,6 +11,7 @@ sources:
   - "docs/decisions/adr-fixture-de-traza-real-de-e07-para-e08.md"
   - "docs/decisions/adr-voltaje-y-firmware-de-localizador-por-extension-aditiva-de-e05.md"
   - "Decisión del dueño (2026-12-25): la captura del fixture se libera con una sola unidad FMC130 instalada y verificada y un viaje real cerrado"
+  - "Decisión del dueño (2026-12-25): admitir Teltonika FMC003-MCIB0 como segundo modelo soportado para vehículos candidatos después de la puerta Fase 1"
 ---
 
 # Runbook - Captura de la traza real de Fase 1
@@ -138,6 +139,15 @@ Con 1 unidad verificada la puerta puede quedar cerrada; la exportacion se permit
 la puerta abierta o cerrada mientras exista un viaje elegible. `fase_2_plus` queda
 deshabilitada en administracion hasta cerrar OQ-E07-2 (definicion de la tanda Fase 2+);
 para esta captura la fase es `fase_1`.
+
+**Nota FMC003 (decision del dueno, 2026-12-25):** el soporte de localizadores
+Teltonika FMC003-MCIB0 (historia `E07-S6`, borrador) no cambia la compuerta actual ni
+esta captura: la Fase 1 y la traza real se siguen capturando con FMC130 (una unidad
+instalada y verificada + viaje real cerrado completo), y no se mezclan modelos en la
+cohorte de Fase 1. FMC003 se habilita para vehiculos candidatos despues de la puerta
+Fase 1; su prueba de humo real de `OQ-E07-3` (`attributes.power` en voltios,
+`softwareVersion` e ignicion configurada) se hace al recibir el primer FMC003 y no
+bloquea construir con datos sembrados.
 
 ## 4. Captura del viaje real
 

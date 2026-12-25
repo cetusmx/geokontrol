@@ -9,6 +9,7 @@ sources:
   - "_bmad-output/initiative-geokontrol/prd-geokontrol/prd-geokontrol.md (E07, KR-3.1, OQ-14)"
   - "Validación de la cadena de hardware, 2026-12-05"
   - "Decisión del dueño (2026-12-25): captura del fixture con una unidad FMC130 verificada y un viaje completo"
+  - "Decisión del dueño (2026-12-25): admitir Teltonika FMC003-MCIB0 como segundo modelo soportado para vehículos candidatos después de la puerta Fase 1"
 ---
 
 # Hoja de instalación del localizador
@@ -112,6 +113,65 @@ Sale con el cierre de jornada, dentro del tablero. No hay SMS, correo ni push: e
 - **Vacía:** si no hay equipos sin reporte, la línea lo dice. Una línea vacía es información, no ausencia de dato.
 
 Esta línea es lo único que atrapa un localizador muerto con el camión parado en el corralón, porque ahí no hay viaje que dispare el aviso de E05.
+
+## 10. Anexo FMC003 — instalación, conexión OBD-II y verificación
+
+**Alcance:** segundo modelo soportado, **Teltonika FMC003-MCIB0**, para vehículos candidatos después de la puerta Fase 1. La Fase 1 y su cohorte operativa siguen siendo solo FMC130; el sistema acepta ambos modelos sin bloqueo duro por fase. `MCIB0` es obligatorio en ambos modelos: si la etiqueta no dice MCIB0, no se instala. Este anexo no modifica las secciones 1–9 para FMC130.
+
+### 10.1 Identificación y alta
+
+- El alta por lote confirma y valida por fila el modelo `FMC130` o `FMC003`; un modelo desconocido se rechaza con motivo y no se instala.
+- IMEI e ICCID se escanean y el IMEI se contrasta con la etiqueta, igual que en FMC130.
+- Firmware leído del equipo; se registra y no se actualiza sin orden.
+- El modelo queda visible en inventario y ficha para supervisor y dueño.
+
+### 10.2 Conexión OBD-II y aseguramiento
+
+- El FMC003 se conecta al **puerto OBD-II** del vehículo; **no** lleva cableado de alimentación 12/24 V, masa a chasis ni cable DIN de ignición.
+- Asegurar el conector OBD-II y el cable para que no se suelte con la vibración ni con el contacto del pie del conductor; sujetar el cable cada 20–30 cm sin tensión sobre el conector.
+- Dentro de cabina, con vista al cielo y sin metal encima. **Nunca** en caja de carga ni en los bajos.
+- Advertencia: el puerto OBD-II del vehículo **no es conmutado** (puede seguir alimentado con la llave apagada) y el conector puede desconectarse; el riesgo de desconexión se explica al instalar y se revisa en la verificación.
+- Evidencia fotográfica obligatoria: **`montaje` + `conexion_obd`** (en lugar de `fusible`), con autor y hora. Dos fotos obligatorias, firma inmutable y correcciones posteriores como revisión o defecto.
+
+### 10.3 Configuración
+
+| Parámetro | Valor |
+|---|---|
+| Servidor y puerto | El de Traccar; protocolo Teltonika, **Codec 8 Extended** |
+| APN | El de la SIM del contrato (D-7) |
+| Reporte en movimiento | 60 s |
+| Reporte detenido | 300 s |
+| Hora | UTC en el equipo |
+| Fuente de ignición | Por **voltaje** con umbrales según 12 V o 24 V, o por **RPM mediante OBD** |
+| Periféricos | Sin entradas/salidas, 1-Wire, impulsos ni adaptador CAN |
+| Odómetro y combustible OBD | Fuera de alcance en esta versión |
+
+### 10.4 Verificación en el sitio — sin esto no se firma
+
+Se reutilizan los **cinco pasos de la sección 4, en el mismo orden y con la misma lógica**, para FMC003:
+
+1. El equipo aparece en Traccar con última conexión de menos de 2 minutos.
+2. Fix válido —no `valid=false`— y coordenadas dentro de la ciudad.
+3. Voltaje entre 11,5 y 14,5 V (o 23–28 V en unidad de 24 V), con motor apagado y encendido.
+4. La ignición cambia de estado —por la fuente configurada, voltaje o RPM— al girar la llave o encender el motor, y el cambio llega a Traccar.
+5. El punto aparece en Geokontrol vinculado a la unidad correcta, con hora de origen en UTC.
+
+No hay requisito ni lista de elegibilidad OBD-II como bloqueo de producto: la verificación de cinco pasos bloquea la firma si el voltaje o la ignición no cumplen. En la pantalla se muestra la advertencia de puerto OBD-II no conmutado y riesgo de desconexión.
+
+### 10.5 Causas probables propias de FMC003
+
+| Síntoma | Causa probable |
+|---|---|
+| No aparece en Traccar | APN o puerto mal; SIM sin datos |
+| Aparece sin fix | Montaje bajo metal o antena tapada |
+| Voltaje en 0 o fuera de rango | Conector OBD-II flojo o desconectado; puerto sin alimentación |
+| Ignición no cambia | Fuente de ignición mal configurada: umbral de voltaje 12/24 V o RPM por OBD |
+| Ignición invertida o siempre encendida | Umbral de voltaje o condición de RPM mal ajustados |
+| Desconexión intermitente | Puerto OBD-II no conmutado o conector sin asegurar; revisar sujeción y riesgo de desconexión |
+| Hora corrida | Zona horaria local en el equipo |
+| Puntos duplicados | No es del equipo: revisar la llave de ingesta |
+
+La revisión del mismo día por una segunda persona y la puerta entre fases de las secciones 5 y 7 se aplican sin cambios; en FMC003 la evidencia que se revisa es `montaje` + `conexion_obd`.
 
 ## Lo que esta hoja no es
 
