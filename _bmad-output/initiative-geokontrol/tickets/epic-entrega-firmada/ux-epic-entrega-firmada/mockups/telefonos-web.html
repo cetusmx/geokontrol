@@ -1,0 +1,551 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Geokontrol - E03 Entrega firmada / Telefonos de campo</title>
+<style>
+  :root{
+    --surface:#F4F7FA; --card:#FFFFFF; --muted:#E6ECF2;
+    --ink:#0F172A; --ink-muted:#475569;
+    --primary:#0B4F8A; --primary-fg:#FFFFFF;
+    --accent:#0B6E6D; --accent-fg:#FFFFFF;
+    --route-deviation:#DC2626;
+    --border:#CBD5E1; --focus:#0B4F8A;
+    --ok-bg:#D1FAE5; --ok-fg:#065F46;
+    --warn-bg:#FEF3C7; --warn-fg:#78350F;
+    --danger-bg:#FEE2E2; --danger-fg:#991B1B;
+    --shadow:0 1px 0 rgba(15,23,42,.04);
+  }
+  [data-theme="night"]{
+    --surface:#0B121B; --card:#121C29; --muted:#192638;
+    --ink:#E8EEF5; --ink-muted:#9FB0C4;
+    --primary:#5AA9F0; --primary-fg:#091624;
+    --accent:#2EC4B6; --accent-fg:#081C1A;
+    --route-deviation:#F87171;
+    --border:#233246; --focus:#5AA9F0;
+    --ok-bg:#0E2E24; --ok-fg:#6EE7B7;
+    --warn-bg:#2B200B; --warn-fg:#FCD34D;
+    --danger-bg:#321318; --danger-fg:#FCA5A5;
+    --shadow:none;
+  }
+  *{box-sizing:border-box}
+  body{margin:0;background:var(--surface);color:var(--ink);
+    font-family:Inter,system-ui,"Segoe UI",sans-serif;font-size:14px;line-height:1.45}
+  .tnum{font-variant-numeric:tabular-nums}
+  .mono{font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-weight:600;font-size:12.5px}
+  .muted{color:var(--ink-muted)}
+  button:focus-visible,.focusable:focus-visible{outline:2px solid var(--focus);outline-offset:1px;border-radius:8px}
+  .hidden{display:none !important}
+
+  .review{background:#0B121B;color:#D7E2EE;padding:8px 12px;display:flex;flex-wrap:wrap;gap:6px;align-items:center;position:sticky;top:0;z-index:60}
+  .review b{font-size:10.5px;letter-spacing:.08em;text-transform:uppercase;opacity:.7;margin-right:4px}
+  .review button{font:inherit;font-size:12px;cursor:pointer;border:1px solid #2B3A4C;background:#16222F;color:#D7E2EE;border-radius:6px;padding:4px 9px}
+  .review button[aria-pressed="true"]{background:#E8EEF5;color:#0B121B;border-color:#E8EEF5;font-weight:700}
+  .review .spacer{flex:1}
+  .review .theme{border-color:#3B5A78;background:#12222F}
+  .review a{color:#9CC7F5;font-size:12px;text-decoration:none;border-bottom:1px dotted #9CC7F5}
+
+  .wrap{max-width:1480px;margin:0 auto}
+  .app{min-height:calc(100vh - 38px);display:flex;flex-direction:column;background:var(--surface);border:1px solid var(--border);border-radius:0 0 12px 12px;overflow:hidden}
+  header.top{height:52px;flex:0 0 52px;display:flex;align-items:center;justify-content:space-between;gap:12px;
+    background:var(--card);border-bottom:1px solid var(--border);padding:0 16px}
+  .top-left{display:flex;align-items:center;gap:10px;min-width:0}
+  .icon-btn{width:32px;height:32px;border:1px solid var(--border);background:var(--card);color:var(--ink);border-radius:8px;cursor:pointer;font-size:12px}
+  .badge{width:26px;height:26px;border-radius:8px;background:var(--primary);color:var(--primary-fg);display:grid;place-items:center;font-weight:800;font-size:13px}
+  .brand{font-weight:700;font-size:15px;letter-spacing:-.01em}
+  .crumb{font-size:12.5px;color:var(--ink-muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .role-chip{background:var(--muted);color:var(--ink);border-radius:999px;padding:2px 10px;font-size:11px;font-weight:700;text-transform:uppercase;letter-spacing:.04em;white-space:nowrap}
+  .top-right{display:flex;align-items:center;gap:10px;font-size:12.5px;color:var(--ink-muted);white-space:nowrap}
+  .top-right b{color:var(--ink);font-family:ui-monospace,Consolas,monospace;font-weight:600}
+  .top-right .toplink{border:1px solid var(--border);background:var(--card);color:var(--ink);border-radius:8px;padding:4px 8px;font-size:12px;font-weight:600;text-decoration:none}
+  .top-right .toplink.active{border-color:var(--primary);background:var(--muted)}
+
+  .layout{display:flex;flex:1;min-height:0}
+  aside.side{width:205px;flex:0 0 205px;background:var(--card);border-right:1px solid var(--border);padding:14px 10px;display:flex;flex-direction:column;gap:2px;transition:flex-basis .15s ease,width .15s ease,padding .15s ease}
+  .app.collapsed aside.side{width:0;flex-basis:0;padding:0;overflow:hidden;border-right:0}
+  .side h2{margin:8px 0 6px 10px;font-size:11px;text-transform:uppercase;letter-spacing:.04em;color:var(--ink-muted)}
+  .side h2:first-child{margin-top:0}
+  .nav{display:flex;align-items:center;gap:7px;padding:8px 10px;border-radius:8px;font-size:13.5px;font-weight:600;color:var(--ink);text-decoration:none}
+  .nav.active{background:var(--muted);color:var(--primary);box-shadow:inset 3px 0 0 var(--primary)}
+  .side-note{margin-top:auto;border:1px solid var(--border);background:var(--surface);border-radius:8px;padding:10px;font-size:11.5px;color:var(--ink-muted);line-height:1.35}
+  main{flex:1;min-width:0;padding:16px 20px 26px}
+
+  .page-head{display:flex;align-items:flex-start;justify-content:space-between;gap:16px;flex-wrap:wrap}
+  .eyebrow{margin:0 0 2px;font-size:11px;font-weight:700;text-transform:uppercase;letter-spacing:.05em;color:var(--ink-muted)}
+  .page-head h1{margin:0;font-size:22px;font-weight:700;letter-spacing:-.02em}
+  .page-head p{margin:3px 0 0;font-size:13px;color:var(--ink-muted);max-width:92ch}
+  .head-meta{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+
+  .tabs{display:flex;flex-wrap:wrap;gap:2px;padding:10px 14px 0;background:var(--card);margin-top:12px;border:1px solid var(--border);border-radius:10px 10px 0 0}
+  .tab{border:1px solid transparent;border-bottom:none;border-radius:8px 8px 0 0;padding:8px 13px;font-size:13px;font-weight:600;color:var(--ink-muted);background:transparent;cursor:pointer;margin-bottom:-1px;font-family:inherit;text-decoration:none}
+  .tab.active{background:var(--card);border-color:var(--border);color:var(--ink);font-weight:700}
+  .panel{background:var(--card);border:1px solid var(--border);border-radius:12px;overflow:hidden;box-shadow:var(--shadow)}
+  .tabs + .panel{border-radius:0 0 12px 12px;border-top:0;margin-top:0}
+  .panel + .panel{margin-top:12px}
+  .panel-head{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:10px 14px;border-bottom:1px solid var(--border);flex-wrap:wrap}
+  .panel-head h3{margin:0;font-size:15px;font-weight:700}
+  .panel-note{padding:9px 14px;border-bottom:1px solid var(--border);background:var(--surface);font-size:12px;color:var(--ink-muted)}
+  .panel-body{padding:14px}
+  .meta{font-size:12.5px;color:var(--ink-muted);font-variant-numeric:tabular-nums}
+
+  .strip{display:flex;gap:10px;align-items:flex-start;border:1px solid var(--border);border-radius:8px;padding:10px 12px;font-size:13px;background:var(--card);margin:12px 0}
+  .strip.ok{background:var(--ok-bg);color:var(--ok-fg);border-color:var(--ok-fg)}
+  .strip.danger{background:var(--danger-bg);color:var(--danger-fg);border-color:var(--danger-fg)}
+  .strip.warn{background:var(--warn-bg);color:var(--warn-fg);border-color:var(--warn-fg)}
+  .strip .tag{font-size:10px;font-weight:800;letter-spacing:.06em;text-transform:uppercase;border:1px solid currentColor;border-radius:4px;padding:1px 6px;flex:0 0 auto;margin-top:1px}
+  .strip .grow{flex:1}
+
+  .table-wrap{overflow-x:auto}
+  table{width:100%;border-collapse:collapse}
+  thead th{text-align:left;padding:8px 12px;border-bottom:1px solid var(--border);background:var(--surface);font-size:11px;font-weight:700;text-transform:uppercase;letter-spacing:.04em;color:var(--ink-muted);white-space:nowrap}
+  tbody td{padding:9px 12px;border-bottom:1px solid var(--border);font-size:12.5px;vertical-align:top}
+  tbody tr:last-child td{border-bottom:none}
+  tbody tr.sel{background:var(--muted);box-shadow:inset 3px 0 0 var(--primary)}
+  .cell-sub{display:block;font-size:11px;color:var(--ink-muted);margin-top:2px}
+
+  .btn{display:inline-flex;align-items:center;justify-content:center;gap:6px;min-height:34px;padding:0 11px;border-radius:8px;border:1px solid var(--border);background:var(--card);color:var(--ink);font-size:12.5px;font-weight:600;cursor:pointer;font-family:inherit;white-space:nowrap;text-decoration:none}
+  .btn.sm{min-height:30px;font-size:12px;padding:0 9px}
+  .btn.primary{background:var(--primary);border-color:var(--primary);color:var(--primary-fg)}
+  .btn.accent{background:var(--accent);border-color:var(--accent);color:var(--accent-fg)}
+  .btn.ghost{background:var(--surface)}
+  .btn.danger{background:var(--danger-bg);border-color:var(--danger-fg);color:var(--danger-fg)}
+  .btn[disabled]{opacity:.55;cursor:not-allowed}
+  .actions{display:flex;flex-wrap:wrap;gap:6px;align-items:center}
+
+  .pill{display:inline-block;border-radius:999px;padding:2px 9px;font-size:11px;font-weight:700;white-space:nowrap}
+  .pill.ok{background:var(--ok-bg);color:var(--ok-fg)}
+  .pill.warn{background:var(--warn-bg);color:var(--warn-fg)}
+  .pill.danger{background:var(--danger-bg);color:var(--danger-fg)}
+  .pill.neutral{background:var(--muted);color:var(--ink);border:1px dashed var(--border)}
+  .pills{display:flex;flex-wrap:wrap;gap:4px;align-items:center}
+
+  .panel-inline{border:1px solid var(--border);border-left:4px solid var(--accent);border-radius:10px;background:var(--surface);padding:12px;margin:12px 14px;display:grid;gap:10px}
+  .drawer{border-left:4px solid var(--primary);background:var(--surface);padding:14px 16px;border-top:1px solid var(--border)}
+  .drawer-head{display:flex;align-items:flex-start;justify-content:space-between;gap:10px;margin-bottom:10px;flex-wrap:wrap}
+  .drawer-head h4{margin:0;font-size:16px;font-weight:700}
+  .drawer h5{margin:14px 0 7px;font-size:12px;font-weight:700;text-transform:uppercase;letter-spacing:.04em;color:var(--ink-muted);display:flex;gap:6px;align-items:center;flex-wrap:wrap}
+  .drawer h5:first-child{margin-top:0}
+  .box{border:1px solid var(--border);border-radius:10px;background:var(--card);padding:9px 11px;font-size:12.5px}
+  .box.warn{background:var(--warn-bg);color:var(--warn-fg);border-color:var(--warn-fg)}
+  .box.ok{background:var(--ok-bg);color:var(--ok-fg);border-color:var(--ok-fg)}
+  .box.danger{background:var(--danger-bg);color:var(--danger-fg);border-color:var(--danger-fg)}
+  .inline-note{font-size:11.5px;color:var(--ink-muted);line-height:1.4}
+
+  .form-row{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}
+  @media (max-width:820px){.form-row{grid-template-columns:1fr}}
+  .field{display:flex;flex-direction:column;gap:4px;font-size:12.5px}
+  .field.full{grid-column:1 / -1}
+  .field label{font-size:11.5px;font-weight:700}
+  .field .req{color:var(--danger-fg)}
+  .field .hint{font-size:11px;color:var(--ink-muted);line-height:1.35}
+  .field .err{font-size:11.5px;color:var(--danger-fg);font-weight:700}
+  select.input{min-height:36px;display:flex;align-items:center;padding:0 10px;border:1px solid var(--border);border-radius:8px;background:var(--card);color:var(--ink);font-size:13.5px;font-family:inherit;width:100%}
+
+  .qr-card{border:1px solid var(--border);border-radius:12px;background:var(--card);padding:14px;display:grid;grid-template-columns:auto 1fr;gap:16px;align-items:center}
+  @media (max-width:720px){.qr-card{grid-template-columns:1fr;justify-items:center;text-align:center}}
+  .qr-box{background:#fff;padding:8px;border-radius:10px;border:1px solid var(--border);line-height:0}
+  .code-big{font-family:ui-monospace,Consolas,monospace;font-size:22px;font-weight:700;letter-spacing:.08em;margin:2px 0 4px}
+  .qr-copy{display:grid;gap:6px}
+  .qr-copy .label{font-size:11px;font-weight:700;text-transform:uppercase;letter-spacing:.04em;color:var(--ink-muted)}
+
+  .summary-box{border:1px solid var(--border);border-radius:10px;background:var(--surface);padding:10px 12px;display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px 14px;font-size:12.5px}
+  @media (max-width:700px){.summary-box{grid-template-columns:1fr}}
+  .summary-box .k{display:block;font-size:10.5px;font-weight:700;text-transform:uppercase;letter-spacing:.04em;color:var(--ink-muted)}
+  .queue-summary{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:8px}
+  @media (max-width:760px){.queue-summary{grid-template-columns:repeat(2,1fr)}}
+  .qmetric{border:1px solid var(--border);border-radius:10px;background:var(--card);padding:8px 10px;font-size:12px}
+  .qmetric .k{display:block;font-size:10.5px;font-weight:700;text-transform:uppercase;letter-spacing:.04em;color:var(--ink-muted)}
+  .qmetric .v{font-size:17px;font-weight:700;font-variant-numeric:tabular-nums}
+  .history{display:grid;gap:6px}
+  .history-item{border:1px solid var(--border);border-radius:8px;background:var(--card);padding:8px 10px;font-size:12.5px;display:flex;justify-content:space-between;gap:10px;flex-wrap:wrap}
+
+  .confirm{border:1px solid var(--border);border-radius:10px;background:var(--card);padding:11px 12px;display:grid;gap:9px}
+  .confirm.danger{border-color:var(--danger-fg)}
+  .confirm.warn{border-color:var(--warn-fg)}
+  .confirm .title{font-weight:700;font-size:13.5px}
+  .confirm .actions{justify-content:flex-end}
+
+  .empty{padding:30px 16px;text-align:center}
+  .empty .big{font-size:14px;font-weight:700}
+  .empty .small{font-size:12.5px;color:var(--ink-muted);margin-top:4px;max-width:62ch;margin-left:auto;margin-right:auto}
+  .empty .btn{margin-top:12px}
+  .skeleton{height:10px;border-radius:4px;background:var(--muted)}
+  .skeleton-card{border:1px solid var(--border);border-radius:10px;background:var(--card);padding:10px;display:grid;gap:7px}
+  .restricted{max-width:620px;margin:50px auto;background:var(--card);border:1px solid var(--border);border-radius:12px;padding:24px}
+  .restricted h2{margin:0 0 8px;font-size:19px}
+  .restricted p{font-size:13px;color:var(--ink-muted)}
+  .caption{max-width:1480px;margin:12px auto 28px;padding:10px 14px;font-size:12.5px;color:var(--ink);background:var(--card);border:1px solid var(--border);border-radius:10px;line-height:1.5}
+  .caption .ids{display:inline-block;margin-left:6px;font-family:ui-monospace,Consolas,monospace;font-size:11px;color:var(--primary);font-weight:700}
+  .caption-wrap{padding:0 14px}
+</style>
+</head>
+<body>
+<div class="review" role="group" aria-label="Estados del mockup web E03 telefonos de campo">
+  <b>Mockup E03 · Web teléfonos</b>
+  <button type="button" data-target="telefonos" aria-pressed="true">Teléfonos</button>
+  <button type="button" data-target="emparejar" aria-pressed="false">Emparejar</button>
+  <button type="button" data-target="codigo" aria-pressed="false">Código generado</button>
+  <button type="button" data-target="vinculado" aria-pressed="false">Vinculado</button>
+  <button type="button" data-target="publicar-otro" aria-pressed="false">Publicar otro viaje</button>
+  <button type="button" data-target="revocar" aria-pressed="false">Revocar con cola</button>
+  <button type="button" data-target="revocado" aria-pressed="false">Revocado</button>
+  <button type="button" data-target="descartar" aria-pressed="false">Descartar pendientes</button>
+  <button type="button" data-target="descarte-registrado" aria-pressed="false">Descarte registrado</button>
+  <button type="button" data-target="re-vinculado" aria-pressed="false">Re-vinculado</button>
+  <button type="button" data-target="sin-viajes" aria-pressed="false">Sin viajes publicados</button>
+  <button type="button" data-target="vacio" aria-pressed="false">Vacío</button>
+  <button type="button" data-target="cargando" aria-pressed="false">Cargando</button>
+  <button type="button" data-target="error" aria-pressed="false">Error</button>
+  <button type="button" data-target="sin-permiso" aria-pressed="false">Sin permiso</button>
+  <span class="spacer"></span>
+  <a href="entrega-movil.html">Ver app móvil</a>
+  <a href="entrega-web.html">Ver evidencia</a>
+  <button type="button" class="theme" id="theme-toggle" aria-pressed="false">Modo Noche</button>
+</div>
+<div id="root"></div>
+
+<script>
+function qrSvg(){
+  const size = 21;
+  const seed = [1,0,1,1,0,1,0,1,1,1,0,1,1,0,1,0,1,1,0,1,1, 0,1,0,1,1,0,1,0,0,1,1,0,1,1,1,0,1,0,1,0, 1,0,1,0,1,1,0,1,1,0,0,1,1,0,0,1,1,0,1,1,1, 0,1,1,1,0,0,1,0,1,1,0,1,1,1,0,1,1,1,0,1,0, 1,1,0,0,1,1,0,1,0,0,1,1,1,0,1,0,1,0,1,0,1, 0,0,1,1,0,1,1,0,1,1,1,0,1,1,0,1,1,0,0,1,0, 1,1,1,0,1,0,0,1,1,0,1,1,0,1,1,1,0,1,1,1,1, 0,1,0,1,1,1,0,1,0,1,0,1,1,0,0,1,0,1,0,0,1, 1,0,1,0,0,1,1,1,0,0,1,0,1,1,1,0,1,1,0,1,0, 1,1,0,1,1,0,0,1,1,1,0,1,0,0,1,1,0,1,1,0,1, 0,1,1,0,1,1,1,0,1,0,1,1,1,1,0,0,1,0,1,1,1, 1,0,0,1,0,0,1,1,0,1,1,0,0,1,1,0,1,0,0,1,0, 1,1,1,0,1,1,0,0,1,1,0,1,1,0,1,1,1,1,1,0,1, 0,0,1,1,0,1,1,0,1,0,1,0,1,1,0,0,1,0,1,1,0, 1,1,0,0,1,0,1,1,1,0,1,1,0,1,1,0,1,1,0,0,1, 0,1,0,1,1,1,0,1,0,1,1,0,1,0,0,1,1,0,1,1,1, 1,0,1,0,1,0,1,1,1,0,0,1,1,1,0,1,0,1,0,1,0, 0,1,1,1,0,1,0,0,1,1,1,0,1,0,1,1,0,1,1,0,1, 1,1,0,1,0,0,1,1,0,1,0,1,1,1,1,0,1,0,1,1,0, 1,0,1,1,1,1,0,1,1,0,1,0,0,1,0,1,1,1,0,0,1, 0,1,0,0,1,1,1,0,0,1,1,1,1,0,1,0,1,0,1,1,0];
+  const cells = [];
+  for (let y=0; y<size; y++) for (let x=0; x<size; x++) {
+    const v = seed[(y*size + x) % seed.length];
+    if (v) cells.push(`<rect x="${x}" y="${y}" width="1" height="1"/>`);
+  }
+  return `<svg viewBox="0 0 ${size} ${size}" width="156" height="156" role="img" aria-label="Código QR de emparejamiento para V-42"><g fill="#0F172A">${cells.join('')}</g></svg>`;
+}
+
+const PHONES = {
+  p1: { id:'p1', label:'Teléfono de campo 1 · Android · app 1.0.0', status:'vinculado', statusTone:'ok', trip:'V-42 · U-01 · en_curso', tripTone:'ok', lastSync:'17 dic 10:24:35 · hace 2 min', pending:3, pendingTone:'warn' },
+  p2: { id:'p2', label:'Teléfono de campo 2 · Android · app 1.0.0', status:'vinculado', statusTone:'ok', trip:'V-40 · U-02 · cerrado', tripTone:'neutral', lastSync:'17 dic 10:10:02 · hace 14 min', pending:0, pendingTone:'neutral' },
+  p3: { id:'p3', label:'Teléfono de campo 3 · Android · app 1.0.0', status:'revocado', statusTone:'danger', trip:'V-41 · U-03 · cerrado', tripTone:'neutral', lastSync:'16 dic 18:40:11', pending:2, pendingTone:'warn' }
+};
+
+function sidebar(){
+  return `<aside class="side" aria-label="Navegación principal">
+    <h2>Operación</h2>
+    <a class="nav" href="#">Despacho</a>
+    <a class="nav" href="#">Mapa en vivo</a>
+    <a class="nav active" href="#">Entregas</a>
+    <a class="nav" href="#">Combustible</a>
+    <a class="nav" href="#">Dispositivos</a>
+    <h2>Análisis</h2>
+    <a class="nav" href="#">Planeado contra real</a>
+    <a class="nav" href="#">Comparación histórica</a>
+    <div class="side-note">Los teléfonos de campo no son localizadores de Dispositivos: tienen credencial propia de E03, se emparejan con código temporal de un solo uso y nunca crean cuenta ni sesión de operador.</div>
+  </aside>`;
+}
+function topHeader(roleKey, crumb){
+  return `<header class="top">
+    <div class="top-left">
+      <button type="button" class="icon-btn focusable" id="toggle-side" aria-label="Alternar barra lateral">☰</button>
+      <div class="badge" aria-hidden="true">G</div>
+      <span class="brand">Geokontrol</span>
+      <span class="role-chip">${roleKey==='admin'?'Administrador':'Supervisor'}</span>
+      <span class="crumb">${crumb}</span>
+    </div>
+    <div class="top-right">
+      <a class="toplink" href="#">Despacho</a>
+      <a class="toplink" href="#">Mapa en vivo</a>
+      <a class="toplink" href="#">Combustible</a>
+      <a class="toplink" href="#">Análisis</a>
+      <a class="toplink" href="#">Dispositivos</a>
+      <a class="toplink active" href="#">Entregas</a>
+      <span>usuario: <b>${roleKey==='admin'?'r.ortega':'m.lopez'}</b></span>
+      <button type="button" class="btn sm focusable">Cerrar sesión</button>
+    </div>
+  </header>`;
+}
+function shell({roleKey, crumb, body}){
+  return `<div class="wrap"><div class="app" id="frame">
+    ${topHeader(roleKey||'supervisor', crumb)}
+    <div class="layout">${sidebar()}<main>${body}</main></div>
+  </div></div><div class="caption-wrap"><p class="caption" id="caption"></p></div>`;
+}
+function head(){
+  return `<div class="page-head">
+    <div><p class="eyebrow">Entregas</p><h1>Teléfonos de campo</h1><p>Empareja teléfonos con código temporal de un solo uso, publica viajes, revoca accesos y gestiona la cola pendiente.</p></div>
+    <div class="head-meta"><button type="button" class="btn focusable">Actualizar</button></div>
+  </div>`;
+}
+function tabs(){
+  return `<div class="tabs" role="tablist" aria-label="Secciones de Entregas">
+    <a class="tab" role="tab" aria-selected="false" href="javascript:void(0)">Evidencia</a>
+    <a class="tab" role="tab" aria-selected="false" href="javascript:void(0)">Mostrador sin teléfono</a>
+    <a class="tab active" role="tab" aria-selected="true" href="javascript:void(0)">Teléfonos</a>
+  </div>`;
+}
+function phonesTable(phones, selectedId){
+  return `<div class="table-wrap"><table aria-label="Teléfonos de campo emparejados">
+    <thead><tr>
+      <th scope="col">Teléfono</th><th scope="col">Estado</th><th scope="col">Viaje publicado</th><th scope="col">Última sincronización</th><th scope="col">Cola pendiente</th><th scope="col">Acciones</th>
+    </tr></thead>
+    <tbody>
+      ${phones.map(p => {
+        const revoked = p.status === 'revocado';
+        return `<tr class="${selectedId===p.id?'sel':''}" tabindex="0" role="button" aria-expanded="${selectedId===p.id}">
+          <td><b>${p.label}</b><span class="cell-sub">${p.id === 'p1' ? 'Etiqueta y modelo reportados por el dispositivo' : 'Identificado por el teléfono'}</span></td>
+          <td><span class="pill ${p.statusTone}">${p.status}</span></td>
+          <td>${p.trip ? `<span class="pill ${p.tripTone}">${p.trip}</span>` : '<span class="muted">Sin viaje publicado</span>'}</td>
+          <td class="tnum">${p.lastSync || 'sin dato'}</td>
+          <td><span class="pill ${p.pendingTone}">${p.pending} elementos</span></td>
+          <td><div class="actions">
+            <button type="button" class="btn sm focusable">Ver detalle</button>
+            ${revoked
+              ? `<button type="button" class="btn sm focusable">Re-vincular</button>`
+              : `<button type="button" class="btn sm danger focusable">Revocar teléfono</button>`}
+            <button type="button" class="btn sm focusable">Publicar otro viaje</button>
+          </div></td>
+        </tr>`;
+      }).join('')}
+    </tbody>
+  </table></div>`;
+}
+function pairingPanel(opts){
+  const o = opts || {};
+  if (o.noTrips){
+    return `<div class="panel-inline" aria-label="Emparejar teléfono y publicar viaje">
+      <div><b>Emparejar teléfono y publicar viaje</b><div class="inline-note">El código se emite para un solo viaje publicado (asignado o en curso).</div></div>
+      <div class="field full"><label for="pub-trip">Viaje publicado <span class="req">*</span></label><select class="input" id="pub-trip" disabled><option>Sin viajes publicados (asignados o en curso).</option></select>
+        <span class="hint">Programa o arma un viaje en Despacho y vuelve a intentar. <a href="javascript:void(0)" class="mono">Ir al despacho</a>.</span></div>
+      <div class="actions"><button type="button" class="btn primary focusable" disabled>Generar código de emparejamiento</button><button type="button" class="btn focusable">Cancelar</button><span class="inline-note">Sin viajes publicados.</span></div>
+    </div>`;
+  }
+  if (o.generated){
+    return `<div class="panel-inline" aria-label="Emparejar teléfono y publicar viaje">
+      <div><b>Emparejar teléfono y publicar viaje</b><div class="inline-note">Viaje seleccionado: <b>V-42 · U-01 · en_curso · 2 paradas · 4 pedidos</b>. El teléfono solo verá la hoja de ruta de ese viaje.</div></div>
+      <div class="qr-card">
+        <div class="qr-box">${qrSvg()}</div>
+        <div class="qr-copy">
+          <span class="label">Código de emparejamiento</span>
+          <div class="code-big">GK-7F3K-92</div>
+          <div class="pills"><span class="pill warn">pendiente de canje</span><span class="pill neutral">un solo uso</span></div>
+          <div class="inline-note"><b>Vigente hasta 10:42 (America/Mexico_City).</b> Código temporal de un solo uso. Se invalida al canjearlo o al expirar. El teléfono lo captura escaneando el QR o escribiendo el código; no hay cuenta ni contraseña de operador.</div>
+          <div class="inline-note">El QR se acompaña siempre del código en texto para captura manual. Vigencia y formato exactos los fija el contrato (GAP-E03-UX-10); los valores son ilustrativos.</div>
+        </div>
+      </div>
+      <div class="actions">
+        <button type="button" class="btn primary focusable">Actualizar</button>
+        <button type="button" class="btn focusable">Generar código nuevo</button>
+        <button type="button" class="btn ghost focusable">Cancelar</button>
+        <span class="inline-note">Al generar uno nuevo, el código anterior deja de servir (sujeto a confirmación del contrato).</span>
+      </div>
+    </div>`;
+  }
+  return `<div class="panel-inline" aria-label="Emparejar teléfono y publicar viaje">
+    <div><b>Emparejar teléfono y publicar viaje</b><div class="inline-note">El código se emite para un solo viaje publicado (asignado o en curso). El teléfono solo verá la hoja de ruta de ese viaje; no hay cuenta ni contraseña de operador.</div></div>
+    <div class="form-row">
+      <div class="field full"><label for="pub-trip">Viaje publicado <span class="req">*</span></label>
+        <select class="input" id="pub-trip">
+          <option selected>V-42 · U-01 · en_curso · 2 paradas · 4 pedidos</option>
+          <option>V-43 · U-04 · en_curso · 1 parada · 1 pedido</option>
+          <option>V-45 · U-06 · asignado · 2 paradas · 3 pedidos</option>
+        </select>
+        <span class="hint">Solo viajes asignados o en curso. El código temporal es de un solo uso y se invalida al canjear o expirar.</span>
+      </div>
+    </div>
+    <div class="actions"><button type="button" class="btn primary focusable">Generar código de emparejamiento</button><button type="button" class="btn ghost focusable">Cancelar</button></div>
+  </div>`;
+}
+function drawer(p, opts){
+  const o = opts || {};
+  const revoked = p.status === 'revocado';
+  const confirmRevoke = o.confirmRevoke ? `<div class="confirm danger">
+      <div class="title">¿Revocar este teléfono?</div>
+      <div>El acceso se corta al instante: toda lectura y sincronización se rechaza. La cola local (<b>${p.pending} elementos</b>) se conserva en el teléfono y no se borra. Para usarlo de nuevo, genera un código y re-vincúlalo.</div>
+      <div class="actions"><button type="button" class="btn ghost focusable">Cancelar</button><button type="button" class="btn danger focusable">Revocar teléfono</button></div>
+    </div>` : '';
+  const confirmDiscard = o.confirmDiscard ? `<div class="confirm warn">
+      <div class="title">Confirmar descarte explícito</div>
+      <div>Se descartarán <b>3 elementos</b> pendientes no sincronizables del teléfono de <b>V-42</b>. Se registrarán autor (<b>m.lopez</b>), hora del servidor (<b>17 dic 11:15</b>) y cantidad (<b>3</b>). Los elementos descartados no se sincronizarán. Esta acción no se puede deshacer.</div>
+      <div class="actions"><button type="button" class="btn ghost focusable">Cancelar</button><button type="button" class="btn primary focusable">Confirmar descarte</button></div>
+    </div>` : '';
+  const publishOther = o.publishOther ? `<div class="confirm" style="border-color:var(--accent)">
+      <div class="title">Publicar otro viaje a este teléfono</div>
+      <div>Al canjear el nuevo código, este teléfono mostrará únicamente la hoja de ruta del viaje nuevo; los eventos pendientes del viaje anterior se conservan en la cola local.</div>
+      <div class="field"><label for="other-trip">Viaje publicado <span class="req">*</span></label>
+        <select class="input" id="other-trip"><option>V-43 · U-04 · en_curso · 1 parada · 1 pedido</option><option>V-45 · U-06 · asignado · 2 paradas · 3 pedidos</option><option>V-42 · U-01 · en_curso · 2 paradas · 4 pedidos</option></select>
+        <span class="hint">Solo viajes asignados o en curso del mismo despliegue.</span>
+      </div>
+      <div class="actions"><button type="button" class="btn ghost focusable">Cancelar</button><button type="button" class="btn accent focusable">Generar código de emparejamiento</button></div>
+    </div>` : '';
+  const discardHistory = o.discardHistory ? `<h5>Descartes registrados <span class="pill neutral">solo lectura</span></h5>
+    <div class="history"><div class="history-item"><span><b>17 dic 11:15</b> · 3 elementos</span><span>Autor <span class="mono">m.lopez</span></span></div></div>` : '';
+  const reLinkedNote = o.reLinked ? `<div class="box ok" style="margin-bottom:10px"><b>Teléfono re-vinculado.</b> La cola de viajes de la misma unidad se sincroniza con la credencial nueva; el resto se conserva para re-vincular o descarte explícito.</div>` : '';
+  return `<div class="drawer" id="phone-drawer" aria-label="Ficha del teléfono">
+    <div class="drawer-head">
+      <div>
+        <h4>Teléfono · ${p.label}</h4>
+        <div class="pills" style="margin-top:6px">
+          <span class="pill ${p.statusTone}">${p.status}</span>
+          ${p.trip ? `<span class="pill ${p.tripTone}">${p.trip}</span>` : ''}
+          ${p.pending>0 ? `<span class="pill warn">cola pendiente ${p.pending} elementos</span>` : '<span class="pill neutral">sin cola pendiente</span>'}
+        </div>
+      </div>
+      <div class="actions">
+        ${revoked
+          ? `<button type="button" class="btn primary focusable">Generar código para re-vincular</button>`
+          : `<button type="button" class="btn danger focusable">Revocar teléfono</button>`}
+        <button type="button" class="btn focusable">Publicar otro viaje</button>
+        <button type="button" class="btn ghost focusable">Cerrar</button>
+      </div>
+    </div>
+    ${o.appliedStrip || ''}
+    ${reLinkedNote}
+    <h5>Teléfono y viaje</h5>
+    <div class="summary-box">
+      <div><span class="k">Teléfono</span><span class="v">${p.label}</span></div>
+      <div><span class="k">Estado</span><span class="v">${p.status}</span></div>
+      <div><span class="k">Viaje publicado</span><span class="v mono">${p.trip || 'Sin viaje publicado'}</span></div>
+      <div><span class="k">Última sincronización</span><span class="v tnum">${p.lastSync || 'sin dato'}</span></div>
+    </div>
+    <div class="inline-note" style="margin-top:7px">Solo el viaje publicado está autorizado en este teléfono. La identidad del operador sale del viaje y su corrección, nunca del teléfono. La última sincronización se muestra solo al supervisor. Etiqueta/modelo es asunto de contrato (pregunta 4 al dueño).</div>
+    <h5>Cola pendiente</h5>
+    <div class="queue-summary">
+      <div class="qmetric"><span class="k">Total pendiente</span><span class="v">${p.pending} elementos</span></div>
+      <div class="qmetric"><span class="k">Entregas</span><span class="v">1</span></div>
+      <div class="qmetric"><span class="k">GPS</span><span class="v">1</span></div>
+      <div class="qmetric"><span class="k">Cierre sugerido</span><span class="v">1</span></div>
+    </div>
+    <div class="box warn" style="margin-top:9px">Solo aquí se ve el conteo de la cola del teléfono; en <b>Evidencia</b> solo se muestra lo sincronizado. El desglose por tipo depende del contrato (<b>GAP-E03-UX-07</b>).</div>
+    <div class="actions" style="margin-top:9px">
+      <button type="button" class="btn danger focusable" ${p.pending===0?'disabled':''}>Descartar pendientes…</button>
+      <span class="inline-note">${p.pending===0 ? 'Sin cola pendiente.' : 'Exige confirmación explícita con autor, hora y cantidad.'}</span>
+    </div>
+    ${confirmDiscard}
+    ${discardHistory}
+    <h5>Revocación</h5>
+    ${revoked ? '<div class="box danger">Teléfono revocado. El acceso quedó cortado al instante; la cola local se conserva en el teléfono y no se borra. Para usarlo de nuevo, genera un código y re-vincúlalo; la re-vinculación no transfiere identidad ni crea sesión de operador.</div>' : confirmRevoke || '<div class="inline-note">Revocar corta lectura y sincronización al instante y conserva la cola local. <b>Reintentar</b>/<b>Actualizar</b> solo releen.</div>'}
+    ${publishOther}
+  </div>`;
+}
+function phonesScreen(opts){
+  const o = opts || {};
+  const phones = o.phones || [PHONES.p1, PHONES.p2, PHONES.p3];
+  const selected = o.selected ? phones.find(x=>x.id===o.selected) : null;
+  const counts = o.counts || '3 teléfonos · 2 vinculados · 1 con pendientes';
+  let body = `${head()}${tabs()}`;
+  body += `<div class="panel">
+    ${o.topStrip || ''}
+    <div class="panel-head">
+      <div><h3>Teléfonos</h3><div class="meta">${counts}</div></div>
+      <div class="actions"><button type="button" class="btn primary focusable">＋ Emparejar teléfono</button></div>
+    </div>
+    ${o.panel || ''}
+    ${o.empty
+      ? `<div class="empty"><div class="big">Sin teléfonos emparejados.</div><div class="small">Empareja un teléfono con un código temporal de un solo uso para publicar un viaje. El operador no necesita cuenta.</div><button type="button" class="btn primary focusable">＋ Emparejar teléfono</button></div>`
+      : `${phonesTable(phones, o.selected)}${selected ? drawer(selected, o) : ''}`}
+  </div>`;
+  if (o.after) body += o.after;
+  return shell({roleKey:'supervisor', crumb:'Supervisor › Entregas › Teléfonos', body});
+}
+
+const VIEWS = {
+  telefonos: () => phonesScreen({}),
+  emparejar: () => phonesScreen({panel: pairingPanel({})}),
+  codigo: () => phonesScreen({panel: pairingPanel({generated:true})}),
+  vinculado: () => phonesScreen({
+    topStrip:`<div class="strip ok" role="status"><span class="tag">Vinculado</span><span class="grow"><b>Teléfono vinculado a V-42 · 17 dic 10:31.</b> El código quedó inválido y la hoja de ruta de V-42 se publicó en el teléfono. La identidad del operador sigue saliendo del viaje.</span></div>`,
+    phones:[
+      { id:'p1', label:'Teléfono de campo 1 · Android · app 1.0.0', status:'vinculado', statusTone:'ok', trip:'V-42 · U-01 · en_curso', tripTone:'ok', lastSync:'sin dato', pending:0, pendingTone:'neutral' },
+      PHONES.p2, PHONES.p3
+    ],
+    counts:'3 teléfonos · 2 vinculados · 1 con pendientes'
+  }),
+  'publicar-otro': () => phonesScreen({selected:'p1', publishOther:true}),
+  revocar: () => phonesScreen({selected:'p1', confirmRevoke:true}),
+  revocado: () => phonesScreen({
+    topStrip:`<div class="strip ok" role="status"><span class="tag">Revocado</span><span class="grow"><b>Teléfono revocado por m.lopez · 17 dic 11:10.</b> El acceso quedó cortado al instante; la cola local (3 elementos) se conserva en el teléfono.</span></div>`,
+    phones:[{...PHONES.p1, status:'revocado', statusTone:'danger'}, PHONES.p2, PHONES.p3],
+    selected:'p1',
+    counts:'3 teléfonos · 1 vinculado · 2 con pendientes'
+  }),
+  descartar: () => phonesScreen({selected:'p1', confirmDiscard:true}),
+  'descarte-registrado': () => phonesScreen({
+    selected:'p1',
+    topStrip:`<div class="strip ok" role="status"><span class="tag">Descarte</span><span class="grow"><b>Descarte registrado: 3 elementos · autor m.lopez · 17 dic 11:15.</b> La cola pendiente quedó en 0 elementos.</span></div>`,
+    phones:[{...PHONES.p1, pending:0, pendingTone:'neutral'}, PHONES.p2, PHONES.p3],
+    discardHistory:true,
+    counts:'3 teléfonos · 2 vinculados · 0 con pendientes'
+  }),
+  're-vinculado': () => phonesScreen({
+    selected:'p1',
+    reLinked:true,
+    phones:[{...PHONES.p1, status:'vinculado', statusTone:'ok', lastSync:'17 dic 11:40:12 · hace 1 min', pending:1, pendingTone:'warn'}, PHONES.p2, PHONES.p3],
+    counts:'3 teléfonos · 2 vinculados · 1 con pendientes'
+  }),
+  'sin-viajes': () => phonesScreen({panel: pairingPanel({noTrips:true})}),
+  vacio: () => phonesScreen({empty:true, phones:[], counts:'0 teléfonos · 0 vinculados · 0 con pendientes'}),
+  cargando: () => {
+    const body = `${head()}${tabs()}
+      <div class="panel">
+        <div class="panel-head"><div><h3>Teléfonos</h3><div class="meta">—</div></div><div class="actions"><button type="button" class="btn primary focusable" disabled>＋ Emparejar teléfono</button></div></div>
+        <div style="padding:12px 14px;display:grid;gap:9px">
+          <div class="skeleton" style="width:36%"></div><div class="skeleton"></div><div class="skeleton"></div><div class="skeleton"></div>
+        </div>
+      </div>`;
+    return shell({roleKey:'supervisor', crumb:'Supervisor › Entregas › Teléfonos', body});
+  },
+  error: () => {
+    const body = `${head()}${tabs()}
+      <div class="panel"><div class="panel-body">
+        <div class="strip danger" role="alert" style="margin:0"><span class="tag">Error</span><span class="grow"><b>No se pudieron cargar los teléfonos.</b> Revisa la conexión e inténtalo de nuevo; se conserva la última lectura si existía.</span><button type="button" class="btn sm focusable">Reintentar</button></div>
+      </div></div>`;
+    return shell({roleKey:'supervisor', crumb:'Supervisor › Entregas › Teléfonos', body});
+  },
+  'sin-permiso': () => {
+    const body = `<div class="restricted">
+      <div class="pill warn" style="margin-bottom:10px">Acceso restringido</div>
+      <h2>Sin permiso para Teléfonos</h2>
+      <p><b>Entregas → Teléfonos</b> es exclusivo del rol <b>supervisor</b>. <b>vendedor</b> y <b>administrador</b> no ven <b>Entregas</b> y la URL directa redirige a <span class="mono">/mostrador</span> o <span class="mono">/admin/cuentas</span>; no se muestran teléfonos, códigos, QR ni colas pendientes.</p>
+      <p>El <b>dueño</b> solo ve <b>Evidencia</b> en solo lectura; si abre <span class="mono">/entregas/telefonos</span> o <span class="mono">/entregas/mostrador</span> se le redirige a <span class="mono">/entregas</span>. La API rechaza la administración de teléfonos a cualquier rol distinto de supervisor.</p>
+      <button type="button" class="btn primary focusable">Ir a Cuentas y roles</button>
+    </div>`;
+    return shell({roleKey:'admin', crumb:'Administrador › /entregas/telefonos → /admin/cuentas', body});
+  }
+};
+
+const CAPTIONS = {
+  telefonos: '<b>T1.</b> <b>Teléfonos</b> (solo supervisor): tabla con etiqueta/modelo/versión, estado (<b>vinculado</b> ok, <b>revocado</b> danger), <b>Viaje publicado</b>, <b>Última sincronización</b> (fecha local o <b>sin dato</b>) y <b>Cola pendiente</b> (elementos). Acciones <b>Ver detalle</b>, <b>Revocar teléfono</b>, <b>Publicar otro viaje</b>; botón <b>＋ Emparejar teléfono</b>. El dueño no ve esta pestaña. <span class="ids">E03-REQ-06..16, 55 · E03-UJ-1</span>',
+  emparejar: '<b>T2.</b> Panel en línea <b>Emparejar teléfono y publicar viaje</b>: <b>Viaje publicado *</b> solo con viajes <b>asignado</b> o <b>en_curso</b> (aquí <span class="mono">V-42 · U-01 · en_curso</span>); ayuda de un solo viaje autorizado y sin cuenta/contraseña de operador; <b>Generar código de emparejamiento</b> / <b>Cancelar</b>. <span class="ids">E03-REQ-06..08, 19..21 · E03-UJ-1</span>',
+  codigo: '<b>T3.</b> Código generado: código <b>GK-7F3K-92</b> en mono, QR con texto alternativo y código en texto para captura manual, <b>Vigente hasta 10:42 (America/Mexico_City)</b>, pill <b>pendiente de canje</b>, nota de un solo uso que se invalida al canjear o expirar; <b>Actualizar</b> relee, <b>Generar código nuevo</b> advierte que el anterior deja de servir y <b>Cancelar</b> cierra sin cambios. Vigencia/formato los fija el contrato. <span class="ids">E03-REQ-06..09, 55 · GAP-E03-UX-10</span>',
+  vinculado: '<b>T4.</b> Código canjeado por la app: franja <b>ok</b> <b>Teléfono vinculado a V-42 · 17 dic 10:31</b>; el código quedó inválido y la hoja de ruta de ese viaje se publicó en el teléfono; la fila muestra <b>vinculado</b>, viaje publicado y última sincronización <b>sin dato</b> hasta el primer contacto. <span class="ids">E03-REQ-08, 13, 20, 55 · E03-UJ-1</span>',
+  'publicar-otro': '<b>T5.</b> <b>Publicar otro viaje</b> desde la ficha: advierte que al canjear el nuevo código el teléfono mostrará únicamente la hoja del viaje nuevo y los eventos pendientes del viaje anterior se conservan en la cola local. Sin transferir identidad ni crear sesión. <span class="ids">E03-REQ-07, 08, 12, 15, 21</span>',
+  revocar: '<b>T6.</b> <b>Revocar teléfono</b> con cola pendiente: confirmación en línea que explica corte inmediato de lectura y sincronización y que la cola local (3 elementos) se conserva sin borrarse; <b>Cancelar</b> / <b>Revocar teléfono</b>. <span class="ids">E03-REQ-10, 11, 14 · E03-UJ-1</span>',
+  revocado: '<b>T7.</b> Teléfono revocado: franja <b>ok</b> con autor y hora (<b>m.lopez · 17 dic 11:10</b>), pill <b>revocado</b> (danger), <b>cola local conservada: 3 elementos</b>, y <b>Generar código para re-vincular</b>; la re-vinculación no transfiere identidad ni crea sesión de operador. <span class="ids">E03-REQ-10..12, 14, 15</span>',
+  descartar: '<b>T8.</b> Descarte explícito de pendientes no sincronizables: confirmación en línea con cantidad (3), autor (m.lopez), hora del servidor (17 dic 11:15) y aviso de que no se puede deshacer; <b>Confirmar descarte</b> / <b>Cancelar</b>. No existe descarte en la app ni descarte silencioso. <span class="ids">E03-REQ-16, 17 · GAP-E03-UX-07</span>',
+  'descarte-registrado': '<b>T9.</b> Descarte registrado: franja <b>ok</b> <b>Descarte registrado: 3 elementos · autor m.lopez · 17 dic 11:15.</b>, cola pendiente en <b>0 elementos</b> y sección <b>Descartes registrados</b> append-only con fecha, cantidad y autor; <b>Descartar pendientes…</b> queda deshabilitado. <span class="ids">E03-REQ-16, 17</span>',
+  're-vinculado': '<b>T10.</b> Teléfono re-vinculado con código nuevo: vuelve a <b>vinculado</b>; la cola de viajes de la misma unidad se sincroniza con la credencial nueva y el resto se conserva para re-vincular o descarte explícito; nada se borra en silencio. <span class="ids">E03-REQ-12..15 · E03-UJ-1</span>',
+  'sin-viajes': '<b>T11.</b> Emparejar sin viajes publicados: selector deshabilitado <b>Sin viajes publicados (asignados o en curso).</b> con <b>Ir al despacho</b> y botón <b>Generar código de emparejamiento</b> deshabilitado con razón <b>Sin viajes publicados.</b> No se inventan viajes. <span class="ids">E03-REQ-07, 81</span>',
+  vacio: '<b>T12.</b> Sin teléfonos emparejados: vacío explícito con explicación y <b>＋ Emparejar teléfono</b>; conteo <b>0 teléfonos</b>. <span class="ids">estado vacío · E03-REQ-06</span>',
+  cargando: '<b>T13.</b> Carga inicial: esqueletos y conteo <b>—</b>; barra lateral y pestañas operables; sin ceros provisionales. <span class="ids">estado carga inicial del sistema</span>',
+  error: '<b>T14.</b> Error al cargar teléfonos: franja <b>danger</b> (<span class="mono">role="alert"</span>) <b>No se pudieron cargar los teléfonos.</b> + <b>Reintentar</b>; conserva la última lectura si existía. Errores de acción equivalentes: <b>No se generó el código: &lt;motivo&gt;.</b>, <b>No se descartaron los pendientes: &lt;motivo&gt;.</b> <span class="ids">estado error</span>',
+  'sin-permiso': '<b>T15.</b> Sin permiso: <b>Teléfonos</b> es exclusivo de <b>supervisor</b>. <b>vendedor</b> y <b>administrador</b> no ven <b>Entregas</b> y la URL directa redirige a <span class="mono">/mostrador</span> o <span class="mono">/admin/cuentas</span>; el <b>dueño</b> solo ve <b>Evidencia</b> y es redirigido de <span class="mono">/entregas/telefonos</span> y <span class="mono">/entregas/mostrador</span> a <span class="mono">/entregas</span>. Sin contenido, códigos ni colas. <span class="ids">E03-REQ-86, 89..91 · AD-14</span>'
+};
+
+let current = 'telefonos';
+function render(key){
+  current = key;
+  document.getElementById('root').innerHTML = VIEWS[key]();
+  const cap = document.getElementById('caption');
+  if (cap) cap.innerHTML = CAPTIONS[key];
+  document.querySelectorAll('.review button[data-target]').forEach(b => b.setAttribute('aria-pressed', String(b.dataset.target === key)));
+  const frame = document.getElementById('frame');
+  const toggle = document.getElementById('toggle-side');
+  if (toggle && frame) toggle.addEventListener('click', () => frame.classList.toggle('collapsed'));
+  window.scrollTo({ top: 0 });
+}
+document.querySelectorAll('.review button[data-target]').forEach(b => b.addEventListener('click', () => render(b.dataset.target)));
+document.getElementById('theme-toggle').addEventListener('click', (event) => {
+  const night = document.documentElement.getAttribute('data-theme') === 'night';
+  document.documentElement.setAttribute('data-theme', night ? 'day' : 'night');
+  event.currentTarget.textContent = night ? 'Modo Noche' : 'Modo Día';
+  event.currentTarget.setAttribute('aria-pressed', String(!night));
+  render(current);
+});
+render('telefonos');
+</script>
+</body>
+</html>

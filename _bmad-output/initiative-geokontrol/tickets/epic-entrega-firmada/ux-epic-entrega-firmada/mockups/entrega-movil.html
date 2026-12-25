@@ -1,0 +1,751 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Geokontrol - E03 Entrega firmada / App móvil del operador</title>
+<style>
+  :root{
+    --surface:#F4F7FA; --card:#FFFFFF; --muted:#E6ECF2;
+    --ink:#0F172A; --ink-muted:#475569;
+    --primary:#0B4F8A; --primary-fg:#FFFFFF;
+    --accent:#0B6E6D; --accent-fg:#FFFFFF;
+    --route-deviation:#DC2626;
+    --border:#CBD5E1; --focus:#0B4F8A;
+    --ok-bg:#D1FAE5; --ok-fg:#065F46;
+    --warn-bg:#FEF3C7; --warn-fg:#78350F;
+    --danger-bg:#FEE2E2; --danger-fg:#991B1B;
+    --shadow:0 1px 0 rgba(15,23,42,.04);
+  }
+  [data-theme="night"]{
+    --surface:#0B121B; --card:#121C29; --muted:#192638;
+    --ink:#E8EEF5; --ink-muted:#9FB0C4;
+    --primary:#5AA9F0; --primary-fg:#091624;
+    --accent:#2EC4B6; --accent-fg:#081C1A;
+    --route-deviation:#F87171;
+    --border:#233246; --focus:#5AA9F0;
+    --ok-bg:#0E2E24; --ok-fg:#6EE7B7;
+    --warn-bg:#2B200B; --warn-fg:#FCD34D;
+    --danger-bg:#321318; --danger-fg:#FCA5A5;
+    --shadow:none;
+  }
+  *{box-sizing:border-box}
+  body{margin:0;background:#E9EEF4;color:var(--ink);
+    font-family:Inter,system-ui,"Segoe UI",sans-serif;font-size:14px;line-height:1.45}
+  [data-theme="night"] body{background:#060B12}
+  .tnum{font-variant-numeric:tabular-nums}
+  .mono{font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-weight:600;font-size:12.5px}
+  .muted{color:var(--ink-muted)}
+  button:focus-visible,.focusable:focus-visible{outline:2px solid var(--focus);outline-offset:2px;border-radius:8px}
+  .hidden{display:none !important}
+
+  /* review chrome */
+  .review{background:#0B121B;color:#D7E2EE;padding:8px 12px;display:flex;flex-wrap:wrap;gap:6px;align-items:center;position:sticky;top:0;z-index:60}
+  .review b{font-size:10.5px;letter-spacing:.08em;text-transform:uppercase;opacity:.7;margin-right:4px}
+  .review button{font:inherit;font-size:12px;cursor:pointer;border:1px solid #2B3A4C;background:#16222F;color:#D7E2EE;border-radius:6px;padding:4px 9px}
+  .review button[aria-pressed="true"]{background:#E8EEF5;color:#0B121B;border-color:#E8EEF5;font-weight:700}
+  .review .spacer{flex:1}
+  .review .theme{border-color:#3B5A78;background:#12222F}
+  .review a{color:#9CC7F5;font-size:12px;text-decoration:none;border-bottom:1px dotted #9CC7F5}
+
+  .wrap{max-width:920px;margin:18px auto 40px;padding:0 14px;display:flex;flex-direction:column;align-items:center}
+  .caption{max-width:900px;margin:16px auto 0;font-size:12.5px;color:var(--ink);background:var(--card);border:1px solid var(--border);border-radius:10px;padding:10px 12px;line-height:1.5}
+  .caption .ids{display:inline-block;margin-left:6px;font-family:ui-monospace,Consolas,monospace;font-size:11px;color:var(--primary);font-weight:700}
+
+  /* phone frame */
+  .phone{width:390px;max-width:100%;background:var(--surface);border:8px solid #1B2430;border-radius:34px;overflow:hidden;box-shadow:0 12px 30px rgba(15,23,42,.18);display:flex;flex-direction:column}
+  [data-theme="night"] .phone{border-color:#26364A;box-shadow:0 12px 30px rgba(0,0,0,.5)}
+  .statusbar{height:28px;background:var(--card);display:flex;align-items:center;justify-content:space-between;padding:0 16px;font-size:11px;font-weight:700;color:var(--ink);border-bottom:1px solid var(--border)}
+  .statusbar .cam{width:60px;height:16px;border-radius:999px;background:#1B2430}
+  [data-theme="night"] .statusbar .cam{background:#060B12}
+  .appbar{display:flex;align-items:center;gap:8px;padding:10px 14px;background:var(--card);border-bottom:1px solid var(--border);min-height:48px}
+  .appbar .back{background:transparent;border:1px solid var(--border);color:var(--ink);border-radius:8px;min-height:36px;padding:0 9px;font-size:12px;font-weight:700;cursor:pointer}
+  .appbar .title{font-size:15px;font-weight:700;letter-spacing:-.01em;flex:1;min-width:0}
+  .appbar .title small{display:block;font-size:11px;color:var(--ink-muted);font-weight:500}
+  .brand-badge{width:24px;height:24px;border-radius:8px;background:var(--primary);color:var(--primary-fg);display:grid;place-items:center;font-weight:800;font-size:12px;flex:0 0 auto}
+  .screen{padding:12px 14px 16px;display:flex;flex-direction:column;gap:10px;background:var(--surface);max-height:720px;overflow-y:auto}
+  .screen.center{align-items:stretch;justify-content:flex-start;padding-top:32px;min-height:620px}
+  .footbar{padding:10px 14px;border-top:1px solid var(--border);background:var(--card);display:flex;flex-direction:column;gap:8px}
+
+  .h1{font-size:20px;font-weight:700;letter-spacing:-.02em;margin:0}
+  .h2{font-size:14px;font-weight:700;margin:0}
+  .sub{margin:0;font-size:12.5px;color:var(--ink-muted)}
+  .tiny{font-size:11.5px;color:var(--ink-muted);line-height:1.4}
+  .card{background:var(--card);border:1px solid var(--border);border-radius:12px;padding:11px 12px;box-shadow:var(--shadow)}
+  .card.flat{box-shadow:none;background:var(--surface)}
+  .row{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap}
+  .row.tight{gap:6px}
+  .stack{display:flex;flex-direction:column;gap:8px}
+
+  .strip{display:flex;gap:9px;align-items:flex-start;border:1px solid var(--border);border-radius:8px;padding:8px 10px;font-size:12px;background:var(--card);line-height:1.4}
+  .strip.ok{background:var(--ok-bg);color:var(--ok-fg);border-color:var(--ok-fg)}
+  .strip.warn{background:var(--warn-bg);color:var(--warn-fg);border-color:var(--warn-fg)}
+  .strip.danger{background:var(--danger-bg);color:var(--danger-fg);border-color:var(--danger-fg)}
+  .strip .tag{font-size:9.5px;font-weight:800;letter-spacing:.06em;text-transform:uppercase;border:1px solid currentColor;border-radius:4px;padding:1px 5px;flex:0 0 auto;margin-top:1px}
+  .strip .grow{flex:1}
+
+  .btn{display:inline-flex;align-items:center;justify-content:center;gap:6px;min-height:44px;padding:0 12px;border-radius:8px;border:1px solid var(--border);background:var(--card);color:var(--ink);font-size:13px;font-weight:700;cursor:pointer;font-family:inherit;text-align:center}
+  .btn.primary{background:var(--primary);border-color:var(--primary);color:var(--primary-fg);min-height:48px}
+  .btn.accent{background:var(--accent);border-color:var(--accent);color:var(--accent-fg);min-height:48px}
+  .btn.ghost{background:var(--surface)}
+  .btn.sm{min-height:36px;font-size:12px;padding:0 9px}
+  .btn.block{width:100%}
+  .btn[disabled]{opacity:.55;cursor:not-allowed}
+
+  .pill{display:inline-block;border-radius:999px;padding:2px 9px;font-size:11px;font-weight:700;white-space:nowrap}
+  .pill.ok{background:var(--ok-bg);color:var(--ok-fg)}
+  .pill.warn{background:var(--warn-bg);color:var(--warn-fg)}
+  .pill.danger{background:var(--danger-bg);color:var(--danger-fg)}
+  .pill.neutral{background:var(--muted);color:var(--ink);border:1px dashed var(--border)}
+  .pills{display:flex;flex-wrap:wrap;gap:4px;align-items:center}
+
+  .field{display:flex;flex-direction:column;gap:4px}
+  .field label{font-size:11.5px;font-weight:700;color:var(--ink);letter-spacing:.01em}
+  .field label .req{color:var(--danger-fg)}
+  .input{min-height:44px;display:flex;align-items:center;padding:0 10px;border:1px solid var(--border);border-radius:8px;background:var(--card);color:var(--ink);font-size:13.5px;font-family:inherit}
+  .input.area{min-height:64px;align-items:flex-start;padding:9px 10px;line-height:1.35}
+  .input.invalid{border:2px solid var(--danger-fg);background:var(--danger-bg)}
+  .input.mono{font-family:ui-monospace,Consolas,monospace;letter-spacing:.06em}
+  .field .err{font-size:11.5px;color:var(--danger-fg);font-weight:700}
+  .field .hint{font-size:11px;color:var(--ink-muted);line-height:1.35}
+
+  .sigpad{border:2px dashed var(--border);border-radius:12px;background:var(--surface);min-height:120px;display:flex;flex-direction:column;align-items:center;justify-content:center;position:relative;overflow:hidden;touch-action:none}
+  .sigpad canvas{width:100%;height:150px;display:block;touch-action:none}
+  [data-theme="night"] .sigpad canvas{filter:invert(.88) hue-rotate(180deg)}
+  .sigpad .sig-state{position:absolute;left:8px;bottom:6px;font-size:10.5px;color:var(--ink-muted);background:var(--card);border:1px solid var(--border);border-radius:999px;padding:1px 7px}
+  .sigpad.preview{height:92px;padding:6px}
+  .sigpad.preview svg{width:100%;height:100%}
+  .sig-empty{color:var(--ink-muted);font-size:12.5px}
+
+  .stop{border:1px solid var(--border);border-radius:12px;background:var(--card);overflow:hidden}
+  .stop-head{display:flex;align-items:center;gap:8px;padding:9px 11px;border-bottom:1px solid var(--border);background:var(--surface)}
+  .stop-num{width:24px;height:24px;border-radius:999px;background:var(--primary);color:var(--primary-fg);display:grid;place-items:center;font-size:12px;font-weight:800;flex:0 0 auto}
+  .stop-body{padding:9px 11px;display:flex;flex-direction:column;gap:7px}
+  .order{border:1px solid var(--border);border-radius:8px;padding:8px 9px;background:var(--card);display:flex;flex-direction:column;gap:6px}
+  .order .top{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap}
+  .order .meta{font-size:11.5px;color:var(--ink-muted)}
+  .order-actions{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+
+  .queue-item{border:1px solid var(--border);border-radius:10px;background:var(--card);padding:9px 10px;display:flex;flex-direction:column;gap:5px}
+  .queue-item .top{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap}
+  .queue-item .ref{font-weight:700;font-size:13px}
+  .chips{display:flex;gap:6px;flex-wrap:wrap}
+  .chip{min-height:36px;padding:0 10px;border:1px solid var(--border);border-radius:999px;background:var(--card);color:var(--ink);font-size:12px;font-weight:700;display:inline-flex;align-items:center;cursor:pointer;font-family:inherit}
+  .chip[aria-pressed="true"]{background:var(--primary);border-color:var(--primary);color:var(--primary-fg)}
+
+  .qrbox{display:flex;flex-direction:column;align-items:center;gap:6px;padding:12px;background:var(--card);border:1px solid var(--border);border-radius:12px}
+  .qrbox .code{font-family:ui-monospace,Consolas,monospace;font-size:18px;font-weight:700;letter-spacing:.08em}
+  .progress{height:8px;border-radius:999px;background:var(--muted);overflow:hidden}
+  .progress > span{display:block;height:100%;background:var(--warn-fg);border-radius:999px}
+  .checkline{display:flex;gap:8px;align-items:flex-start;font-size:12.5px;line-height:1.35}
+  .checkline input{margin-top:2px;width:18px;height:18px;flex:0 0 auto;accent-color:var(--primary)}
+  .divider{height:1px;background:var(--border);margin:2px 0}
+  .linkbtn{background:none;border:0;padding:0;color:var(--primary);font:inherit;font-weight:700;cursor:pointer;text-decoration:underline}
+  .keyvals{display:grid;grid-template-columns:1fr 1fr;gap:6px 10px;font-size:12px}
+  .keyvals .k{color:var(--ink-muted);font-size:10.5px;font-weight:700;text-transform:uppercase;letter-spacing:.03em;display:block}
+  .keyvals .v{font-weight:600}
+</style>
+</head>
+<body>
+<div class="review" role="group" aria-label="Estados del mockup de la app movil E03">
+  <b>Mockup E03 · App móvil</b>
+  <button type="button" data-target="emparejar" aria-pressed="true">Emparejar</button>
+  <button type="button" data-target="sin-camara" aria-pressed="false">Sin cámara</button>
+  <button type="button" data-target="codigo-invalido" aria-pressed="false">Código inválido</button>
+  <button type="button" data-target="hoja-sin-senal" aria-pressed="false">Hoja sin señal</button>
+  <button type="button" data-target="hoja-conectada" aria-pressed="false">Hoja conectada</button>
+  <button type="button" data-target="captura" aria-pressed="false">Captura</button>
+  <button type="button" data-target="captura-bloqueada" aria-pressed="false">Captura bloqueada</button>
+  <button type="button" data-target="evento-guardado" aria-pressed="false">Evento inmutable</button>
+  <button type="button" data-target="parcial" aria-pressed="false">Parcial / no entregado</button>
+  <button type="button" data-target="sin-firma" aria-pressed="false">Cliente no firma</button>
+  <button type="button" data-target="cola" aria-pressed="false">Cola</button>
+  <button type="button" data-target="cola-llena" aria-pressed="false">Poco espacio</button>
+  <button type="button" data-target="gps-sin-permiso" aria-pressed="false">GPS sin permiso</button>
+  <button type="button" data-target="revocado" aria-pressed="false">Revocado</button>
+  <button type="button" data-target="viaje-cerrado" aria-pressed="false">Viaje cerrado</button>
+  <button type="button" data-target="sin-viaje" aria-pressed="false">Sin viaje</button>
+  <button type="button" data-target="cierre-sugerido" aria-pressed="false">Cierre sugerido</button>
+  <button type="button" data-target="cierre-encolado" aria-pressed="false">Cierre encolado</button>
+  <button type="button" data-target="cierre-aceptado" aria-pressed="false">Cierre aceptado</button>
+  <button type="button" data-target="cierre-compuerta" aria-pressed="false">Después compuerta</button>
+  <button type="button" data-target="cierre-sin-prueba" aria-pressed="false">Sin prueba</button>
+  <span class="spacer"></span>
+  <a href="entrega-web.html">Ver mockup web</a>
+  <a href="telefonos-web.html">Ver mockup teléfonos</a>
+  <button type="button" class="theme" id="theme-toggle" aria-pressed="false">Modo Noche</button>
+</div>
+<div id="root"></div>
+
+<script>
+const SIGNATURE_PATH = "M12 58 C28 18, 40 16, 46 40 C52 62, 62 58, 70 36 C76 20, 86 20, 88 42 C90 58, 102 58, 112 34 C120 14, 132 16, 130 40 C128 64, 142 60, 158 30 C168 12, 180 22, 178 44 C176 64, 196 58, 218 28";
+function signatureSvg(label){
+  return `<svg viewBox="0 0 230 80" role="img" aria-label="${label || 'Firma del cliente'}"><path d="${SIGNATURE_PATH}" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/></svg>`;
+}
+function qrSvg(){
+  const cells = [];
+  const size = 21;
+  const seed = [1,0,1,1,0,1,0,1,1,1,0,1,1,0,1,0,1,1,0,1,1, 0,1,0,1,1,0,1,0,0,1,1,0,1,1,1,0,1,0,1,0, 1,0,1,0,1,1,0,1,1,0,0,1,1,0,0,1,1,0,1,1,1, 0,1,1,1,0,0,1,0,1,1,0,1,1,1,0,1,1,1,0,1,0, 1,1,0,0,1,1,0,1,0,0,1,1,1,0,1,0,1,0,1,0,1, 0,0,1,1,0,1,1,0,1,1,1,0,1,1,0,1,1,0,0,1,0, 1,1,1,0,1,0,0,1,1,0,1,1,0,1,1,1,0,1,1,1,1, 0,1,0,1,1,1,0,1,0,1,0,1,1,0,0,1,0,1,0,0,1, 1,0,1,0,0,1,1,1,0,0,1,0,1,1,1,0,1,1,0,1,0, 1,1,0,1,1,0,0,1,1,1,0,1,0,0,1,1,0,1,1,0,1, 0,1,1,0,1,1,1,0,1,0,1,1,1,1,0,0,1,0,1,1,1, 1,0,0,1,0,0,1,1,0,1,1,0,0,1,1,0,1,0,0,1,0, 1,1,1,0,1,1,0,0,1,1,0,1,1,0,1,1,1,1,1,0,1, 0,0,1,1,0,1,1,0,1,0,1,0,1,1,0,0,1,0,1,1,0, 1,1,0,0,1,0,1,1,1,0,1,1,0,1,1,0,1,1,0,0,1, 0,1,0,1,1,1,0,1,0,1,1,0,1,0,0,1,1,0,1,1,1, 1,0,1,0,1,0,1,1,1,0,0,1,1,1,0,1,0,1,0,1,0, 0,1,1,1,0,1,0,0,1,1,1,0,1,0,1,1,0,1,1,0,1, 1,1,0,1,0,0,1,1,0,1,0,1,1,1,1,0,1,0,1,1,0, 1,0,1,1,1,1,0,1,1,0,1,0,0,1,0,1,1,1,0,0,1, 0,1,0,0,1,1,1,0,0,1,1,1,1,0,1,0,1,0,1,1,0];
+  for (let y=0; y<size; y++){
+    for (let x=0; x<size; x++){
+      const v = seed[(y*size + x) % seed.length];
+      if (!v) continue;
+      const finder = (x<7&&y<7)||(x>13&&y<7)||(x<7&&y>13);
+      cells.push(`<rect x="${x}" y="${y}" width="1" height="1"/>`);
+    }
+  }
+  return `<svg viewBox="0 0 ${size} ${size}" width="148" height="148" role="img" aria-label="Código QR de emparejamiento para V-42" style="background:#fff;padding:6px;border-radius:8px"><g fill="#0F172A">${cells.join('')}</g></svg>`;
+}
+
+function phone({title, sub, back, body, foot, center}){
+  return `<div class="wrap"><div class="phone">
+    <div class="statusbar"><span>10:24</span><span class="cam" aria-hidden="true"></span><span>▮▮▮ 4G 82%</span></div>
+    <div class="appbar">
+      ${back ? `<button type="button" class="back focusable">${back}</button>` : `<span class="brand-badge" aria-hidden="true">G</span>`}
+      <div class="title">${title}${sub ? `<small>${sub}</small>` : ''}</div>
+    </div>
+    <div class="screen ${center ? 'center' : ''}">${body}</div>
+    ${foot ? `<div class="footbar">${foot}</div>` : ''}
+  </div></div>`;
+}
+
+function connBar(kind){
+  if (kind === 'offline') return `<div class="strip warn" role="status"><span class="tag">Sin señal</span><span class="grow"><b>Sin señal · 7 pendientes</b><br>La hoja descargada sigue disponible. Nada se descarta.</span></div>`;
+  if (kind === 'online-pending') return `<div class="strip warn" role="status"><span class="tag">En línea</span><span class="grow"><b>Conectado · 3 pendientes</b><br>Sincronizando por lotes; puedes reintentar manualmente.</span></div>`;
+  return `<div class="strip ok" role="status"><span class="tag">En línea</span><span class="grow"><b>Conectado · cola al día</b><br>Los eventos y puntos ya sincronizados aparecen en Geokontrol.</span></div>`;
+}
+function gpsChip(kind){
+  if (kind === 'paused') return `<div class="card flat"><div class="row tight"><span class="pills"><span class="pill neutral">GPS en pausa</span></span><span class="tiny">Solo con viaje en curso</span></div></div>`;
+  if (kind === 'denied') return `<div class="card flat"><div class="row tight"><span class="pills"><span class="pill warn">GPS sin permiso</span></span><span class="tiny">La captura de entregas sigue funcionando</span></div></div>`;
+  return `<div class="card flat"><div class="row tight"><span class="pills"><span class="pill ok">GPS activo · respaldo</span></span><span class="tiny tnum">4 en cola · 60/300 s</span></div><div class="tiny">El GPS del teléfono es respaldo; nunca define presencia frente al localizador.</div></div>`;
+}
+
+function stopCard(num, name, address, orders, opts){
+  const o = opts || {};
+  return `<div class="stop">
+    <div class="stop-head"><span class="stop-num">${num}</span><div><div class="h2">${name}</div><div class="tiny">${address}</div></div></div>
+    <div class="stop-body">
+      ${orders.map(ord => `<div class="order">
+        <div class="top"><span class="mono">${ord.folio}</span><span class="pill ${ord.tone}">${ord.state}</span></div>
+        <div class="meta">${ord.meta || 'Cliente: Ferretería del Norte · Entrega en obra'}</div>
+        ${ord.action || ''}
+      </div>`).join('')}
+      ${o.note ? `<div class="tiny">${o.note}</div>` : ''}
+    </div>
+  </div>`;
+}
+
+function sheetBody({offline, closed, gpsKind, pendingCount}){
+  const disable = closed ? 'disabled' : '';
+  const cap = (folio, tone, state, hasAction) => ({
+    folio, tone, state,
+    action: hasAction ? `<div class="order-actions"><button type="button" class="btn primary sm focusable" ${disable}>Capturar entrega</button>${closed ? '<span class="tiny">Viaje en solo lectura</span>' : ''}</div>` : ''
+  });
+  return `
+    ${connBar(offline ? 'offline' : 'online')}
+    ${closed ? `<div class="strip warn" role="status"><span class="tag">Solo lectura</span><span class="grow"><b>Viaje cerrado · hoja de ruta de solo lectura.</b> No se capturan entregas nuevas, GPS ni cierre sugerido; los eventos pendientes se siguen sincronizando.</span></div>` : ''}
+    ${gpsChip(gpsKind)}
+    <div class="card">
+      <div class="row">
+        <div><div class="h2">V-42 · U-01 · JHM-2481-A</div><div class="tiny">Operador del viaje: Luis Ramírez · Ayudante: Juan Pérez</div></div>
+        <span class="pill ${closed ? 'neutral' : 'ok'}">${closed ? 'cerrado' : 'en_curso'}</span>
+      </div>
+      <div class="tiny" style="margin-top:6px">Solo este viaje está autorizado en este teléfono. La identidad del operador sale del viaje asignado, no del teléfono.</div>
+    </div>
+    ${stopCard(1, 'Ferretería del Norte', 'Av. Industria 120 · 2 pedidos', [
+      cap('ERP-10479', 'ok', 'Evento guardado · sincronizado', false),
+      cap('ERP-10480', 'warn', 'Evento guardado · pendiente', false)
+    ], {note:'ERP-10479 y ERP-10480 ya tienen su evento inmutable.'})}
+    ${stopCard(2, 'Obra San José', 'Camino a San José km 4 · 3 pedidos', [
+      cap('ERP-10482', 'neutral', 'Sin evento de entrega', true),
+      cap('ERP-10483', 'neutral', 'Sin evento de entrega', true),
+      cap('ERP-10484', 'neutral', 'Sin evento de entrega', false)
+    ], {note:'Solo los pedidos entregados tienen evento. Los pedidos no entregados o parciales conservan su estado de E01/E02; E03 no cambia estados.'})}
+    ${stopCard(3, 'Constructora Díaz', 'Blvd. del Valle 810 · 1 pedido', [
+      cap('ERP-10485', 'neutral', 'Sin evento de entrega', true)
+    ])}
+    ${stopCard(4, 'Gasolinera El Cruce', 'Parada especial sin pedidos', [], {note:'Parada de carga: no genera captura de entrega.'})}
+  `;
+}
+
+function hojaFoot(closed){
+  return `
+    <button type="button" class="btn block focusable">Cola y sincronización (7)</button>
+    ${closed
+      ? `<div class="tiny" style="text-align:center">El aviso de regreso al corralón se habilita con el viaje en curso.</div>`
+      : `<button type="button" class="btn accent block focusable">Señalar regreso al corralón</button>`}
+  `;
+}
+
+const VIEWS = {
+  emparejar: () => phone({
+    title:'Vincular este teléfono',
+    body:`
+      <div class="card" style="text-align:center">
+        <div class="brand-badge" style="margin:0 auto 8px;width:34px;height:34px;font-size:16px">G</div>
+        <h1 class="h1">Vincular este teléfono</h1>
+        <p class="sub" style="margin-top:6px">El supervisor genera un código temporal de un solo uso para un viaje publicado. No necesitas cuenta ni contraseña: este teléfono queda vinculado al viaje y la identidad del operador sale del viaje asignado.</p>
+      </div>
+      <button type="button" class="btn accent block focusable">Escanear QR</button>
+      <div class="row" style="justify-content:center"><span class="tiny">o</span></div>
+      <div class="field">
+        <label for="pair-code">Código de emparejamiento</label>
+        <div class="input mono" id="pair-code">GK-7F3K-92</div>
+        <span class="hint">Escríbelo tal como aparece en la pantalla del supervisor.</span>
+      </div>
+      <button type="button" class="btn primary block focusable">Vincular teléfono</button>
+      <p class="tiny" style="text-align:center">Sin usuario, sin contraseña, sin perfil de operador. La credencial es de este teléfono y no expira sola; el supervisor puede revocarla.</p>
+      <div class="divider"></div>
+      <p class="tiny" style="text-align:center">Código inválido, usado o expirado se rechaza sin emitir credencial.</p>
+    `
+  }),
+  'sin-camara': () => phone({
+    title:'Vincular este teléfono',
+    body:`
+      <div class="strip warn" role="alert"><span class="tag">Cámara</span><span class="grow"><b>Sin permiso de cámara.</b><br>Ingresa el código manualmente o abre Ajustes.</span></div>
+      <button type="button" class="btn block focusable">Abrir ajustes</button>
+      <button type="button" class="btn ghost block focusable">Escanear QR</button>
+      <div class="field">
+        <label for="pair-code-2">Código de emparejamiento</label>
+        <div class="input mono" id="pair-code-2">GK-7F3K-92</div>
+        <span class="hint">El campo manual siempre está disponible como alternativa.</span>
+      </div>
+      <button type="button" class="btn primary block focusable">Vincular teléfono</button>
+    `
+  }),
+  'codigo-invalido': () => phone({
+    title:'Vincular este teléfono',
+    body:`
+      <div class="field">
+        <label for="bad-code">Código de emparejamiento</label>
+        <div class="input mono invalid" id="bad-code" aria-invalid="true">GK-0000-00</div>
+      </div>
+      <div class="strip danger" role="alert"><span class="tag">Error</span><span class="grow"><b>Código inválido, usado o expirado.</b><br>Pide al supervisor un código nuevo. No se emitió credencial.</span></div>
+      <button type="button" class="btn primary block focusable">Vincular teléfono</button>
+      <p class="tiny">Sin conexión diría: <b>Sin conexión. El código se canjea cuando haya señal; no se emitió credencial.</b> con <b>Reintentar</b>.</p>
+    `
+  }),
+  'hoja-sin-senal': () => phone({
+    title:'Hoja de ruta · V-42',
+    sub:'Teléfono vinculado a V-42',
+    body: sheetBody({offline:true, gpsKind:'ok'}),
+    foot: hojaFoot(false)
+  }),
+  'hoja-conectada': () => phone({
+    title:'Hoja de ruta · V-42',
+    sub:'Teléfono vinculado a V-42',
+    body: sheetBody({offline:false, gpsKind:'ok'}),
+    foot: hojaFoot(false)
+  }),
+  captura: () => phone({
+    title:'Entrega · ERP-10482',
+    sub:'Parada 2 de 4 · Obra San José',
+    back:'Atrás',
+    body:`
+      <div class="tiny">Un evento por pedido. Si el cliente firma por varios pedidos de esta parada, puedes compartir la misma firma.</div>
+      <div class="field">
+        <label>Firma del cliente <span class="req">*</span></label>
+        <div class="sigpad" id="sigpad-wrap"><canvas id="sig-pad" width="330" height="150" aria-label="Firma del cliente"></canvas><span class="sig-state" id="sig-state">Firma vacía · traza con el dedo</span></div>
+        <div class="row tight">
+          <button type="button" class="btn sm ghost focusable" id="clear-sig">Borrar firma</button>
+          <button type="button" class="linkbtn focusable" id="no-sign-link">El cliente no firma</button>
+        </div>
+        <span class="hint">La firma se puede borrar y repetir solo mientras la captura no se guarda.</span>
+      </div>
+      <div class="field"><label for="rec-name">Nombre de quien recibe <span class="req">*</span></label><div class="input" id="rec-name">Ana Torres</div></div>
+      <div class="field"><label for="rec-role">Rol o parentesco (opcional)</label><div class="input" id="rec-role">Encargada de obra</div></div>
+      <div class="field"><label for="rec-note">Nota de recepción (opcional)</label><div class="input" id="rec-note">Recibió en portón principal</div></div>
+      <div class="field">
+        <label for="rec-miss">Nota de faltantes (opcional)</label>
+        <div class="input area" id="rec-miss">Falta 1 bulto de cemento de la partida 3.</div>
+        <span class="hint">Queda amarrada a la firma y al evento de entrega; no se guarda sin firma. Si no faltó mercancía, déjala vacía.</span>
+      </div>
+      <div class="card">
+        <div class="h2">Firma compartida en la parada</div>
+        <div class="tiny" style="margin:4px 0 8px">Se guardará un evento por cada pedido seleccionado; cada pedido conserva su propio evento, UUIDv7 y hora de captura.</div>
+        <label class="checkline"><input type="checkbox" checked> <span><span class="mono">ERP-10483</span> · Aplicar la misma firma y datos de recepción</span></label>
+        <div class="field" style="margin-top:6px"><label for="miss-83">Nota de faltantes para ERP-10483 (opcional)</label><div class="input" id="miss-83">Falta 1 bulto de cemento de la partida 3.</div></div>
+      </div>
+      <div class="strip warn" role="status"><span class="tag">Inmutable</span><span class="grow">Al guardar, la firma, el nombre, el rol o parentesco y la nota de faltantes quedan inmutables: no se podrán editar ni borrar (INV-16).</span></div>
+      <button type="button" class="btn primary block focusable">Guardar entrega</button>
+      <p class="tiny" style="text-align:center">Se registrará un evento por pedido con canal <b>campo</b>, tipo <b>firma</b>, hora de captura del dispositivo y UUIDv7 generado aquí.</p>
+    `,
+    foot:`<div class="tiny">Borrador editable. Si sales: <b>Hay una captura sin guardar.</b> La firma aún no guardada no forma parte de la cola.</div>`
+  }),
+  'captura-bloqueada': () => phone({
+    title:'Entrega · ERP-10482',
+    sub:'Parada 2 de 4 · Obra San José',
+    back:'Atrás',
+    body:`
+      <div class="field">
+        <label>Firma del cliente <span class="req">*</span></label>
+        <div class="sigpad" aria-invalid="true" style="border-color:var(--danger-fg);background:var(--danger-bg)"><span class="sig-empty">Firma vacía</span></div>
+        <span class="err">Falta la firma del cliente.</span>
+      </div>
+      <div class="field">
+        <label for="empty-name">Nombre de quien recibe <span class="req">*</span></label>
+        <div class="input invalid" id="empty-name" aria-invalid="true"></div>
+        <span class="err">Falta el nombre de quien recibe.</span>
+      </div>
+      <div class="field"><label for="role-empty">Rol o parentesco (opcional)</label><div class="input" id="role-empty"></div></div>
+      <div class="field"><label for="miss-empty">Nota de faltantes (opcional)</label><div class="input area" id="miss-empty"></div><span class="hint">Queda amarrada a la firma y al evento; no se guarda sin firma.</span></div>
+      <button type="button" class="btn primary block focusable" disabled>Guardar entrega</button>
+      <p class="tiny" style="text-align:center;color:var(--danger-fg);font-weight:700">Falta la firma del cliente y el nombre de quien recibe.</p>
+      <p class="tiny" style="text-align:center">No se guarda evento sin trazo y sin nombre. No hay acción de editar después de guardar.</p>
+    `
+  }),
+  'evento-guardado': () => phone({
+    title:'Evento de entrega · ERP-10482',
+    sub:'Guardado en este teléfono',
+    back:'Atrás',
+    body:`
+      <div class="strip warn" role="status"><span class="tag">Pendiente</span><span class="grow"><b>Evento guardado · pendiente.</b><br>Sin señal. Se sincronizará automáticamente o con Reintentar.</span></div>
+      <div class="card">
+        <div class="sigpad preview" aria-label="Firma de quien recibe de ERP-10482">${signatureSvg('Firma de quien recibe de ERP-10482')}</div>
+        <div class="keyvals" style="margin-top:10px">
+          <div><span class="k">Nombre de quien recibe</span><span class="v">Ana Torres</span></div>
+          <div><span class="k">Rol o parentesco</span><span class="v">Encargada de obra</span></div>
+          <div><span class="k">Nota</span><span class="v">Recibió en portón principal</span></div>
+          <div><span class="k">Nota de faltantes</span><span class="v">Falta 1 bulto de cemento de la partida 3.</span></div>
+        </div>
+      </div>
+      <div class="card flat">
+        <div class="keyvals">
+          <div><span class="k">Hora de captura</span><span class="v tnum">17 dic 10:24</span></div>
+          <div><span class="k">Canal</span><span class="v">campo</span></div>
+          <div><span class="k">Tipo de evidencia</span><span class="v">firma</span></div>
+          <div><span class="k">UUIDv7</span><span class="v mono" title="0193a7f2-4c1e-7a3b-9d2e-5f6a7b8c9d0e">0193…a7f2</span></div>
+        </div>
+      </div>
+      <div class="strip warn" role="status"><span class="tag">INV-16</span><span class="grow">Evento inmutable: una vez guardado no se edita ni se borra.</span></div>
+      <button type="button" class="btn ghost block focusable" disabled>Editar</button>
+      <p class="tiny" style="text-align:center">No existe acción de editar ni borrar. Si el envío falla de forma permanente, la fila queda en <b>error</b> con motivo y <b>Reintentar</b>.</p>
+      <div class="card flat">
+        <div class="h2">Misma firma en la parada</div>
+        <div class="tiny" style="margin-top:4px"><span class="mono">ERP-10483</span> también quedó con <b>Evento guardado · pendiente</b>, con su propio UUIDv7 y su nota de faltantes. <span class="mono">ERP-10484</span> sigue <b>Sin evento de entrega</b>.</div>
+      </div>
+    `,
+    foot:`<button type="button" class="btn primary block focusable">Volver a la parada</button>`
+  }),
+  parcial: () => phone({
+    title:'Parada 2 · Obra San José',
+    sub:'3 pedidos · 2 con evento',
+    back:'Atrás',
+    body:`
+      <div class="strip warn" role="status"><span class="tag">Sin señal</span><span class="grow"><b>Sin señal · 2 pendientes.</b><br>Los eventos guardados no se pierden.</span></div>
+      <div class="order"><div class="top"><span class="mono">ERP-10482</span><span class="pill warn">Evento guardado · pendiente</span></div><div class="meta">Firma compartida · Ana Torres · 10:24</div></div>
+      <div class="order"><div class="top"><span class="mono">ERP-10483</span><span class="pill warn">Evento guardado · pendiente</span></div><div class="meta">Firma compartida · Ana Torres · 10:24</div></div>
+      <div class="order"><div class="top"><span class="mono">ERP-10484</span><span class="pill neutral">Sin evento de entrega</span></div><div class="meta">No entregado / entrega parcial: no recibe evento.</div></div>
+      <div class="card">
+        <div class="h2">Entrega parcial sin cambiar estados</div>
+        <p class="tiny" style="margin-top:5px">Solo los pedidos entregados tienen evento. Los pedidos no entregados o parciales conservan su estado de E01/E02; E03 no cambia estados. No hay nota de faltantes suelta: la nota de faltantes va amarrada a la firma de cada evento.</p>
+      </div>
+      <button type="button" class="btn primary block focusable">Capturar entrega de otro pedido de la parada</button>
+      <p class="tiny">Los pedidos con evento ya no ofrecen <b>Capturar entrega</b>: un pedido admite un solo evento de entrega.</p>
+    `,
+    foot:`<button type="button" class="btn block focusable">Cola y sincronización (2)</button>`
+  }),
+  'sin-firma': () => phone({
+    title:'ERP-10482 · Cliente no firma',
+    sub:'Parada 2 de 4 · Obra San José',
+    back:'Atrás',
+    body:`
+      <div class="card" style="text-align:center;padding:18px 14px">
+        <div class="pill warn" style="margin-bottom:8px">Sin firma</div>
+        <h1 class="h1">El cliente no firmó este pedido</h1>
+        <p class="sub" style="margin-top:8px">Sin firma no se guarda evento de entrega para este pedido.</p>
+      </div>
+      <div class="strip warn" role="status"><span class="tag">Regla</span><span class="grow">No se crea nota de faltantes ni nota sustituta; el pedido conserva su estado de E01/E02. La incidencia o devolución se registra fuera de E03 (E01/E02).</span></div>
+      <div class="card flat">
+        <div class="h2">Qué no pasa</div>
+        <ul class="tiny" style="margin:6px 0 0;padding-left:18px">
+          <li>No se encola ningún evento para <span class="mono">ERP-10482</span>.</li>
+          <li>No se guarda una nota de faltantes sin firma.</li>
+          <li>El estado del pedido no cambia desde esta app.</li>
+        </ul>
+      </div>
+      <button type="button" class="btn primary block focusable">Volver a la parada</button>
+    `
+  }),
+  cola: () => phone({
+    title:'Cola y sincronización',
+    sub:'Sin señal · 7 pendientes · 1 error',
+    back:'Atrás',
+    body:`
+      ${connBar('offline')}
+      <button type="button" class="btn primary block focusable">Reintentar sincronización</button>
+      <div class="chips" role="group" aria-label="Filtrar cola por tipo">
+        <button type="button" class="chip" aria-pressed="true">Todo (8)</button>
+        <button type="button" class="chip" aria-pressed="false">Entregas (3)</button>
+        <button type="button" class="chip" aria-pressed="false">GPS (4)</button>
+        <button type="button" class="chip" aria-pressed="false">Cierre sugerido (1)</button>
+      </div>
+      <div class="queue-item"><div class="top"><div><span class="ref">Entrega · <span class="mono">ERP-10482</span></span><br><span class="tiny mono">UUIDv7 0193…a7f2 · 10:24</span></div><span class="pill warn">pendiente</span></div><div class="tiny">En cola · se reintenta al recuperar conexión.</div></div>
+      <div class="queue-item"><div class="top"><div><span class="ref">Entrega · <span class="mono">ERP-10483</span></span><br><span class="tiny mono">UUIDv7 0193…b8c1 · 10:24</span></div><span class="pill warn">pendiente</span></div><div class="tiny">En cola · se reintenta al recuperar conexión.</div></div>
+      <div class="queue-item"><div class="top"><div><span class="ref">Punto GPS · 10:20</span><br><span class="tiny mono">UUIDv7 0193…c9d0 · precisión 18 m · fix válido</span></div><span class="pill warn">pendiente</span></div><div class="tiny">Se envía con fuente <b>teléfono</b>; el normalizador de E05 lo guarda como respaldo.</div></div>
+      <div class="queue-item"><div class="top"><div><span class="ref">Punto GPS · 10:21</span><br><span class="tiny mono">UUIDv7 0193…d1e2 · precisión 140 m · se marcará no válida (&gt; 100 m)</span></div><span class="pill warn">pendiente</span></div><div class="tiny">Se envía igual; no mueve la posición viva ni las geocercas.</div></div>
+      <div class="queue-item"><div class="top"><div><span class="ref">Cierre sugerido · 10:22</span><br><span class="tiny mono">UUIDv7 0193…e3f4</span></div><span class="pill warn">pendiente</span></div><div class="tiny">Se evaluará contra la telemetría de E05 al sincronizar.</div></div>
+      <div class="queue-item" style="border-color:var(--danger-fg)"><div class="top"><div><span class="ref">Entrega · <span class="mono">ERP-10484</span></span><br><span class="tiny mono">UUIDv7 0193…f5a6 · 10:19</span></div><span class="pill danger">error</span></div><div class="tiny" style="color:var(--danger-fg);font-weight:700">Pedido cancelado o fuera de la parada.</div><div class="tiny">Se conserva en cola. No se descarta.</div><button type="button" class="btn sm focusable" style="align-self:flex-start">Reintentar</button></div>
+      <div class="queue-item"><div class="top"><div><span class="ref">Entrega · <span class="mono">ERP-10479</span></span><br><span class="tiny mono">UUIDv7 0193…1122 · 09:52</span></div><span class="pill ok">sincronizado</span></div><div class="tiny">Sincronizado 10:12. Se conserva visible en la cola.</div></div>
+      <div class="strip warn" role="status"><span class="tag">Regla</span><span class="grow">Nada se descarta automáticamente. Los pendientes se conservan hasta sincronizar o hasta el descarte explícito del supervisor en Geokontrol.</span></div>
+    `,
+    foot:`<div class="tiny" style="text-align:center">Reintento automático al recuperar conexión o al abrir la app con señal. El reintento no duplica: eventos por UUIDv7, puntos por llave del normalizador.</div>`
+  }),
+  'cola-llena': () => phone({
+    title:'Cola y sincronización',
+    sub:'Sin señal · 7 pendientes',
+    back:'Atrás',
+    body:`
+      ${connBar('offline')}
+      <div class="strip warn" role="alert"><span class="tag">Almacenamiento</span><span class="grow"><b>Queda poco espacio en este teléfono para la cola local.</b><br>Nada se borra automáticamente; sincroniza cuando haya señal.</span></div>
+      <div class="card">
+        <div class="row"><span class="h2">Almacenamiento de la cola</span><span class="mono tnum">86 % usado</span></div>
+        <div class="progress" style="margin-top:8px"><span style="width:86%"></span></div>
+        <div class="tiny" style="margin-top:6px">Porcentaje y umbral ilustrativos: los límites técnicos y la compresión los fija arquitectura. La app avisa antes de agotar el espacio.</div>
+      </div>
+      <button type="button" class="btn primary block focusable">Reintentar sincronización</button>
+      <div class="queue-item"><div class="top"><div><span class="ref">Entrega · <span class="mono">ERP-10482</span></span><br><span class="tiny mono">UUIDv7 0193…a7f2 · 10:24</span></div><span class="pill warn">pendiente</span></div></div>
+      <div class="queue-item"><div class="top"><div><span class="ref">Punto GPS · 10:21</span><br><span class="tiny mono">UUIDv7 0193…d1e2</span></div><span class="pill warn">pendiente</span></div></div>
+      <div class="card flat">
+        <div class="h2">Si el espacio se agota</div>
+        <p class="tiny" style="margin-top:5px">Sin espacio local para guardar. No se descartó nada; sincroniza la cola antes de continuar.</p>
+        <p class="tiny" style="margin-top:5px">El borrador de captura se conserva en pantalla; no se guarda a medias ni se borra lo existente.</p>
+      </div>
+    `
+  }),
+  'gps-sin-permiso': () => phone({
+    title:'Hoja de ruta · V-42',
+    sub:'Teléfono vinculado a V-42',
+    back:'Atrás',
+    body:`
+      ${connBar('online')}
+      ${gpsChip('denied')}
+      <div class="strip warn" role="alert"><span class="tag">Ubicación</span><span class="grow"><b>Permiso de ubicación requerido.</b><br>Sin permiso de ubicación no se capturan puntos GPS de respaldo. La captura de entregas sigue funcionando.</span></div>
+      <button type="button" class="btn block focusable">Abrir ajustes</button>
+      <div class="card flat">
+        <div class="h2">Detalle de GPS de respaldo</div>
+        <div class="tiny" style="margin-top:5px">Solo captura con el viaje <b>en_curso</b>, siempre como respaldo aunque la unidad tenga localizador. Cadencia de E05: <b>60 s en movimiento</b> y <b>300 s detenido</b>. Registra precisión en metros y marca de fix. Precisión &gt; 100 m: el servidor la guarda como no válida y no mueve la posición viva ni las geocercas. Nunca define presencia. Sin ETA, alertas ni OSRM en el dispositivo.</div>
+      </div>
+      ${stopCard(2, 'Obra San José', 'Camino a San José km 4 · 3 pedidos', [
+        {folio:'ERP-10482', tone:'neutral', state:'Sin evento de entrega', action:'<button type="button" class="btn primary sm focusable">Capturar entrega</button>'}
+      ])}
+    `,
+    foot:`<button type="button" class="btn block focusable">Cola y sincronización (2)</button>`
+  }),
+  revocado: () => phone({
+    title:'Hoja de ruta · V-42',
+    sub:'Acceso rechazado',
+    body:`
+      <div class="strip danger" role="alert"><span class="tag">Revocado</span><span class="grow"><b>Teléfono revocado por el supervisor.</b><br>La cola local se conserva: 7 pendientes no se borran.</span></div>
+      <div class="card">
+        <div class="h2">Qué sigue disponible</div>
+        <ul class="tiny" style="margin:6px 0 0;padding-left:18px">
+          <li>Los 7 elementos de la cola local permanecen en el teléfono; no se borra nada.</li>
+          <li>No hay lectura de hoja de ruta ni sincronización mientras dure la revocación.</li>
+          <li>Al re-vincular con un código válido se sincronizará la cola de viajes de la misma unidad; el resto se conserva para re-vincular o descarte explícito del supervisor.</li>
+        </ul>
+      </div>
+      <button type="button" class="btn primary block focusable">Vincular con código nuevo</button>
+      <div class="card flat">
+        <div class="row"><span class="h2">Cola conservada</span><span class="pill warn">7 pendientes</span></div>
+        <div class="tiny" style="margin-top:5px">Entregas: 2 · GPS: 4 · Cierre sugerido: 1. La app no ofrece descartar; el descarte es explícito del supervisor en Geokontrol.</div>
+      </div>
+    `
+  }),
+  'viaje-cerrado': () => phone({
+    title:'Hoja de ruta · V-42',
+    sub:'Viaje cerrado · solo lectura',
+    back:'Atrás',
+    body: sheetBody({offline:false, closed:true, gpsKind:'paused'}),
+    foot: hojaFoot(true)
+  }),
+  'sin-viaje': () => phone({
+    title:'Hoja de ruta',
+    body:`
+      <div class="card" style="text-align:center;padding:18px 14px">
+        <div class="pill neutral" style="margin-bottom:8px">Sin viaje publicado</div>
+        <h1 class="h1">Este teléfono no tiene un viaje publicado.</h1>
+        <p class="sub" style="margin-top:8px">Pide al supervisor un código de emparejamiento para tu viaje. La app solo muestra la hoja de ruta del viaje autorizado por el código vigente.</p>
+      </div>
+      <button type="button" class="btn primary block focusable">Vincular con código</button>
+      <p class="tiny" style="text-align:center">No hay historial de viajes ajenos ni selector de viajes.</p>
+    `
+  }),
+  'cierre-sugerido': () => phone({
+    title:'Señalar regreso al corralón',
+    sub:'V-42 · U-01 · en_curso',
+    back:'Atrás',
+    body:`
+      <div class="strip warn" role="status"><span class="tag">No cierra</span><span class="grow">Enviar la señal no cierra el viaje. El cierre lo confirma el supervisor en Geokontrol según E05.</span></div>
+      <div class="card">
+        <div class="h2">Señalar regreso al corralón</div>
+        <p class="tiny" style="margin:6px 0 0">Envía una señal para que el supervisor revise el cierre del viaje. Solo aplica con el viaje en curso y si la telemetría prueba que la unidad está en el corralón. La señal se encola sin conexión con UUIDv7 y hora de captura.</p>
+      </div>
+      <div class="card flat">
+        <div class="h2">Qué evalúa el servidor al sincronizar</div>
+        <ul class="tiny" style="margin:6px 0 0;padding-left:18px">
+          <li>Que el viaje esté <b>en_curso</b> y sea el viaje publicado en este teléfono.</li>
+          <li>Que la telemetría preferida de E05 pruebe la unidad dentro del corralón a esa hora.</li>
+          <li>Si la señal es antes de la compuerta, abre o mantiene <b>cierre_sugerido</b>; si es en o después, no lo abre.</li>
+        </ul>
+      </div>
+      <div class="row tight">
+        <button type="button" class="btn ghost focusable" style="flex:1">Cancelar</button>
+        <button type="button" class="btn accent focusable" style="flex:1">Señalar regreso</button>
+      </div>
+      <p class="tiny" style="text-align:center">La señal no escribe close_source, closed_by ni closed_at.</p>
+    `
+  }),
+  'cierre-encolado': () => phone({
+    title:'Hoja de ruta · V-42',
+    sub:'Cierre sugerido en cola',
+    back:'Atrás',
+    body:`
+      ${connBar('offline')}
+      ${gpsChip('ok')}
+      <div class="card">
+        <div class="row"><div><div class="h2">Cierre sugerido · pendiente</div><div class="tiny mono">UUIDv7 0193…e3f4 · 10:22</div></div><span class="pill warn">pendiente</span></div>
+        <div class="tiny" style="margin-top:6px">Se evaluará contra la telemetría de E05 al sincronizar. El viaje sigue en curso; la señal no cierra el viaje.</div>
+      </div>
+      <button type="button" class="btn accent block focusable" disabled>Señal de cierre pendiente</button>
+      <p class="tiny" style="text-align:center">Ya hay una señal de cierre sugerido en cola para este viaje. No se duplica con otro toque.</p>
+      <button type="button" class="btn block focusable">Cola y sincronización (8)</button>
+    `
+  }),
+  'cierre-aceptado': () => phone({
+    title:'Hoja de ruta · V-42',
+    sub:'Cierre sugerido · resultado',
+    back:'Atrás',
+    body:`
+      ${connBar('online')}
+      <div class="strip ok" role="status"><span class="tag">Aceptada</span><span class="grow"><b>Señal registrada: la unidad está en el corralón antes de la compuerta.</b><br>Se abrió o mantuvo cierre_sugerido; el viaje sigue en curso y el supervisor confirma el cierre.</span></div>
+      <div class="card">
+        <div class="row"><span class="h2">Estado del viaje</span><span class="pill ok">en_curso</span></div>
+        <div class="tiny" style="margin-top:5px">La acción del operador no cierra el viaje ni escribe close_source, closed_by o closed_at. El supervisor ve la alerta cierre_sugerido en el tablero de E05 y decide el cierre.</div>
+      </div>
+      <div class="card flat">
+        <div class="h2">Qué ve el supervisor</div>
+        <div class="tiny" style="margin-top:5px">Alerta <b>cierre_sugerido</b> con hora y dispositivo; puede confirmar el cierre o marcarla como falso positivo según E05.</div>
+      </div>
+      <button type="button" class="btn block focusable">Volver a la hoja de ruta</button>
+    `
+  }),
+  'cierre-compuerta': () => phone({
+    title:'Hoja de ruta · V-42',
+    sub:'Cierre sugerido · resultado',
+    back:'Atrás',
+    body:`
+      ${connBar('online')}
+      <div class="strip warn" role="status"><span class="tag">Compuerta</span><span class="grow"><b>La señal ocurrió en o después de la compuerta:</b><br>no se abre cierre_sugerido; el cierre sigue el camino de E05.</span></div>
+      <div class="card">
+        <div class="row"><span class="h2">Estado del viaje</span><span class="pill ok">en_curso</span></div>
+        <div class="tiny" style="margin-top:5px">La unidad está en el corralón, pero en o después de la compuerta de regreso. No se abrió la alerta cierre_sugerido; E05 mantiene su regla de cierre automático o manual del supervisor.</div>
+      </div>
+      <button type="button" class="btn block focusable">Volver a la hoja de ruta</button>
+    `
+  }),
+  'cierre-sin-prueba': () => phone({
+    title:'Hoja de ruta · V-42',
+    sub:'Cierre sugerido · resultado',
+    back:'Atrás',
+    body:`
+      ${connBar('online')}
+      <div class="strip warn" role="status"><span class="tag">Sin prueba</span><span class="grow"><b>La telemetría preferida de E05 no prueba que la unidad esté en el corralón a esa hora;</b><br>no se abrió cierre_sugerido. El viaje sigue en curso.</span></div>
+      <div class="card">
+        <div class="row"><span class="h2">Estado del viaje</span><span class="pill ok">en_curso</span></div>
+        <div class="tiny" style="margin-top:5px">El toque del operador no sustituye la prueba de telemetría ni define presencia. Si la señal del teléfono no fue válida, el supervisor conserva la decisión de cierre en Geokontrol.</div>
+      </div>
+      <div class="card flat">
+        <div class="tiny">Si el rechazo es por error permanente del servidor, el elemento queda en cola como <b>error</b> con motivo y <b>Reintentar</b>; no se descarta.</div>
+      </div>
+      <button type="button" class="btn block focusable">Volver a la hoja de ruta</button>
+    `
+  })
+};
+
+const CAPTIONS = {
+  emparejar: '<b>M1.</b> Emparejamiento sin cuenta ni sesión de operador: el código temporal de un solo uso y el QR los emite el supervisor para <b>un viaje publicado concreto</b>. El operador escanea el QR o escribe el código manualmente (<b>alternativa siempre disponible</b>) y la app canjea por credencial del dispositivo y descarga la hoja de ruta de ese único viaje (<b>INV-14, AD-5</b>). <span class="ids">E03-REQ-01..08, 13, 20, 21 · E03-UJ-1</span>',
+  'sin-camara': '<b>M2.</b> Sin permiso de cámara para leer el QR: aviso con <b>Abrir ajustes</b> y el campo de código manual sigue operativo; el emparejamiento no se bloquea. <span class="ids">E03-REQ-06, 66</span>',
+  'codigo-invalido': '<b>M3.</b> Código inválido, usado o expirado: se rechaza sin emitir credencial y se pide un código nuevo. Sin conexión el canje no se hace y dice que no se emitió credencial, con <b>Reintentar</b>. <span class="ids">E03-REQ-09, 08</span>',
+  'hoja-sin-senal': '<b>M4.</b> Hoja de ruta sin conexión del único viaje autorizado (<b>V-42</b>): paradas en secuencia, pedidos, folios ERP y datos de entrega; franja <b>Sin señal · 7 pendientes</b> con texto además de color; indicador <b>GPS activo · respaldo · 4 en cola</b> (60/300 s, respaldo, nunca presencia); sin ETA, alertas ni OSRM. <b>Capturar entrega</b> por pedido sin evento; pedidos ya guardados muestran su estado. <span class="ids">E03-REQ-19..21, 48, 56..58, 65, 66 · E03-UJ-1</span>',
+  'hoja-conectada': '<b>M5.</b> Hoja conectada con cola al día: los eventos y puntos ya sincronizados se reflejan en Geokontrol; la hoja conserva el mismo contenido y el botón <b>Señalar regreso al corralón</b> solo con el viaje <b>en_curso</b>. <span class="ids">E03-REQ-49..52, 55, 67 · E03-UJ-1</span>',
+  captura: '<b>M6.</b> Captura por pedido en borrador editable: <b>Firma del cliente *</b> en signature-pad (trazo borrable y repetible mientras no se guarda), <b>Nombre de quien recibe *</b>, rol/parentesco y nota opcionales, <b>Nota de faltantes</b> opcional amarrada a la firma, casilla de <b>firma compartida en la parada</b> con nota de faltantes opcional por pedido seleccionado, aviso <b>INV-16</b> y <b>Guardar entrega</b>. <span class="ids">E03-REQ-22..33, 38..40 · E03-UJ-1</span>',
+  'captura-bloqueada': '<b>M7.</b> Captura bloqueada sin trazo o sin nombre: el botón <b>Guardar entrega</b> está deshabilitado y la razón textual aparece bajo el botón y en cada campo. Sin firma o sin nombre no se guarda evento. <span class="ids">E03-REQ-23, 24, 28</span>',
+  'evento-guardado': '<b>M8.</b> Evento guardado inmutable en el dispositivo: <b>pendiente</b> sin señal con UUIDv7 y hora de captura, canal <b>campo</b>, tipo <b>firma</b>; sin botones de editar ni borrar y nota <b>INV-16</b>. La firma compartida creó un evento por pedido (<span class="mono">ERP-10483</span>) y el no seleccionado sigue sin evento. <span class="ids">E03-REQ-29..33, 38..42, 46, 47 · E03-UJ-1</span>',
+  parcial: '<b>M9.</b> Entrega parcial / pedido no entregado: solo los pedidos entregados tienen evento; los demás quedan <b>Sin evento de entrega</b> y conservan su estado de E01/E02; E03 no cambia estados y no crea nota de faltantes suelta. <span class="ids">E03-REQ-26, 27, 34..37 · E03-UJ-1</span>',
+  'sin-firma': '<b>M10.</b> Cliente que no firma: no se guarda evento para ese pedido, no hay nota de faltantes ni nota sustituta y no cambia el estado del pedido; la incidencia/devolución se registra fuera de E03 (pregunta 1 al dueño). <span class="ids">E03-REQ-28, 37</span>',
+  cola: '<b>M11.</b> Cola y sincronización: contador <b>Sin señal · 7 pendientes · 1 error</b>, chips por tipo, estado por elemento (<b>pendiente</b>, <b>sincronizado</b>, <b>error</b> con motivo legible), UUIDv7 por elemento, <b>Reintentar sincronización</b> global y <b>Reintentar</b> por error; punto GPS con precisión 140 m se envía y el normalizador lo marcará no válido; cierre sugerido en cola; nada se descarta y no hay botón de descarte en la app. <span class="ids">E03-REQ-46..53, 59..64 · E03-UJ-1, E03-UJ-5</span>',
+  'cola-llena': '<b>M12.</b> Aviso de almacenamiento antes de agotar el espacio (porcentaje y umbral ilustrativos; los fija arquitectura): nada se borra automáticamente y sin espacio no se guarda a medias ni se descarta lo existente; el borrador se conserva. <span class="ids">E03-REQ-17, 18</span>',
+  'gps-sin-permiso': '<b>M13.</b> Sin permiso de ubicación: aviso con <b>Abrir ajustes</b>; la captura de entrega sigue funcionando. Detalle de GPS: solo con viaje <b>en_curso</b>, siempre respaldo, cadencia 60/300 s de E05, precisión y fix, precisión &gt; 100 m no válida en servidor, nunca define presencia, sin ETA/alertas/OSRM. <span class="ids">E03-REQ-56..66</span>',
+  revocado: '<b>M14.</b> Teléfono revocado por el supervisor: acceso cortado al instante y cola local conservada <b>7 pendientes no se borran</b>; <b>Vincular con código nuevo</b>; al re-vincular se sincroniza la cola de viajes de la misma unidad y el resto se conserva para re-vincular o descarte explícito del supervisor. <span class="ids">E03-REQ-10..15 · AD-5</span>',
+  'viaje-cerrado': '<b>M15.</b> Viaje cerrado: hoja de ruta en solo lectura, sin captura nueva, GPS en pausa y sin cierre sugerido; los eventos guardados y pendientes se siguen sincronizando. <span class="ids">E03-REQ-30, 31, 56, 67, 68</span>',
+  'sin-viaje': '<b>M16.</b> Sin viaje publicado: no hay hoja de ruta ni viajes ajenos; solo se muestra el viaje autorizado por el código vigente. <span class="ids">E03-REQ-21, 02, 05</span>',
+  'cierre-sugerido': '<b>M17.</b> Cierre sugerido en viaje <b>en_curso</b> publicado: confirmación que aclara que <b>no cierra el viaje</b>; se encola con UUIDv7 y hora si no hay señal; el servidor solo acepta si el viaje está en curso, es el publicado y la telemetría preferida de E05 prueba corralón antes de la compuerta; el supervisor confirma el cierre en web. <span class="ids">E03-REQ-67..71, 74 · E03-UJ-5</span>',
+  'cierre-encolado': '<b>M18.</b> Señal de cierre sugerido encolada sin conexión: elemento <b>Cierre sugerido · pendiente</b> con UUIDv7 y hora; el botón queda deshabilitado mientras hay una señal pendiente para el viaje; no cierra el viaje. <span class="ids">E03-REQ-73, 71</span>',
+  'cierre-aceptado': '<b>M19.</b> Señal aceptada antes de la compuerta: se abrió o mantuvo <b>cierre_sugerido</b>; el viaje sigue <b>en_curso</b> y el supervisor confirma el cierre en apps/web según E05. La app nunca cierra ni escribe close_source, closed_by o closed_at. <span class="ids">E03-REQ-69..71, 74</span>',
+  'cierre-compuerta': '<b>M20.</b> Señal en o después de la compuerta: no se abre <b>cierre_sugerido</b>; el cierre sigue el camino de E05. <span class="ids">E03-REQ-72, 74</span>',
+  'cierre-sin-prueba': '<b>M21.</b> Señal sin prueba de telemetría preferida de E05 en corralón: no se abre <b>cierre_sugerido</b>; el toque no sustituye la prueba ni define presencia. Error permanente queda en cola con motivo y <b>Reintentar</b>. <span class="ids">E03-REQ-68, 69, 53</span>'
+};
+
+let current = 'emparejar';
+function wireSignature(){
+  const canvas = document.getElementById('sig-pad');
+  const state = document.getElementById('sig-state');
+  const clear = document.getElementById('clear-sig');
+  if (!canvas) return;
+  const ctx = canvas.getContext('2d');
+  const scale = canvas.width / canvas.clientWidth || 1;
+  ctx.lineWidth = 2.6;
+  ctx.lineCap = 'round';
+  ctx.lineJoin = 'round';
+  ctx.strokeStyle = getComputedStyle(document.body).color;
+  let drawing = false;
+  let hasStroke = false;
+  function pos(e){
+    const r = canvas.getBoundingClientRect();
+    return [(e.clientX - r.left) * (canvas.width / r.width), (e.clientY - r.top) * (canvas.height / r.height)];
+  }
+  function start(e){
+    drawing = true;
+    hasStroke = true;
+    const [x,y] = pos(e);
+    ctx.beginPath(); ctx.moveTo(x,y);
+    state.textContent = 'Firma capturada';
+    e.preventDefault();
+  }
+  function move(e){
+    if (!drawing) return;
+    const [x,y] = pos(e);
+    ctx.lineTo(x,y); ctx.stroke();
+    e.preventDefault();
+  }
+  function end(){ drawing = false; }
+  canvas.addEventListener('pointerdown', start);
+  canvas.addEventListener('pointermove', move);
+  window.addEventListener('pointerup', end);
+  canvas.addEventListener('pointerleave', end);
+  if (clear) clear.addEventListener('click', () => {
+    ctx.clearRect(0, 0, canvas.width, canvas.height);
+    hasStroke = false;
+    state.textContent = 'Firma vacía · traza con el dedo';
+  });
+}
+function render(key){
+  current = key;
+  document.getElementById('root').innerHTML = VIEWS[key]() + '<p class="caption">' + CAPTIONS[key] + '</p>';
+  document.querySelectorAll('.review button[data-target]').forEach(b => b.setAttribute('aria-pressed', String(b.dataset.target === key)));
+  wireSignature();
+  window.scrollTo({ top: 0 });
+}
+document.querySelectorAll('.review button[data-target]').forEach(b => b.addEventListener('click', () => render(b.dataset.target)));
+document.getElementById('theme-toggle').addEventListener('click', (event) => {
+  const night = document.documentElement.getAttribute('data-theme') === 'night';
+  document.documentElement.setAttribute('data-theme', night ? 'day' : 'night');
+  event.currentTarget.textContent = night ? 'Modo Noche' : 'Modo Día';
+  event.currentTarget.setAttribute('aria-pressed', String(!night));
+  render(current);
+});
+render('emparejar');
+</script>
+</body>
+</html>

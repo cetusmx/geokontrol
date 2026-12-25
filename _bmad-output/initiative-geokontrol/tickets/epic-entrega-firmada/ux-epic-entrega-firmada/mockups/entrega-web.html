@@ -1,0 +1,807 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Geokontrol - E03 Entrega firmada / Evidencia, mostrador y tripulación</title>
+<style>
+  :root{
+    --surface:#F4F7FA; --card:#FFFFFF; --muted:#E6ECF2;
+    --ink:#0F172A; --ink-muted:#475569;
+    --primary:#0B4F8A; --primary-fg:#FFFFFF;
+    --accent:#0B6E6D; --accent-fg:#FFFFFF;
+    --route-deviation:#DC2626;
+    --border:#CBD5E1; --focus:#0B4F8A;
+    --ok-bg:#D1FAE5; --ok-fg:#065F46;
+    --warn-bg:#FEF3C7; --warn-fg:#78350F;
+    --danger-bg:#FEE2E2; --danger-fg:#991B1B;
+    --shadow:0 1px 0 rgba(15,23,42,.04);
+  }
+  [data-theme="night"]{
+    --surface:#0B121B; --card:#121C29; --muted:#192638;
+    --ink:#E8EEF5; --ink-muted:#9FB0C4;
+    --primary:#5AA9F0; --primary-fg:#091624;
+    --accent:#2EC4B6; --accent-fg:#081C1A;
+    --route-deviation:#F87171;
+    --border:#233246; --focus:#5AA9F0;
+    --ok-bg:#0E2E24; --ok-fg:#6EE7B7;
+    --warn-bg:#2B200B; --warn-fg:#FCD34D;
+    --danger-bg:#321318; --danger-fg:#FCA5A5;
+    --shadow:none;
+  }
+  *{box-sizing:border-box}
+  body{margin:0;background:var(--surface);color:var(--ink);
+    font-family:Inter,system-ui,"Segoe UI",sans-serif;font-size:14px;line-height:1.45}
+  .tnum{font-variant-numeric:tabular-nums}
+  .mono{font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-weight:600;font-size:12.5px}
+  .muted{color:var(--ink-muted)}
+  button:focus-visible,.focusable:focus-visible,.link:focus-visible{outline:2px solid var(--focus);outline-offset:1px;border-radius:8px}
+  .hidden{display:none !important}
+
+  .review{background:#0B121B;color:#D7E2EE;padding:8px 12px;display:flex;flex-wrap:wrap;gap:6px;align-items:center;position:sticky;top:0;z-index:60}
+  .review b{font-size:10.5px;letter-spacing:.08em;text-transform:uppercase;opacity:.7;margin-right:4px}
+  .review button{font:inherit;font-size:12px;cursor:pointer;border:1px solid #2B3A4C;background:#16222F;color:#D7E2EE;border-radius:6px;padding:4px 9px}
+  .review button[aria-pressed="true"]{background:#E8EEF5;color:#0B121B;border-color:#E8EEF5;font-weight:700}
+  .review .spacer{flex:1}
+  .review .theme{border-color:#3B5A78;background:#12222F}
+  .review a{color:#9CC7F5;font-size:12px;text-decoration:none;border-bottom:1px dotted #9CC7F5}
+
+  .wrap{max-width:1480px;margin:0 auto}
+  .app{min-height:calc(100vh - 38px);display:flex;flex-direction:column;background:var(--surface);border:1px solid var(--border);border-radius:0 0 12px 12px;overflow:hidden}
+  header.top{height:52px;flex:0 0 52px;display:flex;align-items:center;justify-content:space-between;gap:12px;
+    background:var(--card);border-bottom:1px solid var(--border);padding:0 16px}
+  .top-left{display:flex;align-items:center;gap:10px;min-width:0}
+  .icon-btn{width:32px;height:32px;border:1px solid var(--border);background:var(--card);color:var(--ink);
+    border-radius:8px;cursor:pointer;font-size:12px}
+  .badge{width:26px;height:26px;border-radius:8px;background:var(--primary);color:var(--primary-fg);
+    display:grid;place-items:center;font-weight:800;font-size:13px}
+  .brand{font-weight:700;font-size:15px;letter-spacing:-.01em}
+  .crumb{font-size:12.5px;color:var(--ink-muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .role-chip{background:var(--muted);color:var(--ink);border-radius:999px;padding:2px 10px;font-size:11px;
+    font-weight:700;text-transform:uppercase;letter-spacing:.04em;white-space:nowrap}
+  .top-right{display:flex;align-items:center;gap:10px;font-size:12.5px;color:var(--ink-muted);white-space:nowrap}
+  .top-right b{color:var(--ink);font-family:ui-monospace,Consolas,monospace;font-weight:600}
+  .top-right .toplink{border:1px solid var(--border);background:var(--card);color:var(--ink);border-radius:8px;padding:4px 8px;font-size:12px;font-weight:600;text-decoration:none}
+  .top-right .toplink.active{border-color:var(--primary);background:var(--muted)}
+
+  .layout{display:flex;flex:1;min-height:0}
+  aside.side{width:205px;flex:0 0 205px;background:var(--card);border-right:1px solid var(--border);padding:14px 10px;
+    display:flex;flex-direction:column;gap:2px;transition:flex-basis .15s ease,width .15s ease,padding .15s ease}
+  .app.collapsed aside.side{width:0;flex-basis:0;padding:0;overflow:hidden;border-right:0}
+  .side h2{margin:8px 0 6px 10px;font-size:11px;text-transform:uppercase;letter-spacing:.04em;color:var(--ink-muted)}
+  .side h2:first-child{margin-top:0}
+  .nav{display:flex;align-items:center;gap:7px;padding:8px 10px;border-radius:8px;font-size:13.5px;font-weight:600;color:var(--ink);text-decoration:none}
+  .nav.child{padding-left:20px;font-size:13px}
+  .nav.active{background:var(--muted);color:var(--primary);box-shadow:inset 3px 0 0 var(--primary)}
+  .side-note{margin-top:auto;border:1px solid var(--border);background:var(--surface);border-radius:8px;
+    padding:10px;font-size:11.5px;color:var(--ink-muted);line-height:1.35}
+  main{flex:1;min-width:0;padding:16px 20px 26px}
+
+  .page-head{display:flex;align-items:flex-start;justify-content:space-between;gap:16px;flex-wrap:wrap}
+  .eyebrow{margin:0 0 2px;font-size:11px;font-weight:700;text-transform:uppercase;letter-spacing:.05em;color:var(--ink-muted)}
+  .page-head h1{margin:0;font-size:22px;font-weight:700;letter-spacing:-.02em}
+  .page-head p{margin:3px 0 0;font-size:13px;color:var(--ink-muted);max-width:92ch}
+  .head-meta{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+
+  .panel{background:var(--card);border:1px solid var(--border);border-radius:12px;overflow:hidden;box-shadow:var(--shadow)}
+  .panel + .panel{margin-top:12px}
+  .panel-head{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:10px 14px;border-bottom:1px solid var(--border);flex-wrap:wrap}
+  .panel-head h3{margin:0;font-size:15px;font-weight:700}
+  .panel-tools{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+  .meta{font-size:12.5px;color:var(--ink-muted);font-variant-numeric:tabular-nums}
+  .panel-note{padding:9px 14px;border-bottom:1px solid var(--border);background:var(--surface);font-size:12px;color:var(--ink-muted)}
+  .panel-body{padding:14px}
+
+  .strip{display:flex;gap:10px;align-items:flex-start;border:1px solid var(--border);border-radius:8px;padding:10px 12px;font-size:13px;background:var(--card);margin:0 0 12px}
+  .strip.ok{background:var(--ok-bg);color:var(--ok-fg);border-color:var(--ok-fg)}
+  .strip.danger{background:var(--danger-bg);color:var(--danger-fg);border-color:var(--danger-fg)}
+  .strip.warn{background:var(--warn-bg);color:var(--warn-fg);border-color:var(--warn-fg)}
+  .strip .tag{font-size:10px;font-weight:800;letter-spacing:.06em;text-transform:uppercase;border:1px solid currentColor;border-radius:4px;padding:1px 6px;flex:0 0 auto;margin-top:1px}
+  .strip .grow{flex:1}
+
+  .tabs{display:flex;flex-wrap:wrap;gap:2px;border-bottom:1px solid var(--border);padding:10px 14px 0;background:var(--card);margin-top:12px;border:1px solid var(--border);border-bottom:1px solid var(--border);border-radius:10px 10px 0 0}
+  .tabs + .panel{border-radius:0 0 12px 12px;border-top:0;margin-top:0}
+  .tab{border:1px solid transparent;border-bottom:none;border-radius:8px 8px 0 0;padding:8px 13px;font-size:13px;font-weight:600;color:var(--ink-muted);background:transparent;cursor:pointer;margin-bottom:-1px;font-family:inherit;display:inline-block;text-decoration:none}
+  .tab.active{background:var(--card);border-color:var(--border);color:var(--ink);font-weight:700}
+
+  .filters{display:flex;flex-wrap:wrap;gap:10px;align-items:flex-end;padding:12px 14px;border-bottom:1px solid var(--border);background:var(--card)}
+  .filter{display:flex;flex-direction:column;gap:4px;min-width:105px}
+  .filter.grow{flex:1;min-width:180px}
+  .filter label{font-size:11px;font-weight:700;text-transform:uppercase;letter-spacing:.04em;color:var(--ink-muted)}
+  .input,select.input{min-height:36px;display:flex;align-items:center;gap:6px;padding:0 10px;border:1px solid var(--border);
+    border-radius:8px;background:var(--card);color:var(--ink);font-size:13.5px;font-family:inherit;width:100%}
+  .input.mono{font-size:12.5px}
+  .input.invalid{border:2px solid var(--danger-fg);background:var(--danger-bg)}
+  .filters-foot{display:flex;justify-content:space-between;gap:8px;align-items:center;padding:0 0 12px;flex-wrap:wrap;width:100%}
+  .filter-error{font-size:12px;font-weight:600;color:var(--danger-fg);padding:0 14px 10px;background:var(--card)}
+
+  .table-wrap{overflow-x:auto}
+  table{width:100%;border-collapse:collapse}
+  thead th{text-align:left;padding:8px 12px;border-bottom:1px solid var(--border);background:var(--surface);
+    font-size:11px;font-weight:700;text-transform:uppercase;letter-spacing:.04em;color:var(--ink-muted);white-space:nowrap}
+  tbody td{padding:8px 12px;border-bottom:1px solid var(--border);font-size:12.5px;vertical-align:top}
+  tbody tr:last-child td{border-bottom:none}
+  tbody tr.sel{background:var(--muted);box-shadow:inset 3px 0 0 var(--primary)}
+  .cell-sub{display:block;font-size:11px;color:var(--ink-muted);margin-top:2px;font-weight:400}
+  .cell-sub.warn{color:var(--warn-fg);font-weight:600}
+  .cell-sub.ok{color:var(--ok-fg);font-weight:600}
+
+  .btn{display:inline-flex;align-items:center;justify-content:center;gap:6px;min-height:34px;padding:0 11px;
+    border-radius:8px;border:1px solid var(--border);background:var(--card);color:var(--ink);
+    font-size:12.5px;font-weight:600;cursor:pointer;font-family:inherit;white-space:nowrap;text-decoration:none}
+  .btn.sm{min-height:30px;font-size:12px;padding:0 9px}
+  .btn.primary{background:var(--primary);border-color:var(--primary);color:var(--primary-fg)}
+  .btn.accent{background:var(--accent);border-color:var(--accent);color:var(--accent-fg)}
+  .btn.ghost{background:var(--surface)}
+  .btn.danger{background:var(--danger-bg);border-color:var(--danger-fg);color:var(--danger-fg)}
+  .btn[disabled]{opacity:.55;cursor:not-allowed}
+  .actions{display:flex;flex-wrap:wrap;gap:6px;align-items:center}
+
+  .pill{display:inline-block;border-radius:999px;padding:2px 9px;font-size:11px;font-weight:700;white-space:nowrap}
+  .pill.ok{background:var(--ok-bg);color:var(--ok-fg)}
+  .pill.warn{background:var(--warn-bg);color:var(--warn-fg)}
+  .pill.danger{background:var(--danger-bg);color:var(--danger-fg)}
+  .pill.neutral{background:var(--muted);color:var(--ink);border:1px dashed var(--border)}
+  .pills{display:flex;flex-wrap:wrap;gap:4px;align-items:center}
+
+  .drawer{border-left:4px solid var(--primary);background:var(--surface);padding:14px 16px;border-top:1px solid var(--border)}
+  .drawer-head{display:flex;align-items:flex-start;justify-content:space-between;gap:10px;margin-bottom:10px;flex-wrap:wrap}
+  .drawer-head h4{margin:0;font-size:16px;font-weight:700}
+  .drawer-head .who{font-size:12px;color:var(--ink-muted);font-variant-numeric:tabular-nums;margin-top:2px}
+  .drawer h5{margin:14px 0 7px;font-size:12px;font-weight:700;text-transform:uppercase;letter-spacing:.04em;color:var(--ink-muted);display:flex;gap:6px;align-items:center;flex-wrap:wrap}
+  .drawer h5:first-child{margin-top:0}
+
+  .box{border:1px solid var(--border);border-radius:10px;background:var(--card);padding:9px 11px;font-size:12.5px}
+  .box.warn{background:var(--warn-bg);color:var(--warn-fg);border-color:var(--warn-fg)}
+  .box.ok{background:var(--ok-bg);color:var(--ok-fg);border-color:var(--ok-fg)}
+  .box.danger{background:var(--danger-bg);color:var(--danger-fg);border-color:var(--danger-fg)}
+  .box ul{margin:5px 0 0;padding-left:18px}
+  .box li{margin:2px 0}
+  .inline-note{font-size:11.5px;color:var(--ink-muted);line-height:1.4}
+  .grid2{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+  .grid3{display:grid;grid-template-columns:repeat(3,1fr);gap:10px}
+  @media (max-width:900px){.grid2,.grid3{grid-template-columns:1fr}}
+
+  .evidence-section-title{font-size:12px;font-weight:700;text-transform:uppercase;letter-spacing:.04em;color:var(--ink-muted);margin:12px 0 6px}
+  .orders-evidence{display:grid;gap:10px}
+  .order-evidence{border:1px solid var(--border);border-radius:10px;background:var(--card);overflow:hidden}
+  .order-evidence-head{display:flex;align-items:flex-start;justify-content:space-between;gap:10px;padding:9px 11px;border-bottom:1px solid var(--border);background:var(--surface);flex-wrap:wrap}
+  .order-evidence-body{padding:11px;display:grid;grid-template-columns:190px 1fr;gap:12px}
+  @media (max-width:760px){.order-evidence-body{grid-template-columns:1fr}}
+  .evidence-img{border:2px dashed var(--border);border-radius:12px;background:var(--surface);min-height:118px;display:flex;flex-direction:column;align-items:center;justify-content:center;padding:8px;gap:6px;color:var(--ink)}
+  .evidence-img svg{width:100%;height:max-content;max-height:92px}
+  .evidence-img .cap{font-size:10.5px;font-weight:700;color:var(--ink-muted);text-transform:uppercase;letter-spacing:.04em}
+  .evidence-img.doc{background:var(--muted)}
+  .evidence-img.doc svg{max-height:150px}
+  .evidence-img .zoom{align-self:flex-end}
+  .ev-meta{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:7px 12px;font-size:12.5px}
+  @media (max-width:640px){.ev-meta{grid-template-columns:1fr}}
+  .ev-meta .k{display:block;font-size:10.5px;font-weight:700;text-transform:uppercase;letter-spacing:.04em;color:var(--ink-muted)}
+  .ev-meta .v{font-weight:600}
+  .ev-meta .v.full{grid-column:1 / -1}
+  .no-event{border:1px dashed var(--border);border-radius:10px;background:var(--surface);padding:10px 11px;font-size:12.5px;color:var(--ink-muted)}
+  .no-event b{color:var(--ink)}
+
+  .crew-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:9px}
+  @media (max-width:820px){.crew-grid{grid-template-columns:1fr}}
+  .crew-card{border:1px solid var(--border);border-radius:10px;background:var(--card);padding:9px 11px}
+  .crew-card .k{display:block;font-size:10.5px;font-weight:700;text-transform:uppercase;letter-spacing:.04em;color:var(--ink-muted)}
+  .crew-card .v{font-weight:700;font-size:13px;margin-top:2px}
+  .crew-card .s{font-size:11.5px;color:var(--ink-muted);margin-top:2px}
+
+  .form-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}
+  @media (max-width:820px){.form-grid{grid-template-columns:1fr}}
+  .field{display:flex;flex-direction:column;gap:4px;font-size:12.5px}
+  .field.full{grid-column:1 / -1}
+  .field label{font-size:11.5px;font-weight:700}
+  .field .req{color:var(--danger-fg)}
+  .field .hint{font-size:11px;color:var(--ink-muted);line-height:1.35}
+  .field .err{font-size:11.5px;color:var(--danger-fg);font-weight:700}
+  .textarea{border:1px solid var(--border);border-radius:8px;background:var(--card);color:var(--ink);padding:8px 10px;min-height:64px;font-family:inherit;font-size:13px;width:100%;resize:vertical}
+  .checklist{display:grid;gap:6px;border:1px solid var(--border);border-radius:10px;background:var(--surface);padding:10px}
+  .checkrow{display:flex;gap:8px;align-items:flex-start;font-size:12.5px;background:var(--card);border:1px solid var(--border);border-radius:8px;padding:8px 10px}
+  .checkrow input{margin-top:2px;width:16px;height:16px;accent-color:var(--primary);flex:0 0 auto}
+  .checkrow.off{opacity:.65;background:var(--surface)}
+  .checkrow .sub{display:block;font-size:11px;color:var(--ink-muted);margin-top:2px}
+  .locked{display:flex;align-items:center;gap:8px;min-height:36px;border:1px dashed var(--border);border-radius:8px;padding:0 10px;background:var(--muted);font-size:13px;font-weight:600}
+  .locked .ico{font-size:12px}
+
+  .photo-card{border:1px solid var(--border);border-radius:10px;background:var(--surface);padding:10px;display:grid;gap:8px}
+  .photo-preview{border:1px solid var(--border);border-radius:8px;background:var(--card);padding:8px;display:flex;align-items:center;justify-content:center}
+  .photo-preview svg{max-width:280px;width:100%;height:auto}
+  .photo-empty{border:2px dashed var(--border);border-radius:8px;min-height:110px;display:flex;align-items:center;justify-content:center;text-align:center;padding:14px;background:var(--card);color:var(--ink-muted);font-size:12.5px}
+  .summary-box{border:1px solid var(--border);border-radius:10px;background:var(--surface);padding:10px 12px;display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px 14px;font-size:12.5px}
+  @media (max-width:700px){.summary-box{grid-template-columns:1fr}}
+  .summary-box .k{display:block;font-size:10.5px;font-weight:700;text-transform:uppercase;letter-spacing:.04em;color:var(--ink-muted)}
+
+  .correction-block{border:1px solid var(--border);border-left:4px solid var(--accent);border-radius:10px;background:var(--card);padding:12px;display:grid;gap:10px}
+  .history{display:grid;gap:8px}
+  .history-item{border:1px solid var(--border);border-radius:10px;background:var(--card);padding:9px 11px;font-size:12.5px}
+  .history-item .head{display:flex;justify-content:space-between;gap:8px;flex-wrap:wrap;margin-bottom:5px}
+  .history-item .before{color:var(--ink-muted)}
+  .history-item .after{font-weight:600}
+  .history-item .arrow{font-weight:700;color:var(--primary);margin:0 4px}
+
+  .empty{padding:30px 16px;text-align:center}
+  .empty .big{font-size:14px;font-weight:700}
+  .empty .small{font-size:12.5px;color:var(--ink-muted);margin-top:4px;max-width:66ch;margin-left:auto;margin-right:auto}
+  .empty .btn{margin-top:12px}
+  .skeleton{height:10px;border-radius:4px;background:var(--muted)}
+  .skeleton-card{border:1px solid var(--border);border-radius:10px;background:var(--card);padding:10px;display:grid;gap:7px}
+  .restricted{max-width:620px;margin:50px auto;background:var(--card);border:1px solid var(--border);border-radius:12px;padding:24px}
+  .restricted h2{margin:0 0 8px;font-size:19px}
+  .restricted p{font-size:13px;color:var(--ink-muted)}
+  .caption{max-width:1480px;margin:12px auto 28px;padding:10px 14px;font-size:12.5px;color:var(--ink);background:var(--card);border:1px solid var(--border);border-radius:10px;line-height:1.5}
+  .caption .ids{display:inline-block;margin-left:6px;font-family:ui-monospace,Consolas,monospace;font-size:11px;color:var(--primary);font-weight:700}
+  .caption-wrap{padding:0 14px}
+</style>
+</head>
+<body>
+<div class="review" role="group" aria-label="Estados del mockup web E03 evidencia, mostrador y tripulación">
+  <b>Mockup E03 · Web evidencia</b>
+  <button type="button" data-target="evidencia" aria-pressed="true">Evidencia</button>
+  <button type="button" data-target="evidencia-vacia" aria-pressed="false">Vacío</button>
+  <button type="button" data-target="evidencia-filtro" aria-pressed="false">Filtro vacío</button>
+  <button type="button" data-target="evidencia-sin-eventos" aria-pressed="false">Sin eventos</button>
+  <button type="button" data-target="evidencia-congelado" aria-pressed="false">Congelado</button>
+  <button type="button" data-target="dueno" aria-pressed="false">Dueño solo lectura</button>
+  <button type="button" data-target="mostrador" aria-pressed="false">Mostrador</button>
+  <button type="button" data-target="mostrador-falta-foto" aria-pressed="false">Mostrador falta foto</button>
+  <button type="button" data-target="mostrador-asignado" aria-pressed="false">Mostrador asignado</button>
+  <button type="button" data-target="mostrador-congelado" aria-pressed="false">Mostrador congelado</button>
+  <button type="button" data-target="mostrador-guardado" aria-pressed="false">Mostrador guardado</button>
+  <button type="button" data-target="correccion" aria-pressed="false">Corrección tripulación</button>
+  <button type="button" data-target="correccion-guardada" aria-pressed="false">Corrección guardada</button>
+  <button type="button" data-target="correccion-cancelado" aria-pressed="false">Viaje cancelado</button>
+  <button type="button" data-target="cargando" aria-pressed="false">Cargando</button>
+  <button type="button" data-target="error" aria-pressed="false">Error</button>
+  <button type="button" data-target="sin-permiso" aria-pressed="false">Sin permiso</button>
+  <span class="spacer"></span>
+  <a href="entrega-movil.html">Ver app móvil</a>
+  <a href="telefonos-web.html">Ver teléfonos</a>
+  <button type="button" class="theme" id="theme-toggle" aria-pressed="false">Modo Noche</button>
+</div>
+<div id="root"></div>
+
+<script>
+const SIG_PATH = "M10 54 C24 18, 36 14, 44 38 C50 58, 60 56, 68 34 C74 18, 84 20, 86 40 C88 56, 100 56, 110 32 C118 12, 130 16, 128 38 C126 62, 140 58, 156 28 C166 10, 178 22, 176 42 C174 62, 194 56, 216 26";
+function signatureSvg(label){
+  return `<svg viewBox="0 0 230 78" role="img" aria-label="${label}"><path d="${SIG_PATH}" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/></svg>`;
+}
+function documentSvg(folio){
+  return `<svg viewBox="0 0 250 170" role="img" aria-label="Fotografía del documento firmado de ${folio}">
+    <rect x="18" y="8" width="214" height="154" rx="4" fill="#FBFCFE" stroke="#94A3B8" stroke-width="1.5"/>
+    <rect x="28" y="18" width="86" height="9" rx="2" fill="#0B4F8A" opacity=".85"/>
+    <text x="28" y="42" font-family="Inter,sans-serif" font-size="8" font-weight="700" fill="#0F172A">DOCUMENTO DE ENTREGA · ${folio}</text>
+    <g stroke="#94A3B8" stroke-width="1.4">
+      <line x1="28" y1="54" x2="118" y2="54"/><line x1="28" y1="66" x2="132" y2="66"/>
+      <line x1="28" y1="78" x2="104" y2="78"/><line x1="142" y1="54" x2="222" y2="54"/>
+      <line x1="142" y1="66" x2="214" y2="66"/><line x1="142" y1="78" x2="206" y2="78"/>
+    </g>
+    <path d="M34 128 C48 101, 60 100, 68 115 C74 128, 82 127, 92 108 C100 94, 112 98, 112 114 C112 128, 126 126, 142 106 C152 94, 162 100, 160 116 C158 130, 176 124, 194 104" fill="none" stroke="#0F172A" stroke-width="2" stroke-linecap="round"/>
+    <line x1="34" y1="138" x2="194" y2="138" stroke="#CBD5E1" stroke-width="1"/>
+    <rect x="172" y="142" width="42" height="13" rx="2" fill="none" stroke="#0B6E6D" stroke-width="1.2" transform="rotate(-7 193 148)"/>
+    <text x="177" y="151" font-family="Inter,sans-serif" font-size="6.5" font-weight="700" fill="#0B6E6D" transform="rotate(-7 193 148)">RECIBIDO</text>
+  </svg>`;
+}
+
+const TRIPS = {
+  'V-42': {
+    id:'V-42', unit:'U-01 · JHM-2481-A', date:'17 dic 2026', status:'en_curso', statusTone:'ok',
+    verdict:'sin veredicto', verdictTone:'warn', frozen:null, windowOpen:true, operator:'Luis Ramírez', assistants:'Juan Pérez',
+    evidenceCount:'3 de 4', channels:['campo','mostrador'],
+    stops:[
+      { num:'Parada 1', name:'Ferretería del Norte', orders:[
+        { folio:'ERP-10479', orderStatus:'entregado', event:{
+          canal:'campo', tipo:'firma', occurredAt:'17 dic 09:36', receivedAt:'17 dic 10:12', img:'sig',
+          name:'Ana Torres', role:'Encargada de obra', note:'Recibió en portón principal', faltantes:'Faltó 1 bulto de cemento de la partida 3.',
+          operator:'Luis Ramírez', justCorrected:false
+        }},
+        { folio:'ERP-10480', orderStatus:'entregado con nota', event:null, note:'No entregado o parcial: no recibe evento.' }
+      ]},
+      { num:'Parada 2', name:'Obra San José', orders:[
+        { folio:'ERP-10482', orderStatus:'entregado', event:{
+          canal:'campo', tipo:'firma', occurredAt:'17 dic 09:36', receivedAt:'17 dic 10:12', img:'sig',
+          name:'Ana Torres', role:'Encargada de obra', note:'Recibió en portón principal', faltantes:'Faltó 1 bulto de cemento de la partida 3.',
+          operator:'Luis Ramírez', justCorrected:false
+        }},
+        { folio:'ERP-10483', orderStatus:'entregado', event:{
+          canal:'mostrador', tipo:'foto_documento', occurredAt:'17 dic 11:02', receivedAt:'17 dic 11:02', img:'doc',
+          name:'Ana Torres', role:'Encargada de obra', note:'Documento firmado en obra', faltantes:'Sin nota de faltantes',
+          author:'m.lopez · supervisor', operator:'Luis Ramírez', justCorrected:false
+        }},
+        { folio:'ERP-10484', orderStatus:'capturado', event:null, note:'Aún sin evento sincronizado para este pedido.' }
+      ]}
+    ]
+  },
+  'V-40': {
+    id:'V-40', unit:'U-02 · GTO-7742-B', date:'17 dic 2026', status:'cerrado', statusTone:'neutral',
+    verdict:'incompleto', verdictTone:'warn', frozen:null, windowOpen:true, operator:'Luis Ramírez', assistants:'Juan Pérez',
+    evidenceCount:'1 de 2', channels:['campo'],
+    stops:[
+      { num:'Parada 1', name:'Constructora Díaz', orders:[
+        { folio:'ERP-10470', orderStatus:'entregado con nota', event:{
+          canal:'campo', tipo:'firma', occurredAt:'17 dic 08:50', receivedAt:'17 dic 09:20', img:'sig',
+          name:'Carlos Díaz', role:'Jefe de compras', note:'Sin observaciones', faltantes:'Sin nota de faltantes',
+          operator:'Carlos Díaz', justCorrected:true
+        }},
+        { folio:'ERP-10471', orderStatus:'capturado', event:null, note:'No entregado: sin evento.' }
+      ]}
+    ]
+  },
+  'V-41': {
+    id:'V-41', unit:'U-03 · JHM-9920-C', date:'16 dic 2026', status:'cerrado', statusTone:'neutral',
+    verdict:'completo', verdictTone:'ok', frozen:'20 dic 2026 · 00:00', windowOpen:false,
+    operator:'María Ruiz', assistants:'Sin ayudantes', evidenceCount:'1 de 1', channels:['campo'],
+    stops:[
+      { num:'Parada 1', name:'Materiales Sur', orders:[
+        { folio:'ERP-10460', orderStatus:'entregado', event:{
+          canal:'campo', tipo:'firma', occurredAt:'16 dic 10:05', receivedAt:'16 dic 10:40', img:'sig',
+          name:'Rosa Medina', role:'Propietaria', note:'Recibió completo', faltantes:'Sin nota de faltantes',
+          operator:'María Ruiz', justCorrected:false
+        }}
+      ]}
+    ]
+  },
+  'V-43': {
+    id:'V-43', unit:'U-04 · JHM-3350-D', date:'17 dic 2026', status:'en_curso', statusTone:'ok',
+    verdict:'sin veredicto', verdictTone:'warn', frozen:null, windowOpen:true, operator:'Ana Ruiz', assistants:'Sin ayudantes',
+    evidenceCount:'0 de 1', channels:[],
+    stops:[
+      { num:'Parada 1', name:'Obra Poniente', orders:[
+        { folio:'ERP-10490', orderStatus:'asignado', event:null, note:'Aún sin evento sincronizado para este pedido.' }
+      ]}
+    ]
+  },
+  'V-44': {
+    id:'V-44', unit:'U-05 · JHM-1120-E', date:'17 dic 2026', status:'cancelado', statusTone:'danger',
+    verdict:'excluido', verdictTone:'warn', frozen:'17 dic 08:00', windowOpen:false, operator:'Luis Ramírez', assistants:'Sin ayudantes',
+    evidenceCount:'0 de 1', channels:[],
+    stops:[
+      { num:'Parada 1', name:'Obra Norte', orders:[
+        { folio:'ERP-10466', orderStatus:'cancelado', event:null, note:'Pedido cancelado: no recibe evento.' }
+      ]}
+    ]
+  }
+};
+
+function sidebar(roleKey){
+  const isOwner = roleKey === 'dueno';
+  const items = isOwner
+    ? `<h2>Operación</h2>
+       <a class="nav" href="#">Mapa en vivo</a>
+       <a class="nav active" href="#">Entregas</a>
+       <a class="nav" href="#">Combustible</a>
+       <a class="nav" href="#">Dispositivos</a>
+       <h2>Análisis</h2>
+       <a class="nav" href="#">Planeado contra real</a>
+       <a class="nav" href="#">Comparación histórica</a>`
+    : `<h2>Operación</h2>
+       <a class="nav" href="#">Despacho</a>
+       <a class="nav" href="#">Mapa en vivo</a>
+       <a class="nav active" href="#">Entregas</a>
+       <a class="nav" href="#">Combustible</a>
+       <a class="nav" href="#">Dispositivos</a>
+       <h2>Análisis</h2>
+       <a class="nav" href="#">Planeado contra real</a>
+       <a class="nav" href="#">Comparación histórica</a>`;
+  return `<aside class="side" aria-label="Navegación principal">
+    ${items}
+    <div class="side-note">${isOwner ? 'Entregas en solo lectura: misma evidencia, imágenes, tripulación vigente e historial; sin captura, corrección, emparejamiento ni descarte.' : 'Entregas: evidencia, mostrador sin teléfono y teléfonos de campo. La captura en mostrador y la corrección de tripulación solo se habilitan dentro de la ventana de reconciliación.'}</div>
+  </aside>`;
+}
+function topHeader(roleKey, crumb){
+  const isOwner = roleKey === 'dueno';
+  return `<header class="top">
+    <div class="top-left">
+      <button type="button" class="icon-btn focusable" id="toggle-side" aria-label="Alternar barra lateral">☰</button>
+      <div class="badge" aria-hidden="true">G</div>
+      <span class="brand">Geokontrol</span>
+      <span class="role-chip">${isOwner ? 'Dueño' : 'Supervisor'}</span>
+      <span class="crumb">${crumb}</span>
+    </div>
+    <div class="top-right">
+      <a class="toplink" href="#">Despacho</a>
+      <a class="toplink" href="#">Mapa en vivo</a>
+      <a class="toplink" href="#">Combustible</a>
+      <a class="toplink" href="#">Análisis</a>
+      <a class="toplink" href="#">Dispositivos</a>
+      <a class="toplink active" href="#">Entregas</a>
+      <span>usuario: <b>${isOwner ? 'r.dueno' : 'm.lopez'}</b></span>
+      <button type="button" class="btn sm focusable">Cerrar sesión</button>
+    </div>
+  </header>`;
+}
+function shell({roleKey, crumb, body}){
+  const frame = roleKey === 'dueno' ? 'Dueño' : roleKey === 'admin' ? 'Administrador' : 'Supervisor';
+  return `<div class="wrap"><div class="app" id="frame">
+    ${topHeader(roleKey, crumb)}
+    <div class="layout">${sidebar(roleKey)}<main>${body}</main></div>
+  </div></div><div class="caption-wrap"><p class="caption" id="caption"></p></div>`;
+}
+function head(roleKey, tab){
+  const isOwner = roleKey === 'dueno';
+  const map = {
+    evidencia: { title:'Evidencia de entrega', sub: isOwner
+      ? 'Consulta en solo lectura la evidencia de entrega, la tripulación vigente y su historial.'
+      : 'Consulta la evidencia por pedido, captura en mostrador y corrige la tripulación de un viaje cerrado antes del congelamiento.' },
+    mostrador: { title:'Mostrador sin teléfono', sub:'Captura la entrega cuando no hubo teléfono o el teléfono falló, se apagó, quedó sin batería o impidió la firma en campo.' },
+    telefonos: { title:'Teléfonos de campo', sub:'Empareja teléfonos con código temporal de un solo uso, publica viajes, revoca accesos y gestiona la cola pendiente.' }
+  };
+  const m = map[tab] || map.evidencia;
+  return `<div class="page-head">
+    <div><p class="eyebrow">Entregas</p><h1>${m.title}</h1><p>${m.sub}</p></div>
+    <div class="head-meta">
+      ${isOwner ? '<span class="pill neutral">solo lectura</span>' : ''}
+      <button type="button" class="btn focusable" id="actualizar">Actualizar</button>
+    </div>
+  </div>`;
+}
+function tabs(roleKey, active){
+  if (roleKey === 'dueno') return ''; // El dueño solo ve Evidencia
+  const items = [
+    ['evidencia','Evidencia','/entregas'],
+    ['mostrador','Mostrador sin teléfono','/entregas/mostrador'],
+    ['telefonos','Teléfonos','/entregas/telefonos']
+  ];
+  return `<div class="tabs" role="tablist" aria-label="Secciones de Entregas">
+    ${items.map(([id,label,href]) => `<a class="tab ${active===id?'active':''}" role="tab" aria-selected="${active===id}" href="javascript:void(0)">${label}</a>`).join('')}
+  </div>`;
+}
+function filters({empty, date, unidad, canal, estado, invalid}){
+  return `<div class="filters" aria-label="Filtros de evidencia">
+    <div class="filter grow"><label for="f-q">Buscar</label><input class="input" id="f-q" value="" placeholder="Folio ERP, viaje o unidad" /></div>
+    <div class="filter"><label for="f-date">Fecha</label><input class="input tnum ${invalid?'invalid':''}" id="f-date" type="date" value="${invalid?'':(date||'2026-12-17')}" ${invalid?'aria-invalid="true" aria-describedby="f-date-err"':''} /></div>
+    <div class="filter"><label for="f-unit">Unidad</label><select class="input" id="f-unit"><option>Todas</option><option ${unidad==='U-01'?'selected':''}>U-01 · JHM-2481-A</option><option>U-02 · GTO-7742-B</option><option>U-03 · JHM-9920-C</option><option>U-04 · JHM-3350-D</option></select></div>
+    <div class="filter"><label for="f-ch">Canal</label><select class="input" id="f-ch"><option>Todos</option><option ${canal==='campo'?'selected':''}>campo</option><option ${canal==='mostrador'?'selected':''}>mostrador</option></select></div>
+    <div class="filter"><label for="f-status">Estado</label><select class="input" id="f-status"><option>Todos</option><option>asignado</option><option>en_curso</option><option>cerrado</option><option>cancelado</option></select></div>
+    <div class="filters-foot"><div></div><div class="actions"><button type="button" class="btn focusable">Limpiar filtros</button><button type="button" class="btn primary focusable">Aplicar filtros</button></div></div>
+  </div>${invalid?'<div class="filter-error" id="f-date-err">Indica una fecha válida.</div>':''}`;
+}
+function tripsTable(selectedId, rows){
+  const ids = rows || ['V-42','V-40','V-43','V-41','V-44'];
+  return `<div class="table-wrap"><table aria-label="Viajes con paradas de entrega">
+    <thead><tr><th scope="col">Viaje</th><th scope="col">Unidad</th><th scope="col">Estado</th><th scope="col">Veredicto</th><th scope="col">Pedidos con evidencia</th><th scope="col">Canales</th></tr></thead>
+    <tbody>
+      ${ids.map(id => {
+        const t = TRIPS[id];
+        const cans = t.channels.length ? t.channels.map(c=>`<span class="pill neutral">${c}</span>`).join(' ') : '—';
+        const frozenLine = t.frozen ? `<span class="cell-sub ok">congelado ${t.frozen}</span>` : `<span class="cell-sub warn">en conciliación</span>`;
+        const ev = t.evidenceCount.startsWith('0') ? `${t.evidenceCount}<span class="cell-sub">Sin eventos sincronizados</span>` : t.evidenceCount;
+        return `<tr class="${selectedId===id?'sel':''}" tabindex="0" role="button" aria-expanded="${selectedId===id}">
+          <td><span class="mono">${t.id}</span><span class="cell-sub">${t.date}</span></td>
+          <td>${t.unit}</td>
+          <td><span class="pill ${t.statusTone}">${t.status}</span></td>
+          <td><span class="pill ${t.verdictTone}">${t.verdict==='sin veredicto'?'Sin veredicto (pendiente de evaluación)':t.verdict}</span>${frozenLine}</td>
+          <td class="tnum">${ev}</td>
+          <td>${cans}</td>
+        </tr>`;
+      }).join('')}
+    </tbody>
+  </table></div>`;
+}
+function eventCard(tripId, order, opts){
+  const ev = order.event;
+  if (!ev) return `<div class="order-evidence"><div class="order-evidence-head"><div><span class="mono">${order.folio}</span> <span class="pill neutral">${order.orderStatus}</span></div></div><div class="order-evidence-body" style="grid-template-columns:1fr"><div class="no-event"><b>Sin evento de entrega.</b> ${order.note || 'Aún sin evento sincronizado para este pedido.'} ${opts && opts.showAbsenceNote ? 'No todos los pedidos tienen evento: los pedidos no entregados o la parte no entregada de una entrega parcial no lo reciben; la ausencia de evento no es un error.' : ''}</div></div></div>`;
+  const isDoc = ev.img === 'doc';
+  return `<div class="order-evidence">
+    <div class="order-evidence-head">
+      <div><span class="mono">${order.folio}</span> <span class="pill neutral">${order.orderStatus}</span></div>
+      <div class="pills"><span class="pill neutral">${ev.canal}</span><span class="pill neutral">${ev.tipo}</span></div>
+    </div>
+    <div class="order-evidence-body">
+      <div>
+        <div class="evidence-img ${isDoc?'doc':''}">
+          ${isDoc ? documentSvg(order.folio) : signatureSvg('Firma de quien recibe de '+order.folio)}
+          <span class="cap">${isDoc ? 'Fotografía del documento firmado' : 'Firma de quien recibe'}</span>
+          <button type="button" class="btn sm ghost focusable zoom">Ver más grande</button>
+        </div>
+        <div class="inline-note" style="margin-top:5px">Servida por API autenticada; nunca por URL pública.</div>
+      </div>
+      <div class="ev-meta">
+        <div><span class="k">Hora de captura</span><span class="v tnum">${ev.occurredAt}</span></div>
+        <div><span class="k">Sincronizado</span><span class="v tnum">${ev.receivedAt || 'sin dato'}</span></div>
+        <div><span class="k">Operador (tripulación vigente)</span><span class="v">${ev.operator}${ev.justCorrected ? ' <span class="pill neutral">desde corrección</span>' : ''}</span></div>
+        <div><span class="k">Autor</span><span class="v">${ev.canal==='mostrador' ? (ev.author||'m.lopez · supervisor') : 'No aplica en campo'}</span></div>
+        <div><span class="k">Nombre de quien recibe</span><span class="v">${ev.name || 'sin dato'}</span></div>
+        <div><span class="k">Rol o parentesco</span><span class="v">${ev.role || 'sin dato'}</span></div>
+        <div><span class="k">Nota</span><span class="v">${ev.note || 'sin dato'}</span></div>
+        <div><span class="k">Nota de faltantes</span><span class="v">${ev.faltantes || 'Sin nota de faltantes'}</span></div>
+        <div class="full"><span class="k">Canal y tipo de evidencia</span><span class="v">Canal: ${ev.canal} · Tipo de evidencia: ${ev.tipo}</span></div>
+        ${ev.justCorrected ? `<div class="full inline-note">La identidad se lee de la tripulación corregida vigente; el evento no se reescribe.</div>` : ''}
+      </div>
+    </div>
+  </div>`;
+}
+function tripDrawer(tripId, opts){
+  const o = opts || {};
+  const t = TRIPS[tripId];
+  const isOwner = o.roleKey === 'dueno';
+  const frozen = Boolean(t.frozen);
+  const cancelled = t.status === 'cancelado';
+  const closedOpen = t.status === 'cerrado' && !frozen && !cancelled;
+  let banner = '';
+  if (frozen) banner = `<div class="strip warn" role="status"><span class="tag">Congelado</span><span class="grow"><b>Veredicto congelado el ${t.frozen} (America/Mexico_City):</b> la evidencia es de solo lectura definitiva; no se aceptan capturas en mostrador ni correcciones de tripulación.</span></div>`;
+  else if (cancelled) banner = `<div class="strip warn" role="status"><span class="tag">Cancelado</span><span class="grow"><b>Viaje cancelado:</b> no admite captura en mostrador ni corrección de tripulación; la evidencia existente sigue consultable.</span></div>`;
+  else if (t.status === 'cerrado') banner = `<div class="strip ok" role="status"><span class="tag">Ventana</span><span class="grow">Ventana de reconciliación abierta: el veredicto de E05 aún no está congelado. Se puede capturar en mostrador y, si el viaje está cerrado, corregir la tripulación.</span></div>`;
+  else if (t.status === 'en_curso') banner = `<div class="strip ok" role="status"><span class="tag">Ventana</span><span class="grow">Ventana de reconciliación abierta: el veredicto de E05 aún no está congelado. Se puede capturar en mostrador.</span></div>`;
+  else banner = `<div class="strip" role="status"><span class="tag">Asignado</span><span class="grow">Viaje asignado: la captura en mostrador y la corrección de tripulación de viaje cerrado aún no aplican.</span></div>`;
+
+  const canMostrador = !isOwner && !frozen && !cancelled && (t.status==='en_curso'||t.status==='cerrado');
+  const actions = isOwner ? '' : `<div class="actions">
+    ${canMostrador
+      ? `<a class="btn primary focusable" href="javascript:void(0)">Capturar en mostrador</a>`
+      : `<button type="button" class="btn primary focusable" disabled title="${cancelled?'Un viaje cancelado no admite captura en mostrador.':frozen?'El veredicto ya está congelado; la captura en mostrador no está disponible.':'La captura en mostrador solo está disponible para viajes en curso o cerrados con el veredicto de E05 sin congelar.'}">Capturar en mostrador</button>`}
+    ${closedOpen
+      ? `<button type="button" class="btn accent focusable">${o.correctionOpen ? 'Corregir tripulación…' : 'Corregir tripulación'}</button>`
+      : (t.status==='cerrado' || t.status==='asignado' || t.status==='en_curso' || cancelled || frozen) ? '' : ''}
+  </div>`;
+
+  let crewBody = '';
+  if (o.afterCorrection){
+    crewBody = `<div class="crew-grid">
+      <div class="crew-card"><span class="k">Operador vigente</span><span class="v">Carlos Díaz</span><span class="s">Corregido el 17 dic 12:10 por m.lopez</span></div>
+      <div class="crew-card"><span class="k">Ayudantes vigentes</span><span class="v">Sin ayudantes</span><span class="s">Antes: Juan Pérez</span></div>
+      <div class="crew-card"><span class="k">Unidad (no cambia)</span><span class="v">U-02 · GTO-7742-B</span><span class="s">INV-19 · la unidad no cambia</span></div>
+    </div>
+    <div class="inline-note" style="margin-top:7px">La identidad del operador de los eventos de entrega se lee de la tripulación vigente; la evidencia no se reescribe.</div>`;
+  } else {
+    crewBody = `<div class="crew-grid">
+      <div class="crew-card"><span class="k">Operador</span><span class="v">${t.operator}</span></div>
+      <div class="crew-card"><span class="k">Ayudantes</span><span class="v">${t.assistants}</span></div>
+      <div class="crew-card"><span class="k">Unidad (no cambia)</span><span class="v">${t.unit}</span><span class="s">INV-19 · la unidad no cambia</span></div>
+    </div>
+    <div class="inline-note" style="margin-top:7px">La identidad del operador de los eventos de entrega se lee de la tripulación vigente; la evidencia no se reescribe.</div>`;
+  }
+
+  let correctionForm = '';
+  if (o.correctionOpen && !isOwner){
+    correctionForm = `<div class="correction-block" aria-label="Corregir tripulación">
+      <div><b>Corregir tripulación de un viaje ya ocurrido</b><div class="inline-note">Solo supervisor · viaje cerrado con veredicto sin congelar · motivo opcional · historial append-only.</div></div>
+      <div class="form-grid">
+        <div class="field"><label>Unidad</label><div class="locked"><span class="ico" aria-hidden="true">🔒</span> U-02 · GTO-7742-B <span class="muted" style="font-weight:400">· no editable</span></div><span class="hint">La unidad no cambia: solo se corrige la persona (INV-19).</span></div>
+        <div class="field"><label for="corr-op">Operador <span class="req">*</span></label><select class="input" id="corr-op"><option>Luis Ramírez</option><option selected>Carlos Díaz</option><option>María Ruiz</option><option>Ana Ruiz</option></select></div>
+        <div class="field full"><label>Ayudantes</label>
+          <div class="checklist">
+            <label class="checkrow"><input type="checkbox" checked> <span>Juan Pérez <span class="sub">Actualmente asignado en el viaje</span></span></label>
+            <label class="checkrow"><input type="checkbox"> <span>Ana Ruiz</span></label>
+            <label class="checkrow"><input type="checkbox"> <span>Pedro Gómez</span></label>
+          </div>
+          <span class="hint">Hasta cinco ayudantes del catálogo, como en E02.</span>
+        </div>
+        <div class="field full"><label for="corr-reason">Motivo (opcional)</label><textarea class="textarea" id="corr-reason">El operador real fue Carlos Díaz; error de captura en el armado.</textarea></div>
+      </div>
+      <div class="box">Se registrarán autor (tu usuario de sesión), hora del servidor, valores anteriores y nuevos. La evidencia de entrega no se reescribe y la identidad del operador se lee de la tripulación corregida vigente. No cambian paradas, pedidos, ruta, horas ni veredicto.</div>
+      <div class="actions"><button type="button" class="btn focusable">Cancelar</button><button type="button" class="btn primary focusable">Guardar corrección</button></div>
+    </div>`;
+  }
+
+  const history = o.afterCorrection ? `<h5>Historial de correcciones <span class="pill neutral">append-only</span></h5>
+    <div class="history">
+      <div class="history-item">
+        <div class="head"><b>Corrección · m.lopez · 17 dic 12:10</b><span class="pill ok">registrada</span></div>
+        <div><span class="before">Antes: Operador Luis Ramírez · Ayudantes: Juan Pérez</span><span class="arrow">→</span><span class="after">Después: Operador Carlos Díaz · Ayudantes: sin ayudantes</span></div>
+        <div class="inline-note" style="margin-top:4px">Motivo: El operador real fue Carlos Díaz; error de captura en el armado.</div>
+      </div>
+    </div>
+    <div class="inline-note" style="margin-top:6px">El historial es de solo adición; las correcciones anteriores no se borran. La evidencia de entrega no se reescribe.</div>`
+    : (closedOpen || frozen || cancelled ? `<h5>Historial de correcciones</h5><div class="inline-note">Sin correcciones de tripulación.</div>` : '');
+
+  const evidenceSections = t.stops.map(stop => `
+    <div class="evidence-section-title">${stop.num} · ${stop.name}</div>
+    <div class="orders-evidence">
+      ${stop.orders.map(order => eventCard(tripId, order, {showAbsenceNote: true})).join('')}
+    </div>`).join('');
+
+  return `<div class="drawer" id="trip-drawer" aria-label="Ficha de evidencia del viaje ${t.id}">
+    <div class="drawer-head">
+      <div>
+        <h4>Viaje <span class="mono">${t.id}</span> · ${t.unit} · ${t.date}</h4>
+        <div class="who">Veredicto E05: ${t.verdict} · ${frozen ? 'congelado '+t.frozen : 'en conciliación (sin congelar)'} · ${t.status}</div>
+        <div class="pills" style="margin-top:6px">
+          <span class="pill ${t.statusTone}">${t.status}</span>
+          <span class="pill ${t.verdictTone}">${t.verdict==='sin veredicto'?'Sin veredicto (pendiente de evaluación)':t.verdict}</span>
+          <span class="pill ${frozen?'ok':'warn'}">${frozen?'congelado':'en conciliación'}</span>
+          ${isOwner ? '<span class="pill neutral">solo lectura</span>' : ''}
+        </div>
+      </div>
+      <div class="actions">
+        ${actions}
+        <button type="button" class="btn ghost focusable">Cerrar</button>
+      </div>
+    </div>
+    ${o.appliedStrip || ''}
+    ${banner}
+    <h5>Tripulación vigente</h5>
+    ${crewBody}
+    ${t.status==='en_curso'||t.status==='asignado' ? `<div class="inline-note" style="margin-top:6px">La tripulación de un viaje en curso o asignado se corrige desde Despacho.</div>` : ''}
+    ${correctionForm}
+    ${history}
+    ${o.correctionError ? `<div class="strip danger" role="alert" style="margin-top:12px"><span class="tag">Rechazo</span><span class="grow">${o.correctionError}</span></div>` : ''}
+    <h5>Evidencia por pedido</h5>
+    ${evidenceSections}
+    <div class="inline-note" style="margin-top:10px">Solo se muestra lo sincronizado; los elementos pendientes de la cola del teléfono no aparecen aquí (E03-REQ-54). No hay botones de editar ni borrar en la evidencia (INV-16).</div>
+  </div>`;
+}
+function evidenceScreen(opts){
+  const o = opts || {};
+  const roleKey = o.roleKey || 'supervisor';
+  const body = `${head(roleKey,'evidencia')}
+    ${tabs(roleKey,'evidencia')}
+    <div class="panel">
+      ${o.topStrip || ''}
+      ${filters(o.filters || {})}
+      ${o.empty ? `<div class="empty"><div class="big">${o.emptyBig || 'Sin viajes con paradas de entrega para el 17 dic 2026.'}</div><div class="small">${o.emptySmall || 'Solo se muestra lo sincronizado: los elementos pendientes de la cola del teléfono no aparecen aquí. Cambia la fecha o amplía la búsqueda.'}</div>${o.filterEmpty ? '<button type="button" class="btn focusable">Limpiar filtros</button>' : ''}</div>`
+        : `${tripsTable(o.selected || o.selectedId, o.rows)}${tripDrawer(o.selected || o.selectedId, o)}`}
+    </div>${o.extra || ''}`;
+  return shell({roleKey, crumb:`${roleKey==='dueno'?'Dueño':'Supervisor'} › Entregas › Evidencia`, body});
+}
+
+function mostradorNote(){
+  return `<div class="box" style="margin-bottom:12px"><b>Regla de contingencia.</b> Usa la captura en mostrador cuando el operador no llevó teléfono o el teléfono falló, se apagó, quedó sin batería o impidió la firma en campo. La evidencia queda con canal <b>mostrador</b> y tipo <b>foto_documento</b>, con tu usuario de sesión y la hora del servidor. Un evento por pedido cubierto; la misma foto puede respaldar varios pedidos del viaje. No se acepta fecha retroactiva y el evento guardado es inmutable.</div>`;
+}
+function mostradorForm(opts){
+  const o = opts || {};
+  const missingPhoto = o.missingPhoto;
+  const disabled = missingPhoto;
+  return `<div class="panel">
+    <div class="panel-head"><h3>Captura en mostrador</h3><span class="meta">Solo supervisor · ${o.tripLabel || 'V-40 · U-02 · cerrado · veredicto en conciliación'}</span></div>
+    <div class="panel-body">
+      <div class="form-grid">
+        <div class="field full"><label for="m-trip">Viaje <span class="req">*</span></label>
+          <select class="input" id="m-trip"><option>V-42 · U-01 · en_curso · veredicto en conciliación</option><option selected>V-40 · U-02 · cerrado · veredicto en conciliación</option><option>V-43 · U-04 · en_curso · veredicto en conciliación</option></select>
+          <span class="hint">Solo viajes en curso o cerrados con el veredicto de E05 sin congelar. Si el veredicto se congela o el viaje se cancela, la captura se rechaza con error explícito.</span>
+        </div>
+        <div class="field full"><label>Pedidos cubiertos <span class="req">*</span></label>
+          <div class="checklist">
+            <label class="checkrow"><input type="checkbox" checked> <span><span class="mono">ERP-10470</span> · Constructora Díaz · estado actual: entregado con nota</span></label>
+            <label class="checkrow"><input type="checkbox" checked> <span><span class="mono">ERP-10471</span> · Obra San José · estado actual: capturado <span class="sub">Se registrará un evento en mostrador solo para este pedido si lo marcas.</span></span></label>
+            <label class="checkrow off"><input type="checkbox" disabled> <span><span class="mono">ERP-10472</span> · Pedido cancelado: no admite evento de entrega.</span></label>
+            <label class="checkrow off"><input type="checkbox" disabled> <span><span class="mono">ERP-10473</span> · Ya tiene evento de entrega.</span></label>
+          </div>
+          <span class="hint">Se registrará un evento por cada pedido seleccionado; los pedidos no seleccionados no reciben evento y su estado no cambia.</span>
+        </div>
+        <div class="field full"><label>Foto del documento firmado <span class="req">*</span></label>
+          <div class="photo-card">
+            ${missingPhoto
+              ? `<div class="photo-empty"><div><b>Falta la fotografía del documento firmado.</b><br>Adjunta una foto del documento firmado por el cliente.</div></div><div class="err">Falta la fotografía del documento firmado.</div>`
+              : `<div class="photo-preview">${documentSvg('ERP-10470')}<span class="inline-note">Vista previa local · Fotografía del documento firmado</span></div><div class="inline-note">Vista previa cargada. Subiendo foto… deshabilita solo esta tarjeta; en error se conserva lo demás y puedes Reintentar.</div>`}
+            <div class="actions">
+              <button type="button" class="btn primary focusable">Tomar foto</button>
+              <button type="button" class="btn focusable">Elegir archivo</button>
+              ${missingPhoto ? '<button type="button" class="btn ghost focusable">Reintentar</button>' : ''}
+            </div>
+            <span class="hint">Obligatoria. Fotografía del documento firmado por el cliente; se guarda vinculada a los pedidos cubiertos y se sirve por API autenticada, nunca por URL pública. Sin límite de tamaño ni formato inventado en UX: el mensaje del servidor se muestra tal cual.</span>
+          </div>
+        </div>
+        <div class="field"><label for="m-name">Nombre de quien recibe <span class="muted" style="font-weight:400">(opcional)</span></label><input class="input" id="m-name" value="Ana Torres" /></div>
+        <div class="field"><label for="m-role">Rol o parentesco <span class="muted" style="font-weight:400">(opcional)</span></label><input class="input" id="m-role" value="Encargada de obra" /></div>
+        <div class="field"><label for="m-note">Nota <span class="muted" style="font-weight:400">(opcional)</span></label><input class="input" id="m-note" value="Documento firmado en obra" /></div>
+        <div class="field"><label for="m-miss">Nota de faltantes <span class="muted" style="font-weight:400">(opcional)</span></label><input class="input" id="m-miss" value="" placeholder="Sin nota de faltantes" /></div>
+        <div class="field full"><div class="inline-note"><b>Datos de recepción (opcional).</b> Si el documento los incluye, captúralos; se mostrarán en la consulta de evidencia. No bloquean el guardado. (Ver pregunta 2 al dueño.)</div></div>
+        <div class="field full"><div class="summary-box">
+          <div><span class="k">Canal</span><span class="v">mostrador</span></div>
+          <div><span class="k">Tipo de evidencia</span><span class="v">foto_documento</span></div>
+          <div><span class="k">Autor</span><span class="v">m.lopez (sesión web)</span></div>
+          <div><span class="k">Hora de captura</span><span class="v">Hora del servidor al guardar (no se acepta fecha retroactiva)</span></div>
+        </div></div>
+      </div>
+      <div class="actions" style="margin-top:14px">
+        <button type="button" class="btn primary focusable" ${disabled?'disabled':''}>Guardar entrega en mostrador</button>
+        <button type="button" class="btn ghost focusable">Cancelar</button>
+        ${disabled?'<span class="err" style="font-size:12px;color:var(--danger-fg);font-weight:700">Faltan: fotografía del documento firmado.</span>':''}
+      </div>
+      <div class="inline-note" style="margin-top:8px">Los eventos de mostrador no se editan ni se borran (INV-16). No existe campo de fecha/hora editable.</div>
+    </div>
+  </div>`;
+}
+function mostradorScreen(opts){
+  const o = opts || {};
+  const body = `${head('supervisor','mostrador')}
+    ${tabs('supervisor','mostrador')}
+    <div class="panel">
+      <div class="panel-note">Solo supervisor. La captura en mostrador se reserva a la contingencia sin teléfono o con teléfono fallido; dueño, vendedor, administrador y la app móvil no capturan aquí.</div>
+      <div class="panel-body">${mostradorNote()}${o.top || ''}${o.form === false ? '' : mostradorForm(o)}</div>
+    </div>`;
+  return shell({roleKey:'supervisor', crumb:'Supervisor › Entregas › Mostrador sin teléfono', body});
+}
+
+const VIEWS = {
+  evidencia: () => evidenceScreen({selected:'V-42'}),
+  'evidencia-vacia': () => evidenceScreen({empty:true, selected:null, rows:[], filters:{}}),
+  'evidencia-filtro': () => evidenceScreen({empty:true, filterEmpty:true, selected:null, rows:[], emptyBig:'Sin resultados con estos filtros.', emptySmall:'Limpia los filtros o amplía la búsqueda. No hay viajes que coincidan con los filtros aplicados.', filters:{date:'2026-12-15', unidad:'U-03', canal:'mostrador'}}),
+  'evidencia-sin-eventos': () => evidenceScreen({selected:'V-43'}),
+  'evidencia-congelado': () => evidenceScreen({selected:'V-41'}),
+  dueno: () => evidenceScreen({roleKey:'dueno', selected:'V-42'}),
+  mostrador: () => mostradorScreen({}),
+  'mostrador-falta-foto': () => mostradorScreen({missingPhoto:true}),
+  'mostrador-asignado': () => mostradorScreen({form:false, top:`<div class="strip danger" role="alert"><span class="tag">Rechazo</span><span class="grow"><b>La captura en mostrador solo está disponible para viajes en curso o cerrados con el veredicto de E05 sin congelar.</b><br>El viaje <span class="mono">V-45</span> está <b>asignado</b>: aún no puede capturarse en mostrador. <a href="javascript:void(0)" class="mono">Elegir otro viaje</a>.</span></div>`}),
+  'mostrador-congelado': () => mostradorScreen({form:false, top:`<div class="strip danger" role="alert"><span class="tag">Rechazo</span><span class="grow"><b>El veredicto ya está congelado; la captura en mostrador no está disponible.</b><br>El viaje <span class="mono">V-41</span> tiene veredicto congelado el 20 dic 2026 · 00:00. <a href="javascript:void(0)" class="mono">Elegir otro viaje</a>.</span></div>`}),
+  'mostrador-guardado': () => mostradorScreen({form:false, top:`<div class="strip ok" role="status"><span class="tag">Guardado</span><span class="grow"><b>Entrega en mostrador registrada para 2 pedidos: <span class="mono">ERP-10470</span>, <span class="mono">ERP-10471</span> · canal mostrador · tipo foto_documento · autor m.lopez · 17 dic 11:02.</b><br>El evento quedó inmutable y no cambió el estado de los pedidos ni la ruta.</span></div>
+    <div class="panel" style="margin-bottom:12px"><div class="panel-head"><h3>Eventos de mostrador guardados</h3><span class="pill ok">inmutables</span></div><div class="panel-body">
+      <div class="summary-box">
+        <div><span class="k">Viaje</span><span class="v mono">V-40 · cerrado</span></div>
+        <div><span class="k">Pedidos cubiertos</span><span class="v mono">ERP-10470 · ERP-10471</span></div>
+        <div><span class="k">Canal y tipo</span><span class="v">mostrador · foto_documento</span></div>
+        <div><span class="k">Autor y hora</span><span class="v">m.lopez · 17 dic 11:02</span></div>
+        <div><span class="k">Foto compartida</span><span class="v">Una misma foto respalda los dos eventos</span></div>
+        <div><span class="k">Estado</span><span class="v">Inmutable · sin editar ni borrar</span></div>
+      </div>
+      <div class="actions" style="margin-top:12px"><button type="button" class="btn primary focusable">Capturar otro viaje</button><a class="btn focusable" href="javascript:void(0)">Ver en Evidencia</a></div>
+    </div></div>`}),
+  correccion: () => evidenceScreen({selected:'V-40', correctionOpen:true}),
+  'correccion-guardada': () => evidenceScreen({selected:'V-40', afterCorrection:true, appliedStrip:`<div class="strip ok" role="status"><span class="tag">Guardado</span><span class="grow"><b>Corrección registrada por m.lopez · 17 dic 12:10. Operador: Luis Ramírez → Carlos Díaz.</b><br>La evidencia no se reescribe; la identidad del operador se lee de la tripulación vigente.</span></div>`}),
+  'correccion-cancelado': () => evidenceScreen({selected:'V-44', correctionError:'Un viaje cancelado no admite corrección de tripulación.'}),
+  cargando: () => {
+    const body = `${head('supervisor','evidencia')}${tabs('supervisor','evidencia')}
+      <div class="panel">
+        <div class="filters"><div class="skeleton" style="width:220px;height:36px"></div><div class="skeleton" style="width:140px;height:36px"></div><div class="skeleton" style="width:140px;height:36px"></div></div>
+        <div class="skeleton-card" style="margin:12px;border:0;padding:0"><div class="skeleton" style="width:32%"></div><div class="skeleton"></div><div class="skeleton"></div><div class="skeleton"></div><div class="skeleton"></div></div>
+        <div class="skeleton-card" style="margin:12px;border:0;padding:0"><div class="skeleton" style="width:28%"></div><div class="skeleton" style="width:90%"></div><div class="skeleton" style="width:75%"></div></div>
+      </div>`;
+    return shell({roleKey:'supervisor', crumb:'Supervisor › Entregas › Evidencia', body});
+  },
+  error: () => {
+    const body = `${head('supervisor','evidencia')}${tabs('supervisor','evidencia')}
+      <div class="panel"><div class="panel-body">
+        <div class="strip danger" role="alert" style="margin:0"><span class="tag">Error</span><span class="grow"><b>No se pudieron cargar los viajes.</b> Revisa la conexión e inténtalo de nuevo; se conservan los filtros aplicados.</span><button type="button" class="btn sm focusable">Reintentar</button></div>
+      </div></div>`;
+    return shell({roleKey:'supervisor', crumb:'Supervisor › Entregas › Evidencia', body});
+  },
+  'sin-permiso': () => {
+    const body = `<div class="restricted">
+      <div class="pill warn" style="margin-bottom:10px">Acceso restringido</div>
+      <h2>Sin permiso para Entregas</h2>
+      <p><b>Entregas</b> no está disponible para el rol Administrador. La URL directa <span class="mono">/entregas</span> redirige a <span class="mono">/admin/cuentas</span>; no se muestran viajes, evidencia, imágenes, mostrador ni teléfonos.</p>
+      <p>La API también rechaza la evidencia a vendedor y administrador. Solo <b>supervisor</b> captura en mostrador, administra teléfonos y corrige tripulación; <b>dueño</b> consulta Evidencia en solo lectura.</p>
+      <button type="button" class="btn primary focusable">Ir a Cuentas y roles</button>
+    </div>`;
+    const bodyFull = `${head('supervisor','evidencia').replace(/<div class="head-meta">[\s\S]*?<\/div>/, '<div class="head-meta"><span class="pill neutral">redirección</span></div>')}${body}`;
+    return shell({roleKey:'admin', crumb:'Administrador › /entregas → /admin/cuentas', body: bodyFull});
+  }
+};
+
+const CAPTIONS = {
+  evidencia: '<b>W1.</b> Evidencia: filtros por búsqueda, fecha operativa, unidad, canal y estado; tabla de viajes con paradas de entrega y <b>detail-drawer</b> del viaje <span class="mono">V-42</span>. La ficha muestra <b>ventana de reconciliación abierta</b>, <b>Tripulación vigente</b>, evidencia <b>campo · firma</b> (<span class="mono">ERP-10479</span>, <span class="mono">ERP-10482</span>) y <b>mostrador · foto_documento</b> (<span class="mono">ERP-10483</span>) con firma/fotografía, hora, autor, nombre, rol, nota y nota de faltantes; pedidos sin evento como <b>Sin evento de entrega</b>; acciones de supervisor <b>Capturar en mostrador</b> y (si cerrado sin congelar) <b>Corregir tripulación</b>; enlaces/controles de solo lectura. Solo se muestra lo sincronizado. <span class="ids">E03-REQ-54, 86..89 · E03-UJ-3</span>',
+  'evidencia-vacia': '<b>W2.</b> Evidencia sin viajes con paradas de entrega en la fecha: vacío explícito <b>Sin viajes con paradas de entrega para el 17 dic 2026.</b> con nota de que solo se muestra lo sincronizado; filtros y pestañas operables. <span class="ids">estado vacío · E03-REQ-54, 86</span>',
+  'evidencia-filtro': '<b>W3.</b> Filtro sin resultados: <b>Sin resultados con estos filtros.</b> + <b>Limpiar filtros</b>; no se confunde con ausencia de datos. <span class="ids">estado filtro vacío</span>',
+  'evidencia-sin-eventos': '<b>W4.</b> Viaje <span class="mono">V-43</span> en curso sin eventos sincronizados: <b>Sin evento de entrega</b> / <b>Aún sin evento sincronizado para este pedido.</b> y nota de que los pendientes de la cola del teléfono no aparecen aquí; el supervisor conserva <b>Capturar en mostrador</b> porque la ventana está abierta. <span class="ids">E03-REQ-54, 75, 81 · E03-UJ-3</span>',
+  'evidencia-congelado': '<b>W5.</b> Viaje con veredicto congelado (<span class="mono">V-41</span>): franja <b>Veredicto congelado… solo lectura definitiva</b>; no se aceptan capturas en mostrador ni correcciones de tripulación; la evidencia existente sigue consultable e inmutable. <span class="ids">E03-REQ-81, 82, 85, 97 · E03-UJ-2, E03-UJ-4</span>',
+  dueno: '<b>W6.</b> Dueño en <b>Evidencia</b>: pill <b>solo lectura</b>, misma tabla, filtros, ficha, <b>Tripulación vigente</b>, evidencia campo/mostrador, firma y fotografía servidas por API autenticada e historial; sin pestañas <b>Mostrador sin teléfono</b> ni <b>Teléfonos</b> y sin botones de captura, corrección, emparejamiento, revocación, descarte ni publicación. Sus únicas acciones son filtros, selección, <b>Ver más grande</b>, <b>Reintentar</b> y <b>Actualizar</b>. <span class="ids">E03-REQ-86..89 · AD-14</span>',
+  mostrador: '<b>W7.</b> <b>Mostrador sin teléfono</b> (solo supervisor): regla de contingencia visible; <b>Viaje *</b> solo en curso o cerrado con veredicto sin congelar; <b>Pedidos cubiertos *</b> con casillas y pedidos cancelados/con evento deshabilitados con motivo; <b>Foto del documento firmado *</b> obligatoria con vista previa y <b>Tomar foto</b>/<b>Elegir archivo</b>; bloque opcional <b>Datos de recepción</b> (pregunta 2 al dueño); resumen fijo de <b>canal mostrador</b>, <b>tipo foto_documento</b>, autor de sesión y hora del servidor sin fecha retroactiva; <b>Guardar entrega en mostrador</b>. Un evento por pedido cubierto y la misma foto puede respaldar varios. <span class="ids">E03-REQ-75..85, 91 · E03-UJ-2</span>',
+  'mostrador-falta-foto': '<b>W8.</b> Mostrador sin foto: <b>Falta la fotografía del documento firmado.</b> bajo el control y el botón <b>Guardar entrega en mostrador</b> deshabilitado con la razón textual <b>Faltan: fotografía del documento firmado.</b>; el resto de la captura se conserva. Sin foto obligatoria no se guarda. <span class="ids">E03-REQ-77</span>',
+  'mostrador-asignado': '<b>W9.</b> Mostrador con viaje <b>asignado</b> por URL: rechazo explícito <b>La captura en mostrador solo está disponible para viajes en curso o cerrados con el veredicto de E05 sin congelar.</b> sin formulario ni guardado. Aplica igual para viaje cancelado y veredicto congelado. <span class="ids">E03-REQ-81, 82</span>',
+  'mostrador-congelado': '<b>W10.</b> Mostrador con veredicto congelado: rechazo explícito <b>El veredicto ya está congelado; la captura en mostrador no está disponible.</b> sin formulario ni guardado. <span class="ids">E03-REQ-81, 82</span>',
+  'mostrador-guardado': '<b>W11.</b> Mostrador guardado: franja <b>ok</b> con los folios cubiertos, <b>canal mostrador</b>, <b>tipo foto_documento</b>, autor <b>m.lopez</b> y hora del servidor <b>17 dic 11:02</b>; los eventos quedan inmutables, sin editar ni borrar, y no cambia el estado de los pedidos ni la ruta. La misma foto respalda ambos pedidos. <span class="ids">E03-REQ-75..85 · E03-UJ-2</span>',
+  correccion: '<b>W12.</b> Corrección de tripulación de un viaje ya ocurrido (<span class="mono">V-40 cerrado</span>, veredicto sin congelar): formulario en línea con <b>Unidad</b> bloqueada y nota <b>La unidad no cambia: solo se corrige la persona (INV-19).</b>, <b>Operador *</b>, <b>Ayudantes</b> (hasta cinco, catálogo de E02), <b>Motivo (opcional)</b>, aviso de autor/hora/valores anteriores y nuevos/evidencia intacta/resto del viaje sin cambios, <b>Cancelar</b> / <b>Guardar corrección</b>. <span class="ids">E03-REQ-94..104 · E03-UJ-4</span>',
+  'correccion-guardada': '<b>W13.</b> Corrección guardada: franja <b>ok</b> con autor, hora y cambio <b>Luis Ramírez → Carlos Díaz</b>; <b>Tripulación vigente</b> actualizada con unidad inmutable; <b>Historial de correcciones</b> append-only con <b>Antes:</b> / <b>Después:</b>, motivo, autor y hora; la tarjeta de evidencia muestra <b>Operador (tripulación vigente): Carlos Díaz</b> sin reescribir firma, nota ni foto; no cambian paradas, pedidos, ruta, horas ni veredicto. <span class="ids">E03-REQ-99..104 · INV-19, INV-16</span>',
+  'correccion-cancelado': '<b>W14.</b> Viaje cancelado: no admite captura en mostrador ni corrección de tripulación; franja <b>Viaje cancelado…</b> y error explícito <b>Un viaje cancelado no admite corrección de tripulación.</b>; la evidencia existente sigue consultable en solo lectura. <span class="ids">E03-REQ-98, 86</span>',
+  cargando: '<b>W15.</b> Carga inicial de <b>Evidencia</b>: esqueletos de filtros, tabla y ficha; la barra lateral y las pestañas siguen operables; sin ceros provisionales ni franja de error. <span class="ids">estado carga inicial del sistema</span>',
+  error: '<b>W16.</b> Error al cargar viajes: franja <b>danger</b> (<span class="mono">role="alert"</span>) <b>No se pudieron cargar los viajes.</b> + <b>Reintentar</b>; conserva filtros. Errores equivalentes: <b>No se pudo cargar la evidencia del viaje.</b>, <b>No se pudo cargar la firma. Reintentar.</b>, <b>No se pudo cargar la fotografía. Reintentar.</b> <span class="ids">estado error · E03-REQ-88</span>',
+  'sin-permiso': '<b>W17.</b> Sin permiso: el administrador (y el vendedor) no ven <b>Entregas</b> en su navegación y la URL directa <span class="mono">/entregas</span> redirige a <span class="mono">/admin/cuentas</span> o <span class="mono">/mostrador</span>; no se muestran viajes, evidencia, imágenes ni teléfonos. La API rechaza la evidencia. <span class="ids">E03-REQ-90, 91 · AD-14</span>'
+};
+
+let current = 'evidencia';
+function render(key){
+  current = key;
+  document.getElementById('root').innerHTML = VIEWS[key]();
+  const cap = document.getElementById('caption');
+  if (cap) cap.innerHTML = CAPTIONS[key];
+  document.querySelectorAll('.review button[data-target]').forEach(b => b.setAttribute('aria-pressed', String(b.dataset.target === key)));
+  const frame = document.getElementById('frame');
+  const toggle = document.getElementById('toggle-side');
+  if (toggle && frame) toggle.addEventListener('click', () => frame.classList.toggle('collapsed'));
+  window.scrollTo({ top: 0 });
+}
+document.querySelectorAll('.review button[data-target]').forEach(b => b.addEventListener('click', () => render(b.dataset.target)));
+document.getElementById('theme-toggle').addEventListener('click', (event) => {
+  const night = document.documentElement.getAttribute('data-theme') === 'night';
+  document.documentElement.setAttribute('data-theme', night ? 'day' : 'night');
+  event.currentTarget.textContent = night ? 'Modo Noche' : 'Modo Día';
+  event.currentTarget.setAttribute('aria-pressed', String(!night));
+  render(current);
+});
+render('evidencia');
+</script>
+</body>
+</html>
