@@ -1,6 +1,6 @@
 # Desglose de E07 Dispositivos (`tickets/tickets.toml`) alineado al "Chunky story slice map"
 # de `prd-epic-dispositivos` v1.3.0 (deltas del dueño 2026-12-24 y 2026-12-25) y al contrato
-# `geokontrol-e07-dispositivos` v1.1.0 (AD-70..AD-81): historias `E07-S1`..`E07-S4`
+# `geokontrol-e07-dispositivos` v1.2.0 (AD-70..AD-82): historias `E07-S1`..`E07-S4`
 # en orden de construcción 1 -> 4 (S1 tras E05; S2 tras S1; S3 tras S2; S4 tras S3 por línea
 # ordenada de módulo API/core/web), más `E07-S5` Registro automático de localizadores en
 # Traccar después de 7.4 (`after = [4]`) y `E07-S6` Soporte de localizadores FMC003 en
@@ -93,7 +93,7 @@ verify = "Borrador pendiente de refinamiento y de contrato/arquitectura: debe co
 covers = ["E07-REQ-68", "E07-REQ-126", "E07-REQ-127", "E07-REQ-128", "E07-REQ-129", "E07-REQ-130", "E07-REQ-131", "E07-REQ-132", "E07-REQ-133", "E07-REQ-134", "E07-REQ-135", "E07-REQ-136", "E07-REQ-137", "E07-REQ-138", "E07-REQ-139", "E07-REQ-140", "E07-REQ-141", "E07-REQ-142", "E07-REQ-143"]
 okrs = []
 invariants = []
-context = ["_bmad-output/initiative-geokontrol/tickets/epic-dispositivos/epic-dispositivos.md", "_bmad-output/initiative-geokontrol/tickets/epic-dispositivos/prd-epic-dispositivos/prd-epic-dispositivos.md", "_bmad-output/initiative-geokontrol/E07-dispositivos/hoja-de-instalacion.md", "_bmad-output/architecture-geokontrol/decisiones-tecnicas.md"]
+context = ["_bmad-output/initiative-geokontrol/tickets/epic-dispositivos/epic-dispositivos.md", "_bmad-output/initiative-geokontrol/tickets/epic-dispositivos/prd-epic-dispositivos/prd-epic-dispositivos.md", "_bmad-output/initiative-geokontrol/tickets/epic-dispositivos/arch-epic-dispositivos/arch-epic-dispositivos.md", "_bmad-output/initiative-geokontrol/tickets/epic-dispositivos/arch-epic-dispositivos/contract.yaml", "_bmad-output/initiative-geokontrol/tickets/epic-dispositivos/ux-epic-dispositivos/ux-epic-dispositivos.md", "_bmad-output/initiative-geokontrol/tickets/epic-dispositivos/ux-epic-dispositivos/EXPERIENCE.md", "_bmad-output/initiative-geokontrol/E07-dispositivos/hoja-de-instalacion.md", "_bmad-output/architecture-geokontrol/decisiones-tecnicas.md", "docs/decisions/adr-soporte-fmc003-modelo-y-evidencia-por-modelo.md"]
 after = [5]
 hitl = false
 risk = "high"

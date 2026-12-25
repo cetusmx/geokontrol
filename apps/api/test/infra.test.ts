@@ -665,6 +665,31 @@ describe('Infrastructure, INV-15 DDL, and OSRM isolation', () => {
     expect(down).toContain('DROP INDEX IF EXISTS device_traccar_sync_pending_idx');
     expect(down).toContain('DROP TABLE IF EXISTS device_traccar_sync');
   });
+
+  it('declara la migración reversible de FMC003 del delta E07 v1.3.0 (AD-82)', async () => {
+    const migrationsDir = path.join(REPO_ROOT, 'infra', 'migrations');
+    const sql = await fs.readFile(
+      path.join(migrationsDir, '202612250001_dispositivos_fmc003.sql'),
+      'utf8',
+    );
+
+    expect(sql).toContain('-- migrate:up');
+    expect(sql).toContain('-- migrate:down');
+    expect(sql.toLowerCase()).not.toContain('empresa_id');
+    expect(sql).not.toMatch(/UPDATE\s+(telemetry_points|trips|trip_planned_routes|trip_verdicts|geofence_events|unit_reporting)\b/i);
+    expect(sql).not.toMatch(/DELETE\s+FROM\s+(telemetry_points|trips|trip_planned_routes|trip_verdicts|geofence_events|unit_reporting)\b/i);
+    expect(sql).toContain("ADD COLUMN model TEXT NOT NULL DEFAULT 'FMC130'");
+    expect(sql).toContain("CHECK (model IN ('FMC130', 'FMC003'))");
+    expect(sql).toContain('device_intake_rows_model_ck');
+    expect(sql).toContain('device_installation_photos_kind_ck');
+    expect(sql).toContain("kind IN ('montaje', 'fusible', 'conexion_obd')");
+
+    const down = sql.slice(sql.indexOf('-- migrate:down'));
+    expect(down).toContain('DROP CONSTRAINT IF EXISTS device_installation_photos_kind_ck');
+    expect(down).toContain('DROP CONSTRAINT IF EXISTS device_intake_rows_model_ck');
+    expect(down).toContain('DROP COLUMN IF EXISTS model');
+    expect(down).toContain('DROP CONSTRAINT IF EXISTS devices_model_ck');
+  });
 });
 
 describe('Password scrypt hashing & migration guard', () => {
@@ -744,6 +769,7 @@ describe('Password scrypt hashing & migration guard', () => {
               { version: '202612170003' },
               { version: '202612170004' },
               { version: '202612240001' },
+              { version: '202612250001' },
             ],
           }),
         } as never,

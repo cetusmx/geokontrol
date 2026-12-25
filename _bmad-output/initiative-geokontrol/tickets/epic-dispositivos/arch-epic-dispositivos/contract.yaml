@@ -1,19 +1,19 @@
 contract: geokontrol-e07-dispositivos
-version: 1.1.0
+version: 1.2.0
 epic: epic-dispositivos
 status: final
 design: arch-epic-dispositivos.md
-decisions: [AD-70, AD-71, AD-72, AD-73, AD-74, AD-75, AD-76, AD-77, AD-78, AD-79, AD-80, AD-81]
+decisions: [AD-70, AD-71, AD-72, AD-73, AD-74, AD-75, AD-76, AD-77, AD-78, AD-79, AD-80, AD-81, AD-82]
 owners:
   producer: "E07 (apps/api • módulo dispositivos; apps/worker • trabajos devices-daily-line y devices-traccar-sync; packages/core • DTOs y constantes)"
   consumers:
     - "apps/web (Dispositivos • supervisor y dueño; tablero /monitoreo con tarjeta y franja; lectura opcional de traccarSync)"
-    - "E05 (extensión aditiva del contrato de ingesta para voltaje y firmware; lectura de unit_reporting y telemetría; el delta v1.2.0 no cambia E05)"
-    - "E08 (fixture de traza real de la puerta Fase 1 como compuerta dura; el delta v1.2.0 no cambia E08)"
+    - "E05 (extensión aditiva del contrato de ingesta para voltaje y firmware; lectura de unit_reporting y telemetría; los deltas v1.2.0 y v1.3.0 no cambian E05)"
+    - "E08 (fixture de traza real de la puerta Fase 1 como compuerta dura; los deltas v1.2.0 y v1.3.0 no cambian E08)"
   required_by:
-    - "E08-S1 y E08 (captura real de traza en Fase 1)"
+    - "E08-S1 y E08 (captura real de traza en Fase 1, solo con unidad FMC130)"
   stories:
-    - "E07-S5 (Registro automático de localizadores en Traccar) consume este contrato; E07-S6 (FMC003) queda independiente y sin requisitos asignados en esta versión"
+    - "E07-S5 (Registro automático de localizadores en Traccar) consume este contrato; E07-S6 (Soporte de localizadores FMC003) queda anclada a la versión v1.2.0 (AD-82) para refinar y construir sin cambios en E05 ni E08"
 inherits:
   contracts:
     - contract: geokontrol-e01-comercial-auth
@@ -56,6 +56,9 @@ auth_modes:
   session: "Cookie gk_session con sliding de 12 h y roles validados por config.roles del plugin de E01."
   internal: "No aplica a E07: el trabajo diario del worker escribe directo en PostgreSQL bajo advisory lock. No se agrega una costura interna nueva."
 enums:
+  device_model:
+    - FMC130
+    - FMC003
   device_variant:
     - MCIB0
   device_capture_source:
@@ -76,6 +79,8 @@ enums:
     - IMEI_INVALID
     - ICCID_INVALID
     - MANUAL_CAPTURE_UNCONFIRMED
+    - MODEL_NOT_CONFIRMED
+    - MODEL_UNKNOWN
     - VARIANT_NOT_MCIB0
     - VARIANT_NOT_CONFIRMED
     - LABEL_NOT_CONFIRMED
@@ -118,6 +123,7 @@ enums:
   device_photo_kind:
     - montaje
     - fusible
+    - conexion_obd
   device_daily_line_state:
     - generada
     - no_generada
@@ -149,9 +155,17 @@ enums:
 constants:
   device_imei_pattern: "^\\d{15}$ (IMEI de 15 dígitos; se escanea, no se teclea)"
   device_iccid_pattern: "^\\d{18,22}$ (ICCID de 18 a 22 dígitos; se escanea, no se teclea)"
-  device_variant: "MCIB0"
+  device_models: [FMC130, FMC003]
+  device_model_default_existing: "FMC130 (backfill de filas existentes y default de columna para compatibilidad con inserts legados de E05)"
+  device_model_phase_scope: "Fase 1 operativa, cohorte y captura de traza real solo FMC130; FMC003 se habilita para vehículos candidatos después de la puerta Fase 1; el alta acepta ambos modelos sin bloqueo duro por fase"
+  device_variant: "MCIB0 (obligatorio para FMC130 y FMC003)"
   device_photo_max_bytes: 10485760
   device_photo_media_types: [image/jpeg, image/png, image/webp]
+  device_photo_required_by_model:
+    FMC130: [montaje, fusible]
+    FMC003: [montaje, conexion_obd]
+  device_photo_kind_rule: "Cada modelo tiene exactamente dos clases obligatorias: FMC130 montaje+fusible; FMC003 montaje+conexion_obd. El tipo de foto del otro modelo se rechaza (PUT/GET 409 DEVICE_PHOTO_KIND_NOT_FOR_MODEL). El DTO `photos` y la firma solo incluyen las dos clases del modelo; firmar bloquea ambas fotos y exige las dos del modelo."
+  device_intake_model_rule: "El servidor valida el modelo por fila antes de la variante: null/vacío/ausente -> MODEL_NOT_CONFIRMED; string distinto de FMC130/FMC003 -> MODEL_UNKNOWN; ambos rechazan la fila con reasonText, no crean devices, no crean device_traccar_sync, no registran en Traccar y no habilitan verificación. El selector UI es explícito FMC130/FMC003 sin preselección y sin camino 'otro modelo'; no hay filtro por modelo en inventario."
   device_verify_last_seen_max_age_seconds: 120
   device_verify_last_seen_rule: "aprobado si last_seen_at existe y now - last_seen_at < 120 s; usa la hora del servidor"
   device_verify_voltage_ranges:
@@ -166,6 +180,12 @@ constants:
   device_verify_city_radius_max_km: 1000
   device_verify_step5_clock_tolerance_seconds: 300
   device_verify_ignition_lookback_rule: "cambio de ignición en dos puntos consecutivos con ignition no nulo del mismo device, con origin_time del cambio >= started_at del borrador y fuente localizador"
+  device_verify_model_rule: "Los cinco pasos, su orden 1..5 y su lógica son idénticos para FMC130 y FMC003; solo cambian los textos de causa probable por modelo y las dos fotos obligatorias. El firmware de verificación sigue leyéndose de attributes.softwareVersion y el voltaje de attributes.power en ambos modelos."
+  device_verify_fmc003_ignition: "La ignición de FMC003 se configura en el equipo por voltaje (umbrales 12 V o 24 V) o por RPM mediante OBD. No se registra ni expone ignitionSource, obdEnabled ni umbral como campo de esquema, contrato, DTO o UI; la pantalla muestra guía estática y el paso 4 comprueba la transición real de ignición que llega a Traccar/Geokontrol."
+  device_verify_fmc003_warning: "Advertencia estática no bloqueante en UI de verificación y ficha para FMC003: el puerto OBD-II no es conmutado (puede seguir alimentado con la llave apagada) y el conector puede desconectarse; asegurar conector y cable. No es un sexto paso ni bloquea por sí sola; el bloqueo de firma por voltaje o ignición fallidos sigue viniendo de los pasos 3 y 4."
+  device_verify_fmc003_no_obd_eligibility: "No hay requisito ni lista de elegibilidad OBD-II como bloqueo de producto; no existe paso 6 ni campo de elegibilidad."
+  device_verify_fmc003_limits: "FMC003 no usa entradas/salidas, 1-Wire, impulsos ni adaptador CAN; los datos OBD de odómetro y combustible quedan fuera de alcance y no se muestran como métricas."
+  device_verify_corrections_rule: "La firma original, la revisión y las fotos firmadas son inmutables. Una corrección posterior basta con POST /verification/corrections con autor y hora del servidor; no requiere nueva firma de revisión ni DTO de reapertura. Solo los defectos phase='revision_dia' corregidos en la revisión del mismo día cuentan para la señal de defectos de la puerta Fase 1 (E07-REQ-78); una corrección posterior no cuenta ni mueve el semáforo retroactivamente."
   device_daily_line_window_hours: 24
   device_daily_line_close_time_default: "20:00"
   device_daily_line_timezone_default: "America/Mexico_City"
@@ -183,17 +203,22 @@ constants:
   device_traccar_sync_job_interval_seconds: 60
   device_traccar_sync_advisory_lock_key: 20261224
   device_traccar_sync_advisory_lock_note: "distinto de 20261222 (devices-daily-line y analysis-reconcile)"
-  device_traccar_sync_name_pattern: "Localizador <IMEI>"
+  device_traccar_sync_name_pattern: "FMC130 <IMEI> | FMC003 <IMEI> (nombre del dispositivo nuevo según devices.model; uniqueId sigue siendo el IMEI)"
   device_traccar_sync_list_request: "GET {TRACCAR_BASE_URL}/api/devices con Authorization: Bearer TRACCAR_API_TOKEN y accept: application/json"
-  device_traccar_sync_create_request: "POST {TRACCAR_BASE_URL}/api/devices con Authorization: Bearer TRACCAR_API_TOKEN, Content-Type: application/json y body { name: 'Localizador <IMEI>', uniqueId: '<IMEI>' }"
+  device_traccar_sync_create_request: "POST {TRACCAR_BASE_URL}/api/devices con Authorization: Bearer TRACCAR_API_TOKEN, Content-Type: application/json y body { name: '<MODEL> <IMEI>', uniqueId: '<IMEI>' } donde <MODEL> = devices.model (FMC130 o FMC003)"
   device_traccar_sync_timeout_ms_default: 10000
   device_traccar_sync_last_error_max_length: 500
   notes:
     device_imei_iccid: "El servidor es la autoridad; la UI no valida como única defensa. No se exige dígito verificador Luhn para no rechazar equipos válidos antes de la prueba de campo."
+    device_intake_reasons: "Catálogo de 15 códigos: los 13 previos más MODEL_NOT_CONFIRMED (falta confirmar el modelo del localizador FMC130 o FMC003) y MODEL_UNKNOWN (valor distinto de FMC130/FMC003; no se instala). El orden de validación por fila es formato IMEI/ICCID, confirmación manual, modelo, variante MCIB0, etiqueta, firmware, estado de SIM, unidad y duplicados."
+    device_intake_model_fase: "El alta acepta FMC130 y FMC003 sin bloqueo duro por fase (E07-REQ-130), pero la Fase 1 operativa, su cohorte y la captura de traza real siguen siendo solo FMC130 (E07-REQ-130, E07-S4/E08)."
     device_verify_step2: "fix válido = último punto del device con valid=true; distancia Haversine al centro de distribución configurado (dist_center_lat/lng) <= device_city_radius_km. Sin geocerca de ciudad."
-    device_verify_step3: "ambas lecturas (motor apagado y encendido) son obligatorias; cada una debe caer en 11.5..14.5 V o 23..28 V. El firmware registrado se guarda con autor y hora."
-    device_verify_step4: "se evalúa con los puntos ya normalizados por E05; Geokontrol solo tiene los puntos que Traccar entregó. No se consulta Traccar directamente desde E07."
+    device_verify_step3: "ambas lecturas (motor apagado y encendido) son obligatorias; cada una debe caer en 11.5..14.5 V o 23..28 V. El firmware registrado se guarda con autor y hora. En FMC003 el voltaje llega del puerto OBD-II, pero el rango y el bloqueo de firma son iguales."
+    device_verify_step4: "se evalúa con los puntos ya normalizados por E05; Geokontrol solo tiene los puntos que Traccar entregó. No se consulta Traccar directamente desde E07. En FMC003 la fuente de ignición es configuración del equipo (voltaje 12/24 V o RPM OBD) y el paso 4 comprueba la transición real con la misma regla; no se guarda la fuente configurada."
     device_verify_step5: "el último punto aceptado del device debe pertenecer a la unidad vinculada, caer en la jornada de E05 de la fecha local y tener origin_time dentro de ±300 s del reloj del servidor (hora UTC)."
+    device_verify_causes_fmc130: "Causas de la hoja sección 6: paso 1 'No aparece en Traccar: APN o puerto mal; SIM sin datos.'; paso 2 sin fix 'Aparece sin fix: montaje bajo metal o antena tapada.'; paso 3 voltaje 0 'Voltaje en 0: masa mala.'; paso 4 'Ignición invertida: ramal equivocado.'; paso 5 'Hora corrida: zona horaria local en el equipo.' o 'Puntos duplicados: no es del equipo: revisar la llave de ingesta.'."
+    device_verify_causes_fmc003: "Causas de la hoja anexo 10.5, mapeadas a los mismos cinco pasos: paso 1 'No aparece en Traccar: APN o puerto mal; SIM sin datos.' y, si hubo reporte previo o desconexión intermitente, 'Desconexión intermitente: puerto OBD-II no conmutado o conector sin asegurar; revisar sujeción y riesgo de desconexión.'; paso 2 sin fix 'Aparece sin fix: montaje bajo metal o antena tapada.'; paso 3 'Voltaje en 0 o fuera de rango: conector OBD-II flojo o desconectado; puerto sin alimentación.'; paso 4 'Ignición no cambia: fuente de ignición mal configurada: umbral de voltaje 12/24 V o RPM por OBD.' y, si queda invertida o siempre encendida, 'Ignición invertida o siempre encendida: umbral de voltaje o condición de RPM mal ajustados.'; paso 5 'Hora corrida: zona horaria local en el equipo.' o 'Puntos duplicados: no es del equipo: revisar la llave de ingesta.'."
+    device_verify_missing_by_model: "fields.missing usa tokens paso_1..paso_5, firmware y las fotos del modelo: FMC130 foto_montaje/foto_fusible; FMC003 foto_montaje/foto_conexion_obd."
     device_daily_line_generation: "El worker genera la línea de ayer si falta y la de hoy cuando ya pasó la hora de cierre local; la cabecera tiene PK close_date y las inserciones son idempotentes bajo advisory lock."
     device_daily_line_scope: "Localizador activo con unit_id a una unidad activa y sin punto aceptado (telemetry_points.device_id) en (closed_at - 24 h, closed_at]. Nunca reportado se incluye; refacción (unit_id nulo) y localizador inactivo quedan fuera."
     device_gate_phase1_cohort: "Cohorte estable Fase 1 = primeras 10 unidades distintas por el primer device_links.linked_at (orden linked_at, id). El denominador de unidades reportando en Fase 1 es la cuota 10."
@@ -296,6 +321,7 @@ dtos:
     id: uuid
     imei: string
     iccid: string | null
+    model: device_model
     variant: device_variant | null
     isActive: boolean
     capture: DeviceCaptureInfo
@@ -306,7 +332,7 @@ dtos:
     traccarSync: "DeviceTraccarSync (si falta fila en device_traccar_sync se sintetiza status='pendiente', attempts=0 y marcas/error null; nunca null)"
     verificationStatus: device_verification_status
     installation: DeviceInstallationSummary | null
-    photos: "Record<device_photo_kind, DevicePhotoMeta | null>"
+    photos: "Record<clases obligatorias del modelo, DevicePhotoMeta | null> dinámico por model: FMC130 {montaje, fusible}; FMC003 {montaje, conexion_obd}; nunca incluye la clase del otro modelo"
   DeviceInventoryResponse:
     items: DeviceInventoryItem[]
     total: number
@@ -348,6 +374,7 @@ dtos:
     imeiCaptureSource: device_capture_source
     iccidCaptureSource: device_capture_source
     manualConfirmation: "boolean (obligatorio true si algún origen es manual)"
+    model: "string | null (obligatorio en la UI con selector explícito FMC130/FMC003 sin preselección; el servidor valida por fila: null/vacío/ausente -> MODEL_NOT_CONFIRMED; distinto de FMC130/FMC003 -> MODEL_UNKNOWN; ambos rechazan la fila)"
     variantConfirmed: "'MCIB0' | 'otra' | null"
     labelConfirmed: boolean
     firmware: string | null
@@ -359,6 +386,7 @@ dtos:
     rowIndex: number
     imei: string
     iccid: string
+    model: device_model | null
     status: device_intake_row_status
     reasonCode: device_intake_reason_code | null
     reasonText: string | null
@@ -439,9 +467,7 @@ dtos:
     voltageOffSource: device_reading_source
     voltageOnSource: device_reading_source
     stepEvaluation: DeviceVerificationStep[]
-    photos:
-      montaje: DevicePhotoMeta | null
-      fusible: DevicePhotoMeta | null
+    photos: "Record<clases obligatorias del modelo, DevicePhotoMeta | null> dinámico por model: FMC130 {montaje, fusible}; FMC003 {montaje, conexion_obd}; ambas quedan locked_at al firmar"
   DeviceReviewDefect:
     id: uuid
     phase: device_defect_phase
@@ -692,8 +718,8 @@ endpoints:
       query: "{ search?: string, unitId?: uuid, link?: 'con_unidad | refaccion', verification?: 'sin_verificar | pendiente_revision | verificada', status?: 'activo | inactivo' }"
       response_200: DeviceInventoryResponse
       errors: [400 VALIDATION_ERROR, 401 UNAUTHORIZED, 403 FORBIDDEN]
-      notes: "Inventario activo e inactivo con salud, vínculo vigente, estado de verificación, estado de reporte de la unidad desde unit_reporting de E05 y traccarSync aditivo (registrado, pendiente o error; attempts, lastAttemptAt, lastSyncedAt, lastError) sin endpoint nuevo. Orden: activos primero, unit.code, imei. No pagina porque la flota es de decenas de localizadores; los filtros se aplican en backend. serverTime es la referencia de antigüedad."
-      requirements: [E07-REQ-01, E07-REQ-02, E07-REQ-03, E07-REQ-04, E07-REQ-05, E07-REQ-06, E07-REQ-07, E07-REQ-08, E07-REQ-09, E07-REQ-10, E07-REQ-41, E07-REQ-42, E07-REQ-43, E07-REQ-44, E07-REQ-45, E07-REQ-46, E07-REQ-47, E07-REQ-48, E07-REQ-49, E07-REQ-50, E07-REQ-51, E07-REQ-52, E07-REQ-53, E07-REQ-54, E07-REQ-55, E07-REQ-56, E07-REQ-121, E07-REQ-122]
+      notes: "Inventario activo e inactivo con modelo (`FMC130`/`FMC003`, visible para supervisor y dueño), salud, vínculo vigente, estado de verificación, estado de reporte de la unidad desde unit_reporting de E05 y traccarSync aditivo (registrado, pendiente o error; attempts, lastAttemptAt, lastSyncedAt, lastError) sin endpoint nuevo. Sin filtro por modelo (decisión del dueño 2026-12-25). `photos` es dinámico por modelo. Orden: activos primero, unit.code, imei. No pagina porque la flota es de decenas de localizadores; los filtros se aplican en backend. serverTime es la referencia de antigüedad."
+      requirements: [E07-REQ-01, E07-REQ-02, E07-REQ-03, E07-REQ-04, E07-REQ-05, E07-REQ-06, E07-REQ-07, E07-REQ-08, E07-REQ-09, E07-REQ-10, E07-REQ-41, E07-REQ-42, E07-REQ-43, E07-REQ-44, E07-REQ-45, E07-REQ-46, E07-REQ-47, E07-REQ-48, E07-REQ-49, E07-REQ-50, E07-REQ-51, E07-REQ-52, E07-REQ-53, E07-REQ-54, E07-REQ-55, E07-REQ-56, E07-REQ-121, E07-REQ-122, E07-REQ-131]
     - method: GET
       path: /api/v1/devices/settings
       roles: [supervisor, dueno]
@@ -729,38 +755,38 @@ endpoints:
       roles: [supervisor, dueno]
       response_200: DeviceDetail
       errors: [401 UNAUTHORIZED, 403 FORBIDDEN, 404 DEVICE_NOT_FOUND]
-      notes: "Ficha de salud: incluye historial de vínculos, cambios de firmware y de SIM con autor y hora, verificación resumida, evidencia y traccarSync aditivo (estado de sincronización, intentos, última hora de intento, última sincronización y error). Lectura sin escritura; la ficha muestra el estado cuando la UI de E07-S5 lo consuma, sin cambiar rutas ni DTOs obligatorios fuera de este campo."
-      requirements: [E07-REQ-02, E07-REQ-03, E07-REQ-06, E07-REQ-07, E07-REQ-41, E07-REQ-42, E07-REQ-43, E07-REQ-44, E07-REQ-45, E07-REQ-46, E07-REQ-47, E07-REQ-48, E07-REQ-49, E07-REQ-50, E07-REQ-51, E07-REQ-52, E07-REQ-53, E07-REQ-55, E07-REQ-56, E07-REQ-121, E07-REQ-122]
+      notes: "Ficha de salud: incluye modelo (`model`) y variante, historial de vínculos, cambios de firmware y de SIM con autor y hora, verificación resumida, evidencia con fotos del modelo (`montaje`+`fusible` o `montaje`+`conexion_obd`) y correcciones posteriores, y traccarSync aditivo (estado de sincronización, intentos, última hora de intento, última sincronización y error). Lectura sin escritura; sin campo de fuente de ignición configurada."
+      requirements: [E07-REQ-02, E07-REQ-03, E07-REQ-06, E07-REQ-07, E07-REQ-41, E07-REQ-42, E07-REQ-43, E07-REQ-44, E07-REQ-45, E07-REQ-46, E07-REQ-47, E07-REQ-48, E07-REQ-49, E07-REQ-50, E07-REQ-51, E07-REQ-52, E07-REQ-53, E07-REQ-55, E07-REQ-56, E07-REQ-121, E07-REQ-122, E07-REQ-131, E07-REQ-135]
     - method: GET
       path: /api/v1/devices/:id/verification
       roles: [supervisor, dueno]
       response_200: DeviceVerification
       errors: [401 UNAUTHORIZED, 403 FORBIDDEN, 404 DEVICE_NOT_FOUND]
-      notes: "Estado completo de la verificación en sitio: evaluación vigente de los cinco pasos, última lectura del reporte, borrador, firma inmutable, revisión y defectos. No escribe; el botón Leer del último reporte usa lastReport y luego PUT readings con origin reporte."
-      requirements: [E07-REQ-57, E07-REQ-58, E07-REQ-59, E07-REQ-60, E07-REQ-61, E07-REQ-62, E07-REQ-63, E07-REQ-64, E07-REQ-65, E07-REQ-66, E07-REQ-70, E07-REQ-71, E07-REQ-75]
+      notes: "Estado completo de la verificación en sitio: `device.model`, evaluación vigente de los cinco pasos en el mismo orden y con la misma lógica para FMC130/FMC003, causas probables de la hoja según modelo, última lectura del reporte, borrador, firma inmutable, revisión y defectos (incluidas correcciones posteriores). En FMC003 la respuesta no trae ignitionSource/obdEnabled/umbral ni lista de elegibilidad OBD-II; la UI usa guía estática. No escribe; el botón Leer del último reporte usa lastReport y luego PUT readings con origin reporte."
+      requirements: [E07-REQ-57, E07-REQ-58, E07-REQ-59, E07-REQ-60, E07-REQ-61, E07-REQ-62, E07-REQ-63, E07-REQ-64, E07-REQ-65, E07-REQ-66, E07-REQ-70, E07-REQ-71, E07-REQ-75, E07-REQ-131, E07-REQ-136, E07-REQ-137, E07-REQ-138, E07-REQ-139, E07-REQ-140, E07-REQ-141]
     - method: GET
       path: /api/v1/devices/:id/photos/:kind
       roles: [supervisor, dueno]
-      params: "{ kind: 'montaje | fusible' }"
+      params: "{ kind: 'montaje | fusible | conexion_obd' }"
       response_200: "binary con Content-Type guardado, Content-Length, Content-Disposition inline, Cache-Control private, no-store y X-Content-Type-Options nosniff"
-      errors: [401 UNAUTHORIZED, 403 FORBIDDEN, 404 DEVICE_NOT_FOUND, 404 DEVICE_PHOTO_NOT_FOUND]
-      notes: "Descarga autenticada; nunca URL pública. vendedor y administrador reciben 403 (E07-REQ-71)."
-      requirements: [E07-REQ-68, E07-REQ-69, E07-REQ-70, E07-REQ-71]
+      errors: [401 UNAUTHORIZED, 403 FORBIDDEN, 404 DEVICE_NOT_FOUND, 404 DEVICE_PHOTO_NOT_FOUND, 409 DEVICE_PHOTO_KIND_NOT_FOR_MODEL]
+      notes: "Descarga autenticada; nunca URL pública. vendedor y administrador reciben 403 (E07-REQ-71). El tipo debe corresponder al modelo del localizador (FMC130: montaje|fusible; FMC003: montaje|conexion_obd); el tipo del otro modelo se rechaza con 409 DEVICE_PHOTO_KIND_NOT_FOR_MODEL."
+      requirements: [E07-REQ-68, E07-REQ-69, E07-REQ-70, E07-REQ-71, E07-REQ-132, E07-REQ-133, E07-REQ-134]
     - method: GET
       path: /api/v1/devices/gate
       roles: [supervisor, dueno]
       response_200: DeviceGateResponse
       errors: [401 UNAUTHORIZED, 403 FORBIDDEN]
-      notes: "Semáforo de solo lectura de la puerta entre fases con las tres señales, el estado de la captura de traza real, la fase vigente y la configuración mostrada. No escribe E05 ni recalcula veredictos."
-      requirements: [E07-REQ-96, E07-REQ-97, E07-REQ-98, E07-REQ-99, E07-REQ-100, E07-REQ-101, E07-REQ-102, E07-REQ-110, E07-REQ-111]
+      notes: "Semáforo de solo lectura de la puerta entre fases con las tres señales, el estado de la captura de traza real, la fase vigente y la configuración mostrada. La cohorte operativa y la captura de traza real siguen siendo solo FMC130; FMC003 se habilita para candidatos después de la puerta, sin cuarto indicador ni cambio del umbral 10/10 (E07-REQ-130). Solo los defectos de la revisión del mismo día (phase='revision_dia') cuentan para la señal de defectos; una corrección posterior no cuenta ni mueve el semáforo retroactivamente (E07-REQ-78). No escribe E05 ni recalcula veredictos."
+      requirements: [E07-REQ-78, E07-REQ-96, E07-REQ-97, E07-REQ-98, E07-REQ-99, E07-REQ-100, E07-REQ-101, E07-REQ-102, E07-REQ-110, E07-REQ-111, E07-REQ-130]
     - method: GET
       path: /api/v1/devices/gate/eligible-trips
       roles: [supervisor]
       query: "{ limit?: number (1..100, default 50) }"
       response_200: "{ items: DeviceEligibleTrip[] }"
       errors: [400 VALIDATION_ERROR, 401 UNAUTHORIZED, 403 FORBIDDEN]
-      notes: "Viajes cerrados con trip_verdicts.verdict='completo', ordenados closed_at DESC, trip_number DESC. Solo el supervisor ve el selector de exportación; el dueño lee el estado y el registro en GET /gate."
-      requirements: [E07-REQ-103, E07-REQ-104, E07-REQ-111]
+      notes: "Viajes cerrados con trip_verdicts.verdict='completo', ordenados closed_at DESC, trip_number DESC. Solo el supervisor ve el selector de exportación; el dueño lee el estado y el registro en GET /gate. La captura de traza real de Fase 1 se realiza con una unidad FMC130 ya verificada; FMC003 no entra a la cohorte ni a la captura FMC130/E08 y la elegibilidad del viaje no cambia."
+      requirements: [E07-REQ-103, E07-REQ-104, E07-REQ-111, E07-REQ-130]
   escritura:
     - method: POST
       path: /api/v1/devices/intake-batches
@@ -769,8 +795,8 @@ endpoints:
       response_200: DeviceIntakeBatchResult
       errors: [400 VALIDATION_ERROR, 401 UNAUTHORIZED, 403 FORBIDDEN]
       transactional: true
-      notes: "Alta parcial: cada fila válida se acepta y cada inválida se rechaza con reasonCode/reasonText sin revertir el lote; una fila existente no crea duplicado. Las filas aceptadas crean devices, su fila device_traccar_sync con status='pendiente' (attempts=0) en la misma transacción y, si traen unidad, device_links vigente. Rechazadas y existentes quedan auditadas en device_intake_rows sin crear vínculo, sin fila de sincronización, sin registro en Traccar y sin habilitar verificación. El lote nunca hace llamadas HTTP a Traccar ni revierte el alta si Traccar está caído o mal configurado; el job devices-traccar-sync registra después. Los duplicados concurrentes se resuelven con savepoint por fila y los índices únicos."
-      requirements: [E07-REQ-05, E07-REQ-12, E07-REQ-13, E07-REQ-14, E07-REQ-15, E07-REQ-16, E07-REQ-17, E07-REQ-18, E07-REQ-19, E07-REQ-20, E07-REQ-21, E07-REQ-22, E07-REQ-23, E07-REQ-24, E07-REQ-25, E07-REQ-26, E07-REQ-27, E07-REQ-28, E07-REQ-29, E07-REQ-30, E07-REQ-36, E07-REQ-113, E07-REQ-114, E07-REQ-118, E07-REQ-119, E07-REQ-120, E07-REQ-125]
+      notes: "Alta parcial: cada fila válida se acepta y cada inválida se rechaza con reasonCode/reasonText sin revertir el lote; una fila existente no crea duplicado. Cada fila confirma modelo FMC130 o FMC003; sin modelo (MODEL_NOT_CONFIRMED) o con valor no permitido (MODEL_UNKNOWN) se rechaza con motivo y no crea dispositivo, no se registra en Traccar y no se instala. MCIB0 sigue obligatorio para ambos modelos; no hay bloqueo duro por fase. Las filas aceptadas crean devices con model, su fila device_traccar_sync con status='pendiente' (attempts=0) en la misma transacción y, si traen unidad, device_links vigente. Rechazadas y existentes quedan auditadas en device_intake_rows sin crear vínculo, sin fila de sincronización, sin registro en Traccar y sin habilitar verificación. El lote nunca hace llamadas HTTP a Traccar ni revierte el alta si Traccar está caído o mal configurado; el job devices-traccar-sync registra después. Los duplicados concurrentes se resuelven con savepoint por fila y los índices únicos."
+      requirements: [E07-REQ-05, E07-REQ-12, E07-REQ-13, E07-REQ-14, E07-REQ-15, E07-REQ-16, E07-REQ-17, E07-REQ-18, E07-REQ-19, E07-REQ-20, E07-REQ-21, E07-REQ-22, E07-REQ-23, E07-REQ-24, E07-REQ-25, E07-REQ-26, E07-REQ-27, E07-REQ-28, E07-REQ-29, E07-REQ-30, E07-REQ-36, E07-REQ-113, E07-REQ-114, E07-REQ-118, E07-REQ-119, E07-REQ-120, E07-REQ-125, E07-REQ-126, E07-REQ-127, E07-REQ-128, E07-REQ-129, E07-REQ-130]
     - method: POST
       path: /api/v1/devices/:id/link
       roles: [supervisor]
@@ -848,8 +874,8 @@ endpoints:
       response_200: DeviceVerification
       errors: [401 UNAUTHORIZED, 403 FORBIDDEN, 404 DEVICE_NOT_FOUND, 409 DEVICE_INACTIVE, 409 DEVICE_NOT_LINKED, 409 DEVICE_INSTALLATION_ALREADY_SIGNED, 409 DEVICE_VERIFICATION_INCOMPLETE]
       transactional: true
-      notes: "Reevalúa los cinco pasos con la hora del servidor al firmar y exige los cinco aprobados, las dos fotos de montaje y fusible, y firmware y ambas lecturas guardadas. 409 DEVICE_VERIFICATION_INCOMPLETE incluye fields.missing con pasos/fotos/firmware faltantes. Bloquea ambas fotos (locked_at), congela step_evaluation, guarda installed_by=sesión, signer_name=full_name de sesión, signed_at y local_date en APP_TIMEZONE; si el firmware capturado difiere del registrado, actualiza devices.firmware con fila de auditoría motivo 'Verificación en sitio'. Una firma emitida es inmutable."
-      requirements: [E07-REQ-58, E07-REQ-59, E07-REQ-60, E07-REQ-62, E07-REQ-63, E07-REQ-64, E07-REQ-65, E07-REQ-66, E07-REQ-67, E07-REQ-68, E07-REQ-72]
+      notes: "Reevalúa los cinco pasos con la hora del servidor al firmar (misma lógica y orden para ambos modelos) y exige los cinco aprobados, las dos fotos obligatorias del modelo (FMC130: montaje+fusible; FMC003: montaje+conexion_obd), y firmware y ambas lecturas guardadas; voltaje o ignición fallidos bloquean la firma porque son pasos 3 y 4. 409 DEVICE_VERIFICATION_INCOMPLETE incluye fields.missing con tokens paso_1..paso_5, firmware y foto_montaje/foto_fusible (FMC130) o foto_montaje/foto_conexion_obd (FMC003); no hay sexto paso ni requisito/lista de elegibilidad OBD-II. Bloquea ambas fotos (locked_at), congela step_evaluation, guarda installed_by=sesión, signer_name=full_name de sesión, signed_at y local_date en APP_TIMEZONE; si el firmware capturado difiere del registrado, actualiza devices.firmware con fila de auditoría motivo 'Verificación en sitio'. Una firma emitida es inmutable; no se registra ni expone fuente de ignición configurada, umbral ni obdEnabled."
+      requirements: [E07-REQ-58, E07-REQ-59, E07-REQ-60, E07-REQ-62, E07-REQ-63, E07-REQ-64, E07-REQ-65, E07-REQ-66, E07-REQ-67, E07-REQ-68, E07-REQ-72, E07-REQ-132, E07-REQ-133, E07-REQ-134, E07-REQ-136, E07-REQ-137, E07-REQ-138, E07-REQ-139, E07-REQ-140, E07-REQ-141, E07-REQ-142, E07-REQ-143]
     - method: POST
       path: /api/v1/devices/:id/verification/review
       roles: [supervisor]
@@ -866,19 +892,19 @@ endpoints:
       response_200: DeviceVerification
       errors: [400 VALIDATION_ERROR, 401 UNAUTHORIZED, 403 FORBIDDEN, 404 DEVICE_NOT_FOUND, 409 DEVICE_REVIEW_NOT_AVAILABLE]
       transactional: true
-      notes: "Registra una corrección posterior a la firma como fila nueva device_review_defects con phase=posterior, status=corregido, autor y hora; no modifica la instalación, la revisión ni las fotos firmadas y no cuenta para la señal de defectos de la puerta."
-      requirements: [E07-REQ-68, E07-REQ-69, E07-REQ-76]
+      notes: "Registra una corrección posterior a la firma como fila nueva device_review_defects con phase=posterior, status=corregido, autor y hora del servidor; es suficiente para corregir tras firmar (sin nueva firma de revisión ni DTO de reapertura) y no modifica la instalación, la revisión ni las fotos firmadas. No cuenta para la señal de defectos de la puerta Fase 1 ni mueve el semáforo retroactivamente (E07-REQ-78); solo cuentan los defectos revision_dia corregidos en la revisión del mismo día."
+      requirements: [E07-REQ-68, E07-REQ-69, E07-REQ-76, E07-REQ-78, E07-REQ-135]
     - method: PUT
       path: /api/v1/devices/:id/photos/:kind
       roles: [supervisor]
-      params: "{ kind: 'montaje | fusible' }"
+      params: "{ kind: 'montaje | fusible | conexion_obd' }"
       headers: "Content-Type: image/jpeg | image/png | image/webp"
       request: "binario crudo, bodyLimit 10485760 bytes"
       response_200: DevicePhotoMeta
-      errors: [400 DEVICE_PHOTO_INVALID, 401 UNAUTHORIZED, 403 FORBIDDEN, 404 DEVICE_NOT_FOUND, 409 DEVICE_INACTIVE, 409 DEVICE_NOT_LINKED, 409 DEVICE_PHOTO_LOCKED, 413 DEVICE_PHOTO_TOO_LARGE, 415 DEVICE_PHOTO_UNSUPPORTED_TYPE]
+      errors: [400 DEVICE_PHOTO_INVALID, 401 UNAUTHORIZED, 403 FORBIDDEN, 404 DEVICE_NOT_FOUND, 409 DEVICE_INACTIVE, 409 DEVICE_NOT_LINKED, 409 DEVICE_PHOTO_KIND_NOT_FOR_MODEL, 409 DEVICE_PHOTO_LOCKED, 413 DEVICE_PHOTO_TOO_LARGE, 415 DEVICE_PHOTO_UNSUPPORTED_TYPE]
       transactional: true
-      notes: "Guarda o reemplaza una foto antes de firmar; valida tipo declarado, firma mágica y tamaño; calcula sha256; la vincula al localizador, unidad e instalación con autor y hora. Requiere borrador de instalación (se crea si falta) y localizador activo vinculado a unidad activa. Tras firma, locked_at bloquea reemplazo y borrado; una corrección posterior se registra como defecto/revisión."
-      requirements: [E07-REQ-68, E07-REQ-69, E07-REQ-70, E07-REQ-71]
+      notes: "Guarda o reemplaza una foto antes de firmar; valida que el tipo corresponda al modelo del localizador (FMC130: montaje|fusible; FMC003: montaje|conexion_obd; el tipo del otro modelo responde 409 DEVICE_PHOTO_KIND_NOT_FOR_MODEL), tipo declarado, firma mágica y tamaño; calcula sha256; la vincula al localizador, unidad e instalación con autor y hora. Requiere borrador de instalación (se crea si falta) y localizador activo vinculado a unidad activa. Tras firma, locked_at bloquea reemplazo y borrado de ambas fotos del modelo; una corrección posterior se registra con POST /verification/corrections sin tocar fotos ni firma."
+      requirements: [E07-REQ-68, E07-REQ-69, E07-REQ-70, E07-REQ-71, E07-REQ-132, E07-REQ-133, E07-REQ-134, E07-REQ-135]
     - method: POST
       path: /api/v1/devices/escalations/:id/ack
       roles: [supervisor]
@@ -896,7 +922,7 @@ endpoints:
       response_200: "DeviceFixtureV1 descargable con Content-Type application/json; charset=utf-8, Content-Disposition attachment; filename=traza-real-V<tripNumber>-v1.json, X-Geokontrol-Export-Id y X-Geokontrol-Sha256"
       errors: [400 VALIDATION_ERROR, 401 UNAUTHORIZED, 403 FORBIDDEN, 404 TRIP_NOT_FOUND, 409 DEVICE_TRIP_NOT_ELIGIBLE]
       transactional: true
-      notes: "Exporta y registra una fila en device_fixture_exports con viaje, autor, hora, huella, tamaño, contenido y gate_open_at_export. Se permite con puerta abierta o cerrada si el viaje está cerrado y su veredicto es completo. Reexportar crea una fila nueva. No modifica telemetría, ruta planeada ni veredicto (INV-10, INV-17); no incluye sobres crudos de Traccar."
+      notes: "Exporta y registra una fila en device_fixture_exports con viaje, autor, hora, huella, tamaño, contenido y gate_open_at_export. Se permite con puerta abierta o cerrada si el viaje está cerrado y su veredicto es completo. Reexportar crea una fila nueva. La captura real de Fase 1 se hace con una unidad FMC130 ya verificada; FMC003 queda fuera de la cohorte y de la captura FMC130/E08 y E08 no cambia. No modifica telemetría, ruta planeada ni veredicto (INV-10, INV-17); no incluye sobres crudos de Traccar."
       requirements: [E07-REQ-103, E07-REQ-104, E07-REQ-105, E07-REQ-106, E07-REQ-107, E07-REQ-108, E07-REQ-109, E07-REQ-110, E07-REQ-111, E07-REQ-112]
 consumed_endpoints:
   - method: GET
@@ -929,35 +955,37 @@ automation:
     interval_seconds: 60
     lock: "pg_try_advisory_lock(DEVICE_TRACCAR_SYNC_ADVISORY_LOCK_KEY=20261224) local del worker; la tabla device_traccar_sync y la operación idempotente por IMEI son la autoridad. La clave es distinta de 20261222 usada por devices-daily-line y analysis-reconcile."
     config: "Reutiliza apps/worker/src/traccar.ts (cliente interno ya usado por el sweep de E05) con método aditivo createDevice (POST /api/devices) y createTraccarFromEnv; TRACCAR_BASE_URL (http://traccar:8082 en la red interna), TRACCAR_API_TOKEN en Authorization: Bearer y TRACCAR_TIMEOUT_MS (default 10000 ms). No agrega puertos, servicio, panel ni variables nuevas; no duplica ingesta ni búfer."
-    selection: "Lee solo devices con is_active=true cuya fila device_traccar_sync falte o tenga status<>'registrado'; si falta la fila de un activo la crea pendiente y lo procesa; jamás toca is_active=false."
+    selection: "Lee solo devices con is_active=true cuya fila device_traccar_sync falte o tenga status<>'registrado' (incluye d.model); si falta la fila de un activo la crea pendiente y lo procesa; jamás toca is_active=false."
     algorithm:
       - "Si falta TRACCAR_BASE_URL o TRACCAR_API_TOKEN: no hace llamadas HTTP; deja/actualiza los activos no registrados en status='pendiente' con last_error='TRACCAR_NOT_CONFIGURED: ...' y los reintenta; el alta en Geokontrol nunca falla por esto."
       - "GET {TRACCAR_BASE_URL}/api/devices indexado por uniqueId; si la llamada falla por red, timeout, 429 o 5xx deja los candidatos en pendiente con last_error acotado; si falla por 4xx deja error con last_error acotado."
-      - "Por cada activo no registrado: si uniqueId===imei existe exactamente una vez en GET -> marca registrado sin POST; si falta -> POST /api/devices { name: 'Localizador <IMEI>', uniqueId: imei }; si GET devuelve más de una coincidencia del mismo uniqueId -> error TRACCAR_DUPLICATE_UNIQUE_ID sin POST ni DELETE."
+      - "Por cada activo no registrado: si uniqueId===imei existe exactamente una vez en GET -> marca registrado sin POST, sin renombrar el dispositivo existente (conserva su nombre, aunque sea 'Localizador <IMEI>' o uno operativo); si falta -> POST /api/devices { name: '<MODEL> <IMEI>', uniqueId: imei } con <MODEL> = devices.model (FMC130 o FMC003); si GET devuelve más de una coincidencia del mismo uniqueId -> error TRACCAR_DUPLICATE_UNIQUE_ID sin POST ni DELETE."
       - "POST 2xx -> registrado, limpia last_error y fija last_synced_at; POST 409 o conflicto de uniqueId -> relectura de GET /api/devices: si aparece el IMEI -> registrado, si no -> error TRACCAR_CONFLICT_UNRESOLVED; POST 4xx -> error con detalle; POST red/timeout/429/5xx -> pendiente con detalle."
       - "Cada procesamiento incrementa attempts y fija last_attempt_at (también cuando reconoce un existente); last_error se trunca a 500 caracteres y nunca incluye el token; un fallo de un equipo no cancela los demás."
-    idempotency: "La llave natural es uniqueId=IMEI; el advisory lock evita dos corridas locales y GET antes de POST evita duplicados ante reintentos y conflictos; los duplicados de IMEI en Geokontrol siguen bloqueados por devices.imei único; no se guarda ningún id numérico de Traccar."
+    idempotency: "La llave natural es uniqueId=IMEI; el advisory lock evita dos corridas locales y GET antes de POST evita duplicados ante reintentos y conflictos; los duplicados de IMEI en Geokontrol siguen bloqueados por devices.imei único; no se guarda ningún id numérico de Traccar. El nombre `FMC130 <IMEI>` o `FMC003 <IMEI>` solo se usa al crear; un dispositivo ya presente en Traccar se reconoce sin duplicar ni renombrar (los existentes conservan su nombre) y un `registrado` no se vuelve a tocar."
     no_delete: "Ninguna ruta ni el job ejecutan DELETE en Traccar; la baja en Geokontrol solo cambia is_active/unit_id y conserva la fila device_traccar_sync."
     rejected_rows: "Una fila rechazada del lote no crea devices, no crea device_traccar_sync y por tanto nunca entra al job ni se registra en Traccar (E07-REQ-120)."
     logging: "Logs JSON del worker con eventos devices_traccar_sync_finished (candidatos, created, alreadyRegistered, pending, errors, conflicts), devices_traccar_sync_skipped (advisory_lock_busy), devices_traccar_sync_config_missing y devices_traccar_sync_failed; sin tokens. El estado por localizador queda consultable en device_traccar_sync y en traccarSync de GET /api/v1/devices y /:id."
-    tests: "Unitarias del job con cliente Traccar simulado y pool falso (alta, existente, reintento idempotente, conflicto 409 con relectura, duplicado en GET, 4xx, 5xx/timeout, configuración ausente, inactivo omitido, lock ocupado); integración PostgreSQL con lote aceptado/rechazado, Traccar caído y recuperación posterior, baja sin DELETE y lectura traccarSync por rol; migración arriba/abajo/re-arriba en el ciclo de prepareDatabase."
+    tests: "Unitarias del job con cliente Traccar simulado y pool falso (alta con nombre FMC130 <IMEI>/FMC003 <IMEI> según devices.model, existente reconocido sin renombrar, reintento idempotente, conflicto 409 con relectura, duplicado en GET, 4xx, 5xx/timeout, configuración ausente, inactivo omitido, lock ocupado); integración PostgreSQL con lote aceptado/rechazado, Traccar caído y recuperación posterior, baja sin DELETE y lectura traccarSync por rol; migración arriba/abajo/re-arriba en el ciclo de prepareDatabase."
     requirements: [E07-REQ-113, E07-REQ-114, E07-REQ-115, E07-REQ-116, E07-REQ-117, E07-REQ-118, E07-REQ-119, E07-REQ-120, E07-REQ-121, E07-REQ-122, E07-REQ-123, E07-REQ-124, E07-REQ-125]
   verification:
-    evaluation: "Determinista en apps/api al leer y al firmar; pasos en orden fijo 1 última conexión (<120 s vs now del servidor), 2 último punto valid=true en radio device_city_radius_km respecto de dist_center_lat/lng, 3 voltaje de borrador (ambas lecturas en rango) y firmware, 4 cambio de ignición en dos puntos consecutivos con ignition no nulo desde started_at, 5 punto aceptado del device en la unidad vinculada y jornada local con origin_time a ±300 s del servidor (UTC)."
-    causes: "Causa probable de la hoja: paso 1 'No aparece en Traccar: APN o puerto mal; SIM sin datos.'; paso 2 sin fix 'Aparece sin fix: montaje bajo metal o antena tapada.'; paso 3 cero 'Voltaje en 0: masa mala.'; paso 4 'Ignición invertida: ramal equivocado.'; paso 5 'Hora corrida: zona horaria local en el equipo.' o 'Puntos duplicados: no es del equipo: revisar la llave de ingesta.'"
-    immutability: "La instalación firmada, la revisión firmada, las fotos bloqueadas y los defectos son inmutables por triggers de base y por API; correcciones posteriores son filas nuevas phase=posterior."
-    requirements: [E07-REQ-57, E07-REQ-58, E07-REQ-59, E07-REQ-60, E07-REQ-61, E07-REQ-62, E07-REQ-63, E07-REQ-64, E07-REQ-65, E07-REQ-66, E07-REQ-67, E07-REQ-68, E07-REQ-69, E07-REQ-72, E07-REQ-73, E07-REQ-74, E07-REQ-75, E07-REQ-76, E07-REQ-77, E07-REQ-78]
+    evaluation: "Determinista en apps/api al leer y al firmar; pasos en orden fijo 1 última conexión (<120 s vs now del servidor), 2 último punto valid=true en radio device_city_radius_km respecto de dist_center_lat/lng, 3 voltaje de borrador (ambas lecturas en rango) y firmware, 4 cambio de ignición en dos puntos consecutivos con ignition no nulo desde started_at, 5 punto aceptado del device en la unidad vinculada y jornada local con origin_time a ±300 s del servidor (UTC). Misma lógica y orden para FMC130 y FMC003; en FMC003 el paso 4 comprueba la transición real de ignición sin campo de fuente configurada."
+    causes: "Causa probable de la hoja según devices.model (hoja 6 para FMC130; anexo 10.5 para FMC003 según constants.device_verify_causes_fmc130 y constants.device_verify_causes_fmc003). El backend devuelve probableCause por paso con el texto del modelo; la UI no inventa causas ni campos de ignición. Voltaje e ignición fallidos bloquean la firma (pasos 3 y 4); no hay requisito ni lista de elegibilidad OBD-II."
+    photos: "Firma exige las dos fotos obligatorias del modelo (FMC130: montaje+fusible; FMC003: montaje+conexion_obd); el tipo del otro modelo se rechaza; fields.missing usa foto_montaje/foto_fusible o foto_montaje/foto_conexion_obd según modelo."
+    immutability: "La instalación firmada, la revisión firmada, las fotos bloqueadas y los defectos son inmutables por triggers de base y por API; correcciones posteriores son filas nuevas phase=posterior registradas con POST /verification/corrections (autor y hora), sin requerir nueva firma de revisión. Solo los defectos revision_dia corregidos en la revisión del mismo día cuentan para la señal de defectos de la puerta (E07-REQ-78); una corrección posterior no cuenta ni mueve el semáforo retroactivamente."
+    requirements: [E07-REQ-57, E07-REQ-58, E07-REQ-59, E07-REQ-60, E07-REQ-61, E07-REQ-62, E07-REQ-63, E07-REQ-64, E07-REQ-65, E07-REQ-66, E07-REQ-67, E07-REQ-68, E07-REQ-69, E07-REQ-72, E07-REQ-73, E07-REQ-74, E07-REQ-75, E07-REQ-76, E07-REQ-77, E07-REQ-78, E07-REQ-132, E07-REQ-133, E07-REQ-134, E07-REQ-135, E07-REQ-136, E07-REQ-137, E07-REQ-138, E07-REQ-139, E07-REQ-140, E07-REQ-141, E07-REQ-142, E07-REQ-143]
   gate:
     read_only: true
-    phase_1_cohort: "Primeras 10 unidades distintas por el primer device_links.linked_at de cada unidad (orden linked_at, id); cohorte estable."
+    phase_1_cohort: "Primeras 10 unidades distintas por el primer device_links.linked_at de cada unidad (orden linked_at, id); cohorte estable. La cohorte operativa de Fase 1 es solo FMC130; FMC003 se habilita para candidatos después de la puerta. No hay cuarto indicador ni cambio del umbral 10/10."
     reporting_units: "Unidades de la cohorte con localizador activo vinculado y unit_reporting.last_seen_at >= readAt - 24 h. Fase 1: reportingUnits contra 10. Fase 2+: si la tanda no está definida, status=rojo, detail='Definición de tanda Fase 2+ pendiente' (OQ-E07-2)."
     continuity: "Todos los viajes no excluidos de la cohorte (status cerrado/cancelado, operational_date >= fecha local del primer vínculo de la cohorte) deben tener trip_verdicts.verdict='completo'; excluido no cuenta; sin veredicto o incompleto cuentan como no completos; se muestra conteo y proporción sin recalcular."
-    defects: "Unidades de la cohorte con revisión del mismo día firmada; correctedUnits = unidades con al menos un defecto revision_dia corregido; reviewedUnits = unidades con revisión firmada; verde si reviewedUnits > 0 y correctedUnits/reviewedUnits <= 0.10."
+    defects: "Unidades de la cohorte con revisión del mismo día firmada; correctedUnits = unidades con al menos un defecto revision_dia corregido; reviewedUnits = unidades con revisión firmada; verde si reviewedUnits > 0 y correctedUnits/reviewedUnits <= 0.10. Solo cuentan los defectos corregidos en la revisión del mismo día (E07-REQ-78, sin cambios); las correcciones posteriores phase=posterior no cuentan ni mueven el semáforo retroactivamente."
     open_rule: "gateOpen = reportingUnits.status=verde AND continuity.status=verde AND installationDefects.status=verde."
-    requirements: [E07-REQ-78, E07-REQ-96, E07-REQ-97, E07-REQ-98, E07-REQ-99, E07-REQ-100, E07-REQ-101, E07-REQ-102]
+    requirements: [E07-REQ-78, E07-REQ-96, E07-REQ-97, E07-REQ-98, E07-REQ-99, E07-REQ-100, E07-REQ-101, E07-REQ-102, E07-REQ-130]
   fixture_export:
     eligibility: "trips.status='cerrado' AND trip_verdicts.verdict='completo'"
     allowed_when_gate_closed: true
+    phase_scope: "La captura real de la puerta Fase 1 se realiza con una unidad FMC130 ya verificada y un viaje real cerrado completo; FMC003 no entra en la cohorte operativa ni en la captura FMC130/E08. El soporte FMC003 de E07-S6 no cambia la compuerta FMC130/E08 ni E08."
     reexport: "Permitida; cada exportación inserta una fila nueva en device_fixture_exports con autor, hora y huella."
     content: "DeviceFixtureV1 con schema geokontrol.trace-fixture v1: trip (metadatos, unidad, veredicto, paradas y pedidos), plannedRoute vigente completa, points normalizados de la ventana [started_at, closed_at] ordenados por origin_time con source declarada (puntos del localizador incluidos; si hay teléfono se incluye con su source para que E08 reproduzca la preferencia), y geofenceEvents del viaje. Sin sobres crudos de Traccar ni ids internos de Traccar."
     repository_path: "packages/analysis/test/fixtures/e07/traza-real-V<tripNumber>-v1.json (E08 lo lee como fixture de aceptación)."
@@ -1040,11 +1068,24 @@ tables_created_by_this_epic:
       backfill: "INSERT INTO device_traccar_sync (device_id, status) SELECT id, 'pendiente' FROM devices ON CONFLICT (device_id) DO NOTHING; el job solo procesa activos."
       reversible: true
       notes: "down elimina el índice y la tabla en orden inverso. No guarda el id numérico de Traccar, no lleva columna de empresa y no toca tablas de E05/E02/E09."
+    - file: infra/migrations/202612250001_dispositivos_fmc003.sql
+      alters:
+        - "devices + model TEXT NOT NULL DEFAULT 'FMC130' CHECK model IN ('FMC130','FMC003') (devices_model_ck); el default hace el backfill FMC130 de filas existentes y mantiene compatibles los inserts legados de E05"
+        - "device_intake_rows + model TEXT NULL CHECK (model IS NULL OR model IN ('FMC130','FMC003')) (device_intake_rows_model_ck); filas históricas quedan NULL porque la tabla es append-only"
+        - "device_installation_photos: amplía el CHECK de kind a montaje|fusible|conexion_obd (device_installation_photos_kind_ck); elimina el CHECK anterior sin nombre explícito"
+      constraints:
+        - "devices_model_ck CHECK (model IN ('FMC130','FMC003'))"
+        - "device_intake_rows_model_ck CHECK (model IS NULL OR model IN ('FMC130','FMC003'))"
+        - "device_installation_photos_kind_ck CHECK (kind IN ('montaje','fusible','conexion_obd'))"
+      reversible: true
+      notes: "Up reversible sin editar migraciones aplicadas. Down restaura el CHECK anterior de fotos como NOT VALID para no borrar evidencia conexion_obd ya capturada, elimina device_intake_rows.model y devices.model con sus constraints. Sin columna de empresa y sin escritura de telemetría/tablas de E05/E02/E09."
   writers:
-    devices: "E05 actualiza unit_id/is_active/last_seen_at/last_point_at y las proyecciones last_voltage_*/last_reported_firmware; E07 administra identidad (iccid, variant, firmware, sim_status, capture/label, registered_by, deactivated_by/at) y unit_id/is_active en actos de vínculo y baja."
+    devices: "E05 actualiza unit_id/is_active/last_seen_at/last_point_at y las proyecciones last_voltage_*/last_reported_firmware; E07 administra identidad (iccid, model, variant, firmware, sim_status, capture/label, registered_by, deactivated_by/at) y unit_id/is_active en actos de vínculo y baja. devices.model se fija al crear el equipo en el alta (FMC130/FMC003) y no cambia por E05."
     e07_owned_tables: "Solo apps/api (módulo dispositivos), el trabajo devices-daily-line de apps/worker y el trabajo devices-traccar-sync de apps/worker (este último solo lee devices y escribe device_traccar_sync) escriben las tablas de E07."
   invariants_enforced_in_schema:
     - "devices_iccid_uidx -> un ICCID asignado no se repite (E07-REQ-28)"
+    - "devices_model_ck y device_intake_rows_model_ck -> solo FMC130 o FMC003; el modelo del dispositivo es NOT NULL con backfill FMC130 (E07-REQ-126, E07-REQ-127, E07-REQ-131)"
+    - "device_installation_photos_kind_ck -> clases montaje, fusible y conexion_obd; la API exige las dos del modelo y bloquea la firma sin ellas (E07-REQ-68, E07-REQ-132, E07-REQ-133, E07-REQ-134)"
     - "device_links_active_unit_uidx -> un solo vínculo vigente por unidad (E07-REQ-32)"
     - "device_links_active_device_uidx -> un solo vínculo vigente por localizador"
     - "device_links guard -> el historial de vínculos no se edita ni se borra (E07-REQ-36, E07-REQ-37)"
@@ -1060,7 +1101,7 @@ tables_created_by_this_epic:
   schema_ownership:
     rule: "E07 es dueño de las tablas device_* y de las columnas aditivas de devices y company_settings de este contrato. E05 conserva devices (las cinco columnas fijadas), telemetry_points, unit_reporting, geofence_events y trip_verdicts. E02/E09 conservan units, trips, trip_stops, trip_stop_orders, orders y trip_planned_routes. E01 conserva users, sessions y company_settings base."
     read_by_e07:
-      devices: [id, imei, unit_id, is_active, last_seen_at, last_point_at, iccid, variant, firmware, sim_status, last_voltage_v, last_voltage_at, last_voltage_source, last_reported_firmware, last_reported_firmware_at]
+      devices: [id, imei, unit_id, is_active, last_seen_at, last_point_at, iccid, model, variant, firmware, sim_status, last_voltage_v, last_voltage_at, last_voltage_source, last_reported_firmware, last_reported_firmware_at]
       units: [id, code, plate, is_active]
       telemetry_points: [id, unit_id, device_id, source, origin_time, lat, lng, speed_kmh, heading_deg, ignition, valid, voltage_v]
       unit_reporting: [unit_id, last_seen_at, last_valid_point_at, last_source]
@@ -1074,7 +1115,7 @@ tables_created_by_this_epic:
       company_settings: [dist_center_lat, dist_center_lng, corralon_expected_arrival, device_city_radius_km, device_gate_phase, telemetry_settings_updated_by, telemetry_settings_updated_at]
       users: [id, full_name]
     written_by_e07:
-      devices: [unit_id, is_active, iccid, variant, firmware, firmware_recorded_by, firmware_recorded_at, sim_status, sim_status_updated_by, sim_status_updated_at, last_voltage_v, last_voltage_at, last_voltage_source, imei_capture_source, iccid_capture_source, manual_exception, manual_exception_confirmed_at, label_confirmed, registered_by, deactivated_by, deactivated_at]
+      devices: [unit_id, is_active, iccid, model, variant, firmware, firmware_recorded_by, firmware_recorded_at, sim_status, sim_status_updated_by, sim_status_updated_at, last_voltage_v, last_voltage_at, last_voltage_source, imei_capture_source, iccid_capture_source, manual_exception, manual_exception_confirmed_at, label_confirmed, registered_by, deactivated_by, deactivated_at]
       e07_tables: "device_intake_batches, device_intake_rows, device_links, device_firmware_changes, device_sim_changes, device_installations, device_reviews, device_review_defects, device_installation_photos, device_daily_lines, device_daily_line_escalations, device_daily_line_items, device_fixture_exports, device_traccar_sync"
     read_by_e07_device_traccar_sync:
       device_traccar_sync: [device_id, status, attempts, last_attempt_at, last_synced_at, last_error, created_at, updated_at]
@@ -1085,10 +1126,12 @@ changes_required:
     - "Extend GET/PUT /api/v1/admin/seguimiento/parametros additively with deviceCityRadiusKm and deviceGatePhase; keep corralon_expected_arrival as the single day-close clock; E07 never writes company_settings."
     - "No changes to sweep, push routes, unit_reporting, geofence_events or trip_verdicts."
     - "Delta v1.2.0 (Traccar): sin cambios en el contrato de E05. Se reutilizan TRACCAR_BASE_URL/TRACCAR_API_TOKEN y el cliente interno del worker; se le agrega de forma aditiva createDevice para POST /api/devices sin tocar el mapeo, barrido, deduplicación ni unit_reporting."
+    - "Delta v1.3.0 (FMC003): sin cambios en E05. attributes.power y attributes.softwareVersion siguen alimentando voltaje y firmware; la FMC003 se lee con la misma costura aditiva y no hay campos nuevos de configuración de ignición."
   e08:
     - "Consume the E07 fixture v1 as the hard gate for E08-S1 and E08: operator saves the downloaded file in packages/analysis/test/fixtures/e07/traza-real-V<tripNumber>-v1.json; E08 test verifies the accepted fixture end to end in addition to doubles."
     - "No change to E08 DTOs, endpoints or summary table; fixture schema is read-only input to verification tests."
     - "Delta v1.2.0 (Traccar): sin cambios en E08 ni en la compuerta FMC130/E08."
+    - "Delta v1.3.0 (FMC003): sin cambios en E08; la captura de traza real de Fase 1 y la compuerta FMC130/E08 se mantienen solo con FMC130."
   e01:
     - "Web guard for /dispositivos/* accepts supervisor and dueno; REDIRECT_MAP already sends vendedor to /mostrador and administrador to /admin/cuentas."
     - "Auth plugin config.roles enforces the same roles in API; no new role or session change."
@@ -1097,9 +1140,11 @@ changes_required:
   web:
     - "Add Dispositivos navigation and routes /dispositivos, /dispositivos/linea-diaria, /dispositivos/puerta-fase-1, /dispositivos/verificacion/:deviceId; health polling 45 s when visible; /monitoreo polls GET /api/v1/devices/board-summary every 60 s on visible/focus; no new SSE; owner has no write/export/ack controls."
     - "Delta v1.2.0: mostrar traccarSync (registrado, pendiente o error; intentos, hora y error) en inventario/ficha es opcional para E07-S5 y se apoya en el campo aditivo ya expuesto; no hay ruta ni endpoint nuevos."
+    - "Delta v1.3.0 (E07-S6): alta con selector Modelo * explícito FMC130/FMC003 sin preselección ni camino 'otro modelo'; inventario y ficha muestran modelo (celda Localizador y ficha) sin filtro por modelo; evidencia dinámica por modelo (montaje+fusible o montaje+conexion_obd) con campos faltantes y bloqueo por modelo; verificación con causas por modelo y advertencia estática OBD-II no bloqueante en FMC003, sin campo de fuente de ignición ni umbral; puerta con nota de cohorte Fase 1 solo FMC130 y sin cuarto indicador; correcciones posteriores con POST /verification/corrections."
   worker:
     - "Add devices-daily-line job (interval 60 s, advisory lock 20261222) writing snapshot lines and escalations; no HTTP call needed; same image as api/worker per AD-11."
     - "Add devices-traccar-sync job (interval 60 s, advisory lock 20261224 distinto de 20261222) reading active devices and syncing them to Traccar by uniqueId=IMEI; extend apps/worker/src/traccar.ts additively with createDevice(POST /api/devices); reuse TRACCAR_BASE_URL/TRACCAR_API_TOKEN and existing internal network, no new ports; the intake API makes no HTTP call to Traccar."
+    - "Delta v1.3.0 (E07-S6): al crear un dispositivo nuevo en Traccar usa name '<MODEL> <IMEI>' con devices.model (FMC130 o FMC003) y uniqueId=IMEI; si uniqueId ya existe lo reconoce sin duplicar ni renombrar; sin cambios de puertos, variables ni borrado."
 error_codes_added:
   - DEVICE_NOT_FOUND
   - DEVICE_INACTIVE
@@ -1122,6 +1167,7 @@ error_codes_added:
   - DEVICE_ESCALATION_NOT_FOUND
   - DEVICE_ESCALATION_ALREADY_ACKNOWLEDGED
   - DEVICE_TRIP_NOT_ELIGIBLE
+  - DEVICE_PHOTO_KIND_NOT_FOR_MODEL
 reused_error_codes:
   - VALIDATION_ERROR
   - UNAUTHORIZED
@@ -1148,7 +1194,9 @@ requirements_anchor_map:
   - requirements: E07-REQ-96..112
     anchors: "endpoints gate, eligible-trips, fixtures; dtos DeviceGate*, DeviceFixtureV1; tables device_fixture_exports; AD-78, AD-79"
   - requirements: E07-REQ-113..125
-    anchors: "E07-S5; endpoints intake-batches/deactivate y lectura devices/:/:id; dtos DeviceTraccarSync; tables device_traccar_sync; automation.traccar_sync; AD-81; E07-S6 queda independiente"
+    anchors: "E07-S5; endpoints intake-batches/deactivate y lectura devices/:/:id; dtos DeviceTraccarSync; tables device_traccar_sync; automation.traccar_sync; AD-81; name por modelo para dispositivos nuevos cuando devices.model está disponible"
+  - requirements: E07-REQ-68 ampliado, E07-REQ-126..143
+    anchors: "E07-S6; devices.model (migración 202612250001, devices_model_ck); endpoints intake-batches, GET devices/:/:id/verification, photos, sign, corrections, gate/eligible-trips/fixtures; dtos DeviceInventoryItem.model, DeviceIntakeRowRequest.model, DeviceIntakeRowResult.model, DeviceInstallationSignature.photos dinámico, DeviceVerificationStep.probableCause por modelo; enums device_model, device_photo_kind con conexion_obd, reason codes MODEL_NOT_CONFIRMED/MODEL_UNKNOWN; error DEVICE_PHOTO_KIND_NOT_FOR_MODEL; automation.verification/gate/fixture_export/traccar_sync; AD-74, AD-75, AD-78, AD-81 y AD-82; OQ-E07-3 no bloqueante"
   - requirements: INV-1, INV-2, INV-15, INV-17
     anchors: "conventions.no_telemetry_writes, isolation, schema_ownership, device_fixture_exports read-only, verification point UTC, no empresa_id"
   - requirements: OKR-3/KR-3.1, KR-3.2
@@ -1165,9 +1213,9 @@ open_questions:
     owner: "dueño/Sofía"
     blocking: false
   - id: OQ-E07-3
-    topic: "Nombre exacto del atributo de voltaje y firmware en la versión fijada de Traccar"
-    stance: "Se asume attributes.power (voltios) y attributes.softwareVersion (texto); confirmar en la prueba de humo de E05 contra la versión fijada de Traccar."
-    owner: "arquitecto/E05"
+    topic: "Nombre exacto del atributo de voltaje, firmware e ignición en la versión fijada de Traccar (FMC130 y FMC003)"
+    stance: "Se asume attributes.power (voltios) y attributes.softwareVersion (texto) para ambos modelos; la prueba de humo de E05/FMC130 y la prueba de humo real con el primer FMC003 (`attributes.power` en voltios, `softwareVersion` e ignición configurada) confirman o corrigen el mapeo sin cambiar el contrato de E07. OQ-E07-3 con FMC003 no bloquea construir E07-S6 con datos sembrados."
+    owner: "arquitecto/E05/operación"
     blocking: false
 contract_notes:
   - date: "2026-12-17"
@@ -1180,3 +1228,5 @@ contract_notes:
     decision: "El fixture de traza real se fija como geokontrol.trace-fixture v1, con puntos normalizados, eventos de geocerca, parada/pedidos, ruta vigente y metadatos del viaje; se guarda en packages/analysis/test/fixtures/e07/traza-real-V<tripNumber>-v1.json y desbloquea E08-S1/E08."
   - date: "2026-12-24"
     decision: "Contrato v1.1.0 de E07 Dispositivos alineado al PRD v1.2.0 y anclado a E07-S5 (E07-REQ-113..125): registro automático idempotente en Traccar por uniqueId=IMEI mediante job devices-traccar-sync de apps/worker cada 60 s bajo advisory lock 20261224 distinto de 20261222; reutiliza TRACCAR_BASE_URL/TRACCAR_API_TOKEN y el cliente interno de Traccar del worker (POST /api/devices con name Localizador <IMEI>, uniqueId=IMEI), sin puertos nuevos, panel expuesto ni id numérico de Traccar como identidad; tabla aditiva device_traccar_sync con estado registrado/pendiente/error, attempts, last_attempt_at, last_synced_at y last_error (migración reversible 202612240001); si Traccar no responde o falta configuración el alta no se revierte y queda pendiente para reintento; fila rechazada no crea devices ni sincronización; la baja no borra en Traccar; traccarSync se expone aditivamente en GET /api/v1/devices y /:id; sin cambios en E05 ni E08; E07-S6 (FMC003) sigue independiente."
+  - date: "2026-12-25"
+    decision: "Contrato v1.2.0 de E07 Dispositivos alineado al PRD v1.3.0, delta UX FMC003 v1.2.1 y decisiones del dueño 2026-12-25, anclado a E07-S6 (E07-REQ-68 ampliado y E07-REQ-126..143) con AD-82 y migración reversible 202612250001: enum device_model FMC130/FMC003, devices.model NOT NULL con backfill/default FMC130, MCIB0 obligatorio para ambos y sin bloqueo duro por fase (Fase 1 operativa, cohorte y traza real solo FMC130); alta con model obligatorio y rechazo por fila MODEL_NOT_CONFIRMED/MODEL_UNKNOWN sin crear dispositivo, sin Traccar y sin instalar, selector explícito sin 'otro modelo'; modelo visible en inventario, ficha, verificación y alta sin filtro por modelo; fotos dinámicas por modelo (FMC130 montaje+fusible, FMC003 montaje+conexion_obd) con tipo conexion_obd, endpoints GET/PUT photos/:kind, rechazo DEVICE_PHOTO_KIND_NOT_FOR_MODEL, fields.missing por modelo, firma inmutable y correcciones posteriores por POST /verification/corrections sin nueva firma de revisión; cinco pasos con misma lógica y causas por modelo (hoja 6/10.5), sin campos ignitionSource/obdEnabled/umbral (guía estática y transición real), sin requisito/lista de elegibilidad OBD-II, sin I/O, 1-Wire, impulsos, CAN ni odómetro/combustible OBD; Traccar crea con name '<MODEL> <IMEI>' y uniqueId=IMEI sin duplicar ni renombrar existentes; solo defectos de revisión del mismo día cuentan para el semáforo (E07-REQ-78 sin cambios); OQ-E07-3 se prueba en humo real con el primer FMC003 sin bloquear E07-S6 con datos sembrados; sin cambios en E05 ni E08."
