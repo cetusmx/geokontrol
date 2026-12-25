@@ -457,53 +457,72 @@ export class LocalQueueDb {
     instructions: DeliveredDiscardInstruction[],
   ): Promise<DiscardApplyResult[]> {
     await this.ensureInitialized();
-    if (instructions.length > 0) {
-      await this.savePendingDiscardInstructions(instructions);
+    const appliedRaw = await this.getMeta('applied_discard_ids');
+    const appliedIds = new Set<string>(
+      appliedRaw ? (JSON.parse(appliedRaw) as string[]) : [],
+    );
+    const fresh = instructions.filter((instruction) => !appliedIds.has(instruction.id));
+    if (fresh.length > 0) {
+      await this.savePendingDiscardInstructions(fresh);
     }
-    const pending = await this.listPendingDiscardInstructions();
+    const pending = (await this.listPendingDiscardInstructions()).filter(
+      (instruction) => !appliedIds.has(instruction.id),
+    );
+    if (pending.length === 0) return [];
+
     const results: DiscardApplyResult[] = [];
-    for (const instruction of pending) {
-      const rows = await this.adapter.getAllAsync<{ id: string }>(
-        `SELECT id
-           FROM queue_items
-          ORDER BY captured_at ASC, id ASC
-          LIMIT ?`,
-        [Math.max(0, Math.floor(instruction.quantity))],
-      );
-      for (const row of rows) {
-        await this.adapter.runAsync(`DELETE FROM queue_items WHERE id = ?`, [row.id]);
+    await this.adapter.execAsync('BEGIN IMMEDIATE');
+    try {
+      for (const instruction of pending) {
+        const rows = await this.adapter.getAllAsync<{ id: string }>(
+          `SELECT id
+             FROM queue_items
+            ORDER BY captured_at ASC, id ASC
+            LIMIT ?`,
+          [Math.max(0, Math.floor(instruction.quantity))],
+        );
+        for (const row of rows) {
+          await this.adapter.runAsync(`DELETE FROM queue_items WHERE id = ?`, [row.id]);
+        }
+        await this.adapter.runAsync(
+          `DELETE FROM pending_discard_instructions WHERE id = ?`,
+          [instruction.id],
+        );
+        await this.cleanupOrphanSignatures();
+        const remaining = await this.adapter.getFirstAsync<{ total: string }>(
+          `SELECT CAST(count(*) AS TEXT) AS total FROM queue_items`,
+        );
+        appliedIds.add(instruction.id);
+        results.push({
+          instructionId: instruction.id,
+          appliedCount: rows.length,
+          remainingCount: Number(remaining?.total ?? 0),
+        });
       }
-      await this.adapter.runAsync(
-        `DELETE FROM pending_discard_instructions WHERE id = ?`,
-        [instruction.id],
-      );
-      await this.cleanupOrphanSignatures();
-      const remaining = await this.adapter.getFirstAsync<{ total: string }>(
-        `SELECT CAST(count(*) AS TEXT) AS total FROM queue_items`,
-      );
-      results.push({
-        instructionId: instruction.id,
-        appliedCount: rows.length,
-        remainingCount: Number(remaining?.total ?? 0),
-      });
-    }
-    if (results.length > 0) {
       const existingRaw = await this.getMeta('pending_discard_acks');
       const existing = existingRaw
         ? (JSON.parse(existingRaw) as Array<Record<string, unknown>>)
         : [];
+      const knownAckIds = new Set(
+        existing.map((entry) => String(entry.instructionId ?? '')),
+      );
+      const newAcks = results
+        .filter((result) => !knownAckIds.has(result.instructionId))
+        .map((result) => ({
+          instructionId: result.instructionId,
+          appliedCount: result.appliedCount,
+          remainingCount: result.remainingCount,
+        }));
       await this.setMeta(
         'pending_discard_acks',
-        JSON.stringify([
-          ...existing,
-          ...results.map((result) => ({
-            instructionId: result.instructionId,
-            appliedCount: result.appliedCount,
-            remainingCount: result.remainingCount,
-          })),
-        ]),
+        JSON.stringify([...existing, ...newAcks]),
       );
+      await this.setMeta('applied_discard_ids', JSON.stringify([...appliedIds]));
+      await this.adapter.execAsync('COMMIT');
+      return results;
+    } catch (error) {
+      await this.adapter.execAsync('ROLLBACK').catch(() => undefined);
+      throw error;
     }
-    return results;
   }
 }

@@ -98,6 +98,7 @@ export class MobileApiClient {
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), this.timeoutMs);
     let response: Response;
+    let payload: unknown = null;
     try {
       response = await this.fetchImpl(`${this.baseUrl}${path}`, {
         method: options.method ?? 'GET',
@@ -105,6 +106,14 @@ export class MobileApiClient {
         body: options.body === undefined ? undefined : JSON.stringify(options.body),
         signal: controller.signal,
       });
+      const contentType = response.headers?.get?.('content-type') ?? '';
+      if (contentType.includes('application/json')) {
+        try {
+          payload = await response.json();
+        } catch {
+          payload = null;
+        }
+      }
     } catch (error) {
       throw new MobileNetworkError(
         error instanceof Error ? error.message : 'Sin conexión con el servidor.',
@@ -113,18 +122,18 @@ export class MobileApiClient {
       clearTimeout(timer);
     }
 
-    let payload: unknown = null;
-    const contentType = response.headers?.get?.('content-type') ?? '';
-    if (contentType.includes('application/json')) {
-      payload = await response.json();
-    }
-
     if (!response.ok) {
       const envelope: ErrorEnvelope =
         payload && typeof payload === 'object' && 'code' in payload && 'message' in payload
           ? (payload as ErrorEnvelope)
           : { code: 'INTERNAL_ERROR', message: 'No se pudo completar la operación.' };
       throw new MobileApiError(response.status, envelope);
+    }
+    if (payload === null) {
+      throw new MobileApiError(response.status, {
+        code: 'INTERNAL_ERROR',
+        message: 'Respuesta inválida del servidor.',
+      });
     }
     return payload as T;
   }

@@ -8,7 +8,7 @@ import {
   validatorCompiler,
 } from 'fastify-type-provider-zod';
 import type { Pool } from 'pg';
-import { AppError, ERROR_CODES } from '@geokontrol/core';
+import { AppError, ERROR_CODES, isValidSemver } from '@geokontrol/core';
 import { resolveFuelRoutingVersion } from '@geokontrol/fuel';
 import { authPlugin } from './auth/plugin.js';
 import { authRoutes } from './auth/routes.js';
@@ -31,9 +31,15 @@ import { parsePositiveInt } from './config.js';
 import { createOsrmClient } from './routing/osrm-client.js';
 
 function parseNonNegativeIntFromEnv(raw: string | undefined, fallback: number): number {
-  if (!raw) return fallback;
-  const parsed = Number(raw);
+  const trimmed = raw?.trim();
+  if (!trimmed) return fallback;
+  const parsed = Number(trimmed);
   return Number.isInteger(parsed) && parsed >= 0 ? parsed : fallback;
+}
+
+function resolveMinAppVersion(raw: string | undefined, fallback: string): string {
+  const trimmed = raw?.trim();
+  return trimmed && isValidSemver(trimmed) ? trimmed : fallback;
 }
 
 export interface BuildAppOptions {
@@ -293,9 +299,10 @@ export async function buildApp(options: BuildAppOptions): Promise<FastifyInstanc
 
   await app.register(mobileRoutes, {
     pool: options.pool,
-    minAppVersion:
-      options.mobile?.minAppVersion ??
-      (process.env.MOBILE_MIN_APP_VERSION?.trim() || '1.0.0'),
+    minAppVersion: resolveMinAppVersion(
+      options.mobile?.minAppVersion ?? process.env.MOBILE_MIN_APP_VERSION,
+      '1.0.0',
+    ),
     minBuild:
       options.mobile?.minBuild ??
       parseNonNegativeIntFromEnv(process.env.MOBILE_MIN_BUILD, 1),

@@ -294,7 +294,7 @@ async function assertTripEligible(db: DbClient, tripId: string): Promise<{
   status: string;
 }> {
   const result = await db.query<{ id: string; trip_number: number | string; status: string }>(
-    `SELECT id, trip_number, status FROM trips WHERE id = $1`,
+    `SELECT id, trip_number, status FROM trips WHERE id = $1 FOR SHARE`,
     [tripId],
   );
   const row = result.rows[0];
@@ -483,6 +483,9 @@ export async function reissuePairingCode(
   },
 ): Promise<{ device: MobileDeviceDetail; pairingCode: PairingCodeIssued }> {
   return withTransaction(pool, async (client) => {
+    await client.query(`SELECT pg_advisory_xact_lock(hashtext($1))`, [
+      `mobile-device:${input.deviceId}`,
+    ]);
     const locked = await client.query<{
       id: string;
       status: MobileDeviceStatus;
@@ -540,6 +543,9 @@ export async function revokeMobileDevice(
   },
 ): Promise<MobileDeviceDetail> {
   return withTransaction(pool, async (client) => {
+    await client.query(`SELECT pg_advisory_xact_lock(hashtext($1))`, [
+      `mobile-device:${input.deviceId}`,
+    ]);
     const locked = await client.query<{ id: string; status: MobileDeviceStatus }>(
       `SELECT id, status FROM mobile_devices WHERE id = $1 FOR UPDATE`,
       [input.deviceId],
@@ -594,6 +600,9 @@ export async function createDiscardInstruction(
   },
 ): Promise<DiscardInstruction> {
   return withTransaction(pool, async (client) => {
+    await client.query(`SELECT pg_advisory_xact_lock(hashtext($1))`, [
+      `mobile-device:${input.deviceId}`,
+    ]);
     const locked = await client.query<{
       id: string;
       last_queue_count: number | null;

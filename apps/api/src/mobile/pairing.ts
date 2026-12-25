@@ -37,6 +37,26 @@ export async function redeemPairingCode(
 
   try {
     return await withTransaction(pool, async (client) => {
+      const lookupRes = await client.query<{
+        id: string;
+        mobile_device_id: string;
+      }>(
+        `SELECT id, mobile_device_id
+           FROM mobile_pairing_codes
+          WHERE code_hash = $1`,
+        [codeHash],
+      );
+      const lookup = lookupRes.rows[0];
+      if (!lookup) {
+        throw new AppError(
+          400,
+          ERROR_CODES.PAIRING_CODE_INVALID,
+          'Código inválido, usado o expirado. Pide al supervisor un código nuevo.',
+        );
+      }
+      await client.query(`SELECT pg_advisory_xact_lock(hashtext($1))`, [
+        `mobile-device:${lookup.mobile_device_id}`,
+      ]);
       const codeRes = await client.query<{
         id: string;
         mobile_device_id: string;
@@ -51,9 +71,9 @@ export async function redeemPairingCode(
                 c.expires_at, d.status AS device_status, d.alias AS device_alias
            FROM mobile_pairing_codes c
            JOIN mobile_devices d ON d.id = c.mobile_device_id
-          WHERE c.code_hash = $1
+          WHERE c.id = $1 AND c.mobile_device_id = $2
           FOR UPDATE OF c, d`,
-        [codeHash],
+        [lookup.id, lookup.mobile_device_id],
       );
       const codeRow = codeRes.rows[0];
       if (

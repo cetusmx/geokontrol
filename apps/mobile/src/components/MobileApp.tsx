@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { ActivityIndicator, Pressable, StyleSheet, Text, View } from 'react-native';
 import NetInfo from '@react-native-community/netinfo';
 import { MobileApiClient, currentMobileAppInfo } from '../api/client';
@@ -62,6 +62,7 @@ export function MobileApp({
   const [storage, setStorage] = useState<StorageUsage>(EMPTY_STORAGE);
   const [items, setItems] = useState<QueueItemRow[]>([]);
   const [bootError, setBootError] = useState<string | null>(null);
+  const previousOnlineRef = useRef(onlineProp ?? true);
 
   useEffect(() => {
     if (onlineProp !== undefined) {
@@ -119,6 +120,13 @@ export function MobileApp({
   );
 
   useEffect(() => {
+    const wasOnline = previousOnlineRef.current;
+    previousOnlineRef.current = online;
+    if (!ready || !db || wasOnline || !online) return;
+    void refreshFromServer(db, secureStore, true);
+  }, [online, ready, db, secureStore, refreshFromServer]);
+
+  useEffect(() => {
     let active = true;
     (async () => {
       try {
@@ -150,7 +158,6 @@ export function MobileApp({
         setBootError(
           error instanceof Error ? error.message : 'No se pudo iniciar el almacenamiento local.',
         );
-        setScreen('pairing');
       } finally {
         if (active) setReady(true);
       }
@@ -201,6 +208,17 @@ export function MobileApp({
     );
   }
 
+  if (bootError) {
+    return (
+      <View style={styles.centered}>
+        <View role="alert" style={styles.bootErrorCard}>
+          <Text style={styles.title}>No se pudo iniciar el almacenamiento local</Text>
+          <Text style={styles.mutedText}>{bootError}</Text>
+        </View>
+      </View>
+    );
+  }
+
   if (screen === 'pairing') {
     return <PairingScreen onSubmit={handleRedeem} onOpenSettings={onOpenSettings} />;
   }
@@ -245,11 +263,14 @@ export function MobileApp({
   }
 
   if (screen === 'offline-empty') {
+    const title = outcome?.errorMessage && online ? 'No se pudo actualizar la hoja' : 'Sin conexión';
     return (
       <View style={styles.centered}>
-        <Text style={styles.title}>Sin conexión</Text>
+        <Text style={styles.title}>{title}</Text>
         <Text style={styles.mutedText}>
-          No hay hoja de ruta descargada en este teléfono. La cola local se conserva.
+          {outcome?.errorMessage && online
+            ? outcome.errorMessage
+            : 'No hay hoja de ruta descargada en este teléfono. La cola local se conserva.'}
         </Text>
         <Pressable
           accessibilityRole="button"
@@ -303,6 +324,10 @@ export function MobileApp({
           counts={counts}
           storage={storage}
           updateRequired={outcome.updateRequired}
+          errorMessage={outcome.errorMessage}
+          onRetry={() => {
+            if (db) void refreshFromServer(db, secureStore, online);
+          }}
           onOpenQueue={() => setScreen('queue')}
         />
       </View>
@@ -324,6 +349,14 @@ const styles = StyleSheet.create({
     gap: 10,
   },
   title: { fontSize: 18, fontWeight: '700', color: colors.ink },
+  bootErrorCard: {
+    borderWidth: 1,
+    borderColor: colors.dangerFg,
+    backgroundColor: colors.dangerBg,
+    borderRadius: 12,
+    padding: 14,
+    gap: 6,
+  },
   mutedText: { fontSize: 12.5, color: colors.inkMuted, textAlign: 'center' },
   button: {
     minHeight: 48,

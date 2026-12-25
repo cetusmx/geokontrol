@@ -346,7 +346,10 @@ describe('Entregas · Teléfonos (E03-S1 web)', () => {
     await user.selectOptions(screen.getByLabelText(/Viaje publicado/), TRIP_1);
     await user.click(screen.getByRole('button', { name: 'Generar código de emparejamiento' }));
     expect(await screen.findByText('GK-7F3K-92AB')).toBeInTheDocument();
-    expect(screen.getByRole('img', { name: /Código QR de emparejamiento para V-42/ })).toBeInTheDocument();
+    const qr = screen.getByRole('img', { name: /Código QR de emparejamiento para V-42/ });
+    expect(qr.tagName.toLowerCase()).toBe('svg');
+    expect(qr.querySelectorAll('rect').length).toBeGreaterThan(0);
+    expect(screen.queryByText('QR no disponible')).not.toBeInTheDocument();
     expect(screen.getByText(/Vigente hasta/)).toBeInTheDocument();
     expect(screen.getAllByText('pendiente de canje').length).toBeGreaterThan(0);
     expect(createCalls).toBe(1);
@@ -379,6 +382,44 @@ describe('Entregas · Teléfonos (E03-S1 web)', () => {
     await user.click(screen.getByRole('button', { name: 'Generar código de emparejamiento' }));
     const alert = await screen.findByRole('alert');
     expect(alert).toHaveTextContent(/ya tiene otro teléfono activo/);
+  });
+
+  it('suggests the next default alias when phones already exist and keeps row actions working with the detail open', async () => {
+    const user = userEvent.setup();
+    let createAlias: string | undefined;
+    let revokeCalls = 0;
+    installBaseFetch('supervisor', {
+      items: [makeDevice()],
+      details: { [DEVICE_1]: makeDetail() },
+      onCreate: (body) => {
+        createAlias = body.alias;
+        return jsonResponse(makeIssued(body.alias ?? 'Teléfono 02'), 201);
+      },
+      onRevoke: () => {
+        revokeCalls += 1;
+        return jsonResponse(makeDetail({ status: 'revocado' }));
+      },
+    });
+    renderAt('/entregas/telefonos');
+    await screen.findByText('Emparejar teléfono y publicar viaje');
+    await waitFor(() =>
+      expect(screen.getByLabelText(/Alias del teléfono/)).toHaveValue('Teléfono 02'),
+    );
+
+    // Abre el detalle y luego usa la acción de la misma fila.
+    const table = await screen.findByRole('table', { name: 'Teléfonos de campo emparejados' });
+    const row = within(table).getByText('Teléfono 01').closest('tr')!;
+    await user.click(within(row).getByRole('button', { name: 'Ver detalle' }));
+    await screen.findByText('Teléfono · Teléfono 01');
+    await user.click(within(row).getByRole('button', { name: 'Revocar teléfono' }));
+    const drawer = screen.getByRole('region', { name: 'Ficha del teléfono' });
+    expect(await within(drawer).findByText('¿Revocar este teléfono?')).toBeInTheDocument();
+    await user.click(within(drawer).getAllByRole('button', { name: 'Revocar teléfono' }).at(-1)!);
+    await waitFor(() => expect(revokeCalls).toBe(1));
+
+    await user.selectOptions(screen.getByLabelText(/Viaje publicado/), TRIP_1);
+    await user.click(screen.getByRole('button', { name: 'Generar código de emparejamiento' }));
+    await waitFor(() => expect(createAlias).toBe('Teléfono 02'));
   });
 
   it('shows table, detail, last known queue, alias edit, revoke confirmation, discard instruction and re-link', async () => {

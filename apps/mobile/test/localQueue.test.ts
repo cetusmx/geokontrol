@@ -217,6 +217,31 @@ describe('E03 mobile local SQLite queue and secure storage', () => {
       expect(results[0]).toMatchObject({ appliedCount: 1, remainingCount: 1 });
       expect((await db.listQueueItems()).map((item) => item.id)).toEqual(['new-error']);
     }
+
+    // Una instrucción re-entregada (mismo id) no vuelve a descartar ni duplica acuses.
+    {
+      const db = new LocalQueueDb(createNodeSqliteAdapter());
+      await seedItems(db, [
+        { id: 'r1', capturedAt: '2026-12-25T10:01:00.000Z' },
+        { id: 'r2', capturedAt: '2026-12-25T10:02:00.000Z' },
+        { id: 'r3', capturedAt: '2026-12-25T10:03:00.000Z' },
+        { id: 'r4', capturedAt: '2026-12-25T10:04:00.000Z' },
+      ]);
+      const instruction = {
+        id: 'repeat-1',
+        quantity: 2,
+        requestedAt: '2026-12-25T10:10:00.000Z',
+      };
+      const first = await db.applyDiscardInstructions([instruction]);
+      expect(first).toEqual([
+        { instructionId: 'repeat-1', appliedCount: 2, remainingCount: 2 },
+      ]);
+      const second = await db.applyDiscardInstructions([instruction]);
+      expect(second).toEqual([]);
+      expect((await db.listQueueItems()).map((item) => item.id)).toEqual(['r3', 'r4']);
+      const acks = JSON.parse((await db.getMeta('pending_discard_acks')) ?? '[]') as unknown[];
+      expect(acks).toHaveLength(1);
+    }
   });
 
   it('does not discard without instruction and cleans orphan signatures only when no item references them', async () => {

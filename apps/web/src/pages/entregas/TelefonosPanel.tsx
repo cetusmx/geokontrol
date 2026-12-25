@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState, type FormEvent } from 'react';
+import { useCallback, useEffect, useState, type FormEvent } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import {
   ERROR_CODES,
@@ -74,6 +74,7 @@ export function TelefonosPanel() {
   const [targetDeviceId, setTargetDeviceId] = useState<string | null>(null);
   const [targetAlias, setTargetAlias] = useState<string>('');
   const [alias, setAlias] = useState('Teléfono 01');
+  const [aliasTouched, setAliasTouched] = useState(false);
   const [tripId, setTripId] = useState(initialTrip ?? '');
   const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({});
   const [issued, setIssued] = useState<CreateMobileDeviceResponse | null>(null);
@@ -172,14 +173,23 @@ export function TelefonosPanel() {
     return () => controller.abort();
   }, [selectedId, refreshKey]);
 
-  const eligibleTrips = useMemo(() => {
-    if (tripId && !trips.some((trip) => trip.id === tripId)) {
-      return trips;
+  const eligibleTrips = trips;
+
+  useEffect(() => {
+    if (!tripsLoaded || !tripId) return;
+    if (!trips.some((trip) => trip.id === tripId)) {
+      setTripId('');
     }
-    return trips;
-  }, [trips, tripId]);
+  }, [tripsLoaded, trips, tripId]);
+
+  useEffect(() => {
+    if (panelMode !== 'create' || issued || aliasTouched || !list) return;
+    const nextNumber = list.counts.total + 1;
+    setAlias(`Teléfono ${String(nextNumber).padStart(2, '0')}`);
+  }, [list, panelMode, issued, aliasTouched]);
 
   const selectDevice = (id: string | null) => {
+    if (id !== selectedId) setDetail(null);
     setSelectedId(id);
     setConfirmRevoke(false);
     setConfirmDiscard(false);
@@ -198,6 +208,7 @@ export function TelefonosPanel() {
     setTargetAlias('');
     setIssued(null);
     setFieldErrors({});
+    setAliasTouched(false);
     const nextNumber = (list?.counts.total ?? 0) + 1;
     setAlias(`Teléfono ${String(nextNumber).padStart(2, '0')}`);
     setTripId('');
@@ -546,7 +557,10 @@ export function TelefonosPanel() {
                   </span>
                   <input
                     value={alias}
-                    onChange={(event) => setAlias(event.target.value)}
+                    onChange={(event) => {
+                      setAliasTouched(true);
+                      setAlias(event.target.value);
+                    }}
                     maxLength={60}
                     aria-invalid={Boolean(fieldErrors.alias)}
                     aria-describedby={fieldErrors.alias ? 'alias-error' : 'alias-hint'}
@@ -820,9 +834,13 @@ export function TelefonosPanel() {
                             <button
                               type="button"
                               onClick={() => {
-                                setSelectedId(device.id);
+                                if (device.id === selectedId) {
+                                  setRefreshKey((key) => key + 1);
+                                } else {
+                                  setSelectedId(device.id);
+                                  setDetail(null);
+                                }
                                 setConfirmRevoke(true);
-                                setDetail(null);
                               }}
                               className="gk-focus h-8 rounded-[8px] border border-[var(--danger-fg)] bg-[var(--danger-bg)] px-2.5 text-[11.5px] font-semibold text-[var(--danger-fg)]"
                             >
@@ -832,10 +850,14 @@ export function TelefonosPanel() {
                           <button
                             type="button"
                             onClick={() => {
-                              setSelectedId(device.id);
+                              if (device.id === selectedId) {
+                                setRefreshKey((key) => key + 1);
+                              } else {
+                                setSelectedId(device.id);
+                                setDetail(null);
+                              }
                               setPublishOtherOpen(true);
                               setPublishTripId('');
-                              setDetail(null);
                             }}
                             className="gk-focus h-8 rounded-[8px] border border-[var(--border)] bg-[var(--card)] px-2.5 text-[11.5px] font-semibold"
                           >

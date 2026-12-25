@@ -1,4 +1,5 @@
 import path from 'node:path';
+import { isValidSemver } from '@geokontrol/core';
 import { resolveFuelRoutingVersion } from '@geokontrol/fuel';
 
 export interface ApiConfig {
@@ -28,9 +29,15 @@ export function parsePositiveInt(raw: string | undefined, fallback: number): num
 }
 
 function parseNonNegativeInt(raw: string | undefined, fallback: number): number {
-  if (!raw) return fallback;
-  const parsed = Number(raw);
+  const trimmed = raw?.trim();
+  if (!trimmed) return fallback;
+  const parsed = Number(trimmed);
   return Number.isInteger(parsed) && parsed >= 0 ? parsed : fallback;
+}
+
+function parseMinAppVersion(raw: string | undefined, fallback: string): string {
+  const trimmed = raw?.trim();
+  return trimmed && isValidSemver(trimmed) ? trimmed : fallback;
 }
 
 export function loadApiConfig(env: NodeJS.ProcessEnv = process.env): ApiConfig {
@@ -56,7 +63,7 @@ export function loadApiConfig(env: NodeJS.ProcessEnv = process.env): ApiConfig {
     internalApiToken: env.INTERNAL_API_TOKEN ?? '',
     telemetryStreamMaxClients: parsePositiveInt(env.TELEMETRY_STREAM_MAX_CLIENTS, 20),
     telemetryStreamPollMs: parsePositiveInt(env.TELEMETRY_STREAM_POLL_MS, 2000),
-    mobileMinAppVersion: env.MOBILE_MIN_APP_VERSION?.trim() || '1.0.0',
+    mobileMinAppVersion: parseMinAppVersion(env.MOBILE_MIN_APP_VERSION, '1.0.0'),
     mobileMinBuild: parseNonNegativeInt(env.MOBILE_MIN_BUILD, 1),
   };
 }

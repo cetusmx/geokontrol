@@ -43,6 +43,8 @@ export interface RouteSheetScreenProps {
   counts: QueueCounts;
   storage: StorageUsage;
   updateRequired: { minVersion: string; minBuild: number } | null;
+  errorMessage?: string | null;
+  onRetry?: () => void;
   onOpenQueue: () => void;
 }
 
@@ -53,6 +55,8 @@ export function RouteSheetScreen({
   counts,
   storage,
   updateRequired,
+  errorMessage,
+  onRetry,
   onOpenQueue,
 }: RouteSheetScreenProps) {
   const trip = routeSheet.trip;
@@ -65,6 +69,23 @@ export function RouteSheetScreen({
           minVersion={updateRequired.minVersion}
           minBuild={updateRequired.minBuild}
         />
+      )}
+
+      {errorMessage && (
+        <View style={[styles.strip, styles.danger]}>
+          <Text style={styles.stripText}>
+            {`No se pudo actualizar la hoja: ${errorMessage}`}
+          </Text>
+          {onRetry && (
+            <Pressable
+              accessibilityRole="button"
+              style={styles.queueButton}
+              onPress={onRetry}
+            >
+              <Text style={styles.queueButtonText}>Reintentar</Text>
+            </Pressable>
+          )}
+        </View>
       )}
 
       <View style={styles.headerCard}>

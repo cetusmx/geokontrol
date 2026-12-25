@@ -60,6 +60,7 @@ export async function redeemAndStore(
     }
     discardResults = await deps.db.applyDiscardInstructions(response.discardInstructions);
   }
+  await reportQueueIfPossible(deps, response.credential);
   return {
     routeSheet: response.routeSheet,
     sheetRevision: response.sheetRevision,
@@ -159,10 +160,10 @@ export async function refreshMobileSession(
   }
   try {
     const response = await loadRouteSheetAndCache(deps, token);
-    await reportQueueIfPossible(deps, token);
     if (response.pendingDiscardInstructions.length > 0) {
       await deps.db.applyDiscardInstructions(response.pendingDiscardInstructions);
     }
+    await reportQueueIfPossible(deps, token);
     return {
       routeSheet: response.routeSheet,
       sheetRevision: response.sheetRevision,
@@ -187,7 +188,7 @@ export async function refreshMobileSession(
       };
     }
     if (error instanceof MobileApiError) {
-      if (error.code === 'MOBILE_DEVICE_REVOKED' || error.status === 401) {
+      if (error.code === 'MOBILE_DEVICE_REVOKED') {
         await markDeviceRevoked(deps);
         return {
           routeSheet: cached?.routeSheet ?? null,

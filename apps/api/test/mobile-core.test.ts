@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { ERROR_CODES, defaultMobileAlias } from '@geokontrol/core';
+import { loadApiConfig } from '../src/config.js';
 import {
   generateMobileCredential,
   generatePairingCode,
@@ -114,5 +115,23 @@ describe('E03 mobile crypto, version gate and rate limit', () => {
 
   it('assigns default aliases Teléfono NN', () => {
     expect(defaultMobileAlias(1)).toBe('Teléfono 01');
+  });
+
+  it('validates mobile minimum version/build env values and whitespace fallbacks', () => {
+    const base = { DATABASE_URL: 'postgres://user:pass@localhost/db' };
+    const valid = loadApiConfig({
+      ...base,
+      MOBILE_MIN_APP_VERSION: ' 1.2.3 ',
+      MOBILE_MIN_BUILD: ' 7 ',
+    });
+    expect(valid.mobileMinAppVersion).toBe('1.2.3');
+    expect(valid.mobileMinBuild).toBe(7);
+    const malformed = loadApiConfig({
+      ...base,
+      MOBILE_MIN_APP_VERSION: 'v1.0.0',
+      MOBILE_MIN_BUILD: '   ',
+    });
+    expect(malformed.mobileMinAppVersion).toBe('1.0.0');
+    expect(malformed.mobileMinBuild).toBe(1);
   });
 });

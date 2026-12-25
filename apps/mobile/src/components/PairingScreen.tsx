@@ -73,6 +73,15 @@ export function PairingScreen({
           message: 'Código inválido, usado o expirado. Pide al supervisor un código nuevo.',
           retry: false,
         });
+      } else if (
+        err instanceof MobileApiError &&
+        (err.code === 'APP_UPDATE_REQUIRED' || err.status === 426)
+      ) {
+        setError({
+          kind: 'other',
+          message: `Actualiza la app de campo. Versión mínima ${err.minVersion ?? '1.0.0'} (build ${err.minBuild ?? 1}). La cola local y la hoja se conservan.`,
+          retry: false,
+        });
       } else {
         const reason =
           err instanceof MobileApiError
