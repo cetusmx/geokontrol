@@ -254,9 +254,13 @@
   <button type="button" data-target="verificacion" aria-pressed="false">Verificación</button>
   <button type="button" data-target="verificacion-fallida" aria-pressed="false">Verificación fallida</button>
   <button type="button" data-target="verificacion-traccar" aria-pressed="false">Verificación · Traccar pendiente</button>
+  <button type="button" data-target="verificacion-fmc003" aria-pressed="false">Verificación FMC003</button>
+  <button type="button" data-target="verificacion-fmc003-fallida" aria-pressed="false">Verificación FMC003 fallida</button>
   <button type="button" data-target="revision" aria-pressed="false">Revisión del día</button>
   <button type="button" data-target="revision-bloqueada" aria-pressed="false">Revisión bloqueada</button>
+  <button type="button" data-target="correccion-posterior" aria-pressed="false">Corrección posterior</button>
   <button type="button" data-target="dueno" aria-pressed="false">Dueño (lectura)</button>
+  <button type="button" data-target="dueno-verificacion-fmc003" aria-pressed="false">Dueño · verificación FMC003</button>
   <button type="button" data-target="traccar-pendiente" aria-pressed="false">Traccar pendiente</button>
   <button type="button" data-target="traccar-error" aria-pressed="false">Traccar error</button>
   <button type="button" data-target="cargando" aria-pressed="false">Cargando</button>
@@ -390,10 +394,10 @@ function filters(isDueno){
 }
 
 const ROWS = [
-  { id:'356938035643809', imei:'356938035643809', variant:'MCIB0', manual:false, unit:'U-01 · JHM-2481-A', unitSub:'', conn:'17 dic 10:24', connAge:'hace 25 s', fix:'17 dic 10:23', fixAge:'hace 1 min', volt:'12.6 V', voltSub:'Rango 11.5–14.5 V / 23–28 V', ign:'apagada', speed:'0 km/h', fw:'03.27.07.Rev.00', iccid:'8952140000000012345', sim:'activa', sync:'registrado', verif:'verificada', verifOk:true, state:'activo', selected:true },
-  { id:'359633101234567', imei:'359633101234567', variant:'MCIB0', manual:false, unit:'U-02 · GTO-7742-B', unitSub:'', conn:'17 dic 10:23', connAge:'hace 1 min', fix:'17 dic 10:22', fixAge:'hace 2 min', volt:'12.4 V', voltSub:'Rango 11.5–14.5 V / 23–28 V', ign:'encendida', speed:'42 km/h', fw:'03.27.07.Rev.00', iccid:'8952140000000012362', sim:'activa', sync:'pendiente', verif:'pendiente de revisión', verifOk:false, state:'activo', selected:false },
-  { id:'357770012345678', imei:'357770012345678', variant:'MCIB0', manual:true, unit:'Refacción', unitSub:'Sin unidad activa', conn:'sin dato', connAge:'Sin conexión registrada', fix:'sin dato', fixAge:'Sin fix registrado', volt:'sin dato', voltSub:'Rango 11.5–14.5 V / 23–28 V', ign:'sin dato', speed:'sin dato', fw:'03.27.07.Rev.00', iccid:'8952140000000012388', sim:'sin_datos', sync:'error', verif:'sin verificar', verifOk:false, state:'activo', selected:false },
-  { id:'354480098765432', imei:'354480098765432', variant:'MCIB0', manual:false, unit:'Refacción', unitSub:'Sin unidad activa', conn:'15 dic 18:02', connAge:'hace 1 d 16 h', fix:'15 dic 18:02', fixAge:'hace 1 d 16 h', volt:'12.2 V', voltSub:'Rango 11.5–14.5 V / 23–28 V', ign:'apagada', speed:'0 km/h', fw:'03.27.05.Rev.00', iccid:'8952140000000012404', sim:'suspendida', sync:'registrado', verif:'sin verificar', verifOk:false, state:'inactivo', selected:false }
+  { id:'356938035643809', imei:'356938035643809', model:'FMC130', variant:'MCIB0', manual:false, unit:'U-01 · JHM-2481-A', unitSub:'', conn:'17 dic 10:24', connAge:'hace 25 s', fix:'17 dic 10:23', fixAge:'hace 1 min', volt:'12.6 V', voltSub:'Rango 11.5–14.5 V / 23–28 V', ign:'apagada', speed:'0 km/h', fw:'03.27.07.Rev.00', iccid:'8952140000000012345', sim:'activa', sync:'registrado', verif:'verificada', verifOk:true, state:'activo', selected:true },
+  { id:'359633101234567', imei:'359633101234567', model:'FMC003', variant:'MCIB0', manual:false, unit:'U-02 · GTO-7742-B', unitSub:'', conn:'17 dic 10:23', connAge:'hace 1 min', fix:'17 dic 10:22', fixAge:'hace 2 min', volt:'12.4 V', voltSub:'Rango 11.5–14.5 V / 23–28 V', ign:'encendida', speed:'42 km/h', fw:'03.27.07.Rev.00', iccid:'8952140000000012362', sim:'activa', sync:'pendiente', verif:'pendiente de revisión', verifOk:false, state:'activo', selected:false },
+  { id:'357770012345678', imei:'357770012345678', model:'FMC003', variant:'MCIB0', manual:true, unit:'Refacción', unitSub:'Sin unidad activa', conn:'sin dato', connAge:'Sin conexión registrada', fix:'sin dato', fixAge:'Sin fix registrado', volt:'sin dato', voltSub:'Rango 11.5–14.5 V / 23–28 V', ign:'sin dato', speed:'sin dato', fw:'03.27.07.Rev.00', iccid:'8952140000000012388', sim:'sin_datos', sync:'error', verif:'sin verificar', verifOk:false, state:'activo', selected:false },
+  { id:'354480098765432', imei:'354480098765432', model:'FMC130', variant:'MCIB0', manual:false, unit:'Refacción', unitSub:'Sin unidad activa', conn:'15 dic 18:02', connAge:'hace 1 d 16 h', fix:'15 dic 18:02', fixAge:'hace 1 d 16 h', volt:'12.2 V', voltSub:'Rango 11.5–14.5 V / 23–28 V', ign:'apagada', speed:'0 km/h', fw:'03.27.05.Rev.00', iccid:'8952140000000012404', sim:'suspendida', sync:'registrado', verif:'sin verificar', verifOk:false, state:'inactivo', selected:false }
 ];
 
 const SYNC_DETAILS = {
@@ -445,7 +449,7 @@ function inventoryTable(compact, focusSync){
     const manualPill = r.manual ? ' <span class="pill warn">excepción manual</span>' : '';
     const isSelected = focusSync ? (r.id !== '354480098765432' && r.sync === focusSync) : r.selected;
     const common = `
-      <td><span class="mono">${r.imei}</span><span class="cell-sub">${r.variant}${manualPill}</span></td>
+      <td><span class="mono">${r.imei}</span><span class="cell-sub">${r.model || '<span class="muted">sin dato</span>'} · ${r.variant}${manualPill}</span></td>
       <td>${syncPill(r.sync)}</td>
       <td>${r.unit === 'Refacción' ? '<span class="muted">Refacción</span>' : `<span class="mono">${r.unit.split(' · ')[0]}</span> · ${r.unit.split(' · ')[1] || ''}`}<span class="cell-sub">${r.unitSub}</span></td>
       <td class="tnum"><span class="${r.conn === 'sin dato' ? 'muted' : ''}">${r.conn}</span><span class="cell-sub${r.conn === 'sin dato' ? '' : ' ok'}">${r.connAge}</span></td>
@@ -482,7 +486,9 @@ function healthDrawer(opts){
   const o = opts || {};
   const dueno = !!o.dueno;
   const syncDetail = o.syncDetail || SYNC_DETAILS.registrado;
-  const dev = o.device || { imei:'356938035643809', unit:'U-01 · JHM-2481-A', pills:'<span class="pill neutral">MCIB0</span><span class="pill neutral">activo</span><span class="pill ok">verificada</span>' };
+  const dev = o.device || { imei:'356938035643809', model:'FMC130', unit:'U-01 · JHM-2481-A', pills:'<span class="pill neutral">MCIB0</span><span class="pill neutral">activo</span><span class="pill ok">verificada</span>' };
+  const model = dev.model || 'FMC130';
+  const secondPhoto = model === 'FMC003' ? 'Foto de conexión OBD' : 'Foto de fusible';
   const actions = dueno ? '' : `
     <div class="actions">
       <button type="button" class="btn sm primary focusable">Reasignar a otra unidad</button>
@@ -499,6 +505,7 @@ function healthDrawer(opts){
         <div class="who">${dev.unit} · <span class="tnum">Actualizado 17 dic 10:24:35</span> · refresco cada 45 s mientras la pestaña está visible · <a href="#" class="focusable" style="color:var(--primary);font-weight:600">Actualizar ahora</a></div>
       </div>
       <div class="pills">
+        <span class="pill neutral">${model}</span>
         ${dev.pills}
       </div>
     </div>
@@ -517,6 +524,7 @@ function healthDrawer(opts){
       <div class="metric"><div class="k">Estado de reporte de la unidad (E05)</div><div class="v sm"><span class="pill ok">reportando</span></div><div class="s">Leído de unit_reporting de E05; no se deriva de la salud del localizador.</div></div>
     </div>
     <div class="inline-note" style="margin-top:6px">No se consulta saldo, recarga ni estado con el operador; el estado de la SIM lo registra el supervisor.</div>
+    ${model === 'FMC003' ? '<div class="box soft" style="margin-top:6px">En FMC003 el voltaje se lee del puerto OBD-II y la ignición se configura por umbral de voltaje 12 V o 24 V o por RPM mediante OBD. Sin entradas/salidas, 1-Wire, impulsos, CAN ni odómetro/combustible OBD en esta versión.</div>' : ''}
     ${dueno ? '' : `<div class="actions">
       <button type="button" class="btn sm focusable">Cambiar firmware</button>
       <button type="button" class="btn sm focusable">Cambiar estado de SIM</button>
@@ -526,7 +534,7 @@ function healthDrawer(opts){
     <div class="metric-grid four">
       <div class="metric"><div class="k">Instaló</div><div class="v sm">m.lopez</div><div class="s">17 dic 10:30</div></div>
       <div class="metric"><div class="k">Revisó</div><div class="v sm">a.ramirez</div><div class="s">17 dic 17:40</div></div>
-      <div class="metric"><div class="k">Variante</div><div class="v sm">MCIB0</div><div class="s">Unidad U-01</div></div>
+      <div class="metric"><div class="k">Modelo y variante</div><div class="v sm">${model} · MCIB0</div><div class="s">Unidad U-01</div></div>
       <div class="metric"><div class="k">Verificación</div><div class="v sm"><span class="pill ok">verificada</span></div><div class="s"><a href="#" class="focusable" style="color:var(--primary);font-weight:600">Ver verificación</a></div></div>
     </div>
     <div class="photo-grid" style="margin-top:8px">
@@ -535,10 +543,12 @@ function healthDrawer(opts){
         <div class="meta">Foto de montaje · m.lopez · 17 dic 10:29 · <a href="#" class="focusable" style="color:var(--primary);font-weight:600">Ver foto</a></div>
       </div>
       <div class="photo-card" style="padding:9px">
-        <div class="thumb filled">Foto de fusible<br/><b>visible por API autenticada</b></div>
-        <div class="meta">Foto de fusible · m.lopez · 17 dic 10:29 · <a href="#" class="focusable" style="color:var(--primary);font-weight:600">Ver foto</a></div>
+        <div class="thumb filled">${secondPhoto}<br/><b>visible por API autenticada</b></div>
+        <div class="meta">${secondPhoto} · m.lopez · 17 dic 10:29 · <a href="#" class="focusable" style="color:var(--primary);font-weight:600">Ver foto</a></div>
       </div>
     </div>
+    <h5>Correcciones posteriores</h5>
+    <div class="box soft">Sin correcciones posteriores. La evidencia y la firma firmadas son inmutables; una corrección posterior se registra como defecto nuevo y no cuenta para la señal de defectos de la puerta Fase 1.</div>
     <h5>Vínculo vigente e historial</h5>
     <div class="box soft">Vínculo vigente: <b>U-01 · JHM-2481-A</b> · localizador <span class="mono">356938035643809</span> · alta por m.lopez · 16 dic 09:15. Una unidad tiene un solo localizador vigente.</div>
     <ul class="timeline" style="margin-top:8px">
@@ -554,26 +564,32 @@ function batchPanel(opts){
   const o = opts || {};
   const results = !!o.results;
   const rows = results ? [
-    { n:1, imei:'356938035643810', iccid:'8952140000000012501', variant:'MCIB0', label:true, fw:'03.27.07.Rev.00', sim:'activa', unit:'U-03 · GTO-9031-C', manual:false, result:'aceptada', reason:'Localizador registrado.' },
-    { n:2, imei:'357770012345679', iccid:'8952140000000012527', variant:'MCIB0', label:true, fw:'03.27.07.Rev.00', sim:'sin_datos', unit:'Refacción', manual:true, result:'aceptada', reason:'Localizador registrado. Origen: excepción manual confirmada.' },
-    { n:3, imei:'356938035643809', iccid:'8952140000000012543', variant:'MCIB0', label:true, fw:'03.27.07.Rev.00', sim:'activa', unit:'U-04 · JHM-3350-D', manual:false, result:'rechazada', reason:'IMEI duplicado: ya existe en el inventario.' },
-    { n:4, imei:'359633101234599', iccid:'8952140000000012345', variant:'MCIB0', label:true, fw:'03.27.07.Rev.00', sim:'activa', unit:'U-04 · JHM-3350-D', manual:false, result:'rechazada', reason:'ICCID duplicado: ya está asignado a otro localizador.' },
-    { n:5, imei:'359633101234600', iccid:'8952140000000012560', variant:'Otra', label:true, fw:'03.27.07.Rev.00', sim:'activa', unit:'U-04 · JHM-3350-D', manual:false, result:'rechazada', reason:'Variante incorrecta: el equipo no es MCIB0 y no se instala.' },
-    { n:6, imei:'356938035643809', iccid:'8952140000000012345', variant:'MCIB0', label:true, fw:'03.27.07.Rev.00', sim:'activa', unit:'U-01 · JHM-2481-A', manual:false, result:'existente', reason:'El equipo ya está activo en U-01; no se duplicó.' }
+    { n:1, imei:'356938035643810', iccid:'8952140000000012501', model:'FMC130', variant:'MCIB0', label:true, fw:'03.27.07.Rev.00', sim:'activa', unit:'U-03 · GTO-9031-C', manual:false, result:'aceptada', reason:'Localizador registrado.' },
+    { n:2, imei:'357770012345679', iccid:'8952140000000012527', model:'FMC003', variant:'MCIB0', label:true, fw:'03.27.07.Rev.00', sim:'sin_datos', unit:'Refacción', manual:true, result:'aceptada', reason:'Localizador FMC003 registrado. Origen: excepción manual confirmada.' },
+    { n:3, imei:'356938035643809', iccid:'8952140000000012543', model:'FMC130', variant:'MCIB0', label:true, fw:'03.27.07.Rev.00', sim:'activa', unit:'U-04 · JHM-3350-D', manual:false, result:'rechazada', reason:'IMEI duplicado: ya existe en el inventario.' },
+    { n:4, imei:'359633101234599', iccid:'8952140000000012345', model:'FMC003', variant:'MCIB0', label:true, fw:'03.27.07.Rev.00', sim:'activa', unit:'U-04 · JHM-3350-D', manual:false, result:'rechazada', reason:'ICCID duplicado: ya está asignado a otro localizador.' },
+    { n:5, imei:'359633101234600', iccid:'8952140000000012560', model:'FMC003', variant:'Otra', label:true, fw:'03.27.07.Rev.00', sim:'activa', unit:'U-04 · JHM-3350-D', manual:false, result:'rechazada', reason:'Variante incorrecta: el equipo no es MCIB0 y no se instala.' },
+    { n:6, imei:'356938035643809', iccid:'8952140000000012345', model:'FMC130', variant:'MCIB0', label:true, fw:'03.27.07.Rev.00', sim:'activa', unit:'U-01 · JHM-2481-A', manual:false, result:'existente', reason:'El equipo ya está activo en U-01; no se duplicó.' },
+    { n:7, imei:'353333000000007', iccid:'8952140000000012577', model:'FMC303', variant:'MCIB0', label:true, fw:'03.27.07.Rev.00', sim:'activa', unit:'U-05 · JHM-3350-D', manual:false, result:'rechazada', reason:'Modelo desconocido: solo se admiten FMC130 o FMC003; no se instala.' },
+    { n:8, imei:'353333000000008', iccid:'8952140000000012585', model:'', variant:'MCIB0', label:true, fw:'03.27.07.Rev.00', sim:'activa', unit:'Refacción', manual:false, result:'rechazada', reason:'Falta confirmar el modelo del localizador (FMC130 o FMC003).' }
   ] : [
-    { n:1, imei:'356938035643810', iccid:'8952140000000012501', variant:'MCIB0', label:true, fw:'03.27.07.Rev.00', sim:'activa', unit:'U-03 · GTO-9031-C', manual:false },
-    { n:2, imei:'357770012345679', iccid:'8952140000000012527', variant:'MCIB0', label:true, fw:'03.27.07.Rev.00', sim:'sin_datos', unit:'Refacción', manual:true, manualChecked:true }
+    { n:1, imei:'356938035643810', iccid:'8952140000000012501', model:'FMC130', variant:'MCIB0', label:true, fw:'03.27.07.Rev.00', sim:'activa', unit:'U-03 · GTO-9031-C', manual:false },
+    { n:2, imei:'357770012345679', iccid:'8952140000000012527', model:'FMC003', variant:'MCIB0', label:true, fw:'03.27.07.Rev.00', sim:'sin_datos', unit:'Refacción', manual:true, manualChecked:true }
   ];
   const body = rows.map(r => {
     let resultCell = '';
     if(results){
       const tone = r.result === 'aceptada' ? 'ok' : r.result === 'rechazada' ? 'danger' : 'neutral';
-      resultCell = `<td><span class="pill ${tone}">${r.result}</span><span class="cell-sub${r.result === 'rechazada' ? ' danger' : ''}">${r.reason}</span>${r.result === 'rechazada' ? '<span class="cell-sub">Sin verificación habilitada</span>' : ''}</td>`;
+      resultCell = `<td><span class="pill ${tone}">${r.result}</span><span class="cell-sub${r.result === 'rechazada' ? ' danger' : ''}">${r.reason}</span>${r.result === 'rechazada' ? '<span class="cell-sub">Sin verificación habilitada · no se registra en Traccar</span>' : ''}</td>`;
     }
+    const modelCell = r.model
+      ? `<span class="pill ${r.model === 'FMC130' || r.model === 'FMC003' ? 'ok' : 'danger'}">${r.model}</span>`
+      : '<span class="pill danger">falta confirmar</span>';
     return `<tr>
       <td class="tnum">${r.n}</td>
       <td><span class="mono">${r.imei}</span>${r.manual ? '<span class="cell-sub"><span class="pill warn">excepción manual</span></span>' : ''}</td>
       <td><span class="mono">${r.iccid}</span>${r.manual && !results ? `<div class="manual-box" style="margin-top:5px">Confirmación obligatoria: <b>Confirmo que capturo ICCID manualmente; quedará marcada como excepción auditada.</b> <label style="display:flex;gap:4px;align-items:flex-start;margin-top:4px;font-weight:600"><input type="checkbox" ${r.manualChecked ? 'checked' : ''}/> Confirmo captura manual</label></div>` : ''}</td>
+      <td>${modelCell}</td>
       <td><span class="pill ${r.variant === 'MCIB0' ? 'ok' : 'danger'}">${r.variant}</span></td>
       <td>${r.label ? '<span class="pill ok">confirmado</span>' : '<span class="pill danger">falta confirmar</span>'}</td>
       <td class="mono">${r.fw}</td>
@@ -589,7 +605,7 @@ function batchPanel(opts){
     <div class="panel-head">
       <div>
         <h3>Alta por lote de localizadores</h3>
-        <div class="meta">Escanea IMEI e ICCID de cada FMC130 MCIB0, confirma la variante y la etiqueta por fila y registra firmware y estado de SIM.</div>
+        <div class="meta">Escanea IMEI e ICCID de cada localizador, confirma el modelo (FMC130 o FMC003), la variante MCIB0 y la etiqueta por fila y registra firmware y estado de SIM.</div>
       </div>
       <div class="panel-tools">
         <button type="button" class="btn sm ghost focusable">Agregar fila</button>
@@ -600,18 +616,19 @@ function batchPanel(opts){
     ${results ? `
       <div style="padding:10px 14px 0"><div class="strip ok" role="status" style="margin-top:0">
         <span class="tag">Lote parcial</span>
-        <span>Lote procesado: 2 aceptadas · 3 rechazadas · 1 existente. Las filas válidas quedaron registradas; las rechazadas no habilitan verificación y puedes corregirlas y reenviarlas. El alta no depende de Traccar: cada localizador aceptado queda activo y su sincronización se registra como pendiente y se reintenta automáticamente cada 60 s.</span>
+        <span>Lote procesado: 2 aceptadas · 5 rechazadas · 1 existente. Las filas válidas quedaron registradas; las rechazadas no habilitan verificación y puedes corregirlas y reenviarlas. El alta no depende de Traccar: cada localizador aceptado queda activo y su sincronización se registra como pendiente y se reintenta automáticamente cada 60 s.</span>
       </div></div>` : ''}
     <div class="table-wrap" style="margin-top:10px">
       <table aria-label="Filas del alta por lote">
         <thead><tr>
-          <th>#</th><th>IMEI * (escaneo)</th><th>ICCID * (escaneo)</th><th>Variante *</th><th>IMEI coincide con etiqueta *</th><th>Firmware *</th><th>Estado de SIM *</th><th>Unidad (opcional)</th><th>Origen</th>${results ? '<th>Resultado y motivo</th>' : ''}<th></th>
+          <th>#</th><th>IMEI * (escaneo)</th><th>ICCID * (escaneo)</th><th>Modelo *</th><th>Variante *</th><th>IMEI coincide con etiqueta *</th><th>Firmware *</th><th>Estado de SIM *</th><th>Unidad (opcional)</th><th>Origen</th>${results ? '<th>Resultado y motivo</th>' : ''}<th></th>
         </tr></thead>
         <tbody>${body}</tbody>
       </table>
     </div>
     <div class="panel-note" style="border-top:1px solid var(--border);border-bottom:none">
-      La captura manual solo se acepta con confirmación explícita y queda marcada como excepción auditada. Variante MCIB0 obligatoria; si no dice MCIB0 o el IMEI no coincide con la etiqueta, la fila se rechaza y no se instala. Un lote parcial conserva las filas válidas. Una fila rechazada nunca se registra en Traccar; si Traccar está caído o mal configurado el alta igual queda aceptada y la sincronización nace pendiente con reintento automático cada 60 s.
+      La captura manual solo se acepta con confirmación explícita y queda marcada como excepción auditada. Modelo obligatorio (FMC130 o FMC003); un modelo desconocido o sin confirmar se rechaza con motivo y no se instala. Variante MCIB0 obligatoria en ambos modelos; si no dice MCIB0 o el IMEI no coincide con la etiqueta, la fila se rechaza y no se instala. Un lote parcial conserva las filas válidas. Una fila rechazada nunca se registra en Traccar; si Traccar está caído o mal configurado el alta igual queda aceptada y la sincronización nace pendiente con reintento automático cada 60 s.<br/><br/>
+      <b>Fase y modelo:</b> se aceptan FMC130 y FMC003 con variante MCIB0; el sistema no bloquea por fase. La Fase 1, su cohorte operativa y la captura de la traza real se mantienen con FMC130; FMC003 se habilita para vehículos candidatos después de la puerta Fase 1. No hay lista ni requisito de elegibilidad OBD-II.
     </div>
   </div>`;
 }
@@ -659,17 +676,22 @@ function reassignPanel(){
 function verificationHeader(opts){
   const o = opts || {};
   const roleKey = o.roleKey || 'supervisor';
+  const model = o.model || 'FMC130';
   const state = o.state || 'sin verificar · 5 pasos aprobados';
   const statePill = o.statePill || '<span class="pill ok">5 pasos aprobados</span>';
+  const subtitle = model === 'FMC003'
+    ? 'U-02 · GTO-7742-B · Cinco comprobaciones en orden, dos fotos obligatorias de montaje y conexión OBD y revisión del mismo día por una segunda persona.'
+    : 'U-01 · JHM-2481-A · Cinco comprobaciones en orden, dos fotos obligatorias de montaje y fusible y revisión del mismo día por una segunda persona.';
   return `
   <div class="page-head">
     <div>
       <div class="breadcrumb"><a href="#" class="focusable">Volver a Inventario</a> › Dispositivos › Verificación en sitio</div>
       <p class="eyebrow">Dispositivos · Verificación en sitio</p>
-      <h1>Verificación en sitio · <span class="mono" style="font-size:19px">356938035643809</span></h1>
-      <p>U-01 · JHM-2481-A · Cinco comprobaciones en orden, dos fotos obligatorias de montaje y fusible y revisión del mismo día por una segunda persona.</p>
+      <h1>Verificación en sitio · <span class="mono" style="font-size:19px">${model === 'FMC003' ? '359633101234567' : '356938035643809'}</span></h1>
+      <p>${subtitle}</p>
     </div>
     <div class="head-meta">
+      <span class="pill neutral">${model}</span>
       <span class="pill neutral">MCIB0</span>
       ${statePill}
       ${roleKey === 'dueno' ? '<span class="pill neutral">solo lectura</span>' : ''}
@@ -677,68 +699,86 @@ function verificationHeader(opts){
   </div>`;
 }
 
-function stepsBlock(mode){
+function stepsBlock(mode, model, readOnly){
+  const fmc003 = model === 'FMC003';
   const failed = mode === 'failed';
   const pending = mode === 'pending';
+  const readingsNote = '<div class="detail">Lecturas guardadas: Motor apagado <b>12.6 V</b> · Motor encendido <b>14.2 V</b> · Firmware <b class="mono">03.27.07.Rev.00</b>.</div>';
   const step1 = `<div class="step ok"><div class="num">1</div><div><h6>Última conexión menor a 2 minutos</h6><div class="detail">Última conexión <b class="tnum">17 dic 10:24:10</b> · hace <b>25 s</b> (hora del servidor 10:24:35). Regla: menos de 2 minutos respecto de la hora del servidor.</div></div><span class="pill ok">aprobado</span></div>`;
   const step2 = `<div class="step ok"><div class="num">2</div><div><h6>Fix válido dentro del radio configurable</h6><div class="detail">Fix válido <b>a 14.2 km del centro de distribución</b> · radio configurable <b>100 km</b>. No hay geocerca de ciudad: se evalúa el radio alrededor del centro.</div></div><span class="pill ok">aprobado</span></div>`;
+  const cause3 = fmc003
+    ? 'Voltaje en 0 o fuera de rango: conector OBD-II flojo o desconectado; puerto sin alimentación.'
+    : 'Voltaje en 0: masa mala.';
   const step3 = failed
     ? `<div class="step danger">
         <div class="num">3</div>
         <div><h6>Voltaje con motor apagado y encendido</h6>
-          <div class="detail">Rango válido: 11.5–14.5 V (12 V) o 23–28 V (24 V), en ambas lecturas. Las lecturas se guardan en E07 con autor y hora.</div>
-          <div class="cause">Lectura fuera de rango: 10.8 V · Causa probable: Voltaje en 0: masa mala.</div>
+          <div class="detail">Rango válido: 11.5–14.5 V (12 V) o 23–28 V (24 V), en ambas lecturas. Las lecturas se guardan en E07 con autor y hora.${fmc003 ? ' En FMC003 la lectura de voltaje llega del puerto OBD-II (sin cableado 12/24 V ni masa a chasis).' : ''}</div>
+          <div class="cause">Lectura fuera de rango: 10.8 V · Causa probable: ${cause3}</div>
         </div>
         <span class="pill danger">fallido</span>
-        <div class="controls">
+        ${readOnly ? '' : `<div class="controls">
           <div class="field"><label>Motor apagado (V) *</label><div class="input mono invalid">10.8</div><div class="err">Fuera de rango 11.5–14.5 V / 23–28 V</div></div>
           <div class="field"><label>Motor encendido (V) *</label><div class="input mono">14.2</div><div class="hint">Capturado en sitio</div></div>
           <div class="field"><label>Firmware leído del equipo *</label><div class="input mono">03.27.07.Rev.00</div><div class="hint">Leído del último reporte</div></div>
           <button type="button" class="btn sm focusable">Leer del último reporte</button>
-        </div>
+        </div>`}
       </div>`
     : `<div class="step ok">
         <div class="num">3</div>
         <div><h6>Voltaje con motor apagado y encendido</h6>
-          <div class="detail">Rango válido: 11.5–14.5 V (12 V) o 23–28 V (24 V), en ambas lecturas. Las lecturas se guardan en E07 con autor y hora.</div>
+          <div class="detail">Rango válido: 11.5–14.5 V (12 V) o 23–28 V (24 V), en ambas lecturas. Las lecturas se guardan en E07 con autor y hora.${fmc003 ? ' En FMC003 la lectura de voltaje llega del puerto OBD-II (sin cableado 12/24 V ni masa a chasis).' : ''}</div>
+          ${readOnly ? readingsNote : ''}
         </div>
         <span class="pill ok">aprobado</span>
-        <div class="controls">
+        ${readOnly ? '' : `<div class="controls">
           <div class="field"><label>Motor apagado (V) *</label><div class="input mono">12.6</div><div class="hint">Capturado en sitio</div></div>
           <div class="field"><label>Motor encendido (V) *</label><div class="input mono">14.2</div><div class="hint">Leído del último reporte</div></div>
           <div class="field"><label>Firmware leído del equipo *</label><div class="input mono">03.27.07.Rev.00</div><div class="hint">Leído del último reporte</div></div>
           <button type="button" class="btn sm focusable">Leer del último reporte</button>
-        </div>
+        </div>`}
       </div>`;
+  const guide4 = fmc003
+    ? 'En FMC003 la ignición se configura por umbral de voltaje (12 V o 24 V) o por RPM mediante OBD. Gira la llave o enciende el motor y espera a que el cambio llegue a Traccar y a Geokontrol.'
+    : 'Gira la llave y espera a que el cambio llegue a Traccar y a Geokontrol.';
   const step4 = pending
-    ? `<div class="step pending"><div class="num">4</div><div><h6>Cambio de ignición llega a Traccar y a Geokontrol</h6><div class="detail">Gira la llave y espera a que el cambio llegue a Traccar y a Geokontrol.</div></div><span class="pill neutral">pendiente</span></div>`
-    : `<div class="step ok"><div class="num">4</div><div><h6>Cambio de ignición llega a Traccar y a Geokontrol</h6><div class="detail">Ignición actual: <b>apagada → encendida</b> · último cambio recibido 10:25:40.</div></div><span class="pill ok">aprobado</span></div>`;
+    ? `<div class="step pending"><div class="num">4</div><div><h6>Cambio de ignición llega a Traccar y a Geokontrol</h6><div class="detail">${guide4}</div></div><span class="pill neutral">pendiente</span></div>`
+    : fmc003 && failed
+      ? `<div class="step danger"><div class="num">4</div><div><h6>Cambio de ignición llega a Traccar y a Geokontrol</h6><div class="detail">${guide4}</div><div class="cause">Ignición no cambia: fuente de ignición mal configurada: umbral de voltaje 12/24 V o RPM por OBD. · También: Ignición invertida o siempre encendida: umbral de voltaje o condición de RPM mal ajustados.</div></div><span class="pill danger">fallido</span></div>`
+      : `<div class="step ok"><div class="num">4</div><div><h6>Cambio de ignición llega a Traccar y a Geokontrol</h6><div class="detail">${guide4}${fmc003 ? ' <b>Ignición actual: apagada → encendida</b> · último cambio recibido 10:25:40.' : ' <b>Ignición actual: apagada → encendida</b> · último cambio recibido 10:25:40.'}</div></div><span class="pill ok">aprobado</span></div>`;
   const step5 = pending
     ? `<div class="step pending"><div class="num">5</div><div><h6>Punto en la jornada de E05 de la unidad correcta con hora UTC</h6><div class="detail">Esperando un punto aceptado en la jornada de U-01 con hora de origen UTC.</div></div><span class="pill neutral">pendiente</span></div>`
     : `<div class="step ok"><div class="num">5</div><div><h6>Punto en la jornada de E05 de la unidad correcta con hora UTC</h6><div class="detail">Punto <b class="tnum">17 dic 10:27:05 UTC</b> · <b>U-01</b> · visible en la jornada de E05.</div></div><span class="pill ok">aprobado</span></div>`;
   return `<div class="step-list">${step1}${step2}${step3}${step4}${step5}</div>`;
 }
 
-function evidenceBlock(missingFusible){
+function evidenceBlock(missingSecond, model, readOnly){
+  const fmc003 = model === 'FMC003';
+  const second = fmc003 ? 'Foto de conexión OBD' : 'Foto de fusible';
+  const missingText = fmc003 ? 'Falta foto de conexión OBD.' : 'Falta foto de fusible.';
+  const help = fmc003
+    ? 'Obligatoria para firmar · conector OBD-II asegurado y cable sujeto cada 20–30 cm sin tensión sobre el conector · se guarda vinculada al localizador y a la unidad con autor y hora · se sirve por API autenticada, nunca por URL pública.'
+    : 'Obligatoria para firmar · se guarda vinculada al localizador y a la unidad con autor y hora · se sirve por API autenticada, nunca por URL pública.';
+  const actions = readOnly ? '<div class="actions"><button type="button" class="btn sm focusable">Ver foto</button></div>' : '<div class="actions"><button type="button" class="btn sm focusable">Cambiar foto</button><button type="button" class="btn sm ghost focusable">Ver foto</button></div>';
   return `
   <div class="card">
-    <div class="head"><h3>Evidencia fotográfica de instalación</h3><span class="meta">2 fotos obligatorias · API autenticada</span></div>
+    <div class="head"><h3>Evidencia fotográfica de instalación</h3><span class="meta">2 fotos obligatorias · ${model} · API autenticada</span></div>
     <div class="photo-grid">
       <div class="photo-card">
         <h4>Foto de montaje *</h4>
         <div class="thumb filled">Foto de montaje<br/><b>vista previa guardada</b></div>
-        <div class="meta">m.lopez · 17 dic 10:29 · vinculada a U-01 y al localizador <span class="mono">356938035643809</span>.</div>
-        <div class="actions"><button type="button" class="btn sm focusable">Cambiar foto</button><button type="button" class="btn sm ghost focusable">Ver foto</button></div>
+        <div class="meta">m.lopez · 17 dic 10:29 · vinculada a U-01 y al localizador <span class="mono">${fmc003 ? '359633101234567' : '356938035643809'}</span>.</div>
+        ${actions}
       </div>
       <div class="photo-card">
-        <h4>Foto de fusible *</h4>
-        ${missingFusible
-          ? `<div class="thumb">Falta foto de fusible.<br/>Toma la foto del fusible o elige un archivo.</div>
+        <h4>${second} *</h4>
+        ${missingSecond
+          ? `<div class="thumb">${missingText}<br/>Toma la foto ${fmc003 ? 'de la conexión OBD' : 'del fusible'} o elige un archivo.</div>
              <div class="filebox"><button type="button" class="btn sm primary focusable">Tomar foto</button><button type="button" class="btn sm focusable">Elegir archivo</button></div>
-             <div class="meta">Obligatoria para firmar · se guarda vinculada al localizador y a la unidad con autor y hora · se sirve por API autenticada, nunca por URL pública.</div>`
-          : `<div class="thumb filled">Foto de fusible<br/><b>vista previa guardada</b></div>
-             <div class="meta">m.lopez · 17 dic 10:29 · vinculada a U-01 y al localizador <span class="mono">356938035643809</span>.</div>
-             <div class="actions"><button type="button" class="btn sm focusable">Cambiar foto</button><button type="button" class="btn sm focusable">Ver foto</button></div>`}
+             <div class="meta">${help}</div>`
+          : `<div class="thumb filled">${second}<br/><b>vista previa guardada</b></div>
+             <div class="meta">m.lopez · 17 dic 10:29 · vinculada a U-01 y al localizador <span class="mono">${fmc003 ? '359633101234567' : '356938035643809'}</span>.</div>
+             ${actions}`}
       </div>
     </div>
   </div>`;
@@ -749,6 +789,8 @@ function installSignBlock(opts){
   const dueno = !!o.dueno;
   const signed = !!o.signed;
   const blocked = !!o.blocked;
+  const fmc003 = o.model === 'FMC003';
+  const photo = fmc003 ? 'foto de conexión OBD' : 'foto de fusible';
   if(dueno){
     return `<div class="card"><div class="head"><h3>Instalación y firma</h3><span class="pill ok">instalación firmada</span></div>
       <div class="metric-grid three">
@@ -757,32 +799,46 @@ function installSignBlock(opts){
         <div class="metric"><div class="k">Estado</div><div class="v sm"><span class="pill ok">verificada</span></div><div class="s">Sin acciones de escritura</div></div>
       </div></div>`;
   }
+  const verified = !!o.verified;
   if(signed){
     return `<div class="card">
-      <div class="head"><h3>Instalación y firma</h3><span class="pill warn">pendiente de revisión</span></div>
-      <div class="strip ok" role="status" style="margin-top:0"><span class="tag">Firmado</span><span>Verificación en sitio firmada por m.lopez · 17 dic 10:30. Queda pendiente la revisión del mismo día por una segunda persona.</span></div>
-      <div class="inline-note" style="margin-top:8px">Instaló: m.lopez (sesión) · Hora de instalación: 17 dic 10:30 (hora del servidor). Evidencia y pasos en solo lectura.</div>
+      <div class="head"><h3>Instalación y firma</h3><span class="pill ${verified ? 'ok' : 'warn'}">${verified ? 'instalación firmada' : 'pendiente de revisión'}</span><span class="pill neutral">${o.model || 'FMC130'}</span></div>
+      <div class="strip ok" role="status" style="margin-top:0"><span class="tag">Firmado</span><span>Verificación en sitio firmada por m.lopez · 17 dic 10:30. ${verified ? 'La revisión del mismo día también quedó firmada; la unidad está verificada.' : 'Queda pendiente la revisión del mismo día por una segunda persona.'}</span></div>
+      <div class="inline-note" style="margin-top:8px">Instaló: m.lopez (sesión) · Hora de instalación: 17 dic 10:30 (hora del servidor). Evidencia (${fmc003 ? 'montaje + conexión OBD' : 'montaje + fusible'}) y pasos en solo lectura; una corrección posterior se registra como defecto nuevo.</div>
     </div>`;
   }
   return `<div class="card">
-    <div class="head"><h3>Instalación y firma</h3>${blocked ? '<span class="pill danger">sin verificar · paso fallido</span>' : '<span class="pill neutral">lista para firmar</span>'}</div>
+    <div class="head"><h3>Instalación y firma</h3>${blocked ? '<span class="pill danger">sin verificar · paso fallido</span>' : '<span class="pill neutral">lista para firmar</span>'}<span class="pill neutral">${o.model || 'FMC130'}</span></div>
     <div class="metric-grid two">
       <div class="metric"><div class="k">Instaló</div><div class="v sm">m.lopez</div><div class="s">Tomado de la sesión · hora del servidor al firmar</div></div>
-      <div class="metric"><div class="k">Condición para firmar</div><div class="v sm">${blocked ? 'Faltan: paso 3, foto de fusible.' : '5 pasos aprobados + 2 fotos + firmware'}</div><div class="s">${blocked ? 'La firma se habilita solo con todo aprobado.' : 'Se registran nombre y hora de quien instala.'}</div></div>
+      <div class="metric"><div class="k">Condición para firmar</div><div class="v sm">${blocked ? `Faltan: paso 3, ${photo}.` : '5 pasos aprobados + 2 fotos del modelo + firmware'}</div><div class="s">${blocked ? 'La firma se habilita solo con todo aprobado.' : 'Se registran nombre y hora de quien instala.'}</div></div>
     </div>
     <div class="actions">
       <button type="button" class="btn primary focusable" ${blocked ? 'disabled' : ''}>Firmar verificación en sitio</button>
-      <span class="inline-note">${blocked ? 'No se puede firmar: falta aprobar el paso 3 y la foto de fusible.' : 'El dueño también podrá ver la verificación y las fotos en solo lectura.'}</span>
+      <span class="inline-note">${blocked ? `No se puede firmar: falta aprobar el paso 3 y la ${photo}.` : 'El dueño también podrá ver la verificación y las fotos en solo lectura.'}</span>
     </div>
   </div>`;
 }
 
-function reviewBlock(mode){
+function reviewBlock(mode, readOnly){
   if(mode === 'disabled'){
     return `<div class="card"><div class="head"><h3>Revisión del mismo día</h3><span class="pill neutral">se habilita al firmar</span></div>
       <p>La revisión del mismo día se habilita después de firmar la instalación.</p></div>`;
   }
   const blocked = mode === 'blocked';
+  if(mode === 'verified' || readOnly){
+    return `<div class="card">
+      <div class="head"><h3>Revisión del mismo día</h3><span class="pill ok">verificada</span><span class="meta">Segunda persona distinta de quien instaló</span></div>
+      <div class="metric-grid four">
+        <div class="metric"><div class="k">Última conexión</div><div class="v sm">17 dic 10:29:50</div><div class="s ok">hace 45 s</div></div>
+        <div class="metric"><div class="k">Voltaje del reporte</div><div class="v sm">12.6 V</div><div class="s">Rango 11.5–14.5 V</div></div>
+        <div class="metric"><div class="k">Ignición encendida y apagada</div><div class="v sm">apagada 10:25:10 · encendida 10:25:40</div><div class="s">Ambos estados registrados</div></div>
+        <div class="metric"><div class="k">Velocidad</div><div class="v sm">18 km/h</div><div class="s">Un punto en movimiento con velocidad coherente en km/h</div></div>
+      </div>
+      <div class="inline-note" style="margin-top:8px">Revisó: a.ramirez · Resultado: con defectos corregidos (defecto tratado en la revisión del día) · 17 dic 17:40. ${readOnly ? 'Sin acciones de escritura.' : 'La revisión firmada es inmutable.'}</div>
+      <div class="inline-note" style="margin-top:4px">La evidencia revisada es la del modelo: ${readOnly ? 'montaje + fusible o montaje + conexión OBD según el localizador' : 'montaje + conexión OBD en FMC003'}. Los defectos corregidos en la revisión del día cuentan para la señal de defectos de la puerta Fase 1.</div>
+    </div>`;
+  }
   return `<div class="card">
     <div class="head"><h3>Revisión del mismo día</h3><span class="meta">Segunda persona distinta de quien instaló · antes de que la unidad salga a ruta</span></div>
     <div class="metric-grid four">
@@ -824,23 +880,52 @@ function syncNoticeBlock(mode){
   </div>`;
 }
 
+function obdWarningBlock(model){
+  if(model !== 'FMC003') return '';
+  return `<div class="box soft" role="status" style="margin-top:10px">
+    <span class="pill warn">puerto OBD-II no conmutado</span>
+    <b>En FMC003 el localizador se conecta al puerto OBD-II</b>; el puerto no es conmutado (puede seguir alimentado con la llave apagada) y el conector puede desconectarse. Asegura el conector y sujeta el cable cada 20–30 cm sin tensión sobre el conector; el riesgo de desconexión se revisa en la verificación. No es un paso de la verificación ni bloquea la firma por sí sola; no hay lista ni requisito de elegibilidad OBD-II.
+  </div>`;
+}
+
+function posteriorBlock(opts){
+  const o = opts || {};
+  const readOnly = !!o.readOnly;
+  const has = !!o.hasData;
+  return `<div class="card">
+    <div class="head"><h3>Correcciones posteriores</h3><span class="meta">Firma inmutable · no edita lo firmado</span></div>
+    ${has
+      ? `<div class="box soft"><b>Defecto detectado:</b> Conector OBD-II sin sujetar en el segundo tramo.<br/><b>Corrección aplicada:</b> Se aseguró el conector y se sujetó el cable cada 25 cm sin tensión. Estado: <span class="pill ok">corregido</span> · Registró m.lopez · 18 dic 09:15</div>`
+      : '<div class="box soft">Sin correcciones posteriores.</div>'}
+    <div class="inline-note" style="margin-top:6px">La corrección posterior se registra como defecto nuevo; no edita la verificación, la revisión ni las fotos firmadas y no cuenta para la señal de defectos de la puerta Fase 1.</div>
+    ${readOnly ? '' : '<div class="actions"><button type="button" class="btn sm primary focusable">Registrar corrección posterior</button></div>'}
+  </div>`;
+}
+
 function verificationScreen(opts){
   const o = opts || {};
+  const model = o.model || 'FMC130';
+  const readOnly = o.roleKey === 'dueno' || !!o.dueno;
+  const causeFail = model === 'FMC003'
+    ? 'Voltaje en 0 o fuera de rango: conector OBD-II flojo o desconectado; puerto sin alimentación.'
+    : 'Voltaje en 0: masa mala.';
   return shell({
     role: o.role || 'Supervisor',
     roleKey: o.roleKey || 'supervisor',
     crumb: (o.role || 'Supervisor') + ' › Dispositivos › Verificación en sitio',
     body: `
       ${verificationHeader(o)}
+      ${obdWarningBlock(model)}
       ${syncNoticeBlock(o.syncNotice)}
       <div class="card">
-        <div class="head"><h3>Comprobaciones en sitio</h3><div class="panel-tools"><span class="meta">Evaluado 10:24:35 · hora del servidor</span><button type="button" class="btn sm focusable">Actualizar comprobaciones</button></div></div>
-        ${stepsBlock(o.stepsMode || 'ok')}
-        ${o.stepsMode === 'failed' ? '<div class="strip danger" role="alert" style="margin-top:8px"><span class="tag">Fallo</span><span>Paso 3 fallido: lectura fuera de rango. Causa probable: Voltaje en 0: masa mala. La verificación no se firma hasta aprobar los cinco pasos.</span></div>' : ''}
+        <div class="head"><h3>Comprobaciones en sitio</h3><div class="panel-tools"><span class="meta">Evaluado 10:24:35 · hora del servidor</span>${readOnly ? '' : '<button type="button" class="btn sm focusable">Actualizar comprobaciones</button>'}</div></div>
+        ${stepsBlock(o.stepsMode || 'ok', model, readOnly || !!o.signed)}
+        ${o.stepsMode === 'failed' ? `<div class="strip danger" role="alert" style="margin-top:8px"><span class="tag">Fallo</span><span>Paso 3 fallido: lectura fuera de rango. Causa probable: ${causeFail} La verificación no se firma hasta aprobar los cinco pasos; el fallo de voltaje o ignición bloquea la firma.</span></div>` : ''}
       </div>
-      ${evidenceBlock(o.missingFusible)}
-      ${installSignBlock({ signed:o.signed, blocked:o.blocked, dueno:!!o.dueno })}
-      ${reviewBlock(o.reviewMode || 'disabled')}
+      ${evidenceBlock(o.missingSecond, model, readOnly || !!o.signed)}
+      ${installSignBlock({ signed:o.signed, blocked:o.blocked, dueno:readOnly, model, verified: o.reviewMode === 'verified' })}
+      ${reviewBlock(o.reviewMode || 'disabled', readOnly)}
+      ${(o.posterior || o.reviewMode === 'verified') ? posteriorBlock({ readOnly, hasData: !!o.posterior }) : ''}
     `
   });
 }
@@ -852,8 +937,8 @@ function inventoryScreen(opts){
   const focusSync = o.focusSync || null;
   const syncDetail = o.syncDetail || (focusSync ? SYNC_DETAILS[focusSync] : SYNC_DETAILS.registrado);
   const focusDevices = {
-    pendiente: { imei:'359633101234567', unit:'U-02 · GTO-7742-B', pills:'<span class="pill neutral">MCIB0</span><span class="pill neutral">activo</span><span class="pill warn">pendiente de revisión</span>' },
-    error: { imei:'357770012345678', unit:'Refacción · Sin unidad activa', pills:'<span class="pill neutral">MCIB0</span><span class="pill neutral">activo</span><span class="pill neutral">sin verificar</span>' }
+    pendiente: { imei:'359633101234567', model:'FMC003', unit:'U-02 · GTO-7742-B', pills:'<span class="pill neutral">MCIB0</span><span class="pill neutral">activo</span><span class="pill warn">pendiente de revisión</span>' },
+    error: { imei:'357770012345678', model:'FMC003', unit:'Refacción · Sin unidad activa', pills:'<span class="pill neutral">MCIB0</span><span class="pill neutral">activo</span><span class="pill neutral">sin verificar</span>' }
   };
   return shell({
     role,
@@ -881,11 +966,15 @@ const VIEWS = {
   'alta-rechazos': () => inventoryScreen({ panel: batchPanel({ results:true }), drawer:false }),
   vinculo: () => inventoryScreen({ panel: reassignPanel(), drawer:false }),
   verificacion: () => verificationScreen({ stepsMode:'ok', roleKey:'supervisor' }),
-  'verificacion-fallida': () => verificationScreen({ stepsMode:'failed', missingFusible:true, blocked:true, roleKey:'supervisor' }),
+  'verificacion-fallida': () => verificationScreen({ stepsMode:'failed', missingSecond:true, blocked:true, roleKey:'supervisor' }),
   'verificacion-traccar': () => verificationScreen({ stepsMode:'ok', syncNotice:'pendiente', roleKey:'supervisor' }),
+  'verificacion-fmc003': () => verificationScreen({ model:'FMC003', stepsMode:'ok', roleKey:'supervisor' }),
+  'verificacion-fmc003-fallida': () => verificationScreen({ model:'FMC003', stepsMode:'failed', missingSecond:true, blocked:true, roleKey:'supervisor' }),
   revision: () => verificationScreen({ stepsMode:'ok', signed:true, reviewMode:'open', roleKey:'supervisor' }),
   'revision-bloqueada': () => verificationScreen({ stepsMode:'ok', signed:true, reviewMode:'blocked', roleKey:'supervisor' }),
+  'correccion-posterior': () => verificationScreen({ model:'FMC003', stepsMode:'ok', signed:true, reviewMode:'verified', posterior:true, roleKey:'supervisor' }),
   dueno: () => inventoryScreen({ roleKey:'dueno', compact:false }),
+  'dueno-verificacion-fmc003': () => verificationScreen({ model:'FMC003', role:'Dueño', roleKey:'dueno', stepsMode:'ok', signed:true, reviewMode:'verified', posterior:true }),
   'traccar-pendiente': () => inventoryScreen({ focusSync:'pendiente' }),
   'traccar-error': () => inventoryScreen({ focusSync:'error' }),
   cargando: () => shell({
@@ -914,7 +1003,7 @@ const VIEWS = {
       <div class="panel">${tabs('inventario')}
         <div class="empty">
           <div class="big">Sin localizadores registrados.</div>
-          <div class="small">Registra el primer lote de FMC130 MCIB0 escaneando IMEI e ICCID; confirma la variante MCIB0 y la etiqueta por fila.</div>
+          <div class="small">Registra el primer lote de localizadores FMC130 o FMC003 MCIB0 escaneando IMEI e ICCID; confirma el modelo, la variante MCIB0 y la etiqueta por fila.</div>
           <button type="button" class="btn primary focusable">＋ Alta por lote</button>
         </div>
       </div>
@@ -942,16 +1031,20 @@ const VIEWS = {
 };
 
 const CAPTIONS = {
-  inventario: '<b>A1.</b> Inventario y ficha de salud: tabla con localizadores activos e inactivos, columna discreta <b>Traccar</b> con pill <b>registrado</b>/<b>pendiente</b>/<b>error</b>, salud completa (última conexión, último fix válido y antigüedad, voltaje y rango, ignición, velocidad km/h, firmware, SIM ICCID/estado), ficha con sección <b>Sincronización con Traccar</b> (estado, intentos, último intento, última sincronización y error legible; sin botón de reintento manual), metadata de instalación, fotos por API autenticada, estado de reporte de la unidad leído de <b>E05</b>, vínculo vigente e historial; refresco 45 s solo con pestaña visible, <b>sin SSE nuevo</b>. Valores faltantes dicen <b>sin dato</b>, nunca cero. <span class="ids">E07-REQ-08, 32..56, 121, 122</span>',
-  'alta-lote': '<b>A2.</b> Alta por lote en línea: IMEI e ICCID por escaneo; la fila 2 usa <b>Captura manual</b> con confirmación explícita y queda con pill <b>excepción manual</b> auditada; variante MCIB0 y confirmación contra etiqueta por fila; firmware y estado de SIM; unidad activa o <b>Refacción</b>. <span class="ids">E07-REQ-12..24, E07-UJ-1</span>',
-  'alta-rechazos': '<b>A3.</b> Lote parcial: las filas válidas entran y las rechazadas informan motivo (IMEI duplicado, ICCID duplicado, variante incorrecta); el equipo ya activo en la misma unidad se reporta <b>existente</b> sin duplicar; una fila rechazada no habilita verificación. El alta no se bloquea ni se revierte si Traccar falla: cada fila aceptada queda activa con sincronización <b>pendiente</b> y reintento automático cada 60 s; una fila rechazada nunca se registra en Traccar. <span class="ids">E07-REQ-19, 25..30, 118..120</span>',
+  inventario: '<b>A1.</b> Inventario y ficha de salud: tabla con localizadores activos e inactivos, modelo visible junto a la variante (<b>FMC130 · MCIB0</b> / <b>FMC003 · MCIB0</b>), columna discreta <b>Traccar</b> con pill <b>registrado</b>/<b>pendiente</b>/<b>error</b>, salud completa (última conexión, último fix válido y antigüedad, voltaje y rango, ignición, velocidad km/h, firmware, SIM ICCID/estado), ficha con sección <b>Sincronización con Traccar</b> (estado, intentos, último intento, última sincronización y error legible; sin botón de reintento manual), modelo y variante, metadata de instalación, fotos según modelo por API autenticada, correcciones posteriores en solo lectura, estado de reporte de la unidad leído de <b>E05</b>, vínculo vigente e historial; refresco 45 s solo con pestaña visible, <b>sin SSE nuevo</b>. Valores faltantes dicen <b>sin dato</b>, nunca cero; sin filtros nuevos por modelo. <span class="ids">E07-REQ-08, 32..56, 121, 122, 131</span>',
+  'alta-lote': '<b>A2.</b> Alta por lote en línea: IMEI e ICCID por escaneo; la fila 1 es <b>FMC130</b> y la fila 2 <b>FMC003</b> con <b>Captura manual</b> confirmada y pill <b>excepción manual</b> auditada; <b>Modelo *</b> y variante MCIB0 confirmados por fila; confirmación contra etiqueta; firmware y estado de SIM; unidad activa o <b>Refacción</b>. Nota de que Fase 1, cohorte y traza real son FMC130 y FMC003 se acepta para candidatos sin bloqueo duro por fase. <span class="ids">E07-REQ-12..24, 126..130, E07-UJ-1</span>',
+  'alta-rechazos': '<b>A3.</b> Lote parcial: filas válidas <b>aceptada</b> (FMC130 y FMC003) y rechazadas con motivo (IMEI/ICCID duplicado, variante incorrecta en FMC003, <b>modelo desconocido</b> <span class="mono">FMC303</span> y <b>modelo sin confirmar</b>); el equipo ya activo en la misma unidad se reporta <b>existente</b> sin duplicar; una fila rechazada no habilita verificación ni se registra en Traccar. El alta no se bloquea ni se revierte si Traccar falla: cada fila aceptada queda activa con sincronización <b>pendiente</b> y reintento automático cada 60 s. <span class="ids">E07-REQ-19, 25..30, 118..120, 126..130</span>',
   vinculo: '<b>A4.</b> Reasignación desde otra unidad y repuesto en la misma unidad con confirmación en línea: se enumera el vínculo que se cierra, el nuevo, la unidad y el registro de autor y hora; nota de historia intacta (AD-2, INV-17). <span class="ids">E07-REQ-31..40, E07-UJ-3</span>',
-  verificacion: '<b>A5.</b> Verificación en sitio: cinco comprobaciones en orden con detalle y origen de lecturas de voltaje y firmware guardadas por E07; dos fotos obligatorias por cámara o archivo con vista previa por API autenticada; firma de instalación habilitada solo con los cinco pasos aprobados, dos fotos y firmware. <span class="ids">E07-REQ-57..72</span>',
-  'verificacion-fallida': '<b>A6.</b> Paso 3 fallido: lectura fuera de rango y causa probable de la hoja (<b>Voltaje en 0: masa mala.</b>); falta foto de fusible; la firma queda deshabilitada con la razón <b>Faltan: paso 3, foto de fusible.</b> Las lecturas capturadas no se pierden. <span class="ids">E07-REQ-62, 65..68</span>',
+  verificacion: '<b>A5.</b> Verificación en sitio FMC130: cinco comprobaciones en orden con detalle y origen de lecturas de voltaje y firmware guardadas por E07; dos fotos obligatorias (montaje y fusible) por cámara o archivo con vista previa por API autenticada; firma de instalación habilitada solo con los cinco pasos aprobados, dos fotos y firmware. <span class="ids">E07-REQ-57..72, 132, 134</span>',
+  'verificacion-fallida': '<b>A6.</b> Verificación FMC130 con paso 3 fallido: lectura fuera de rango y causa probable de la hoja (<b>Voltaje en 0: masa mala.</b>); falta foto de fusible; la firma queda deshabilitada con la razón <b>Faltan: paso 3, foto de fusible.</b> Las lecturas capturadas no se pierden. <span class="ids">E07-REQ-62, 65..68, 132</span>',
   'verificacion-traccar': '<b>A14.</b> Verificación con sincronización con Traccar pendiente: aviso discreto <b>role="status"</b> bajo la cabecera y encima de los pasos; <b>no es un sexto paso</b>, no altera la numeración 1–5 ni bloquea la firma, y la firma sigue habilitada con los cinco pasos aprobados. Con <b>registrado</b> no se muestra aviso. <span class="ids">E07-REQ-113..122</span>',
+  'verificacion-fmc003': '<b>A17.</b> Verificación FMC003: cabecera con modelo <b>FMC003</b> y subtítulo con <b>conexión OBD</b>; advertencia <b>puerto OBD-II no conmutado</b> y riesgo de desconexión en <b>role="status"</b> que no es un paso ni bloquea por sí sola; los cinco pasos conservan orden y lógica; paso 3 con lectura de voltaje desde OBD; paso 4 con guía de ignición por voltaje 12/24 V o RPM por OBD; evidencia <b>Foto de montaje *</b> + <b>Foto de conexión OBD *</b>; sin sexto paso ni lista de elegibilidad OBD-II. <span class="ids">E07-REQ-132..143</span>',
+  'verificacion-fmc003-fallida': '<b>A18.</b> Verificación FMC003 con paso 3 fallido: causa propia <b>Voltaje en 0 o fuera de rango: conector OBD-II flojo o desconectado; puerto sin alimentación.</b>; paso 4 con causas de ignición FMC003; falta <b>Foto de conexión OBD</b>; firma deshabilitada con <b>Faltan: paso 3, foto de conexión OBD.</b>; voltage e ignition fallidos bloquean la firma. <span class="ids">E07-REQ-133..141</span>',
   revision: '<b>A7.</b> Revisión del mismo día por segunda persona: pantalla con última conexión, voltaje, ignición encendida y apagada y velocidad en km/h; revisor distinto; defecto registrado con corrección <b>corregido</b>; firma habilitada y nota de que el defecto corregido cuenta para la señal de defectos de la puerta. <span class="ids">E07-REQ-73..78</span>',
   'revision-bloqueada': '<b>A8.</b> Revisión bloqueada: revisor igual a quien instaló marca error <b>El revisor debe ser una persona distinta de quien instaló.</b>; un defecto <b>sin corregir</b> impide firmar con mensaje explícito. <span class="ids">E07-REQ-74, 77</span>',
-  dueno: '<b>A9.</b> Dueño en solo lectura: misma tabla (con columna <b>Traccar</b>) y ficha de salud (con sección de sincronización), verificación y fotos visibles; sin botones de alta, vínculo, reasignación, repuesto, baja, firmware, SIM, verificación ni reintento manual de Traccar; pill <b>solo lectura</b>. <span class="ids">E07-REQ-03, 06, 70, 121</span>',
+  'correccion-posterior': '<b>A19.</b> Corrección posterior tras firmar: instalación y revisión <b>verificada</b> en solo lectura; evidencia, pasos y fotos firmados inmutables; lista <b>Correcciones posteriores</b> con defecto posterior <b>corregido</b> y autor/hora; el supervisor ve <b>Registrar corrección posterior</b> (defecto + corrección) que crea un defecto nuevo sin editar lo firmado y sin contar para la puerta Fase 1. <span class="ids">E07-REQ-135</span>',
+  dueno: '<b>A9.</b> Dueño en solo lectura: misma tabla (con modelo y columna <b>Traccar</b>) y ficha de salud (con modelo, sincronización y fotos del modelo), verificación y fotos visibles; sin botones de alta, vínculo, reasignación, repuesto, baja, firmware, SIM, verificación, corrección posterior ni reintento manual de Traccar; pill <b>solo lectura</b>. <span class="ids">E07-REQ-03, 06, 70, 121, 131</span>',
+  'dueno-verificacion-fmc003': '<b>A20.</b> Dueño en verificación FMC003: misma cabecera con modelo, advertencia OBD-II, cinco pasos, causas por modelo, fotos <b>montaje + conexión OBD</b> y correcciones posteriores en solo lectura; sin botones de comprobaciones, firma, foto, revisión ni corrección posterior. <span class="ids">E07-REQ-03, 06, 131..143</span>',
   'traccar-pendiente': '<b>A15.</b> Inventario y ficha con sincronización con Traccar <b>pendiente</b>: la columna <b>Traccar</b> muestra la pill <b>pendiente</b> (<span class="mono">warn</span>) en la fila; la ficha muestra estado, intentos (<b>0 · sin intentos todavía</b>), último intento <b>sin dato</b>, última sincronización <b>sin dato</b> y la nota de reintento automático cada 60 s por el worker, sin botón de reintento manual. La carga, los filtros y el refresco siguen funcionando. <span class="ids">E07-REQ-118, 119, 121, 122</span>',
   'traccar-error': '<b>A16.</b> Inventario y ficha con sincronización con Traccar en <b>error</b>: pill <b>error</b> (<span class="mono">danger</span>) en la columna; la ficha muestra intentos, último intento, última sincronización <b>sin dato</b> y error legible (<b>Traccar tiene más de un dispositivo con este IMEI…</b>) con el código <span class="mono">TRACCAR_DUPLICATE_UNIQUE_ID</span> como texto secundario. No bloquea el localizador ni la verificación; el worker reintenta cada 60 s; sin botón de reintento manual. <span class="ids">E07-REQ-121, 122, 123</span>',
   cargando: '<b>A10.</b> Carga inicial: esqueletos por fila y filtros, conteo <b>—</b>, barra lateral y pestañas operables; sin ceros provisionales ni franja de error. <span class="ids">estado carga inicial del sistema</span>',
