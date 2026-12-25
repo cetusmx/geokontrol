@@ -1,0 +1,195 @@
+# Desglose de E03: Entrega firmada (`tickets/tickets.toml`)
+# Adoptado verbatim del "Chunky story slice map" de `prd-epic-entrega-firmada`
+# v1.0.0: historias `E03-S1`..`E03-S5` en orden de construcción 1 -> 5.
+# Cobertura 104/104 requisitos `E03-REQ-01`..`E03-REQ-104` con la matriz del PRD:
+# S1 01..21, S2 22..45, S3 46..66, S4 75..93, S5 67..74 y 94..104; compartidos
+# `E03-REQ-44` en S2/S4 y `E03-REQ-92` en S1..S5. Historias en borrador para
+# aprobación del dueño (`refined: false` en cada archivo; sin plan ni estado).
+# Contrato de referencia: `geokontrol-e03-entrega-firmada` v1.1.0 (AD-83..AD-93,
+# decisiones del dueño E03-OQ-1..E03-OQ-5 del 2026-12-25).
+
+[[entry]]
+id = 1
+type = "story"
+title = "Dispositivo emparejado y hoja de ruta sin conexión"
+description = "El supervisor empareja un teléfono desde apps/web con un código temporal de un solo uso para un viaje publicado, y la app Android canjea el código por una credencial del dispositivo, descarga la hoja de ruta y la muestra sin conexión con paradas, pedidos y folios. La revocación inmediata corta el acceso conservando la cola local; la re-vinculación rota la credencial e importa el descarte registrado como hasta quantity, sin cuenta ni sesión de operador."
+verify = "Con PostgreSQL sembrado, el supervisor genera un código GK-XXXX-XXXX para un viaje asignado o en_curso, la app lo canjea una sola vez por credencial Bearer y ve la hoja descargada sin conexión; otro teléfono recibe 409 MOBILE_TRIP_ALREADY_PAIRED; código inválido/usado/expirado no emite credencial; revocar responde 401 MOBILE_DEVICE_REVOKED al instante y conserva la cola; re-vincular rota la credencial y entrega el descarte hasta quantity; versión bajo MOBILE_MIN_APP_VERSION/BUILD recibe 426 APP_UPDATE_REQUIRED."
+covers = ["E03-REQ-01", "E03-REQ-02", "E03-REQ-03", "E03-REQ-04", "E03-REQ-05", "E03-REQ-06", "E03-REQ-07", "E03-REQ-08", "E03-REQ-09", "E03-REQ-10", "E03-REQ-11", "E03-REQ-12", "E03-REQ-13", "E03-REQ-14", "E03-REQ-15", "E03-REQ-16", "E03-REQ-17", "E03-REQ-18", "E03-REQ-19", "E03-REQ-20", "E03-REQ-21", "E03-REQ-92"]
+okrs = ["OKR-1"]
+invariants = ["INV-10", "INV-14", "INV-15"]
+context = [
+  "_bmad-output/initiative-geokontrol/tickets/epic-entrega-firmada/epic-entrega-firmada.md",
+  "_bmad-output/initiative-geokontrol/tickets/epic-entrega-firmada/prd-epic-entrega-firmada/prd-epic-entrega-firmada.md",
+  "_bmad-output/initiative-geokontrol/tickets/epic-entrega-firmada/arch-epic-entrega-firmada/arch-epic-entrega-firmada.md",
+  "_bmad-output/initiative-geokontrol/tickets/epic-entrega-firmada/arch-epic-entrega-firmada/contract.yaml",
+  "_bmad-output/initiative-geokontrol/tickets/epic-entrega-firmada/ux-epic-entrega-firmada/ux-epic-entrega-firmada.md",
+  "_bmad-output/initiative-geokontrol/tickets/epic-entrega-firmada/ux-epic-entrega-firmada/EXPERIENCE.md",
+  "_bmad-output/initiative-geokontrol/tickets/epic-entrega-firmada/ux-epic-entrega-firmada/mockups/entrega-movil.html",
+  "_bmad-output/initiative-geokontrol/tickets/epic-entrega-firmada/ux-epic-entrega-firmada/mockups/telefonos-web.html",
+  "_bmad-output/initiative-geokontrol/ux-system-geokontrol/DESIGN.md",
+  "_bmad-output/initiative-geokontrol/ux-system-geokontrol/EXPERIENCE.md",
+  "_bmad-output/initiative-geokontrol/ux-system-geokontrol/ux-system-geokontrol.md",
+  "_bmad-output/initiative-geokontrol/arch-spine-geokontrol/arch-spine-geokontrol.md",
+  "_bmad-output/initiative-geokontrol/tickets/epic-agrupacion-y-asignacion/arch-epic-agrupacion-y-asignacion/contract.yaml",
+  "_bmad-output/initiative-geokontrol/tickets/epic-seguimiento-en-vivo/arch-epic-seguimiento-en-vivo/contract.yaml",
+  "_bmad-output/initiative-geokontrol/tickets/epic-pedido-con-pin-verificado/arch-epic-pedido-con-pin-verificado/contract.yaml",
+  "docs/decisions/adr-credencial-de-dispositivo-y-emparejamiento-por-codigo-temporal.md",
+  "docs/decisions/adr-cola-offline-movil-y-descarte-por-instruccion.md",
+  "docs/decisions/adr-stack-movil-expo-distribucion-interna-y-version-minima.md",
+  "infra/migrations/202612260001_mobile_devices.sql",
+  "infra/migrations/202612260005_mobile_single_phone_and_clock_audit.sql",
+]
+after = ["epic-agrupacion-y-asignacion"]
+hitl = false
+risk = "high"
+refine = true
+
+[[entry]]
+id = 2
+type = "story"
+title = "Firma en campo, nota de faltantes y evento por pedido"
+description = "En campo y sin conexión el operador captura por pedido la firma táctil del cliente con nombre obligatorio de quien recibe, rol o nota y nota de faltantes opcionales amarrados a la firma, editables solo mientras se captura e inmutables al guardar. Cada pedido entregado conserva un evento campo con su UUIDv7 y su firma compartible en la parada; sin firma no hay evento, los pedidos no entregados no reciben evento y E03 no cambia el estado de los pedidos."
+verify = "Con datos sembrados en PostgreSQL, un evento de campo con firma vectorial válida se guarda una vez por pedido, comparte firma entre pedidos de la parada y queda inmutable ante UPDATE/DELETE/TRUNCATE; un reintento con el mismo UUIDv7 responde duplicado sin reescribir, un segundo evento distinto se rechaza; pedido cancelado o ajeno se rechaza; pedido no entregado no recibe evento y orders.status no cambia; occurredAt y captura de firma guardan crudo + clock_offset_ms + corregido; la vista delivery_event_analysis_v expone occurredAt corregido, canal y tipo de evidencia sin marcar incompleto a E08."
+covers = ["E03-REQ-22", "E03-REQ-23", "E03-REQ-24", "E03-REQ-25", "E03-REQ-26", "E03-REQ-27", "E03-REQ-28", "E03-REQ-29", "E03-REQ-30", "E03-REQ-31", "E03-REQ-32", "E03-REQ-33", "E03-REQ-34", "E03-REQ-35", "E03-REQ-36", "E03-REQ-37", "E03-REQ-38", "E03-REQ-39", "E03-REQ-40", "E03-REQ-41", "E03-REQ-42", "E03-REQ-43", "E03-REQ-44", "E03-REQ-45", "E03-REQ-92"]
+okrs = ["OKR-1"]
+invariants = ["INV-8", "INV-15", "INV-16"]
+context = [
+  "_bmad-output/initiative-geokontrol/tickets/epic-entrega-firmada/epic-entrega-firmada.md",
+  "_bmad-output/initiative-geokontrol/tickets/epic-entrega-firmada/prd-epic-entrega-firmada/prd-epic-entrega-firmada.md",
+  "_bmad-output/initiative-geokontrol/tickets/epic-entrega-firmada/arch-epic-entrega-firmada/arch-epic-entrega-firmada.md",
+  "_bmad-output/initiative-geokontrol/tickets/epic-entrega-firmada/arch-epic-entrega-firmada/contract.yaml",
+  "_bmad-output/initiative-geokontrol/tickets/epic-entrega-firmada/ux-epic-entrega-firmada/ux-epic-entrega-firmada.md",
+  "_bmad-output/initiative-geokontrol/tickets/epic-entrega-firmada/ux-epic-entrega-firmada/EXPERIENCE.md",
+  "_bmad-output/initiative-geokontrol/tickets/epic-entrega-firmada/ux-epic-entrega-firmada/mockups/entrega-movil.html",
+  "_bmad-output/initiative-geokontrol/tickets/epic-entrega-firmada/ux-epic-entrega-firmada/mockups/entrega-web.html",
+  "_bmad-output/initiative-geokontrol/ux-system-geokontrol/DESIGN.md",
+  "_bmad-output/initiative-geokontrol/ux-system-geokontrol/EXPERIENCE.md",
+  "_bmad-output/initiative-geokontrol/arch-spine-geokontrol/arch-spine-geokontrol.md",
+  "_bmad-output/initiative-geokontrol/tickets/epic-agrupacion-y-asignacion/arch-epic-agrupacion-y-asignacion/contract.yaml",
+  "_bmad-output/initiative-geokontrol/tickets/epic-seguimiento-en-vivo/arch-epic-seguimiento-en-vivo/contract.yaml",
+  "_bmad-output/initiative-geokontrol/tickets/epic-planeado-contra-real/arch-epic-planeado-contra-real/contract.yaml",
+  "_bmad-output/initiative-geokontrol/tickets/epic-pedido-con-pin-verificado/arch-epic-pedido-con-pin-verificado/contract.yaml",
+  "docs/decisions/adr-evento-de-entrega-append-only-y-evidencia-en-postgresql.md",
+  "docs/decisions/adr-e03-sincronizacion-normalizador-e05-y-cierre-sugerido.md",
+  "docs/decisions/adr-cola-offline-movil-y-descarte-por-instruccion.md",
+  "infra/migrations/202612260002_delivery_evidence.sql",
+  "infra/migrations/202612260005_mobile_single_phone_and_clock_audit.sql",
+]
+after = [1, "epic-agrupacion-y-asignacion"]
+hitl = false
+risk = "high"
+refine = true
+
+[[entry]]
+id = 3
+type = "story"
+title = "Cola offline, GPS de respaldo y sincronización"
+description = "La app encola puntos GPS de respaldo, entregas y la señal de cierre sugerido con UUIDv7 generado en el dispositivo, los conserva sin señal con contador y estado por elemento y los reintenta automática y manualmente sin duplicar. Los puntos pasan solo por el normalizador único de E05 con fuente teléfono, hora corregida y auditoría crudo+offset; la precisión mayor a 100 m queda inválida, el localizador tiene preferencia y la app no calcula ETA, alertas ni llama a OSRM."
+verify = "Con PostgreSQL sembrado y cola local simulada, los lotes respetan límites y 2 MiB, reintentos no duplican eventos por UUIDv7 ni puntos por la llave de E05, origin_time/occurredAt usan capturedAt + (serverNow − deviceNow) con crudo y clock_offset_ms, el punto con accuracy >100 m queda valid=false y el localizador preferido a <90 s y 50 m, el viaje cerrado o congelado sigue sincronizando, la web solo muestra lo sincronizado y el último conteo, nada se descarta en silencio y los guardados se bloquean al 95 % o con SQLITE_FULL conservando el borrador."
+covers = ["E03-REQ-46", "E03-REQ-47", "E03-REQ-48", "E03-REQ-49", "E03-REQ-50", "E03-REQ-51", "E03-REQ-52", "E03-REQ-53", "E03-REQ-54", "E03-REQ-55", "E03-REQ-56", "E03-REQ-57", "E03-REQ-58", "E03-REQ-59", "E03-REQ-60", "E03-REQ-61", "E03-REQ-62", "E03-REQ-63", "E03-REQ-64", "E03-REQ-65", "E03-REQ-66", "E03-REQ-92"]
+okrs = ["OKR-1"]
+invariants = ["INV-1", "INV-2", "INV-6", "INV-11", "INV-13", "INV-14", "INV-15", "INV-17"]
+context = [
+  "_bmad-output/initiative-geokontrol/tickets/epic-entrega-firmada/epic-entrega-firmada.md",
+  "_bmad-output/initiative-geokontrol/tickets/epic-entrega-firmada/prd-epic-entrega-firmada/prd-epic-entrega-firmada.md",
+  "_bmad-output/initiative-geokontrol/tickets/epic-entrega-firmada/arch-epic-entrega-firmada/arch-epic-entrega-firmada.md",
+  "_bmad-output/initiative-geokontrol/tickets/epic-entrega-firmada/arch-epic-entrega-firmada/contract.yaml",
+  "_bmad-output/initiative-geokontrol/tickets/epic-entrega-firmada/ux-epic-entrega-firmada/ux-epic-entrega-firmada.md",
+  "_bmad-output/initiative-geokontrol/tickets/epic-entrega-firmada/ux-epic-entrega-firmada/EXPERIENCE.md",
+  "_bmad-output/initiative-geokontrol/tickets/epic-entrega-firmada/ux-epic-entrega-firmada/mockups/entrega-movil.html",
+  "_bmad-output/initiative-geokontrol/tickets/epic-entrega-firmada/ux-epic-entrega-firmada/mockups/telefonos-web.html",
+  "_bmad-output/initiative-geokontrol/ux-system-geokontrol/DESIGN.md",
+  "_bmad-output/initiative-geokontrol/ux-system-geokontrol/EXPERIENCE.md",
+  "_bmad-output/initiative-geokontrol/arch-spine-geokontrol/arch-spine-geokontrol.md",
+  "_bmad-output/initiative-geokontrol/tickets/epic-agrupacion-y-asignacion/arch-epic-agrupacion-y-asignacion/contract.yaml",
+  "_bmad-output/initiative-geokontrol/tickets/epic-seguimiento-en-vivo/arch-epic-seguimiento-en-vivo/contract.yaml",
+  "_bmad-output/initiative-geokontrol/tickets/epic-combustible/arch-epic-combustible/contract.yaml",
+  "_bmad-output/initiative-geokontrol/tickets/epic-planeado-contra-real/arch-epic-planeado-contra-real/contract.yaml",
+  "docs/decisions/adr-cola-offline-movil-y-descarte-por-instruccion.md",
+  "docs/decisions/adr-e03-sincronizacion-normalizador-e05-y-cierre-sugerido.md",
+  "docs/decisions/adr-evento-de-entrega-append-only-y-evidencia-en-postgresql.md",
+  "docs/decisions/adr-stack-movil-expo-distribucion-interna-y-version-minima.md",
+  "infra/migrations/202612260001_mobile_devices.sql",
+  "infra/migrations/202612260002_delivery_evidence.sql",
+  "infra/migrations/202612260005_mobile_single_phone_and_clock_audit.sql",
+]
+after = [1, 2, "epic-agrupacion-y-asignacion", "epic-seguimiento-en-vivo"]
+hitl = false
+risk = "high"
+refine = true
+
+[[entry]]
+id = 4
+type = "story"
+title = "Mostrador UJ-1a y consulta de evidencia"
+description = "Cuando no hubo teléfono o el teléfono falló, el supervisor captura en apps/web un evento de entrega por pedido cubierto con fotografía obligatoria del documento firmado, canal mostrador, tipo foto_documento, autor de sesión y hora del servidor, solo con viaje en_curso o cerrado y veredicto no congelado. Dueño y supervisor consultan en solo lectura la evidencia sincronizada con su firma o fotografía, campos y tripulación vigente; vendedor y administrador son rechazados y la captura queda reservada al supervisor."
+verify = "Con PostgreSQL sembrado y roles de los cuatro usuarios, el supervisor sube una foto JPEG/PNG/WebP válida y captura varios pedidos con el mismo photoId creando un evento por pedido con occurred_at = received_at del servidor, canal mostrador y tipo foto_documento; asignado/cancelado responden COUNTER_TRIP_NOT_ELIGIBLE y congelado TRIP_VERDICT_FROZEN; pedido cancelado, ajeno, con evento o foto ya usada se rechazan; dueño y supervisor leen evidencia e imágenes por API autenticada sin URL pública y el dueño no ve acciones de escritura; vendedor y administrador reciben 403 y redirección web; la vista delivery_event_analysis_v expone el evento de mostrador y la ausencia no marca incompleto a E08."
+covers = ["E03-REQ-44", "E03-REQ-75", "E03-REQ-76", "E03-REQ-77", "E03-REQ-78", "E03-REQ-79", "E03-REQ-80", "E03-REQ-81", "E03-REQ-82", "E03-REQ-83", "E03-REQ-84", "E03-REQ-85", "E03-REQ-86", "E03-REQ-87", "E03-REQ-88", "E03-REQ-89", "E03-REQ-90", "E03-REQ-91", "E03-REQ-92", "E03-REQ-93"]
+okrs = ["OKR-1"]
+invariants = ["INV-8", "INV-15", "INV-16"]
+context = [
+  "_bmad-output/initiative-geokontrol/tickets/epic-entrega-firmada/epic-entrega-firmada.md",
+  "_bmad-output/initiative-geokontrol/tickets/epic-entrega-firmada/prd-epic-entrega-firmada/prd-epic-entrega-firmada.md",
+  "_bmad-output/initiative-geokontrol/tickets/epic-entrega-firmada/arch-epic-entrega-firmada/arch-epic-entrega-firmada.md",
+  "_bmad-output/initiative-geokontrol/tickets/epic-entrega-firmada/arch-epic-entrega-firmada/contract.yaml",
+  "_bmad-output/initiative-geokontrol/tickets/epic-entrega-firmada/ux-epic-entrega-firmada/ux-epic-entrega-firmada.md",
+  "_bmad-output/initiative-geokontrol/tickets/epic-entrega-firmada/ux-epic-entrega-firmada/EXPERIENCE.md",
+  "_bmad-output/initiative-geokontrol/tickets/epic-entrega-firmada/ux-epic-entrega-firmada/mockups/entrega-web.html",
+  "_bmad-output/initiative-geokontrol/tickets/epic-entrega-firmada/ux-epic-entrega-firmada/mockups/entrega-movil.html",
+  "_bmad-output/initiative-geokontrol/ux-system-geokontrol/DESIGN.md",
+  "_bmad-output/initiative-geokontrol/ux-system-geokontrol/EXPERIENCE.md",
+  "_bmad-output/initiative-geokontrol/arch-spine-geokontrol/arch-spine-geokontrol.md",
+  "_bmad-output/initiative-geokontrol/tickets/epic-agrupacion-y-asignacion/arch-epic-agrupacion-y-asignacion/contract.yaml",
+  "_bmad-output/initiative-geokontrol/tickets/epic-seguimiento-en-vivo/arch-epic-seguimiento-en-vivo/contract.yaml",
+  "_bmad-output/initiative-geokontrol/tickets/epic-pedido-con-pin-verificado/arch-epic-pedido-con-pin-verificado/contract.yaml",
+  "_bmad-output/initiative-geokontrol/tickets/epic-combustible/arch-epic-combustible/contract.yaml",
+  "_bmad-output/initiative-geokontrol/tickets/epic-planeado-contra-real/arch-epic-planeado-contra-real/contract.yaml",
+  "docs/decisions/adr-evento-de-entrega-append-only-y-evidencia-en-postgresql.md",
+  "docs/decisions/adr-correccion-de-tripulacion-de-viaje-cerrado.md",
+  "docs/decisions/adr-e03-sincronizacion-normalizador-e05-y-cierre-sugerido.md",
+  "infra/migrations/202612260002_delivery_evidence.sql",
+  "infra/migrations/202612260004_crew_correction_audit.sql",
+  "infra/migrations/202612260005_mobile_single_phone_and_clock_audit.sql",
+]
+after = [1, "epic-agrupacion-y-asignacion", "epic-seguimiento-en-vivo"]
+hitl = false
+risk = "high"
+refine = true
+
+[[entry]]
+id = 5
+type = "story"
+title = "Cierre sugerido del operador y corrección de tripulación ya ocurrida"
+description = "La app ofrece al operador señalar el regreso al corralón para el viaje en_curso publicado; la señal se encola con UUIDv7 y hora cruda y el servidor solo abre o mantiene cierre_sugerido si la telemetría preferida de E05 prueba corralón antes de la compuerta, sin cerrar el viaje ni escribir close_source, closed_by o closed_at. El supervisor corrige operador y ayudantes de un viaje cerrado mientras el veredicto de E05 no esté congelado, sin cambiar la unidad, con autor, hora y valores anteriores y nuevos, evidencia intacta e historial append-only."
+verify = "Con PostgreSQL sembrado, una señal de cierre con viaje en_curso, publicado y punto preferido dentro del corralón antes de la compuerta devuelve aceptada y abre o mantiene alerta cierre_sugerido sin tocar trips.closed_at/closed_by/close_source; sin prueba, en_curso=no, no publicado, en/después de compuerta o en el futuro responde no_procede o error correspondiente y un viaje cerrado/cancelado no se reabre; PATCH /api/v1/dispatch/trips/:id/crew sobre cerrado no congelado actualiza operador y ayudantes con crew_corrected (previous, next, reason, autor, hora), rechaza unidad distinta con TRIP_UNIT_IMMUTABLE, congelado con TRIP_VERDICT_FROZEN y cancelado con TRIP_NOT_EDITABLE_IN_STATUS, sin reescribir delivery_events ni paradas/pedidos/ruta/horas/veredicto y con dispatch_events append-only."
+covers = ["E03-REQ-67", "E03-REQ-68", "E03-REQ-69", "E03-REQ-70", "E03-REQ-71", "E03-REQ-72", "E03-REQ-73", "E03-REQ-74", "E03-REQ-92", "E03-REQ-94", "E03-REQ-95", "E03-REQ-96", "E03-REQ-97", "E03-REQ-98", "E03-REQ-99", "E03-REQ-100", "E03-REQ-101", "E03-REQ-102", "E03-REQ-103", "E03-REQ-104"]
+okrs = ["OKR-1"]
+invariants = ["INV-10", "INV-14", "INV-15", "INV-19"]
+context = [
+  "_bmad-output/initiative-geokontrol/tickets/epic-entrega-firmada/epic-entrega-firmada.md",
+  "_bmad-output/initiative-geokontrol/tickets/epic-entrega-firmada/prd-epic-entrega-firmada/prd-epic-entrega-firmada.md",
+  "_bmad-output/initiative-geokontrol/tickets/epic-entrega-firmada/arch-epic-entrega-firmada/arch-epic-entrega-firmada.md",
+  "_bmad-output/initiative-geokontrol/tickets/epic-entrega-firmada/arch-epic-entrega-firmada/contract.yaml",
+  "_bmad-output/initiative-geokontrol/tickets/epic-entrega-firmada/ux-epic-entrega-firmada/ux-epic-entrega-firmada.md",
+  "_bmad-output/initiative-geokontrol/tickets/epic-entrega-firmada/ux-epic-entrega-firmada/EXPERIENCE.md",
+  "_bmad-output/initiative-geokontrol/tickets/epic-entrega-firmada/ux-epic-entrega-firmada/mockups/entrega-movil.html",
+  "_bmad-output/initiative-geokontrol/tickets/epic-entrega-firmada/ux-epic-entrega-firmada/mockups/entrega-web.html",
+  "_bmad-output/initiative-geokontrol/ux-system-geokontrol/DESIGN.md",
+  "_bmad-output/initiative-geokontrol/ux-system-geokontrol/EXPERIENCE.md",
+  "_bmad-output/initiative-geokontrol/arch-spine-geokontrol/arch-spine-geokontrol.md",
+  "_bmad-output/initiative-geokontrol/tickets/epic-agrupacion-y-asignacion/arch-epic-agrupacion-y-asignacion/contract.yaml",
+  "_bmad-output/initiative-geokontrol/tickets/epic-seguimiento-en-vivo/arch-epic-seguimiento-en-vivo/contract.yaml",
+  "_bmad-output/initiative-geokontrol/tickets/epic-pedido-con-pin-verificado/arch-epic-pedido-con-pin-verificado/contract.yaml",
+  "docs/decisions/adr-e03-sincronizacion-normalizador-e05-y-cierre-sugerido.md",
+  "docs/decisions/adr-correccion-de-tripulacion-de-viaje-cerrado.md",
+  "docs/decisions/adr-evento-de-entrega-append-only-y-evidencia-en-postgresql.md",
+  "docs/decisions/adr-credencial-de-dispositivo-y-emparejamiento-por-codigo-temporal.md",
+  "infra/migrations/202612260001_mobile_devices.sql",
+  "infra/migrations/202612260003_close_signals.sql",
+  "infra/migrations/202612260004_crew_correction_audit.sql",
+  "infra/migrations/202612260005_mobile_single_phone_and_clock_audit.sql",
+]
+after = [3, "epic-agrupacion-y-asignacion", "epic-seguimiento-en-vivo"]
+hitl = false
+risk = "high"
+refine = true
