@@ -157,6 +157,9 @@ services:
       OSRM_TIMEOUT_MS: ${OSRM_TIMEOUT_MS:-3000}
       OSRM_ROUTING_VERSION: ${OSRM_ROUTING_VERSION:-v1}
       MIGRATIONS_DIR: /app/infra/migrations
+      # App movil E03 (AD-93): version minima aplicada en /api/v1/mobile/*.
+      MOBILE_MIN_APP_VERSION: ${MOBILE_MIN_APP_VERSION:-1.0.0}
+      MOBILE_MIN_BUILD: ${MOBILE_MIN_BUILD:-1}
       # Flujo en vivo: tope de conexiones y cadencia del lector (AD-33).
       TELEMETRY_STREAM_MAX_CLIENTS: ${TELEMETRY_STREAM_MAX_CLIENTS:-20}
       TELEMETRY_STREAM_POLL_MS: ${TELEMETRY_STREAM_POLL_MS:-2000}

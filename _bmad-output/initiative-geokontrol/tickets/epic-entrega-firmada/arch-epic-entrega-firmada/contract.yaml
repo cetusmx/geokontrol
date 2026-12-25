@@ -1,9 +1,16 @@
 contract: geokontrol-e03-entrega-firmada
-version: 1.0.0
+version: 1.1.0
 epic: epic-entrega-firmada
 status: final
 design: arch-epic-entrega-firmada.md
 decisions: [AD-83, AD-84, AD-85, AD-86, AD-87, AD-88, AD-89, AD-90, AD-91, AD-92, AD-93]
+delta: "v1.1.0 (2026-12-25): aplica las decisiones del dueño sobre las preguntas abiertas de arquitectura E03-OQ-1..5 (un solo teléfono activo por viaje, descarte hasta quantity, corrección de reloj para todo tiempo del teléfono con auditoría, versión mínima por entorno y despublicación automática de hoja al cerrar/cancelar sin revocar credencial)."
+owner_decisions_2026_12_25:
+  E03-OQ-1: "Un solo teléfono activo por viaje publicado: un único vinculado con published_trip_id = tripId; un pendiente_canje reserva el viaje por código activo vigente y un revocado no lo ocupa. Índice parcial único en mobile_devices(published_trip_id) WHERE status='vinculado'; conflicto 409 MOBILE_TRIP_ALREADY_PAIRED al publicar/emparejar/canjear; para cambiar de teléfono se revoca el actual y se re-vincula o se publica otro viaje."
+  E03-OQ-2: "El descarte instruido se aplica como hasta quantity: al re-vincular se descartan los pendientes elegibles existentes empezando por los más antiguos, nunca más de lo instruido; se registra y devuelve appliedCount real y remainingCount; si hay menos, se descartan los disponibles y se reporta."
+  E03-OQ-3: "La corrección de reloj capturedAt + (serverNow - deviceNow) aplica a todo tiempo generado por el teléfono: origin_time de puntos, occurredAt de eventos, capturedAt de firma y capturedAt de señal de cierre. Se conservan el tiempo crudo y clockOffsetMs para auditoría (INV-2). E08 lee el occurredAt corregido."
+  E03-OQ-4: "La versión mínima móvil se mantiene administrada por MOBILE_MIN_APP_VERSION y MOBILE_MIN_BUILD; sin pantalla de administrador en E03; 426 APP_UPDATE_REQUIRED sin cambios."
+  E03-OQ-5: "Cerrar o cancelar un viaje publicado despublica automáticamente la hoja activa como solo lectura cerrada/cancelada para nuevas capturas, sin revocar la credencial. La cola pendiente del viaje cerrado o con veredicto congelado se sigue sincronizando; el supervisor publica el siguiente viaje o revoca explícitamente. Sin cambios en E05 ni E08."
 owners:
   producer: "E03 (apps/api • módulos mobile y deliveries; apps/mobile • React Native + Expo; apps/web • /entregas; packages/core • DTOs, errores y constantes)"
   consumers:
@@ -52,7 +59,10 @@ conventions:
   append_only_evidence: "delivery_events, delivery_signatures, delivery_document_photos y mobile_close_signals rechazan UPDATE, DELETE y TRUNCATE. dispatch_events también es append-only para el historial crew_corrected."
   isolation_of_phones: "El teléfono del operador no es un localizador de devices (E07) ni entra en la línea diaria de E07; no usa el IMEI como identidad. Su identidad de punto es client_id en la llave de contenido de E05."
   media_serving: "Firma y fotografía se sirven solo por API autenticada con Cache-Control: private, no-store y X-Content-Type-Options: nosniff; nunca hay URL pública."
-  queue_no_silent_discard: "Nada se descarta automáticamente en silencio. La app no tiene acción de descarte; el descarte es una instrucción registrada del supervisor que se entrega al re-vincular y se aplica localmente."
+  queue_no_silent_discard: "Nada se descarta automáticamente en silencio. La app no tiene acción de descarte; el descarte es una instrucción registrada del supervisor que se entrega al re-vincular y se aplica localmente como hasta quantity, empezando por los más antiguos."
+  single_active_phone: "Un viaje publicado tiene como máximo un teléfono activo (status = 'vinculado', con credencial y hoja operativas). mobile_devices_active_trip_uidx lo garantiza en base; los teléfonos pendiente_canje no tienen credencial activa y su reserva se valida por código activo vigente y se revalida en el canje. La API responde 409 MOBILE_TRIP_ALREADY_PAIRED al publicar/emparejar/canjear un viaje ya ocupado por otro teléfono vinculado o con código activo vigente de otro teléfono."
+  clock_correction: "Todo tiempo generado por el teléfono se corrige con la misma fórmula capturedAt + (serverNow - deviceNow): origin_time de puntos, occurredAt de eventos, capturedAt de firma y capturedAt de señal de cierre. El valor crudo del dispositivo y clockOffsetMs se conservan para auditoría (INV-2); received_at es siempre hora del servidor. La foto de mostrador y el evento de mostrador usan hora del servidor y no tienen tiempo crudo de dispositivo. E08 lee delivery_events.occurred_at ya corregido."
+  closed_trip_sheet: "Cerrar o cancelar un viaje cambia la hoja publicada a solo lectura cerrada/cancelada y deshabilita capturas nuevas; no revoca la credencial ni borra published_trip_id. La cola pendiente de un viaje cerrado o con veredicto congelado se sigue aceptando; los ítems de un viaje cancelado siguen rechazados por E03-REQ-36."
 roles:
   web_read_evidence: [supervisor, dueno]
   web_write_counter_and_phones: [supervisor]
@@ -84,6 +94,10 @@ enums:
   delivery_evidence_type:
     - firma
     - foto_documento
+  sheet_state:
+    - activa
+    - cerrada_solo_lectura
+    - cancelada_solo_lectura
   queue_item_kind:
     - delivery_event
     - gps_point
@@ -311,6 +325,7 @@ dtos:
     label: "string | null"
     orders: MobileStopOrder[]
   MobileRouteSheet:
+    sheetState: "sheet_state (activa solo si el viaje está asignado|en_curso; cerrada_solo_lectura si cerró; cancelada_solo_lectura si canceló)"
     trip:
       id: uuid
       tripNumber: integer
@@ -326,9 +341,9 @@ dtos:
           position: integer
       startedAt: "utc_iso8601 | null"
       closedAt: "utc_iso8601 | null"
-    canCaptureDeliveries: boolean
-    canCaptureGps: boolean
-    canSignalClose: boolean
+    canCaptureDeliveries: "boolean (solo true con status en_curso)"
+    canCaptureGps: "boolean (solo true con status en_curso)"
+    canSignalClose: "boolean (solo true con status en_curso)"
     stops: MobileStop[]
   RouteSheetResponse:
     routeSheet: MobileRouteSheet
@@ -339,6 +354,7 @@ dtos:
     tripId: uuid
     tripNumber: integer
     status: trip_status
+    sheetState: sheet_state
     unitId: uuid
     unitCode: string
     operator:
@@ -350,6 +366,7 @@ dtos:
     sheetRevision: string
   SignatureInput:
     id: "uuidv7 generado en el dispositivo"
+    capturedAt: "utc_iso8601 (hora cruda del teléfono al completar la firma; el servidor la corrige y guarda cruda + offset)"
     viewBoxWidth: "integer 100..10000"
     viewBoxHeight: "integer 100..10000"
     strokes: "Array<Array<[number, number]>>; 1..8 trazos y 2..2000 puntos totales; coordenadas 0..viewBox"
@@ -358,7 +375,7 @@ dtos:
     tripId: uuid
     orderId: uuid
     signatureId: "uuidv7 de una firma incluida en signatures[] o ya guardada"
-    occurredAt: "utc_iso8601 (hora de captura del dispositivo; no se corrige por reloj)"
+    occurredAt: "utc_iso8601 (hora cruda del teléfono; el servidor la corrige con clockOffsetMs y guarda cruda + offset)"
     recipientName: "string 1..120 (recortado; obligatorio)"
     recipientRole: "string 1..80 | null (opcional)"
     recipientNote: "string 1..300 | null (opcional)"
@@ -376,7 +393,7 @@ dtos:
   CloseSignalInput:
     id: "uuidv7 generado en el dispositivo"
     tripId: uuid
-    capturedAt: "utc_iso8601 (hora de captura del dispositivo)"
+    capturedAt: "utc_iso8601 (hora cruda del teléfono; el servidor la corrige con clockOffsetMs para evaluar compuerta, ventana de telemetría y origin_time de la alerta)"
   DiscardAckInput:
     instructionId: uuid
     appliedCount: "integer >= 0"
@@ -411,6 +428,9 @@ dtos:
     message: string
     alertId: "uuid | null"
     alertOpened: "boolean | null"
+    capturedAt: "utc_iso8601 | null (capturedAt corregido con clockOffsetMs)"
+    deviceCapturedAt: "utc_iso8601 | null (capturedAt crudo del dispositivo)"
+    clockOffsetMs: "integer | null"
     code: "string (solo error)"
   DiscardAckResult:
     instructionId: uuid
@@ -439,6 +459,9 @@ dtos:
   SignatureEvidenceRef:
     type: "'firma'"
     signatureId: uuid
+    capturedAt: "utc_iso8601 (hora de firma corregida)"
+    deviceCapturedAt: "utc_iso8601 (hora cruda del teléfono)"
+    clockOffsetMs: integer
     imageUrl: "string (ruta relativa autenticada GET /api/v1/deliveries/signatures/:id/image)"
     viewBoxWidth: integer
     viewBoxHeight: integer
@@ -455,7 +478,9 @@ dtos:
     orderId: uuid
     tripId: uuid
     tripStopId: uuid
-    occurredAt: utc_iso8601
+    occurredAt: "utc_iso8601 (corregido para campo; now() del servidor para mostrador)"
+    deviceOccurredAt: "utc_iso8601 | null (hora cruda del teléfono en campo; null en mostrador)"
+    clockOffsetMs: "integer | null (offset aplicado en campo; null en mostrador)"
     receivedAt: utc_iso8601
     channel: delivery_channel
     evidenceType: delivery_evidence_type
@@ -584,7 +609,7 @@ dtos:
   DeliveryEventForAnalysis:
     orderId: uuid
     eventId: uuid
-    occurredAt: utc_iso8601
+    occurredAt: "utc_iso8601 (delivery_events.occurred_at ya corregido para campo; now() del servidor para mostrador)"
     channel: analysis_order_channel
     evidenceType: delivery_evidence_type
     evidenceReference: "string (firma:<signatureId> | foto:<photoId>)"
@@ -605,10 +630,11 @@ endpoints:
         - 400 VALIDATION_ERROR
         - 400 PAIRING_CODE_INVALID
         - 409 PAIRING_TRIP_NOT_ELIGIBLE
+        - 409 MOBILE_TRIP_ALREADY_PAIRED
         - 426 APP_UPDATE_REQUIRED
         - 429 RATE_LIMITED
       transactional: true
-      notes: "Normaliza el código, busca por SHA-256, bloquea código y teléfono, verifica no consumido, no invalidado, vigente y viaje asignado|en_curso. Revoca credenciales activas del teléfono con motivo revinculacion, inserta credencial nueva con nuevo token_hash y client_id, consume el código, actualiza published_trip_id/published_at, hace upsert en mobile_publications y marca delivered las instrucciones de descarte pendientes. Devuelve el token en claro una sola vez, la hoja de ruta descargable y las instrucciones entregadas. Un código inválido, usado, expirado o invalidado responde siempre PAIRING_CODE_INVALID sin emitir credencial."
+      notes: "Normaliza el código, busca por SHA-256, bloquea código y teléfono, verifica no consumido, no invalidado, vigente y viaje asignado|en_curso. Revalida el conflicto de teléfono único para el viaje destino: si otro teléfono vinculado tiene published_trip_id=tripId o si otro teléfono no revocado distinto de este tiene un código activo vigente para tripId, responde 409 MOBILE_TRIP_ALREADY_PAIRED y hace rollback sin consumir el código ni emitir credencial; la violación del índice único mobile_devices_active_trip_uidx al pasar a vinculado se traduce al mismo error. Revoca credenciales activas del teléfono con motivo revinculacion, inserta credencial nueva con nuevo token_hash y client_id, consume el código, actualiza published_trip_id/published_at, hace upsert en mobile_publications y marca delivered las instrucciones de descarte pendientes. Devuelve el token en claro una sola vez, la hoja de ruta descargable (con sheetState) y las instrucciones entregadas. Un código inválido, usado, expirado o invalidado responde siempre PAIRING_CODE_INVALID sin emitir credencial."
   mobile_device_endpoints:
     - method: GET
       path: /api/v1/mobile/route-sheet
@@ -616,7 +642,7 @@ endpoints:
       headers: "Authorization: Bearer <token>; X-GK-App-Version, X-GK-App-Build"
       response_200: RouteSheetResponse
       errors: [401 MOBILE_DEVICE_REVOKED, 401 UNAUTHORIZED, 404 MOBILE_TRIP_NOT_PUBLISHED, 426 APP_UPDATE_REQUIRED]
-      notes: "Devuelve solo trips.published_trip_id del teléfono autenticado. La hoja se arma con trip, trip_stops, trip_stop_orders, orders y tripulación vigente; no incluye ETA, geometría, distancias ni alertas. sheetRevision es un hash opaco del contenido y cambia cuando cambia el viaje, la parada, el pedido, la tripulación o el estado. Actualiza last_contact_at y los metadatos de app. Incluye pendingDiscardInstructions ya entregadas en un canje y aún no aplicadas (delivered_at no nulo y applied_at nulo) para reintentar la aplicación tras reiniciar la app; las instrucciones sin delivered_at no se entregan hasta el próximo canje."
+      notes: "Devuelve solo trips.published_trip_id del teléfono autenticado. La hoja se arma con trip, trip_stops, trip_stop_orders, orders y tripulación vigente; no incluye ETA, geometría, distancias ni alertas. sheetRevision es un hash opaco del contenido y cambia cuando cambia el viaje, la parada, el pedido, la tripulación o el estado. Si el viaje está asignado o en_curso, sheetState='activa' y las banderas de captura son true solo en en_curso. Si el viaje está cerrado o cancelado, la hoja se sigue sirviendo en solo lectura con sheetState='cerrada_solo_lectura' o 'cancelada_solo_lectura', canCaptureDeliveries=false, canCaptureGps=false y canSignalClose=false; published_trip_id y la credencial se conservan y la cola pendiente de un viaje cerrado o con veredicto congelado se sigue sincronizando. Cerrar o cancelar no revoca el teléfono ni exige un job de worker. Actualiza last_contact_at y los metadatos de app. Incluye pendingDiscardInstructions ya entregadas en un canje y aún no aplicadas (delivered_at no nulo y applied_at nulo) para reintentar la aplicación tras reiniciar la app; las instrucciones sin delivered_at no se entregan hasta el próximo canje."
     - method: POST
       path: /api/v1/mobile/sync
       auth: device
@@ -626,7 +652,7 @@ endpoints:
       errors: [400 VALIDATION_ERROR, 401 MOBILE_DEVICE_REVOKED, 401 UNAUTHORIZED, 413 PAYLOAD_TOO_LARGE, 426 APP_UPDATE_REQUIRED, 500 INTERNAL_ERROR]
       idempotent: true
       transactional: "Por elemento: cada evento, punto, señal y acuse se procesa en su propia transacción. Un error de dominio devuelve status error/code/message en el ítem y no revierte los demás. Un fallo de infraestructura responde 5xx para reintentar el lote completo."
-      notes: "Actualiza last_queue_* y last_contact_at al recibir el lote; last_sync_at al terminar. Valida cross-field de queue: total = pending + error y byType suma total. Los eventos y puntos solo se procesan si el viaje pertenece a la unidad del viaje publicado y existe en mobile_publications; si no, el ítem responde error permanente SYNC_ITEM_OUTSIDE_AUTHORIZED_UNIT. La respuesta incluye tripState y sheetRevision para refrescar la hoja."
+      notes: "Actualiza last_queue_* y last_contact_at al recibir el lote; last_sync_at al terminar. Valida cross-field de queue: total = pending + error y byType suma total. Los eventos y puntos solo se procesan si el viaje pertenece a la unidad del viaje publicado y existe en mobile_publications; si no, el ítem responde error permanente SYNC_ITEM_OUTSIDE_AUTHORIZED_UNIT. Un viaje cerrado o con veredicto congelado sigue aceptando eventos, firmas y puntos pendientes; el viaje cancelado los rechaza. Aplica clockOffsetMs a todo tiempo generado por el teléfono (puntos, eventos, firmas y señales) y conserva crudo + offset. La respuesta incluye tripState (con sheetState) y sheetRevision para refrescar la hoja."
     - method: POST
       path: /api/v1/mobile/queue-status
       auth: device
@@ -648,9 +674,9 @@ endpoints:
       roles: [supervisor]
       request: "{ alias?: string (1..60), tripId: uuid }"
       response_201: "{ device: MobileDeviceDetail, pairingCode: PairingCodeIssued }"
-      errors: [400 VALIDATION_ERROR, 404 TRIP_NOT_FOUND, 409 PAIRING_TRIP_NOT_ELIGIBLE]
+      errors: [400 VALIDATION_ERROR, 404 TRIP_NOT_FOUND, 409 PAIRING_TRIP_NOT_ELIGIBLE, 409 MOBILE_TRIP_ALREADY_PAIRED]
       transactional: true
-      notes: "Crea mobile_devices en pendiente_canje con alias (o Teléfono NN por defecto) y emite el primer código para tripId. Solo acepta viajes asignado|en_curso. El texto del código y el pairingUri solo se devuelven en esta respuesta y en la de reemisión."
+      notes: "Crea mobile_devices en pendiente_canje con alias (o Teléfono NN por defecto) y emite el primer código para tripId. Solo acepta viajes asignado|en_curso. Antes de crear, rechaza con 409 MOBILE_TRIP_ALREADY_PAIRED si otro teléfono vinculado tiene published_trip_id=tripId o si existe un código activo (no consumido, no invalidado, no vencido) de otro teléfono no revocado para el mismo viaje. Para cambiar de teléfono, el supervisor revoca el teléfono actual o publica otro viaje en él y luego empareja el nuevo. El texto del código y el pairingUri solo se devuelven en esta respuesta y en la de reemisión."
     - method: GET
       path: /api/v1/mobile-devices/:id
       roles: [supervisor]
@@ -669,9 +695,9 @@ endpoints:
       roles: [supervisor]
       request: "{ tripId?: uuid }"
       response_201: "{ device: MobileDeviceDetail, pairingCode: PairingCodeIssued }"
-      errors: [400 VALIDATION_ERROR, 404 MOBILE_DEVICE_NOT_FOUND, 409 PAIRING_TRIP_NOT_ELIGIBLE, 409 PAIRING_TRIP_REQUIRED]
+      errors: [400 VALIDATION_ERROR, 404 MOBILE_DEVICE_NOT_FOUND, 409 PAIRING_TRIP_NOT_ELIGIBLE, 409 PAIRING_TRIP_REQUIRED, 409 MOBILE_TRIP_ALREADY_PAIRED]
       transactional: true
-      notes: "Reemite o publica otro viaje. Invalida el código activo no usado con invalidation_reason='reemitido' e inserta uno nuevo para tripId (o para published_trip_id si se omite). El viaje destino debe estar asignado|en_curso. Si el teléfono estaba vinculado, la credencial y published_trip_id cambian solo al canjear. Si estaba revocado, pasa a pendiente_canje sin reactivar la credencial anterior. Un solo código activo por índice parcial único."
+      notes: "Reemite o publica otro viaje. Invalida el código activo no usado con invalidation_reason='reemitido' e inserta uno nuevo para tripId (o para published_trip_id si se omite). El viaje destino debe estar asignado|en_curso. Si otro teléfono vinculado tiene published_trip_id=tripId o si otro teléfono no revocado distinto de :id tiene un código activo vigente para tripId, responde 409 MOBILE_TRIP_ALREADY_PAIRED sin invalidar el código propio ni cambiar nada. Reemitir el mismo viaje en el mismo teléfono está permitido. Si el teléfono estaba vinculado, la credencial y published_trip_id cambian solo al canjear; si estaba revocado, pasa a pendiente_canje sin reactivar la credencial anterior. Para cambiar de teléfono en un viaje ocupado: revocar el teléfono actual y crear/reemitir en el nuevo, o publicar otro viaje en el actual para liberar el viaje. Un solo código activo por índice parcial único."
     - method: POST
       path: /api/v1/mobile-devices/:id/revoke
       roles: [supervisor]
@@ -679,7 +705,7 @@ endpoints:
       response_200: MobileDeviceDetail
       errors: [404 MOBILE_DEVICE_NOT_FOUND]
       transactional: true
-      notes: "Idempotente si ya está revocado. Marca status=revocado, last_revoked_at/by, revoca todas las credenciales activas con motivo revocacion e invalida códigos activos con motivo revocado. Conserva published_trip_id, último conteo y cola local; no borra nada en el teléfono."
+      notes: "Idempotente si ya está revocado. Marca status=revocado, last_revoked_at/by, revoca todas las credenciales activas con motivo revocacion e invalida códigos activos con motivo revocado. Conserva published_trip_id, último conteo y cola local; no borra nada en el teléfono. Al quedar status=revocado sale del índice mobile_devices_active_trip_uidx y libera el viaje para emparejar o re-vincular otro teléfono. Si el supervisor quiere reutilizar el mismo teléfono, reemite un código con tripId sobre esta fila; si usa otro teléfono, crea el emparejamiento nuevo con tripId."
     - method: POST
       path: /api/v1/mobile-devices/:id/discard-instructions
       roles: [supervisor]
@@ -687,7 +713,7 @@ endpoints:
       response_201: DiscardInstruction
       errors: [400 VALIDATION_ERROR, 404 MOBILE_DEVICE_NOT_FOUND, 409 MOBILE_QUEUE_WITHOUT_DATA, 409 MOBILE_QUEUE_EMPTY, 409 DISCARD_QUANTITY_EXCEEDS_KNOWN]
       transactional: true
-      notes: "Registra una instrucción con autor de sesión, hora del servidor, quantity y known_queue_count = last_queue_count. Rechaza si no hay último conteo, si es 0 o si quantity excede el saldo no instruido (last_queue_count - suma de instrucciones no aplicadas). Queda pendiente de entrega hasta el próximo canje; sin contacto no hay borrado remoto."
+      notes: "Registra una instrucción con autor de sesión, hora del servidor, quantity y known_queue_count = last_queue_count. Rechaza si no hay último conteo, si es 0 o si quantity excede el saldo no instruido (last_queue_count - suma de instrucciones no aplicadas). Queda pendiente de entrega hasta el próximo canje; sin contacto no hay borrado remoto. La instrucción es 'hasta quantity': la app descarta como máximo esos elementos, empezando por los más antiguos, y reporta appliedCount real y remainingCount; si hay menos disponibles, descarta los disponibles y lo reporta."
   deliveries_evidence:
     - method: GET
       path: /api/v1/deliveries/evidence/trips
@@ -701,7 +727,7 @@ endpoints:
       roles: [supervisor, dueno]
       response_200: EvidenceTripDetail
       errors: [404 TRIP_NOT_FOUND]
-      notes: "Detalle de solo lectura para ambos roles. Incluye tripulación vigente, historial crew_corrected de dispatch_events, veredicto y frozenAt, elegibilidad y paradas de entrega con pedidos y event|null. operator de cada evento se resuelve de trips.operator_id vigente; recordedByUser solo existe en mostrador y recordedByMobileDevice en campo. No expone pendientes de cola."
+      notes: "Detalle de solo lectura para ambos roles. Incluye tripulación vigente, historial crew_corrected de dispatch_events, veredicto y frozenAt, elegibilidad y paradas de entrega con pedidos y event|null. Cada evento expone occurredAt corregido, deviceOccurredAt crudo y clockOffsetMs para campo; la firma expone capturedAt corregido y sus crudos. operator de cada evento se resuelve de trips.operator_id vigente; recordedByUser solo existe en mostrador y recordedByMobileDevice en campo. No expone pendientes de cola."
     - method: GET
       path: /api/v1/deliveries/signatures/:signatureId/image
       roles: [supervisor, dueno]
@@ -780,6 +806,26 @@ permissions_enforcement:
   ui: "Guard de /entregas* por rol; dueño solo ve Evidencia con pill solo lectura y no renderiza botones de escritura; vendedor y administrador no ven la entrada Entregas y redirigen a /mostrador y /admin/cuentas."
   mobile: "La credencial de dispositivo no abre cookies ni rutas web. El token de un teléfono revocado o rotado responde 401 MOBILE_DEVICE_REVOKED. No existe login, logout, perfil ni contraseña de operador."
   requirements: [E03-REQ-02, E03-REQ-03, E03-REQ-05, E03-REQ-10, E03-REQ-11, E03-REQ-86, E03-REQ-87, E03-REQ-88, E03-REQ-89, E03-REQ-90, E03-REQ-91, E03-REQ-95, E03-REQ-104]
+publication:
+  single_active_phone:
+    rule: "Un viaje tiene como máximo un teléfono activo con status='vinculado' y published_trip_id = tripId. Un teléfono pendiente_canje no tiene credencial activa ni hoja operativa; su código activo vigente reserva el viaje y el canje revalida el conflicto antes de pasar a vinculado. Un teléfono revocado no ocupa el viaje y conserva su cola local."
+    index: "mobile_devices_active_trip_uidx UNIQUE (published_trip_id) WHERE status = 'vinculado' AND published_trip_id IS NOT NULL (migración 202612260005)."
+    conflict_error: "409 MOBILE_TRIP_ALREADY_PAIRED con fields.tripId; el mensaje indica que el viaje ya tiene otro teléfono activo o un código pendiente de canje y que se revoque ese teléfono o se publique otro viaje."
+    checked_at:
+      - "POST /api/v1/mobile-devices: antes de crear el teléfono y el código."
+      - "POST /api/v1/mobile-devices/:id/pairing-codes: antes de invalidar el código propio e insertar el nuevo; excluye al mismo :id."
+      - "POST /api/v1/mobile/pairing/redeem: dentro de la transacción, antes de consumir el código; la violación del índice único también se traduce a MOBILE_TRIP_ALREADY_PAIRED y revierte todo."
+    allowed_same_phone: "Reemitir o publicar en el mismo teléfono que ya tiene el viaje (published_trip_id = tripId) está permitido y no cuenta como conflicto."
+    change_phone_flow:
+      - "Con el viaje publicado en el teléfono A: si el supervisor quiere pasar el viaje al teléfono B, primero revoca A (POST /mobile-devices/:id/revoke). A queda status=revocado, sale del índice, su credencial se invalida y su cola local se conserva; después crea el emparejamiento de B con tripId o reemite el código de B."
+      - "Si el supervisor quiere reutilizar el mismo teléfono A (re-vincular), revoca A y luego POST /mobile-devices/:id/pairing-codes con tripId; A pasa a pendiente_canje, su código activo vigente reserva el viaje (sin ocupar el índice hasta el canje) y al canjear vuelve a vinculado con credencial nueva."
+      - "Si el supervisor quiere mover A a otro viaje T2, usa POST /mobile-devices/:id/pairing-codes con tripId=T2; el conflicto se evalúa contra T2 y no contra el viaje actual de A. Al canjear, published_trip_id de A pasa a T2 y el viaje anterior queda libre para otro teléfono. Si T2 está ocupado por otro teléfono vinculado o con código activo vigente de otro teléfono, responde 409 MOBILE_TRIP_ALREADY_PAIRED."
+      - "Un teléfono revocado no cuenta como activo para el índice ni para el conflicto; sus códigos activos se invalidaron al revocar."
+  sheet_lifecycle:
+    active: "sheetState='activa' cuando el viaje está asignado o en_curso. canCaptureDeliveries, canCaptureGps y canSignalClose son true solo en en_curso; en asignado la hoja se muestra pero las capturas están deshabilitadas."
+    closed: "Al pasar el viaje a cerrado, el servidor deja de servir la hoja como operativa en la siguiente lectura: sheetState='cerrada_solo_lectura', banderas de captura false. No borra published_trip_id, no revoca la credencial, no cambia mobile_devices.status y no requiere worker. La cola pendiente de ese viaje sigue aceptándose y sincronizándose aunque el veredicto esté congelado (eventos, firmas y puntos con viaje cerrado)."
+    cancelled: "Al pasar el viaje a cancelado, sheetState='cancelada_solo_lectura' y banderas false. No revoca la credencial ni borra published_trip_id. Los eventos y puntos de un viaje cancelado siguen rechazados por E03-REQ-36 y permanecen en la cola local para re-vincular a otro viaje o descarte explícito."
+    next_trip: "El supervisor publica el siguiente viaje con POST /mobile-devices/:id/pairing-codes (tripId nuevo) o revoca el teléfono explícitamente. Cerrar/cancelar no libera la credencial ni toca E05/E08."
 queue:
   local_schema:
     engine: "expo-sqlite en almacenamiento privado de la app (WAL); la credencial y clientId no viven aquí."
@@ -845,14 +891,24 @@ queue:
     compression: "JSON compacto con coordenadas de firma redondeadas a 2 decimales; sin imágenes binarias en la cola; el presupuesto cubre el peor caso operativo y no depende del espacio libre del dispositivo."
   discard_application:
     delivery: "La instrucción se marca delivered_at y delivered_credential_id en el canje; la respuesta de canje (y route-sheet si sigue pendiente) la entrega a la app. Solo se entrega en un canje, no en sincronizaciones ordinarias."
+    eligible_scope: "Elementos que siguen existiendo en queue_items después de intentar la sincronización normal de los elementos elegibles de la unidad publicada. Incluye pendientes y errores, de cualquier viaje/unidad que hayan quedado sin sincronizar; no incluye elementos ya confirmados porque salieron de la cola."
     order:
       - "La app intenta primero los elementos elegibles de la unidad publicada (sincronización normal)."
-      - "Después aplica las instrucciones pendientes en orden de requested_at: primero elimina elementos en error y luego los pendientes más antiguos, hasta quantity por instrucción."
+      - "Después aplica las instrucciones pendientes en orden de requested_at: por cada instrucción toma los queue_items restantes ordenados por captured_at ASC, id ASC (más antiguos primero, sin priorizar errores) y elimina hasta quantity elementos. Nunca elimina más de lo instruido."
+      - "Registra localmente appliedCount real (elementos efectivamente eliminados) y remainingCount (elementos que quedan en queue_items tras aplicar la instrucción)."
       - "Envía discardAcks con appliedCount y remainingCount en el siguiente POST /api/v1/mobile/sync (puede ser un lote solo de acuses con events, points y closeSignals vacíos); el servidor marca applied_at, applied_count y applied_remaining_count. Después reporta el conteo actualizado con POST /api/v1/mobile/queue-status."
     constraints:
-      - "Nunca se elimina un elemento ya sincronizado (no está en la cola)."
-      - "Si quedan menos elementos que quantity, appliedCount es menor y no se inventan descartes."
+      - "Nunca se elimina un elemento ya sincronizado (no está en la cola) ni fuera de una instrucción entregada."
+      - "Si hay menos elementos disponibles que quantity, se descartan todos los disponibles, appliedCount es menor que quantity y se reporta el remanente; no se inventan descartes."
+      - "Si hay varias instrucciones, se aplican en orden de requested_at y cada una solo puede consumir elementos aún presentes; un acuse nunca reporta appliedCount mayor que quantity ni mayor que los disponibles al iniciar esa instrucción."
       - "Sin contacto no hay borrado remoto; el servidor no puede tocar SQLite."
+    acceptance_tests:
+      - "Cola con 5 elementos (capturados en t1..t5) e instrucción quantity=3: se descartan t1, t2 y t3 (los más antiguos); appliedCount=3, remainingCount=2; t4 y t5 permanecen."
+      - "Cola con 2 elementos e instrucción quantity=5: se descartan los 2 disponibles; appliedCount=2, remainingCount=0; el servidor guarda applied_count=2 y no inventa 5."
+      - "Cola con 5 elementos donde 3 de la unidad publicada se sincronizan antes de aplicar: quedan 2; instrucción quantity=3 descarta esos 2; appliedCount=2, remainingCount=0."
+      - "Dos instrucciones quantity=2 y quantity=2 sobre 3 elementos: la primera descarta los 2 más antiguos (appliedCount=2, remainingCount=1); la segunda descarta 1 (appliedCount=1, remainingCount=0)."
+      - "Un elemento en error y otro pendiente más antiguo que él: la instrucción descarta primero el pendiente más antiguo; el orden no prioriza errores."
+      - "Sin instrucción entregada o con quantity=0 no se elimina ningún elemento; la app no tiene botón de descarte."
   last_known_count:
     columns: [last_queue_count, last_queue_pending, last_queue_error, last_queue_deliveries, last_queue_points, last_queue_close_signals, last_queue_oldest_at, last_queue_reported_at]
     display: "La web muestra el último conteo conocido con reportedAt y la leyenda de que sin conexión no se conoce el estado actual. No baja a cero por una instrucción de descarte hasta que el teléfono se re-vincula, aplica y reporta."
@@ -866,9 +922,16 @@ sync:
     body_max_bytes: 2097152
     splitting: "La app arma lotes en orden de antigüedad y parte por cualquiera de los límites; los elementos no incluidos permanecen pendientes."
   clock_correction:
-    rule: "clockOffsetMs = serverNow - deviceNow; originTime del punto = capturedAt + clockOffsetMs (redondeo a milisegundos)."
-    scope: "Solo puntos GPS. El evento de campo conserva occurredAt de captura del dispositivo y la señal conserva capturedAt (E03-REQ-38, E03-REQ-62)."
-    response: "SyncResponse.clockOffsetMs para que la app pueda mostrar la referencia; en cada lote se recalcula desde deviceNow, no se confía en un offset enviado por el cliente."
+    rule: "clockOffsetMs = serverNow - deviceNow (entero de milisegundos); correctedAt = deviceCapturedAt + clockOffsetMs, redondeado a milisegundos. serverNow se toma al recibir el lote y deviceNow es la hora del teléfono al enviarlo."
+    scope: "Aplica a todo tiempo generado por el teléfono: originTime de PhonePointInput.capturedAt, occurredAt de FieldDeliveryEventInput.occurredAt, capturedAt de SignatureInput.capturedAt y capturedAt de CloseSignalInput.capturedAt. No existe otra hora de dispositivo en E03: la foto y el evento de mostrador usan now() del servidor y no tienen tiempo crudo; si una versión futura agrega otra hora de cliente, se rige por esta misma fórmula."
+    audit_raw_and_offset:
+      points: "mobile_point_clock_audit(point_id, mobile_device_id, mobile_credential_id, unit_id, device_captured_at crudo, clock_offset_ms, origin_time corregido, created_at servidor). Solo se inserta cuando normalizeAndStore acepta un punto nuevo; un duplicado conserva la auditoría original."
+      events: "delivery_events.device_occurred_at crudo, delivery_events.clock_offset_ms y delivery_events.occurred_at corregido; en mostrador device_occurred_at y clock_offset_ms son null."
+      signatures: "delivery_signatures.device_captured_at crudo, delivery_signatures.clock_offset_ms y delivery_signatures.captured_at corregido; received_at sigue siendo hora del servidor."
+      close_signals: "mobile_close_signals.device_captured_at crudo, mobile_close_signals.clock_offset_ms y mobile_close_signals.captured_at corregido; la evaluación usa el corregido."
+    received_at: "Siempre hora del servidor; nunca se corrige ni se sobrescribe con reloj del teléfono."
+    e08: "delivery_event_analysis_v expone delivery_events.occurred_at ya corregido como occurredAt; E08 lee el tiempo corregido y no conoce el crudo ni el offset."
+    response: "SyncResponse.clockOffsetMs es el offset aplicado a todo el lote para que la app pueda mostrar la referencia; en cada lote se recalcula desde deviceNow y no se confía en un offset enviado por el cliente."
   point_processing:
     normalizer: "normalizeAndStore(client, event, { appTimezone }) dentro de una transacción por punto; el llamador nunca hace INSERT en telemetry_points."
     event:
@@ -877,7 +940,7 @@ sync:
       imei: null
       unitId: "trip.unit_id del viaje del PhonePointInput"
       deviceId: null
-      originTime: "capturedAt + clockOffsetMs"
+      originTime: "capturedAt crudo + clockOffsetMs (corregido)"
       lat: number
       lng: number
       speedKmh: "number | null (la app convierte m/s a km/h y redondea 2 decimales)"
@@ -885,6 +948,7 @@ sync:
       ignition: null
       valid: "hasFix"
       accuracyM: "integer >= 0 | null"
+    clock_audit: "En la misma transacción del punto aceptado se inserta mobile_point_clock_audit con point_id devuelto por normalizeAndStore, device_captured_at = PhonePointInput.capturedAt crudo, clock_offset_ms = clockOffsetMs y origin_time corregido. Si normalizeAndStore devuelve duplicated, no se inserta fila nueva. Un punto en cuarentena no tiene point_id y queda con su payload crudo en telemetry_quarantine."
     effects: "Tras el commit, el endpoint ejecuta el mismo helper post-commit que el push interno de E05: startTripAndWarn si startTrip no es nulo, closeTrip automático si closeTrip no es nulo (closeSource='automatico'), recalculateVerdictsForPoint y enqueueFuelRecalcForPoint para un punto aceptado. Un fallo de efectos no revierte el punto confirmado. Este cierre automático es de E05, no de la señal del operador."
     result_mapping:
       accepted: "status sincronizado, duplicate false, pointId"
@@ -898,38 +962,42 @@ sync:
       - "El viaje está en_curso o cerrado (asignado -> error permanente DELIVERY_TRIP_NOT_STARTED). Un viaje cerrado o con veredicto congelado sigue aceptando el evento de campo (E03-REQ-30, E03-REQ-31)."
       - "El pedido está en trip_stop_orders de una parada stop_type='entrega' del viaje; si no, DELIVERY_ORDER_NOT_IN_TRIP. Pedido cancelado -> DELIVERY_ORDER_CANCELLED."
       - "recipientName recortado 1..120; textos opcionales dentro de límite; si faltan, VALIDATION_ERROR en el ítem."
-      - "La firma referenciada se valida e inserta en la misma transacción del primer evento que la usa: 1..8 trazos, 2..2000 puntos, coordenadas dentro del viewBox, tamaños 100..10000, JSON canónico <=64 KiB y sha256. Si el id ya existe con el mismo sha256, se reutiliza; si existe con otro sha256 -> SIGNATURE_ID_CONFLICT; si no está en la base ni en el lote -> DELIVERY_SIGNATURE_NOT_FOUND."
+      - "occurredAt y SignatureInput.capturedAt son horas crudas del teléfono; el servidor las corrige con clockOffsetMs. Una hora de dispositivo con desplazamiento de zona distinto de UTC se normaliza a UTC antes de aplicar la fórmula."
+      - "La firma referenciada se valida e inserta en la misma transacción del primer evento que la usa: 1..8 trazos, 2..2000 puntos, coordenadas dentro del viewBox, tamaños 100..10000, JSON canónico <=64 KiB y sha256; su capturedAt se corrige y se guardan device_captured_at crudo + clock_offset_ms. Al reutilizar una firma por id con el mismo sha256 se conserva su primera captura y su hash; si existe con otro sha256 -> SIGNATURE_ID_CONFLICT; si no está en la base ni en el lote -> DELIVERY_SIGNATURE_NOT_FOUND."
     idempotency: "Si delivery_events.id ya existe, el ítem devuelve status sincronizado, duplicate true, sin modificar el evento guardado. Si el pedido ya tiene otro evento con id distinto -> DELIVERY_EVENT_ALREADY_EXISTS."
-    insert: "delivery_events con channel='campo', evidence_type='firma', occurred_at=occurredAt (sin corregir), received_at=now() del servidor, recipient_name/role/note, missing_items_note, signature_id, mobile_device_id de la credencial, recorded_by_user_id null. No se escribe ninguna columna de operator."
+    insert: "delivery_events con channel='campo', evidence_type='firma', occurred_at = occurredAt crudo + clockOffsetMs (corregido), device_occurred_at = occurredAt crudo, clock_offset_ms = clockOffsetMs, received_at=now() del servidor, recipient_name/role/note, missing_items_note, signature_id, mobile_device_id de la credencial, recorded_by_user_id null. No se escribe ninguna columna de operator. Un reintento con el mismo id no reescribe occurred_at ni la auditoría de reloj."
     result_mapping: "Error permanente: status error, code, message, duplicate false. Éxito nuevo: status sincronizado, duplicate false. Reintento por id: status sincronizado, duplicate true."
   close_signal_processing:
-    idempotency: "Si mobile_close_signals.id ya existe para este teléfono, devuelve el outcome, reason_code, alert_id y alert_opened guardados con duplicate true. Si el id existe para otro teléfono -> SYNC_ITEM_ID_CONFLICT."
+    idempotency: "Si mobile_close_signals.id ya existe para este teléfono, devuelve el outcome, reason_code, alert_id, alert_opened, captured_at corregido, device_captured_at crudo y clock_offset_ms guardados con duplicate true. Si el id existe para otro teléfono -> SYNC_ITEM_ID_CONFLICT."
+    corrected_time: "capturedAtCorregido = CloseSignalInput.capturedAt crudo + clockOffsetMs. Toda la evaluación (ventana de telemetría, compuerta y origin_time de la alerta) usa capturedAtCorregido; el crudo se guarda en device_captured_at y el offset en clock_offset_ms."
     validations:
-      - "capturedAt <= serverNow + 300 s; si no, error permanente CLOSE_SIGNAL_TIME_IN_FUTURE."
+      - "capturedAtCorregido <= serverNow + 300 s; si no, error permanente CLOSE_SIGNAL_TIME_IN_FUTURE."
       - "trip.status = 'en_curso'; si no, no_procede con reasonCode trip_no_en_curso."
       - "mobile_devices.published_trip_id = tripId; si no, no_procede con reasonCode trip_no_publicado."
       - "Corralón activo: SELECT ... FROM geofences WHERE kind='corralon' AND is_active=true LIMIT 1. Sin corralón, no_procede con reasonCode sin_prueba_corralon."
-      - "Prueba preferida: telemetry_points de la unidad en [capturedAt - 5 min, capturedAt + 2 min] más vecinos de preferencia ±90 s; se aplica classifyPreferred de E05 y se toman puntos valid=true preferidos dentro del radio del corralón (haversine <= radius_m). Si no hay ninguno, no_procede con sin_prueba_corralon."
-      - "Compuerta: closeGateAt(trip.planned_departure_at, trip.planned_return_at). Si gateAt no es null y capturedAt >= gateAt -> no_procede con en_o_despues_de_compuerta. gateAt null se trata como antes de la compuerta, igual que E05."
+      - "Prueba preferida: telemetry_points de la unidad en [capturedAtCorregido - 5 min, capturedAtCorregido + 2 min] más vecinos de preferencia ±90 s; se aplica classifyPreferred de E05 y se toman puntos valid=true preferidos dentro del radio del corralón (haversine <= radius_m). Si no hay ninguno, no_procede con sin_prueba_corralon."
+      - "Compuerta: closeGateAt(trip.planned_departure_at, trip.planned_return_at). Si gateAt no es null y capturedAtCorregido >= gateAt -> no_procede con en_o_despues_de_compuerta. gateAt null se trata como antes de la compuerta, igual que E05."
     accepted:
       alert_type: cierre_sugerido
       dedupe_key: "cierre_sugerido:<tripId>"
-      origin_time: "capturedAt"
+      origin_time: "capturedAtCorregido"
       detail:
         source: senal_operador
         signalId: uuid
         mobileDeviceId: uuid
         deviceAlias: string
-        capturedAt: utc_iso8601
+        capturedAt: "utc_iso8601 (corregido)"
+        deviceCapturedAt: "utc_iso8601 (crudo)"
+        clockOffsetMs: integer
         receivedAt: utc_iso8601
         plannedReturnAt: "utc_iso8601 | null"
         gateAt: "utc_iso8601 | null"
-        evidencePointId: "uuid del punto preferido más cercano a capturedAt dentro del corralón"
-      behavior: "Llama a openAlert de E05. Si no hay activa, la crea y devuelve alertId con alertOpened=true; si ya hay activa con la misma dedupe_key, la mantiene, recupera su id y devuelve alertOpened=false. Inserta mobile_close_signals(aceptada, corralon_probado_antes_de_compuerta, alert_id, alert_opened). Nunca llama a closeTrip ni escribe trips.closed_at, closed_by o close_source."
-      result: "{ status: 'aceptada', duplicate: false, reasonCode: 'corralon_probado_antes_de_compuerta', message, alertId, alertOpened }"
+        evidencePointId: "uuid del punto preferido más cercano a capturedAtCorregido dentro del corralón"
+      behavior: "Llama a openAlert de E05. Si no hay activa, la crea y devuelve alertId con alertOpened=true; si ya hay activa con la misma dedupe_key, la mantiene, recupera su id y devuelve alertOpened=false. Inserta mobile_close_signals(aceptada, corralon_probado_antes_de_compuerta, alert_id, alert_opened, captured_at=capturedAtCorregido, device_captured_at=crudo, clock_offset_ms=offset). Nunca llama a closeTrip ni escribe trips.closed_at, closed_by o close_source."
+      result: "{ status: 'aceptada', duplicate: false, reasonCode: 'corralon_probado_antes_de_compuerta', message, alertId, alertOpened, capturedAt: corregido, deviceCapturedAt: crudo, clockOffsetMs: offset }"
     rejected:
-      behavior: "Inserta mobile_close_signals(no_procede, reason_code, alert_id null, alert_opened false) y devuelve el resultado terminal; la app lo saca de la cola y lo muestra como no procede con motivo."
-      result: "{ status: 'no_procede', duplicate: false, reasonCode, message, alertId: null, alertOpened: false }"
+      behavior: "Inserta mobile_close_signals(no_procede, reason_code, alert_id null, alert_opened false, captured_at=capturedAtCorregido, device_captured_at=crudo, clock_offset_ms=offset) y devuelve el resultado terminal; la app lo saca de la cola y lo muestra como no procede con motivo."
+      result: "{ status: 'no_procede', duplicate: false, reasonCode, message, alertId: null, alertOpened: false, capturedAt: corregido, deviceCapturedAt: crudo, clockOffsetMs: offset }"
     never:
       - "No cierra el viaje."
       - "No escribe close_source, closed_by ni closed_at."
@@ -957,6 +1025,7 @@ close_signal:
   source_of_truth: "E05 conserva la compuerta, la telemetría preferida, el corralón, la alerta cierre_sugerido y el cierre efectivo. E03 solo registra la señal y su resultado."
   never_writes: [trips.closed_at, trips.closed_by, trips.close_source, trip_verdicts, telemetry_points, geofence_events]
   supervisor_confirmation: "Sin cambio: el supervisor confirma en apps/web con POST /api/v1/dispatch/trips/:id/close de E05 o el cierre automático de E05 ocurre por telemetría. La alerta aparece en el tablero existente."
+  on_trip_close_or_cancel: "Cerrar o cancelar el viaje publicado deja la hoja en solo lectura (publication.sheet_lifecycle) sin revocar la credencial. Una señal pendiente de un viaje ya cerrado/cancelado se sincroniza y responde no_procede con trip_no_en_curso si el viaje no está en_curso; no cierra ni cambia el viaje. La cola de eventos/puntos de un viaje cerrado o con veredicto congelado se sigue sincronizando."
   app_states:
     en_cola: "Elemento en queue_items; sin conexión o esperando lote."
     senal_recibida: "Resultado aceptada: 'señal recibida, el supervisor confirmará el cierre'; el viaje sigue en_curso."
@@ -1002,8 +1071,9 @@ counter_capture:
 evidence:
   order_uniqueness: "delivery_events.order_id UNIQUE; un segundo evento distinto para el mismo pedido se rechaza; el reintento con el mismo id es idempotente."
   signatures:
-    storage: delivery_signatures.strokes JSONB en viewBox propio y sha256; una firma puede respaldar varios eventos de la misma parada.
+    storage: "delivery_signatures.strokes JSONB en viewBox propio, sha256, captured_at corregido, device_captured_at crudo y clock_offset_ms; una firma puede respaldar varios eventos de la misma parada. El sha256 cubre viewBox + trazos, no la hora, para que el reintento con el mismo id reutilice la firma."
     serving: "GET /api/v1/deliveries/signatures/:id/image devuelve SVG generado desde los trazos; no se acepta SVG del cliente."
+  clock_audit: "delivery_events guarda occurred_at corregido, device_occurred_at crudo y clock_offset_ms para campo; mostrador guarda null en crudo/offset. DeliveryEventEvidence expone occurredAt corregido, deviceOccurredAt y clockOffsetMs. SignatureEvidenceRef expone capturedAt corregido, deviceCapturedAt y clockOffsetMs."
   photos:
     storage: delivery_document_photos.content BYTEA con media_type, byte_size, sha256 y uploaded_by.
     serving: "GET /api/v1/deliveries/photos/:id/content devuelve el binario por API autenticada."
@@ -1012,10 +1082,11 @@ evidence:
 e08_read_contract:
   view: delivery_event_analysis_v
   columns: [delivery_event_id, order_id, trip_id, occurred_at, received_at, channel, evidence, signature_id, photo_id]
+  occurred_at: "La vista expone delivery_events.occurred_at ya corregido para campo (now() del servidor para mostrador). E08 lee el occurredAt corregido; el crudo y el offset quedan solo en delivery_events para auditoría."
   dto: DeliveryEventForAnalysis
   mapping_to_e08: "orders[].deliveryEvent = { occurredAt, channel, evidence: evidenceType } cuando existe fila; null cuando no existe. evidenceReference y las URLs de evidencia no se exigen en E08; pueden agregarse de forma aditiva si E08 las adopta."
   absence: "Sin fila de delivery_event_analysis_v, deliveryEvent = null; no se agrega motivo, no se cambia complete ni comparable, y la parada se evalúa con el arribo de E05."
-  current_behavior: "builder.ts sigue escribiendo deliveryEvent=null en v1.0.0; E03 no cambia E08, su API ni su congelamiento por componentes."
+  current_behavior: "builder.ts sigue escribiendo deliveryEvent=null en E03 v1.1.0; E03 no cambia E08, su API ni su congelamiento por componentes."
   positive_route_future: "Prueba futura de E08-REQ-26: crear un delivery_event (campo o mostrador) para un pedido de un viaje con resumen no congelado, reconstruir el resumen, y verificar que orders[].deliveryEvent contiene occurredAt, channel (campo|mostrador) y evidence (firma|foto_documento), con complete/comparable sin cambios. Un resumen ya congelado no se reescribe por la llegada del evento (E03-REQ-44, E03-REQ-45, E03-REQ-93)."
 e02_extension:
   endpoint: "PATCH /api/v1/dispatch/trips/:id/crew"
@@ -1104,20 +1175,43 @@ tables_created_by_this_epic:
       functions: [dispatch_events_reject_mutation]
       reversible: true
       notes: "down elimina triggers y función. No cambia columnas de dispatch_events; reason viaja en payload JSONB."
+    - file: infra/migrations/202612260005_mobile_single_phone_and_clock_audit.sql
+      creates: [mobile_point_clock_audit]
+      alters:
+        - "mobile_devices: índice único parcial mobile_devices_active_trip_uidx (published_trip_id) WHERE status = 'vinculado' AND published_trip_id IS NOT NULL; antes de crearlo falla si hay duplicados vinculados"
+        - "delivery_events + device_occurred_at TIMESTAMPTZ, clock_offset_ms INTEGER; backfill de campo con occurred_at y 0; CHECK delivery_events_clock_audit_ck (campo exige crudo+offset y fórmula; mostrador exige ambos null)"
+        - "delivery_signatures + device_captured_at TIMESTAMPTZ, clock_offset_ms INTEGER, captured_at TIMESTAMPTZ; backfill desde received_at y 0; CHECK delivery_signatures_clock_audit_ck"
+        - "mobile_close_signals + device_captured_at TIMESTAMPTZ, clock_offset_ms INTEGER; backfill desde captured_at y 0; CHECK mobile_close_signals_clock_audit_ck"
+      indexes:
+        - "mobile_devices_active_trip_uidx UNIQUE (published_trip_id) WHERE status = 'vinculado' AND published_trip_id IS NOT NULL"
+        - "mobile_point_clock_audit_device_idx (mobile_device_id, origin_time DESC)"
+        - "mobile_point_clock_audit_unit_idx (unit_id, origin_time DESC)"
+      triggers:
+        - "mobile_point_clock_audit_immutable / no_truncate"
+      constraints:
+        - "mobile_point_clock_audit_formula_ck: origin_time = device_captured_at + (clock_offset_ms * interval '1 millisecond')"
+        - "delivery_events_clock_audit_ck: campo con device_occurred_at y clock_offset_ms no nulos y occurred_at corregido; mostrador con ambos null"
+        - "delivery_signatures_clock_audit_ck: captured_at = device_captured_at + clock_offset_ms"
+        - "mobile_close_signals_clock_audit_ck: captured_at = device_captured_at + clock_offset_ms"
+      functions: [mobile_point_clock_audit_reject_mutation]
+      reversible: true
+      notes: "down elimina tabla/función de auditoría de puntos, constraints y columnas de reloj en orden inverso y el índice único de teléfono activo. No toca telemetry_points (E05): la auditoría de puntos vive en mobile_point_clock_audit. No edita migraciones aplicadas."
   writers:
-    mobile_tables: "apps/api (módulos mobile y deliveries) escribe mobile_devices, mobile_device_credentials, mobile_pairing_codes, mobile_publications y mobile_discard_instructions. apps/mobile no escribe en PostgreSQL directamente."
-    delivery_tables: "apps/api escribe delivery_signatures, delivery_document_photos, delivery_events y mobile_close_signals; solo inserción en evidencia y señales."
+    mobile_tables: "apps/api (módulos mobile y deliveries) escribe mobile_devices, mobile_device_credentials, mobile_pairing_codes, mobile_publications, mobile_discard_instructions y mobile_point_clock_audit. apps/mobile no escribe en PostgreSQL directamente."
+    delivery_tables: "apps/api escribe delivery_signatures, delivery_document_photos, delivery_events y mobile_close_signals; solo inserción en evidencia, señales y auditoría de reloj."
     dispatch_events: "E02 inserta crew_corrected; el trigger de 202612260004 impide UPDATE/DELETE/TRUNCATE."
   invariants_enforced_in_schema:
+    - "mobile_devices_active_trip_uidx -> un solo teléfono vinculado (activo) por viaje publicado; pendientes y revocados se controlan por código/estado (E03-OQ-1, E03-REQ-06..08)"
     - "mobile_pairing_codes_active_uidx -> un solo código activo no usado por teléfono (E03-REQ-06..09)"
     - "mobile_device_credentials_active_uidx -> una sola credencial activa por teléfono; las anteriores quedan revocadas para 401 MOBILE_DEVICE_REVOKED (E03-REQ-10..13)"
     - "mobile_publications PK (mobile_device_id, trip_id) -> evidencia de publicación para sincronizar viajes de la misma unidad (E03-REQ-15)"
     - "delivery_events_one_per_order UNIQUE (order_id) -> un evento por pedido (E03-REQ-32..36, E03-REQ-41)"
     - "delivery_events_channel_evidence_ck -> canal y tipo de evidencia coherentes (INV-8, E03-REQ-38..40, E03-REQ-78..79)"
     - "delivery_events_mostrador_server_time_ck -> mostrador sin fecha retroactiva (E03-REQ-84)"
+    - "delivery_events_clock_audit_ck, delivery_signatures_clock_audit_ck, mobile_close_signals_clock_audit_ck y mobile_point_clock_audit_formula_ck -> tiempo crudo + offset aplicado = tiempo corregido (INV-2, E03-OQ-3, E03-REQ-38, E03-REQ-62)"
     - "delivery_events/immutable triggers -> evidencia append-only (INV-16, E03-REQ-30..31, E03-REQ-85)"
     - "mobile_close_signals_immutable + reason check -> señal trazable sin cierre (E03-REQ-67..74)"
-    - "mobile_discard_instructions_* -> instrucción con autor, hora, cantidad y aplicación acotada (E03-REQ-16)"
+    - "mobile_discard_instructions_* -> instrucción con autor, hora, cantidad y aplicación acotada; applied_count <= quantity (E03-REQ-16, E03-OQ-2)"
     - "dispatch_events append-only -> historial de correcciones no se edita ni borra (E03-REQ-102)"
     - "Sin columna de empresa en ninguna tabla de E03 -> AD-1 / INV-15"
     - "E03 no escribe telemetry_points, geofence_events, trip_verdicts ni orders.status -> AD-8 / INV-17 / E03-REQ-37 / E03-REQ-103"
@@ -1141,11 +1235,11 @@ tables_created_by_this_epic:
       company_settings: [id, dist_center_lat, dist_center_lng]
       fuel: "GET /api/v1/fuel/units vía HTTP (AD-55), sin leer tablas fuel_*."
     written_by_e03:
-      e03_tables: "mobile_devices, mobile_device_credentials, mobile_pairing_codes, mobile_publications, mobile_discard_instructions, delivery_signatures, delivery_document_photos, delivery_events, mobile_close_signals"
+      e03_tables: "mobile_devices, mobile_device_credentials, mobile_pairing_codes, mobile_publications, mobile_discard_instructions, mobile_point_clock_audit, delivery_signatures, delivery_document_photos, delivery_events, mobile_close_signals"
       shared_tables: "solo E05 escribe telemetry_points/geofence_events/alerts vía normalizador y openAlert; E02 escribe dispatch_events:crew_corrected; E03 nunca hace UPDATE/DELETE sobre tablas de otras épicas."
   migrations_tested:
     environment: "PostgreSQL 18 desechable (docker gktest-pg, puerto 55432, base gktest)"
-    cycle: "abajo -> arriba -> abajo -> arriba mediante apps/api/test/support/index.ts con las 37 migraciones; suite e02-despacho pasó"
+    cycle: "abajo -> arriba -> abajo -> arriba mediante apps/api/test/support/index.ts con las 38 migraciones; suite e02-despacho pasó; además la migración 202612260005 se ejecutó abajo -> arriba dos veces con psql"
     date: "2026-12-25"
 changes_required:
   e02:
@@ -1158,17 +1252,20 @@ changes_required:
     - "Confirmar que closeGateAt, classifyPreferred, openAlert y normalizeAndStore se consumen sin cambios y que el cliente OSRM no se usa en E03."
     - "Mantener que telemetry_points sigue siendo append-only y que el cierre automático de E05 por telemetría (incluidos puntos del teléfono) no es la señal del operador."
   e08:
-    - "Sin cambio de código en E03: builder.ts sigue con deliveryEvent=null. La vista delivery_event_analysis_v y el mapeo { occurredAt, channel, evidence: evidenceType } quedan listos para la ruta positiva futura de E08-REQ-26."
-    - "Cuando E08 adopte la lectura, no debe marcar incompleto por ausencia ni agregar motivos; debe respetar el congelamiento por componentes existente."
+    - "Sin cambio de código en E03: builder.ts sigue con deliveryEvent=null. La vista delivery_event_analysis_v y el mapeo { occurredAt, channel, evidence: evidenceType } quedan listos para la ruta positiva futura de E08-REQ-26; occurredAt es el delivery_events.occurred_at ya corregido."
+    - "Cuando E08 adopte la lectura, debe leer occurredAt corregido, no debe marcar incompleto por ausencia ni agregar motivos y debe respetar el congelamiento por componentes existente."
     - "No tocar la compuerta FMC130/E08 ni la captura de fixture de E07."
   e01_auth_web:
     - "Agregar guard y rutas web /entregas, /entregas/mostrador, /entregas/telefonos; supervisor y dueño en /entregas (dueño solo lectura), supervisor en las rutas hijas; dueño en ruta hija redirige a /entregas; vendedor y administrador no ven Entregas y redirigen a /mostrador y /admin/cuentas."
     - "Agregar la entrada Entregas en RoleShell para supervisor y dueño; no crear roles ni tocar sesiones/cookies."
     - "Reutilizar GET /api/v1/fuel/units como catálogo de unidades de los filtros de Evidencia."
   mobile:
-    - "Crear apps/mobile con el stack fijado, el esquema SQLite local, SecureStore, servicio de ubicación Android en primer plano, versión mínima y las pantallas de EXPERIENCE.md; la app no usa cookie ni SSE."
+    - "Crear apps/mobile con el stack fijado, el esquema SQLite local, SecureStore, servicio de ubicación Android en primer plano, versión mínima y las pantallas de EXPERIENCE.md; la app no usa cookie ni SSE. Guardar en la cola el tiempo crudo de captura de cada elemento y aplicar la fórmula de reloj del servidor al mostrar/auditar; mostrar el conflicto MOBILE_TRIP_ALREADY_PAIRED y el flujo de revocar/re-vincular; aplicar descarte hasta quantity por captured_at ASC."
   worker:
-    - "Sin trabajos nuevos ni cambios en apps/worker. Los códigos vencidos se resuelven de forma perezosa en la API y las particiones/veredicto siguen en E05."
+    - "Sin trabajos nuevos ni cambios en apps/worker. La despublicación automática al cerrar/cancelar se evalúa en la lectura de la API (route-sheet/sync/queue-status) y no necesita job; los códigos vencidos se resuelven de forma perezosa y las particiones/veredicto siguen en E05."
+  ops_env:
+    - "Añadidas MOBILE_MIN_APP_VERSION=1.0.0 y MOBILE_MIN_BUILD=1 a .env.example e infra/docker-compose.yml (servicio api) para que el builder cablee la compuerta 426 APP_UPDATE_REQUIRED. No requieren pantalla de administrador ni tabla nueva."
+    - "El build de apps/mobile registra versionName/versionCode y envía X-GK-App-Version/X-GK-App-Build; el servidor lee las variables de entorno."
 web:
   routes:
     - "/entregas (Evidencia; supervisor y dueño; por defecto)"
@@ -1192,6 +1289,7 @@ error_codes_added:
   - MOBILE_DEVICE_NOT_FOUND
   - MOBILE_DEVICE_REVOKED
   - MOBILE_TRIP_NOT_PUBLISHED
+  - MOBILE_TRIP_ALREADY_PAIRED
   - MOBILE_QUEUE_WITHOUT_DATA
   - MOBILE_QUEUE_EMPTY
   - DISCARD_QUANTITY_EXCEEDS_KNOWN
@@ -1228,25 +1326,25 @@ reused_error_codes:
   - TRIP_NOT_EDITABLE_IN_STATUS
 requirements_anchor_map:
   - requirements: E03-S1, E03-REQ-01..07
-    anchors: "roles, auth_modes.device/public_redeem/version_gate, constants (pairing code, token, SecureStore), endpoints.mobile_devices_admin POST /api/v1/mobile-devices, endpoints.mobile_pairing POST /api/v1/mobile/pairing/redeem, dtos PairingCodeIssued/RedeemPairingRequest/MobileDeviceSummary, AD-83, AD-84, AD-93"
+    anchors: "roles, auth_modes.device/public_redeem/version_gate, constants (pairing code, token, SecureStore), publication, endpoints.mobile_devices_admin POST /api/v1/mobile-devices, endpoints.mobile_pairing POST /api/v1/mobile/pairing/redeem, dtos PairingCodeIssued/RedeemPairingRequest/MobileDeviceSummary, MOBILE_TRIP_ALREADY_PAIRED, mobile_devices_active_trip_uidx, AD-83, AD-84, AD-93"
   - requirements: E03-S1, E03-REQ-08..13
-    anchors: "endpoints.mobile_pairing POST /redeem, endpoints.mobile_devices_admin POST /:id/revoke, POST /:id/pairing-codes, queue.last_known_count, mobile_pairing_codes_active_uidx, mobile_device_credentials_active_uidx, AD-83"
+    anchors: "endpoints.mobile_pairing POST /redeem, endpoints.mobile_devices_admin POST /:id/revoke, POST /:id/pairing-codes, publication.change_phone_flow, queue.last_known_count, mobile_pairing_codes_active_uidx, mobile_devices_active_trip_uidx, mobile_device_credentials_active_uidx, AD-83, AD-84"
   - requirements: E03-S1, E03-REQ-14..18
-    anchors: "queue.local_schema, queue.discard_application, queue.storage, queue.last_known_count, endpoints.mobile_devices_admin POST /:id/discard-instructions, dtos DiscardInstruction/DeliveredDiscardInstruction, mobile_discard_instructions, AD-85"
+    anchors: "queue.local_schema, queue.discard_application (hasta quantity, captured_at ASC), queue.storage, queue.last_known_count, endpoints.mobile_devices_admin POST /:id/discard-instructions, dtos DiscardInstruction/DeliveredDiscardInstruction/DiscardAckResult, mobile_discard_instructions, AD-85"
   - requirements: E03-S1, E03-REQ-19..21
-    anchors: "dtos MobileRouteSheet/MobileStop/MobileStopOrder, endpoints.mobile_device_endpoints GET /api/v1/mobile/route-sheet, conventions.no_osrm, AD-84"
+    anchors: "dtos MobileRouteSheet/MobileStop/MobileStopOrder (sheetState), endpoints.mobile_device_endpoints GET /api/v1/mobile/route-sheet, publication.sheet_lifecycle, conventions.no_osrm, AD-84"
   - requirements: E03-S2, E03-REQ-22..31
-    anchors: "sync.event_processing.validation/idempotency/insert, dtos SignatureInput/FieldDeliveryEventInput, delivery_signatures, delivery_events, delivery_events_channel_evidence_ck, delivery_events_immutable triggers, AD-87"
+    anchors: "sync.event_processing.validation/idempotency/insert, sync.clock_correction, dtos SignatureInput/FieldDeliveryEventInput/SignatureEvidenceRef/DeliveryEventEvidence, delivery_signatures, delivery_events, delivery_events_channel_evidence_ck, delivery_events_clock_audit_ck, delivery_events_immutable triggers, AD-87"
   - requirements: E03-S2, E03-REQ-32..37
     anchors: "delivery_events_one_per_order UNIQUE (order_id), sync.event_processing.validation, conventions.no_order_status_change, evidence.order_uniqueness, AD-87"
   - requirements: E03-S2, E03-REQ-38..45
-    anchors: "dtos DeliveryEventEvidence, sync.event_processing.insert, delivery_events channel/evidence checks, evidence.operator_resolution, e08_read_contract, AD-87, AD-92"
+    anchors: "dtos DeliveryEventEvidence (occurredAt corregido, deviceOccurredAt, clockOffsetMs), sync.clock_correction, sync.event_processing.insert, delivery_events channel/evidence/clock checks, evidence.operator_resolution, e08_read_contract (occurredAt corregido), AD-87, AD-92"
   - requirements: E03-S3, E03-REQ-46..55
-    anchors: "queue.local_schema, queue.statuses, queue.retry, queue.storage, sync.batching, sync.event_processing.result_mapping, endpoints.mobile_device_endpoints POST /sync, POST /queue-status, AD-85, AD-86"
+    anchors: "queue.local_schema, queue.statuses, queue.retry, queue.storage, queue.discard_application, sync.batching, sync.event_processing.result_mapping, endpoints.mobile_device_endpoints POST /sync, POST /queue-status, AD-85, AD-86"
   - requirements: E03-S3, E03-REQ-56..66
-    anchors: "constants phone_gps_interval_*/phone_moving_speed_threshold_kmh/phone_max_accuracy_m, sync.clock_correction, sync.point_processing, e05_seam.normalizer, AD-86, AD-93"
+    anchors: "constants phone_gps_interval_*/phone_moving_speed_threshold_kmh/phone_max_accuracy_m, sync.clock_correction (todos los tiempos del teléfono y auditoría), sync.point_processing.clock_audit, mobile_point_clock_audit, e05_seam.normalizer, AD-86, AD-93"
   - requirements: E03-S5, E03-REQ-67..74
-    anchors: "dtos CloseSignalInput/CloseSignalSyncResult, sync.close_signal_processing, close_signal, mobile_close_signals, AD-89"
+    anchors: "dtos CloseSignalInput/CloseSignalSyncResult (capturedAt corregido, deviceCapturedAt, clockOffsetMs), sync.clock_correction, sync.close_signal_processing, close_signal, publication.sheet_lifecycle, mobile_close_signals, mobile_close_signals_clock_audit_ck, AD-89"
   - requirements: E03-S4, E03-REQ-75..85
     anchors: "endpoints.deliveries_counter GET /eligible-trips, POST /photos, POST /api/v1/deliveries/counter, counter_capture, delivery_document_photos, delivery_events_mostrador_server_time_ck, delivery_events_channel_evidence_ck, AD-88, AD-87"
   - requirements: E03-S4, E03-REQ-86..93
@@ -1254,44 +1352,50 @@ requirements_anchor_map:
   - requirements: E03-S5, E03-REQ-94..104
     anchors: "e02_extension, endpoints.dispatch_crew_extension PATCH /api/v1/dispatch/trips/:id/crew, dtos CrewCorrectionEntry/UpdateTripCrewRequest, dispatch_events append-only (202612260004), TRIP_VERDICT_FROZEN/TRIP_UNIT_IMMUTABLE, AD-90"
   - requirements: "INV-1, INV-2, INV-6, INV-8, INV-10, INV-11, INV-13, INV-14, INV-15, INV-16, INV-17, INV-19"
-    anchors: "conventions.no_telemetry_writes/no_osrm/no_close/no_order_status_change/append_only_evidence/isolation, queue, sync.clock_correction, sync.point_processing, delivery_events checks/triggers, e02_extension.no_side_effects, tables_created_by_this_epic.invariants_enforced_in_schema, AD-83..AD-93"
+    anchors: "conventions.no_telemetry_writes/no_osrm/no_close/no_order_status_change/append_only_evidence/isolation/clock_correction/closed_trip_sheet, queue, publication, sync.clock_correction, sync.point_processing, delivery_events checks/triggers, delivery_events_clock_audit_ck, delivery_signatures_clock_audit_ck, mobile_close_signals_clock_audit_ck, mobile_point_clock_audit, e02_extension.no_side_effects, tables_created_by_this_epic.invariants_enforced_in_schema, AD-83..AD-93"
   - requirements: OKR-1/KR-1.2
     anchors: "contexto de la épica y cobertura 104/104: E03 aporta eventos y puntos de respaldo sin cambiar trip_verdicts, cobertura, umbral ni congelamiento de E05/E08"
 ux_gap_resolution:
-  GAP-E03-UX-01: "mobile_pairing, mobile_devices_admin, auth_modes.device, dtos MobileDeviceSummary/MobileRouteSheet, AD-83, AD-84, AD-93"
-  GAP-E03-UX-02: "endpoints.mobile_device_endpoints POST /sync, sync, queue.local_schema, sync.clock_correction, AD-85, AD-86"
-  GAP-E03-UX-03: "endpoints.deliveries_evidence, dtos DeliveryEventEvidence/EvidenceTripDetail, delivery_events/delivery_signatures/delivery_document_photos, e08_read_contract, AD-87, AD-91, AD-92"
+  GAP-E03-UX-01: "publication.single_active_phone, mobile_pairing, mobile_devices_admin, auth_modes.device, dtos MobileDeviceSummary/MobileRouteSheet (sheetState), MOBILE_TRIP_ALREADY_PAIRED, mobile_devices_active_trip_uidx, AD-83, AD-84, AD-93"
+  GAP-E03-UX-02: "endpoints.mobile_device_endpoints POST /sync, sync, sync.clock_correction, queue.local_schema, mobile_point_clock_audit, AD-85, AD-86"
+  GAP-E03-UX-03: "endpoints.deliveries_evidence, dtos DeliveryEventEvidence/EvidenceTripDetail, delivery_events/delivery_signatures/delivery_document_photos, e08_read_contract (occurredAt corregido), AD-87, AD-91, AD-92"
   GAP-E03-UX-04: "endpoints.deliveries_counter, counter_capture, dtos CreateCounterCaptureRequest/CounterCaptureResponse, AD-88, AD-87"
-  GAP-E03-UX-05: "queue.discard_application, queue.last_known_count, endpoints.mobile_devices_admin POST /:id/discard-instructions, mobile_discard_instructions, AD-85"
-  GAP-E03-UX-06: "queue.authorization_filter, endpoints.mobile_devices_admin POST /:id/pairing-codes, mobile_publications, mobile_devices.published_trip_id, AD-84, AD-85, AD-86"
+  GAP-E03-UX-05: "queue.discard_application (hasta quantity, captured_at ASC, acceptance_tests), queue.last_known_count, endpoints.mobile_devices_admin POST /:id/discard-instructions, mobile_discard_instructions, AD-85"
+  GAP-E03-UX-06: "queue.authorization_filter, publication.sheet_lifecycle, endpoints.mobile_devices_admin POST /:id/pairing-codes, mobile_publications, mobile_devices.published_trip_id, AD-84, AD-85, AD-86"
   GAP-E03-UX-07: "e02_extension, endpoints.dispatch_crew_extension, dtos UpdateTripCrewRequest/CrewCorrectionEntry, 202612260004, AD-90"
-  GAP-E03-UX-08: "sync.close_signal_processing, close_signal, dtos CloseSignalSyncResult, mobile_close_signals, AD-89"
+  GAP-E03-UX-08: "sync.close_signal_processing (capturedAt corregido), close_signal, close_signal.on_trip_close_or_cancel, dtos CloseSignalSyncResult, mobile_close_signals, AD-89"
   GAP-E03-UX-09: "roles, permissions_enforcement, web.routes, web.owner_readonly, endpoints.reused_external GET /api/v1/fuel/units, AD-91"
   GAP-E03-UX-10: "queue.storage, AD-85"
-  GAP-E03-UX-11: "e08_read_contract, delivery_event_analysis_v, dtos DeliveryEventForAnalysis/AnalysisDeliveryEvent, AD-92"
-open_questions:
-  - id: OQ-E03-1
-    topic: "¿Más de un teléfono vinculado al mismo viaje?"
-    stance: "El contrato lo permite: no hay índice único por published_trip_id y cada evento sigue siendo único por pedido. Si producto exige uno solo, se agrega un índice parcial único y el rechazo correspondiente sin cambiar tablas."
-    owner: "dueño / Sofía"
-    blocking: false
-  - id: OQ-E03-2
-    topic: "¿El descarte instruido debe aplicarse exactamente por quantity o hasta quantity?"
-    stance: "Se aplica tras sincronizar lo elegible de la unidad publicada, primero errores y luego pendientes más antiguos, hasta quantity; appliedCount puede ser menor y se informa el remanente."
-    owner: "dueño / supervisor"
-    blocking: false
-  - id: OQ-E03-3
-    topic: "¿La corrección de reloj debe aplicarse también a occurredAt del evento y capturedAt de la señal?"
-    stance: "Solo se corrige originTime del punto GPS según E03-REQ-62; el evento conserva occurredAt (E03-REQ-38) y la señal su capturedAt. Si producto lo pide, se aplica el mismo clockOffsetMs en el servidor sin cambio de esquema."
-    owner: "dueño / arquitecto"
-    blocking: false
-  - id: OQ-E03-4
-    topic: "¿La versión mínima de la app se administra por variable de entorno o por pantalla de administrador?"
-    stance: "En E03 se usan MOBILE_MIN_APP_VERSION y MOBILE_MIN_BUILD; la pantalla de administración queda fuera de alcance y podría añadirse después en company_settings."
-    owner: "dueño / administrador"
-    blocking: false
-  - id: OQ-E03-5
-    topic: "¿Cancelar o cerrar un viaje publicado debe revocar o despublicar el teléfono automáticamente?"
-    stance: "No se revoca ni despublica automáticamente: la hoja queda de solo lectura, la cola se sigue sincronizando y el supervisor puede publicar otro viaje o revocar."
-    owner: "dueño / supervisor"
-    blocking: false
+  GAP-E03-UX-11: "e08_read_contract (el occurredAt de la vista es delivery_events.occurred_at corregido), delivery_event_analysis_v, dtos DeliveryEventForAnalysis/AnalysisDeliveryEvent, AD-92"
+open_questions: []
+resolved_architecture_questions:
+  - id: E03-OQ-1
+    former_id: OQ-E03-1
+    question: "¿Más de un teléfono vinculado al mismo viaje?"
+    decision: "Un solo teléfono activo por viaje publicado."
+    anchors: "publication.single_active_phone, MOBILE_TRIP_ALREADY_PAIRED, mobile_devices_active_trip_uidx (202612260005), AD-84"
+  - id: E03-OQ-2
+    former_id: OQ-E03-2
+    question: "¿El descarte instruido es exacto o hasta quantity?"
+    decision: "Hasta quantity, empezando por los más antiguos; appliedCount real y remainingCount reportados; si hay menos, se descartan los disponibles."
+    anchors: "queue.discard_application, queue.discard_application.acceptance_tests, DiscardAckResult, AD-85"
+  - id: E03-OQ-3
+    former_id: OQ-E03-3
+    question: "¿La corrección de reloj aplica a más tiempos del teléfono?"
+    decision: "Aplica a todo tiempo generado por el teléfono: puntos, eventos, firmas y señales; conserva crudo y offset para auditoría; E08 lee occurredAt corregido."
+    anchors: "conventions.clock_correction, sync.clock_correction, mobile_point_clock_audit, delivery_events_clock_audit_ck, delivery_signatures_clock_audit_ck, mobile_close_signals_clock_audit_ck, e08_read_contract, AD-86, AD-87, AD-89, AD-92"
+  - id: E03-OQ-4
+    former_id: OQ-E03-4
+    question: "¿Versión mínima por entorno o pantalla de administrador?"
+    decision: "Se mantiene por MOBILE_MIN_APP_VERSION y MOBILE_MIN_BUILD; sin pantalla de administrador en E03; 426 APP_UPDATE_REQUIRED."
+    anchors: "auth_modes.version_gate, constants mobile_min_app_version_env/mobile_min_build_env, changes_required.ops_env, AD-93"
+  - id: E03-OQ-5
+    former_id: OQ-E03-5
+    question: "¿Cerrar o cancelar despublica y revoca el teléfono?"
+    decision: "Despublica la hoja activa como solo lectura cerrada/cancelada sin revocar credencial; la cola de viaje cerrado/frozen se sigue sincronizando; el supervisor publica el siguiente viaje o revoca."
+    anchors: "publication.sheet_lifecycle, conventions.closed_trip_sheet, close_signal.on_trip_close_or_cancel, MobileRouteSheet.sheetState, TripState.sheetState, AD-84, AD-89"
+notas_v1_1_0:
+  - "No cambia E05 ni E08; E03 no agrega trabajos de worker."
+  - "No cambia el esquema de telemetry_points; la auditoría de reloj de puntos vive en mobile_point_clock_audit."
+  - "La migración 202612260005 es reversible y se probó abajo/arriba dos veces en PostgreSQL 18 desechable, además del ciclo completo de 38 migraciones en la suite e02-despacho."
+  - "Quedan 0 preguntas abiertas de arquitectura; las decisiones del dueño se registran en owner_decisions_2026_12_25 y resolved_architecture_questions."
