@@ -3,7 +3,7 @@ title: 'Registro automático de localizadores en Traccar'
 type: feature
 ticket: '5'
 created: '2026-12-24'
-status: built
+status: done
 baseline_revision: '3a3fbd1c4cc6591c36aa04f50da7b9cb78f6b2f7'
 route: 'full'
 route_source: 'auto'
