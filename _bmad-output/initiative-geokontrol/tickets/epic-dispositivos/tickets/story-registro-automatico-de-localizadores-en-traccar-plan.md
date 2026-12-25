@@ -25,8 +25,11 @@ context:
   - '_bmad-output/initiative-geokontrol/ux-system-geokontrol/EXPERIENCE.md'
   - '_bmad-output/initiative-geokontrol/arch-spine-geokontrol/arch-spine-geokontrol.md'
   - '_bmad-output/initiative-geokontrol/E07-dispositivos/runbook-captura-traza-real-fase-1.md'
+  - '_bmad-output/initiative-geokontrol/E07-dispositivos/hoja-de-instalacion.md'
+  - '_bmad-output/initiative-geokontrol/tickets/epic-seguimiento-en-vivo/arch-epic-seguimiento-en-vivo/contract.yaml'
   - 'docs/decisions/adr-registro-automatico-de-localizadores-en-traccar.md'
   - 'infra/migrations/202612240001_dispositivos_traccar_sync.sql'
+  - 'infra/docker-compose.yml'
 ---
 
 <frozen-after-approval reason="human-owned intent — do not modify unless human renegotiates">

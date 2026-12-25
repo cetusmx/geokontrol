@@ -3,8 +3,8 @@
 # `geokontrol-e07-dispositivos` v1.2.0 (AD-70..AD-82): historias `E07-S1`..`E07-S4`
 # en orden de construcción 1 -> 4 (S1 tras E05; S2 tras S1; S3 tras S2; S4 tras S3 por línea
 # ordenada de módulo API/core/web), más `E07-S5` Registro automático de localizadores en
-# Traccar después de 7.4 (`after = [4]`) y `E07-S6` Soporte de localizadores FMC003 en
-# borrador (`refined: false`) con requisitos asignados. La cobertura 143/143 sigue la matriz
+# Traccar después de 7.4 (`after = [4]`) y `E07-S6` Soporte de localizadores FMC003
+# refinada y lista (`refined: true`) con requisitos asignados. La cobertura 143/143 sigue la matriz
 # del PRD, con requisitos compartidos: 01..07 en las cinco historias activas, 10 en S1/S3,
 # 54 y 78 en S2/S4, 113..125 en S5, y 68 ampliado + 126..143 en S6. No cambia la compuerta
 # de captura FMC130/E08 ni el alcance construido de E07-S1..E07-S5 ni la cohorte Fase 1.
@@ -88,7 +88,7 @@ refine = true
 id = 6
 type = "story"
 title = "Soporte de localizadores FMC003"
-description = "Historia en borrador (refined: false) que agrega Teltonika FMC003-MCIB0 como segundo modelo soportado para vehículos candidatos después de la puerta Fase 1, sin bloqueo duro por fase y sin cambiar la cohorte Fase 1 (solo FMC130) ni la captura FMC130/E08. Captura, confirma y valida el modelo FMC130/FMC003 por fila con rechazo del desconocido y MCIB0 obligatorio; muestra el modelo en inventario y ficha para supervisor y dueño; exige fotos montaje + fusible en FMC130 y montaje + conexion_obd en FMC003 con firma inmutable y correcciones posteriores como revisión/defecto; mantiene la lógica de los cinco pasos con guía de causas por modelo; configura la ignición FMC003 por voltaje 12/24 V o RPM por OBD con advertencia de puerto OBD-II no conmutado y riesgo de desconexión; no agrega bloqueo ni lista de elegibilidad OBD-II; excluye I/O, 1-Wire, impulsos, CAN y datos OBD de odómetro/combustible. OQ-E07-3 se prueba en humo real con el primer FMC003 (attributes.power en voltios, softwareVersion e ignición configurada), sin bloquear construir con datos sembrados."
+description = "Agrega Teltonika FMC003-MCIB0 como segundo modelo soportado para vehículos candidatos después de la puerta Fase 1, sin bloqueo duro por fase y sin cambiar la cohorte Fase 1 (solo FMC130) ni la captura FMC130/E08. Captura, confirma y valida el modelo FMC130/FMC003 por fila con rechazo del desconocido y MCIB0 obligatorio; muestra el modelo en inventario y ficha para supervisor y dueño; exige fotos montaje + fusible en FMC130 y montaje + conexion_obd en FMC003 con firma inmutable y correcciones posteriores como revisión/defecto; mantiene la lógica de los cinco pasos con guía de causas por modelo; configura la ignición FMC003 por voltaje 12/24 V o RPM por OBD con advertencia de puerto OBD-II no conmutado y riesgo de desconexión; no agrega bloqueo ni lista de elegibilidad OBD-II; excluye I/O, 1-Wire, impulsos, CAN y datos OBD de odómetro/combustible. OQ-E07-3 se prueba en humo real con el primer FMC003 (attributes.power en voltios, softwareVersion e ignición configurada), sin bloquear construir con datos sembrados."
 verify = "Con datos sembrados en PostgreSQL, un lote mixto acepta FMC130 y FMC003 con su modelo visible, rechaza fila sin modelo (MODEL_NOT_CONFIRMED) o desconocida (MODEL_UNKNOWN) sin crear dispositivo ni sincronización ni verificación, exige montaje+fusible en FMC130 y montaje+conexion_obd en FMC003, responde 409 DEVICE_PHOTO_KIND_NOT_FOR_MODEL al tipo del otro modelo, evalúa los cinco pasos con causas por modelo y bloquea la firma por voltaje/ignición, registra correcciones posteriores sin reabrir firmas ni mover el semáforo, y el worker crea en Traccar con nombre FMC130 <IMEI> o FMC003 <IMEI> sin renombrar ni duplicar existentes. Fase 1 y captura de traza real siguen solo FMC130."
 covers = ["E07-REQ-68", "E07-REQ-126", "E07-REQ-127", "E07-REQ-128", "E07-REQ-129", "E07-REQ-130", "E07-REQ-131", "E07-REQ-132", "E07-REQ-133", "E07-REQ-134", "E07-REQ-135", "E07-REQ-136", "E07-REQ-137", "E07-REQ-138", "E07-REQ-139", "E07-REQ-140", "E07-REQ-141", "E07-REQ-142", "E07-REQ-143"]
 okrs = []
@@ -97,4 +97,4 @@ context = ["_bmad-output/initiative-geokontrol/tickets/epic-dispositivos/epic-di
 after = [5]
 hitl = false
 risk = "high"
-refine = false
+refine = true
