@@ -1,3 +1,5 @@
+import fs from 'node:fs/promises';
+import path from 'node:path';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import type { FastifyInstance } from 'fastify';
 import type { Pool } from 'pg';
@@ -23,6 +25,17 @@ import {
 } from '../support/index.js';
 
 const NOW = new Date('2026-12-24T18:00:00.000Z');
+
+function extractMigrationSection(sql: string, section: 'up' | 'down'): string {
+  const upMarker = '-- migrate:up';
+  const downMarker = '-- migrate:down';
+  const upIdx = sql.indexOf(upMarker);
+  const downIdx = sql.indexOf(downMarker);
+  if (upIdx === -1 || downIdx === -1) throw new Error('Invalid dbmate migration file');
+  return section === 'up'
+    ? sql.slice(upIdx + upMarker.length, downIdx)
+    : sql.slice(downIdx + downMarker.length);
+}
 
 describe.skipIf(!TEST_DB_URL)(
   'PostgreSQL 18 integration suite — E07-S5 registro automático en Traccar',
@@ -270,6 +283,38 @@ describe.skipIf(!TEST_DB_URL)(
         lastSyncedAt: null,
         lastError: null,
       });
+      const synthesizedList = await app.inject({
+        method: 'GET',
+        url: '/api/v1/devices',
+        cookies: supervisorAuth(),
+      });
+      expect(synthesizedList.statusCode, synthesizedList.body).toBe(200);
+      expect(
+        (synthesizedList.json() as DeviceInventoryResponse).items.find(
+          (item) => item.id === deviceB.id,
+        )?.traccarSync,
+      ).toEqual({
+        status: 'pendiente',
+        attempts: 0,
+        lastAttemptAt: null,
+        lastSyncedAt: null,
+        lastError: null,
+      });
+      const synthesizedVerification = await app.inject({
+        method: 'GET',
+        url: `/api/v1/devices/${deviceB.id}/verification`,
+        cookies: ownerAuth(),
+      });
+      expect(synthesizedVerification.statusCode, synthesizedVerification.body).toBe(200);
+      expect(
+        (synthesizedVerification.json() as DeviceVerification).device.traccarSync,
+      ).toEqual({
+        status: 'pendiente',
+        attempts: 0,
+        lastAttemptAt: null,
+        lastSyncedAt: null,
+        lastError: null,
+      });
 
       const columns = await pool.query<{ column_name: string }>(
         `SELECT column_name
@@ -436,6 +481,42 @@ describe.skipIf(!TEST_DB_URL)(
       });
       expect((await syncRow(deviceG.id))?.last_error).toMatch(/^TRACCAR_CONFLICT_UNRESOLVED/);
 
+      const detailD = await app.inject({
+        method: 'GET',
+        url: `/api/v1/devices/${deviceD.id}`,
+        cookies: ownerAuth(),
+      });
+      expect(detailD.statusCode, detailD.body).toBe(200);
+      expect((detailD.json() as DeviceDetail).traccarSync).toMatchObject({
+        status: 'error',
+        attempts: 2,
+        lastSyncedAt: null,
+        lastError: expect.stringMatching(/^TRACCAR_DUPLICATE_UNIQUE_ID/),
+      });
+      const detailG = await app.inject({
+        method: 'GET',
+        url: `/api/v1/devices/${deviceG.id}`,
+        cookies: supervisorAuth(),
+      });
+      expect(detailG.statusCode, detailG.body).toBe(200);
+      expect((detailG.json() as DeviceDetail).traccarSync).toMatchObject({
+        status: 'error',
+        attempts: 2,
+        lastSyncedAt: null,
+        lastError: expect.stringMatching(/^TRACCAR_CONFLICT_UNRESOLVED/),
+      });
+      const verificationD = await app.inject({
+        method: 'GET',
+        url: `/api/v1/devices/${deviceD.id}/verification`,
+        cookies: ownerAuth(),
+      });
+      expect(verificationD.statusCode, verificationD.body).toBe(200);
+      expect((verificationD.json() as DeviceVerification).device.traccarSync).toMatchObject({
+        status: 'error',
+        attempts: 2,
+        lastError: expect.stringMatching(/^TRACCAR_DUPLICATE_UNIQUE_ID/),
+      });
+
       const detailA = await app.inject({
         method: 'GET',
         url: `/api/v1/devices/${deviceA.id}`,
@@ -547,6 +628,91 @@ describe.skipIf(!TEST_DB_URL)(
       });
       expect(await syncRow(activeDevice.id)).toMatchObject({ status: 'registrado', attempts: 1 });
       expect(calls.some((call) => call.method === 'DELETE')).toBe(false);
+    });
+
+    it('stores truncated token-free lastError through real PostgreSQL and exposes it via API', async () => {
+      const rowH = validRow();
+      const deviceH = await intakeOne(rowH);
+      const token = 'integration-secret-traccar-token';
+      const client: TraccarClient = {
+        async listDevices() {
+          return [];
+        },
+        async createDevice() {
+          throw new Error(`fallo ${token} ${'x'.repeat(900)}`);
+        },
+        async listPositions() {
+          throw new Error('unused');
+        },
+      };
+      const result = await runDevicesTraccarSync({
+        pool,
+        traccar: client,
+        apiToken: token,
+        now: () => NOW,
+      });
+      expect(result).toMatchObject({ candidates: 1, pending: 1 });
+      const row = await syncRow(deviceH.id);
+      expect(row).toMatchObject({ status: 'pendiente', attempts: 1 });
+      expect((row?.last_error ?? '').length).toBeLessThanOrEqual(500);
+      expect(row?.last_error).not.toContain(token);
+      expect(row?.last_error).toContain('[REDACTED]');
+
+      const detail = await app.inject({
+        method: 'GET',
+        url: `/api/v1/devices/${deviceH.id}`,
+        cookies: ownerAuth(),
+      });
+      expect(detail.statusCode, detail.body).toBe(200);
+      const sync = (detail.json() as DeviceDetail).traccarSync;
+      expect(sync.status).toBe('pendiente');
+      expect(sync.lastError).toBe(row?.last_error);
+      expect((sync.lastError ?? '').length).toBeLessThanOrEqual(500);
+      expect(sync.lastError).not.toContain(token);
+    });
+
+    it('migration down/up backfills active and inactive devices as pendiente and restores reversible table', async () => {
+      const devicesRes = await pool.query<{ id: string; is_active: boolean }>(
+        `SELECT id, is_active FROM devices`,
+      );
+      expect(devicesRes.rows.some((device) => device.is_active)).toBe(true);
+      expect(devicesRes.rows.some((device) => !device.is_active)).toBe(true);
+
+      const migration = await fs.readFile(
+        path.resolve(
+          import.meta.dirname,
+          '../../../../infra/migrations/202612240001_dispositivos_traccar_sync.sql',
+        ),
+        'utf8',
+      );
+      await pool.query(extractMigrationSection(migration, 'down'));
+      const downTable = await pool.query<{ name: string | null }>(
+        `SELECT to_regclass('public.device_traccar_sync') AS name`,
+      );
+      expect(downTable.rows[0]!.name).toBeNull();
+
+      await pool.query(extractMigrationSection(migration, 'up'));
+      const rows = await pool.query<{
+        device_id: string;
+        status: string;
+        attempts: number;
+        last_error: string | null;
+      }>(`SELECT device_id, status, attempts, last_error FROM device_traccar_sync`);
+      expect(rows.rows).toHaveLength(devicesRes.rows.length);
+      expect(
+        rows.rows.every(
+          (row) => row.status === 'pendiente' && row.attempts === 0 && row.last_error === null,
+        ),
+      ).toBe(true);
+      const inactive = devicesRes.rows.find((device) => !device.is_active)!;
+      expect(rows.rows.some((row) => row.device_id === inactive.id)).toBe(true);
+      const index = await pool.query(
+        `SELECT indexname
+           FROM pg_indexes
+          WHERE tablename = 'device_traccar_sync'
+            AND indexname = 'device_traccar_sync_pending_idx'`,
+      );
+      expect(index.rows).toHaveLength(1);
     });
   },
 );

@@ -13,6 +13,7 @@ import {
   runCorralonCheck,
   runDevicesDailyLine,
   runDevicesTraccarSync,
+  sanitizeTraccarError,
   runFuelReconcileCheck,
   runMuteStartCheck,
   runOpenShipmentsCheck,
@@ -287,7 +288,7 @@ async function main(): Promise<void> {
       // La tabla y la operación idempotente por IMEI son la autoridad: el
       // siguiente ciclo de 60 s reintenta lo que quedó pendiente o en error.
       log('error', 'devices_traccar_sync_crashed', {
-        message: err instanceof Error ? err.message : String(err),
+        message: sanitizeTraccarError(err, process.env.TRACCAR_API_TOKEN),
       });
     }
   };

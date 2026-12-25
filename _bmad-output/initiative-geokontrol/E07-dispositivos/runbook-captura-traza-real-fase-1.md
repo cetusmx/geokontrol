@@ -69,8 +69,9 @@ localizador` en los puntos), con paradas/eventos y ruta planeada vigente.
      `devices-traccar-sync` del worker registra automaticamente en el siguiente
      ciclo de 60 s cada localizador activo del alta por lote por su IMEI
      (`uniqueId`), con `name = Localizador <IMEI>`, usando la API interna con
-     `TRACCAR_BASE_URL`, `TRACCAR_API_TOKEN` y `TRACCAR_TIMEOUT_MS` (10 000 ms por
-     defecto) sobre la red interna. Si el equipo ya existe en Traccar con ese
+     `TRACCAR_BASE_URL` y `TRACCAR_API_TOKEN` sobre la red interna; el cliente
+     respeta `TRACCAR_TIMEOUT_MS` si esta presente en el entorno del worker y,
+     si no (el Compose actual no pasa la variable), usa 10 000 ms por defecto. Si el equipo ya existe en Traccar con ese
      `uniqueId`, el worker lo reconoce y no lo duplica; `position.deviceId` no se
      usa como identidad. El panel sigue siendo interno y solo se usa para
      diagnostico por tunel.

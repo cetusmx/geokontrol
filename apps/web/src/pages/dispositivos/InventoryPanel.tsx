@@ -659,6 +659,7 @@ export function InventoryPanel({ canWrite }: InventoryPanelProps) {
                       <td className="py-2 pr-2">
                         {traccarStatus ? (
                           <span
+                            role="group"
                             aria-label={`Sincronización con Traccar: ${traccarStatus}`}
                             className={`inline-block rounded-full px-2 py-0.5 text-[11px] font-bold ${pillClass(traccarSyncTone(traccarStatus))}`}
                           >

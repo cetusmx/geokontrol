@@ -333,9 +333,11 @@ describe('E07-S5 Sincronización con Traccar (web)', () => {
       .map((header) => header.textContent?.trim());
     expect(headers.slice(0, 3)).toEqual(['Localizador', 'Traccar', 'Unidad']);
 
-    expect(within(table).getByLabelText('Sincronización con Traccar: registrado')).toHaveTextContent(
-      'registrado',
+    const inventoryRegistered = within(table).getByLabelText(
+      'Sincronización con Traccar: registrado',
     );
+    expect(inventoryRegistered).toHaveTextContent('registrado');
+    expect(inventoryRegistered).toHaveAttribute('role', 'group');
     expect(within(table).getByLabelText('Sincronización con Traccar: pendiente')).toHaveTextContent(
       'pendiente',
     );
@@ -385,7 +387,9 @@ describe('E07-S5 Sincronización con Traccar (web)', () => {
     const { unmount } = renderAt(`/dispositivos?device=${DEVICE_ID}`);
     let drawer = await screen.findByTestId('device-health-drawer');
     expect(within(drawer).getByRole('heading', { name: 'Sincronización con Traccar' })).toBeInTheDocument();
-    expect(within(drawer).getByLabelText('Sincronización con Traccar: registrado')).toBeInTheDocument();
+    const registeredPill = within(drawer).getByLabelText('Sincronización con Traccar: registrado');
+    expect(registeredPill).toBeInTheDocument();
+    expect(registeredPill).toHaveAttribute('role', 'group');
     expect(within(drawer).getByText('2')).toBeInTheDocument();
     expect(within(drawer).getByText(/El reintento es automático cada 60 s/)).toBeInTheDocument();
     expect(
@@ -442,6 +446,10 @@ describe('E07-S5 Sincronización con Traccar (web)', () => {
         inactive: true,
         expectText: 'Localizador inactivo: el worker ya no reintenta su sincronización y su dispositivo no se borra de Traccar.',
       },
+      {
+        sync: undefined,
+        expectText: 'sin dato',
+      },
     ];
 
     for (const entry of cases) {
@@ -453,7 +461,17 @@ describe('E07-S5 Sincronización con Traccar (web)', () => {
       }
       const rendered = renderAt(`/dispositivos?device=${DEVICE_ID}`);
       drawer = await screen.findByTestId('device-health-drawer');
-      expect(within(drawer).getByText(entry.expectText)).toBeInTheDocument();
+      if (entry.sync === undefined) {
+        expect(within(drawer).getAllByText('sin dato').length).toBeGreaterThan(0);
+      } else {
+        expect(within(drawer).getByText(entry.expectText)).toBeInTheDocument();
+      }
+      if (entry.inactive) {
+        expect(
+          within(drawer).queryByText('Reintento automático cada 60 s'),
+        ).not.toBeInTheDocument();
+        expect(within(drawer).getByText('Sin reintento mientras esté inactivo')).toBeInTheDocument();
+      }
       if (entry.raw) {
         expect(within(drawer).getByText(new RegExp(entry.raw))).toBeInTheDocument();
       }
@@ -516,6 +534,14 @@ describe('E07-S5 Sincronización con Traccar (web)', () => {
     expect(screen.getByTestId('verification-step-list').children).toHaveLength(5);
     expect(screen.getByRole('button', { name: 'Firmar verificación en sitio' })).toBeEnabled();
     errorRender.unmount();
+
+    current = makeVerification(makeSync({ status: 'error', lastError: '' }));
+    const emptyErrorRender = renderAt(`/dispositivos/verificacion/${DEVICE_ID}`);
+    await screen.findByText(
+      /Sincronización con Traccar: error\. Error al sincronizar con Traccar\. No es un paso de la verificación ni bloquea la firma; si los pasos 1, 4 o 5 fallan, revisa la causa probable\./,
+    );
+    expect(screen.getByTestId('verification-step-list').children).toHaveLength(5);
+    emptyErrorRender.unmount();
 
     current = makeVerification(makeSync({ status: 'registrado' }));
     const registeredRender = renderAt(`/dispositivos/verificacion/${DEVICE_ID}`);

@@ -1,3 +1,4 @@
+import fs from 'node:fs/promises';
 import { describe, expect, it } from 'vitest';
 import { DEVICE_TRACCAR_SYNC_ADVISORY_LOCK_KEY } from '@geokontrol/core';
 import {
@@ -44,12 +45,14 @@ function createFakePool(options: {
   locked?: boolean;
   devices?: FakeDevice[];
   sync?: FakeSyncRow[];
+  failSelect?: unknown;
 } = {}) {
   const state = {
     locked: options.locked ?? true,
     devices: options.devices ?? [],
     sync: new Map((options.sync ?? []).map((row) => [row.device_id, { ...row }])),
     queries: [] as string[],
+    queryCalls: [] as Array<{ sql: string; params: unknown[] }>,
     released: 0,
     unlocked: false,
   };
@@ -60,6 +63,7 @@ function createFakePool(options: {
   ): Promise<{ rows: T[]; rowCount: number | null }> => {
     const flat = sql.replace(/\s+/g, ' ').trim();
     state.queries.push(flat);
+    state.queryCalls.push({ sql: flat, params });
     const done = (rows: unknown[]) => ({ rows: rows as T[], rowCount: rows.length });
 
     if (flat.startsWith('SELECT pg_try_advisory_lock')) {
@@ -90,6 +94,7 @@ function createFakePool(options: {
       return done([]);
     }
     if (flat.startsWith('SELECT d.id AS device_id, d.imei, s.status')) {
+      if (options.failSelect) throw options.failSelect;
       const rows = state.devices
         .filter((device) => device.active)
         .filter((device) => {
@@ -108,8 +113,10 @@ function createFakePool(options: {
       const status = String(params[0]) as SyncStatus;
       const now = params[1] as Date;
       const lastError = String(params[2]);
+      const candidateIds = params[3] as string[];
       for (const device of state.devices) {
         if (!device.active) continue;
+        if (candidateIds && !candidateIds.includes(device.id)) continue;
         const row = state.sync.get(device.id);
         if (!row || row.status === 'registrado') continue;
         row.status = status;
@@ -225,11 +232,13 @@ describe('runDevicesTraccarSync — registro automático en Traccar (E07-REQ-113
       sync: [pendingRow(DEVICE_A)],
     });
     const traccar = createTraccarMock();
+    const logs: Array<Record<string, unknown>> = [];
 
     const first = await runDevicesTraccarSync({
       pool: fake.pool,
       traccar: traccar.client,
       now: () => NOW,
+      log: (event) => logs.push(event),
     });
 
     expect(first).toMatchObject({
@@ -239,6 +248,15 @@ describe('runDevicesTraccarSync — registro automático en Traccar (E07-REQ-113
       alreadyRegistered: 0,
       pending: 0,
       errors: 0,
+    });
+    expect(logs).toContainEqual({
+      event: 'devices_traccar_sync_finished',
+      candidates: 1,
+      created: 1,
+      alreadyRegistered: 0,
+      pending: 0,
+      errors: 0,
+      conflicts: 0,
     });
     expect(traccar.calls).toEqual([
       { method: 'GET', path: '/api/devices' },
@@ -590,6 +608,285 @@ describe('runDevicesTraccarSync — registro automático en Traccar (E07-REQ-113
     expect(sanitizeTraccarError(longError, TOKEN)).not.toContain(TOKEN);
     expect(sanitizeTraccarError('')).toBe('Error al sincronizar con Traccar.');
   });
+
+  it('keeps registered devices untouched on GET failure and only updates cycle candidates', async () => {
+    const registeredAt = new Date('2026-12-24T15:00:00.000Z');
+    const fake = createFakePool({
+      devices: [
+        { id: DEVICE_A, imei: IMEI_A, active: true },
+        { id: DEVICE_B, imei: IMEI_B, active: true },
+      ],
+      sync: [
+        pendingRow(DEVICE_A),
+        {
+          ...pendingRow(DEVICE_B),
+          status: 'registrado',
+          attempts: 2,
+          last_attempt_at: registeredAt,
+          last_synced_at: registeredAt,
+          last_error: null,
+        },
+      ],
+    });
+    const traccar = createTraccarMock({
+      listErrors: [new TraccarHttpError(503, '/api/devices')],
+    });
+
+    const result = await runDevicesTraccarSync({
+      pool: fake.pool,
+      traccar: traccar.client,
+      now: () => NOW,
+    });
+    expect(result).toMatchObject({ candidates: 1, pending: 1, errors: 0 });
+    expect(fake.sync.get(DEVICE_A)).toMatchObject({ status: 'pendiente', attempts: 1 });
+    expect(fake.sync.get(DEVICE_B)).toMatchObject({
+      status: 'registrado',
+      attempts: 2,
+      last_attempt_at: registeredAt,
+      last_synced_at: registeredAt,
+      last_error: null,
+    });
+    const updateCall = fake.queryCalls.find((call) =>
+      call.sql.startsWith('UPDATE device_traccar_sync s'),
+    );
+    expect(updateCall?.params[3]).toEqual([DEVICE_A]);
+  });
+
+  it('treats non-4xx GET failures such as 302 as retryable pendiente', async () => {
+    const fake = createFakePool({
+      devices: [{ id: DEVICE_A, imei: IMEI_A, active: true }],
+      sync: [pendingRow(DEVICE_A)],
+    });
+    const traccar = createTraccarMock({
+      listErrors: [new TraccarHttpError(302, '/api/devices')],
+    });
+    const result = await runDevicesTraccarSync({
+      pool: fake.pool,
+      traccar: traccar.client,
+      now: () => NOW,
+    });
+    expect(result).toMatchObject({ pending: 1, errors: 0 });
+    expect(fake.sync.get(DEVICE_A)?.status).toBe('pendiente');
+  });
+
+  it.each([
+    ['503', new TraccarHttpError(503, '/api/devices'), 'pendiente', 'Traccar respondió 503'],
+    ['timeout', new Error('The operation was aborted due to timeout'), 'pendiente', 'timeout'],
+    ['401', new TraccarHttpError(401, '/api/devices'), 'error', 'Traccar respondió 401'],
+  ])(
+    'classifies 409 reread failure %s as %s with its own detail',
+    async (_label, rereadError, expectedStatus, expectedText) => {
+      const fake = createFakePool({
+        devices: [
+          { id: DEVICE_A, imei: IMEI_A, active: true },
+          { id: DEVICE_B, imei: IMEI_B, active: true },
+        ],
+        sync: [pendingRow(DEVICE_A), pendingRow(DEVICE_B)],
+      });
+      let listCalls = 0;
+      const client: TraccarClient = {
+        async listDevices() {
+          listCalls += 1;
+          if (listCalls === 1) return [];
+          throw rereadError;
+        },
+        async createDevice(input) {
+          if (input.uniqueId === IMEI_A) {
+            throw new TraccarHttpError(409, '/api/devices');
+          }
+        },
+        async listPositions() {
+          throw new Error('unused');
+        },
+      };
+      const result = await runDevicesTraccarSync({
+        pool: fake.pool,
+        traccar: client,
+        now: () => NOW,
+      });
+      if (expectedStatus === 'pendiente') expect(result.pending).toBe(1);
+      else expect(result.errors).toBe(1);
+      expect(fake.sync.get(DEVICE_A)).toMatchObject({ status: expectedStatus, attempts: 1 });
+      expect(fake.sync.get(DEVICE_A)?.last_error).toContain(expectedText);
+      expect(fake.sync.get(DEVICE_A)?.last_error).not.toMatch(/^TRACCAR_CONFLICT_UNRESOLVED/);
+      expect(fake.sync.get(DEVICE_B)).toMatchObject({ status: 'registrado', attempts: 1 });
+    },
+  );
+
+  it('marks 409 reread with duplicate IMEI as TRACCAR_DUPLICATE_UNIQUE_ID', async () => {
+    const fake = createFakePool({
+      devices: [{ id: DEVICE_A, imei: IMEI_A, active: true }],
+      sync: [pendingRow(DEVICE_A)],
+    });
+    let listCalls = 0;
+    const client: TraccarClient = {
+      async listDevices() {
+        listCalls += 1;
+        if (listCalls === 1) return [];
+        return [
+          { id: 1, uniqueId: IMEI_A },
+          { id: 2, uniqueId: IMEI_A },
+        ];
+      },
+      async createDevice() {
+        throw new TraccarHttpError(409, '/api/devices');
+      },
+      async listPositions() {
+        throw new Error('unused');
+      },
+    };
+    const result = await runDevicesTraccarSync({
+      pool: fake.pool,
+      traccar: client,
+      now: () => NOW,
+    });
+    expect(result).toMatchObject({ errors: 1, conflicts: 1 });
+    expect(fake.sync.get(DEVICE_A)?.status).toBe('error');
+    expect(fake.sync.get(DEVICE_A)?.last_error).toMatch(/^TRACCAR_DUPLICATE_UNIQUE_ID/);
+  });
+
+  it('logs devices_traccar_sync_failed redacted, unlocks and releases when a query throws', async () => {
+    const fake = createFakePool({
+      devices: [{ id: DEVICE_A, imei: IMEI_A, active: true }],
+      sync: [pendingRow(DEVICE_A)],
+      failSelect: new Error(`falla ${TOKEN} ${'z'.repeat(900)}`),
+    });
+    const logs: Array<Record<string, unknown>> = [];
+    await expect(
+      runDevicesTraccarSync({
+        pool: fake.pool,
+        traccar: createTraccarMock().client,
+        apiToken: TOKEN,
+        now: () => NOW,
+        log: (event) => logs.push(event),
+      }),
+    ).rejects.toThrow(/falla/);
+    const failed = logs.find((event) => event.event === 'devices_traccar_sync_failed');
+    expect(failed).toBeDefined();
+    expect(String(failed?.message)).toContain('[REDACTED]');
+    expect(String(failed?.message).length).toBeLessThanOrEqual(500);
+    expect(JSON.stringify(logs)).not.toContain(TOKEN);
+    expect(fake.unlocked).toBe(true);
+    expect(fake.released).toBe(1);
+  });
+
+  it('builds the client from env when traccar is omitted and reports config missing', async () => {
+    const fake = createFakePool({
+      devices: [{ id: DEVICE_A, imei: IMEI_A, active: true }],
+      sync: [pendingRow(DEVICE_A)],
+    });
+    const logs: Array<Record<string, unknown>> = [];
+    const result = await runDevicesTraccarSync({
+      pool: fake.pool,
+      env: {},
+      now: () => NOW,
+      log: (event) => logs.push(event),
+    });
+    expect(result).toMatchObject({ pending: 1 });
+    expect(logs.some((event) => event.event === 'devices_traccar_sync_config_missing')).toBe(true);
+  });
+
+  it('drives a full cycle through the real internal client with a simulated fetch server', async () => {
+    const fake = createFakePool({
+      devices: [
+        { id: DEVICE_A, imei: IMEI_A, active: true },
+        { id: DEVICE_B, imei: IMEI_B, active: true },
+      ],
+      sync: [pendingRow(DEVICE_A), pendingRow(DEVICE_B)],
+    });
+    const requests: Array<{
+      method: string;
+      url: string;
+      headers: Record<string, string>;
+      body?: string;
+    }> = [];
+    const responses: Response[] = [];
+    const client = createTraccarClient({
+      baseUrl: 'http://traccar:8082',
+      apiToken: TOKEN,
+      fetch: async (url, init) => {
+        const method = (init?.method ?? 'GET').toUpperCase();
+        requests.push({
+          method,
+          url: String(url),
+          headers: { ...(init?.headers as Record<string, string>) },
+          body: typeof init?.body === 'string' ? init.body : undefined,
+        });
+        if (url.endsWith('/api/devices') && method === 'GET') {
+          const response = new Response(
+            JSON.stringify([{ id: 7, uniqueId: IMEI_B, name: 'Existente' }]),
+            { status: 200, headers: { 'Content-Type': 'application/json' } },
+          );
+          responses.push(response);
+          return response;
+        }
+        if (url.endsWith('/api/devices') && method === 'POST') {
+          const response = new Response(
+            JSON.stringify({ id: 8, uniqueId: IMEI_A }),
+            { status: 200, headers: { 'Content-Type': 'application/json' } },
+          );
+          responses.push(response);
+          return response;
+        }
+        throw new Error(`Solicitud inesperada: ${method} ${url}`);
+      },
+    });
+
+    const result = await runDevicesTraccarSync({
+      pool: fake.pool,
+      traccar: client,
+      now: () => NOW,
+    });
+    expect(result).toMatchObject({ created: 1, alreadyRegistered: 1 });
+    expect(requests.map((request) => `${request.method} ${request.url}`)).toEqual([
+      'GET http://traccar:8082/api/devices',
+      'POST http://traccar:8082/api/devices',
+    ]);
+    for (const request of requests) {
+      expect(request.url).not.toContain(TOKEN);
+      expect(request.headers.authorization).toBe(`Bearer ${TOKEN}`);
+      expect(request.headers.accept).toBe('application/json');
+    }
+    expect(requests[1]!.headers['content-type']).toBe('application/json');
+    expect(JSON.parse(requests[1]!.body!)).toEqual({
+      name: `Localizador ${IMEI_A}`,
+      uniqueId: IMEI_A,
+    });
+    expect(requests.some((request) => request.method === 'DELETE')).toBe(false);
+    expect(responses.every((response) => response.bodyUsed)).toBe(true);
+    expect(fake.sync.get(DEVICE_A)?.status).toBe('registrado');
+    expect(fake.sync.get(DEVICE_B)?.status).toBe('registrado');
+  });
+
+  it('classifies GET 401 from the real internal client as error', async () => {
+    const fake = createFakePool({
+      devices: [{ id: DEVICE_A, imei: IMEI_A, active: true }],
+      sync: [pendingRow(DEVICE_A)],
+    });
+    const client = createTraccarClient({
+      baseUrl: 'http://traccar:8082',
+      apiToken: TOKEN,
+      fetch: async () => new Response('{"error":"unauthorized"}', { status: 401 }),
+    });
+    const result = await runDevicesTraccarSync({
+      pool: fake.pool,
+      traccar: client,
+      now: () => NOW,
+    });
+    expect(result).toMatchObject({ errors: 1, pending: 0 });
+    expect(fake.sync.get(DEVICE_A)?.status).toBe('error');
+    expect(fake.sync.get(DEVICE_A)?.last_error).toContain('Traccar respondió 401');
+  });
+});
+
+describe('devices-traccar-sync worker wiring', () => {
+  it('starts devices-traccar-sync at boot and every 60 s and clears its timer on shutdown', async () => {
+    const source = await fs.readFile(new URL('../src/index.ts', import.meta.url), 'utf8');
+    expect(source).toContain('void devicesTraccarSync();');
+    expect(source).toContain('DEVICE_TRACCAR_SYNC_JOB_INTERVAL_SECONDS * 1000');
+    expect(source).toContain('clearInterval(devicesTraccarSyncTimer);');
+    expect(source).toContain("runDevicesTraccarSync({");
+  });
 });
 
 describe('Traccar internal client createDevice (E07-REQ-115, AD-81)', () => {
@@ -621,11 +918,15 @@ describe('Traccar internal client createDevice (E07-REQ-115, AD-81)', () => {
     });
   });
 
-  it('throws a TraccarHttpError with status on non-2xx without the token', async () => {
+  it('throws a TraccarHttpError with status, drains the body and omits the token', async () => {
+    let response: Response | null = null;
     const client = createTraccarClient({
       baseUrl: 'http://traccar:8082',
       apiToken: TOKEN,
-      fetch: async () => new Response('{"error":"conflict"}', { status: 409 }),
+      fetch: async () => {
+        response = new Response('{"error":"conflict"}', { status: 409 });
+        return response;
+      },
     });
 
     await expect(
@@ -634,6 +935,20 @@ describe('Traccar internal client createDevice (E07-REQ-115, AD-81)', () => {
       name: 'TraccarHttpError',
       status: 409,
       message: 'Traccar respondió 409 en /api/devices',
+    });
+    expect(response!.bodyUsed).toBe(true);
+  });
+
+  it('throws TraccarHttpError with status on listDevices 401 as well', async () => {
+    const client = createTraccarClient({
+      baseUrl: 'http://traccar:8082',
+      apiToken: TOKEN,
+      fetch: async () => new Response('{"error":"unauthorized"}', { status: 401 }),
+    });
+    await expect(client.listDevices()).rejects.toMatchObject({
+      name: 'TraccarHttpError',
+      status: 401,
+      message: 'Traccar respondió 401 en /api/devices',
     });
   });
 });

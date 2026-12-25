@@ -81,11 +81,6 @@ function httpStatus(error: unknown): number | null {
   return null;
 }
 
-function isRetryableFailure(error: unknown): boolean {
-  const status = httpStatus(error);
-  return status === null || status === 429 || status >= 500;
-}
-
 function isHttpClientError(error: unknown): boolean {
   const status = httpStatus(error);
   return status !== null && status >= 400 && status < 500 && status !== 429;
@@ -132,8 +127,10 @@ async function updateCandidatesForCycleFailure(
     status: SyncStatus;
     now: Date;
     lastError: string;
+    candidateIds: string[];
   },
 ): Promise<void> {
+  if (input.candidateIds.length === 0) return;
   await client.query(
     `UPDATE device_traccar_sync s
         SET status = $1,
@@ -144,8 +141,9 @@ async function updateCandidatesForCycleFailure(
        FROM devices d
       WHERE d.id = s.device_id
         AND d.is_active = true
-        AND s.status <> 'registrado'`,
-    [input.status, input.now, input.lastError],
+        AND s.status <> 'registrado'
+        AND s.device_id = ANY($4::uuid[])`,
+    [input.status, input.now, input.lastError, input.candidateIds],
   );
 }
 
@@ -229,6 +227,7 @@ export async function runDevicesTraccarSync(
             status: 'pendiente',
             now,
             lastError: truncateError(CONFIG_MISSING_ERROR),
+            candidateIds: candidates.map((candidate) => candidate.device_id),
           });
           result.pending = candidates.length;
         }
@@ -245,12 +244,17 @@ export async function runDevicesTraccarSync(
       try {
         traccarDevices = await traccar.listDevices();
       } catch (error) {
-        const retryable = isRetryableFailure(error);
-        const status: SyncStatus = retryable ? 'pendiente' : 'error';
+        const clientError = isHttpClientError(error);
+        const status: SyncStatus = clientError ? 'error' : 'pendiente';
         const lastError = sanitizeTraccarError(error, apiToken);
-        await updateCandidatesForCycleFailure(client, { status, now, lastError });
-        if (retryable) result.pending = candidates.length;
-        else result.errors = candidates.length;
+        await updateCandidatesForCycleFailure(client, {
+          status,
+          now,
+          lastError,
+          candidateIds: candidates.map((candidate) => candidate.device_id),
+        });
+        if (clientError) result.errors = candidates.length;
+        else result.pending = candidates.length;
         log({ event: 'devices_traccar_sync_finished', ...stripSkipped(result) });
         return result;
       }
@@ -310,14 +314,14 @@ export async function runDevicesTraccarSync(
               reread = await traccar.listDevices();
             } catch (rereadError) {
               reread = null;
-              result.errors += 1;
+              const rereadClientError = isHttpClientError(rereadError);
+              if (rereadClientError) result.errors += 1;
+              else result.pending += 1;
               await recordSyncState(client, candidate, {
-                status: 'error',
+                status: rereadClientError ? 'error' : 'pendiente',
                 lastAttemptAt: attemptsAt,
                 lastSyncedAt: null,
-                lastError: truncateError(
-                  `${TRACCAR_CONFLICT_UNRESOLVED}: ${sanitizeTraccarError(rereadError, apiToken)}`,
-                ),
+                lastError: sanitizeTraccarError(rereadError, apiToken),
               });
               continue;
             }

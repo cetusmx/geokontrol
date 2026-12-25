@@ -5,6 +5,7 @@
  * identificador numérico es interno y cambia si se reconstruye su base— y pide
  * `GET /api/positions` por equipo. El token va en cabecera, nunca en la URL.
  */
+import { DEVICE_TRACCAR_SYNC_TIMEOUT_MS_DEFAULT } from '@geokontrol/core';
 
 export interface TraccarDeviceDto {
   id: number;
@@ -76,14 +77,17 @@ export function createTraccarFromEnv(env: NodeJS.ProcessEnv = process.env): Trac
   return createTraccarClient({
     baseUrl,
     apiToken,
-    timeoutMs: Number.isInteger(parsedTimeout) && parsedTimeout > 0 ? parsedTimeout : 10_000,
+    timeoutMs:
+      Number.isInteger(parsedTimeout) && parsedTimeout > 0
+        ? parsedTimeout
+        : DEVICE_TRACCAR_SYNC_TIMEOUT_MS_DEFAULT,
   });
 }
 
 export function createTraccarClient(options: TraccarClientOptions): TraccarClient {
   const baseUrl = options.baseUrl.replace(/\/+$/, '');
   const doFetch = options.fetch ?? fetch;
-  const timeoutMs = options.timeoutMs ?? 10_000;
+  const timeoutMs = options.timeoutMs ?? DEVICE_TRACCAR_SYNC_TIMEOUT_MS_DEFAULT;
 
   const request = async (
     path: string,
@@ -102,6 +106,7 @@ export function createTraccarClient(options: TraccarClientOptions): TraccarClien
       signal: AbortSignal.timeout(timeoutMs),
     });
     if (!response.ok) {
+      await response.arrayBuffer().catch(() => undefined);
       throw new TraccarHttpError(response.status, path);
     }
     return response;
@@ -131,11 +136,12 @@ export function createTraccarClient(options: TraccarClientOptions): TraccarClien
     },
 
     async createDevice({ name, uniqueId }): Promise<void> {
-      await request('/api/devices', {
+      const response = await request('/api/devices', {
         method: 'POST',
         headers: { 'content-type': 'application/json' },
         body: JSON.stringify({ name, uniqueId }),
       });
+      await response.arrayBuffer();
     },
 
     async listPositions({ deviceId, from, to }): Promise<TraccarPositionDto[]> {

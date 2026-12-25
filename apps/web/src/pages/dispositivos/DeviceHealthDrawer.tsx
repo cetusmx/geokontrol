@@ -599,6 +599,7 @@ export function DeviceHealthDrawer({
               <div className="mt-1">
                 {traccarStatus ? (
                   <span
+                    role="group"
                     aria-label={`Sincronización con Traccar: ${traccarStatus}`}
                     className={`inline-block rounded-full px-2 py-0.5 text-[11px] font-bold ${pillClass(traccarSyncTone(traccarStatus))}`}
                   >
@@ -616,7 +617,7 @@ export function DeviceHealthDrawer({
               <div className="text-[11px] uppercase tracking-wide text-[var(--ink-muted)]">Intentos</div>
               <div className="tnum text-[13px] font-semibold">{traccarAttempts}</div>
               <div className="text-[11.5px] text-[var(--ink-muted)]">
-                Reintento automático cada 60 s
+                {device.isActive ? 'Reintento automático cada 60 s' : 'Sin reintento mientras esté inactivo'}
               </div>
             </div>
             <div className="rounded-[8px] border border-[var(--border)] p-2.5">
@@ -647,11 +648,13 @@ export function DeviceHealthDrawer({
           {traccarError && (
             <div
               role="status"
-              className="mt-2 rounded-[8px] border border-[var(--border)] bg-[var(--danger-bg)] px-3 py-2 text-[12.5px] text-[var(--danger-fg)]"
+              className="mt-2 break-words rounded-[8px] border border-[var(--border)] bg-[var(--danger-bg)] px-3 py-2 text-[12.5px] text-[var(--danger-fg)]"
             >
               <strong>Error de sincronización:</strong> {traccarError.readable}
               {traccarError.raw && (
-                <div className="mt-1 font-mono text-[11px]">{traccarError.raw}</div>
+                <div className="mt-1 break-all font-mono text-[11px] whitespace-pre-wrap">
+                  {traccarError.raw}
+                </div>
               )}
             </div>
           )}

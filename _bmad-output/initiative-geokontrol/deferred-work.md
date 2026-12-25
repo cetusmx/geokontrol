@@ -445,3 +445,11 @@
 - source_plan: `_bmad-output/initiative-geokontrol/tickets/epic-dispositivos/tickets/story-registro-automatico-de-localizadores-en-traccar-plan.md`
   summary: Corregir en una próxima pasada de arquitectura/contrato la afirmación de que `TRACCAR_TIMEOUT_MS` ya está en `infra/docker-compose.yml` y `.env.example`; el cliente interno `apps/worker/src/traccar.ts` usa 10 000 ms por defecto si la variable falta o no es válida.
   evidence: Decisión del dueño del 2026-12-24 en la historia E07-S5: no se agrega variable nueva ni cambios a Compose/.env.example en esta historia, se respeta el default de 10 000 ms del cliente interno; la imprecisión documental del contrato/arquitectura v1.1.0 no bloquea la construcción y se corrige después.
+
+- source_plan: `_bmad-output/initiative-geokontrol/tickets/epic-dispositivos/tickets/story-registro-automatico-de-localizadores-en-traccar-plan.md`
+  summary: Implementar o confirmar con UX la vista compacta/móvil del inventario de Dispositivos; la columna `Traccar` se añadió en la tabla completa existente porque el repositorio no tiene vista compacta.
+  evidence: La historia E07-S5 y `EXPERIENCE.md` piden la columna `Traccar` inmediatamente después de `Localizador` en la tabla completa y en la vista compacta; `InventoryPanel.tsx` solo renderiza una tabla completa (`devices-inventory-table`) desde E07-S1/S2. Se añadió la columna en la tabla existente y no se inventó una vista compacta fuera de alcance.
+
+- source_plan: `_bmad-output/initiative-geokontrol/tickets/epic-dispositivos/tickets/story-registro-automatico-de-localizadores-en-traccar-plan.md`
+  summary: Cubrir con una prueba de runtime el arranque, intervalo de 60 s y limpieza en shutdown del job `devices-traccar-sync` en `apps/worker/src/index.ts`; por ahora solo hay verificación estática del wiring.
+  evidence: La revisión señaló que ningún test importa `apps/worker/src/index.ts` para no ejecutar `main()` al importar. Se añadió una prueba estática que verifica `void devicesTraccarSync()`, el intervalo con `DEVICE_TRACCAR_SYNC_JOB_INTERVAL_SECONDS` y `clearInterval(devicesTraccarSyncTimer)`; la prueba runtime requeriría extraer/exportar el scheduler o el arranque del worker, fuera del alcance de E07-S5.
