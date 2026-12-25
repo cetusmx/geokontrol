@@ -453,3 +453,7 @@
 - source_plan: `_bmad-output/initiative-geokontrol/tickets/epic-dispositivos/tickets/story-registro-automatico-de-localizadores-en-traccar-plan.md`
   summary: Cubrir con una prueba de runtime el arranque, intervalo de 60 s y limpieza en shutdown del job `devices-traccar-sync` en `apps/worker/src/index.ts`; por ahora solo hay verificación estática del wiring.
   evidence: La revisión señaló que ningún test importa `apps/worker/src/index.ts` para no ejecutar `main()` al importar. Se añadió una prueba estática que verifica `void devicesTraccarSync()`, el intervalo con `DEVICE_TRACCAR_SYNC_JOB_INTERVAL_SECONDS` y `clearInterval(devicesTraccarSyncTimer)`; la prueba runtime requeriría extraer/exportar el scheduler o el arranque del worker, fuera del alcance de E07-S5.
+
+- source_plan: `_bmad-output/initiative-geokontrol/tickets/epic-dispositivos/tickets/story-soporte-de-localizadores-fmc003-plan.md`
+  summary: `OQ-E07-3` para el primer FMC003 físico sigue pendiente de prueba de humo real frente a Traccar fijado (`attributes.power` en voltios, `softwareVersion` e ignición configurada); no se marcó cumplida y no bloquea la construcción con datos sembrados.
+  evidence: La historia E07-S6 y el contrato v1.2.0 la definen como compuerta operativa no bloqueante al recibir el primer FMC003; la suite de E07-S6 cubre los cinco pasos con telemetría sembrada y deja documentado que el FMC003 no entra a la cohorte Fase 1 ni a la captura FMC130/E08.

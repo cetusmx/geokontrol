@@ -1,5 +1,13 @@
 import { describe, expect, it } from 'vitest';
 import {
+  DEVICE_MODELS,
+  DeviceModelSchema,
+  DEVICE_PHOTO_KINDS,
+  DEVICE_PHOTO_REQUIRED_BY_MODEL,
+  devicePhotoKindsForModel,
+  DevicePhotosSchema,
+  devicePhotosFromMap,
+  emptyDevicePhotos,
   DEVICE_DAILY_LINE_ADVISORY_LOCK_KEY,
   DEVICE_DAILY_LINE_JOB_INTERVAL_SECONDS,
   DEVICE_FIXTURE_REPO_DIR,
@@ -69,6 +77,7 @@ function baseInventoryItem() {
     id: ID,
     imei: '356938035643809',
     iccid: '8952140000000012345',
+    model: 'FMC130',
     variant: 'MCIB0',
     isActive: true,
     capture: {
@@ -117,10 +126,15 @@ function baseInventoryItem() {
 }
 
 describe('E07 Dispositivos core contract (S1)', () => {
-  it('declares the 13 intake reason codes and closed enums', () => {
-    expect(DEVICE_INTAKE_REASON_CODES).toHaveLength(13);
+  it('declares the 15 intake reason codes and closed enums', () => {
+    expect(DEVICE_INTAKE_REASON_CODES).toHaveLength(15);
     expect(DEVICE_INTAKE_REASON_CODES).toContain('MANUAL_CAPTURE_UNCONFIRMED');
+    expect(DEVICE_INTAKE_REASON_CODES).toContain('MODEL_NOT_CONFIRMED');
+    expect(DEVICE_INTAKE_REASON_CODES).toContain('MODEL_UNKNOWN');
     expect(DEVICE_INTAKE_REASON_CODES).toContain('DEVICE_ALREADY_ACTIVE_IN_UNIT');
+    expect(DEVICE_MODELS).toEqual(['FMC130', 'FMC003']);
+    expect(DeviceModelSchema.safeParse('FMC003').success).toBe(true);
+    expect(DeviceModelSchema.safeParse('FMC999').success).toBe(false);
     expect(DEVICE_SIM_STATUSES).toEqual(['activa', 'sin_datos', 'suspendida']);
     expect(DEVICE_LINK_CLOSE_REASONS).toEqual([
       'reasignacion',
@@ -146,8 +160,30 @@ describe('E07 Dispositivos core contract (S1)', () => {
         linksHistory: [],
         firmwareChanges: [],
         simChanges: [],
+        posteriorCorrections: [],
       }).success,
     ).toBe(true);
+    expect(
+      DeviceInventoryItemSchema.safeParse({
+        ...baseInventoryItem(),
+        model: 'FMC003',
+        photos: { montaje: null, conexion_obd: null },
+      }).success,
+    ).toBe(true);
+    expect(
+      DeviceInventoryItemSchema.safeParse({
+        ...baseInventoryItem(),
+        model: 'FMC003',
+        photos: { montaje: null, fusible: null },
+      }).success,
+    ).toBe(false);
+    expect(
+      DeviceInventoryItemSchema.safeParse({
+        ...baseInventoryItem(),
+        model: 'FMC130',
+        photos: { montaje: null, fusible: null, conexion_obd: null },
+      }).success,
+    ).toBe(false);
     expect(
       DeviceInventoryItemSchema.safeParse({ ...baseInventoryItem(), verificationStatus: 'otra' })
         .success,
@@ -159,8 +195,9 @@ describe('E07 Dispositivos core contract (S1)', () => {
     expect(DEVICE_TRACCAR_SYNC_JOB_INTERVAL_SECONDS).toBe(60);
     expect(DEVICE_TRACCAR_SYNC_ADVISORY_LOCK_KEY).toBe(20261224);
     expect(DEVICE_TRACCAR_SYNC_ADVISORY_LOCK_KEY).not.toBe(DEVICE_DAILY_LINE_ADVISORY_LOCK_KEY);
-    expect(DEVICE_TRACCAR_SYNC_NAME_PATTERN).toBe('Localizador <IMEI>');
-    expect(deviceTraccarName('356938035643809')).toBe('Localizador 356938035643809');
+    expect(DEVICE_TRACCAR_SYNC_NAME_PATTERN).toBe('FMC130 <IMEI> | FMC003 <IMEI>');
+    expect(deviceTraccarName('FMC130', '356938035643809')).toBe('FMC130 356938035643809');
+    expect(deviceTraccarName('FMC003', '356938035643809')).toBe('FMC003 356938035643809');
     expect(DEVICE_TRACCAR_SYNC_TIMEOUT_MS_DEFAULT).toBe(10000);
     expect(DEVICE_TRACCAR_SYNC_LAST_ERROR_MAX_LENGTH).toBe(500);
     expect([TRACCAR_NOT_CONFIGURED, TRACCAR_DUPLICATE_UNIQUE_ID, TRACCAR_CONFLICT_UNRESOLVED]).toEqual([
@@ -211,6 +248,89 @@ describe('E07 Dispositivos core contract (S1)', () => {
       ],
     });
     expect(parsed.success).toBe(true);
+    const withoutModel = DeviceIntakeRequestSchema.safeParse({
+      rows: [
+        {
+          imei: '356938035643809',
+          iccid: '8952140000000012345',
+          imeiCaptureSource: 'escaneo',
+          iccidCaptureSource: 'escaneo',
+        },
+        {
+          imei: '356938035643810',
+          iccid: '8952140000000012346',
+          imeiCaptureSource: 'escaneo',
+          iccidCaptureSource: 'escaneo',
+          model: null,
+        },
+        {
+          imei: '356938035643811',
+          iccid: '8952140000000012347',
+          imeiCaptureSource: 'escaneo',
+          iccidCaptureSource: 'escaneo',
+          model: 'FMC999',
+        },
+        {
+          imei: '356938035643812',
+          iccid: '8952140000000012348',
+          imeiCaptureSource: 'escaneo',
+          iccidCaptureSource: 'escaneo',
+          model: 'FMC003',
+        },
+      ],
+    });
+    expect(withoutModel.success).toBe(true);
+    if (withoutModel.success) {
+      expect(withoutModel.data.rows.map((row) => row.model)).toEqual([
+        null,
+        null,
+        'FMC999',
+        'FMC003',
+      ]);
+    }
+  });
+
+  it('declares model photo mapping, dynamic photos and additively contract E07-S6', () => {
+    expect(DEVICE_PHOTO_KINDS).toEqual(['montaje', 'fusible', 'conexion_obd']);
+    expect(DEVICE_PHOTO_REQUIRED_BY_MODEL).toEqual({
+      FMC130: ['montaje', 'fusible'],
+      FMC003: ['montaje', 'conexion_obd'],
+    });
+    expect(devicePhotoKindsForModel('FMC130')).toEqual(['montaje', 'fusible']);
+    expect(devicePhotoKindsForModel('FMC003')).toEqual(['montaje', 'conexion_obd']);
+    expect(emptyDevicePhotos('FMC130')).toEqual({ montaje: null, fusible: null });
+    expect(emptyDevicePhotos('FMC003')).toEqual({ montaje: null, conexion_obd: null });
+    expect(devicePhotosFromMap('FMC003', { montaje: null, fusible: null })).toEqual({
+      montaje: null,
+      conexion_obd: null,
+    });
+    expect(DevicePhotosSchema.safeParse({ montaje: null, conexion_obd: null }).success).toBe(true);
+    expect(DevicePhotosSchema.safeParse({ montaje: null, fusible: null }).success).toBe(true);
+    expect(DevicePhotosSchema.safeParse({ montaje: null }).success).toBe(false);
+    expect(
+      DevicePhotosSchema.safeParse({ montaje: null, fusible: null, conexion_obd: null }).success,
+    ).toBe(false);
+    expect(ERROR_CODES.DEVICE_PHOTO_KIND_NOT_FOR_MODEL).toBe('DEVICE_PHOTO_KIND_NOT_FOR_MODEL');
+    expect(DevicePhotoParamsSchema.safeParse({ id: ID, kind: 'conexion_obd' }).success).toBe(true);
+    const parsedItem = DeviceInventoryItemSchema.parse(baseInventoryItem());
+    for (const forbidden of ['ignitionSource', 'obdEnabled', 'voltageThreshold', 'obdEligible']) {
+      expect(Object.keys(parsedItem)).not.toContain(forbidden);
+    }
+    // Los campos de ignición/OBD no existen en el esquema estricto del request.
+    expect(
+      DeviceIntakeRequestSchema.safeParse({
+        rows: [
+          {
+            imei: '356938035643809',
+            iccid: '8952140000000012345',
+            imeiCaptureSource: 'escaneo',
+            iccidCaptureSource: 'escaneo',
+            model: 'FMC003',
+            ignitionSource: 'voltaje',
+          },
+        ],
+      }).success,
+    ).toBe(false);
   });
 
   it('validates link/replace/confirm/firmware/SIM requests and voltage ranges', () => {
@@ -244,6 +364,7 @@ describe('E07 Dispositivos core contract (S1)', () => {
             rowIndex: 0,
             imei: '356938035643809',
             iccid: '8952140000000012345',
+            model: 'FMC130',
             status: 'aceptada',
             reasonCode: null,
             reasonText: null,

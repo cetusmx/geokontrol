@@ -76,6 +76,7 @@ function makeItem(overrides: Partial<DeviceInventoryItem> = {}): DeviceInventory
     id: DEVICE_1,
     imei: '356938035643809',
     iccid: '8952140000000012345',
+    model: 'FMC130',
     variant: 'MCIB0',
     isActive: true,
     capture: {
@@ -152,6 +153,7 @@ function makeDetail(item: DeviceInventoryItem = makeItem()): DeviceDetail {
         changedAt: ISO,
       },
     ],
+    posteriorCorrections: [],
   };
 }
 

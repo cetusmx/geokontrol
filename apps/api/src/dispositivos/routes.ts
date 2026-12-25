@@ -93,7 +93,7 @@ function isDevicePhotoPutRoute(request: {
 }): boolean {
   if (request.method !== 'PUT') return false;
   if (request.routeOptions?.url === '/api/v1/devices/:id/photos/:kind') return true;
-  return /^\/api\/v1\/devices\/[^/]+\/photos\/(?:montaje|fusible)(?:\?.*)?$/.test(
+  return /^\/api\/v1\/devices\/[^/]+\/photos\/(?:montaje|fusible|conexion_obd)(?:\?.*)?$/.test(
     request.url,
   );
 }

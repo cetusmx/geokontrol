@@ -9,9 +9,13 @@ import type {
 import { ApiError, api, formatApiError } from '../../lib/api.js';
 import { AuthenticatedPhoto } from './AuthenticatedPhoto.js';
 import {
+  FMC003_HEALTH_NOTE,
+  POSTERIOR_CORRECTIONS_READONLY_NOTE,
   TRACCAR_SYNC_INACTIVE_NOTE,
   TRACCAR_SYNC_NOTE,
+  deviceModelValue,
   formatAge,
+  photoKindsForModel,
   formatDeviceDate,
   formatDeviceTimestamp,
   formatUnitLabel,
@@ -295,6 +299,9 @@ export function DeviceHealthDrawer({
             Localizador <span className="font-mono">{device.imei}</span>
           </h2>
           <div className="mt-2 flex flex-wrap items-center gap-2 text-[12px]">
+            <span className={`rounded-full px-2 py-0.5 font-bold ${pillClass('neutral')}`}>
+              {deviceModelValue(device.model)}
+            </span>
             {device.variant && (
               <span className={`rounded-full px-2 py-0.5 font-bold ${pillClass('neutral')}`}>
                 {device.variant}
@@ -450,6 +457,9 @@ export function DeviceHealthDrawer({
               )}
             </div>
           </div>
+          {device.model === 'FMC003' && (
+            <p className="mt-2 text-[11.5px] text-[var(--ink-muted)]">{FMC003_HEALTH_NOTE}</p>
+          )}
           <p className="mt-2 text-[11.5px] text-[var(--ink-muted)]">
             No se consulta saldo, recarga ni estado con el operador; el estado de la SIM lo registra el
             supervisor.
@@ -686,6 +696,7 @@ export function DeviceHealthDrawer({
         <section aria-label="Instalación y evidencia">
           <h3 className="m-0 text-[15px] font-bold">Instalación y evidencia</h3>
           <div className="mt-1 grid gap-1 text-[12.5px]">
+            <div>Modelo: {deviceModelValue(device.model)}</div>
             <div>Variante: {device.variant ?? 'sin dato'}</div>
             <div>
               Unidad vinculada: {activeUnit ? formatUnitLabel(activeUnit) : 'Refacción · sin unidad activa'}
@@ -712,20 +723,47 @@ export function DeviceHealthDrawer({
             ) : (
               <div>Sin instalación firmada.</div>
             )}
-            <div className="mt-1 grid gap-2 sm:grid-cols-2">
-              <AuthenticatedPhoto
-                deviceId={device.id}
-                imei={device.imei}
-                kind="montaje"
-                meta={device.photos.montaje}
-              />
-              <AuthenticatedPhoto
-                deviceId={device.id}
-                imei={device.imei}
-                kind="fusible"
-                meta={device.photos.fusible}
-              />
+            <div className="mt-1 grid gap-2 sm:grid-cols-2" aria-label="Fotos de instalación">
+              {photoKindsForModel(device.model).map((kind) => (
+                <AuthenticatedPhoto
+                  key={kind}
+                  deviceId={device.id}
+                  imei={device.imei}
+                  kind={kind}
+                  meta={device.photos?.[kind] ?? null}
+                />
+              ))}
             </div>
+            <section aria-label="Correcciones posteriores" className="mt-2">
+              <h4 className="m-0 text-[13px] font-bold">Correcciones posteriores</h4>
+              {(device.posteriorCorrections ?? []).length === 0 ? (
+                <p className="mt-1 mb-0 text-[12px] text-[var(--ink-muted)]">
+                  Sin correcciones posteriores.
+                </p>
+              ) : (
+                <ul className="m-0 mt-1 list-none space-y-1 p-0">
+                  {(device.posteriorCorrections ?? []).map((defect) => (
+                    <li key={defect.id} className="rounded-[8px] border border-[var(--border)] p-2">
+                      <div>
+                        <strong>Defecto:</strong> {defect.description}
+                      </div>
+                      {defect.correction && (
+                        <div>
+                          <strong>Corrección:</strong> {defect.correction}
+                        </div>
+                      )}
+                      <div className="text-[11px] text-[var(--ink-muted)]">
+                        Estado {defect.status} · Registró {defect.recordedBy.fullName} ·{' '}
+                        {formatDeviceTimestamp(defect.recordedAt)}
+                      </div>
+                    </li>
+                  ))}
+                </ul>
+              )}
+              <p className="mt-1 mb-0 text-[11.5px] text-[var(--ink-muted)]">
+                {POSTERIOR_CORRECTIONS_READONLY_NOTE}
+              </p>
+            </section>
             {activeUnit && activeUnit.isActive && device.isActive ? (
               <Link
                 to={`/dispositivos/verificacion/${device.id}`}

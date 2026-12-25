@@ -29,6 +29,7 @@ interface FakeDevice {
   id: string;
   imei: string;
   active: boolean;
+  model?: string;
 }
 
 interface FakeSyncRow {
@@ -93,7 +94,7 @@ function createFakePool(options: {
       }
       return done([]);
     }
-    if (flat.startsWith('SELECT d.id AS device_id, d.imei, s.status')) {
+    if (flat.startsWith('SELECT d.id AS device_id, d.imei, d.model, s.status')) {
       if (options.failSelect) throw options.failSelect;
       const rows = state.devices
         .filter((device) => device.active)
@@ -105,6 +106,7 @@ function createFakePool(options: {
         .map((device) => ({
           device_id: device.id,
           imei: device.imei,
+          model: device.model ?? 'FMC130',
           status: state.sync.get(device.id)?.status ?? null,
         }));
       return done(rows);
@@ -226,7 +228,7 @@ describe('runDevicesTraccarSync — registro automático en Traccar (E07-REQ-113
     expect(DEVICES_TRACCAR_SYNC_ADVISORY_LOCK_KEY).toBe(DEVICE_TRACCAR_SYNC_ADVISORY_LOCK_KEY);
   });
 
-  it('creates a missing device once with Localizador <IMEI> and is idempotent on later cycles', async () => {
+  it('creates a missing FMC130 device once with FMC130 <IMEI> and is idempotent on later cycles', async () => {
     const fake = createFakePool({
       devices: [{ id: DEVICE_A, imei: IMEI_A, active: true }],
       sync: [pendingRow(DEVICE_A)],
@@ -263,7 +265,7 @@ describe('runDevicesTraccarSync — registro automático en Traccar (E07-REQ-113
       {
         method: 'POST',
         path: '/api/devices',
-        body: { name: `Localizador ${IMEI_A}`, uniqueId: IMEI_A },
+        body: { name: `FMC130 ${IMEI_A}`, uniqueId: IMEI_A },
       },
     ]);
     expect(fake.sync.get(DEVICE_A)).toMatchObject({
@@ -284,6 +286,53 @@ describe('runDevicesTraccarSync — registro automático en Traccar (E07-REQ-113
     expect(second).toMatchObject({ skipped: false, candidates: 0, created: 0 });
     expect(traccar.calls.filter((call) => call.method === 'POST')).toHaveLength(1);
     expect(fake.sync.get(DEVICE_A)?.attempts).toBe(1);
+  });
+
+  it('creates FMC003 devices with FMC003 <IMEI> and uniqueId = IMEI', async () => {
+    const fake = createFakePool({
+      devices: [{ id: DEVICE_A, imei: IMEI_A, active: true, model: 'FMC003' }],
+      sync: [pendingRow(DEVICE_A)],
+    });
+    const traccar = createTraccarMock();
+
+    const result = await runDevicesTraccarSync({
+      pool: fake.pool,
+      traccar: traccar.client,
+      now: () => NOW,
+    });
+
+    expect(result).toMatchObject({ candidates: 1, created: 1 });
+    expect(traccar.calls).toEqual([
+      { method: 'GET', path: '/api/devices' },
+      {
+        method: 'POST',
+        path: '/api/devices',
+        body: { name: `FMC003 ${IMEI_A}`, uniqueId: IMEI_A },
+      },
+    ]);
+    expect(traccar.calls.some((call) => call.method === 'DELETE')).toBe(false);
+  });
+
+  it('recognizes an existing Localizador <IMEI> without POST, rename or duplicate', async () => {
+    const fake = createFakePool({
+      devices: [{ id: DEVICE_A, imei: IMEI_A, active: true, model: 'FMC003' }],
+      sync: [pendingRow(DEVICE_A)],
+    });
+    const traccar = createTraccarMock({
+      devices: [{ id: 7, uniqueId: IMEI_A, name: `Localizador ${IMEI_A}` }],
+    });
+
+    const result = await runDevicesTraccarSync({
+      pool: fake.pool,
+      traccar: traccar.client,
+      now: () => NOW,
+    });
+
+    expect(result).toMatchObject({ candidates: 1, created: 0, alreadyRegistered: 1 });
+    expect(traccar.calls).toEqual([{ method: 'GET', path: '/api/devices' }]);
+    expect(traccar.devices).toHaveLength(1);
+    expect(traccar.devices[0]!.name).toBe(`Localizador ${IMEI_A}`);
+    expect(fake.sync.get(DEVICE_A)).toMatchObject({ status: 'registrado', attempts: 1 });
   });
 
   it('recognizes an existing uniqueId without POST and increments attempts', async () => {
@@ -849,7 +898,7 @@ describe('runDevicesTraccarSync — registro automático en Traccar (E07-REQ-113
     }
     expect(requests[1]!.headers['content-type']).toBe('application/json');
     expect(JSON.parse(requests[1]!.body!)).toEqual({
-      name: `Localizador ${IMEI_A}`,
+      name: `FMC130 ${IMEI_A}`,
       uniqueId: IMEI_A,
     });
     expect(requests.some((request) => request.method === 'DELETE')).toBe(false);

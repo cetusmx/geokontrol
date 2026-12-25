@@ -3,11 +3,15 @@ import {
   AppError,
   ERROR_CODES,
   dayRangeInTimezone,
+  devicePhotoKindsForModel,
+  devicePhotosFromMap,
   getTodayInTimezone,
   type AuthUser,
   type CreateCorrectionRequest,
   type DeviceInstallationDraft,
   type DeviceInstallationSignature,
+  type DeviceModel,
+  type DevicePhotoMeta,
   type DeviceReadingSource,
   type DeviceReview,
   type DeviceReviewDefect,
@@ -100,6 +104,7 @@ interface IgnitionTransitionRow {
 interface DeviceLockRow {
   id: string;
   imei: string;
+  model: string;
   is_active: boolean;
   unit_id: string | null;
   firmware: string | null;
@@ -232,6 +237,7 @@ function draftFactsFromRow(row: InstallationRow | null): VerificationDraftFacts 
 function mapInstallation(
   row: InstallationRow,
   photos: DeviceVerification['device']['photos'],
+  model: DeviceModel,
 ): DeviceInstallationSignature {
   return {
     id: row.id,
@@ -247,7 +253,10 @@ function mapInstallation(
     voltageOffSource: (row.voltage_off_source as DeviceReadingSource) ?? 'sitio',
     voltageOnSource: (row.voltage_on_source as DeviceReadingSource) ?? 'sitio',
     stepEvaluation: parseStepEvaluation(row.step_evaluation),
-    photos: { montaje: photos.montaje, fusible: photos.fusible },
+    photos: devicePhotosFromMap(
+      model,
+      photos as Partial<Record<'montaje' | 'fusible' | 'conexion_obd', DevicePhotoMeta | null>>,
+    ),
   };
 }
 
@@ -383,7 +392,7 @@ export async function loadDeviceVerificationWithDb(
   const draftFacts = draftFactsFromRow(installationRow);
   const installation =
     installationRow && installationRow.signed_at !== null
-      ? mapInstallation(installationRow, item.photos)
+      ? mapInstallation(installationRow, item.photos, item.model)
       : null;
   const review =
     installation && installationRow ? await loadReviewWithDb(db, installationRow.id) : null;
@@ -425,6 +434,9 @@ export async function loadDeviceVerificationWithDb(
     ? installation.stepEvaluation
     : evaluateVerification({
         now,
+        deviceModel: item.model,
+        hasPriorReport:
+          latestPoint !== null || lastValidFix !== null || item.health.lastSeenAt !== null,
         cityRadiusKm: settings.cityRadiusKm,
         center,
         lastSeenAt: item.health.lastSeenAt ? new Date(item.health.lastSeenAt) : null,
@@ -501,7 +513,7 @@ export async function loadDeviceVerification(
 
 async function lockDevice(client: PoolClient, deviceId: string): Promise<DeviceLockRow> {
   const res = await client.query<DeviceLockRow>(
-    `SELECT id, imei, is_active, unit_id, firmware, sim_status
+    `SELECT id, imei, model, is_active, unit_id, firmware, sim_status
        FROM devices
       WHERE id = $1
       FOR UPDATE`,
@@ -696,10 +708,11 @@ export async function saveDeviceVerificationReadings(
   });
 }
 
-function missingSignatureFields(
+export function missingSignatureFields(
   steps: DeviceVerificationStep[],
   photos: DeviceVerification['device']['photos'],
   draft: DeviceInstallationDraft | null,
+  model: DeviceModel,
 ): string[] {
   const missing: string[] = [];
   for (const step of steps) {
@@ -708,8 +721,9 @@ function missingSignatureFields(
   if (!draft || draft.firmware === null || draft.firmware.trim() === '') {
     missing.push('firmware');
   }
-  if (photos.montaje === null) missing.push('foto_montaje');
-  if (photos.fusible === null) missing.push('foto_fusible');
+  for (const kind of devicePhotoKindsForModel(model)) {
+    if ((photos[kind] ?? null) === null) missing.push(`foto_${kind}`);
+  }
   return missing;
 }
 
@@ -746,7 +760,12 @@ export async function signDeviceInstallation(
       throw new AppError(404, ERROR_CODES.DEVICE_NOT_FOUND, 'Localizador no encontrado.');
     }
     const draft = state.draft;
-    const missing = missingSignatureFields(state.steps, state.device.photos, draft);
+    const missing = missingSignatureFields(
+      state.steps,
+      state.device.photos,
+      draft,
+      state.device.model,
+    );
     if (missing.length > 0 || !existing || draft === null) {
       throw new AppError(
         409,
@@ -780,8 +799,9 @@ export async function signDeviceInstallation(
           SET locked_at = $2
         WHERE device_id = $1
           AND installation_id = $3
+          AND kind = ANY($4::text[])
           AND locked_at IS NULL`,
-      [device.id, now, existing.id],
+      [device.id, now, existing.id, devicePhotoKindsForModel(state.device.model)],
     );
 
     if (draft.firmware !== null && draft.firmware !== device.firmware) {

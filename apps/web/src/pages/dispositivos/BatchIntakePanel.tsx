@@ -7,7 +7,7 @@ import type {
   FuelUnitOption,
 } from '@geokontrol/core';
 import { ApiError, api, formatApiError } from '../../lib/api.js';
-import { TRACCAR_SYNC_BATCH_NOTE } from './format.js';
+import { DEVICE_INTAKE_PHASE_NOTE, TRACCAR_SYNC_BATCH_NOTE } from './format.js';
 
 interface BatchIntakePanelProps {
   units: FuelUnitOption[];
@@ -22,6 +22,7 @@ interface IntakeDraft {
   imeiSource: DeviceCaptureSource;
   iccidSource: DeviceCaptureSource;
   manualConfirmed: boolean;
+  model: '' | 'FMC130' | 'FMC003';
   variantConfirmed: '' | 'MCIB0' | 'otra';
   labelConfirmed: boolean;
   firmware: string;
@@ -46,6 +47,7 @@ function emptyDraft(): IntakeDraft {
     imeiSource: 'escaneo',
     iccidSource: 'escaneo',
     manualConfirmed: false,
+    model: '',
     variantConfirmed: '',
     labelConfirmed: false,
     firmware: '',
@@ -124,6 +126,7 @@ export function BatchIntakePanel({ units, onClose, onCompleted }: BatchIntakePan
         row.firmware.trim() !== '' ||
         row.manualConfirmed ||
         row.labelConfirmed ||
+        row.model !== '' ||
         row.variantConfirmed !== '' ||
         row.simStatus !== '' ||
         row.unitId !== '' ||
@@ -158,6 +161,7 @@ export function BatchIntakePanel({ units, onClose, onCompleted }: BatchIntakePan
       imeiCaptureSource: row.imeiSource,
       iccidCaptureSource: row.iccidSource,
       manualConfirmation: row.manualConfirmed,
+      model: row.model === '' ? null : row.model,
       variantConfirmed: row.variantConfirmed === '' ? null : row.variantConfirmed,
       labelConfirmed: row.labelConfirmed,
       firmware: row.firmware.trim() === '' ? null : row.firmware,
@@ -205,8 +209,8 @@ export function BatchIntakePanel({ units, onClose, onCompleted }: BatchIntakePan
         <div>
           <h2 className="m-0 text-[18px] font-bold">Alta por lote de localizadores</h2>
           <p className="mt-1 mb-0 max-w-[90ch] text-[13px] text-[var(--ink-muted)]">
-            Escanea IMEI e ICCID de cada FMC130 MCIB0, confirma la variante y la etiqueta por fila
-            y registra firmware y estado de SIM.
+            Escanea IMEI e ICCID de cada localizador, confirma el modelo (FMC130 o FMC003), la
+            variante MCIB0 y la etiqueta por fila y registra firmware y estado de SIM.
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-2">
@@ -238,6 +242,9 @@ export function BatchIntakePanel({ units, onClose, onCompleted }: BatchIntakePan
       </div>
 
       <p className="mt-2 mb-0 text-[11.5px] text-[var(--ink-muted)]">{TRACCAR_SYNC_BATCH_NOTE}</p>
+      <p className="mt-1 mb-0 max-w-[110ch] text-[11.5px] text-[var(--ink-muted)]">
+        {DEVICE_INTAKE_PHASE_NOTE}
+      </p>
 
       {cancelWarning && (
         <div role="status" className="mt-3 rounded-[8px] border border-[var(--border)] bg-[var(--warn-bg)] px-3 py-2 text-[13px] text-[var(--warn-fg)]">
@@ -273,6 +280,7 @@ export function BatchIntakePanel({ units, onClose, onCompleted }: BatchIntakePan
                 <th scope="col" className="py-2 pr-2">#</th>
                 <th scope="col" className="py-2 pr-2">IMEI *</th>
                 <th scope="col" className="py-2 pr-2">ICCID *</th>
+                <th scope="col" className="py-2 pr-2">Modelo *</th>
                 <th scope="col" className="py-2 pr-2">Variante *</th>
                 <th scope="col" className="py-2 pr-2">IMEI coincide con la etiqueta *</th>
                 <th scope="col" className="py-2 pr-2">Firmware *</th>
@@ -294,6 +302,7 @@ export function BatchIntakePanel({ units, onClose, onCompleted }: BatchIntakePan
                 const manualErrorId = `intake-manual-error-${row.key}`;
                 const imeiId = `intake-imei-${row.key}`;
                 const iccidId = `intake-iccid-${row.key}`;
+                const modelId = `intake-model-${row.key}`;
                 const variantId = `intake-variant-${row.key}`;
                 const labelId = `intake-label-${row.key}`;
                 const firmwareId = `intake-firmware-${row.key}`;
@@ -363,6 +372,24 @@ export function BatchIntakePanel({ units, onClose, onCompleted }: BatchIntakePan
                           {row.iccidSource === 'manual' ? 'manual' : 'escaneo'}
                         </span>
                       </div>
+                    </td>
+                    <td className="py-2 pr-2">
+                      <select
+                        id={modelId}
+                        aria-label="Modelo *"
+                        value={row.model}
+                        disabled={locked}
+                        onChange={(event) =>
+                          updateRow(row.key, {
+                            model: event.target.value as IntakeDraft['model'],
+                          })
+                        }
+                        className="gk-focus rounded-[6px] border border-[var(--border)] bg-[var(--surface)] px-2 py-1"
+                      >
+                        <option value="">Selecciona…</option>
+                        <option value="FMC130">FMC130</option>
+                        <option value="FMC003">FMC003</option>
+                      </select>
                     </td>
                     <td className="py-2 pr-2">
                       <select
@@ -503,7 +530,7 @@ export function BatchIntakePanel({ units, onClose, onCompleted }: BatchIntakePan
                   </tr>
                   {(row.imeiSource === 'manual' || row.iccidSource === 'manual') && (
                     <tr>
-                      <td colSpan={11} className="pb-3">
+                      <td colSpan={12} className="pb-3">
                         <label htmlFor={manualInputId} className="inline-flex items-start gap-2 text-[12px]">
                           <input
                             id={manualInputId}

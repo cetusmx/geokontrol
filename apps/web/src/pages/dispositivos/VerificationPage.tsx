@@ -10,10 +10,18 @@ import { useAuth } from '../../auth/AuthContext.js';
 import { ApiError, api, formatApiError } from '../../lib/api.js';
 import { AuthenticatedPhoto } from './AuthenticatedPhoto.js';
 import {
+  FMC003_IGNITION_GUIDE,
+  FMC003_OBD_WARNING,
+  FMC003_PHOTO_HELP,
+  POSTERIOR_CORRECTIONS_NOTE,
+  deviceModelValue,
   formatAge,
   formatDeviceDate,
   formatDeviceTimestamp,
+  formatMissingToken,
   formatUnitLabel,
+  photoKindLabel,
+  photoKindsForModel,
   traccarSyncLabel,
   traccarSyncStatus,
   traccarSyncTone,
@@ -146,6 +154,7 @@ export function VerificationPage({ deviceId, canWrite }: VerificationPageProps) 
   const [correctionDescription, setCorrectionDescription] = useState('');
   const [correctionText, setCorrectionText] = useState('');
   const [savingCorrection, setSavingCorrection] = useState(false);
+  const [correctionFormOpen, setCorrectionFormOpen] = useState(false);
 
   const loadVerification = useCallback(
     async (mode: 'initial' | 'refresh' = 'initial') => {
@@ -370,7 +379,7 @@ export function VerificationPage({ deviceId, canWrite }: VerificationPageProps) 
         tone: 'danger',
         text:
           missing && missing.length > 0
-            ? `Faltan: ${missing.map((entry) => entry.replace(/_/g, ' ')).join(', ')}.`
+            ? `Faltan: ${missing.map(formatMissingToken).join(', ')}.`
             : formatApiError(err, 'No se pudo firmar la verificación en sitio.'),
       });
     } finally {
@@ -429,6 +438,7 @@ export function VerificationPage({ deviceId, canWrite }: VerificationPageProps) 
       applyVerification(response);
       setCorrectionDescription('');
       setCorrectionText('');
+      setCorrectionFormOpen(false);
       setBanner({ tone: 'ok', text: 'Corrección posterior registrada como fila nueva con autor y hora.' });
     } catch (err) {
       setBanner({
@@ -445,9 +455,13 @@ export function VerificationPage({ deviceId, canWrite }: VerificationPageProps) 
   const review = verification?.review ?? null;
   const signed = installation !== null;
   const eligible = verification?.eligible === true;
-  const photos: Record<DevicePhotoKind, DevicePhotoMeta | null> = useMemo(() => {
+  const photos: Partial<Record<DevicePhotoKind, DevicePhotoMeta | null>> = useMemo(() => {
     const source = installation?.photos ?? device?.photos;
-    return { montaje: source?.montaje ?? null, fusible: source?.fusible ?? null };
+    return {
+      montaje: source?.montaje ?? null,
+      fusible: source?.fusible ?? null,
+      conexion_obd: source?.conexion_obd ?? null,
+    };
   }, [installation?.photos, device?.photos]);
 
   const missingForSignature = useMemo(() => {
@@ -458,10 +472,11 @@ export function VerificationPage({ deviceId, canWrite }: VerificationPageProps) 
     }
     const firmwareValue = installation?.firmware ?? verification.draft?.firmware;
     if (!firmwareValue || firmwareValue.trim() === '') missing.push('firmware');
-    if (photos.montaje === null) missing.push('foto de montaje');
-    if (photos.fusible === null) missing.push('foto de fusible');
+    for (const kind of photoKindsForModel(device?.model)) {
+      if ((photos[kind] ?? null) === null) missing.push(`foto de ${photoKindLabel(kind)}`);
+    }
     return missing;
-  }, [verification, installation?.firmware, photos]);
+  }, [verification, installation?.firmware, photos, device?.model]);
 
   const reviewerSame =
     signed && reviewedByName.trim() !== ''
@@ -539,14 +554,19 @@ export function VerificationPage({ deviceId, canWrite }: VerificationPageProps) 
           </h1>
           <p className="mt-1 mb-0 text-[12.5px] text-[var(--ink-muted)]">
             {device.unit ? formatUnitLabel(device.unit) : 'Refacción · sin unidad activa'} ·{' '}
+            {device.model === 'FMC003' ? 'conexión OBD' : deviceModelValue(device.model)} ·{' '}
             {device.variant ?? 'MCIB0'} · {verification.settings.timezone}
           </p>
           <p className="mt-1 mb-0 max-w-[82ch] text-[13px] text-[var(--ink-muted)]">
-            Cinco comprobaciones en orden, dos fotos obligatorias de montaje y fusible y revisión
-            del mismo día por una segunda persona.
+            {device.model === 'FMC003'
+              ? 'Cinco comprobaciones en orden, dos fotos obligatorias de montaje y conexión OBD y revisión del mismo día por una segunda persona.'
+              : 'Cinco comprobaciones en orden, dos fotos obligatorias de montaje y fusible y revisión del mismo día por una segunda persona.'}
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-2 text-[11.5px]">
+          <span className={`rounded-full px-2 py-0.5 font-bold ${pillClass('neutral')}`}>
+            {deviceModelValue(device.model)}
+          </span>
           <span className={`rounded-full px-2 py-0.5 font-bold ${pillClass('neutral')}`}>
             {device.variant ?? 'MCIB0'}
           </span>
@@ -564,6 +584,21 @@ export function VerificationPage({ deviceId, canWrite }: VerificationPageProps) 
           )}
         </div>
       </div>
+
+      {device.model === 'FMC003' && (
+        <div
+          role="status"
+          className="rounded-[8px] border border-[var(--border)] bg-[var(--surface)] px-3 py-2 text-[12.5px] text-[var(--ink)]"
+          data-testid="fmc003-obd-warning"
+        >
+          <span
+            className={`inline-block rounded-full px-2 py-0.5 text-[11px] font-bold ${pillClass('warn')}`}
+          >
+            puerto OBD-II no conmutado
+          </span>{' '}
+          <span>{FMC003_OBD_WARNING}</span>
+        </div>
+      )}
 
       {traccarNotice && (
         <div
@@ -663,6 +698,11 @@ export function VerificationPage({ deviceId, canWrite }: VerificationPageProps) 
                     <div>
                       <h3 className="m-0 text-[13.5px] font-bold">{step.title}</h3>
                       <p className="mt-0.5 mb-0 text-[12.5px]">{step.message}</p>
+                      {step.step === 4 && device.model === 'FMC003' && (
+                        <p className="mt-1 mb-0 text-[12px] text-[var(--ink-muted)]">
+                          {FMC003_IGNITION_GUIDE}
+                        </p>
+                      )}
                       {step.status === 'fallido' && step.probableCause && (
                         <p className="mt-1 mb-0 text-[12px] font-semibold text-[var(--danger-fg)]">
                           Causa probable: {step.probableCause}
@@ -684,6 +724,8 @@ export function VerificationPage({ deviceId, canWrite }: VerificationPageProps) 
                     <p className="m-0 max-w-[90ch] text-[12px] text-[var(--ink-muted)]">
                       Rango válido: 11.5–14.5 V (12 V) o 23–28 V (24 V), en ambas lecturas. Las
                       lecturas se guardan en E07 con autor y hora.
+                      {device.model === 'FMC003' &&
+                        ' En FMC003 la lectura de voltaje llega del puerto OBD-II (sin cableado 12/24 V ni masa a chasis).'}
                     </p>
                     {signed ? (
                       <div className="mt-2 grid gap-1 text-[12.5px] sm:grid-cols-3">
@@ -849,9 +891,9 @@ export function VerificationPage({ deviceId, canWrite }: VerificationPageProps) 
           </p>
         </div>
         <div className="grid gap-3 sm:grid-cols-2">
-          {(['montaje', 'fusible'] as const).map((kind) => {
-            const meta = photos[kind];
-            const label = kind === 'montaje' ? 'montaje' : 'fusible';
+          {photoKindsForModel(device.model).map((kind) => {
+            const meta = photos[kind] ?? null;
+            const label = photoKindLabel(kind);
             const uploadDisabled = !canWrite || signed || !eligible;
             return (
               <div
@@ -860,6 +902,11 @@ export function VerificationPage({ deviceId, canWrite }: VerificationPageProps) 
                 data-testid={`photo-card-${kind}`}
               >
                 <h3 className="m-0 text-[14px] font-bold">Foto de {label} *</h3>
+                {kind === 'conexion_obd' && (
+                  <p className="mt-0.5 mb-0 text-[11.5px] text-[var(--ink-muted)]">
+                    {FMC003_PHOTO_HELP}
+                  </p>
+                )}
                 <div className="mt-2">
                   {meta ? (
                     <AuthenticatedPhoto
@@ -1154,9 +1201,11 @@ export function VerificationPage({ deviceId, canWrite }: VerificationPageProps) 
                     {review.result === 'sin_defectos' ? 'Sin defectos' : 'Con defectos'}
                   </div>
                 </div>
-                {review.defects.length > 0 && (
+                {review.defects.some((defect) => defect.phase === 'revision_dia') && (
                   <ul className="mt-2 list-none space-y-1 p-0 text-[12.5px]" data-testid="review-defects">
-                    {review.defects.map((defect) => (
+                    {review.defects
+                      .filter((defect) => defect.phase === 'revision_dia')
+                      .map((defect) => (
                       <li key={defect.id} className="rounded-[8px] border border-[var(--border)] p-2">
                         <div className="flex flex-wrap items-center gap-2">
                           <span className={`rounded-full px-2 py-0.5 text-[11px] font-bold ${pillClass(defect.status === 'corregido' ? 'ok' : 'danger')}`}>
@@ -1372,48 +1421,109 @@ export function VerificationPage({ deviceId, canWrite }: VerificationPageProps) 
               </p>
             )}
 
-            {review && canWrite && (
-              <form
-                onSubmit={(event) => void submitCorrection(event)}
-                className="mt-3 rounded-[8px] border border-[var(--border)] bg-[var(--surface)] p-3"
-              >
-                <h3 className="m-0 text-[13.5px] font-bold">Registrar corrección posterior</h3>
-                <p className="mt-0.5 mb-2 text-[11.5px] text-[var(--ink-muted)]">
-                  Se registra como fila nueva con autor y hora; no edita la firma, las fotos ni la
-                  revisión firmada.
-                </p>
-                <div className="grid gap-2 sm:grid-cols-2">
-                  <label className="flex flex-col gap-1 text-[12px]">
-                    Defecto detectado *
-                    <input
-                      aria-label="Defecto posterior detectado *"
-                      value={correctionDescription}
-                      onChange={(event) => setCorrectionDescription(event.target.value)}
-                      className="gk-focus min-h-[36px] rounded-[6px] border border-[var(--border)] bg-[var(--card)] px-2 py-1"
-                    />
-                  </label>
-                  <label className="flex flex-col gap-1 text-[12px]">
-                    Corrección aplicada *
-                    <input
-                      aria-label="Corrección posterior aplicada *"
-                      value={correctionText}
-                      onChange={(event) => setCorrectionText(event.target.value)}
-                      className="gk-focus min-h-[36px] rounded-[6px] border border-[var(--border)] bg-[var(--card)] px-2 py-1"
-                    />
-                  </label>
-                </div>
-                <button
-                  type="submit"
-                  disabled={savingCorrection}
-                  className="gk-focus mt-2 rounded-[8px] bg-[var(--primary)] px-2.5 py-1 text-[12.5px] font-semibold text-[var(--primary-fg)] disabled:opacity-50"
-                >
-                  {savingCorrection ? 'Registrando…' : 'Registrar corrección'}
-                </button>
-              </form>
-            )}
           </>
         )}
       </section>
+
+      {signed && (
+        <section
+          className="rounded-[12px] border border-[var(--border)] bg-[var(--card)] p-4"
+          aria-label="Correcciones posteriores"
+          data-testid="posterior-corrections"
+        >
+          <div className="flex flex-wrap items-start justify-between gap-2">
+            <div>
+              <h2 className="m-0 text-[16px] font-bold">Correcciones posteriores</h2>
+              <p className="mt-0.5 mb-0 text-[11.5px] text-[var(--ink-muted)]">
+                Firma inmutable · no edita lo firmado
+              </p>
+            </div>
+            {canWrite && review && (
+              <button
+                type="button"
+                className="gk-focus rounded-[8px] border border-[var(--border)] bg-[var(--card)] px-2.5 py-1 text-[12.5px] font-semibold"
+                onClick={() => setCorrectionFormOpen((open) => !open)}
+              >
+                Registrar corrección posterior
+              </button>
+            )}
+          </div>
+          <p className="mt-2 mb-0 text-[12px] leading-snug text-[var(--ink-muted)]">
+            {POSTERIOR_CORRECTIONS_NOTE}
+          </p>
+          {review && review.defects.some((defect) => defect.phase === 'posterior') ? (
+            <ul className="mt-2 list-none space-y-1 p-0 text-[12.5px]">
+              {review.defects
+                .filter((defect) => defect.phase === 'posterior')
+                .map((defect) => (
+                  <li key={defect.id} className="rounded-[8px] border border-[var(--border)] p-2">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <span className={`rounded-full px-2 py-0.5 text-[11px] font-bold ${pillClass('ok')}`}>
+                        {defect.status}
+                      </span>
+                      <span className="text-[11px] text-[var(--ink-muted)]">corrección posterior</span>
+                    </div>
+                    <div className="mt-1">
+                      <strong>Defecto:</strong> {defect.description}
+                    </div>
+                    {defect.correction && (
+                      <div>
+                        <strong>Corrección:</strong> {defect.correction}
+                      </div>
+                    )}
+                    <div className="text-[11px] text-[var(--ink-muted)]">
+                      Registró {defect.recordedBy.fullName} · {formatDeviceTimestamp(defect.recordedAt)}
+                    </div>
+                  </li>
+                ))}
+            </ul>
+          ) : (
+            <p className="mt-2 mb-0 text-[12px] text-[var(--ink-muted)]">
+              Sin correcciones posteriores.
+            </p>
+          )}
+
+          {canWrite && review && correctionFormOpen && (
+            <form
+              onSubmit={(event) => void submitCorrection(event)}
+              className="mt-3 rounded-[8px] border border-[var(--border)] bg-[var(--surface)] p-3"
+            >
+              <h3 className="m-0 text-[13.5px] font-bold">Registrar corrección posterior</h3>
+              <p className="mt-0.5 mb-2 text-[11.5px] text-[var(--ink-muted)]">
+                Se registra como fila nueva con autor y hora; no edita la firma, las fotos ni la
+                revisión firmada.
+              </p>
+              <div className="grid gap-2 sm:grid-cols-2">
+                <label className="flex flex-col gap-1 text-[12px]">
+                  Defecto detectado *
+                  <input
+                    aria-label="Defecto posterior detectado *"
+                    value={correctionDescription}
+                    onChange={(event) => setCorrectionDescription(event.target.value)}
+                    className="gk-focus min-h-[36px] rounded-[6px] border border-[var(--border)] bg-[var(--card)] px-2 py-1"
+                  />
+                </label>
+                <label className="flex flex-col gap-1 text-[12px]">
+                  Corrección aplicada *
+                  <input
+                    aria-label="Corrección posterior aplicada *"
+                    value={correctionText}
+                    onChange={(event) => setCorrectionText(event.target.value)}
+                    className="gk-focus min-h-[36px] rounded-[6px] border border-[var(--border)] bg-[var(--card)] px-2 py-1"
+                  />
+                </label>
+              </div>
+              <button
+                type="submit"
+                disabled={savingCorrection}
+                className="gk-focus mt-2 rounded-[8px] bg-[var(--primary)] px-2.5 py-1 text-[12.5px] font-semibold text-[var(--primary-fg)] disabled:opacity-50"
+              >
+                {savingCorrection ? 'Registrando…' : 'Registrar corrección'}
+              </button>
+            </form>
+          )}
+        </section>
+      )}
     </div>
   );
 }

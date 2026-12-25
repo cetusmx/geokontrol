@@ -1,9 +1,52 @@
 import type {
+  DeviceModel,
+  DevicePhotoKind,
   DeviceTraccarSyncStatus,
   DeviceUnitRef,
   DeviceVerificationStatus,
 } from '@geokontrol/core';
 import { APP_TIMEZONE, formatDateTime } from '../../lib/datetime.js';
+
+export const DEVICE_INTAKE_PHASE_NOTE =
+  'Fase 1 es solo FMC130: su cohorte operativa y la captura de traza real se mantienen con FMC130; FMC003 se habilita para vehículos candidatos después de la puerta Fase 1, sin bloqueo duro por fase.';
+export const PHASE_GATE_MODEL_NOTE =
+  'La Fase 1 y su cohorte operativa siguen siendo solo FMC130; la captura de la traza real se mantiene con una unidad FMC130 instalada y verificada. FMC003 se habilita para vehículos candidatos después de la puerta Fase 1; el sistema acepta ambos modelos en el alta sin bloqueo duro por fase.';
+export const FMC003_OBD_WARNING =
+  'En FMC003 el localizador se conecta al puerto OBD-II; el puerto no es conmutado (puede seguir alimentado con la llave apagada) y el conector puede desconectarse. Asegura el conector y sujeta el cable cada 20-30 cm sin tensión sobre el conector. El riesgo de desconexión se revisa en la verificación.';
+export const FMC003_HEALTH_NOTE =
+  'En FMC003 el voltaje se lee del puerto OBD-II y la ignición se configura por umbral de voltaje 12 V o 24 V o por RPM mediante OBD. Sin entradas/salidas, 1-Wire, impulsos, CAN ni odómetro/combustible OBD en esta versión.';
+export const FMC003_IGNITION_GUIDE =
+  'En FMC003 la ignición se configura por umbral de voltaje (12 V o 24 V) o por RPM mediante OBD. Gira la llave o enciende el motor y espera a que el cambio llegue a Traccar y a Geokontrol.';
+export const FMC003_PHOTO_HELP =
+  'Conector OBD-II asegurado y cable sujeto cada 20-30 cm sin tensión sobre el conector; nunca en caja de carga ni en los bajos.';
+export const POSTERIOR_CORRECTIONS_NOTE =
+  'La corrección posterior se registra como defecto nuevo con autor y hora; no requiere una nueva firma de revisión ni edita la verificación, la revisión ni las fotos firmadas. Solo los defectos corregidos en la revisión del mismo día cuentan para la señal de defectos de la puerta Fase 1; una corrección posterior no cuenta ni mueve el semáforo retroactivamente.';
+export const POSTERIOR_CORRECTIONS_READONLY_NOTE =
+  'Las correcciones posteriores se registran como defecto nuevo y no editan la verificación, la revisión ni las fotos firmadas; no cuentan para la señal de defectos de la puerta Fase 1.';
+
+export function deviceModelValue(model: DeviceModel | string | null | undefined): string {
+  return model === 'FMC130' || model === 'FMC003' ? model : 'sin dato';
+}
+
+export function photoKindLabel(kind: DevicePhotoKind): string {
+  if (kind === 'montaje') return 'montaje';
+  if (kind === 'fusible') return 'fusible';
+  return 'conexión OBD';
+}
+
+export function photoKindsForModel(model: DeviceModel | string | null | undefined): readonly DevicePhotoKind[] {
+  return model === 'FMC003' ? (['montaje', 'conexion_obd'] as const) : (['montaje', 'fusible'] as const);
+}
+
+export function formatMissingToken(token: string): string {
+  if (token === 'foto_montaje') return 'foto de montaje';
+  if (token === 'foto_fusible') return 'foto de fusible';
+  if (token === 'foto_conexion_obd') return 'foto de conexión OBD';
+  if (token === 'firmware') return 'firmware';
+  const step = /^paso_(\d+)$/.exec(token);
+  if (step) return `paso ${step[1]}`;
+  return token.replace(/_/g, ' ');
+}
 
 export const TRACCAR_SYNC_NOTE =
   'El reintento es automático cada 60 s por el worker; no hay botón de reintento manual. El alta no depende de Traccar: el localizador sigue activo aunque la sincronización esté pendiente o en error. La baja en Geokontrol no borra el dispositivo en Traccar.';

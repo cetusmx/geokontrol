@@ -6,6 +6,7 @@ import type {
   DeviceGateSignalStatus,
 } from '@geokontrol/core';
 import { ApiError, api, formatApiError } from '../../lib/api.js';
+import { PHASE_GATE_MODEL_NOTE } from './format.js';
 import { formatCloseDateLong, formatDeviceDate } from './format.js';
 
 interface PhaseGatePanelProps {
@@ -383,6 +384,9 @@ export function PhaseGatePanel({ canWrite }: PhaseGatePanelProps) {
           <p className="mt-2 mb-0 text-[12px] leading-snug text-[var(--ink-muted)]">
             Semáforo de solo lectura con las tres señales de la hoja de instalación. La puerta abre
             solo con las tres en verde; no modifica umbrales ni datos de E05.
+          </p>
+          <p className="mt-1 mb-0 text-[12px] leading-snug text-[var(--ink-muted)]">
+            {PHASE_GATE_MODEL_NOTE}
           </p>
           <p className="mt-1 mb-0 text-[12px] text-[var(--ink-muted)]">
             Fase vigente: {gate.phaseLabel} · Umbral de unidades: {unitThresholdText} · Defectos:{' '}

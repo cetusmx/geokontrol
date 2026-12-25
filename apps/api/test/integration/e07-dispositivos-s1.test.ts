@@ -54,6 +54,7 @@ describe.skipIf(!TEST_DB_URL)(
         imeiCaptureSource: 'escaneo',
         iccidCaptureSource: 'escaneo',
         manualConfirmation: false,
+        model: 'FMC130',
         variantConfirmed: 'MCIB0',
         labelConfirmed: true,
         firmware: '03.27.07.Rev.00',

@@ -14,15 +14,20 @@ import {
   type DeviceLinkCloseReason,
   type DeviceLinkEvent,
   type DeviceLinkRecord,
+  type DeviceModel,
   type DevicePhotoKind,
   type DevicePhotoMeta,
+  type DevicePhotos,
   type DeviceReadingSource,
+  type DeviceReviewDefect,
   type DeviceSimStatus,
   type DeviceUnitRef,
   type DeviceVariant,
   type DeviceVerificationStatus,
   type ReportingStatus,
   type TelemetrySource,
+  devicePhotoKindsForModel,
+  emptyDevicePhotos,
 } from '@geokontrol/core';
 import { deriveDeviceStatus } from '../telemetry/live-queries.js';
 
@@ -87,6 +92,7 @@ export interface DeviceBaseRow {
   id: string;
   imei: string;
   iccid: string | null;
+  model: string;
   variant: string | null;
   is_active: boolean;
   imei_capture_source: string | null;
@@ -146,6 +152,7 @@ export const DEVICE_BASE_SELECT = `
     d.id,
     d.imei,
     d.iccid,
+    d.model,
     d.variant,
     d.is_active,
     d.imei_capture_source,
@@ -439,10 +446,11 @@ function mapInstallation(row: DeviceBaseRow): DeviceInstallationSummary | null {
   };
 }
 
-export type DevicePhotosByKind = Record<DevicePhotoKind, DevicePhotoMeta | null>;
+export type DevicePhotosByKind = DevicePhotos;
 
 interface DevicePhotoRow {
   device_id: string;
+  device_model: string;
   installation_id: string;
   kind: string;
   media_type: string;
@@ -471,8 +479,8 @@ function mapDevicePhotoMeta(row: DevicePhotoRow): DevicePhotoMeta {
   };
 }
 
-export function emptyPhotos(): DevicePhotosByKind {
-  return { montaje: null, fusible: null };
+export function emptyPhotos(model: DeviceModel): DevicePhotosByKind {
+  return emptyDevicePhotos(model);
 }
 
 export async function loadDevicePhotosWithDb(
@@ -483,6 +491,7 @@ export async function loadDevicePhotosWithDb(
   if (deviceIds.length === 0) return result;
   const res = await db.query<DevicePhotoRow>(
     `SELECT p.device_id,
+            d.model AS device_model,
             p.installation_id,
             p.kind,
             p.media_type,
@@ -493,13 +502,17 @@ export async function loadDevicePhotosWithDb(
             p.uploaded_at,
             p.locked_at
        FROM device_installation_photos p
+       JOIN devices d ON d.id = p.device_id
        JOIN users u ON u.id = p.uploaded_by
       WHERE p.device_id = ANY($1::uuid[])`,
     [deviceIds],
   );
   for (const row of res.rows) {
-    const entry = result.get(row.device_id) ?? emptyPhotos();
-    entry[row.kind as DevicePhotoKind] = mapDevicePhotoMeta(row);
+    const model = row.device_model as DeviceModel;
+    const kind = row.kind as DevicePhotoKind;
+    if (!devicePhotoKindsForModel(model).includes(kind)) continue;
+    const entry = result.get(row.device_id) ?? emptyPhotos(model);
+    entry[kind] = mapDevicePhotoMeta(row);
     result.set(row.device_id, entry);
   }
   return result;
@@ -515,6 +528,7 @@ function mapInventoryItem(
     id: row.id,
     imei: row.imei,
     iccid: row.iccid,
+    model: row.model as DeviceModel,
     variant: (row.variant as DeviceVariant | null) ?? null,
     isActive: row.is_active,
     capture: mapCapture(row),
@@ -605,7 +619,7 @@ export async function listDevicesWithDb(
     mapInventoryItem(
       row,
       links.get(row.id) ?? null,
-      photos.get(row.id) ?? emptyPhotos(),
+      photos.get(row.id) ?? emptyPhotos(row.model as DeviceModel),
       now,
     ),
   );
@@ -678,15 +692,38 @@ export async function loadDeviceDetailWithDb(
     [deviceId],
   );
 
+  const posteriorRes = await db.query<PosteriorDefectRow>(
+    `SELECT d.id,
+            d.phase,
+            d.description,
+            d.correction,
+            d.status,
+            d.recorded_by,
+            rbu.full_name AS recorded_by_name,
+            d.recorded_at,
+            d.corrected_by,
+            cbu.full_name AS corrected_by_name,
+            d.corrected_at
+       FROM device_review_defects d
+       JOIN device_installations i ON i.id = d.installation_id
+       JOIN users rbu ON rbu.id = d.recorded_by
+       LEFT JOIN users cbu ON cbu.id = d.corrected_by
+      WHERE i.device_id = $1
+        AND d.phase = 'posterior'
+      ORDER BY d.recorded_at ASC, d.id ASC`,
+    [deviceId],
+  );
+
   const photos = await loadDevicePhotosWithDb(db, [deviceId]);
   const item = mapInventoryItem(
     row,
     activeLink,
-    photos.get(deviceId) ?? emptyPhotos(),
+    photos.get(deviceId) ?? emptyPhotos(row.model as DeviceModel),
     now,
   );
   return {
     ...item,
+    posteriorCorrections: posteriorRes.rows.map(mapPosteriorDefectRow),
     linksHistory: linksRes.rows.map(mapLinkRow),
     firmwareChanges: firmwareRes.rows.map((change) => ({
       id: change.id,
@@ -724,9 +761,40 @@ export async function loadInventoryItemWithDb(
   return mapInventoryItem(
     row,
     activeLink,
-    photos.get(deviceId) ?? emptyPhotos(),
+    photos.get(deviceId) ?? emptyPhotos(row.model as DeviceModel),
     now,
   );
+}
+
+interface PosteriorDefectRow {
+  id: string;
+  phase: string;
+  description: string;
+  correction: string | null;
+  status: string;
+  recorded_by: string;
+  recorded_by_name: string;
+  recorded_at: Date;
+  corrected_by: string | null;
+  corrected_by_name: string | null;
+  corrected_at: Date | null;
+}
+
+function mapPosteriorDefectRow(row: PosteriorDefectRow): DeviceReviewDefect {
+  return {
+    id: row.id,
+    phase: row.phase as DeviceReviewDefect['phase'],
+    description: row.description,
+    correction: row.correction,
+    status: row.status as DeviceReviewDefect['status'],
+    recordedBy: { id: row.recorded_by, fullName: row.recorded_by_name },
+    recordedAt: isoRequired(row.recorded_at),
+    correctedBy:
+      row.corrected_by !== null
+        ? { id: row.corrected_by, fullName: row.corrected_by_name ?? '' }
+        : null,
+    correctedAt: iso(row.corrected_at),
+  };
 }
 
 export type DeviceTransactionClient = PoolClient;

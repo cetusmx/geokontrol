@@ -5,6 +5,7 @@ import {
   TRACCAR_DUPLICATE_UNIQUE_ID,
   TRACCAR_NOT_CONFIGURED,
   deviceTraccarName,
+  type DeviceModel,
 } from '@geokontrol/core';
 import {
   TraccarHttpError,
@@ -45,6 +46,7 @@ export interface DevicesTraccarSyncResult {
 interface CandidateRow {
   device_id: string;
   imei: string;
+  model: string;
   status: string | null;
 }
 
@@ -205,7 +207,7 @@ export async function runDevicesTraccarSync(
       );
 
       const candidatesRes = await client.query<CandidateRow>(
-        `SELECT d.id AS device_id, d.imei, s.status
+        `SELECT d.id AS device_id, d.imei, d.model, s.status
            FROM devices d
            LEFT JOIN device_traccar_sync s ON s.device_id = d.id
           WHERE d.is_active = true
@@ -295,7 +297,7 @@ export async function runDevicesTraccarSync(
 
         try {
           await traccar.createDevice({
-            name: deviceTraccarName(candidate.imei),
+            name: deviceTraccarName(candidate.model as DeviceModel, candidate.imei),
             uniqueId: candidate.imei,
           });
           result.created += 1;

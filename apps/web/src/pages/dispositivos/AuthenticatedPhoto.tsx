@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import type { DevicePhotoKind, DevicePhotoMeta } from '@geokontrol/core';
 import { api } from '../../lib/api.js';
-import { formatDeviceTimestamp } from './format.js';
+import { formatDeviceTimestamp, photoKindLabel } from './format.js';
 
 interface AuthenticatedPhotoProps {
   deviceId: string;
@@ -36,7 +36,9 @@ export function AuthenticatedPhoto({ deviceId, imei, kind, meta }: Authenticated
   const [failed, setFailed] = useState(false);
   const [expanded, setExpanded] = useState(false);
   const [seq, setSeq] = useState(0);
-  const label = kind === 'montaje' ? 'montaje' : 'fusible';
+  const label = photoKindLabel(kind);
+  const missingText =
+    kind === 'conexion_obd' ? 'Sin foto de conexión OBD registrada.' : 'Sin foto registrada.';
 
   useEffect(() => {
     if (!meta) {
@@ -81,7 +83,7 @@ export function AuthenticatedPhoto({ deviceId, imei, kind, meta }: Authenticated
   if (!meta) {
     return (
       <div className="rounded-[8px] border border-dashed border-[var(--border)] bg-[var(--surface)] p-2.5 text-[12px] text-[var(--ink-muted)]">
-        Sin foto registrada.
+        {missingText}
       </div>
     );
   }
@@ -113,6 +115,7 @@ export function AuthenticatedPhoto({ deviceId, imei, kind, meta }: Authenticated
           <img
             src={url}
             alt={`Foto de ${label} del localizador ${imei}`}
+            data-photo-kind={kind}
             className={`rounded-[6px] border border-[var(--border)] object-cover ${
               expanded ? 'max-h-[280px] w-full' : 'h-[72px] w-[104px]'
             }`}

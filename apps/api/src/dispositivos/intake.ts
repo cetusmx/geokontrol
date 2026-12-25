@@ -10,6 +10,7 @@ import {
   type DeviceIntakeRowRequest,
   type DeviceIntakeRowResult,
   type DeviceIntakeRowStatus,
+  type DeviceModel,
   type DeviceSimStatus,
   type DeviceUnitRef,
 } from '@geokontrol/core';
@@ -20,6 +21,8 @@ const REASON_TEXT: Record<DeviceIntakeReasonCode, string> = {
   IMEI_INVALID: 'IMEI inválido: revisa la etiqueta y vuelve a escanear.',
   ICCID_INVALID: 'ICCID inválido: revisa la SIM y vuelve a escanear.',
   MANUAL_CAPTURE_UNCONFIRMED: 'Captura manual sin confirmación explícita.',
+  MODEL_NOT_CONFIRMED: 'Falta confirmar el modelo del localizador (FMC130 o FMC003).',
+  MODEL_UNKNOWN: 'Modelo desconocido: solo se admiten FMC130 o FMC003; no se instala.',
   VARIANT_NOT_MCIB0: 'Variante incorrecta: el equipo no es MCIB0 y no se instala.',
   VARIANT_NOT_CONFIRMED: 'Falta confirmar la variante MCIB0.',
   LABEL_NOT_CONFIRMED: 'Falta confirmar que el IMEI escaneado coincide con la etiqueta.',
@@ -40,6 +43,8 @@ export interface NormalizedIntakeRow {
   manualException: boolean;
   manualConfirmed: boolean;
   rawManualConfirmation: boolean;
+  model: DeviceModel | null;
+  rawModel: string | null;
   variantConfirmed: 'MCIB0' | 'otra' | null;
   labelConfirmed: boolean;
   firmware: string | null;
@@ -61,6 +66,9 @@ export function normalizeIntakeRow(row: DeviceIntakeRowRequest): NormalizedIntak
   const iccidSource = row.iccidCaptureSource;
   const manualException = imeiSource === 'manual' || iccidSource === 'manual';
   const rawManualConfirmation = row.manualConfirmation === true;
+  const rawModel = typeof row.model === 'string' ? row.model.trim() : null;
+  const model: DeviceModel | null =
+    rawModel === 'FMC130' || rawModel === 'FMC003' ? rawModel : null;
   const variantConfirmed = row.variantConfirmed ?? null;
   const labelConfirmed = row.labelConfirmed === true;
   const firmware = row.firmware?.trim() ? row.firmware.trim() : null;
@@ -71,6 +79,8 @@ export function normalizeIntakeRow(row: DeviceIntakeRowRequest): NormalizedIntak
   if (!DEVICE_IMEI_PATTERN.test(imei)) staticReason = 'IMEI_INVALID';
   else if (!DEVICE_ICCID_PATTERN.test(iccid)) staticReason = 'ICCID_INVALID';
   else if (manualException && !rawManualConfirmation) staticReason = 'MANUAL_CAPTURE_UNCONFIRMED';
+  else if (rawModel === null || rawModel === '') staticReason = 'MODEL_NOT_CONFIRMED';
+  else if (model === null) staticReason = 'MODEL_UNKNOWN';
   else if (variantConfirmed === 'otra') staticReason = 'VARIANT_NOT_MCIB0';
   else if (variantConfirmed !== 'MCIB0') staticReason = 'VARIANT_NOT_CONFIRMED';
   else if (!labelConfirmed) staticReason = 'LABEL_NOT_CONFIRMED';
@@ -85,6 +95,8 @@ export function normalizeIntakeRow(row: DeviceIntakeRowRequest): NormalizedIntak
     manualException,
     manualConfirmed: manualException ? rawManualConfirmation : false,
     rawManualConfirmation: manualException ? rawManualConfirmation : false,
+    model,
+    rawModel,
     variantConfirmed,
     labelConfirmed,
     firmware,
@@ -128,6 +140,7 @@ function makeResult(
     rowIndex,
     imei: normalized.imei,
     iccid: normalized.iccid,
+    model: normalized.model,
     status,
     reasonCode,
     reasonText,
@@ -271,14 +284,14 @@ async function processRow(
   const simStatus = normalized.simStatus!;
   const inserted = await client.query<{ id: string }>(
     `INSERT INTO devices (
-       imei, unit_id, is_active, iccid, variant, firmware,
+       imei, unit_id, is_active, iccid, model, variant, firmware,
        firmware_recorded_by, firmware_recorded_at, sim_status,
        sim_status_updated_by, sim_status_updated_at,
        imei_capture_source, iccid_capture_source, manual_exception,
        manual_exception_confirmed_at, label_confirmed, registered_by
      )
      VALUES (
-       $1, $2, true, $3, 'MCIB0', $4,
+       $1, $2, true, $3, $11, 'MCIB0', $4,
        $5, now(), $6,
        $5, now(),
        $7, $8, $9,
@@ -296,6 +309,7 @@ async function processRow(
       normalized.iccidSource,
       normalized.manualException,
       normalized.labelConfirmed,
+      normalized.model,
     ],
   );
   const deviceId = inserted.rows[0]!.id;
@@ -449,14 +463,14 @@ export async function createIntakeBatch(
       await client.query(
         `INSERT INTO device_intake_rows (
            batch_id, row_index, imei, iccid, imei_capture_source,
-           iccid_capture_source, manual_confirmed, variant_confirmed,
+           iccid_capture_source, manual_confirmed, model, variant_confirmed,
            label_confirmed, firmware, sim_status, unit_id, status,
            reason_code, reason_text, device_id
          ) VALUES (
            $1, $2, $3, $4, $5,
-           $6, $7, $8,
-           $9, $10, $11, $12, $13,
-           $14, $15, $16
+           $6, $7, $8, $9,
+           $10, $11, $12, $13, $14,
+           $15, $16, $17
          )`,
         [
           batch.id,
@@ -466,6 +480,7 @@ export async function createIntakeBatch(
           normalized.imeiSource,
           normalized.iccidSource,
           normalized.manualConfirmed,
+          outcome.result.status === 'rechazada' ? null : normalized.model,
           normalized.variantConfirmed,
           normalized.labelConfirmed,
           normalized.firmware,

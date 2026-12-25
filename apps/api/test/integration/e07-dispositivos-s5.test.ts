@@ -74,6 +74,7 @@ describe.skipIf(!TEST_DB_URL)(
         imeiCaptureSource: 'escaneo',
         iccidCaptureSource: 'escaneo',
         manualConfirmation: false,
+        model: 'FMC130',
         variantConfirmed: 'MCIB0',
         labelConfirmed: true,
         firmware: '03.27.07.Rev.00',
@@ -445,17 +446,17 @@ describe.skipIf(!TEST_DB_URL)(
         {
           method: 'POST',
           path: '/api/devices',
-          body: { name: `Localizador ${deviceA.imei}`, uniqueId: deviceA.imei },
+          body: { name: `FMC130 ${deviceA.imei}`, uniqueId: deviceA.imei },
         },
         {
           method: 'POST',
           path: '/api/devices',
-          body: { name: `Localizador ${deviceC.imei}`, uniqueId: deviceC.imei },
+          body: { name: `FMC130 ${deviceC.imei}`, uniqueId: deviceC.imei },
         },
         {
           method: 'POST',
           path: '/api/devices',
-          body: { name: `Localizador ${deviceG.imei}`, uniqueId: deviceG.imei },
+          body: { name: `FMC130 ${deviceG.imei}`, uniqueId: deviceG.imei },
         },
       ]);
       expect(calls.filter((call) => call.method === 'GET')).toHaveLength(3);

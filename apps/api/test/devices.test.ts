@@ -9,10 +9,12 @@ import {
 } from '@geokontrol/core';
 import {
   VERIFICATION_CAUSES,
+  VERIFICATION_CAUSES_FMC003,
   evaluateVerification,
   type VerificationEvaluationInput,
 } from '../src/dispositivos/evaluation.js';
 import { normalizeIntakeRow } from '../src/dispositivos/intake.js';
+import { missingSignatureFields } from '../src/dispositivos/verification.js';
 
 function baseRow(overrides: Partial<DeviceIntakeRowRequest> = {}): DeviceIntakeRowRequest {
   return {
@@ -21,6 +23,7 @@ function baseRow(overrides: Partial<DeviceIntakeRowRequest> = {}): DeviceIntakeR
     imeiCaptureSource: 'escaneo',
     iccidCaptureSource: 'escaneo',
     manualConfirmation: false,
+    model: 'FMC130',
     variantConfirmed: 'MCIB0',
     labelConfirmed: true,
     firmware: '03.27.07.Rev.00',
@@ -45,6 +48,41 @@ describe('E07-S1 Dispositivos — validación de dominio y contrato', () => {
     expect(ERROR_CODES.DEVICE_UNIT_NOT_ACTIVE).toBe('DEVICE_UNIT_NOT_ACTIVE');
     expect(ERROR_CODES.DEVICE_NOT_LINKED).toBe('DEVICE_NOT_LINKED');
     expect(ERROR_CODES.DEVICE_INACTIVE).toBe('DEVICE_INACTIVE');
+    expect(ERROR_CODES.DEVICE_PHOTO_KIND_NOT_FOR_MODEL).toBe('DEVICE_PHOTO_KIND_NOT_FOR_MODEL');
+  });
+
+  it('requires and validates FMC130/FMC003 per row before variant MCIB0 in both models', () => {
+    const fmc130 = normalizeIntakeRow(baseRow());
+    expect(fmc130.staticReason).toBeNull();
+    expect(fmc130.model).toBe('FMC130');
+    const fmc003 = normalizeIntakeRow(baseRow({ model: 'FMC003' }));
+    expect(fmc003.staticReason).toBeNull();
+    expect(fmc003.model).toBe('FMC003');
+    expect(normalizeIntakeRow(baseRow({ model: null })).staticReason).toBe('MODEL_NOT_CONFIRMED');
+    expect(normalizeIntakeRow(baseRow({ model: '   ' })).staticReason).toBe('MODEL_NOT_CONFIRMED');
+    const missing = normalizeIntakeRow({
+      imei: '356938035643809',
+      iccid: '8952140000000012345',
+      imeiCaptureSource: 'escaneo',
+      iccidCaptureSource: 'escaneo',
+      manualConfirmation: false,
+      variantConfirmed: 'MCIB0',
+      labelConfirmed: true,
+      firmware: '03.27.07.Rev.00',
+      simStatus: 'activa',
+      unitId: null,
+    });
+    expect(missing.staticReason).toBe('MODEL_NOT_CONFIRMED');
+    expect(missing.model).toBeNull();
+    const unknown = normalizeIntakeRow(baseRow({ model: 'FMC999' }));
+    expect(unknown.staticReason).toBe('MODEL_UNKNOWN');
+    expect(unknown.model).toBeNull();
+    expect(normalizeIntakeRow(baseRow({ model: 'FMC003', variantConfirmed: 'otra' })).staticReason).toBe(
+      'VARIANT_NOT_MCIB0',
+    );
+    expect(normalizeIntakeRow(baseRow({ model: 'FMC003', variantConfirmed: null })).staticReason).toBe(
+      'VARIANT_NOT_CONFIRMED',
+    );
   });
 
   it('normalizes valid scanned and manual rows', () => {
@@ -326,6 +364,107 @@ describe('E07-S2 evaluación determinista de verificación en sitio', () => {
 
     const pending = evaluateVerification(evaluationInput({ draft: null }))[3]!;
     expect(pending.status).toBe('pendiente');
+  });
+
+  it('evalúa FMC003 con los mismos cinco pasos y causas del anexo 10.5', () => {
+    const ok = evaluateVerification(evaluationInput({ deviceModel: 'FMC003' }));
+    expect(ok.map((step) => step.step)).toEqual([1, 2, 3, 4, 5]);
+    expect(ok.every((step) => step.status === 'aprobado')).toBe(true);
+
+    const noReport = evaluateVerification(
+      evaluationInput({
+        deviceModel: 'FMC003',
+        lastSeenAt: null,
+        hasPriorReport: false,
+      }),
+    )[0]!;
+    expect(noReport.status).toBe('fallido');
+    expect(noReport.probableCause).toBe(VERIFICATION_CAUSES_FMC003.noConnection);
+
+    const stale = evaluateVerification(
+      evaluationInput({
+        deviceModel: 'FMC003',
+        lastSeenAt: new Date(NOW.getTime() - 121_000),
+        hasPriorReport: true,
+      }),
+    )[0]!;
+    expect(stale.status).toBe('fallido');
+    expect(stale.probableCause).toBe(VERIFICATION_CAUSES_FMC003.intermittentDisconnection);
+
+    const voltage = evaluateVerification(
+      evaluationInput({
+        deviceModel: 'FMC003',
+        draft: { ...DRAFT, voltageOffV: 10.8 },
+      }),
+    )[2]!;
+    expect(voltage.status).toBe('fallido');
+    expect(voltage.probableCause).toBe(VERIFICATION_CAUSES_FMC003.voltageIssue);
+
+    const noChange = evaluateVerification(
+      evaluationInput({ deviceModel: 'FMC003', ignitionPoints: [] }),
+    )[3]!;
+    expect(noChange.status).toBe('fallido');
+    expect(noChange.probableCause).toBe(VERIFICATION_CAUSES_FMC003.ignitionNoChange);
+
+    const beforeStart = evaluateVerification(
+      evaluationInput({
+        deviceModel: 'FMC003',
+        ignitionPoints: [
+          { originTime: new Date('2026-12-17T16:10:00.000Z'), ignition: true },
+          { originTime: new Date('2026-12-17T16:09:00.000Z'), ignition: false },
+        ],
+      }),
+    )[3]!;
+    expect(beforeStart.status).toBe('fallido');
+    expect(beforeStart.probableCause).toBe(
+      VERIFICATION_CAUSES_FMC003.ignitionInvertedOrAlwaysOn,
+    );
+    expect(evaluateVerification(evaluationInput({ deviceModel: 'FMC003' }))).toHaveLength(5);
+  });
+
+  it('computes fields.missing tokens per model and keeps voltage/ignition blocking', () => {
+    const baseSteps = evaluateVerification(evaluationInput({ deviceModel: 'FMC003' }));
+    const missingFmc003 = missingSignatureFields(
+      baseSteps,
+      { montaje: null, conexion_obd: null },
+      null,
+      'FMC003',
+    );
+    expect(missingFmc003).toContain('foto_montaje');
+    expect(missingFmc003).toContain('foto_conexion_obd');
+    expect(missingFmc003).not.toContain('foto_fusible');
+
+    const missingFmc130 = missingSignatureFields(
+      baseSteps,
+      { montaje: null, fusible: null },
+      null,
+      'FMC130',
+    );
+    expect(missingFmc130).toContain('foto_montaje');
+    expect(missingFmc130).toContain('foto_fusible');
+    expect(missingFmc130).not.toContain('foto_conexion_obd');
+
+    const failedVoltage = evaluateVerification(
+      evaluationInput({
+        deviceModel: 'FMC003',
+        draft: { ...DRAFT, voltageOffV: 10.8 },
+      }),
+    );
+    expect(missingSignatureFields(failedVoltage, { montaje: null, conexion_obd: null }, null, 'FMC003')).toContain(
+      'paso_3',
+    );
+    const failedIgnition = evaluateVerification(
+      evaluationInput({ deviceModel: 'FMC003', ignitionPoints: [] }),
+    );
+    expect(missingSignatureFields(failedIgnition, { montaje: null, conexion_obd: null }, null, 'FMC003')).toContain(
+      'paso_4',
+    );
+    const serialized = JSON.stringify(evaluateVerification(evaluationInput({ deviceModel: 'FMC003' })));
+    for (const forbidden of ['ignitionSource', 'obdEnabled', 'voltageThreshold', 'odometer', 'fuelObd']) {
+      expect(serialized).not.toContain(forbidden);
+    }
+    expect(VERIFICATION_CAUSES_FMC003.noFix).toBe(VERIFICATION_CAUSES.noFix);
+    expect(VERIFICATION_CAUSES_FMC003.clockSkew).toBe(VERIFICATION_CAUSES.clockSkew);
   });
 
   it('evalúa el paso 5 por unidad, jornada local y reloj UTC ±300 s', () => {

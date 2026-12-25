@@ -3,11 +3,13 @@ import {
   DEVICE_VERIFY_STEP5_CLOCK_TOLERANCE_SECONDS,
   DEVICE_VOLTAGE_RANGES,
   isVoltageInRange,
+  type DeviceModel,
   type DeviceReadingSource,
   type DeviceVerificationStep,
 } from '@geokontrol/core';
 import { haversineMeters } from '@geokontrol/telemetry';
 
+/** Hoja de instalación sección 6 (FMC130). */
 export const VERIFICATION_CAUSES = {
   noConnection: 'No aparece en Traccar: APN o puerto mal; SIM sin datos.',
   noFix: 'Aparece sin fix: montaje bajo metal o antena tapada.',
@@ -16,6 +18,28 @@ export const VERIFICATION_CAUSES = {
   clockSkew: 'Hora corrida: zona horaria local en el equipo.',
   duplicatePoints: 'Puntos duplicados: no es del equipo: revisar la llave de ingesta.',
 } as const;
+
+export const VERIFICATION_CAUSES_FMC130 = VERIFICATION_CAUSES;
+
+/** Hoja de instalación anexo 10.5 (FMC003). */
+export const VERIFICATION_CAUSES_FMC003 = {
+  noConnection: 'No aparece en Traccar: APN o puerto mal; SIM sin datos.',
+  intermittentDisconnection:
+    'Desconexión intermitente: puerto OBD-II no conmutado o conector sin asegurar; revisar sujeción y riesgo de desconexión.',
+  noFix: 'Aparece sin fix: montaje bajo metal o antena tapada.',
+  voltageIssue:
+    'Voltaje en 0 o fuera de rango: conector OBD-II flojo o desconectado; puerto sin alimentación.',
+  ignitionNoChange:
+    'Ignición no cambia: fuente de ignición mal configurada: umbral de voltaje 12/24 V o RPM por OBD.',
+  ignitionInvertedOrAlwaysOn:
+    'Ignición invertida o siempre encendida: umbral de voltaje o condición de RPM mal ajustados.',
+  clockSkew: 'Hora corrida: zona horaria local en el equipo.',
+  duplicatePoints: 'Puntos duplicados: no es del equipo: revisar la llave de ingesta.',
+} as const;
+
+function modelCauses(model: DeviceModel) {
+  return model === 'FMC003' ? VERIFICATION_CAUSES_FMC003 : VERIFICATION_CAUSES_FMC130;
+}
 
 export interface VerificationCenter {
   lat: number;
@@ -53,6 +77,10 @@ export interface VerificationPoint {
 
 export interface VerificationEvaluationInput {
   now: Date;
+  /** Modelo del localizador; los cinco pasos y su lógica son iguales, solo cambian causas. */
+  deviceModel?: DeviceModel;
+  /** True si el localizador ya tuvo algún reporte/punto previo (FMC003). */
+  hasPriorReport?: boolean;
   cityRadiusKm: number;
   center: VerificationCenter | null;
   lastSeenAt: Date | null;
@@ -74,24 +102,33 @@ function secondsBetween(now: Date, then: Date): number {
 }
 
 function evaluateLastConnection(
-  now: Date,
-  lastSeenAt: Date | null,
+  input: VerificationEvaluationInput,
 ): DeviceVerificationStep {
+  const { now, lastSeenAt, deviceModel = 'FMC130', hasPriorReport = false } = input;
+  const causes = modelCauses(deviceModel);
   const maxAgeSeconds = DEVICE_VERIFY_LAST_SEEN_MAX_AGE_SECONDS;
   if (lastSeenAt === null) {
+    const cause =
+      deviceModel === 'FMC003' && hasPriorReport
+        ? VERIFICATION_CAUSES_FMC003.intermittentDisconnection
+        : causes.noConnection;
     return {
       step: 1,
       key: 'ultima_conexion',
       title: 'Última conexión menor a 2 minutos',
       status: 'fallido',
       measured: { lastSeenAt: null, ageSeconds: null, maxAgeSeconds, serverTime: now.toISOString() },
-      probableCause: VERIFICATION_CAUSES.noConnection,
+      probableCause: cause,
       message: 'Sin conexión registrada del localizador.',
     };
   }
   const ageSeconds = secondsBetween(now, lastSeenAt);
   const diffMs = now.getTime() - lastSeenAt.getTime();
   const approved = diffMs < maxAgeSeconds * 1000;
+  const failedCause =
+    deviceModel === 'FMC003'
+      ? VERIFICATION_CAUSES_FMC003.intermittentDisconnection
+      : causes.noConnection;
   return {
     step: 1,
     key: 'ultima_conexion',
@@ -103,7 +140,7 @@ function evaluateLastConnection(
       maxAgeSeconds,
       serverTime: now.toISOString(),
     },
-    probableCause: approved ? null : VERIFICATION_CAUSES.noConnection,
+    probableCause: approved ? null : failedCause,
     message: approved
       ? `Última conexión hace ${ageSeconds} s; regla: menos de 2 minutos respecto de la hora del servidor.`
       : `Última conexión hace ${ageSeconds} s; debe ser menor a 2 minutos respecto de la hora del servidor.`,
@@ -113,7 +150,8 @@ function evaluateLastConnection(
 function evaluateFixAndRadius(
   input: VerificationEvaluationInput,
 ): DeviceVerificationStep {
-  const { lastValidFix, center, cityRadiusKm } = input;
+  const { lastValidFix, center, cityRadiusKm, deviceModel = 'FMC130' } = input;
+  const causes = modelCauses(deviceModel);
   const base = {
     step: 2 as const,
     key: 'fix_y_radio' as const,
@@ -124,7 +162,7 @@ function evaluateFixAndRadius(
       ...base,
       status: 'fallido',
       measured: { fix: null, center, radiusKm: cityRadiusKm },
-      probableCause: VERIFICATION_CAUSES.noFix,
+      probableCause: causes.noFix,
       message: 'Sin fix válido.',
     };
   }
@@ -168,7 +206,10 @@ function evaluateFixAndRadius(
   };
 }
 
-function evaluateVoltage(draft: VerificationDraftFacts | null): DeviceVerificationStep {
+function evaluateVoltage(
+  draft: VerificationDraftFacts | null,
+  deviceModel: DeviceModel,
+): DeviceVerificationStep {
   const base = {
     step: 3 as const,
     key: 'voltaje' as const,
@@ -256,7 +297,10 @@ function evaluateVoltage(draft: VerificationDraftFacts | null): DeviceVerificati
       ...base,
       status: 'fallido',
       measured,
-      probableCause: VERIFICATION_CAUSES.voltageZero,
+      probableCause:
+        deviceModel === 'FMC003'
+          ? VERIFICATION_CAUSES_FMC003.voltageIssue
+          : VERIFICATION_CAUSES_FMC130.voltageZero,
       message: `Lectura fuera de rango: ${bad.toFixed(1)} V.`,
     };
   }
@@ -279,6 +323,7 @@ function evaluateVoltage(draft: VerificationDraftFacts | null): DeviceVerificati
 }
 
 function evaluateIgnition(input: VerificationEvaluationInput): DeviceVerificationStep {
+  const deviceModel = input.deviceModel ?? 'FMC130';
   const base = {
     step: 4 as const,
     key: 'ignicion' as const,
@@ -328,7 +373,10 @@ function evaluateIgnition(input: VerificationEvaluationInput): DeviceVerificatio
       ...base,
       status: 'fallido',
       measured,
-      probableCause: VERIFICATION_CAUSES.ignitionInverted,
+      probableCause:
+        deviceModel === 'FMC003'
+          ? VERIFICATION_CAUSES_FMC003.ignitionNoChange
+          : VERIFICATION_CAUSES_FMC130.ignitionInverted,
       message: 'Aún no se recibe un cambio de ignición posterior al inicio de la verificación.',
     };
   }
@@ -337,7 +385,11 @@ function evaluateIgnition(input: VerificationEvaluationInput): DeviceVerificatio
     ...base,
     status: approved ? 'aprobado' : 'fallido',
     measured,
-    probableCause: approved ? null : VERIFICATION_CAUSES.ignitionInverted,
+    probableCause: approved
+      ? null
+      : deviceModel === 'FMC003'
+        ? VERIFICATION_CAUSES_FMC003.ignitionInvertedOrAlwaysOn
+        : VERIFICATION_CAUSES_FMC130.ignitionInverted,
     message: approved
       ? `Ignición actual: ${transition.previousIgnition ? 'encendida' : 'apagada'} → ${transition.ignition ? 'encendida' : 'apagada'} · último cambio ${transition.originTime.toISOString()}.`
       : 'El último cambio de ignición es anterior al inicio de la verificación.',
@@ -345,6 +397,7 @@ function evaluateIgnition(input: VerificationEvaluationInput): DeviceVerificatio
 }
 
 function evaluateLinkedPoint(input: VerificationEvaluationInput): DeviceVerificationStep {
+  const causes = modelCauses(input.deviceModel ?? 'FMC130');
   const base = {
     step: 5 as const,
     key: 'punto_vinculado' as const,
@@ -405,7 +458,7 @@ function evaluateLinkedPoint(input: VerificationEvaluationInput): DeviceVerifica
       ...base,
       status: 'fallido',
       measured,
-      probableCause: VERIFICATION_CAUSES.duplicatePoints,
+      probableCause: causes.duplicatePoints,
       message: 'El punto pertenece a una unidad distinta de la unidad vinculada.',
     };
   }
@@ -414,7 +467,7 @@ function evaluateLinkedPoint(input: VerificationEvaluationInput): DeviceVerifica
       ...base,
       status: 'fallido',
       measured,
-      probableCause: VERIFICATION_CAUSES.clockSkew,
+      probableCause: causes.clockSkew,
       message: 'La hora de origen del punto no coincide con la hora UTC del servidor dentro de la tolerancia.',
     };
   }
@@ -434,9 +487,9 @@ function evaluateLinkedPoint(input: VerificationEvaluationInput): DeviceVerifica
  */
 export function evaluateVerification(input: VerificationEvaluationInput): DeviceVerificationStep[] {
   return [
-    evaluateLastConnection(input.now, input.lastSeenAt),
+    evaluateLastConnection(input),
     evaluateFixAndRadius(input),
-    evaluateVoltage(input.draft),
+    evaluateVoltage(input.draft, input.deviceModel ?? 'FMC130'),
     evaluateIgnition(input),
     evaluateLinkedPoint(input),
   ];

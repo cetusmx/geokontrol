@@ -83,6 +83,14 @@ export async function listEligibleDeviceTrips(
              WHERE r.trip_id = t.id
                AND r.is_current = true
           )
+          AND EXISTS (
+            SELECT 1
+              FROM device_links l
+              JOIN devices d ON d.id = l.device_id
+             WHERE l.unit_id = t.unit_id
+               AND l.unlinked_at IS NULL
+               AND d.model = 'FMC130'
+          )
         ORDER BY t.closed_at DESC, t.trip_number DESC
         LIMIT $1`,
       [limit],
@@ -227,6 +235,7 @@ interface FixtureTripRow {
   rule_version: number | string | null;
   evaluated_at: Date | null;
   frozen_at: Date | null;
+  unit_has_fmc130: boolean;
 }
 
 interface FixtureRouteRow {
@@ -348,7 +357,15 @@ export async function exportDeviceFixture(
               v.threshold,
               v.rule_version,
               v.evaluated_at,
-              v.frozen_at
+              v.frozen_at,
+              EXISTS (
+                SELECT 1
+                  FROM device_links l
+                  JOIN devices d ON d.id = l.device_id
+                 WHERE l.unit_id = t.unit_id
+                   AND l.unlinked_at IS NULL
+                   AND d.model = 'FMC130'
+              ) AS unit_has_fmc130
          FROM trips t
          JOIN units u ON u.id = t.unit_id
          LEFT JOIN trip_verdicts v ON v.trip_id = t.id
@@ -358,6 +375,11 @@ export async function exportDeviceFixture(
     const trip = tripRes.rows[0];
     if (!trip) {
       throw new AppError(404, ERROR_CODES.TRIP_NOT_FOUND, 'Viaje no encontrado.');
+    }
+    if (!trip.unit_has_fmc130) {
+      throw notEligibleError(
+        'El viaje pertenece a una unidad sin localizador FMC130 vigente; la captura de traza real es solo FMC130.',
+      );
     }
     if (trip.status !== 'cerrado' || trip.verdict !== 'completo') {
       throw notEligibleError(

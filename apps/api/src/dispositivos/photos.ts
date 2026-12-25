@@ -2,7 +2,10 @@ import type { Pool } from 'pg';
 import {
   AppError,
   ERROR_CODES,
+  devicePhotoKindsForModel,
+  isDevicePhotoKindForModel,
   type AuthUser,
+  type DeviceModel,
   type DevicePhotoKind,
   type DevicePhotoMeta,
   type DevicePhotoMediaType,
@@ -13,6 +16,15 @@ import { isoRequired } from './shared.js';
 
 function photoMetaUrl(deviceId: string, kind: DevicePhotoKind): string {
   return `/api/v1/devices/${deviceId}/photos/${kind}`;
+}
+
+function photoKindNotForModelError(kind: DevicePhotoKind, model: DeviceModel): AppError {
+  const allowed = devicePhotoKindsForModel(model).join(' + ');
+  return new AppError(
+    409,
+    ERROR_CODES.DEVICE_PHOTO_KIND_NOT_FOR_MODEL,
+    `El tipo de foto ${kind} no corresponde al modelo ${model}; usa ${allowed}.`,
+  );
 }
 
 interface PhotoRow {
@@ -62,10 +74,11 @@ export async function storeDevicePhoto(
   return withTransaction(pool, async (client) => {
     const deviceRes = await client.query<{
       id: string;
+      model: string;
       is_active: boolean;
       unit_id: string | null;
     }>(
-      `SELECT id, is_active, unit_id FROM devices WHERE id = $1 FOR UPDATE`,
+      `SELECT id, model, is_active, unit_id FROM devices WHERE id = $1 FOR UPDATE`,
       [deviceId],
     );
     const device = deviceRes.rows[0];
@@ -74,6 +87,9 @@ export async function storeDevicePhoto(
     }
     if (!device.is_active) {
       throw new AppError(409, ERROR_CODES.DEVICE_INACTIVE, 'El localizador está inactivo.');
+    }
+    if (!isDevicePhotoKindForModel(kind, device.model as DeviceModel)) {
+      throw photoKindNotForModelError(kind, device.model as DeviceModel);
     }
     if (device.unit_id === null) {
       throw new AppError(
@@ -196,11 +212,13 @@ export async function loadDevicePhotoBinary(
 ): Promise<{ mediaType: string; content: Buffer; byteSize: number }> {
   const res = await pool.query<{
     device_exists: string | null;
+    device_model: string | null;
     media_type: string | null;
     content: Buffer | null;
     byte_size: number | null;
   }>(
     `SELECT d.id AS device_exists,
+            d.model AS device_model,
             p.media_type,
             p.content,
             p.byte_size
@@ -213,6 +231,9 @@ export async function loadDevicePhotoBinary(
   const row = res.rows[0];
   if (!row || row.device_exists === null) {
     throw new AppError(404, ERROR_CODES.DEVICE_NOT_FOUND, 'Localizador no encontrado.');
+  }
+  if (!isDevicePhotoKindForModel(kind, row.device_model as DeviceModel)) {
+    throw photoKindNotForModelError(kind, row.device_model as DeviceModel);
   }
   if (!row.media_type || !row.content || row.byte_size === null) {
     throw new AppError(404, ERROR_CODES.DEVICE_PHOTO_NOT_FOUND, 'Sin fotografía registrada.');

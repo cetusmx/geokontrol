@@ -12,6 +12,7 @@ import { BatchIntakePanel } from './BatchIntakePanel.js';
 import { DeviceHealthDrawer } from './DeviceHealthDrawer.js';
 import {
   DEVICES_HEALTH_REFRESH_MS,
+  deviceModelValue,
   formatAge,
   formatDeviceDate,
   formatDeviceTimestamp,
@@ -582,7 +583,8 @@ export function InventoryPanel({ canWrite }: InventoryPanelProps) {
               <>
                 <h3 className="m-0 text-[15px] font-bold">Sin localizadores registrados.</h3>
                 <p className="mt-1 mb-2 text-[13px] text-[var(--ink-muted)]">
-                  Registra el primer lote de FMC130 MCIB0 escaneando IMEI e ICCID.
+                  Registra el primer lote de localizadores FMC130 o FMC003 MCIB0 escaneando IMEI e
+                  ICCID; confirma el modelo, la variante MCIB0 y la etiqueta por fila.
                 </p>
                 {canWrite && (
                   <button
@@ -647,7 +649,9 @@ export function InventoryPanel({ canWrite }: InventoryPanelProps) {
                       <td className="py-2 pr-2">
                         <div className="font-mono font-semibold">{item.imei}</div>
                         <div className="mt-0.5 flex flex-wrap items-center gap-1 text-[11px] text-[var(--ink-muted)]">
-                          <span>{item.variant ?? 'MCIB0'}</span>
+                          <span>
+                            {deviceModelValue(item.model)} · {item.variant ?? 'MCIB0'}
+                          </span>
                           {!item.isActive && <span>inactivo</span>}
                           {item.capture.manualException && (
                             <span className={`rounded-full px-1.5 py-0.5 font-bold ${pillClass('warn')}`}>

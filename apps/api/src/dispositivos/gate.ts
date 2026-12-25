@@ -252,10 +252,13 @@ export async function loadGateWithDb(
          SELECT DISTINCT ON (l.unit_id)
                 l.unit_id,
                 l.linked_at AS first_linked_at,
-                l.id
+                l.id,
+                l.device_id
            FROM device_links l
           ORDER BY l.unit_id, l.linked_at ASC, l.id ASC
        ) c
+       JOIN devices d ON d.id = c.device_id
+      WHERE d.model = 'FMC130'
       ORDER BY c.first_linked_at ASC, c.id ASC
       LIMIT $1`,
     [DEVICE_GATE_PHASE1_COHORT_SIZE],
@@ -280,6 +283,7 @@ export async function loadGateWithDb(
          JOIN devices d ON d.id = l.device_id AND d.is_active = true
          JOIN unit_reporting r ON r.unit_id = l.unit_id
         WHERE l.unlinked_at IS NULL
+          AND d.model = 'FMC130'
           AND l.unit_id = ANY($1::uuid[])
           AND r.last_seen_at >= $2::timestamptz`,
       [cohortUnitIds, new Date(now.getTime() - 24 * 60 * 60 * 1000)],
@@ -318,7 +322,9 @@ export async function loadGateWithDb(
               )::int AS corrected_units
          FROM device_reviews r
          JOIN device_installations i ON i.id = r.installation_id
-        WHERE i.unit_id = ANY($1::uuid[])`,
+         JOIN devices d ON d.id = i.device_id
+        WHERE i.unit_id = ANY($1::uuid[])
+          AND d.model = 'FMC130'`,
       [cohortUnitIds],
     );
     defectsCounts = defectsRes.rows[0] ?? defectsCounts;

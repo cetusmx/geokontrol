@@ -73,6 +73,7 @@ function makeItem(overrides: Partial<DeviceInventoryItem> = {}): DeviceInventory
     id: DEVICE_ID,
     imei: '356938035643809',
     iccid: '8952140000000012345',
+    model: 'FMC130',
     variant: 'MCIB0',
     isActive: true,
     capture: {
@@ -138,6 +139,7 @@ function makeDetail(item: DeviceInventoryItem) {
     linksHistory: item.link ? [item.link] : [],
     firmwareChanges: [],
     simChanges: [],
+    posteriorCorrections: [],
   };
 }
 
@@ -191,7 +193,7 @@ function makeSteps(): DeviceVerificationStep[] {
   ];
 }
 
-function makePhotoMeta(kind: 'montaje' | 'fusible'): DevicePhotoMeta {
+function makePhotoMeta(kind: 'montaje' | 'fusible' | 'conexion_obd'): DevicePhotoMeta {
   return {
     deviceId: DEVICE_ID,
     installationId: '01950000-0000-7000-8000-000000005001',

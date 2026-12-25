@@ -2190,6 +2190,10 @@ export type UpdateTrackingSettingsRequest = z.infer<typeof UpdateTrackingSetting
  * Dispositivos (E07-S1: alta por lote, vínculo y repuesto)
  * ------------------------------------------------------------------ */
 
+export const DEVICE_MODELS = ['FMC130', 'FMC003'] as const;
+export type DeviceModel = (typeof DEVICE_MODELS)[number];
+export const DeviceModelSchema = z.enum(DEVICE_MODELS);
+
 export const DEVICE_VARIANTS = ['MCIB0'] as const;
 export type DeviceVariant = (typeof DEVICE_VARIANTS)[number];
 export const DeviceVariantSchema = z.enum(DEVICE_VARIANTS);
@@ -2214,6 +2218,8 @@ export const DEVICE_INTAKE_REASON_CODES = [
   'IMEI_INVALID',
   'ICCID_INVALID',
   'MANUAL_CAPTURE_UNCONFIRMED',
+  'MODEL_NOT_CONFIRMED',
+  'MODEL_UNKNOWN',
   'VARIANT_NOT_MCIB0',
   'VARIANT_NOT_CONFIRMED',
   'LABEL_NOT_CONFIRMED',
@@ -2256,9 +2262,30 @@ export const DEVICE_VERIFICATION_STATUSES = [
 export type DeviceVerificationStatus = (typeof DEVICE_VERIFICATION_STATUSES)[number];
 export const DeviceVerificationStatusSchema = z.enum(DEVICE_VERIFICATION_STATUSES);
 
-export const DEVICE_PHOTO_KINDS = ['montaje', 'fusible'] as const;
+export const DEVICE_PHOTO_KINDS = ['montaje', 'fusible', 'conexion_obd'] as const;
 export type DevicePhotoKind = (typeof DEVICE_PHOTO_KINDS)[number];
 export const DevicePhotoKindSchema = z.enum(DEVICE_PHOTO_KINDS);
+
+export const DEVICE_PHOTO_REQUIRED_BY_MODEL: Record<
+  DeviceModel,
+  readonly [DevicePhotoKind, DevicePhotoKind]
+> = {
+  FMC130: ['montaje', 'fusible'],
+  FMC003: ['montaje', 'conexion_obd'],
+};
+
+export function devicePhotoKindsForModel(
+  model: DeviceModel,
+): readonly [DevicePhotoKind, DevicePhotoKind] {
+  return DEVICE_PHOTO_REQUIRED_BY_MODEL[model];
+}
+
+export function isDevicePhotoKindForModel(
+  kind: DevicePhotoKind,
+  model: DeviceModel,
+): boolean {
+  return DEVICE_PHOTO_REQUIRED_BY_MODEL[model].includes(kind);
+}
 
 export const DEVICE_IMEI_PATTERN = /^\d{15}$/;
 export const DEVICE_ICCID_PATTERN = /^\d{18,22}$/;
@@ -2301,6 +2328,52 @@ export const DevicePhotoMetaSchema = z.object({
   url: z.string(),
 });
 export type DevicePhotoMeta = z.infer<typeof DevicePhotoMetaSchema>;
+
+const DevicePhotoSlotSchema = DevicePhotoMetaSchema.nullable();
+
+/**
+ * Fotos por modelo: exactamente las dos clases obligatorias del modelo
+ * (FMC130 montaje+fusible; FMC003 montaje+conexion_obd), nunca la del otro.
+ */
+export const DevicePhotosSchema = z
+  .object({
+    montaje: DevicePhotoSlotSchema,
+    fusible: DevicePhotoSlotSchema.optional(),
+    conexion_obd: DevicePhotoSlotSchema.optional(),
+  })
+  .strict()
+  .superRefine((value, ctx) => {
+    const hasFusible = value.fusible !== undefined;
+    const hasConexionObd = value.conexion_obd !== undefined;
+    if (hasFusible === hasConexionObd) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        message: 'Las fotos deben incluir montaje y una sola clases secundaria (fusible o conexion_obd).',
+      });
+    }
+  });
+export type DevicePhotos = z.infer<typeof DevicePhotosSchema>;
+
+export function emptyDevicePhotos(model: DeviceModel): DevicePhotos {
+  if (model === 'FMC003') return { montaje: null, conexion_obd: null };
+  return { montaje: null, fusible: null };
+}
+
+export function devicePhotosFromMap(
+  model: DeviceModel,
+  source: Partial<Record<DevicePhotoKind, DevicePhotoMeta | null>> | null | undefined,
+): DevicePhotos {
+  if (model === 'FMC003') {
+    return {
+      montaje: source?.montaje ?? null,
+      conexion_obd: source?.conexion_obd ?? null,
+    };
+  }
+  return {
+    montaje: source?.montaje ?? null,
+    fusible: source?.fusible ?? null,
+  };
+}
 
 export const DeviceHealthSchema = z.object({
   lastSeenAt: z.string().nullable(),
@@ -2359,15 +2432,15 @@ export const DeviceTraccarSyncStatusSchema = z.enum(DEVICE_TRACCAR_SYNC_STATUSES
 
 export const DEVICE_TRACCAR_SYNC_JOB_INTERVAL_SECONDS = 60;
 export const DEVICE_TRACCAR_SYNC_ADVISORY_LOCK_KEY = 20_261_224;
-export const DEVICE_TRACCAR_SYNC_NAME_PATTERN = 'Localizador <IMEI>';
+export const DEVICE_TRACCAR_SYNC_NAME_PATTERN = 'FMC130 <IMEI> | FMC003 <IMEI>';
 export const DEVICE_TRACCAR_SYNC_TIMEOUT_MS_DEFAULT = 10_000;
 export const DEVICE_TRACCAR_SYNC_LAST_ERROR_MAX_LENGTH = 500;
 export const TRACCAR_NOT_CONFIGURED = 'TRACCAR_NOT_CONFIGURED';
 export const TRACCAR_DUPLICATE_UNIQUE_ID = 'TRACCAR_DUPLICATE_UNIQUE_ID';
 export const TRACCAR_CONFLICT_UNRESOLVED = 'TRACCAR_CONFLICT_UNRESOLVED';
 
-export function deviceTraccarName(imei: string): string {
-  return `Localizador ${imei}`;
+export function deviceTraccarName(model: DeviceModel, imei: string): string {
+  return `${model} ${imei}`;
 }
 
 export const DeviceTraccarSyncSchema = z.object({
@@ -2423,10 +2496,11 @@ export const SimChangeSchema = z.object({
 });
 export type SimChange = z.infer<typeof SimChangeSchema>;
 
-export const DeviceInventoryItemSchema = z.object({
+const DeviceInventoryItemBaseSchema = z.object({
   id: z.string().uuid(),
   imei: z.string(),
   iccid: z.string().nullable(),
+  model: DeviceModelSchema,
   variant: DeviceVariantSchema.nullable(),
   isActive: z.boolean(),
   capture: DeviceCaptureInfoSchema,
@@ -2437,19 +2511,35 @@ export const DeviceInventoryItemSchema = z.object({
   traccarSync: DeviceTraccarSyncSchema,
   verificationStatus: DeviceVerificationStatusSchema,
   installation: DeviceInstallationSummarySchema.nullable(),
-  photos: z.object({
-    montaje: DevicePhotoMetaSchema.nullable(),
-    fusible: DevicePhotoMetaSchema.nullable(),
-  }),
+  photos: DevicePhotosSchema,
 });
-export type DeviceInventoryItem = z.infer<typeof DeviceInventoryItemSchema>;
 
-export const DeviceDetailSchema = DeviceInventoryItemSchema.extend({
-  linksHistory: z.array(DeviceLinkRecordSchema),
-  firmwareChanges: z.array(FirmwareChangeSchema),
-  simChanges: z.array(SimChangeSchema),
-});
-export type DeviceDetail = z.infer<typeof DeviceDetailSchema>;
+function checkPhotosMatchModel(
+  value: { model: DeviceModel; photos: DevicePhotos },
+  ctx: z.RefinementCtx,
+): void {
+  const hasFusible = value.photos.fusible !== undefined;
+  const hasConexionObd = value.photos.conexion_obd !== undefined;
+  if (value.model === 'FMC003' && (!hasConexionObd || hasFusible)) {
+    ctx.addIssue({
+      code: z.ZodIssueCode.custom,
+      path: ['photos'],
+      message: 'FMC003 debe incluir montaje + conexion_obd, nunca fusible.',
+    });
+  }
+  if (value.model === 'FMC130' && (!hasFusible || hasConexionObd)) {
+    ctx.addIssue({
+      code: z.ZodIssueCode.custom,
+      path: ['photos'],
+      message: 'FMC130 debe incluir montaje + fusible, nunca conexion_obd.',
+    });
+  }
+}
+
+export const DeviceInventoryItemSchema = DeviceInventoryItemBaseSchema.superRefine(
+  checkPhotosMatchModel,
+);
+export type DeviceInventoryItem = z.infer<typeof DeviceInventoryItemSchema>;
 
 export const DeviceListQuerySchema = z
   .object({
@@ -2494,6 +2584,7 @@ export const DeviceIntakeRowRequestSchema = z
     imeiCaptureSource: DeviceCaptureSourceSchema,
     iccidCaptureSource: DeviceCaptureSourceSchema,
     manualConfirmation: z.boolean().optional().default(false),
+    model: z.string().nullable().optional().default(null),
     variantConfirmed: z.enum(['MCIB0', 'otra']).nullable().optional().default(null),
     labelConfirmed: z.boolean().optional().default(false),
     firmware: z.string().nullable().optional().default(null),
@@ -2517,6 +2608,7 @@ export const DeviceIntakeRowResultSchema = z.object({
   rowIndex: z.number().int().nonnegative(),
   imei: z.string(),
   iccid: z.string(),
+  model: DeviceModelSchema.nullable(),
   status: DeviceIntakeRowStatusSchema,
   reasonCode: DeviceIntakeReasonCodeSchema.nullable(),
   reasonText: z.string().nullable(),
@@ -2717,10 +2809,7 @@ export const DeviceInstallationSignatureSchema = z.object({
   voltageOffSource: DeviceReadingSourceSchema,
   voltageOnSource: DeviceReadingSourceSchema,
   stepEvaluation: z.array(DeviceVerificationStepSchema),
-  photos: z.object({
-    montaje: DevicePhotoMetaSchema.nullable(),
-    fusible: DevicePhotoMetaSchema.nullable(),
-  }),
+  photos: DevicePhotosSchema,
 });
 export type DeviceInstallationSignature = z.infer<typeof DeviceInstallationSignatureSchema>;
 
@@ -2748,6 +2837,14 @@ export const DeviceReviewDefectSchema = z.object({
   correctedAt: z.string().nullable(),
 });
 export type DeviceReviewDefect = z.infer<typeof DeviceReviewDefectSchema>;
+
+export const DeviceDetailSchema = DeviceInventoryItemBaseSchema.extend({
+  linksHistory: z.array(DeviceLinkRecordSchema),
+  firmwareChanges: z.array(FirmwareChangeSchema),
+  simChanges: z.array(SimChangeSchema),
+  posteriorCorrections: z.array(DeviceReviewDefectSchema),
+}).superRefine(checkPhotosMatchModel);
+export type DeviceDetail = z.infer<typeof DeviceDetailSchema>;
 
 export const DeviceReviewSnapshotSchema = z.object({
   lastSeenAt: z.string().nullable(),
