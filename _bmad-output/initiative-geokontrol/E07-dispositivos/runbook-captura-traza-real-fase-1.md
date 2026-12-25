@@ -2,6 +2,7 @@
 title: "Runbook - Captura de la traza real de Fase 1 (E07) para desbloquear E08"
 status: active
 created: "2026-12-18"
+updated: "2026-12-25"
 sources:
   - "_bmad-output/initiative-geokontrol/E07-dispositivos/hoja-de-instalacion.md"
   - "_bmad-output/initiative-geokontrol/tickets/epic-dispositivos/prd-epic-dispositivos/prd-epic-dispositivos.md"
@@ -9,6 +10,7 @@ sources:
   - "_bmad-output/initiative-geokontrol/tickets/epic-planeado-contra-real/epic-planeado-contra-real.md"
   - "docs/decisions/adr-fixture-de-traza-real-de-e07-para-e08.md"
   - "docs/decisions/adr-voltaje-y-firmware-de-localizador-por-extension-aditiva-de-e05.md"
+  - "Decisión del dueño (2026-12-25): la captura del fixture se libera con una sola unidad FMC130 instalada y verificada y un viaje real cerrado"
 ---
 
 # Runbook - Captura de la traza real de Fase 1
@@ -85,9 +87,9 @@ localizador` en los puntos), con paradas/eventos y ruta planeada vigente.
    - unidades activas con codigo y placa en el catalogo; ordenes/pedidos y viaje
      planeable con ruta planeada vigente (E02/E09) y geocercas de corredor/paradas.
 
-## 3. Instalacion y verificacion de la tanda Fase 1
+## 3. Instalacion y verificacion de al menos 1 unidad FMC130
 
-Seguir `hoja-de-instalacion.md` por cada unidad:
+Seguir `hoja-de-instalacion.md` para **al menos 1 unidad FMC130 instalada y verificada**:
 
 1. En `/dispositivos`, alta por lote escaneando IMEI e ICCID (captura manual solo con
    confirmacion y marca de excepcion), variante MCIB0 y etiqueta confirmadas,
@@ -118,7 +120,13 @@ Seguir `hoja-de-instalacion.md` por cada unidad:
    Traccar, corregir el mapeo aditivo de E05 antes de capturar y registrar el
    hallazgo; no se cuarentena el punto por atributos ausentes.
 
-La puerta Fase 1 (hoja, seccion 7) requiere las tres senales en verde:
+Para capturar el fixture basta **al menos 1 unidad FMC130 instalada y verificada** con
+un viaje real cerrado completo; no hace falta instalar 10 unidades ni esperar a que la
+puerta Fase 1 este abierta (decision del dueno del 2026-12-25).
+
+La puerta Fase 1 (hoja, seccion 7) sigue siendo la compuerta operativa de escalamiento
+para abrir la puerta entre fases y escalar la flota; se muestra como informacion
+operativa y no bloquea la captura. Requiere las tres senales en verde:
 
 - unidades reportando en 24 h: 10 de 10 unidades de la cohorte estable (primeras 10
   unidades distintas vinculadas), o >= 95 % desde Fase 2+;
@@ -126,13 +134,15 @@ La puerta Fase 1 (hoja, seccion 7) requiere las tres senales en verde:
   `completo` (leido de `trip_verdicts` de E05, sin recalcular);
 - defectos de instalacion: <= 1 de 10 unidades corregidas en la revision del mismo dia.
 
-`fase_2_plus` queda deshabilitada en administracion hasta cerrar OQ-E07-2 (definicion
-de la tanda Fase 2+); para esta captura la fase es `fase_1`.
+Con 1 unidad verificada la puerta puede quedar cerrada; la exportacion se permite con
+la puerta abierta o cerrada mientras exista un viaje elegible. `fase_2_plus` queda
+deshabilitada en administracion hasta cerrar OQ-E07-2 (definicion de la tanda Fase 2+);
+para esta captura la fase es `fase_1`.
 
 ## 4. Captura del viaje real
 
-1. Operar un viaje real de una de las 10 unidades con localizador: salida del
-   corralon, paradas/entregas de la ruta planeada y regreso al corralon.
+1. Operar un viaje real de una unidad FMC130 instalada y verificada (al menos 1):
+   salida del corralon, paradas/entregas de la ruta planeada y regreso al corralon.
 2. Confirmar que el viaje quedo `cerrado` (automatico por regreso al corralon o
    cierre manual del supervisor) y con veredicto `completo` en E05. Si el viaje
    sigue abierto o el veredicto es `incompleto`/`excluido`, no es elegible.
@@ -150,6 +160,9 @@ de la tanda Fase 2+); para esta captura la fase es `fase_1`.
    del archivo que consume E08.
 
 ## 5. Verificacion y cierre
+
+Criterio de cierre: fixture real de un viaje cerrado completo guardado en el
+repositorio y suite de E08 en verde.
 
 1. Correr la suite condicional de E08 y la suite completa de API contra PostgreSQL
    desechable en el puerto 55432:

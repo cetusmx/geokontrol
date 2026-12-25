@@ -3,11 +3,12 @@ title: "E07 — Hoja de instalación del localizador"
 label: "Field checklist"
 status: final
 created: "2026-12-05"
-updated: "2026-12-05"
+updated: "2026-12-25"
 sources:
   - "_bmad-output/architecture-geokontrol/decisiones-tecnicas.md (D-1, D-4, D-7)"
   - "_bmad-output/initiative-geokontrol/prd-geokontrol/prd-geokontrol.md (E07, KR-3.1, OQ-14)"
   - "Validación de la cadena de hardware, 2026-12-05"
+  - "Decisión del dueño (2026-12-25): captura del fixture con una unidad FMC130 verificada y un viaje completo"
 ---
 
 # Hoja de instalación del localizador
@@ -93,6 +94,8 @@ No es un calendario. Se abre cuando las tres señales están en verde:
 | Defecto de instalación | Unidades corregidas en la revisión del día | ≤ 1 de cada 10 |
 
 Umbrales confirmados por el dueño el 2026-12-05. En la fase 1 no se pide un porcentaje: se piden los diez, porque 9 de 10 ya es 90 % y la fase 1 es la que enseña a instalar.
+
+**Nota operativa (decisión del dueño del 2026-12-25):** 10 de 10 es la compuerta operativa de escalamiento de la Fase 1 para abrir la puerta entre fases y escalar la flota; la captura de la traza real para `E08` puede hacerse con una sola unidad FMC130 verificada y un viaje completo aunque la puerta esté cerrada.
 
 Si sube la tercera, no se compran veinte equipos más: se reentrena. Si baja la segunda, el problema está en el montaje, no en el localizador.
 
