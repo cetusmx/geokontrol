@@ -3,7 +3,7 @@ title: 'Soporte de localizadores FMC003'
 type: feature
 ticket: '6'
 created: '2026-12-25'
-status: 'built'
+status: done
 baseline_revision: '45ba463edd616321503817b740ca906c63993e7a'
 route: 'full'
 route_source: 'auto'
