@@ -9,6 +9,8 @@ import {
   type RedeemPairingResponse,
   type RouteSheetResponse,
   type QueueStatusResponse,
+  type SyncRequest,
+  type SyncResponse,
 } from '@geokontrol/core';
 import {
   DEFAULT_API_BASE_URL,
@@ -154,6 +156,14 @@ export class MobileApiClient {
       method: 'POST',
       token,
       body: { queue },
+    });
+  }
+
+  sync(token: string, body: SyncRequest): Promise<SyncResponse> {
+    return this.request<SyncResponse>('/mobile/sync', {
+      method: 'POST',
+      token,
+      body,
     });
   }
 }

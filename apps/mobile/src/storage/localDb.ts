@@ -272,6 +272,82 @@ export class LocalQueueDb {
     }));
   }
 
+  async getLocalSignature(
+    id: string,
+  ): Promise<{ id: string; payloadJson: string; createdAt: string } | null> {
+    await this.ensureInitialized();
+    const row = await this.adapter.getFirstAsync<{
+      id: string;
+      payload_json: string;
+      created_at: string;
+    }>(`SELECT id, payload_json, created_at FROM local_signatures WHERE id = ?`, [id]);
+    if (!row) return null;
+    return { id: row.id, payloadJson: row.payload_json, createdAt: row.created_at };
+  }
+
+  async getQueueItem(id: string): Promise<QueueItemRow | null> {
+    await this.ensureInitialized();
+    const row = await this.adapter.getFirstAsync(
+      `SELECT id, kind, trip_id, unit_id, payload_json, status,
+              error_code, error_message, attempts, captured_at, last_attempt_at
+         FROM queue_items WHERE id = ?`,
+      [id],
+    );
+    return row ? mapQueueRow(row) : null;
+  }
+
+  async recordQueueItemAttempt(id: string, attemptedAt: string): Promise<void> {
+    await this.ensureInitialized();
+    await this.adapter.runAsync(
+      `UPDATE queue_items
+          SET attempts = attempts + 1,
+              last_attempt_at = ?
+        WHERE id = ?`,
+      [attemptedAt, id],
+    );
+  }
+
+  async markQueueItemError(
+    id: string,
+    input: { code: string; message: string; attemptedAt: string },
+  ): Promise<void> {
+    await this.ensureInitialized();
+    await this.adapter.runAsync(
+      `UPDATE queue_items
+          SET status = 'error',
+              error_code = ?,
+              error_message = ?,
+              attempts = attempts + 1,
+              last_attempt_at = ?
+        WHERE id = ?`,
+      [input.code, input.message, input.attemptedAt, id],
+    );
+  }
+
+  async markQueueItemPending(id: string, attemptedAt: string | null = null): Promise<void> {
+    await this.ensureInitialized();
+    await this.adapter.runAsync(
+      `UPDATE queue_items
+          SET status = 'pendiente',
+              error_code = NULL,
+              error_message = NULL,
+              last_attempt_at = COALESCE(?, last_attempt_at)
+        WHERE id = ?`,
+      [attemptedAt, id],
+    );
+  }
+
+  async deleteQueueItem(id: string): Promise<void> {
+    await this.ensureInitialized();
+    await this.adapter.runAsync(`DELETE FROM queue_items WHERE id = ?`, [id]);
+    await this.cleanupOrphanSignatures();
+  }
+
+  async removeUnusedLocalSignatures(): Promise<void> {
+    await this.ensureInitialized();
+    await this.cleanupOrphanSignatures();
+  }
+
   async listQueueItems(): Promise<QueueItemRow[]> {
     await this.ensureInitialized();
     const rows = await this.adapter.getAllAsync(

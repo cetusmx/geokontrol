@@ -20,10 +20,15 @@ import {
   RedeemPairingRequestSchema,
   RedeemPairingResponseSchema,
   RouteSheetResponseSchema,
+  SYNC_BODY_MAX_BYTES,
+  SyncRequestEnvelopeSchema,
+  SyncResponseSchema,
   UpdateMobileDeviceRequestSchema,
   type DeliveredDiscardInstruction,
   type TripState,
 } from '@geokontrol/core';
+import { computeClockOffsetMs, normalizeDeviceTime } from '../deliveries/events.js';
+import { processSyncRequest } from './sync.js';
 import { withTransaction, type DbClient } from '../db.js';
 import {
   createDiscardInstruction,
@@ -321,6 +326,31 @@ export async function mobileRoutes(
           serverTime: now.toISOString(),
           pendingDiscardInstructions,
         };
+      });
+    },
+  );
+
+  app.post(
+    '/api/v1/mobile/sync',
+    {
+      config: { auth: 'device' },
+      bodyLimit: SYNC_BODY_MAX_BYTES,
+      schema: {
+        body: SyncRequestEnvelopeSchema,
+        response: { 200: SyncResponseSchema },
+      },
+    },
+    async (request) => {
+      const appHeaders = assertMobileVersion(request.headers, gate);
+      const serverNow = nowFn();
+      const deviceNow = normalizeDeviceTime(request.body.deviceNow);
+      const clockOffsetMs = computeClockOffsetMs(serverNow, deviceNow);
+      return processSyncRequest({
+        pool: options.pool,
+        device: request.mobileDevice!,
+        body: request.body,
+        clock: { serverNow, clockOffsetMs },
+        app: appHeaders,
       });
     },
   );

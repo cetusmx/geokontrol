@@ -134,7 +134,9 @@ export interface IntegrationEnvironment {
   close(): Promise<void>;
 }
 
-export async function createIntegrationEnvironment(): Promise<IntegrationEnvironment> {
+export async function createIntegrationEnvironment(options: {
+  mobileNow?: () => Date;
+} = {}): Promise<IntegrationEnvironment> {
   if (!TEST_DB_URL) {
     throw new Error('TEST_DATABASE_URL is required to run integration suites');
   }
@@ -157,6 +159,9 @@ export async function createIntegrationEnvironment(): Promise<IntegrationEnviron
     appTimezone: 'America/Mexico_City',
     // La costura E05 → E02 solo existe con este token (E02-REQ-24, INV-3).
     internalApiToken: 'itest-internal-token',
+    mobile: {
+      now: options.mobileNow,
+    },
     osrm: {
       baseUrl: 'http://osrm:5000',
       originSnapRadiusM: 500,

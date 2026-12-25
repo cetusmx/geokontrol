@@ -15,12 +15,18 @@ export function QueueScreen({
   storage,
   items,
   onBack,
+  onRetryAll,
+  onRetryItem,
+  syncing = false,
 }: {
   online: boolean;
   counts: QueueCounts;
   storage: StorageUsage;
   items: QueueItemRow[];
   onBack: () => void;
+  onRetryAll?: () => void;
+  onRetryItem?: (id: string) => void;
+  syncing?: boolean;
 }) {
   return (
     <ScrollView style={styles.screen} contentContainerStyle={styles.content}>
@@ -64,6 +70,19 @@ export function QueueScreen({
         <Text style={styles.countChip}>{`Cierre sugerido (${counts.byType.closeSignals})`}</Text>
       </View>
 
+      {onRetryAll && counts.total > 0 && (
+        <Pressable
+          accessibilityRole="button"
+          style={[styles.retryAllButton, syncing ? styles.disabled : null]}
+          disabled={syncing}
+          onPress={onRetryAll}
+        >
+          <Text style={styles.retryAllText}>
+            {syncing ? 'Sincronizando…' : 'Reintentar sincronización'}
+          </Text>
+        </Pressable>
+      )}
+
       {items.length === 0 ? (
         <View style={styles.emptyCard}>
           <Text style={styles.emptyTitle}>Sin elementos en la cola.</Text>
@@ -88,6 +107,15 @@ export function QueueScreen({
             ) : (
               <Text style={styles.note}>En cola · se reintenta al recuperar conexión.</Text>
             )}
+            {item.status === 'error' && onRetryItem ? (
+              <Pressable
+                accessibilityRole="button"
+                style={styles.itemRetryButton}
+                onPress={() => onRetryItem(item.id)}
+              >
+                <Text style={styles.itemRetryText}>Reintentar</Text>
+              </Pressable>
+            ) : null}
           </View>
         ))
       )}
@@ -198,4 +226,25 @@ const styles = StyleSheet.create({
   warn: { backgroundColor: colors.warnBg, borderColor: colors.warnFg },
   danger: { backgroundColor: colors.dangerBg, borderColor: colors.dangerFg },
   stripText: { fontSize: 12, color: colors.ink },
+  retryAllButton: {
+    minHeight: 48,
+    alignItems: 'center',
+    justifyContent: 'center',
+    borderRadius: 8,
+    backgroundColor: colors.primary,
+    paddingHorizontal: 12,
+  },
+  retryAllText: { fontSize: 13, fontWeight: '700', color: colors.primaryFg },
+  disabled: { opacity: 0.5 },
+  itemRetryButton: {
+    minHeight: 44,
+    alignItems: 'center',
+    justifyContent: 'center',
+    borderRadius: 8,
+    borderWidth: 1,
+    borderColor: colors.border,
+    backgroundColor: colors.card,
+    marginTop: 4,
+  },
+  itemRetryText: { fontSize: 12.5, fontWeight: '700', color: colors.ink },
 });

@@ -82,6 +82,9 @@ import {
   type CreatePairingCodeRequest,
   type DiscardInstruction,
   type DiscardInstructionRequest,
+  type EvidenceTripDetail,
+  type EvidenceTripListQuery,
+  type EvidenceTripListResponse,
   type UpdateMobileDeviceRequest,
   type OrderMode,
   type OrderStatus,
@@ -1303,5 +1306,59 @@ export const api = {
       method: 'POST',
       body: JSON.stringify(body),
     });
+  },
+
+  /* ------------------------------------------------------------------ *
+   * Evidencia de entrega (E03-S2 campo / E03-S4 completa)
+   * ------------------------------------------------------------------ */
+
+  listEvidenceTrips(
+    params: Partial<EvidenceTripListQuery> = {},
+    options?: { signal?: AbortSignal },
+  ): Promise<EvidenceTripListResponse> {
+    const search = new URLSearchParams();
+    if (params.search) search.set('search', params.search);
+    if (params.date) search.set('date', params.date);
+    if (params.unitId) search.set('unitId', params.unitId);
+    if (params.channel) search.set('channel', params.channel);
+    if (params.status) search.set('status', params.status);
+    if (params.limit) search.set('limit', String(params.limit));
+    if (params.cursor) search.set('cursor', params.cursor);
+    const qs = search.toString();
+    return requestJson<EvidenceTripListResponse>(
+      `/deliveries/evidence/trips${qs ? `?${qs}` : ''}`,
+      { method: 'GET', signal: options?.signal },
+    );
+  },
+
+  getEvidenceTripDetail(
+    tripId: string,
+    options?: { signal?: AbortSignal },
+  ): Promise<EvidenceTripDetail> {
+    return requestJson<EvidenceTripDetail>(`/deliveries/evidence/trips/${tripId}`, {
+      method: 'GET',
+      signal: options?.signal,
+    });
+  },
+
+  async getDeliverySignatureImage(signatureId: string): Promise<string> {
+    const response = await fetch(apiUrl(`/deliveries/signatures/${signatureId}/image`), {
+      method: 'GET',
+      credentials: 'include',
+    });
+    if (!response.ok) {
+      const contentType = response.headers.get('content-type') ?? '';
+      const payload = contentType.includes('application/json') ? await response.json() : null;
+      const envelope: ErrorEnvelope =
+        payload && typeof payload.code === 'string' && typeof payload.message === 'string'
+          ? (payload as ErrorEnvelope)
+          : {
+              code: ERROR_CODES.INTERNAL_ERROR,
+              message: 'No se pudo cargar la firma.',
+            };
+      if (response.status === 401) hooks.onUnauthorized?.();
+      throw new ApiError(response.status, envelope);
+    }
+    return response.text();
   },
 };

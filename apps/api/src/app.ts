@@ -27,6 +27,7 @@ import { fuelRoutes } from './fuel/routes.js';
 import { analysisRoutes } from './analysis/routes.js';
 import { deviceRoutes } from './dispositivos/routes.js';
 import { mobileRoutes } from './mobile/routes.js';
+import { deliveriesRoutes } from './deliveries/routes.js';
 import { parsePositiveInt } from './config.js';
 import { createOsrmClient } from './routing/osrm-client.js';
 
@@ -136,6 +137,19 @@ export async function buildApp(options: BuildAppOptions): Promise<FastifyInstanc
           fields: { photo: [message] },
         });
       }
+    }
+    if (
+      request.method === 'POST' &&
+      /^\/api\/v1\/mobile\/sync(?:\?.*)?$/.test(request.url) &&
+      (fastifyErr.statusCode === 413 ||
+        fastifyErr.code === 'FST_ERR_CTP_BODY_TOO_LARGE')
+    ) {
+      const message = 'El lote de sincronización supera el máximo de 2 MiB.';
+      return reply.status(413).send({
+        code: ERROR_CODES.PAYLOAD_TOO_LARGE,
+        message,
+        fields: { body: [message] },
+      });
     }
     if (
       request.method === 'PUT' &&
@@ -306,6 +320,12 @@ export async function buildApp(options: BuildAppOptions): Promise<FastifyInstanc
     minBuild:
       options.mobile?.minBuild ??
       parseNonNegativeIntFromEnv(process.env.MOBILE_MIN_BUILD, 1),
+    now: options.mobile?.now,
+  });
+
+  await app.register(deliveriesRoutes, {
+    pool: options.pool,
+    appTimezone: options.appTimezone || process.env.APP_TIMEZONE || 'America/Mexico_City',
     now: options.mobile?.now,
   });
 

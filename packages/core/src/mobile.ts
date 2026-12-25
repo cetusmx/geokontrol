@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { AnalysisOrderChannelSchema, type AnalysisDeliveryEvent } from './analysis.js';
 import { IsoDateTimeSchema } from './iso-datetime.js';
 import { OrderStatusSchema, TripStatusSchema } from './schemas.js';
 
@@ -467,3 +468,406 @@ export const CreateMobileDeviceResponseSchema = z.object({
   pairingCode: PairingCodeIssuedSchema,
 });
 export type CreateMobileDeviceResponse = z.infer<typeof CreateMobileDeviceResponseSchema>;
+
+/* ------------------------------------------------------------------ *
+ * E03-S2 — Firma en campo, nota de faltantes y evento por pedido
+ * ------------------------------------------------------------------ */
+
+export const DELIVERY_CHANNELS = ['campo', 'mostrador'] as const;
+export type DeliveryChannel = (typeof DELIVERY_CHANNELS)[number];
+export const DeliveryChannelSchema = z.enum(DELIVERY_CHANNELS);
+
+export const DELIVERY_EVIDENCE_TYPES = ['firma', 'foto_documento'] as const;
+export type DeliveryEvidenceType = (typeof DELIVERY_EVIDENCE_TYPES)[number];
+export const DeliveryEvidenceTypeSchema = z.enum(DELIVERY_EVIDENCE_TYPES);
+
+export const SIGNATURE_VIEWBOX_MIN = 100;
+export const SIGNATURE_VIEWBOX_MAX = 10_000;
+export const SIGNATURE_MAX_STROKES = 8;
+export const SIGNATURE_MAX_POINTS = 2000;
+export const SIGNATURE_MIN_POINTS = 2;
+export const SIGNATURE_MAX_BYTES = 65_536;
+export const RECIPIENT_NAME_MAX = 120;
+export const RECIPIENT_ROLE_MAX = 80;
+export const RECIPIENT_NOTE_MAX = 300;
+export const MISSING_ITEMS_NOTE_MAX = 500;
+export const DELIVERY_PHOTO_MAX_BYTES = 10_485_760;
+export const DELIVERY_PHOTO_MEDIA_TYPES = ['image/jpeg', 'image/png', 'image/webp'] as const;
+export const COUNTER_OBSERVATION_MAX = 500;
+export const SYNC_MAX_EVENTS = 25;
+export const SYNC_MAX_SIGNATURES = 10;
+export const SYNC_MAX_POINTS = 300;
+export const SYNC_MAX_CLOSE_SIGNALS = 5;
+export const SYNC_MAX_DISCARD_ACKS = 25;
+export const SYNC_BODY_MAX_BYTES = 2_097_152;
+
+export const UUID_V7_PATTERN =
+  /^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
+
+export function isUuidV7(value: string): boolean {
+  return UUID_V7_PATTERN.test(value);
+}
+
+export const UuidV7Schema = z
+  .string()
+  .regex(UUID_V7_PATTERN, 'El identificador debe ser un UUIDv7 válido.');
+
+const OptionalTrimmedTextSchema = (max: number, label: string) =>
+  z
+    .union([z.string(), z.null()])
+    .optional()
+    .transform((value) => {
+      if (value === null || value === undefined) return null;
+      const trimmed = value.trim();
+      return trimmed.length === 0 ? null : trimmed;
+    })
+    .refine((value) => value === null || value.length <= max, {
+      message: `${label} no puede exceder ${max} caracteres.`,
+    });
+
+const SignaturePointSchema = z.tuple([
+  z.number().finite(),
+  z.number().finite(),
+]);
+
+export const SignatureInputSchema = z
+  .object({
+    id: UuidV7Schema,
+    capturedAt: IsoDateTimeSchema,
+    viewBoxWidth: z.number().int().min(SIGNATURE_VIEWBOX_MIN).max(SIGNATURE_VIEWBOX_MAX),
+    viewBoxHeight: z.number().int().min(SIGNATURE_VIEWBOX_MIN).max(SIGNATURE_VIEWBOX_MAX),
+    strokes: z
+      .array(z.array(SignaturePointSchema))
+      .min(1, 'La firma requiere al menos un trazo.')
+      .max(SIGNATURE_MAX_STROKES, `La firma admite como máximo ${SIGNATURE_MAX_STROKES} trazos.`),
+  })
+  .superRefine((value, ctx) => {
+    let points = 0;
+    for (let strokeIndex = 0; strokeIndex < value.strokes.length; strokeIndex += 1) {
+      const stroke = value.strokes[strokeIndex]!;
+      if (stroke.length === 0) {
+        ctx.addIssue({
+          code: 'custom',
+          path: ['strokes', strokeIndex],
+          message: 'Cada trazo debe tener al menos un punto.',
+        });
+      }
+      for (let pointIndex = 0; pointIndex < stroke.length; pointIndex += 1) {
+        const point = stroke[pointIndex]!;
+        points += 1;
+        if (
+          point[0] < 0 ||
+          point[0] > value.viewBoxWidth ||
+          point[1] < 0 ||
+          point[1] > value.viewBoxHeight
+        ) {
+          ctx.addIssue({
+            code: 'custom',
+            path: ['strokes', strokeIndex, pointIndex],
+            message: 'Las coordenadas de la firma deben estar dentro del viewBox.',
+          });
+        }
+      }
+    }
+    if (points < SIGNATURE_MIN_POINTS) {
+      ctx.addIssue({
+        code: 'custom',
+        path: ['strokes'],
+        message: `La firma requiere al menos ${SIGNATURE_MIN_POINTS} puntos.`,
+      });
+    }
+    if (points > SIGNATURE_MAX_POINTS) {
+      ctx.addIssue({
+        code: 'custom',
+        path: ['strokes'],
+        message: `La firma admite como máximo ${SIGNATURE_MAX_POINTS} puntos.`,
+      });
+    }
+  });
+export type SignatureInput = z.infer<typeof SignatureInputSchema>;
+
+export const FieldDeliveryEventInputSchema = z.object({
+  id: UuidV7Schema,
+  tripId: z.string().uuid('tripId inválido.'),
+  orderId: z.string().uuid('orderId inválido.'),
+  signatureId: UuidV7Schema,
+  occurredAt: IsoDateTimeSchema,
+  recipientName: z
+    .string()
+    .transform((value) => value.trim())
+    .refine((value) => value.length >= 1, 'El nombre de quien recibe es obligatorio.')
+    .refine(
+      (value) => value.length <= RECIPIENT_NAME_MAX,
+      `El nombre de quien recibe no puede exceder ${RECIPIENT_NAME_MAX} caracteres.`,
+    ),
+  recipientRole: OptionalTrimmedTextSchema(RECIPIENT_ROLE_MAX, 'El rol o parentesco'),
+  recipientNote: OptionalTrimmedTextSchema(RECIPIENT_NOTE_MAX, 'La nota de recepción'),
+  missingItemsNote: OptionalTrimmedTextSchema(
+    MISSING_ITEMS_NOTE_MAX,
+    'La nota de faltantes',
+  ),
+});
+export type FieldDeliveryEventInput = z.infer<typeof FieldDeliveryEventInputSchema>;
+
+export const EventSyncResultSchema = z.object({
+  id: z.string().uuid(),
+  status: z.enum(['sincronizado', 'error']),
+  duplicate: z.boolean(),
+  code: z.string().optional(),
+  message: z.string().optional(),
+});
+export type EventSyncResult = z.infer<typeof EventSyncResultSchema>;
+
+export const SignatureEvidenceRefSchema = z.object({
+  type: z.literal('firma'),
+  signatureId: z.string().uuid(),
+  capturedAt: IsoDateTimeSchema,
+  deviceCapturedAt: IsoDateTimeSchema,
+  clockOffsetMs: z.number().int(),
+  imageUrl: z.string(),
+  viewBoxWidth: z.number().int(),
+  viewBoxHeight: z.number().int(),
+  pointCount: z.number().int(),
+});
+export type SignatureEvidenceRef = z.infer<typeof SignatureEvidenceRefSchema>;
+
+export const PhotoEvidenceRefSchema = z.object({
+  type: z.literal('foto_documento'),
+  photoId: z.string().uuid(),
+  imageUrl: z.string(),
+  mediaType: z.enum(['image/jpeg', 'image/png', 'image/webp']),
+  byteSize: z.number().int(),
+  sha256Hex: z.string(),
+});
+export type PhotoEvidenceRef = z.infer<typeof PhotoEvidenceRefSchema>;
+
+export const DeliveryEventEvidenceSchema = z.object({
+  id: z.string().uuid(),
+  orderId: z.string().uuid(),
+  tripId: z.string().uuid(),
+  tripStopId: z.string().uuid(),
+  occurredAt: IsoDateTimeSchema,
+  deviceOccurredAt: IsoDateTimeSchema.nullable(),
+  clockOffsetMs: z.number().int().nullable(),
+  receivedAt: IsoDateTimeSchema,
+  channel: DeliveryChannelSchema,
+  evidenceType: DeliveryEvidenceTypeSchema,
+  recipientName: z.string().nullable(),
+  recipientRole: z.string().nullable(),
+  recipientNote: z.string().nullable(),
+  missingItemsNote: z.string().nullable(),
+  counterObservation: z.string().nullable(),
+  operator: z.object({
+    id: z.string().uuid(),
+    fullName: z.string(),
+  }),
+  recordedByUser: z
+    .object({
+      id: z.string().uuid(),
+      username: z.string(),
+      fullName: z.string(),
+      role: z.string(),
+    })
+    .nullable(),
+  recordedByMobileDevice: z
+    .object({
+      id: z.string().uuid(),
+      alias: z.string(),
+    })
+    .nullable(),
+  evidence: z.union([SignatureEvidenceRefSchema, PhotoEvidenceRefSchema]),
+});
+export type DeliveryEventEvidence = z.infer<typeof DeliveryEventEvidenceSchema>;
+
+export const DeliveryEventForAnalysisSchema = z.object({
+  orderId: z.string().uuid(),
+  eventId: z.string().uuid(),
+  occurredAt: IsoDateTimeSchema,
+  channel: AnalysisOrderChannelSchema,
+  evidenceType: DeliveryEvidenceTypeSchema,
+  evidenceReference: z.string(),
+  receivedAt: IsoDateTimeSchema,
+});
+export type DeliveryEventForAnalysis = z.infer<typeof DeliveryEventForAnalysisSchema>;
+
+/**
+ * Mapeo opcional de E03 hacia `AnalysisDeliveryEvent` de E08. No cambia la
+ * forma de E08: `evidence` es el tipo de evidencia y la ausencia es `null`.
+ */
+export function toAnalysisDeliveryEvent(
+  event: DeliveryEventForAnalysis | null | undefined,
+): AnalysisDeliveryEvent | null {
+  if (!event) return null;
+  return {
+    occurredAt: event.occurredAt,
+    channel: event.channel,
+    evidence: event.evidenceType,
+  };
+}
+
+export function evidenceReferenceForEvent(
+  event: Pick<DeliveryEventForAnalysis, 'evidenceType'> & {
+    signatureId?: string | null;
+    photoId?: string | null;
+  },
+): string {
+  if (event.evidenceType === 'firma') {
+    return `firma:${event.signatureId ?? ''}`;
+  }
+  return `foto:${event.photoId ?? ''}`;
+}
+
+/**
+ * Sincronización de E03. En S2 el procesamiento de puntos, señales de cierre
+ * y acuses pertenece a E03-S3/S5 (llegan como arreglos vacíos en este lote).
+ */
+export const SyncRequestSchema = z.object({
+  deviceNow: IsoDateTimeSchema,
+  queue: QueueSnapshotInputSchema,
+  signatures: z.array(SignatureInputSchema).max(SYNC_MAX_SIGNATURES).default([]),
+  events: z.array(FieldDeliveryEventInputSchema).max(SYNC_MAX_EVENTS).default([]),
+  points: z.array(z.unknown()).max(SYNC_MAX_POINTS).default([]),
+  closeSignals: z.array(z.unknown()).max(SYNC_MAX_CLOSE_SIGNALS).default([]),
+  discardAcks: z.array(z.unknown()).max(SYNC_MAX_DISCARD_ACKS).default([]),
+});
+export type SyncRequest = z.infer<typeof SyncRequestSchema>;
+
+/** Envelope para validar ítem por ítem en el endpoint de S2. */
+export const SyncRequestEnvelopeSchema = z.object({
+  deviceNow: IsoDateTimeSchema,
+  queue: QueueSnapshotInputSchema,
+  signatures: z.array(z.unknown()).max(SYNC_MAX_SIGNATURES).default([]),
+  events: z.array(z.unknown()).max(SYNC_MAX_EVENTS).default([]),
+  points: z.array(z.unknown()).max(SYNC_MAX_POINTS).default([]),
+  closeSignals: z.array(z.unknown()).max(SYNC_MAX_CLOSE_SIGNALS).default([]),
+  discardAcks: z.array(z.unknown()).max(SYNC_MAX_DISCARD_ACKS).default([]),
+});
+export type SyncRequestEnvelope = z.infer<typeof SyncRequestEnvelopeSchema>;
+
+export const SyncResponseSchema = z.object({
+  serverTime: IsoDateTimeSchema,
+  clockOffsetMs: z.number().int(),
+  tripState: TripStateSchema.nullable(),
+  sheetRevision: z.string().nullable(),
+  results: z.object({
+    events: z.array(EventSyncResultSchema),
+    points: z.array(z.unknown()),
+    closeSignals: z.array(z.unknown()),
+    discardAcks: z.array(z.unknown()),
+  }),
+});
+export type SyncResponse = z.infer<typeof SyncResponseSchema>;
+
+/* ------------------------------------------------------------------ *
+ * Evidencia de entrega (lectura web de campo en S2 / contrato S4)
+ * ------------------------------------------------------------------ */
+
+export const CrewCorrectionEntrySchema = z.object({
+  id: z.string().uuid(),
+  correctedAt: IsoDateTimeSchema,
+  author: z.object({ id: z.string().uuid(), fullName: z.string() }),
+  previous: z.object({
+    operatorId: z.string().uuid(),
+    operatorFullName: z.string(),
+    assistantIds: z.array(z.string().uuid()),
+    assistantNames: z.array(z.string()),
+  }),
+  next: z.object({
+    operatorId: z.string().uuid(),
+    operatorFullName: z.string(),
+    assistantIds: z.array(z.string().uuid()),
+    assistantNames: z.array(z.string()),
+  }),
+  reason: z.string().nullable(),
+});
+export type CrewCorrectionEntry = z.infer<typeof CrewCorrectionEntrySchema>;
+
+export const EvidenceOrderSchema = z.object({
+  orderId: z.string().uuid(),
+  erpFolio: z.string(),
+  orderStatus: OrderStatusSchema,
+  event: DeliveryEventEvidenceSchema.nullable(),
+});
+export type EvidenceOrder = z.infer<typeof EvidenceOrderSchema>;
+
+export const EvidenceStopSchema = z.object({
+  tripStopId: z.string().uuid(),
+  sequence: z.number().int(),
+  label: z.string().nullable(),
+  orders: z.array(EvidenceOrderSchema),
+});
+export type EvidenceStop = z.infer<typeof EvidenceStopSchema>;
+
+export const EvidenceTripSummarySchema = z.object({
+  tripId: z.string().uuid(),
+  tripNumber: z.number().int(),
+  operationalDate: z.string(),
+  status: TripStatusSchema,
+  unit: UnitRefSchema,
+  plannedDepartureAt: IsoDateTimeSchema,
+  plannedReturnAt: IsoDateTimeSchema.nullable(),
+  startedAt: IsoDateTimeSchema.nullable(),
+  closedAt: IsoDateTimeSchema.nullable(),
+  verdict: TripVerdictSummarySchema.nullable(),
+  deliveryStopCount: z.number().int().nonnegative(),
+  deliveryOrderCount: z.number().int().nonnegative(),
+  ordersWithEvidenceCount: z.number().int().nonnegative(),
+  channels: z.array(DeliveryChannelSchema),
+});
+export type EvidenceTripSummary = z.infer<typeof EvidenceTripSummarySchema>;
+
+export const EvidenceTripListResponseSchema = z.object({
+  items: z.array(EvidenceTripSummarySchema),
+  counts: z.object({ total: z.number().int().nonnegative() }),
+  nextCursor: z.string().uuid().nullable(),
+  serverTime: IsoDateTimeSchema,
+});
+export type EvidenceTripListResponse = z.infer<typeof EvidenceTripListResponseSchema>;
+
+export const EvidenceTripDetailSchema = z.object({
+  trip: EvidenceTripSummarySchema,
+  verdict: TripVerdictSummarySchema.nullable(),
+  crew: z.object({
+    unit: UnitRefSchema,
+    operator: z.object({
+      id: z.string().uuid(),
+      fullName: z.string(),
+      isActive: z.boolean(),
+    }),
+    assistants: z.array(
+      z.object({
+        assistantId: z.string().uuid(),
+        fullName: z.string(),
+        position: z.number().int(),
+        isActive: z.boolean(),
+      }),
+    ),
+  }),
+  crewHistory: z.array(CrewCorrectionEntrySchema),
+  eligibility: z.object({
+    canCaptureCounter: z.boolean(),
+    counterBlockReason: z.enum(['asignado', 'cancelado', 'veredicto_congelado']).nullable(),
+    canCorrectCrew: z.boolean(),
+    crewBlockReason: z.enum(['asignado', 'en_curso', 'cancelado', 'veredicto_congelado']).nullable(),
+  }),
+  stops: z.array(EvidenceStopSchema),
+});
+export type EvidenceTripDetail = z.infer<typeof EvidenceTripDetailSchema>;
+
+export const EvidenceTripListQuerySchema = z.object({
+  search: z.string().trim().max(120).optional(),
+  date: z
+    .string()
+    .regex(/^\d{4}-\d{2}-\d{2}$/, 'Indica una fecha válida.')
+    .optional(),
+  unitId: z.string().uuid('unitId inválido.').optional(),
+  channel: DeliveryChannelSchema.optional(),
+  status: TripStatusSchema.optional(),
+  limit: z.coerce.number().int().min(1).max(200).optional().default(50),
+  cursor: z.string().uuid('cursor inválido.').optional(),
+});
+export type EvidenceTripListQuery = z.infer<typeof EvidenceTripListQuerySchema>;
+
+export const DeliverySignatureParamsSchema = z.object({
+  signatureId: z.string().uuid('ID de firma inválido.'),
+});

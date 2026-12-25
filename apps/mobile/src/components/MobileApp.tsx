@@ -1,20 +1,48 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { ActivityIndicator, Pressable, StyleSheet, Text, View } from 'react-native';
+import {
+  ActivityIndicator,
+  Pressable,
+  ScrollView,
+  StyleSheet,
+  Text,
+  View,
+} from 'react-native';
 import NetInfo from '@react-native-community/netinfo';
+import type { MobileStop, MobileStopOrder, SignatureInput } from '@geokontrol/core';
 import { MobileApiClient, currentMobileAppInfo } from '../api/client';
 import { createExpoSqliteAdapter } from '../storage/expoSqliteAdapter';
 import { LocalQueueDb, type QueueCounts, type QueueItemRow, type StorageUsage } from '../storage/localDb';
 import { createMobileSecureStore, type MobileSecureStore } from '../storage/secureStore';
 import {
+  markDeviceRevoked,
   refreshMobileSession,
   redeemAndStore,
   type RefreshOutcome,
 } from '../logic/session';
+import type {
+  CaptureDraft,
+  CapturedDeliveryBundle,
+  LocalDeliveryEvent,
+  LocalSignaturePayload,
+} from '../logic/capture';
+import {
+  localEventFromQueueItem,
+  saveCapturedDeliveryLocally,
+  syncDeliveryQueue,
+} from '../logic/sync';
 import { colors } from '../ui/theme';
 import { PairingScreen } from './PairingScreen';
-import { RouteSheetScreen } from './RouteSheetScreen';
+import { RouteSheetScreen, type OrderDeliveryEventStatus } from './RouteSheetScreen';
 import { QueueScreen } from './QueueScreen';
+import { DeliveryCaptureSheet } from './DeliveryCaptureSheet';
+import { ImmutableEventCard } from './ImmutableEventCard';
 import { NoTripState, RevokedBanner, UpdateRequiredBanner } from './SessionBanners';
+
+interface LocalOrderEventState extends OrderDeliveryEventStatus {
+  event: LocalDeliveryEvent;
+  erpFolio: string;
+  signature: SignatureInput | null;
+}
 
 const EMPTY_COUNTS: QueueCounts = {
   total: 0,
@@ -55,13 +83,28 @@ export function MobileApp({
   const [ready, setReady] = useState(false);
   const [online, setOnline] = useState(onlineProp ?? true);
   const [screen, setScreen] = useState<
-    'boot' | 'pairing' | 'sheet' | 'queue' | 'revoked' | 'no-trip' | 'offline-empty'
+    | 'boot'
+    | 'pairing'
+    | 'sheet'
+    | 'queue'
+    | 'revoked'
+    | 'no-trip'
+    | 'offline-empty'
+    | 'capture'
+    | 'event'
   >('boot');
   const [outcome, setOutcome] = useState<RefreshOutcome | null>(null);
   const [counts, setCounts] = useState<QueueCounts>(EMPTY_COUNTS);
   const [storage, setStorage] = useState<StorageUsage>(EMPTY_STORAGE);
   const [items, setItems] = useState<QueueItemRow[]>([]);
   const [bootError, setBootError] = useState<string | null>(null);
+  const [orderEvents, setOrderEvents] = useState<Record<string, LocalOrderEventState>>({});
+  const [captureTarget, setCaptureTarget] = useState<{
+    stop: MobileStop;
+    order: MobileStopOrder;
+  } | null>(null);
+  const [eventOrderIds, setEventOrderIds] = useState<string[]>([]);
+  const [syncing, setSyncing] = useState(false);
   const previousOnlineRef = useRef(onlineProp ?? true);
 
   useEffect(() => {
@@ -77,16 +120,104 @@ export function MobileApp({
 
   const refreshLocal = useCallback(
     async (database: LocalQueueDb) => {
-      const [nextCounts, nextStorage, nextItems] = await Promise.all([
+      const [nextCounts, nextStorage, nextItems, nextSignatures] = await Promise.all([
         database.getQueueCounts(),
         database.getStorageUsage(),
         database.listQueueItems(),
+        database.listLocalSignatures(),
       ]);
       setCounts(nextCounts);
       setStorage(nextStorage);
       setItems(nextItems);
+      const signatures = new Map<string, SignatureInput>();
+      for (const row of nextSignatures) {
+        try {
+          const payload = JSON.parse(row.payloadJson) as LocalSignaturePayload;
+          signatures.set(row.id, {
+            id: row.id,
+            capturedAt: row.createdAt,
+            viewBoxWidth: payload.viewBoxWidth,
+            viewBoxHeight: payload.viewBoxHeight,
+            strokes: payload.strokes,
+          });
+        } catch {
+          // Una firma local corrupta se ignora; el ítem queda en error al sincronizar.
+        }
+      }
+      setOrderEvents((prev) => {
+        const next: Record<string, LocalOrderEventState> = {};
+        for (const [orderId, state] of Object.entries(prev)) {
+          const stillQueued = nextItems.some((item) => item.id === state.event.id);
+          if (state.status === 'sincronizado' || stillQueued) {
+            next[orderId] = state;
+          }
+        }
+        for (const item of nextItems) {
+          if (item.kind !== 'delivery_event') continue;
+          const event = localEventFromQueueItem(item);
+          if (!event) continue;
+          const existing = next[event.orderId] ?? prev[event.orderId];
+          next[event.orderId] = {
+            event,
+            erpFolio: existing?.erpFolio ?? event.orderId.slice(0, 8),
+            signature: existing?.signature ?? signatures.get(event.signatureId) ?? null,
+            status: item.status === 'error' ? 'error' : 'pendiente',
+            errorMessage: item.errorMessage,
+          };
+        }
+        return next;
+      });
     },
     [],
+  );
+
+  const runSync = useCallback(
+    async (databaseArg?: LocalQueueDb) => {
+      const database = databaseArg ?? db;
+      if (!database) return;
+      setSyncing(true);
+      try {
+        const result = await syncDeliveryQueue({
+          db: database,
+          api,
+          secureStore,
+          now,
+          online,
+        });
+        if (result.revoked) {
+          await markDeviceRevoked({ db: database, secureStore });
+          setScreen('revoked');
+        } else if (result.updateRequired) {
+          setOutcome((prev) =>
+            prev ? { ...prev, updateRequired: result.updateRequired } : prev,
+          );
+        }
+        if (result.attempted > 0) {
+          setOrderEvents((prev) => {
+            const next = { ...prev };
+            for (const orderId of Object.keys(next)) {
+              const state = next[orderId]!;
+              const itemResult = result.resultsById[state.event.id];
+              if (!itemResult) continue;
+              if (itemResult.status === 'sincronizado') {
+                next[orderId] = { ...state, status: 'sincronizado', errorMessage: null };
+              } else {
+                next[orderId] = {
+                  ...state,
+                  status: 'error',
+                  errorMessage: itemResult.message ?? 'Error de sincronización.',
+                };
+              }
+            }
+            return next;
+          });
+        }
+        await refreshLocal(database);
+      } finally {
+        setSyncing(false);
+      }
+    },
+    [api, db, now, online, refreshLocal, secureStore],
   );
 
   const refreshFromServer = useCallback(
@@ -123,8 +254,11 @@ export function MobileApp({
     const wasOnline = previousOnlineRef.current;
     previousOnlineRef.current = online;
     if (!ready || !db || wasOnline || !online) return;
-    void refreshFromServer(db, secureStore, true);
-  }, [online, ready, db, secureStore, refreshFromServer]);
+    void (async () => {
+      const result = await refreshFromServer(db, secureStore, true);
+      if (result.routeSheet) await runSync(db);
+    })();
+  }, [online, ready, db, secureStore, refreshFromServer, runSync]);
 
   useEffect(() => {
     let active = true;
@@ -152,6 +286,8 @@ export function MobileApp({
         if (!active) return;
         if (!result.routeSheet && !result.revoked && !result.noTrip) {
           setScreen('offline-empty');
+        } else if (result.routeSheet && (onlineProp ?? online)) {
+          await runSync(database);
         }
       } catch (error) {
         if (!active) return;
@@ -197,6 +333,81 @@ export function MobileApp({
       setScreen('sheet');
     },
     [api, db, now, refreshLocal, secureStore],
+  );
+
+  const handleSaveCapture = useCallback(
+    async (
+      bundle: CapturedDeliveryBundle,
+      _draft: CaptureDraft,
+    ): Promise<{ saved: boolean; errorMessage?: string }> => {
+      if (!db) {
+        return { saved: false, errorMessage: 'Almacenamiento local no disponible.' };
+      }
+      const routeSheet = outcome?.routeSheet;
+      if (!routeSheet) {
+        return { saved: false, errorMessage: 'No hay hoja de ruta publicada.' };
+      }
+      const saveResult = await saveCapturedDeliveryLocally(db, {
+        unitId: routeSheet.trip.unit.id,
+        bundle,
+      });
+      if (!saveResult.saved) {
+        return {
+          saved: false,
+          errorMessage:
+            saveResult.reason === 'sqlite_full'
+              ? 'Sin espacio en este teléfono. Conserva el borrador y libera espacio antes de guardar.'
+              : 'Sin espacio local para guardar. Conserva el borrador y sincroniza o libera espacio antes de guardar.',
+        };
+      }
+      const folios = new Map<string, string>();
+      for (const stop of routeSheet.stops) {
+        for (const order of stop.orders) folios.set(order.id, order.erpFolio);
+      }
+      setOrderEvents((prev) => {
+        const next = { ...prev };
+        for (const event of bundle.events) {
+          next[event.orderId] = {
+            event,
+            erpFolio:
+              folios.get(event.orderId) ??
+              captureTarget?.order.erpFolio ??
+              event.orderId.slice(0, 8),
+            signature: bundle.signature,
+            status: 'pendiente',
+            errorMessage: null,
+          };
+        }
+        return next;
+      });
+      setEventOrderIds(bundle.events.map((event) => event.orderId));
+      setCaptureTarget(null);
+      setScreen('event');
+      await refreshLocal(db);
+      if (online) await runSync(db);
+      return { saved: true };
+    },
+    [captureTarget, db, online, outcome, refreshLocal, runSync],
+  );
+
+  const handleRetryAll = useCallback(async () => {
+    if (!db) return;
+    const list = await db.listQueueItems();
+    for (const item of list) {
+      if (item.status === 'error' && item.kind === 'delivery_event') {
+        await db.markQueueItemPending(item.id);
+      }
+    }
+    await runSync(db);
+  }, [db, runSync]);
+
+  const handleRetryItem = useCallback(
+    async (itemId: string) => {
+      if (!db) return;
+      await db.markQueueItemPending(itemId);
+      await runSync(db);
+    },
+    [db, runSync],
   );
 
   if (!ready || (screen === 'boot' && !bootError)) {
@@ -293,7 +504,56 @@ export function MobileApp({
         storage={storage}
         items={items}
         onBack={() => setScreen(outcome?.routeSheet ? 'sheet' : 'offline-empty')}
+        onRetryAll={() => void handleRetryAll()}
+        onRetryItem={(id) => void handleRetryItem(id)}
+        syncing={syncing}
       />
+    );
+  }
+
+  if (
+    screen === 'capture' &&
+    captureTarget &&
+    outcome?.routeSheet
+  ) {
+    return (
+      <DeliveryCaptureSheet
+        tripId={outcome.routeSheet.trip.id}
+        stop={captureTarget.stop}
+        order={captureTarget.order}
+        existingEventOrderIds={Object.keys(orderEvents)}
+        canCapture={outcome.routeSheet.canCaptureDeliveries}
+        now={now}
+        onSave={handleSaveCapture}
+        onCancel={() => {
+          setCaptureTarget(null);
+          setScreen('sheet');
+        }}
+      />
+    );
+  }
+
+  if (screen === 'event' && eventOrderIds.length > 0) {
+    const views = eventOrderIds
+      .map((orderId) => orderEvents[orderId])
+      .filter((state): state is LocalOrderEventState => Boolean(state));
+    return (
+      <ScrollView style={styles.screen} contentContainerStyle={styles.eventContent}>
+        {views.map((state) => (
+          <ImmutableEventCard
+            key={state.event.id}
+            view={{
+              event: state.event,
+              erpFolio: state.erpFolio,
+              signature: state.signature,
+              status: state.status,
+              errorMessage: state.errorMessage,
+            }}
+            onBack={() => setScreen(outcome?.routeSheet ? 'sheet' : 'offline-empty')}
+            onRetry={() => void handleRetryItem(state.event.id)}
+          />
+        ))}
+      </ScrollView>
     );
   }
 
@@ -329,6 +589,20 @@ export function MobileApp({
             if (db) void refreshFromServer(db, secureStore, online);
           }}
           onOpenQueue={() => setScreen('queue')}
+          deliveryEventsByOrder={Object.fromEntries(
+            Object.entries(orderEvents).map(([orderId, state]) => [
+              orderId,
+              { status: state.status, errorMessage: state.errorMessage },
+            ]),
+          )}
+          onCaptureOrder={(stop, order) => {
+            setCaptureTarget({ stop, order });
+            setScreen('capture');
+          }}
+          onViewEvent={(orderId) => {
+            setEventOrderIds([orderId]);
+            setScreen('event');
+          }}
         />
       </View>
     );
@@ -340,6 +614,7 @@ export function MobileApp({
 const styles = StyleSheet.create({
   screen: { flex: 1, backgroundColor: colors.surface, padding: 16 },
   flex: { flex: 1, backgroundColor: colors.surface },
+  eventContent: { padding: 14, gap: 10, paddingBottom: 28 },
   centered: {
     flex: 1,
     backgroundColor: colors.surface,

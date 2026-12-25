@@ -4,6 +4,7 @@ import { ROLE_LABELS } from '@geokontrol/core';
 import { useAuth } from '../../auth/AuthContext.js';
 import { ThemeToggle } from '../../components/ThemeToggle.js';
 import { TelefonosPanel } from './TelefonosPanel.js';
+import { EvidencePanel } from './EvidencePanel.js';
 
 const TABS = [
   { id: 'evidencia', label: 'Evidencia', path: '/entregas' },
@@ -193,14 +194,7 @@ export function EntregasPage() {
               </p>
             </section>
           ) : (
-            <section className="rounded-[12px] border border-[var(--border)] bg-[var(--card)] p-6">
-              <h2 className="m-0 text-[17px] font-bold">Evidencia de entrega</h2>
-              <p className="mt-2 text-[13px] text-[var(--ink-muted)]">
-                {isOwner
-                  ? 'La consulta en solo lectura de la evidencia sincronizada, tripulación e historial se completa en E03-S4.'
-                  : 'La consulta de evidencia sincronizada y la corrección de tripulación se completan en E03-S4 y E03-S5.'}
-              </p>
-            </section>
+            <EvidencePanel readOnly={isOwner} />
           )}
         </div>
       </main>

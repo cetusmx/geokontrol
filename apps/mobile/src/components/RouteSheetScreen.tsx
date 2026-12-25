@@ -3,6 +3,7 @@ import {
   formatTripFolio,
   type MobileRouteSheet,
   type MobileStop,
+  type MobileStopOrder,
 } from '@geokontrol/core';
 import type { QueueCounts, StorageUsage } from '../storage/localDb';
 import { colors, mono } from '../ui/theme';
@@ -36,6 +37,11 @@ function tripNotice(sheet: MobileRouteSheet): string | null {
   return null;
 }
 
+export interface OrderDeliveryEventStatus {
+  status: 'pendiente' | 'sincronizado' | 'error';
+  errorMessage?: string | null;
+}
+
 export interface RouteSheetScreenProps {
   routeSheet: MobileRouteSheet;
   sheetRevision: string | null;
@@ -46,6 +52,9 @@ export interface RouteSheetScreenProps {
   errorMessage?: string | null;
   onRetry?: () => void;
   onOpenQueue: () => void;
+  deliveryEventsByOrder?: Record<string, OrderDeliveryEventStatus>;
+  onCaptureOrder?: (stop: MobileStop, order: MobileStopOrder) => void;
+  onViewEvent?: (orderId: string) => void;
 }
 
 export function RouteSheetScreen({
@@ -58,6 +67,9 @@ export function RouteSheetScreen({
   errorMessage,
   onRetry,
   onOpenQueue,
+  deliveryEventsByOrder = {},
+  onCaptureOrder,
+  onViewEvent,
 }: RouteSheetScreenProps) {
   const trip = routeSheet.trip;
   const notice = tripNotice(routeSheet);
@@ -166,23 +178,66 @@ export function RouteSheetScreen({
             </View>
           </View>
           <View style={styles.stopBody}>
-            {stop.orders.map((order) => (
-              <View key={order.id} style={styles.orderCard}>
-                <View style={styles.orderTop}>
-                  <Text style={styles.folio}>{order.erpFolio}</Text>
-                  <Text style={styles.pillNeutral}>Sin evento de entrega</Text>
+            {stop.orders.map((order) => {
+              const eventState = deliveryEventsByOrder[order.id];
+              const eventLabel =
+                eventState?.status === 'pendiente'
+                  ? 'Evento guardado · pendiente'
+                  : eventState?.status === 'sincronizado'
+                    ? 'Evento guardado · sincronizado'
+                    : eventState?.status === 'error'
+                      ? 'Error de sincronización'
+                      : 'Sin evento de entrega';
+              const eventPillStyle =
+                eventState?.status === 'pendiente'
+                  ? styles.pillWarn
+                  : eventState?.status === 'sincronizado'
+                    ? styles.pillOk
+                    : eventState?.status === 'error'
+                      ? styles.pillDanger
+                      : styles.pillNeutral;
+              return (
+                <View key={order.id} style={styles.orderCard}>
+                  <View style={styles.orderTop}>
+                    <Text style={styles.folio}>{order.erpFolio}</Text>
+                    <Text style={eventPillStyle}>{eventLabel}</Text>
+                  </View>
+                  <Text style={styles.orderMeta}>{order.customerNameSnapshot}</Text>
+                  <Text style={styles.orderMeta}>{order.deliveryAddressSnapshot}</Text>
+                  {order.deliveryReferencesSnapshot ? (
+                    <Text style={styles.orderMeta}>{order.deliveryReferencesSnapshot}</Text>
+                  ) : null}
+                  <Text style={styles.orderMeta}>
+                    {`Teléfono: ${order.contactPhone} · Ventana: ${order.deliveryWindowText}`}
+                  </Text>
+                  <Text style={styles.orderStatus}>{`Estado del pedido: ${order.status}`}</Text>
+                  {eventState?.status === 'error' && eventState.errorMessage ? (
+                    <Text style={styles.errorText}>{eventState.errorMessage}</Text>
+                  ) : null}
+                  {eventState && onViewEvent ? (
+                    <Pressable
+                      accessibilityRole="button"
+                      style={styles.actionButton}
+                      onPress={() => onViewEvent(order.id)}
+                    >
+                      <Text style={styles.actionButtonText}>Ver evento (solo lectura)</Text>
+                    </Pressable>
+                  ) : null}
+                  {!eventState &&
+                  routeSheet.canCaptureDeliveries &&
+                  stop.stopType === 'entrega' &&
+                  onCaptureOrder ? (
+                    <Pressable
+                      accessibilityRole="button"
+                      style={styles.actionPrimary}
+                      onPress={() => onCaptureOrder(stop, order)}
+                    >
+                      <Text style={styles.actionPrimaryText}>Capturar entrega</Text>
+                    </Pressable>
+                  ) : null}
                 </View>
-                <Text style={styles.orderMeta}>{order.customerNameSnapshot}</Text>
-                <Text style={styles.orderMeta}>{order.deliveryAddressSnapshot}</Text>
-                {order.deliveryReferencesSnapshot ? (
-                  <Text style={styles.orderMeta}>{order.deliveryReferencesSnapshot}</Text>
-                ) : null}
-                <Text style={styles.orderMeta}>
-                  {`Teléfono: ${order.contactPhone} · Ventana: ${order.deliveryWindowText}`}
-                </Text>
-                <Text style={styles.orderStatus}>{`Estado del pedido: ${order.status}`}</Text>
-              </View>
-            ))}
+              );
+            })}
             {stop.orders.length === 0 && stop.stopType !== 'entrega' && (
               <Text style={styles.note}>Parada especial sin pedidos; no genera captura de entrega.</Text>
             )}
@@ -301,6 +356,39 @@ const styles = StyleSheet.create({
   folio: { fontFamily: mono, fontSize: 12.5, fontWeight: '700', color: colors.ink },
   orderMeta: { fontSize: 11.5, color: colors.inkMuted },
   orderStatus: { fontSize: 11.5, color: colors.ink, fontWeight: '600' },
+  pillWarn: {
+    backgroundColor: colors.warnBg,
+    color: colors.warnFg,
+    borderRadius: 999,
+    paddingHorizontal: 9,
+    paddingVertical: 2,
+    fontSize: 11,
+    fontWeight: '700',
+    overflow: 'hidden',
+  },
+  errorText: { fontSize: 11.5, color: colors.dangerFg, fontWeight: '600' },
+  actionButton: {
+    minHeight: 44,
+    alignItems: 'center',
+    justifyContent: 'center',
+    borderRadius: 8,
+    borderWidth: 1,
+    borderColor: colors.border,
+    backgroundColor: colors.card,
+    paddingHorizontal: 10,
+    marginTop: 4,
+  },
+  actionButtonText: { fontSize: 12.5, fontWeight: '700', color: colors.ink },
+  actionPrimary: {
+    minHeight: 48,
+    alignItems: 'center',
+    justifyContent: 'center',
+    borderRadius: 8,
+    backgroundColor: colors.primary,
+    paddingHorizontal: 10,
+    marginTop: 4,
+  },
+  actionPrimaryText: { fontSize: 12.5, fontWeight: '700', color: colors.primaryFg },
   footerNote: { fontSize: 11.5, color: colors.inkMuted, lineHeight: 16 },
   queueButton: {
     minHeight: 44,

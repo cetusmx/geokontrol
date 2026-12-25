@@ -14,6 +14,7 @@ export default defineConfig({
       'expo-crypto': mock('expo-crypto'),
       'expo-application': mock('expo-application'),
       'expo-sqlite': mock('expo-sqlite'),
+      'react-native-svg': mock('react-native-svg'),
       '@react-native-community/netinfo': mock('netinfo'),
     },
   },

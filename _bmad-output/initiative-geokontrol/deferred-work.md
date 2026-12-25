@@ -469,3 +469,15 @@
 - source_plan: _bmad-output/initiative-geokontrol/tickets/epic-entrega-firmada/tickets/story-dispositivo-emparejado-y-hoja-de-ruta-sin-conexion-plan.md
   summary: La captura de firma/eventos de campo, la señal de cierre sugerido y la corrección de tripulación permanecen en E03-S2, E03-S5 y E03-S5 respectivamente; la app de S1 no captura entregas, GPS ni señal de cierre.
   evidence: Requisitos E03-REQ-22..45, 56..74 y 94..104 asignados por la historia a otras historias; en S1 solo se muestran hoja de ruta, estados de solo lectura, cola local y avisos de revocación/actualización.
+
+- source_plan: `_bmad-output/initiative-geokontrol/tickets/epic-entrega-firmada/tickets/story-firma-en-campo-nota-de-faltantes-y-evento-por-pedido-plan.md`
+  summary: E03-S2 implementa solo eventos/firmas de campo en `POST /api/v1/mobile/sync`; el procesamiento de `points[]`, `closeSignals[]` y `discardAcks[]`, el GPS de respaldo, la sincronización de cola completa, el temporizador de reintento con backoff y el reporte posterior de cola pertenecen a E03-S3. La app reintenta automáticamente al guardar con señal, al recuperar conectividad y al abrir con conexión, además del reintento manual.
+  evidence: La historia E03-S2 delimita el endpoint a firmas/eventos y deja la cola offline operativa, puntos GPS y cierre sugerido para S3; el endpoint acepta los arreglos vacíos de S3/S5 y responde resultados vacíos para ellos sin procesarlos.
+
+- source_plan: `_bmad-output/initiative-geokontrol/tickets/epic-entrega-firmada/tickets/story-firma-en-campo-nota-de-faltantes-y-evento-por-pedido-plan.md`
+  summary: La evidencia web de campo de E03-S2 cubre tabla y detalle de solo lectura (incluida la ruta autenticada de imagen de firma y la lectura de `delivery_event_analysis_v`); la captura en mostrador, la subida/servicio de fotografía del documento, la UI completa de mostrador, el historial de correcciones de tripulación y la corrección de tripulación quedan para E03-S4/E03-S5.
+  evidence: La historia asigna mostrador/foto/consulta completa a E03-S4 y corrección de tripulación a E03-S5; se adelantó la lectura y la imagen de firma porque la petición de la historia exige la evidencia de viaje/evento de campo para supervisor y dueño, sin implementar mostrador ni foto.
+
+- source_plan: `_bmad-output/initiative-geokontrol/tickets/epic-entrega-firmada/tickets/story-firma-en-campo-nota-de-faltantes-y-evento-por-pedido-plan.md`
+  summary: Las migraciones `202612260002_delivery_evidence.sql` y `202612260005_mobile_single_phone_and_clock_audit.sql` ya cubren tablas, CHECK, triggers append-only, vista `delivery_event_analysis_v` y auditoría de reloj de E03-S2; no se añadió migración nueva ni se editó una aplicada. La compuerta FMC130/E08 y `builder.ts` de E08 permanecen sin cambios (`deliveryEvent: null`).
+  evidence: Revisión de las migraciones existentes y ciclo abajo/arriba/abajo/arriba ejercitado por `prepareDatabase` en la suite de integración; la ruta positiva de E08-REQ-26 sigue diferida para adopción aditiva futura.
