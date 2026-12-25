@@ -94,3 +94,12 @@ export type {
   DevicesDailyLineOptions,
   DevicesDailyLineResult,
 } from './jobs/device-daily-line.js';
+export {
+  DEVICES_TRACCAR_SYNC_ADVISORY_LOCK_KEY,
+  runDevicesTraccarSync,
+  sanitizeTraccarError,
+} from './jobs/devices-traccar-sync.js';
+export type {
+  DevicesTraccarSyncOptions,
+  DevicesTraccarSyncResult,
+} from './jobs/devices-traccar-sync.js';

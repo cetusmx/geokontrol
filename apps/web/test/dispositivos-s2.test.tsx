@@ -100,6 +100,13 @@ function makeItem(overrides: Partial<DeviceInventoryItem> = {}): DeviceInventory
       lastSource: 'localizador',
       status: 'reportando',
     },
+    traccarSync: {
+      status: 'registrado',
+      attempts: 1,
+      lastAttemptAt: ISO,
+      lastSyncedAt: ISO,
+      lastError: null,
+    },
     verificationStatus: 'sin_verificar',
     installation: null,
     photos: { montaje: null, fusible: null },

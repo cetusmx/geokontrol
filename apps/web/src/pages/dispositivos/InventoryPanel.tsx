@@ -16,6 +16,9 @@ import {
   formatDeviceDate,
   formatDeviceTimestamp,
   formatUnitLabel,
+  traccarSyncLabel,
+  traccarSyncStatus,
+  traccarSyncTone,
   verificationLabel,
   verificationTone,
 } from './format.js';
@@ -607,6 +610,7 @@ export function InventoryPanel({ canWrite }: InventoryPanelProps) {
               <thead>
                 <tr className="border-b border-[var(--border)] text-[var(--ink-muted)]">
                   <th scope="col" className="py-2 pr-2">Localizador</th>
+                  <th scope="col" className="py-2 pr-2">Traccar</th>
                   <th scope="col" className="py-2 pr-2">Unidad</th>
                   <th scope="col" className="py-2 pr-2">Última conexión</th>
                   <th scope="col" className="py-2 pr-2">Último fix válido</th>
@@ -622,6 +626,7 @@ export function InventoryPanel({ canWrite }: InventoryPanelProps) {
               <tbody>
                 {items.map((item) => {
                   const selected = selectedId === item.id;
+                  const traccarStatus = traccarSyncStatus(item.traccarSync?.status);
                   return (
                     <tr
                       key={item.id}
@@ -650,6 +655,18 @@ export function InventoryPanel({ canWrite }: InventoryPanelProps) {
                             </span>
                           )}
                         </div>
+                      </td>
+                      <td className="py-2 pr-2">
+                        {traccarStatus ? (
+                          <span
+                            aria-label={`Sincronización con Traccar: ${traccarStatus}`}
+                            className={`inline-block rounded-full px-2 py-0.5 text-[11px] font-bold ${pillClass(traccarSyncTone(traccarStatus))}`}
+                          >
+                            {traccarSyncLabel(traccarStatus)}
+                          </span>
+                        ) : (
+                          <span className="text-[11px] text-[var(--ink-muted)]">sin dato</span>
+                        )}
                       </td>
                       <td className="py-2 pr-2">
                         {item.unit ? (

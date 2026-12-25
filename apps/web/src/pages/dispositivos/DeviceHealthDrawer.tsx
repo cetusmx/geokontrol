@@ -9,12 +9,18 @@ import type {
 import { ApiError, api, formatApiError } from '../../lib/api.js';
 import { AuthenticatedPhoto } from './AuthenticatedPhoto.js';
 import {
+  TRACCAR_SYNC_INACTIVE_NOTE,
+  TRACCAR_SYNC_NOTE,
   formatAge,
   formatDeviceDate,
   formatDeviceTimestamp,
   formatUnitLabel,
   formatUnitPlain,
   linkEventLabel,
+  traccarSyncErrorParts,
+  traccarSyncLabel,
+  traccarSyncStatus,
+  traccarSyncTone,
   verificationLabel,
   verificationTone,
 } from './format.js';
@@ -264,6 +270,18 @@ export function DeviceHealthDrawer({
 
   const activeLink = device.link;
   const activeUnit = device.unit;
+  const traccarSync = device.traccarSync;
+  const traccarStatus = traccarSyncStatus(traccarSync?.status);
+  const traccarError =
+    traccarSync && traccarSync.lastError
+      ? traccarSyncErrorParts(traccarSync.lastError)
+      : null;
+  const traccarAttempts =
+    traccarSync === undefined || traccarSync === null
+      ? 'sin dato'
+      : traccarSync.attempts === 0 && traccarSync.lastAttemptAt === null
+        ? '0 · sin intentos todavía'
+        : String(traccarSync.attempts);
 
   return (
     <section
@@ -570,6 +588,76 @@ export function DeviceHealthDrawer({
                 ))}
               </ul>
             </div>
+          )}
+        </section>
+
+        <section aria-label="Sincronización con Traccar">
+          <h3 className="m-0 text-[15px] font-bold">Sincronización con Traccar</h3>
+          <div className="mt-2 grid gap-2 sm:grid-cols-2 lg:grid-cols-4">
+            <div className="rounded-[8px] border border-[var(--border)] p-2.5">
+              <div className="text-[11px] uppercase tracking-wide text-[var(--ink-muted)]">Estado</div>
+              <div className="mt-1">
+                {traccarStatus ? (
+                  <span
+                    aria-label={`Sincronización con Traccar: ${traccarStatus}`}
+                    className={`inline-block rounded-full px-2 py-0.5 text-[11px] font-bold ${pillClass(traccarSyncTone(traccarStatus))}`}
+                  >
+                    {traccarSyncLabel(traccarStatus)}
+                  </span>
+                ) : (
+                  <span className="text-[12px] text-[var(--ink-muted)]">sin dato</span>
+                )}
+              </div>
+              <div className="text-[11.5px] text-[var(--ink-muted)]">
+                Leído de traccarSync; no se deriva de la salud.
+              </div>
+            </div>
+            <div className="rounded-[8px] border border-[var(--border)] p-2.5">
+              <div className="text-[11px] uppercase tracking-wide text-[var(--ink-muted)]">Intentos</div>
+              <div className="tnum text-[13px] font-semibold">{traccarAttempts}</div>
+              <div className="text-[11.5px] text-[var(--ink-muted)]">
+                Reintento automático cada 60 s
+              </div>
+            </div>
+            <div className="rounded-[8px] border border-[var(--border)] p-2.5">
+              <div className="text-[11px] uppercase tracking-wide text-[var(--ink-muted)]">
+                Último intento
+              </div>
+              <div className="tnum text-[13px] font-semibold">
+                {formatDeviceTimestamp(traccarSync?.lastAttemptAt)}
+              </div>
+              <div className="text-[11.5px] text-[var(--ink-muted)]">
+                Hora local de America/Mexico_City
+              </div>
+            </div>
+            <div className="rounded-[8px] border border-[var(--border)] p-2.5">
+              <div className="text-[11px] uppercase tracking-wide text-[var(--ink-muted)]">
+                Última sincronización
+              </div>
+              <div className="tnum text-[13px] font-semibold">
+                {formatDeviceTimestamp(traccarSync?.lastSyncedAt)}
+              </div>
+              <div className="text-[11.5px] text-[var(--ink-muted)]">
+                {traccarStatus === 'registrado'
+                  ? 'IMEI reconocido en Traccar'
+                  : 'Se registra al confirmarse'}
+              </div>
+            </div>
+          </div>
+          {traccarError && (
+            <div
+              role="status"
+              className="mt-2 rounded-[8px] border border-[var(--border)] bg-[var(--danger-bg)] px-3 py-2 text-[12.5px] text-[var(--danger-fg)]"
+            >
+              <strong>Error de sincronización:</strong> {traccarError.readable}
+              {traccarError.raw && (
+                <div className="mt-1 font-mono text-[11px]">{traccarError.raw}</div>
+              )}
+            </div>
+          )}
+          <p className="mt-2 text-[11.5px] text-[var(--ink-muted)]">{TRACCAR_SYNC_NOTE}</p>
+          {!device.isActive && (
+            <p className="mt-1 text-[11.5px] text-[var(--ink-muted)]">{TRACCAR_SYNC_INACTIVE_NOTE}</p>
           )}
         </section>
 

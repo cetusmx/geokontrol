@@ -4,6 +4,7 @@ import { Pool } from 'pg';
 import {
   ANALYSIS_RECONCILE_INTERVAL_SECONDS,
   DEVICE_DAILY_LINE_JOB_INTERVAL_SECONDS,
+  DEVICE_TRACCAR_SYNC_JOB_INTERVAL_SECONDS,
   FUEL_RECONCILE_INTERVAL_MINUTES,
 } from '@geokontrol/core';
 import { DEFAULT_APP_TIMEZONE, SWEEP_INTERVAL_MINUTES } from '@geokontrol/telemetry';
@@ -11,6 +12,7 @@ import {
   runAnalysisReconcileCheck,
   runCorralonCheck,
   runDevicesDailyLine,
+  runDevicesTraccarSync,
   runFuelReconcileCheck,
   runMuteStartCheck,
   runOpenShipmentsCheck,
@@ -267,6 +269,29 @@ async function main(): Promise<void> {
     }
   };
 
+  /** Sincronización de localizadores activos con Traccar cada 60 s (`AD-81`, E07-S5). */
+  const devicesTraccarSync = async (): Promise<void> => {
+    try {
+      await runDevicesTraccarSync({
+        pool,
+        traccar,
+        apiToken: process.env.TRACCAR_API_TOKEN?.trim() ?? null,
+        log: (extra) => {
+          const level =
+            extra.level === 'warn' ? 'warn' : extra.level === 'error' ? 'error' : 'info';
+          const { level: _level, event, ...rest } = extra;
+          log(level, typeof event === 'string' ? event : 'devices_traccar_sync', rest);
+        },
+      });
+    } catch (err) {
+      // La tabla y la operación idempotente por IMEI son la autoridad: el
+      // siguiente ciclo de 60 s reintenta lo que quedó pendiente o en error.
+      log('error', 'devices_traccar_sync_crashed', {
+        message: err instanceof Error ? err.message : String(err),
+      });
+    }
+  };
+
   /** Reconciliación de tramos de combustible cada cinco minutos (`E04-REQ-53`). */
   const fuelReconcile = async (): Promise<void> => {
     try {
@@ -317,10 +342,15 @@ async function main(): Promise<void> {
   void fuelReconcile();
   void analysisReconcile();
   void devicesDailyLine();
+  void devicesTraccarSync();
   const sweepTimer = setInterval(() => void sweep(), SWEEP_INTERVAL_MINUTES * 60_000);
   const devicesDailyLineTimer = setInterval(
     () => void devicesDailyLine(),
     DEVICE_DAILY_LINE_JOB_INTERVAL_SECONDS * 1000,
+  );
+  const devicesTraccarSyncTimer = setInterval(
+    () => void devicesTraccarSync(),
+    DEVICE_TRACCAR_SYNC_JOB_INTERVAL_SECONDS * 1000,
   );
   const analysisReconcileTimer = setInterval(
     () => void analysisReconcile(),
@@ -348,6 +378,7 @@ async function main(): Promise<void> {
     clearInterval(analysisReconcileTimer);
     clearInterval(fuelReconcileTimer);
     clearInterval(devicesDailyLineTimer);
+    clearInterval(devicesTraccarSyncTimer);
     clearInterval(partitionTimer);
     clearInterval(corralonTimer);
     clearInterval(pendingStartTimer);

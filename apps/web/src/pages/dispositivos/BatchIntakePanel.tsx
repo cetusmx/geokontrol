@@ -7,6 +7,7 @@ import type {
   FuelUnitOption,
 } from '@geokontrol/core';
 import { ApiError, api, formatApiError } from '../../lib/api.js';
+import { TRACCAR_SYNC_BATCH_NOTE } from './format.js';
 
 interface BatchIntakePanelProps {
   units: FuelUnitOption[];
@@ -180,7 +181,7 @@ export function BatchIntakePanel({ units, onClose, onCompleted }: BatchIntakePan
       const { accepted, rejected, existing } = response.counts;
       setBanner({
         tone: rejected > 0 ? 'warn' : 'ok',
-        text: `Lote procesado: ${accepted} aceptadas · ${rejected} rechazadas · ${existing} existentes. Las filas válidas quedaron registradas; las rechazadas no habilitan verificación y puedes corregirlas y reenviarlas.`,
+        text: `Lote procesado: ${accepted} aceptadas · ${rejected} rechazadas · ${existing} existentes. Las filas válidas quedaron registradas; las rechazadas no habilitan verificación y puedes corregirlas y reenviarlas. ${TRACCAR_SYNC_BATCH_NOTE}`,
       });
       await onCompleted();
     } catch (err) {
@@ -235,6 +236,8 @@ export function BatchIntakePanel({ units, onClose, onCompleted }: BatchIntakePan
           </button>
         </div>
       </div>
+
+      <p className="mt-2 mb-0 text-[11.5px] text-[var(--ink-muted)]">{TRACCAR_SYNC_BATCH_NOTE}</p>
 
       {cancelWarning && (
         <div role="status" className="mt-3 rounded-[8px] border border-[var(--border)] bg-[var(--warn-bg)] px-3 py-2 text-[13px] text-[var(--warn-fg)]">

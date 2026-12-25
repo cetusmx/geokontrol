@@ -7,6 +7,10 @@ import {
   type DeviceHealth,
   type DeviceInstallationSummary,
   type DeviceInventoryItem,
+  type DeviceTraccarSync,
+  type DeviceTraccarSyncStatus,
+  pendingDeviceTraccarSync,
+  DEVICE_TRACCAR_SYNC_STATUSES,
   type DeviceLinkCloseReason,
   type DeviceLinkEvent,
   type DeviceLinkRecord,
@@ -115,6 +119,11 @@ export interface DeviceBaseRow {
   reporting_last_seen_at: Date | null;
   reporting_last_valid_point_at: Date | null;
   reporting_last_source: string | null;
+  traccar_status: string | null;
+  traccar_attempts: number | string | null;
+  traccar_last_attempt_at: Date | null;
+  traccar_last_synced_at: Date | null;
+  traccar_last_error: string | null;
   installation_id: string | null;
   installation_unit_id: string | null;
   installation_signed_by: string | null;
@@ -169,6 +178,11 @@ export const DEVICE_BASE_SELECT = `
     r.last_seen_at AS reporting_last_seen_at,
     r.last_valid_point_at AS reporting_last_valid_point_at,
     r.last_source AS reporting_last_source,
+    s.status AS traccar_status,
+    s.attempts AS traccar_attempts,
+    s.last_attempt_at AS traccar_last_attempt_at,
+    s.last_synced_at AS traccar_last_synced_at,
+    s.last_error AS traccar_last_error,
     inst.id AS installation_id,
     inst.unit_id AS installation_unit_id,
     inst.signed_by AS installation_signed_by,
@@ -190,6 +204,7 @@ export const DEVICE_BASE_SELECT = `
   LEFT JOIN users sim_user ON sim_user.id = d.sim_status_updated_by
   LEFT JOIN units u ON u.id = d.unit_id
   LEFT JOIN unit_reporting r ON r.unit_id = d.unit_id
+  LEFT JOIN device_traccar_sync s ON s.device_id = d.id
   LEFT JOIN LATERAL (
     SELECT tpp.ignition, tpp.speed_kmh
       FROM telemetry_points tpp
@@ -361,6 +376,31 @@ function mapUnitReporting(row: DeviceBaseRow, now: Date): ReportingStatus | null
   };
 }
 
+function mapTraccarSync(row: DeviceBaseRow): DeviceTraccarSync {
+  if (row.traccar_status === null || row.traccar_status === undefined) {
+    return pendingDeviceTraccarSync();
+  }
+  const status = DEVICE_TRACCAR_SYNC_STATUSES.includes(
+    row.traccar_status as DeviceTraccarSyncStatus,
+  )
+    ? (row.traccar_status as DeviceTraccarSyncStatus)
+    : 'pendiente';
+  const rawAttempts = row.traccar_attempts;
+  const attempts =
+    typeof rawAttempts === 'number'
+      ? rawAttempts
+      : typeof rawAttempts === 'string'
+        ? Number.parseInt(rawAttempts, 10) || 0
+        : 0;
+  return {
+    status,
+    attempts: Math.max(0, attempts),
+    lastAttemptAt: iso(row.traccar_last_attempt_at),
+    lastSyncedAt: iso(row.traccar_last_synced_at),
+    lastError: row.traccar_last_error ?? null,
+  };
+}
+
 function mapVerificationStatus(row: DeviceBaseRow): DeviceVerificationStatus {
   if (row.review_signed_at !== null) return 'verificada';
   if (row.installation_signed_at !== null) return 'pendiente_revision';
@@ -490,6 +530,7 @@ function mapInventoryItem(
     link,
     health: mapHealth(row, now),
     unitReporting: mapUnitReporting(row, now),
+    traccarSync: mapTraccarSync(row),
     verificationStatus: mapVerificationStatus(row),
     installation: mapInstallation(row),
     photos,

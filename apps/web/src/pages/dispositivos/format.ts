@@ -1,5 +1,84 @@
-import type { DeviceUnitRef, DeviceVerificationStatus } from '@geokontrol/core';
+import type {
+  DeviceTraccarSyncStatus,
+  DeviceUnitRef,
+  DeviceVerificationStatus,
+} from '@geokontrol/core';
 import { APP_TIMEZONE, formatDateTime } from '../../lib/datetime.js';
+
+export const TRACCAR_SYNC_NOTE =
+  'El reintento es automático cada 60 s por el worker; no hay botón de reintento manual. El alta no depende de Traccar: el localizador sigue activo aunque la sincronización esté pendiente o en error. La baja en Geokontrol no borra el dispositivo en Traccar.';
+export const TRACCAR_SYNC_INACTIVE_NOTE =
+  'Localizador inactivo: el worker ya no reintenta su sincronización y su dispositivo no se borra de Traccar.';
+export const TRACCAR_SYNC_BATCH_NOTE =
+  'El alta no depende de Traccar: cada localizador aceptado queda activo y su sincronización se registra como pendiente y se reintenta automáticamente cada 60 s.';
+
+export function traccarSyncStatus(
+  status: DeviceTraccarSyncStatus | string | null | undefined,
+): DeviceTraccarSyncStatus | null {
+  if (status === 'registrado' || status === 'pendiente' || status === 'error') return status;
+  return null;
+}
+
+export function traccarSyncLabel(
+  status: DeviceTraccarSyncStatus | string | null | undefined,
+): string {
+  return traccarSyncStatus(status) ?? 'sin dato';
+}
+
+export function traccarSyncTone(
+  status: DeviceTraccarSyncStatus | string | null | undefined,
+): 'ok' | 'warn' | 'danger' | 'neutral' {
+  const normalized = traccarSyncStatus(status);
+  if (normalized === 'registrado') return 'ok';
+  if (normalized === 'pendiente') return 'warn';
+  if (normalized === 'error') return 'danger';
+  return 'neutral';
+}
+
+export function traccarSyncErrorParts(lastError: string | null | undefined): {
+  readable: string;
+  raw: string | null;
+} {
+  const raw = (lastError ?? '').trim().slice(0, 500);
+  if (!raw) return { readable: 'Error al sincronizar con Traccar.', raw: null };
+  if (raw.startsWith('TRACCAR_NOT_CONFIGURED')) {
+    return {
+      readable:
+        'Traccar no está configurado en el servidor. El alta no se revierte; la sincronización se reintenta automáticamente.',
+      raw,
+    };
+  }
+  if (raw.startsWith('TRACCAR_DUPLICATE_UNIQUE_ID')) {
+    return {
+      readable:
+        'Traccar tiene más de un dispositivo con este IMEI. No se creó ni borró ninguno; requiere revisión de operación.',
+      raw,
+    };
+  }
+  if (raw.startsWith('TRACCAR_CONFLICT_UNRESOLVED')) {
+    return {
+      readable:
+        'Traccar rechazó el registro por conflicto de IMEI y no se pudo confirmar el dispositivo; requiere revisión de operación.',
+      raw,
+    };
+  }
+  return { readable: raw, raw: null };
+}
+
+export function traccarSyncVerificationNotice(
+  status: DeviceTraccarSyncStatus | string | null | undefined,
+  lastError: string | null | undefined,
+): string | null {
+  const normalized = traccarSyncStatus(status);
+  if (normalized === 'pendiente') {
+    return 'Sincronización con Traccar: pendiente. El localizador aún no está registrado en Traccar; el worker reintenta cada 60 s. No es un paso de la verificación ni bloquea la firma; los pasos 1, 4 y 5 pueden fallar mientras no esté registrado.';
+  }
+  if (normalized === 'error') {
+    const readable = traccarSyncErrorParts(lastError).readable.replace(/\.+$/, '');
+    return `Sincronización con Traccar: error. ${readable}. No es un paso de la verificación ni bloquea la firma; si los pasos 1, 4 o 5 fallan, revisa la causa probable.`;
+  }
+  return null;
+}
 
 /** Cadencia de refresco de salud mientras la pestaña está visible (30–60 s). */
 export const DEVICES_HEALTH_REFRESH_MS = 45_000;

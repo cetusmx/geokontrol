@@ -16,7 +16,19 @@ import {
   DEVICE_LINK_EVENTS,
   DEVICE_PHOTO_MAX_BYTES,
   DEVICE_SIM_STATUSES,
+  DEVICE_TRACCAR_SYNC_ADVISORY_LOCK_KEY,
+  DEVICE_TRACCAR_SYNC_JOB_INTERVAL_SECONDS,
+  DEVICE_TRACCAR_SYNC_LAST_ERROR_MAX_LENGTH,
+  DEVICE_TRACCAR_SYNC_NAME_PATTERN,
+  DEVICE_TRACCAR_SYNC_STATUSES,
+  DEVICE_TRACCAR_SYNC_TIMEOUT_MS_DEFAULT,
+  DeviceTraccarSyncSchema,
+  TRACCAR_CONFLICT_UNRESOLVED,
+  TRACCAR_DUPLICATE_UNIQUE_ID,
+  TRACCAR_NOT_CONFIGURED,
   DEVICE_VERIFY_CITY_RADIUS_DEFAULT_KM,
+  deviceTraccarName,
+  pendingDeviceTraccarSync,
   DeviceBoardSummarySchema,
   DeviceConfirmRequestSchema,
   DeviceDailyLineQuerySchema,
@@ -91,6 +103,13 @@ function baseInventoryItem() {
       simStatusUpdatedAt: '2026-12-17T16:00:00.000Z',
     },
     unitReporting: null,
+    traccarSync: {
+      status: 'pendiente',
+      attempts: 0,
+      lastAttemptAt: null,
+      lastSyncedAt: null,
+      lastError: null,
+    },
     verificationStatus: 'sin_verificar',
     installation: null,
     photos: { montaje: null, fusible: null },
@@ -132,6 +151,45 @@ describe('E07 Dispositivos core contract (S1)', () => {
     expect(
       DeviceInventoryItemSchema.safeParse({ ...baseInventoryItem(), verificationStatus: 'otra' })
         .success,
+    ).toBe(false);
+  });
+
+  it('declares Traccar sync constants, enum and DTO with lastError bounded to 500', () => {
+    expect(DEVICE_TRACCAR_SYNC_STATUSES).toEqual(['registrado', 'pendiente', 'error']);
+    expect(DEVICE_TRACCAR_SYNC_JOB_INTERVAL_SECONDS).toBe(60);
+    expect(DEVICE_TRACCAR_SYNC_ADVISORY_LOCK_KEY).toBe(20261224);
+    expect(DEVICE_TRACCAR_SYNC_ADVISORY_LOCK_KEY).not.toBe(DEVICE_DAILY_LINE_ADVISORY_LOCK_KEY);
+    expect(DEVICE_TRACCAR_SYNC_NAME_PATTERN).toBe('Localizador <IMEI>');
+    expect(deviceTraccarName('356938035643809')).toBe('Localizador 356938035643809');
+    expect(DEVICE_TRACCAR_SYNC_TIMEOUT_MS_DEFAULT).toBe(10000);
+    expect(DEVICE_TRACCAR_SYNC_LAST_ERROR_MAX_LENGTH).toBe(500);
+    expect([TRACCAR_NOT_CONFIGURED, TRACCAR_DUPLICATE_UNIQUE_ID, TRACCAR_CONFLICT_UNRESOLVED]).toEqual([
+      'TRACCAR_NOT_CONFIGURED',
+      'TRACCAR_DUPLICATE_UNIQUE_ID',
+      'TRACCAR_CONFLICT_UNRESOLVED',
+    ]);
+    expect(pendingDeviceTraccarSync()).toEqual({
+      status: 'pendiente',
+      attempts: 0,
+      lastAttemptAt: null,
+      lastSyncedAt: null,
+      lastError: null,
+    });
+    expect(DeviceTraccarSyncSchema.safeParse(pendingDeviceTraccarSync()).success).toBe(true);
+    expect(
+      DeviceTraccarSyncSchema.safeParse({ ...pendingDeviceTraccarSync(), status: 'otro' }).success,
+    ).toBe(false);
+    expect(
+      DeviceTraccarSyncSchema.safeParse({ ...pendingDeviceTraccarSync(), attempts: -1 }).success,
+    ).toBe(false);
+    expect(
+      DeviceTraccarSyncSchema.safeParse({
+        ...pendingDeviceTraccarSync(),
+        lastError: 'x'.repeat(501),
+      }).success,
+    ).toBe(false);
+    expect(
+      DeviceInventoryItemSchema.safeParse({ ...baseInventoryItem(), traccarSync: undefined }).success,
     ).toBe(false);
   });
 

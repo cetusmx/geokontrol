@@ -2353,6 +2353,42 @@ export const DeviceInstallationSummarySchema = z.object({
 });
 export type DeviceInstallationSummary = z.infer<typeof DeviceInstallationSummarySchema>;
 
+export const DEVICE_TRACCAR_SYNC_STATUSES = ['registrado', 'pendiente', 'error'] as const;
+export type DeviceTraccarSyncStatus = (typeof DEVICE_TRACCAR_SYNC_STATUSES)[number];
+export const DeviceTraccarSyncStatusSchema = z.enum(DEVICE_TRACCAR_SYNC_STATUSES);
+
+export const DEVICE_TRACCAR_SYNC_JOB_INTERVAL_SECONDS = 60;
+export const DEVICE_TRACCAR_SYNC_ADVISORY_LOCK_KEY = 20_261_224;
+export const DEVICE_TRACCAR_SYNC_NAME_PATTERN = 'Localizador <IMEI>';
+export const DEVICE_TRACCAR_SYNC_TIMEOUT_MS_DEFAULT = 10_000;
+export const DEVICE_TRACCAR_SYNC_LAST_ERROR_MAX_LENGTH = 500;
+export const TRACCAR_NOT_CONFIGURED = 'TRACCAR_NOT_CONFIGURED';
+export const TRACCAR_DUPLICATE_UNIQUE_ID = 'TRACCAR_DUPLICATE_UNIQUE_ID';
+export const TRACCAR_CONFLICT_UNRESOLVED = 'TRACCAR_CONFLICT_UNRESOLVED';
+
+export function deviceTraccarName(imei: string): string {
+  return `Localizador ${imei}`;
+}
+
+export const DeviceTraccarSyncSchema = z.object({
+  status: DeviceTraccarSyncStatusSchema,
+  attempts: z.number().int().nonnegative(),
+  lastAttemptAt: z.string().nullable(),
+  lastSyncedAt: z.string().nullable(),
+  lastError: z.string().max(DEVICE_TRACCAR_SYNC_LAST_ERROR_MAX_LENGTH).nullable(),
+});
+export type DeviceTraccarSync = z.infer<typeof DeviceTraccarSyncSchema>;
+
+export function pendingDeviceTraccarSync(): DeviceTraccarSync {
+  return {
+    status: 'pendiente',
+    attempts: 0,
+    lastAttemptAt: null,
+    lastSyncedAt: null,
+    lastError: null,
+  };
+}
+
 export const DeviceLinkRecordSchema = z.object({
   id: z.string().uuid(),
   deviceId: z.string().uuid(),
@@ -2398,6 +2434,7 @@ export const DeviceInventoryItemSchema = z.object({
   link: DeviceLinkRecordSchema.nullable(),
   health: DeviceHealthSchema,
   unitReporting: ReportingStatusSchema.nullable(),
+  traccarSync: DeviceTraccarSyncSchema,
   verificationStatus: DeviceVerificationStatusSchema,
   installation: DeviceInstallationSummarySchema.nullable(),
   photos: z.object({

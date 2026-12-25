@@ -26,13 +26,32 @@ export interface TraccarPositionDto {
   [key: string]: unknown;
 }
 
+export interface TraccarCreateDeviceInput {
+  name: string;
+  uniqueId: string;
+}
+
 export interface TraccarClient {
   listDevices(): Promise<TraccarDeviceDto[]>;
+  createDevice(input: TraccarCreateDeviceInput): Promise<void>;
   listPositions(params: {
     deviceId: number;
     from: Date;
     to: Date;
   }): Promise<TraccarPositionDto[]>;
+}
+
+/** Error HTTP de Traccar con el estado para clasificar reintentos y conflictos. */
+export class TraccarHttpError extends Error {
+  readonly status: number;
+  readonly path: string;
+
+  constructor(status: number, path: string) {
+    super(`Traccar respondió ${status} en ${path}`);
+    this.name = 'TraccarHttpError';
+    this.status = status;
+    this.path = path;
+  }
 }
 
 export interface TraccarClientOptions {
@@ -66,23 +85,32 @@ export function createTraccarClient(options: TraccarClientOptions): TraccarClien
   const doFetch = options.fetch ?? fetch;
   const timeoutMs = options.timeoutMs ?? 10_000;
 
-  const request = async (path: string): Promise<unknown> => {
-    const headers: Record<string, string> = { accept: 'application/json' };
+  const request = async (
+    path: string,
+    init: { method?: string; headers?: Record<string, string>; body?: string } = {},
+  ): Promise<Response> => {
+    const headers: Record<string, string> = {
+      ...(init.headers ?? {}),
+      accept: 'application/json',
+    };
     if (options.apiToken) headers.authorization = `Bearer ${options.apiToken}`;
 
     const response = await doFetch(`${baseUrl}${path}`, {
+      method: init.method,
       headers,
+      body: init.body,
       signal: AbortSignal.timeout(timeoutMs),
     });
     if (!response.ok) {
-      throw new Error(`Traccar respondió ${response.status} en ${path}`);
+      throw new TraccarHttpError(response.status, path);
     }
-    return await response.json();
+    return response;
   };
 
   return {
     async listDevices(): Promise<TraccarDeviceDto[]> {
-      const body = await request('/api/devices');
+      const response = await request('/api/devices');
+      const body = await response.json();
       if (!Array.isArray(body)) {
         throw new Error('Traccar no devolvió una lista de equipos.');
       }
@@ -102,13 +130,22 @@ export function createTraccarClient(options: TraccarClientOptions): TraccarClien
         }));
     },
 
+    async createDevice({ name, uniqueId }): Promise<void> {
+      await request('/api/devices', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ name, uniqueId }),
+      });
+    },
+
     async listPositions({ deviceId, from, to }): Promise<TraccarPositionDto[]> {
       const query = new URLSearchParams({
         deviceId: String(deviceId),
         from: from.toISOString(),
         to: to.toISOString(),
       });
-      const body = await request(`/api/positions?${query.toString()}`);
+      const response = await request(`/api/positions?${query.toString()}`);
+      const body = await response.json();
       if (!Array.isArray(body)) {
         throw new Error('Traccar no devolvió una lista de posiciones.');
       }

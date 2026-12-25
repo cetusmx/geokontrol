@@ -215,6 +215,9 @@ function createTraccar(
       if (options.failWith) throw options.failWith;
       return options.devices ?? [{ id: 42, uniqueId: IMEI }];
     },
+    async createDevice() {
+      if (options.failWith) throw options.failWith;
+    },
     async listPositions(params) {
       calls.push(params);
       if (options.failWith) throw options.failWith;

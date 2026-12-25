@@ -42,8 +42,8 @@ localizador` en los puntos), con paradas/eventos y ruta planeada vigente.
 ## 2. Prerrequisitos de despliegue
 
 1. `main` desplegado por CI/CD (push a `main` o `workflow_dispatch`) y migraciones
-   aplicadas hasta `202612170004_dispositivos_intake_schema.sql`.
-   Verificar `/health` y que el contenedor `api` arranco despues de migrar.
+   aplicadas hasta `202612240001_dispositivos_traccar_sync.sql`.
+   Verificar `/health` y que los contenedores `api` y `worker` arrancaron despues de migrar.
 2. Contenedores levantados: `postgres`, `osrm`, `traccar-db`, `traccar`,
    `traccar-cleanup`, `api`, `worker`, `proxy` (`docker compose -f infra/docker-compose.yml ps`).
    El script `infra/scripts/deploy.sh` los inicia todos.
@@ -65,8 +65,15 @@ localizador` en los puntos), con paradas/eventos y ruta planeada vigente.
      `http://api:3000/api/v1/internal/telemetry/positions` con cabecera
      `X-Internal-Token: <INTERNAL_API_TOKEN>` (una posicion por peticion; Traccar
      reintenta ante 5xx);
-   - registra cada equipo por su IMEI como `uniqueId` en Traccar; `position.deviceId`
-     no se usa como identidad.
+   - no des de alta equipos manualmente en el panel de Traccar: el job
+     `devices-traccar-sync` del worker registra automaticamente en el siguiente
+     ciclo de 60 s cada localizador activo del alta por lote por su IMEI
+     (`uniqueId`), con `name = Localizador <IMEI>`, usando la API interna con
+     `TRACCAR_BASE_URL`, `TRACCAR_API_TOKEN` y `TRACCAR_TIMEOUT_MS` (10 000 ms por
+     defecto) sobre la red interna. Si el equipo ya existe en Traccar con ese
+     `uniqueId`, el worker lo reconoce y no lo duplica; `position.deviceId` no se
+     usa como identidad. El panel sigue siendo interno y solo se usa para
+     diagnostico por tunel.
 5. Datos de Geokontrol:
    - usuarios `administrador`, `supervisor` y `dueño` creados (con cambio de
      contrasena aplicado);
@@ -83,18 +90,27 @@ Seguir `hoja-de-instalacion.md` por cada unidad:
 
 1. En `/dispositivos`, alta por lote escaneando IMEI e ICCID (captura manual solo con
    confirmacion y marca de excepcion), variante MCIB0 y etiqueta confirmadas,
-   firmware y estado de SIM registrados. Las filas rechazadas no se instalan.
+   firmware y estado de SIM registrados. Las filas rechazadas no se instalan ni se
+   registran en Traccar; cada fila aceptada queda activa con sincronizacion
+   `pendiente` y el worker la registra automaticamente en Traccar en el siguiente
+   ciclo de 60 s, sin alta manual en el panel.
 2. Vincular cada localizador a su unidad activa.
 3. Configurar el FMC130 segun la hoja (servidor/puerto de Traccar, APN de la SIM,
    reporte en movimiento 60 s, detenido 300 s, cambio de ignicion como evento, hora
    UTC en el equipo).
-4. Completar la verificacion en sitio en `/dispositivos/verificacion/:deviceId`:
+4. Comprobar en inventario/ficha (columna y seccion `Sincronizacion con Traccar`) o
+   por API (`GET /api/v1/devices/:id`, campo `traccarSync`) que el estado sea
+   `registrado` antes de verificar. Si esta `pendiente` o `error`, revisar la
+   configuracion del worker, sus logs (`devices_traccar_sync_*`) y `lastError`; no
+   dar de alta el equipo manualmente en el panel de Traccar. El alta en Geokontrol
+   no se revierte: el localizador sigue activo aunque la sincronizacion falle.
+5. Completar la verificacion en sitio en `/dispositivos/verificacion/:deviceId`:
    pasos 1, 2, 4 y 5 evaluados por el backend; capturar/leer voltaje y firmware en
    el paso 3; subir fotos obligatorias de montaje y fusible; firmar solo con los
    cinco pasos y las dos fotos.
-5. Registrar la revision del mismo dia por una segunda persona distinta (sin
+6. Registrar la revision del mismo dia por una segunda persona distinta (sin
    defectos sin corregir; si hay defecto, registrar su correccion).
-6. Comprobar la costura de telemetria E05: primer punto real en Geokontrol con
+7. Comprobar la costura de telemetria E05: primer punto real en Geokontrol con
    `devices.last_seen_at`, `last_point_at`, ignorando `valid=false`; en la ficha,
    voltaje y firmware del ultimo reporte. OQ-E07-3: si `attributes.power` o
    `attributes.softwareVersion` no llegan con esos nombres en la version fijada de
@@ -164,6 +180,8 @@ de la tanda Fase 2+); para esta captura la fase es `fase_1`.
 | --- | --- |
 | No llegan puntos a Geokontrol | `TRACCAR_TELONIKA_PORT` alcanzable desde el equipo; APN/SIM; IMEI registrado en Traccar con `uniqueId`; reenvio a `http://api:3000/api/v1/internal/telemetry/positions` con `X-Internal-Token`; logs de `traccar`/`api`; estado de ingesta (`GET /api/v1/telemetry/ingest/status`) y cuarentena por IMEI sin unidad resuelta |
 | El worker no barre | `TRACCAR_BASE_URL=http://traccar:8082` y `TRACCAR_API_TOKEN` no vacios; logs del worker |
+| Localizador en `pendiente` en Traccar | Sin intento o fallo reintentable (red, timeout, `429`, `5xx`) o falta `TRACCAR_BASE_URL`/`TRACCAR_API_TOKEN` (`lastError` empieza por `TRACCAR_NOT_CONFIGURED`); revisar configuracion del worker y logs `devices_traccar_sync_config_missing` / `devices_traccar_sync_finished`; el worker reintenta cada 60 s sin boton manual y el alta sigue activa; si el localizador esta inactivo, el worker ya no lo reintenta y su dispositivo no se borra de Traccar |
+| Localizador en `error` en Traccar | Respuesta `4xx`/`401` de Traccar, duplicado (`TRACCAR_DUPLICATE_UNIQUE_ID`, no crea ni borra) o conflicto `409` sin resolver (`TRACCAR_CONFLICT_UNRESOLVED`); revisar logs `devices_traccar_sync_finished`/`failed`, token y estado del equipo en Traccar por tunel de diagnostico; se reintenta automaticamente cada 60 s y no se borra nada en Traccar |
 | Senal de unidades reportando en rojo | `unit_reporting.last_seen_at` y `devices.last_seen_at` dentro de 24 h; equipo activo vinculado a unidad activa; la refaccion sin unidad activa no cuenta |
 | Senal de continuidad en rojo | viajes de la cohorte con veredicto `incompleto`/`excluido`/pendiente; solo `completo` cuenta; los excluidos no cuentan |
 | Senal de defectos en rojo | mas de 1 unidad corregida en la revision del mismo dia (defectos en `device_reviews`/`device_review_defects`) |

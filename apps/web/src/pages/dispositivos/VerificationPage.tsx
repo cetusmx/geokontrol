@@ -14,6 +14,10 @@ import {
   formatDeviceDate,
   formatDeviceTimestamp,
   formatUnitLabel,
+  traccarSyncLabel,
+  traccarSyncStatus,
+  traccarSyncTone,
+  traccarSyncVerificationNotice,
   verificationLabel,
   verificationTone,
 } from './format.js';
@@ -517,6 +521,11 @@ export function VerificationPage({ deviceId, canWrite }: VerificationPageProps) 
   const step4 = stepByNumber(verification.steps, 4);
   const ignitionTimes = ignitionTimesFromVerification(verification);
   const snapshot = review?.reviewSnapshot ?? null;
+  const traccarStatus = traccarSyncStatus(device.traccarSync?.status);
+  const traccarNotice = traccarSyncVerificationNotice(
+    traccarStatus,
+    device.traccarSync?.lastError,
+  );
 
   return (
     <div className="flex flex-col gap-3" data-testid="verification-screen">
@@ -555,6 +564,21 @@ export function VerificationPage({ deviceId, canWrite }: VerificationPageProps) 
           )}
         </div>
       </div>
+
+      {traccarNotice && (
+        <div
+          role="status"
+          className="rounded-[8px] border border-[var(--border)] bg-[var(--surface)] px-3 py-2 text-[12.5px] text-[var(--ink)]"
+        >
+          <span
+            aria-label={`Sincronización con Traccar: ${traccarStatus}`}
+            className={`inline-block rounded-full px-2 py-0.5 text-[11px] font-bold ${pillClass(traccarSyncTone(traccarStatus))}`}
+          >
+            {traccarSyncLabel(traccarStatus)}
+          </span>{' '}
+          <span>{traccarNotice}</span>
+        </div>
+      )}
 
       {banner && (
         <div

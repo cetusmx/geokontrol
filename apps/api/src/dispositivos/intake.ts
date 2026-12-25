@@ -301,6 +301,12 @@ async function processRow(
   const deviceId = inserted.rows[0]!.id;
 
   await client.query(
+    `INSERT INTO device_traccar_sync (device_id, status, attempts)
+     VALUES ($1, 'pendiente', 0)`,
+    [deviceId],
+  );
+
+  await client.query(
     `INSERT INTO device_firmware_changes (
        device_id, previous_firmware, new_firmware, reason, actor_id
      ) VALUES ($1, NULL, $2, 'Alta por lote', $3)`,
