@@ -1,0 +1,41 @@
+{
+  "name": "@geokontrol/mobile",
+  "version": "1.0.0",
+  "private": true,
+  "main": "expo-router/entry",
+  "scripts": {
+    "start": "expo start",
+    "android": "expo run:android",
+    "typecheck": "tsc --noEmit",
+    "build": "expo export --platform android --output-dir dist",
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "@geokontrol/core": "workspace:*",
+    "@react-native-community/netinfo": "12.0.1",
+    "expo": "58.1.5",
+    "expo-application": "~58.1.2",
+    "expo-build-properties": "~58.0.12",
+    "expo-camera": "~58.0.15",
+    "expo-crypto": "~58.0.9",
+    "expo-device": "~58.0.5",
+    "expo-location": "~58.0.24",
+    "expo-network": "~58.0.6",
+    "expo-router": "~58.1.2",
+    "expo-secure-store": "~58.0.4",
+    "expo-sqlite": "~58.0.20",
+    "expo-task-manager": "~58.0.17",
+    "react": "19.3.0",
+    "react-native": "0.88.2",
+    "react-native-safe-area-context": "~5.11.1",
+    "react-native-screens": "~4.31.0",
+    "react-native-svg": "15.16.0"
+  },
+  "devDependencies": {
+    "@types/node": "^22.15.0",
+    "@types/react": "^19.3.3",
+    "react-test-renderer": "19.3.0",
+    "typescript": "^5.8.2",
+    "vitest": "^4.0.0"
+  }
+}

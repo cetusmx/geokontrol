@@ -74,6 +74,15 @@ import {
   type LoginRequest,
   type LoginResponse,
   type MergeDispatchShipmentResponse,
+  type MobileDeviceDetail,
+  type MobileDeviceListQuery,
+  type MobileDeviceListResponse,
+  type CreateMobileDeviceRequest,
+  type CreateMobileDeviceResponse,
+  type CreatePairingCodeRequest,
+  type DiscardInstruction,
+  type DiscardInstructionRequest,
+  type UpdateMobileDeviceRequest,
   type OrderMode,
   type OrderStatus,
   type PatchOrderRequest,
@@ -1228,5 +1237,71 @@ export const api = {
       throw new ApiError(response.status, envelope);
     }
     return response.blob();
+  },
+
+  /* ------------------------------------------------------------------ *
+   * Teléfonos de campo (E03-S1)
+   * ------------------------------------------------------------------ */
+
+  listMobileDevices(
+    params: MobileDeviceListQuery = {},
+    options?: { signal?: AbortSignal },
+  ): Promise<MobileDeviceListResponse> {
+    const search = new URLSearchParams();
+    if (params.status) search.set('status', params.status);
+    if (params.search) search.set('search', params.search);
+    const qs = search.toString();
+    return requestJson<MobileDeviceListResponse>(`/mobile-devices${qs ? `?${qs}` : ''}`, {
+      method: 'GET',
+      signal: options?.signal,
+    });
+  },
+
+  createMobileDevice(body: CreateMobileDeviceRequest): Promise<CreateMobileDeviceResponse> {
+    return requestJson<CreateMobileDeviceResponse>('/mobile-devices', {
+      method: 'POST',
+      body: JSON.stringify(body),
+    });
+  },
+
+  getMobileDevice(id: string, options?: { signal?: AbortSignal }): Promise<MobileDeviceDetail> {
+    return requestJson<MobileDeviceDetail>(`/mobile-devices/${id}`, {
+      method: 'GET',
+      signal: options?.signal,
+    });
+  },
+
+  updateMobileDevice(id: string, body: UpdateMobileDeviceRequest): Promise<MobileDeviceDetail> {
+    return requestJson<MobileDeviceDetail>(`/mobile-devices/${id}`, {
+      method: 'PATCH',
+      body: JSON.stringify(body),
+    });
+  },
+
+  createMobilePairingCode(
+    id: string,
+    body: CreatePairingCodeRequest = {},
+  ): Promise<CreateMobileDeviceResponse> {
+    return requestJson<CreateMobileDeviceResponse>(`/mobile-devices/${id}/pairing-codes`, {
+      method: 'POST',
+      body: JSON.stringify(body),
+    });
+  },
+
+  revokeMobileDevice(id: string): Promise<MobileDeviceDetail> {
+    return requestJson<MobileDeviceDetail>(`/mobile-devices/${id}/revoke`, {
+      method: 'POST',
+      body: JSON.stringify({}),
+    });
+  },
+
+  createMobileDiscardInstruction(
+    id: string,
+    body: DiscardInstructionRequest,
+  ): Promise<DiscardInstruction> {
+    return requestJson<DiscardInstruction>(`/mobile-devices/${id}/discard-instructions`, {
+      method: 'POST',
+      body: JSON.stringify(body),
+    });
   },
 };

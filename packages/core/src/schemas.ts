@@ -719,6 +719,8 @@ export const ErrorEnvelopeSchema = z.object({
   code: z.string(),
   message: z.string(),
   fields: z.record(z.string(), z.array(z.string())).optional(),
+  minVersion: z.string().optional(),
+  minBuild: z.number().int().optional(),
 });
 
 /**

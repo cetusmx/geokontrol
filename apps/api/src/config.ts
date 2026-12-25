@@ -17,12 +17,20 @@ export interface ApiConfig {
   internalApiToken: string;
   telemetryStreamMaxClients: number;
   telemetryStreamPollMs: number;
+  mobileMinAppVersion: string;
+  mobileMinBuild: number;
 }
 
 export function parsePositiveInt(raw: string | undefined, fallback: number): number {
   if (!raw) return fallback;
   const parsed = Number(raw);
   return Number.isInteger(parsed) && parsed > 0 ? parsed : fallback;
+}
+
+function parseNonNegativeInt(raw: string | undefined, fallback: number): number {
+  if (!raw) return fallback;
+  const parsed = Number(raw);
+  return Number.isInteger(parsed) && parsed >= 0 ? parsed : fallback;
 }
 
 export function loadApiConfig(env: NodeJS.ProcessEnv = process.env): ApiConfig {
@@ -48,5 +56,7 @@ export function loadApiConfig(env: NodeJS.ProcessEnv = process.env): ApiConfig {
     internalApiToken: env.INTERNAL_API_TOKEN ?? '',
     telemetryStreamMaxClients: parsePositiveInt(env.TELEMETRY_STREAM_MAX_CLIENTS, 20),
     telemetryStreamPollMs: parsePositiveInt(env.TELEMETRY_STREAM_POLL_MS, 2000),
+    mobileMinAppVersion: env.MOBILE_MIN_APP_VERSION?.trim() || '1.0.0',
+    mobileMinBuild: parseNonNegativeInt(env.MOBILE_MIN_BUILD, 1),
   };
 }

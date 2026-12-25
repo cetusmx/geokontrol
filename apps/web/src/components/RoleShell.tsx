@@ -35,6 +35,12 @@ export function RoleShell({ expectedRole, title, subtitle }: RoleShellProps) {
           {(expectedRole === 'supervisor' || expectedRole === 'dueno') && (
             <>
               <Link
+                to="/entregas"
+                className="gk-focus rounded-[8px] border border-[var(--border)] bg-[var(--card)] px-2.5 py-1 font-semibold text-[var(--ink)]"
+              >
+                Entregas
+              </Link>
+              <Link
                 to="/combustible"
                 className="gk-focus rounded-[8px] border border-[var(--border)] bg-[var(--card)] px-2.5 py-1 font-semibold text-[var(--ink)]"
               >

@@ -18,6 +18,7 @@ import { MonitoreoPage } from './pages/MonitoreoPage.js';
 import { MostradorPage } from './pages/MostradorPage.js';
 import { AnalisisPage } from './pages/analisis/AnalisisPage.js';
 import { DispositivosPage } from './pages/dispositivos/DispositivosPage.js';
+import { EntregasPage } from './pages/entregas/EntregasPage.js';
 
 function LoadingScreen() {
   return (
@@ -60,6 +61,22 @@ function RequireRole({
     return <Navigate to={MUST_CHANGE_PASSWORD_ROUTE} replace />;
   }
   if (!roles.includes(user.role)) {
+    return <Navigate to={REDIRECT_MAP[user.role]} replace />;
+  }
+  return <>{children}</>;
+}
+
+function RequireEntregasSupervisor({ children }: { children: React.ReactNode }) {
+  const { user, loading } = useAuth();
+  if (loading) return <LoadingScreen />;
+  if (!user) return <Navigate to="/login" replace />;
+  if (user.mustChangePassword) {
+    return <Navigate to={MUST_CHANGE_PASSWORD_ROUTE} replace />;
+  }
+  if (user.role === 'dueno') {
+    return <Navigate to="/entregas" replace />;
+  }
+  if (user.role !== 'supervisor') {
     return <Navigate to={REDIRECT_MAP[user.role]} replace />;
   }
   return <>{children}</>;
@@ -226,6 +243,39 @@ export function AppRoutes() {
         element={
           <RequireRole roles={['supervisor', 'dueno']}>
             <Navigate to="/dispositivos" replace />
+          </RequireRole>
+        }
+      />
+
+      <Route
+        path="/entregas"
+        element={
+          <RequireRole roles={['supervisor', 'dueno']}>
+            <EntregasPage />
+          </RequireRole>
+        }
+      />
+      <Route
+        path="/entregas/telefonos"
+        element={
+          <RequireEntregasSupervisor>
+            <EntregasPage />
+          </RequireEntregasSupervisor>
+        }
+      />
+      <Route
+        path="/entregas/mostrador"
+        element={
+          <RequireEntregasSupervisor>
+            <EntregasPage />
+          </RequireEntregasSupervisor>
+        }
+      />
+      <Route
+        path="/entregas/*"
+        element={
+          <RequireRole roles={['supervisor', 'dueno']}>
+            <Navigate to="/entregas" replace />
           </RequireRole>
         }
       />

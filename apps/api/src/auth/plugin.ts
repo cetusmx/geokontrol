@@ -1,7 +1,14 @@
 import fp from 'fastify-plugin';
-import { timingSafeEqual } from 'node:crypto';
+import { createHash, timingSafeEqual } from 'node:crypto';
 import type { Pool } from 'pg';
-import { AppError, ERROR_CODES, type AuthUser, type Role } from '@geokontrol/core';
+import {
+  AppError,
+  ERROR_CODES,
+  MOBILE_TOKEN_PREFIX,
+  type AuthUser,
+  type MobileDeviceStatus,
+  type Role,
+} from '@geokontrol/core';
 import {
   SESSION_COOKIE_NAME,
   authenticateAndSlideSession,
@@ -18,10 +25,21 @@ declare module 'fastify' {
      * `X-Internal-Token` contra `INTERNAL_API_TOKEN` (costura E05 → E02).
      * `session_peek` valida la cookie **sin** deslizarla ni reescribirla: es la
      * ruta del flujo en vivo, que no puede mantener viva una sesión (AD-33).
+     * `device` valida `Authorization: Bearer gkm_...` contra
+     * `mobile_device_credentials` (E03, AD-83) y nunca acepta cookie.
      */
-    auth?: 'public' | 'session' | 'internal' | 'session_peek';
+    auth?: 'public' | 'session' | 'internal' | 'session_peek' | 'device';
     allowMustChangePassword?: boolean;
     roles?: readonly Role[];
+  }
+
+  interface MobileRequestDevice {
+    id: string;
+    alias: string;
+    status: MobileDeviceStatus;
+    publishedTripId: string | null;
+    credentialId: string;
+    clientId: string;
   }
 
   interface FastifyRequest {
@@ -29,6 +47,9 @@ declare module 'fastify' {
     sessionId: string | null;
     /** Token crudo de la cookie, para revalidar el flujo sin *sliding*. */
     sessionToken: string | null;
+    /** Teléfono autenticado por credencial Bearer (`auth: 'device'`). */
+    mobileDevice: MobileRequestDevice | null;
+    mobileCredentialId: string | null;
   }
 }
 
@@ -50,10 +71,65 @@ export const authPlugin = fp<AuthPluginOptions>(async (fastify, options) => {
   fastify.decorateRequest('authUser', null);
   fastify.decorateRequest('sessionId', null);
   fastify.decorateRequest('sessionToken', null);
+  fastify.decorateRequest('mobileDevice', null);
+  fastify.decorateRequest('mobileCredentialId', null);
 
   fastify.addHook('onRequest', async (request, reply) => {
     const routeConfig = request.routeOptions.config;
     if (request.url === '/health' || routeConfig?.auth === 'public') {
+      return;
+    }
+
+    if (routeConfig?.auth === 'device') {
+      const header = request.headers.authorization;
+      const raw = Array.isArray(header) ? header[0] : header;
+      const match = typeof raw === 'string' ? /^Bearer\s+(.+)$/i.exec(raw.trim()) : null;
+      const token = match?.[1]?.trim() ?? '';
+      if (!token.startsWith(MOBILE_TOKEN_PREFIX)) {
+        throw new AppError(401, ERROR_CODES.UNAUTHORIZED, 'Credencial de dispositivo requerida.');
+      }
+      const tokenHash = createHash('sha256').update(token, 'utf8').digest();
+      const result = await options.pool.query<{
+        credential_id: string;
+        client_id: string;
+        revoked_at: Date | null;
+        device_id: string;
+        alias: string;
+        status: MobileDeviceStatus;
+        published_trip_id: string | null;
+      }>(
+        `SELECT c.id AS credential_id,
+                c.client_id,
+                c.revoked_at,
+                d.id AS device_id,
+                d.alias,
+                d.status,
+                d.published_trip_id
+           FROM mobile_device_credentials c
+           JOIN mobile_devices d ON d.id = c.mobile_device_id
+          WHERE c.token_hash = $1`,
+        [tokenHash],
+      );
+      const row = result.rows[0];
+      if (!row) {
+        throw new AppError(401, ERROR_CODES.UNAUTHORIZED, 'Credencial de dispositivo inválida.');
+      }
+      if (row.revoked_at !== null || row.status !== 'vinculado') {
+        throw new AppError(
+          401,
+          ERROR_CODES.MOBILE_DEVICE_REVOKED,
+          'El teléfono fue revocado por el supervisor.',
+        );
+      }
+      request.mobileDevice = {
+        id: row.device_id,
+        alias: row.alias,
+        status: row.status,
+        publishedTripId: row.published_trip_id,
+        credentialId: row.credential_id,
+        clientId: row.client_id,
+      };
+      request.mobileCredentialId = row.credential_id;
       return;
     }
 

@@ -457,3 +457,15 @@
 - source_plan: `_bmad-output/initiative-geokontrol/tickets/epic-dispositivos/tickets/story-soporte-de-localizadores-fmc003-plan.md`
   summary: `OQ-E07-3` para el primer FMC003 físico sigue pendiente de prueba de humo real frente a Traccar fijado (`attributes.power` en voltios, `softwareVersion` e ignición configurada); no se marcó cumplida y no bloquea la construcción con datos sembrados.
   evidence: La historia E07-S6 y el contrato v1.2.0 la definen como compuerta operativa no bloqueante al recibir el primer FMC003; la suite de E07-S6 cubre los cinco pasos con telemetría sembrada y deja documentado que el FMC003 no entra a la cohorte Fase 1 ni a la captura FMC130/E08.
+
+- source_plan: _bmad-output/initiative-geokontrol/tickets/epic-entrega-firmada/tickets/story-dispositivo-emparejado-y-hoja-de-ruta-sin-conexion-plan.md
+  summary: E03-S1 deja para E03-S3 el envío de discardAcks y la sincronización completa por POST /api/v1/mobile/sync (eventos, puntos y GPS); la app ya aplica el descarte local hasta quantity y guarda los acuses en local_meta.pending_discard_acks.
+  evidence: Fuera de alcance de E03-S1 según la historia y el contrato v1.1.0; la API de S1 expone emparejamiento, hoja de ruta, queue-status y administración de teléfonos, sin endpoint /mobile/sync, y la app deja la cola SQLite y el descarte listos para S3.
+
+- source_plan: _bmad-output/initiative-geokontrol/tickets/epic-entrega-firmada/tickets/story-dispositivo-emparejado-y-hoja-de-ruta-sin-conexion-plan.md
+  summary: Las rutas web /entregas (Evidencia) y /entregas/mostrador quedan como shell y guard por rol en E03-S1; su contenido operativo, imágenes autenticadas y captura en mostrador pertenecen a E03-S4.
+  evidence: La historia E03-S1 solo exige dejar el shell, el guard y Teléfonos operativo; el contrato asigna Evidencia y Mostrador a E03-S4.
+
+- source_plan: _bmad-output/initiative-geokontrol/tickets/epic-entrega-firmada/tickets/story-dispositivo-emparejado-y-hoja-de-ruta-sin-conexion-plan.md
+  summary: La captura de firma/eventos de campo, la señal de cierre sugerido y la corrección de tripulación permanecen en E03-S2, E03-S5 y E03-S5 respectivamente; la app de S1 no captura entregas, GPS ni señal de cierre.
+  evidence: Requisitos E03-REQ-22..45, 56..74 y 94..104 asignados por la historia a otras historias; en S1 solo se muestran hoja de ruta, estados de solo lectura, cola local y avisos de revocación/actualización.

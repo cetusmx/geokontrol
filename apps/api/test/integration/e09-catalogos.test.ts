@@ -2200,7 +2200,8 @@ describe.skipIf(!TEST_DB_URL)('PostgreSQL 18 integration & concurrency suite —
         [[...alertsBefore]],
       );
       if (closedTripId !== null) {
-        await pool.query(`DELETE FROM dispatch_events WHERE entity_id = $1`, [closedTripId]);
+        // `dispatch_events` es append-only desde la migración 202612260004 (E03);
+        // la bitácora del viaje de prueba se conserva y solo se retira el viaje.
         await pool.query(`DELETE FROM trips WHERE id = $1`, [closedTripId]);
       }
       // El viaje del evaluador queda referenciado por la evidencia: se cierra

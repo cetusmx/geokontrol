@@ -2,6 +2,9 @@ export interface ErrorEnvelope {
   code: string;
   message: string;
   fields?: Record<string, string[]>;
+  minVersion?: string;
+  minBuild?: number;
+  [key: string]: unknown;
 }
 
 export const ERROR_CODES = {
@@ -99,6 +102,41 @@ export const ERROR_CODES = {
   DEVICE_ESCALATION_NOT_FOUND: 'DEVICE_ESCALATION_NOT_FOUND',
   DEVICE_ESCALATION_ALREADY_ACKNOWLEDGED: 'DEVICE_ESCALATION_ALREADY_ACKNOWLEDGED',
   DEVICE_TRIP_NOT_ELIGIBLE: 'DEVICE_TRIP_NOT_ELIGIBLE',
+  // Entrega firmada (E03, AD-83..AD-93).
+  PAIRING_CODE_INVALID: 'PAIRING_CODE_INVALID',
+  PAIRING_TRIP_NOT_ELIGIBLE: 'PAIRING_TRIP_NOT_ELIGIBLE',
+  PAIRING_TRIP_REQUIRED: 'PAIRING_TRIP_REQUIRED',
+  RATE_LIMITED: 'RATE_LIMITED',
+  APP_UPDATE_REQUIRED: 'APP_UPDATE_REQUIRED',
+  MOBILE_DEVICE_NOT_FOUND: 'MOBILE_DEVICE_NOT_FOUND',
+  MOBILE_DEVICE_REVOKED: 'MOBILE_DEVICE_REVOKED',
+  MOBILE_TRIP_NOT_PUBLISHED: 'MOBILE_TRIP_NOT_PUBLISHED',
+  MOBILE_TRIP_ALREADY_PAIRED: 'MOBILE_TRIP_ALREADY_PAIRED',
+  MOBILE_QUEUE_WITHOUT_DATA: 'MOBILE_QUEUE_WITHOUT_DATA',
+  MOBILE_QUEUE_EMPTY: 'MOBILE_QUEUE_EMPTY',
+  DISCARD_QUANTITY_EXCEEDS_KNOWN: 'DISCARD_QUANTITY_EXCEEDS_KNOWN',
+  DISCARD_INSTRUCTION_NOT_FOUND: 'DISCARD_INSTRUCTION_NOT_FOUND',
+  DISCARD_ALREADY_APPLIED: 'DISCARD_ALREADY_APPLIED',
+  DELIVERY_EVENT_ALREADY_EXISTS: 'DELIVERY_EVENT_ALREADY_EXISTS',
+  DELIVERY_ORDER_NOT_IN_TRIP: 'DELIVERY_ORDER_NOT_IN_TRIP',
+  DELIVERY_ORDER_CANCELLED: 'DELIVERY_ORDER_CANCELLED',
+  DELIVERY_TRIP_CANCELLED: 'DELIVERY_TRIP_CANCELLED',
+  DELIVERY_TRIP_NOT_STARTED: 'DELIVERY_TRIP_NOT_STARTED',
+  DELIVERY_SIGNATURE_NOT_FOUND: 'DELIVERY_SIGNATURE_NOT_FOUND',
+  DELIVERY_PHOTO_NOT_FOUND: 'DELIVERY_PHOTO_NOT_FOUND',
+  DELIVERY_PHOTO_ALREADY_USED: 'DELIVERY_PHOTO_ALREADY_USED',
+  DELIVERY_PHOTO_INVALID: 'DELIVERY_PHOTO_INVALID',
+  DELIVERY_PHOTO_TOO_LARGE: 'DELIVERY_PHOTO_TOO_LARGE',
+  DELIVERY_PHOTO_UNSUPPORTED_TYPE: 'DELIVERY_PHOTO_UNSUPPORTED_TYPE',
+  SIGNATURE_INVALID: 'SIGNATURE_INVALID',
+  SIGNATURE_ID_CONFLICT: 'SIGNATURE_ID_CONFLICT',
+  TELEMETRY_QUARANTINED: 'TELEMETRY_QUARANTINED',
+  COUNTER_TRIP_NOT_ELIGIBLE: 'COUNTER_TRIP_NOT_ELIGIBLE',
+  TRIP_VERDICT_FROZEN: 'TRIP_VERDICT_FROZEN',
+  CLOSE_SIGNAL_TIME_IN_FUTURE: 'CLOSE_SIGNAL_TIME_IN_FUTURE',
+  SYNC_ITEM_OUTSIDE_AUTHORIZED_UNIT: 'SYNC_ITEM_OUTSIDE_AUTHORIZED_UNIT',
+  SYNC_ITEM_ID_CONFLICT: 'SYNC_ITEM_ID_CONFLICT',
+  PAYLOAD_TOO_LARGE: 'PAYLOAD_TOO_LARGE',
   INTERNAL_ERROR: 'INTERNAL_ERROR',
 } as const;
 
@@ -111,12 +149,14 @@ export class AppError extends Error {
   readonly statusCode: number;
   readonly code: string;
   readonly fields?: Record<string, string[]>;
+  readonly extra?: Record<string, unknown>;
 
   constructor(
     statusCode: number,
     code: string,
     message: string,
     fields?: Record<string, string[]>,
+    extra?: Record<string, unknown>,
   ) {
     super(message);
     this.name = 'AppError';
@@ -125,11 +165,17 @@ export class AppError extends Error {
     if (fields && Object.keys(fields).length > 0) {
       this.fields = fields;
     }
+    if (extra && Object.keys(extra).length > 0) {
+      this.extra = extra;
+    }
   }
 
   toEnvelope(): ErrorEnvelope {
-    return this.fields
-      ? { code: this.code, message: this.message, fields: this.fields }
-      : { code: this.code, message: this.message };
+    return {
+      code: this.code,
+      message: this.message,
+      ...(this.fields ? { fields: this.fields } : {}),
+      ...(this.extra ?? {}),
+    };
   }
 }

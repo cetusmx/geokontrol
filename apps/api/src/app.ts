@@ -26,8 +26,15 @@ import { boardNoticesRoutes } from './notices/board-notices-routes.js';
 import { fuelRoutes } from './fuel/routes.js';
 import { analysisRoutes } from './analysis/routes.js';
 import { deviceRoutes } from './dispositivos/routes.js';
+import { mobileRoutes } from './mobile/routes.js';
 import { parsePositiveInt } from './config.js';
 import { createOsrmClient } from './routing/osrm-client.js';
+
+function parseNonNegativeIntFromEnv(raw: string | undefined, fallback: number): number {
+  if (!raw) return fallback;
+  const parsed = Number(raw);
+  return Number.isInteger(parsed) && parsed >= 0 ? parsed : fallback;
+}
 
 export interface BuildAppOptions {
   pool: Pool;
@@ -36,6 +43,11 @@ export interface BuildAppOptions {
   logger?: boolean;
   appTimezone?: string;
   internalApiToken?: string;
+  mobile?: {
+    minAppVersion?: string;
+    minBuild?: number;
+    now?: () => Date;
+  };
   osrm?: {
     baseUrl?: string;
     originSnapRadiusM?: number;
@@ -277,6 +289,17 @@ export async function buildApp(options: BuildAppOptions): Promise<FastifyInstanc
   await app.register(deviceRoutes, {
     pool: options.pool,
     appTimezone: options.appTimezone || process.env.APP_TIMEZONE || 'America/Mexico_City',
+  });
+
+  await app.register(mobileRoutes, {
+    pool: options.pool,
+    minAppVersion:
+      options.mobile?.minAppVersion ??
+      (process.env.MOBILE_MIN_APP_VERSION?.trim() || '1.0.0'),
+    minBuild:
+      options.mobile?.minBuild ??
+      parseNonNegativeIntFromEnv(process.env.MOBILE_MIN_BUILD, 1),
+    now: options.mobile?.now,
   });
 
   return app;

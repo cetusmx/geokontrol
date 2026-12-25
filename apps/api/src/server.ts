@@ -22,6 +22,10 @@ async function main(): Promise<void> {
     logger: true,
     appTimezone: config.appTimezone,
     internalApiToken: config.internalApiToken,
+    mobile: {
+      minAppVersion: config.mobileMinAppVersion,
+      minBuild: config.mobileMinBuild,
+    },
     osrm: {
       baseUrl: config.osrmBaseUrl,
       originSnapRadiusM: config.osrmOriginSnapRadiusM,
