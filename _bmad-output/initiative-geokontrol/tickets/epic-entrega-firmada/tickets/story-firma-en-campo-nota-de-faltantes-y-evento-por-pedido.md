@@ -29,7 +29,7 @@ context: [
   infra/migrations/202612260005_mobile_single_phone_and_clock_audit.sql
 ]
 after: [1, "epic-agrupacion-y-asignacion"]
-refined: false
+refined: true
 hitl: false
 risk: high
 ---
@@ -174,5 +174,6 @@ Verify: con PostgreSQL sembrado, un evento de campo con firma vectorial válida 
 
 - Decision: 2026-12-25 — Se adopta `E03-S2` del `Chunky story slice map` del PRD v1.0.0 con `E03-REQ-22`..`E03-REQ-45` y `E03-REQ-92` compartido. `occurredAt` y `capturedAt` se corrigen con la fórmula de **E03-OQ-3**; el valor crudo y `clock_offset_ms` quedan auditados y `E08` lee el `occurredAt` corregido. El evento de campo se acepta aunque el viaje esté `cerrado` o el veredicto congelado, según **E03-OQ-5**.
 - Decision: 2026-12-25 — La nota de faltantes viaja y se guarda dentro del evento de campo ligada a la firma; no existe nota de faltantes sin evento. El cliente que no firma no genera evento ni nota sustituta; la devolución o incidencia queda fuera de `E03` (decisión del dueño 2026-12-25 y UX v1.1.0).
+- Decision: 2026-12-25 — Aplicación de las precisiones del dueño: (4) `E03` expone `evidenceReference` en `delivery_event_analysis_v` y `DeliveryEventForAnalysis`; `E08` no cambia ahora, la adopción aditiva en `AnalysisDeliveryEvent` queda diferida y no toca `builder.ts` ni la compuerta FMC130/`E08`; (6) el evento de campo registra `occurredAt` corregido y `deviceOccurredAt` crudo con `clock_offset_ms` (y la firma `capturedAt` corregido y `deviceCapturedAt` crudo), como aplicación de `E03-OQ-3`/`E03-REQ-38`.
 - Assumption: la firma se valida y persiste en la misma transacción del primer evento que la referencia; la ruta HTTP `GET /api/v1/deliveries/signatures/:id/image` y la UI de evidencia se prueban en `E03-S4` sobre este mismo contrato.
 - Check adicional de riesgo alto: prueba de integración de inmutabilidad que intenta `UPDATE`/`DELETE`/`TRUNCATE` sobre `delivery_events` y `delivery_signatures` con dos eventos que comparten firma, y prueba de reintento idempotente con el mismo UUIDv7 tras un corte de respuesta, verificando que no cambian `occurred_at`, `device_occurred_at`, `clock_offset_ms` ni la referencia de firma.

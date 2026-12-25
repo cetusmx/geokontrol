@@ -29,7 +29,7 @@ context: [
   infra/migrations/202612260005_mobile_single_phone_and_clock_audit.sql
 ]
 after: ["epic-agrupacion-y-asignacion"]
-refined: false
+refined: true
 hitl: false
 risk: high
 ---
@@ -178,5 +178,6 @@ Verify: con PostgreSQL sembrado, el supervisor genera un código `GK-XXXX-XXXX` 
 ## Notes
 
 - Decision: 2026-12-25 — Se adopta `E03-S1` del `Chunky story slice map` del PRD v1.0.0 con `E03-REQ-01`..`E03-REQ-21` y `E03-REQ-92` compartido; la experiencia del teléfono y la hoja se rige por `contract.yaml` v1.1.0 y las decisiones del dueño 2026-12-25. El ejemplo de código `GK-7F3K-92` de UX/mockups es ilustrativo: el formato vinculante es `GK-XXXX-XXXX`.
+- Decision: 2026-12-25 — Aplicación de las precisiones del dueño: (1) el formato vinculante del código de emparejamiento es `GK-XXXX-XXXX` (ocho símbolos en dos bloques de cuatro); el ejemplo `GK-7F3K-92` de UX/mockups se corregirá en una pasada de limpieza de UX y las historias ya siguen el contrato; (5) los conteos de migraciones en `AGENTS.md`/arquitectura (`5` migraciones nuevas de E03, `38` en total) son deuda documental para la próxima pasada y no bloquean.
 - Assumption: el patrón de validación de foto y sobre de errores de `E01`/`E04` se reutiliza en `E03-S4`; en esta historia no hay fotografía propia.
 - Check adicional de riesgo alto: prueba de integración con dos teléfonos compitiendo por el mismo viaje (`409 MOBILE_TRIP_ALREADY_PAIRED` por código activo vigente y por índice único `mobile_devices_active_trip_uidx`) y prueba de revocación seguida de re-vinculación con cola local simulada, para cubrir la condición de carrera y la retención de datos sin señal.

@@ -3,8 +3,8 @@
 # v1.0.0: historias `E03-S1`..`E03-S5` en orden de construcción 1 -> 5.
 # Cobertura 104/104 requisitos `E03-REQ-01`..`E03-REQ-104` con la matriz del PRD:
 # S1 01..21, S2 22..45, S3 46..66, S4 75..93, S5 67..74 y 94..104; compartidos
-# `E03-REQ-44` en S2/S4 y `E03-REQ-92` en S1..S5. Historias en borrador para
-# aprobación del dueño (`refined: false` en cada archivo; sin plan ni estado).
+# `E03-REQ-44` en S2/S4 y `E03-REQ-92` en S1..S5. Historias refinadas y listas
+# (`refined: true` en cada archivo; sin plan ni estado).
 # Contrato de referencia: `geokontrol-e03-entrega-firmada` v1.1.0 (AD-83..AD-93,
 # decisiones del dueño E03-OQ-1..E03-OQ-5 del 2026-12-25).
 

@@ -31,7 +31,7 @@ context: [
   infra/migrations/202612260005_mobile_single_phone_and_clock_audit.sql
 ]
 after: [1, "epic-agrupacion-y-asignacion", "epic-seguimiento-en-vivo"]
-refined: false
+refined: true
 hitl: false
 risk: high
 ---
@@ -183,5 +183,6 @@ Verify: con PostgreSQL sembrado y roles de los cuatro usuarios, el supervisor su
 - Decision: 2026-12-25 — Se adopta `E03-S4` del `Chunky story slice map` del PRD v1.0.0 con `E03-REQ-75`..`E03-REQ-93` y `E03-REQ-44` compartido con `E03-S2`. Se aplican las decisiones del dueño: mostrador solo con pedidos cubiertos + foto obligatoria + observación opcional; no se piden nombre/rol/nota/faltantes por separado; en la consulta esos campos muestran `No capturado por separado · ver documento firmado`; dueño en solo lectura; vendedor y administrador rechazados.
 - Decision: 2026-12-25 — La misma `photoId` respalda todos los pedidos cubiertos de la misma solicitud `POST /api/v1/deliveries/counter`; una foto ya referenciada por otro evento se rechaza con `DELIVERY_PHOTO_ALREADY_USED`. El texto de UX «varios pedidos del viaje» se interpreta como «de la captura» y el contrato v1.1.0 prevalece.
 - Decision: 2026-12-25 — `E03-REQ-44` y `E03-REQ-93` se cumplen con la vista `delivery_event_analysis_v` y `DeliveryEventForAnalysis.evidenceReference`; el `AnalysisDeliveryEvent` construido de `E08` no tiene campo de referencia y no se cambia `builder.ts` ni la compuerta FMC130/`E08`; la referencia queda disponible para adopción aditiva futura.
+- Decision: 2026-12-25 — Aplicación de las precisiones del dueño: (2) una misma foto respalda varios pedidos dentro de la misma solicitud `POST /api/v1/deliveries/counter` y no se reutiliza en otra captura (`DELIVERY_PHOTO_ALREADY_USED`), con ajuste de redacción UX posterior; (3) los campos de recepción en mostrador no se capturan por separado y se muestra el estado nulo con «No capturado por separado · ver documento firmado», y el texto literal de `E03-REQ-87` se precisará en revisión posterior del PRD; (4) `E03` expone `evidenceReference`, `E08` no cambia ahora y la adopción aditiva en `AnalysisDeliveryEvent` queda diferida sin tocar la compuerta FMC130/`E08`; (6) la evidencia expone `occurredAt` corregido y `deviceOccurredAt` crudo (firma `capturedAt` corregido y `deviceCapturedAt` crudo) como aplicación de `E03-OQ-3`/`E03-REQ-38`.
 - Assumption: el visor de firma usa el SVG generado por el servidor desde `strokes` guardados y la foto se sirve por `GET /api/v1/deliveries/photos/:id/content`; el formato exacto de normalización de trazos y el componente de render se fijan en la implementación sin cambiar el contrato.
 - Check adicional de riesgo alto: prueba de integración de evidencia que verifica que un evento de mostrador y uno de campo conviven en el mismo viaje, que la misma foto no se reutiliza fuera de su captura (`DELIVERY_PHOTO_ALREADY_USED`), que `UPDATE`/`DELETE`/`TRUNCATE` fallan en `delivery_events` y `delivery_document_photos`, y que `dueño`/`vendedor`/`administrador` no pueden capturar ni modificar por API ni por URL directa.

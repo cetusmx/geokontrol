@@ -31,7 +31,7 @@ context: [
   infra/migrations/202612260005_mobile_single_phone_and_clock_audit.sql
 ]
 after: [1, 2, "epic-agrupacion-y-asignacion", "epic-seguimiento-en-vivo"]
-refined: false
+refined: true
 hitl: false
 risk: high
 ---
@@ -179,5 +179,6 @@ Verify: con PostgreSQL sembrado y cola local simulada, los lotes respetan límit
 
 - Decision: 2026-12-25 — Se adopta `E03-S3` del `Chunky story slice map` del PRD v1.0.0 con `E03-REQ-46`..`E03-REQ-66` y `E03-REQ-92` compartido. Se aplican **E03-OQ-2** (descarte hasta `quantity` con acuse), **E03-OQ-3** (corrección de reloj y auditoría crudo+offset para puntos, eventos, firma y señal), **E03-OQ-4** (compuerta de versión mínima) y **E03-OQ-5** (cola de viaje cerrado o con veredicto congelado sigue sincronizando; cancelado rechaza).
 - Decision: 2026-12-25 — `E03` no escribe `telemetry_points` ni agrega un segundo camino de ingesta: el endpoint de sincronización llama a `normalizeAndStore` de `E05` y reutiliza el helper post-commit extraído del push interno con el mismo orden y comportamiento (`AD-8`, `AD-86`). El helper es un cambio interno de `E05`, no un contrato nuevo ni un tercer disparador de cierre.
+- Decision: 2026-12-25 — Aplicación de la precisión del dueño (6): en el lote sincronizado los eventos llevan `occurredAt` corregido y `deviceOccurredAt` crudo, la firma `capturedAt` corregido y `deviceCapturedAt` crudo, la señal `capturedAt` corregido y `deviceCapturedAt` crudo, y los puntos `originTime` corregido con `device_captured_at` crudo y `clock_offset_ms` auditado, como aplicación de `E03-OQ-3`/`E03-REQ-38`.
 - Assumption: el builder de `apps/mobile` usará el stack Expo SDK 58 fijado en `AD-93` y la suite de prueba local de SQLite/permisos puede simular sensores y conectividad; la prueba de humo en dispositivo Android real con servicio de ubicación en primer plano queda como verificación operativa del builder sin cambiar el contrato.
 - Check adicional de riesgo alto: prueba de integración con reloj del teléfono desfasado en ±15 min y lote mixto de puntos/eventos/firmas/señales, seguida de reintento completo, para verificar que `clockOffsetMs` se aplica a todos los tiempos del teléfono con crudo y offset auditados, que no duplica filas en `telemetry_points`/`delivery_events`/`mobile_point_clock_audit` y que los efectos post-commit de `E05` no se ejecutan dos veces.

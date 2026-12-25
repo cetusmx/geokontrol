@@ -31,7 +31,7 @@ context: [
   infra/migrations/202612260005_mobile_single_phone_and_clock_audit.sql
 ]
 after: [3, "epic-agrupacion-y-asignacion", "epic-seguimiento-en-vivo"]
-refined: false
+refined: true
 hitl: false
 risk: high
 ---
@@ -175,5 +175,6 @@ Verify: con PostgreSQL sembrado, una señal de cierre con viaje `en_curso`, publ
 - Decision: 2026-12-25 — Se adopta `E03-S5` del `Chunky story slice map` del PRD v1.0.0 con `E03-REQ-67`..`E03-REQ-74`, `E03-REQ-94`..`E03-REQ-104` y `E03-REQ-92` compartido. Se aplican **E03-OQ-3** (corrección de reloj y auditoría crudo+offset de la señal), **E03-OQ-5** (cerrar/cancelar despublica la hoja en solo lectura sin revocar la credencial; la cola de viaje cerrado/congelado sigue sincronizando; la señal pendiente de viaje no `en_curso` responde `no_procede` con `trip_no_en_curso`) y **E03-OQ-4** (versión mínima en el endpoint de sincronización).
 - Decision: 2026-12-25 — La corrección de tripulación de viaje cerrado es una extensión aditiva de `PATCH /api/v1/dispatch/trips/:id/crew` de `E02` (estado `cerrado` solo con `trip_verdicts` ausente o `frozen_at IS NULL`, `reason?` 1..500, sin `TRIP_OPERATOR_BUSY` en cerrado, `TRIP_UNIT_IMMUTABLE` siempre, `TRIP_VERDICT_FROZEN` y `TRIP_NOT_EDITABLE_IN_STATUS` según contrato) con bitácora `dispatch_events:crew_corrected` append-only (`202612260004`). No se crea endpoint ni tabla nueva; la evidencia de entrega no se reescribe y el operador se lee de la tripulación vigente (`AD-90`, `INV-19`, `OQ-6`).
 - Decision: 2026-12-25 — La señal de cierre sugerido no es un tercer disparador de `closeTrip`: solo llama a `openAlert('cierre_sugerido')` de `E05` si la telemetría preferida prueba corralón antes de la compuerta y nunca escribe `trips.closed_at`, `trips.closed_by`, `trips.close_source`, `trip_verdicts`, `telemetry_points` ni `geofence_events`; el cierre efectivo lo confirma el supervisor en `apps/web` según `E05` (`AD-89`, `E03-REQ-71`, `E03-REQ-74`).
+- Decision: 2026-12-25 — Aplicación de la precisión del dueño (6): la señal de cierre sugerido guarda `capturedAt` corregido y `deviceCapturedAt` crudo con `clock_offset_ms`, y la evaluación usa el valor corregido, como aplicación de `E03-OQ-3`/`E03-REQ-38`.
 - Assumption: la corrección de tripulación usa los catálogos existentes `GET /api/v1/dispatch/catalogs` para operadores y ayudantes; el formulario vive en la ficha `Evidencia` de `E03-S4` y el `crewHistory` se lee de `dispatch_events:crew_corrected` ordenado por `created_at ASC` sin cambios en `TripDetail`.
 - Check adicional de riesgo alto: prueba de integración que verifica que una señal aceptada no modifica `trips.closed_at`/`closed_by`/`close_source` ni inserta en `telemetry_points`, y que corregir la tripulación de un viaje cerrado antes de congelar actualiza la lectura del operador en `delivery_events`/evidencia sin cambiar filas de evidencia, paradas, pedidos, ruta, horas ni `trip_verdicts`, y que tras `frozen_at` la corrección falla con `TRIP_VERDICT_FROZEN`.
