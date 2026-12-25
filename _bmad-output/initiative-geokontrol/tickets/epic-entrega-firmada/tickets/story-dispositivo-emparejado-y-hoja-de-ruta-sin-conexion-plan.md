@@ -3,7 +3,7 @@ title: 'Dispositivo emparejado y hoja de ruta sin conexión'
 type: feature
 ticket: story-dispositivo-emparejado-y-hoja-de-ruta-sin-conexion
 created: '2026-12-25'
-status: built
+status: done
 baseline_revision: 'b6570d4'
 route: full
 route_source: auto
