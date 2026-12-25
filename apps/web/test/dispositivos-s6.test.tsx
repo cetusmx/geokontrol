@@ -462,6 +462,17 @@ describe('E07-S6 soporte FMC003 (web)', () => {
         },
         defects: [
           {
+            id: '01950000-0000-7000-8000-000000007000',
+            phase: 'revision_dia',
+            description: 'Cable flojo en revisión',
+            correction: 'Se sujetó en revisión',
+            status: 'corregido',
+            recordedBy: { id: USER_ID, fullName: 'Supervisora López' },
+            recordedAt: ISO,
+            correctedBy: { id: USER_ID, fullName: 'Supervisora López' },
+            correctedAt: ISO,
+          },
+          {
             id: '01950000-0000-7000-8000-000000007001',
             phase: 'posterior',
             description: 'Conector OBD-II sin sujetar',
@@ -489,9 +500,13 @@ describe('E07-S6 soporte FMC003 (web)', () => {
 
     const ownerRender = renderAt(`/dispositivos/verificacion/${DEVICE_003}`);
     await screen.findByTestId('posterior-corrections');
+    const reviewDefects = screen.getByTestId('review-defects');
+    expect(reviewDefects).toHaveTextContent('Cable flojo en revisión');
+    expect(reviewDefects).not.toHaveTextContent('Conector OBD-II sin sujetar');
     const section = screen.getByTestId('posterior-corrections');
     expect(section).toHaveTextContent('Conector OBD-II sin sujetar');
     expect(section).toHaveTextContent('Se aseguró el conector');
+    expect(section).not.toHaveTextContent('Cable flojo en revisión');
     expect(section).toHaveTextContent(
       'La corrección posterior se registra como defecto nuevo con autor y hora',
     );

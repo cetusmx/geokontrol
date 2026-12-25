@@ -2348,7 +2348,7 @@ export const DevicePhotosSchema = z
     if (hasFusible === hasConexionObd) {
       ctx.addIssue({
         code: z.ZodIssueCode.custom,
-        message: 'Las fotos deben incluir montaje y una sola clases secundaria (fusible o conexion_obd).',
+        message: 'Las fotos deben incluir montaje y una sola clase secundaria (fusible o conexión OBD).',
       });
     }
   });
@@ -2842,7 +2842,7 @@ export const DeviceDetailSchema = DeviceInventoryItemBaseSchema.extend({
   linksHistory: z.array(DeviceLinkRecordSchema),
   firmwareChanges: z.array(FirmwareChangeSchema),
   simChanges: z.array(SimChangeSchema),
-  posteriorCorrections: z.array(DeviceReviewDefectSchema),
+  posteriorCorrections: z.array(DeviceReviewDefectSchema).optional(),
 }).superRefine(checkPhotosMatchModel);
 export type DeviceDetail = z.infer<typeof DeviceDetailSchema>;
 

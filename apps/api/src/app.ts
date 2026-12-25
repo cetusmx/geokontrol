@@ -121,7 +121,7 @@ export async function buildApp(options: BuildAppOptions): Promise<FastifyInstanc
     }
     if (
       request.method === 'PUT' &&
-      /^\/api\/v1\/devices\/[^/]+\/photos\/(?:montaje|fusible)(?:\?.*)?$/.test(
+      /^\/api\/v1\/devices\/[^/]+\/photos\/(?:montaje|fusible|conexion_obd)(?:\?.*)?$/.test(
         request.url,
       )
     ) {

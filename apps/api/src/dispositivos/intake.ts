@@ -140,7 +140,7 @@ function makeResult(
     rowIndex,
     imei: normalized.imei,
     iccid: normalized.iccid,
-    model: normalized.model,
+    model: status === 'rechazada' ? null : normalized.model,
     status,
     reasonCode,
     reasonText,

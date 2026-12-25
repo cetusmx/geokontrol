@@ -12,9 +12,9 @@ export const DEVICE_INTAKE_PHASE_NOTE =
 export const PHASE_GATE_MODEL_NOTE =
   'La Fase 1 y su cohorte operativa siguen siendo solo FMC130; la captura de la traza real se mantiene con una unidad FMC130 instalada y verificada. FMC003 se habilita para vehículos candidatos después de la puerta Fase 1; el sistema acepta ambos modelos en el alta sin bloqueo duro por fase.';
 export const FMC003_OBD_WARNING =
-  'En FMC003 el localizador se conecta al puerto OBD-II; el puerto no es conmutado (puede seguir alimentado con la llave apagada) y el conector puede desconectarse. Asegura el conector y sujeta el cable cada 20-30 cm sin tensión sobre el conector. El riesgo de desconexión se revisa en la verificación.';
+  'En FMC003 el localizador se conecta al puerto OBD-II; el puerto no es conmutado (puede seguir alimentado con la llave apagada) y el conector puede desconectarse. Asegura el conector y sujeta el cable cada 20-30 cm sin tensión sobre el conector.';
 export const FMC003_HEALTH_NOTE =
-  'En FMC003 el voltaje se lee del puerto OBD-II y la ignición se configura por umbral de voltaje 12 V o 24 V o por RPM mediante OBD. Sin entradas/salidas, 1-Wire, impulsos, CAN ni odómetro/combustible OBD en esta versión.';
+  'En FMC003 el voltaje se lee del puerto OBD-II y la ignición se configura por umbral de voltaje 12 V o 24 V o por RPM mediante OBD.';
 export const FMC003_IGNITION_GUIDE =
   'En FMC003 la ignición se configura por umbral de voltaje (12 V o 24 V) o por RPM mediante OBD. Gira la llave o enciende el motor y espera a que el cambio llegue a Traccar y a Geokontrol.';
 export const FMC003_PHOTO_HELP =

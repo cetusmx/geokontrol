@@ -83,6 +83,18 @@ describe('E07-S1 Dispositivos — validación de dominio y contrato', () => {
     expect(normalizeIntakeRow(baseRow({ model: 'FMC003', variantConfirmed: null })).staticReason).toBe(
       'VARIANT_NOT_CONFIRMED',
     );
+    expect(
+      normalizeIntakeRow(baseRow({ model: null, variantConfirmed: 'otra' })).staticReason,
+    ).toBe('MODEL_NOT_CONFIRMED');
+    expect(
+      normalizeIntakeRow(
+        baseRow({
+          imeiCaptureSource: 'manual',
+          manualConfirmation: false,
+          model: 'FMC999',
+        }),
+      ).staticReason,
+    ).toBe('MANUAL_CAPTURE_UNCONFIRMED');
   });
 
   it('normalizes valid scanned and manual rows', () => {
@@ -390,6 +402,23 @@ describe('E07-S2 evaluación determinista de verificación en sitio', () => {
     )[0]!;
     expect(stale.status).toBe('fallido');
     expect(stale.probableCause).toBe(VERIFICATION_CAUSES_FMC003.intermittentDisconnection);
+    const staleNoFlag = evaluateVerification(
+      evaluationInput({
+        deviceModel: 'FMC003',
+        lastSeenAt: new Date(NOW.getTime() - 121_000),
+      }),
+    )[0]!;
+    expect(staleNoFlag.probableCause).toBe(VERIFICATION_CAUSES_FMC003.intermittentDisconnection);
+    const priorReportMissing = evaluateVerification(
+      evaluationInput({
+        deviceModel: 'FMC003',
+        lastSeenAt: null,
+        hasPriorReport: true,
+      }),
+    )[0]!;
+    expect(priorReportMissing.probableCause).toBe(
+      VERIFICATION_CAUSES_FMC003.intermittentDisconnection,
+    );
 
     const voltage = evaluateVerification(
       evaluationInput({

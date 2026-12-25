@@ -613,8 +613,41 @@ describe.skipIf(!TEST_DB_URL)(
         'Voltaje en 0 o fuera de rango: conector OBD-II flojo o desconectado; puerto sin alimentación.',
       );
 
+      // Limpia la foto conexion_obd subida en la prueba anterior (aún sin firmar)
+      // para comprobar los faltantes reales por modelo antes de subir ambas.
+      await pool.query(
+        `DELETE FROM device_installation_photos WHERE device_id = $1 AND locked_at IS NULL`,
+        [fmc003Device.id],
+      );
       const montaje = await uploadPhoto(fmc003Device.id, 'montaje', PNG, 'image/png');
       expect(montaje.statusCode, montaje.body).toBe(200);
+      const missingConexion = await app.inject({
+        method: 'POST',
+        url: `/api/v1/devices/${fmc003Device.id}/verification/sign`,
+        cookies: supervisorAuth(),
+      });
+      expect(missingConexion.statusCode).toBe(409);
+      expect(missingConexion.json().code).toBe('DEVICE_VERIFICATION_INCOMPLETE');
+      expect(missingConexion.json().fields.missing).toEqual(['paso_3', 'foto_conexion_obd']);
+      expect(missingConexion.json().fields.missing).not.toContain('foto_fusible');
+
+      const wrongTypeConexion = await uploadPhoto(
+        fmc003Device.id,
+        'conexion_obd',
+        JPEG,
+        'image/gif',
+      );
+      expect(wrongTypeConexion.statusCode).toBe(415);
+      expect(wrongTypeConexion.json().code).toBe('DEVICE_PHOTO_UNSUPPORTED_TYPE');
+      const tooLargeConexion = await uploadPhoto(
+        fmc003Device.id,
+        'conexion_obd',
+        Buffer.alloc(DEVICE_PHOTO_MAX_BYTES + 1, 1),
+        'image/jpeg',
+      );
+      expect(tooLargeConexion.statusCode).toBe(413);
+      expect(tooLargeConexion.json().code).toBe('DEVICE_PHOTO_TOO_LARGE');
+
       const conexion = await uploadPhoto(
         fmc003Device.id,
         'conexion_obd',
@@ -875,6 +908,18 @@ describe.skipIf(!TEST_DB_URL)(
       expect(gate.signals.installationDefects).toMatchObject({
         reviewedUnits: 1,
         correctedUnits: 1,
+      });
+      const detail130 = await app.inject({
+        method: 'GET',
+        url: `/api/v1/devices/${fmc130Device.id}`,
+        cookies: ownerAuth(),
+      });
+      expect(detail130.statusCode, detail130.body).toBe(200);
+      const detail130Body = detail130.json() as DeviceDetail;
+      expect(detail130Body.posteriorCorrections).toHaveLength(1);
+      expect(detail130Body.posteriorCorrections![0]).toMatchObject({
+        phase: 'posterior',
+        description: 'Posterior',
       });
 
       const today = getTodayInTimezone(TZ, new Date());

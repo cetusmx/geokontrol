@@ -376,14 +376,14 @@ export async function exportDeviceFixture(
     if (!trip) {
       throw new AppError(404, ERROR_CODES.TRIP_NOT_FOUND, 'Viaje no encontrado.');
     }
-    if (!trip.unit_has_fmc130) {
-      throw notEligibleError(
-        'El viaje pertenece a una unidad sin localizador FMC130 vigente; la captura de traza real es solo FMC130.',
-      );
-    }
     if (trip.status !== 'cerrado' || trip.verdict !== 'completo') {
       throw notEligibleError(
         'Solo se puede exportar un viaje cerrado con veredicto completo.',
+      );
+    }
+    if (!trip.unit_has_fmc130) {
+      throw notEligibleError(
+        'El viaje pertenece a una unidad sin localizador FMC130 vigente; la captura de traza real es solo FMC130.',
       );
     }
     if (trip.started_at === null || trip.closed_at === null || trip.evaluated_at === null) {

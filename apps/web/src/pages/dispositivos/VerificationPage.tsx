@@ -346,7 +346,7 @@ export function VerificationPage({ deviceId, canWrite }: VerificationPageProps) 
         };
       });
       setRetryFile((prev) => ({ ...prev, [kind]: undefined }));
-      setBanner({ tone: 'ok', text: `Foto de ${kind} guardada con autor y hora.` });
+      setBanner({ tone: 'ok', text: `Foto de ${photoKindLabel(kind)} guardada con autor y hora.` });
     } catch (err) {
       setPhotoErrors((prev) => ({
         ...prev,
