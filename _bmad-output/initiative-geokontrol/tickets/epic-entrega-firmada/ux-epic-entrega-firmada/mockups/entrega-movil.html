@@ -158,18 +158,20 @@
   <button type="button" data-target="captura-bloqueada" aria-pressed="false">Captura bloqueada</button>
   <button type="button" data-target="evento-guardado" aria-pressed="false">Evento inmutable</button>
   <button type="button" data-target="parcial" aria-pressed="false">Parcial / no entregado</button>
-  <button type="button" data-target="sin-firma" aria-pressed="false">Cliente no firma</button>
+  <button type="button" data-target="sin-firma" aria-pressed="false">Sin firma</button>
   <button type="button" data-target="cola" aria-pressed="false">Cola</button>
+  <button type="button" data-target="cola-sincronizando" aria-pressed="false">Sincronizando</button>
   <button type="button" data-target="cola-llena" aria-pressed="false">Poco espacio</button>
   <button type="button" data-target="gps-sin-permiso" aria-pressed="false">GPS sin permiso</button>
   <button type="button" data-target="revocado" aria-pressed="false">Revocado</button>
   <button type="button" data-target="viaje-cerrado" aria-pressed="false">Viaje cerrado</button>
   <button type="button" data-target="sin-viaje" aria-pressed="false">Sin viaje</button>
   <button type="button" data-target="cierre-sugerido" aria-pressed="false">Cierre sugerido</button>
-  <button type="button" data-target="cierre-encolado" aria-pressed="false">Cierre encolado</button>
-  <button type="button" data-target="cierre-aceptado" aria-pressed="false">Cierre aceptado</button>
-  <button type="button" data-target="cierre-compuerta" aria-pressed="false">Después compuerta</button>
-  <button type="button" data-target="cierre-sin-prueba" aria-pressed="false">Sin prueba</button>
+  <button type="button" data-target="cierre-encolado" aria-pressed="false">Cierre en cola</button>
+  <button type="button" data-target="cierre-aceptado" aria-pressed="false">Señal recibida</button>
+  <button type="button" data-target="cierre-compuerta" aria-pressed="false">No procede compuerta</button>
+  <button type="button" data-target="cierre-sin-prueba" aria-pressed="false">No procede sin prueba</button>
+  <button type="button" data-target="cierre-error" aria-pressed="false">Cierre error</button>
   <span class="spacer"></span>
   <a href="entrega-web.html">Ver mockup web</a>
   <a href="telefonos-web.html">Ver mockup teléfonos</a>
@@ -419,7 +421,7 @@ const VIEWS = {
       </div>
       <div class="strip warn" role="status"><span class="tag">INV-16</span><span class="grow">Evento inmutable: una vez guardado no se edita ni se borra.</span></div>
       <button type="button" class="btn ghost block focusable" disabled>Editar</button>
-      <p class="tiny" style="text-align:center">No existe acción de editar ni borrar. Si el envío falla de forma permanente, la fila queda en <b>error</b> con motivo y <b>Reintentar</b>.</p>
+      <p class="tiny" style="text-align:center">No existe acción de editar ni borrar. Si el envío falla de forma permanente, la fila queda en <b>error</b> con motivo y <b>Reintentar</b>. Al confirmar el servidor, el elemento <b>sincronizado</b> sale de la cola local; la evidencia queda en Geokontrol.</p>
       <div class="card flat">
         <div class="h2">Misma firma en la parada</div>
         <div class="tiny" style="margin-top:4px"><span class="mono">ERP-10483</span> también quedó con <b>Evento guardado · pendiente</b>, con su propio UUIDv7 y su nota de faltantes. <span class="mono">ERP-10484</span> sigue <b>Sin evento de entrega</b>.</div>
@@ -446,7 +448,7 @@ const VIEWS = {
     foot:`<button type="button" class="btn block focusable">Cola y sincronización (2)</button>`
   }),
   'sin-firma': () => phone({
-    title:'ERP-10482 · Cliente no firma',
+    title:'ERP-10482 · Sin firma',
     sub:'Parada 2 de 4 · Obra San José',
     back:'Atrás',
     body:`
@@ -455,24 +457,26 @@ const VIEWS = {
         <h1 class="h1">El cliente no firmó este pedido</h1>
         <p class="sub" style="margin-top:8px">Sin firma no se guarda evento de entrega para este pedido.</p>
       </div>
-      <div class="strip warn" role="status"><span class="tag">Regla</span><span class="grow">No se crea nota de faltantes ni nota sustituta; el pedido conserva su estado de E01/E02. La incidencia o devolución se registra fuera de E03 (E01/E02).</span></div>
+      <div class="strip warn" role="status"><span class="tag">Regla</span><span class="grow">No se crea nota de faltantes ni nota sustituta; el pedido conserva su estado de E01/E02. La devolución o incidencia se gestiona en despacho (E01/E02) o queda como diferido; E03 no inventa evento nuevo.</span></div>
       <div class="card flat">
-        <div class="h2">Qué no pasa</div>
+        <div class="h2">Puedes continuar</div>
         <ul class="tiny" style="margin:6px 0 0;padding-left:18px">
           <li>No se encola ningún evento para <span class="mono">ERP-10482</span>.</li>
-          <li>No se guarda una nota de faltantes sin firma.</li>
+          <li>No se guarda una nota de faltantes sin firma ni nota sustituta.</li>
           <li>El estado del pedido no cambia desde esta app.</li>
+          <li>La devolución o incidencia se registra fuera de E03 (despacho E01/E02 o diferido).</li>
         </ul>
       </div>
-      <button type="button" class="btn primary block focusable">Volver a la parada</button>
+      <button type="button" class="btn primary block focusable">Continuar sin evento</button>
     `
   }),
   cola: () => phone({
     title:'Cola y sincronización',
-    sub:'Sin señal · 7 pendientes · 1 error',
+    sub:'Sin señal · 7 pendientes · 1 error · 86 % usado',
     back:'Atrás',
     body:`
       ${connBar('offline')}
+      <div class="card flat"><div class="row"><span class="tiny"><b>Almacenamiento de la cola</b></span><span class="tiny mono tnum">86 % usado</span></div><div class="progress" style="margin-top:5px"><span style="width:86%"></span></div></div>
       <button type="button" class="btn primary block focusable">Reintentar sincronización</button>
       <div class="chips" role="group" aria-label="Filtrar cola por tipo">
         <button type="button" class="chip" aria-pressed="true">Todo (8)</button>
@@ -486,18 +490,33 @@ const VIEWS = {
       <div class="queue-item"><div class="top"><div><span class="ref">Punto GPS · 10:21</span><br><span class="tiny mono">UUIDv7 0193…d1e2 · precisión 140 m · se marcará no válida (&gt; 100 m)</span></div><span class="pill warn">pendiente</span></div><div class="tiny">Se envía igual; no mueve la posición viva ni las geocercas.</div></div>
       <div class="queue-item"><div class="top"><div><span class="ref">Cierre sugerido · 10:22</span><br><span class="tiny mono">UUIDv7 0193…e3f4</span></div><span class="pill warn">pendiente</span></div><div class="tiny">Se evaluará contra la telemetría de E05 al sincronizar.</div></div>
       <div class="queue-item" style="border-color:var(--danger-fg)"><div class="top"><div><span class="ref">Entrega · <span class="mono">ERP-10484</span></span><br><span class="tiny mono">UUIDv7 0193…f5a6 · 10:19</span></div><span class="pill danger">error</span></div><div class="tiny" style="color:var(--danger-fg);font-weight:700">Pedido cancelado o fuera de la parada.</div><div class="tiny">Se conserva en cola. No se descarta.</div><button type="button" class="btn sm focusable" style="align-self:flex-start">Reintentar</button></div>
-      <div class="queue-item"><div class="top"><div><span class="ref">Entrega · <span class="mono">ERP-10479</span></span><br><span class="tiny mono">UUIDv7 0193…1122 · 09:52</span></div><span class="pill ok">sincronizado</span></div><div class="tiny">Sincronizado 10:12. Se conserva visible en la cola.</div></div>
-      <div class="strip warn" role="status"><span class="tag">Regla</span><span class="grow">Nada se descarta automáticamente. Los pendientes se conservan hasta sincronizar o hasta el descarte explícito del supervisor en Geokontrol.</span></div>
+      <div class="strip warn" role="status"><span class="tag">Regla</span><span class="grow">Nada se descarta automáticamente. Los pendientes se conservan hasta sincronizar o hasta el descarte explícito del supervisor en Geokontrol, que se registra como instrucción y se aplica al re-vincular.</span></div>
+      <div class="tiny">Los elementos sincronizados salen de la cola local al confirmar el servidor; la evidencia queda en Geokontrol. El teléfono no conserva historial completo; como mucho la hoja del viaje activo hasta que se reemplace.</div>
     `,
     foot:`<div class="tiny" style="text-align:center">Reintento automático al recuperar conexión o al abrir la app con señal. El reintento no duplica: eventos por UUIDv7, puntos por llave del normalizador.</div>`
   }),
+  'cola-sincronizando': () => phone({
+    title:'Cola y sincronización',
+    sub:'Sincronizando 2 elementos…',
+    back:'Atrás',
+    body:`
+      <div class="strip warn" role="status"><span class="tag">Sincronizando</span><span class="grow"><b>Sincronizando 2 elementos…</b><br>El reintento no duplica: eventos por UUIDv7, puntos por la llave del normalizador.</span></div>
+      <div class="card flat"><div class="row"><span class="tiny"><b>Almacenamiento de la cola</b></span><span class="tiny mono tnum">86 % usado</span></div><div class="progress" style="margin-top:5px"><span style="width:86%"></span></div></div>
+      <button type="button" class="btn primary block focusable" disabled>Sincronizando…</button>
+      <div class="queue-item"><div class="top"><div><span class="ref">Entrega · <span class="mono">ERP-10482</span></span><br><span class="tiny mono">UUIDv7 0193…a7f2 · 10:24</span></div><span class="pill ok">sincronizado</span></div><div class="tiny">Sincronizado 10:31 · acuse de confirmación del servidor. <b>Sale de la cola local</b>; la evidencia queda en Geokontrol.</div></div>
+      <div class="queue-item"><div class="top"><div><span class="ref">Punto GPS · 10:21</span><br><span class="tiny mono">UUIDv7 0193…d1e2 · 10:21</span></div><span class="pill warn">pendiente</span></div><div class="tiny">En cola · siguiente en enviarse.</div></div>
+      <div class="strip ok" role="status"><span class="tag">Sin historial</span><span class="grow">Tras la confirmación, el elemento sale de la cola local; el teléfono no conserva historial completo. Como mucho se conserva la hoja del viaje activo hasta que se reemplace.</span></div>
+    `,
+    foot:`<div class="tiny" style="text-align:center">Al terminar: <b>Conectado · cola al día</b> y los elementos confirmados ya no ocupan la cola local.</div>`
+  }),
   'cola-llena': () => phone({
     title:'Cola y sincronización',
-    sub:'Sin señal · 7 pendientes',
+    sub:'Sin señal · 7 pendientes · 86 % usado',
     back:'Atrás',
     body:`
       ${connBar('offline')}
-      <div class="strip warn" role="alert"><span class="tag">Almacenamiento</span><span class="grow"><b>Queda poco espacio en este teléfono para la cola local.</b><br>Nada se borra automáticamente; sincroniza cuando haya señal.</span></div>
+      <div class="card flat"><div class="row"><span class="tiny"><b>Indicador persistente</b></span><span class="tiny mono tnum">Almacenamiento de la cola: 86 % usado</span></div><div class="progress" style="margin-top:5px"><span style="width:86%"></span></div></div>
+      <div class="strip warn" role="alert"><span class="tag">Almacenamiento</span><span class="grow"><b>Queda poco espacio en este teléfono para la cola local.</b><br>Nada se borra automáticamente; sincroniza o libera espacio. Sin modales repetitivos: el aviso vive en la pantalla de cola/estado y en la hoja.</span></div>
       <div class="card">
         <div class="row"><span class="h2">Almacenamiento de la cola</span><span class="mono tnum">86 % usado</span></div>
         <div class="progress" style="margin-top:8px"><span style="width:86%"></span></div>
@@ -508,8 +527,8 @@ const VIEWS = {
       <div class="queue-item"><div class="top"><div><span class="ref">Punto GPS · 10:21</span><br><span class="tiny mono">UUIDv7 0193…d1e2</span></div><span class="pill warn">pendiente</span></div></div>
       <div class="card flat">
         <div class="h2">Si el espacio se agota</div>
-        <p class="tiny" style="margin-top:5px">Sin espacio local para guardar. No se descartó nada; sincroniza la cola antes de continuar.</p>
-        <p class="tiny" style="margin-top:5px">El borrador de captura se conserva en pantalla; no se guarda a medias ni se borra lo existente.</p>
+        <p class="tiny" style="margin-top:5px"><b>Sin espacio local para guardar.</b> Conserva este borrador y sincroniza o libera espacio antes de guardar. No se descartó nada; la evidencia nunca se borra.</p>
+        <p class="tiny" style="margin-top:5px">Se bloquean nuevos guardados; el borrador actual sigue editable y se podrá guardar cuando haya espacio. Puedes sincronizar desde la cola o liberar espacio; nunca se descarta evidencia.</p>
       </div>
     `
   }),
@@ -542,7 +561,8 @@ const VIEWS = {
         <ul class="tiny" style="margin:6px 0 0;padding-left:18px">
           <li>Los 7 elementos de la cola local permanecen en el teléfono; no se borra nada.</li>
           <li>No hay lectura de hoja de ruta ni sincronización mientras dure la revocación.</li>
-          <li>Al re-vincular con un código válido se sincronizará la cola de viajes de la misma unidad; el resto se conserva para re-vincular o descarte explícito del supervisor.</li>
+          <li>Al re-vincular con un código válido se sincronizará lo pendiente que corresponda a viajes de la misma unidad; el resto se conserva para otra re-vinculación o descarte explícito del supervisor.</li>
+          <li>El descarte del supervisor es una instrucción registrada que se aplica al re-vincular; sin contacto no hay borrado remoto.</li>
         </ul>
       </div>
       <button type="button" class="btn primary block focusable">Vincular con código nuevo</button>
@@ -598,13 +618,13 @@ const VIEWS = {
   }),
   'cierre-encolado': () => phone({
     title:'Hoja de ruta · V-42',
-    sub:'Cierre sugerido en cola',
+    sub:'Cierre sugerido · en cola',
     back:'Atrás',
     body:`
       ${connBar('offline')}
       ${gpsChip('ok')}
       <div class="card">
-        <div class="row"><div><div class="h2">Cierre sugerido · pendiente</div><div class="tiny mono">UUIDv7 0193…e3f4 · 10:22</div></div><span class="pill warn">pendiente</span></div>
+        <div class="row"><div><div class="h2">Cierre sugerido · en cola</div><div class="tiny mono">UUIDv7 0193…e3f4 · 10:22</div></div><span class="pill warn">en cola</span></div>
         <div class="tiny" style="margin-top:6px">Se evaluará contra la telemetría de E05 al sincronizar. El viaje sigue en curso; la señal no cierra el viaje.</div>
       </div>
       <button type="button" class="btn accent block focusable" disabled>Señal de cierre pendiente</button>
@@ -618,10 +638,10 @@ const VIEWS = {
     back:'Atrás',
     body:`
       ${connBar('online')}
-      <div class="strip ok" role="status"><span class="tag">Aceptada</span><span class="grow"><b>Señal registrada: la unidad está en el corralón antes de la compuerta.</b><br>Se abrió o mantuvo cierre_sugerido; el viaje sigue en curso y el supervisor confirma el cierre.</span></div>
+      <div class="strip ok" role="status"><span class="tag">Señal recibida</span><span class="grow"><b>Señal recibida, el supervisor confirmará el cierre.</b><br>La unidad está en el corralón antes de la compuerta; se abrió o mantuvo cierre_sugerido y el viaje sigue en curso.</span></div>
       <div class="card">
         <div class="row"><span class="h2">Estado del viaje</span><span class="pill ok">en_curso</span></div>
-        <div class="tiny" style="margin-top:5px">La acción del operador no cierra el viaje ni escribe close_source, closed_by o closed_at. El supervisor ve la alerta cierre_sugerido en el tablero de E05 y decide el cierre.</div>
+        <div class="tiny" style="margin-top:5px">La acción del operador no cierra el viaje ni escribe close_source, closed_by o closed_at. El supervisor ve la alerta cierre_sugerido en el tablero de E05 y confirmará el cierre en Geokontrol.</div>
       </div>
       <div class="card flat">
         <div class="h2">Qué ve el supervisor</div>
@@ -636,7 +656,7 @@ const VIEWS = {
     back:'Atrás',
     body:`
       ${connBar('online')}
-      <div class="strip warn" role="status"><span class="tag">Compuerta</span><span class="grow"><b>La señal ocurrió en o después de la compuerta:</b><br>no se abre cierre_sugerido; el cierre sigue el camino de E05.</span></div>
+      <div class="strip warn" role="status"><span class="tag">No procede</span><span class="grow"><b>No procede.</b> Motivo: la señal ocurrió en o después de la compuerta.<br>No se abre cierre_sugerido; el cierre sigue el camino de E05.</span></div>
       <div class="card">
         <div class="row"><span class="h2">Estado del viaje</span><span class="pill ok">en_curso</span></div>
         <div class="tiny" style="margin-top:5px">La unidad está en el corralón, pero en o después de la compuerta de regreso. No se abrió la alerta cierre_sugerido; E05 mantiene su regla de cierre automático o manual del supervisor.</div>
@@ -650,15 +670,27 @@ const VIEWS = {
     back:'Atrás',
     body:`
       ${connBar('online')}
-      <div class="strip warn" role="status"><span class="tag">Sin prueba</span><span class="grow"><b>La telemetría preferida de E05 no prueba que la unidad esté en el corralón a esa hora;</b><br>no se abrió cierre_sugerido. El viaje sigue en curso.</span></div>
+      <div class="strip warn" role="status"><span class="tag">No procede</span><span class="grow"><b>No procede.</b> Motivo: sin prueba de corralón/telemetría.<br>La telemetría preferida de E05 no prueba que la unidad esté en el corralón a esa hora; no se abrió cierre_sugerido.</span></div>
       <div class="card">
         <div class="row"><span class="h2">Estado del viaje</span><span class="pill ok">en_curso</span></div>
-        <div class="tiny" style="margin-top:5px">El toque del operador no sustituye la prueba de telemetría ni define presencia. Si la señal del teléfono no fue válida, el supervisor conserva la decisión de cierre en Geokontrol.</div>
-      </div>
-      <div class="card flat">
-        <div class="tiny">Si el rechazo es por error permanente del servidor, el elemento queda en cola como <b>error</b> con motivo y <b>Reintentar</b>; no se descarta.</div>
+        <div class="tiny" style="margin-top:5px">El toque del operador no sustituye la prueba de telemetría ni define presencia. Otros motivos de <b>No procede</b>: el viaje ya no está en curso o el viaje no está publicado en este teléfono.</div>
       </div>
       <button type="button" class="btn block focusable">Volver a la hoja de ruta</button>
+    `
+  }),
+  'cierre-error': () => phone({
+    title:'Hoja de ruta · V-42',
+    sub:'Cierre sugerido · resultado',
+    back:'Atrás',
+    body:`
+      ${connBar('online')}
+      <div class="strip danger" role="alert"><span class="tag">Error, reintentar</span><span class="grow"><b>Error, reintentar.</b><br>No se pudo procesar la señal de cierre sugerido: <b>el servicio no respondió.</b> El elemento se conserva en cola; no se descarta.</span></div>
+      <div class="card">
+        <div class="row"><div><div class="h2">Cierre sugerido · error</div><div class="tiny mono">UUIDv7 0193…e3f4 · 10:22</div></div><span class="pill danger">error</span></div>
+        <div class="tiny" style="margin-top:6px">El viaje sigue en curso y no se cerró. Reintenta cuando haya conexión; si el error es permanente, el motivo queda visible en la cola.</div>
+      </div>
+      <button type="button" class="btn primary block focusable">Reintentar</button>
+      <button type="button" class="btn block focusable">Cola y sincronización (8)</button>
     `
   })
 };
@@ -671,20 +703,22 @@ const CAPTIONS = {
   'hoja-conectada': '<b>M5.</b> Hoja conectada con cola al día: los eventos y puntos ya sincronizados se reflejan en Geokontrol; la hoja conserva el mismo contenido y el botón <b>Señalar regreso al corralón</b> solo con el viaje <b>en_curso</b>. <span class="ids">E03-REQ-49..52, 55, 67 · E03-UJ-1</span>',
   captura: '<b>M6.</b> Captura por pedido en borrador editable: <b>Firma del cliente *</b> en signature-pad (trazo borrable y repetible mientras no se guarda), <b>Nombre de quien recibe *</b>, rol/parentesco y nota opcionales, <b>Nota de faltantes</b> opcional amarrada a la firma, casilla de <b>firma compartida en la parada</b> con nota de faltantes opcional por pedido seleccionado, aviso <b>INV-16</b> y <b>Guardar entrega</b>. <span class="ids">E03-REQ-22..33, 38..40 · E03-UJ-1</span>',
   'captura-bloqueada': '<b>M7.</b> Captura bloqueada sin trazo o sin nombre: el botón <b>Guardar entrega</b> está deshabilitado y la razón textual aparece bajo el botón y en cada campo. Sin firma o sin nombre no se guarda evento. <span class="ids">E03-REQ-23, 24, 28</span>',
-  'evento-guardado': '<b>M8.</b> Evento guardado inmutable en el dispositivo: <b>pendiente</b> sin señal con UUIDv7 y hora de captura, canal <b>campo</b>, tipo <b>firma</b>; sin botones de editar ni borrar y nota <b>INV-16</b>. La firma compartida creó un evento por pedido (<span class="mono">ERP-10483</span>) y el no seleccionado sigue sin evento. <span class="ids">E03-REQ-29..33, 38..42, 46, 47 · E03-UJ-1</span>',
+  'evento-guardado': '<b>M8.</b> Evento guardado inmutable en el dispositivo: <b>pendiente</b> sin señal con UUIDv7 y hora de captura, canal <b>campo</b>, tipo <b>firma</b>; sin botones de editar ni borrar y nota <b>INV-16</b>. La firma compartida creó un evento por pedido (<span class="mono">ERP-10483</span>) y el no seleccionado sigue sin evento. <b>sincronizado</b> es acuse de confirmación del servidor y el elemento sale de la cola local; el teléfono no conserva historial completo (como mucho la hoja del viaje activo hasta reemplazarse). <span class="ids">E03-REQ-29..33, 38..42, 46, 47 · E03-UJ-1</span>',
   parcial: '<b>M9.</b> Entrega parcial / pedido no entregado: solo los pedidos entregados tienen evento; los demás quedan <b>Sin evento de entrega</b> y conservan su estado de E01/E02; E03 no cambia estados y no crea nota de faltantes suelta. <span class="ids">E03-REQ-26, 27, 34..37 · E03-UJ-1</span>',
-  'sin-firma': '<b>M10.</b> Cliente que no firma: no se guarda evento para ese pedido, no hay nota de faltantes ni nota sustituta y no cambia el estado del pedido; la incidencia/devolución se registra fuera de E03 (pregunta 1 al dueño). <span class="ids">E03-REQ-28, 37</span>',
-  cola: '<b>M11.</b> Cola y sincronización: contador <b>Sin señal · 7 pendientes · 1 error</b>, chips por tipo, estado por elemento (<b>pendiente</b>, <b>sincronizado</b>, <b>error</b> con motivo legible), UUIDv7 por elemento, <b>Reintentar sincronización</b> global y <b>Reintentar</b> por error; punto GPS con precisión 140 m se envía y el normalizador lo marcará no válido; cierre sugerido en cola; nada se descarta y no hay botón de descarte en la app. <span class="ids">E03-REQ-46..53, 59..64 · E03-UJ-1, E03-UJ-5</span>',
-  'cola-llena': '<b>M12.</b> Aviso de almacenamiento antes de agotar el espacio (porcentaje y umbral ilustrativos; los fija arquitectura): nada se borra automáticamente y sin espacio no se guarda a medias ni se descarta lo existente; el borrador se conserva. <span class="ids">E03-REQ-17, 18</span>',
+  'sin-firma': '<b>M10.</b> Cliente que no firma: estado <b>Sin firma</b>; no se guarda evento para ese pedido, no hay nota de faltantes ni nota sustituta y no cambia el estado del pedido; <b>Continuar sin evento</b>. La devolución/incidencia queda fuera de E03: se gestiona en despacho (E01/E02) o queda como diferido; no se inventa evento nuevo. <span class="ids">E03-REQ-28, 37 · decisión del dueño 2026-12-25</span>',
+  cola: '<b>M11.</b> Cola y sincronización: contador <b>Sin señal · 7 pendientes · 1 error</b>, chips por tipo, estado por elemento (<b>pendiente</b>, <b>sincronizado</b> acuse, <b>error</b> con motivo legible), UUIDv7 por elemento, <b>Reintentar sincronización</b> global y <b>Reintentar</b> por error; punto GPS con precisión 140 m se envía y el normalizador lo marcará no válido; cierre sugerido en cola; indicador porcentual persistente; los elementos sincronizados salen de la cola local al confirmar el servidor (sin historial completo en el teléfono); nada se descarta y no hay botón de descarte en la app. <span class="ids">E03-REQ-46..53, 59..64 · E03-UJ-1, E03-UJ-5</span>',
+  'cola-sincronizando': '<b>M11b.</b> Sincronizando: estado <b>sincronizado</b> como acuse de confirmación del servidor para <span class="mono">ERP-10482</span>; el elemento <b>sale de la cola local</b> y la evidencia queda en Geokontrol. El teléfono no conserva historial completo; como mucho la hoja del viaje activo hasta que se reemplace. <span class="ids">E03-REQ-49..52 · decisión del dueño 2026-12-25</span>',
+  'cola-llena': '<b>M12.</b> Almacenamiento: <b>indicador porcentual persistente</b> en la pantalla de cola/estado y <b>banner prominente</b> al acercarse al límite, sin modales repetitivos (porcentaje y umbral ilustrativos; los fija arquitectura). Sin espacio se bloquean nuevos guardados conservando el borrador actual <b>editable</b>, se avisa y se permite sincronizar/liberar espacio; nunca se descarta evidencia y el borrador se podrá guardar cuando haya espacio. <span class="ids">E03-REQ-17, 18 · GAP-E03-UX-10</span>',
   'gps-sin-permiso': '<b>M13.</b> Sin permiso de ubicación: aviso con <b>Abrir ajustes</b>; la captura de entrega sigue funcionando. Detalle de GPS: solo con viaje <b>en_curso</b>, siempre respaldo, cadencia 60/300 s de E05, precisión y fix, precisión &gt; 100 m no válida en servidor, nunca define presencia, sin ETA/alertas/OSRM. <span class="ids">E03-REQ-56..66</span>',
-  revocado: '<b>M14.</b> Teléfono revocado por el supervisor: acceso cortado al instante y cola local conservada <b>7 pendientes no se borran</b>; <b>Vincular con código nuevo</b>; al re-vincular se sincroniza la cola de viajes de la misma unidad y el resto se conserva para re-vincular o descarte explícito del supervisor. <span class="ids">E03-REQ-10..15 · AD-5</span>',
+  revocado: '<b>M14.</b> Teléfono revocado por el supervisor: acceso cortado al instante y cola local conservada <b>7 pendientes no se borran</b>; <b>Vincular con código nuevo</b>; al re-vincular se sincroniza lo pendiente que corresponda a viajes de la misma unidad y el resto se conserva para otra re-vinculación o descarte explícito del supervisor. El descarte es una instrucción registrada que se aplica al re-vincular; sin contacto no hay borrado remoto. <span class="ids">E03-REQ-10..15 · AD-5 · GAP-E03-UX-05</span>',
   'viaje-cerrado': '<b>M15.</b> Viaje cerrado: hoja de ruta en solo lectura, sin captura nueva, GPS en pausa y sin cierre sugerido; los eventos guardados y pendientes se siguen sincronizando. <span class="ids">E03-REQ-30, 31, 56, 67, 68</span>',
   'sin-viaje': '<b>M16.</b> Sin viaje publicado: no hay hoja de ruta ni viajes ajenos; solo se muestra el viaje autorizado por el código vigente. <span class="ids">E03-REQ-21, 02, 05</span>',
   'cierre-sugerido': '<b>M17.</b> Cierre sugerido en viaje <b>en_curso</b> publicado: confirmación que aclara que <b>no cierra el viaje</b>; se encola con UUIDv7 y hora si no hay señal; el servidor solo acepta si el viaje está en curso, es el publicado y la telemetría preferida de E05 prueba corralón antes de la compuerta; el supervisor confirma el cierre en web. <span class="ids">E03-REQ-67..71, 74 · E03-UJ-5</span>',
-  'cierre-encolado': '<b>M18.</b> Señal de cierre sugerido encolada sin conexión: elemento <b>Cierre sugerido · pendiente</b> con UUIDv7 y hora; el botón queda deshabilitado mientras hay una señal pendiente para el viaje; no cierra el viaje. <span class="ids">E03-REQ-73, 71</span>',
-  'cierre-aceptado': '<b>M19.</b> Señal aceptada antes de la compuerta: se abrió o mantuvo <b>cierre_sugerido</b>; el viaje sigue <b>en_curso</b> y el supervisor confirma el cierre en apps/web según E05. La app nunca cierra ni escribe close_source, closed_by o closed_at. <span class="ids">E03-REQ-69..71, 74</span>',
-  'cierre-compuerta': '<b>M20.</b> Señal en o después de la compuerta: no se abre <b>cierre_sugerido</b>; el cierre sigue el camino de E05. <span class="ids">E03-REQ-72, 74</span>',
-  'cierre-sin-prueba': '<b>M21.</b> Señal sin prueba de telemetría preferida de E05 en corralón: no se abre <b>cierre_sugerido</b>; el toque no sustituye la prueba ni define presencia. Error permanente queda en cola con motivo y <b>Reintentar</b>. <span class="ids">E03-REQ-68, 69, 53</span>'
+  'cierre-encolado': '<b>M18.</b> Cierre sugerido <b>en cola</b> sin conexión: elemento <b>Cierre sugerido · en cola</b> con UUIDv7 y hora; el botón queda deshabilitado mientras hay una señal pendiente para el viaje; no cierra el viaje. <span class="ids">E03-REQ-73, 71</span>',
+  'cierre-aceptado': '<b>M19.</b> Resultado <b>señal recibida, el supervisor confirmará el cierre</b>: la unidad está en el corralón antes de la compuerta, se abrió o mantuvo <b>cierre_sugerido</b>, el viaje sigue <b>en_curso</b> y el supervisor confirmará el cierre en apps/web según E05. La app nunca cierra ni escribe close_source, closed_by o closed_at ni muestra «viaje cerrado». <span class="ids">E03-REQ-69..71, 74</span>',
+  'cierre-compuerta': '<b>M20.</b> Resultado <b>no procede</b> con motivo: la señal ocurrió en o después de la compuerta; no se abre <b>cierre_sugerido</b> y el cierre sigue el camino de E05. Otros motivos de No procede: viaje ya no en_curso o no publicado en este teléfono. <span class="ids">E03-REQ-72, 74 · GAP-E03-UX-08</span>',
+  'cierre-sin-prueba': '<b>M21.</b> Resultado <b>no procede</b> con motivo: sin prueba de corralón/telemetría; la telemetría preferida de E05 no prueba que la unidad esté en el corralón a esa hora y no se abre <b>cierre_sugerido</b>; el toque no sustituye la prueba ni define presencia. <span class="ids">E03-REQ-68, 69, 53 · GAP-E03-UX-08</span>',
+  'cierre-error': '<b>M22.</b> Resultado <b>error, reintentar</b>: la señal no se pudo procesar; se muestra el motivo legible, el elemento se conserva en cola con UUIDv7 y <b>Reintentar</b>, el viaje sigue en curso y no se descarta. <span class="ids">E03-REQ-53, 71 · GAP-E03-UX-08</span>'
 };
 
 let current = 'emparejar';

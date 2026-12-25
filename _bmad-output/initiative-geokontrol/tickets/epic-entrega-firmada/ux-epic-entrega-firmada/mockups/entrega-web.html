@@ -307,7 +307,7 @@ const TRIPS = {
         }},
         { folio:'ERP-10483', orderStatus:'entregado', event:{
           canal:'mostrador', tipo:'foto_documento', occurredAt:'17 dic 11:02', receivedAt:'17 dic 11:02', img:'doc',
-          name:'Ana Torres', role:'Encargada de obra', note:'Documento firmado en obra', faltantes:'Sin nota de faltantes',
+          observacion:'El teléfono se quedó sin batería; documento firmado en obra.',
           author:'m.lopez · supervisor', operator:'Luis Ramírez', justCorrected:false
         }},
         { folio:'ERP-10484', orderStatus:'capturado', event:null, note:'Aún sin evento sincronizado para este pedido.' }
@@ -484,6 +484,10 @@ function eventCard(tripId, order, opts){
   const ev = order.event;
   if (!ev) return `<div class="order-evidence"><div class="order-evidence-head"><div><span class="mono">${order.folio}</span> <span class="pill neutral">${order.orderStatus}</span></div></div><div class="order-evidence-body" style="grid-template-columns:1fr"><div class="no-event"><b>Sin evento de entrega.</b> ${order.note || 'Aún sin evento sincronizado para este pedido.'} ${opts && opts.showAbsenceNote ? 'No todos los pedidos tienen evento: los pedidos no entregados o la parte no entregada de una entrega parcial no lo reciben; la ausencia de evento no es un error.' : ''}</div></div></div>`;
   const isDoc = ev.img === 'doc';
+  const isMostrador = ev.canal === 'mostrador';
+  const receptionField = (label, value, emptyText) => isMostrador
+    ? `<div><span class="k">${label}</span><span class="v">No capturado por separado · ver documento firmado</span></div>`
+    : `<div><span class="k">${label}</span><span class="v">${value || emptyText}</span></div>`;
   return `<div class="order-evidence">
     <div class="order-evidence-head">
       <div><span class="mono">${order.folio}</span> <span class="pill neutral">${order.orderStatus}</span></div>
@@ -502,12 +506,14 @@ function eventCard(tripId, order, opts){
         <div><span class="k">Hora de captura</span><span class="v tnum">${ev.occurredAt}</span></div>
         <div><span class="k">Sincronizado</span><span class="v tnum">${ev.receivedAt || 'sin dato'}</span></div>
         <div><span class="k">Operador (tripulación vigente)</span><span class="v">${ev.operator}${ev.justCorrected ? ' <span class="pill neutral">desde corrección</span>' : ''}</span></div>
-        <div><span class="k">Autor</span><span class="v">${ev.canal==='mostrador' ? (ev.author||'m.lopez · supervisor') : 'No aplica en campo'}</span></div>
-        <div><span class="k">Nombre de quien recibe</span><span class="v">${ev.name || 'sin dato'}</span></div>
-        <div><span class="k">Rol o parentesco</span><span class="v">${ev.role || 'sin dato'}</span></div>
-        <div><span class="k">Nota</span><span class="v">${ev.note || 'sin dato'}</span></div>
-        <div><span class="k">Nota de faltantes</span><span class="v">${ev.faltantes || 'Sin nota de faltantes'}</span></div>
+        <div><span class="k">Autor</span><span class="v">${isMostrador ? (ev.author||'m.lopez · supervisor') : 'No aplica en campo'}</span></div>
+        ${isMostrador ? `<div><span class="k">Observación (opcional)</span><span class="v">${ev.observacion || 'Sin observación'}</span></div>` : ''}
+        ${receptionField('Nombre de quien recibe', ev.name, 'sin dato')}
+        ${receptionField('Rol o parentesco', ev.role, 'sin dato')}
+        ${receptionField('Nota', ev.note, 'sin dato')}
+        ${receptionField('Nota de faltantes', ev.faltantes, 'Sin nota de faltantes')}
         <div class="full"><span class="k">Canal y tipo de evidencia</span><span class="v">Canal: ${ev.canal} · Tipo de evidencia: ${ev.tipo}</span></div>
+        ${isMostrador ? `<div class="full inline-note">El documento firmado contiene los datos de recepción; no se capturaron por separado. La foto se sirve por API autenticada.</div>` : ''}
         ${ev.justCorrected ? `<div class="full inline-note">La identidad se lee de la tripulación corregida vigente; el evento no se reescribe.</div>` : ''}
       </div>
     </div>
@@ -638,7 +644,7 @@ function evidenceScreen(opts){
 }
 
 function mostradorNote(){
-  return `<div class="box" style="margin-bottom:12px"><b>Regla de contingencia.</b> Usa la captura en mostrador cuando el operador no llevó teléfono o el teléfono falló, se apagó, quedó sin batería o impidió la firma en campo. La evidencia queda con canal <b>mostrador</b> y tipo <b>foto_documento</b>, con tu usuario de sesión y la hora del servidor. Un evento por pedido cubierto; la misma foto puede respaldar varios pedidos del viaje. No se acepta fecha retroactiva y el evento guardado es inmutable.</div>`;
+  return `<div class="box" style="margin-bottom:12px"><b>Regla de contingencia.</b> Usa la captura en mostrador cuando el operador no llevó teléfono o el teléfono falló, se apagó, quedó sin batería o impidió la firma en campo. La evidencia queda con canal <b>mostrador</b> y tipo <b>foto_documento</b>, con tu usuario de sesión y la hora del servidor. Un evento por pedido cubierto; la misma foto puede respaldar varios pedidos del viaje. No se piden por separado nombre, rol/nota ni nota de faltantes: ya están en el documento firmado. No se acepta fecha retroactiva y el evento guardado es inmutable.</div>`;
 }
 function mostradorForm(opts){
   const o = opts || {};
@@ -674,11 +680,10 @@ function mostradorForm(opts){
             <span class="hint">Obligatoria. Fotografía del documento firmado por el cliente; se guarda vinculada a los pedidos cubiertos y se sirve por API autenticada, nunca por URL pública. Sin límite de tamaño ni formato inventado en UX: el mensaje del servidor se muestra tal cual.</span>
           </div>
         </div>
-        <div class="field"><label for="m-name">Nombre de quien recibe <span class="muted" style="font-weight:400">(opcional)</span></label><input class="input" id="m-name" value="Ana Torres" /></div>
-        <div class="field"><label for="m-role">Rol o parentesco <span class="muted" style="font-weight:400">(opcional)</span></label><input class="input" id="m-role" value="Encargada de obra" /></div>
-        <div class="field"><label for="m-note">Nota <span class="muted" style="font-weight:400">(opcional)</span></label><input class="input" id="m-note" value="Documento firmado en obra" /></div>
-        <div class="field"><label for="m-miss">Nota de faltantes <span class="muted" style="font-weight:400">(opcional)</span></label><input class="input" id="m-miss" value="" placeholder="Sin nota de faltantes" /></div>
-        <div class="field full"><div class="inline-note"><b>Datos de recepción (opcional).</b> Si el documento los incluye, captúralos; se mostrarán en la consulta de evidencia. No bloquean el guardado. (Ver pregunta 2 al dueño.)</div></div>
+        <div class="field full"><label for="m-obs">Observación o motivo de contingencia <span class="muted" style="font-weight:400">(opcional)</span></label>
+          <textarea class="textarea" id="m-obs">El teléfono se quedó sin batería; documento firmado en obra.</textarea>
+          <span class="hint">Opcional: observación o motivo de la contingencia (por ejemplo, sin teléfono o teléfono falló). Texto libre, sin catálogo ni obligatoriedad; no bloquea la captura si la dejas vacía. No se piden por separado nombre, rol/nota ni nota de faltantes: ya están en el documento firmado.</span>
+        </div>
         <div class="field full"><div class="summary-box">
           <div><span class="k">Canal</span><span class="v">mostrador</span></div>
           <div><span class="k">Tipo de evidencia</span><span class="v">foto_documento</span></div>
@@ -725,6 +730,7 @@ const VIEWS = {
         <div><span class="k">Canal y tipo</span><span class="v">mostrador · foto_documento</span></div>
         <div><span class="k">Autor y hora</span><span class="v">m.lopez · 17 dic 11:02</span></div>
         <div><span class="k">Foto compartida</span><span class="v">Una misma foto respalda los dos eventos</span></div>
+        <div><span class="k">Observación (opcional)</span><span class="v">El teléfono se quedó sin batería; documento firmado en obra.</span></div>
         <div><span class="k">Estado</span><span class="v">Inmutable · sin editar ni borrar</span></div>
       </div>
       <div class="actions" style="margin-top:12px"><button type="button" class="btn primary focusable">Capturar otro viaje</button><a class="btn focusable" href="javascript:void(0)">Ver en Evidencia</a></div>
@@ -762,17 +768,17 @@ const VIEWS = {
 };
 
 const CAPTIONS = {
-  evidencia: '<b>W1.</b> Evidencia: filtros por búsqueda, fecha operativa, unidad, canal y estado; tabla de viajes con paradas de entrega y <b>detail-drawer</b> del viaje <span class="mono">V-42</span>. La ficha muestra <b>ventana de reconciliación abierta</b>, <b>Tripulación vigente</b>, evidencia <b>campo · firma</b> (<span class="mono">ERP-10479</span>, <span class="mono">ERP-10482</span>) y <b>mostrador · foto_documento</b> (<span class="mono">ERP-10483</span>) con firma/fotografía, hora, autor, nombre, rol, nota y nota de faltantes; pedidos sin evento como <b>Sin evento de entrega</b>; acciones de supervisor <b>Capturar en mostrador</b> y (si cerrado sin congelar) <b>Corregir tripulación</b>; enlaces/controles de solo lectura. Solo se muestra lo sincronizado. <span class="ids">E03-REQ-54, 86..89 · E03-UJ-3</span>',
+  evidencia: '<b>W1.</b> Evidencia: filtros por búsqueda, fecha operativa, unidad, canal y estado; tabla de viajes con paradas de entrega y <b>detail-drawer</b> del viaje <span class="mono">V-42</span>. La ficha muestra <b>ventana de reconciliación abierta</b>, <b>Tripulación vigente</b>, evidencia <b>campo · firma</b> (<span class="mono">ERP-10479</span>, <span class="mono">ERP-10482</span>) y <b>mostrador · foto_documento</b> (<span class="mono">ERP-10483</span>) con fotografía, hora, autor, <b>Observación</b> opcional y, en nombre/rol/nota/nota de faltantes, <b>No capturado por separado · ver documento firmado</b>; pedidos sin evento como <b>Sin evento de entrega</b>; acciones de supervisor <b>Capturar en mostrador</b> y (si cerrado sin congelar) <b>Corregir tripulación</b>; enlaces/controles de solo lectura. Solo se muestra lo sincronizado. <span class="ids">E03-REQ-54, 86..89 · E03-UJ-3</span>',
   'evidencia-vacia': '<b>W2.</b> Evidencia sin viajes con paradas de entrega en la fecha: vacío explícito <b>Sin viajes con paradas de entrega para el 17 dic 2026.</b> con nota de que solo se muestra lo sincronizado; filtros y pestañas operables. <span class="ids">estado vacío · E03-REQ-54, 86</span>',
   'evidencia-filtro': '<b>W3.</b> Filtro sin resultados: <b>Sin resultados con estos filtros.</b> + <b>Limpiar filtros</b>; no se confunde con ausencia de datos. <span class="ids">estado filtro vacío</span>',
   'evidencia-sin-eventos': '<b>W4.</b> Viaje <span class="mono">V-43</span> en curso sin eventos sincronizados: <b>Sin evento de entrega</b> / <b>Aún sin evento sincronizado para este pedido.</b> y nota de que los pendientes de la cola del teléfono no aparecen aquí; el supervisor conserva <b>Capturar en mostrador</b> porque la ventana está abierta. <span class="ids">E03-REQ-54, 75, 81 · E03-UJ-3</span>',
   'evidencia-congelado': '<b>W5.</b> Viaje con veredicto congelado (<span class="mono">V-41</span>): franja <b>Veredicto congelado… solo lectura definitiva</b>; no se aceptan capturas en mostrador ni correcciones de tripulación; la evidencia existente sigue consultable e inmutable. <span class="ids">E03-REQ-81, 82, 85, 97 · E03-UJ-2, E03-UJ-4</span>',
   dueno: '<b>W6.</b> Dueño en <b>Evidencia</b>: pill <b>solo lectura</b>, misma tabla, filtros, ficha, <b>Tripulación vigente</b>, evidencia campo/mostrador, firma y fotografía servidas por API autenticada e historial; sin pestañas <b>Mostrador sin teléfono</b> ni <b>Teléfonos</b> y sin botones de captura, corrección, emparejamiento, revocación, descarte ni publicación. Sus únicas acciones son filtros, selección, <b>Ver más grande</b>, <b>Reintentar</b> y <b>Actualizar</b>. <span class="ids">E03-REQ-86..89 · AD-14</span>',
-  mostrador: '<b>W7.</b> <b>Mostrador sin teléfono</b> (solo supervisor): regla de contingencia visible; <b>Viaje *</b> solo en curso o cerrado con veredicto sin congelar; <b>Pedidos cubiertos *</b> con casillas y pedidos cancelados/con evento deshabilitados con motivo; <b>Foto del documento firmado *</b> obligatoria con vista previa y <b>Tomar foto</b>/<b>Elegir archivo</b>; bloque opcional <b>Datos de recepción</b> (pregunta 2 al dueño); resumen fijo de <b>canal mostrador</b>, <b>tipo foto_documento</b>, autor de sesión y hora del servidor sin fecha retroactiva; <b>Guardar entrega en mostrador</b>. Un evento por pedido cubierto y la misma foto puede respaldar varios. <span class="ids">E03-REQ-75..85, 91 · E03-UJ-2</span>',
-  'mostrador-falta-foto': '<b>W8.</b> Mostrador sin foto: <b>Falta la fotografía del documento firmado.</b> bajo el control y el botón <b>Guardar entrega en mostrador</b> deshabilitado con la razón textual <b>Faltan: fotografía del documento firmado.</b>; el resto de la captura se conserva. Sin foto obligatoria no se guarda. <span class="ids">E03-REQ-77</span>',
+  mostrador: '<b>W7.</b> <b>Mostrador sin teléfono</b> (solo supervisor): regla de contingencia visible; <b>Viaje *</b> solo en curso o cerrado con veredicto sin congelar; <b>Pedidos cubiertos *</b> con casillas y pedidos cancelados/con evento deshabilitados con motivo; <b>Foto del documento firmado *</b> obligatoria con vista previa y <b>Tomar foto</b>/<b>Elegir archivo</b>; <b>Observación o motivo de contingencia (opcional)</b> de texto libre que no bloquea si queda vacía; no se piden por separado nombre, rol/nota ni nota de faltantes (ya están en el documento firmado); resumen fijo de <b>canal mostrador</b>, <b>tipo foto_documento</b>, autor de sesión y hora del servidor sin fecha retroactiva; <b>Guardar entrega en mostrador</b>. Un evento por pedido cubierto y la misma foto puede respaldar varios. <span class="ids">E03-REQ-75..85, 91 · E03-UJ-2 · decisiones del dueño 2026-12-25</span>',
+  'mostrador-falta-foto': '<b>W8.</b> Mostrador sin foto: <b>Falta la fotografía del documento firmado.</b> bajo el control y el botón <b>Guardar entrega en mostrador</b> deshabilitado con la razón textual <b>Faltan: fotografía del documento firmado.</b>; la observación opcional no bloquea ni es faltante y el resto de la captura se conserva. Sin foto obligatoria no se guarda. <span class="ids">E03-REQ-77</span>',
   'mostrador-asignado': '<b>W9.</b> Mostrador con viaje <b>asignado</b> por URL: rechazo explícito <b>La captura en mostrador solo está disponible para viajes en curso o cerrados con el veredicto de E05 sin congelar.</b> sin formulario ni guardado. Aplica igual para viaje cancelado y veredicto congelado. <span class="ids">E03-REQ-81, 82</span>',
   'mostrador-congelado': '<b>W10.</b> Mostrador con veredicto congelado: rechazo explícito <b>El veredicto ya está congelado; la captura en mostrador no está disponible.</b> sin formulario ni guardado. <span class="ids">E03-REQ-81, 82</span>',
-  'mostrador-guardado': '<b>W11.</b> Mostrador guardado: franja <b>ok</b> con los folios cubiertos, <b>canal mostrador</b>, <b>tipo foto_documento</b>, autor <b>m.lopez</b> y hora del servidor <b>17 dic 11:02</b>; los eventos quedan inmutables, sin editar ni borrar, y no cambia el estado de los pedidos ni la ruta. La misma foto respalda ambos pedidos. <span class="ids">E03-REQ-75..85 · E03-UJ-2</span>',
+  'mostrador-guardado': '<b>W11.</b> Mostrador guardado: franja <b>ok</b> con los folios cubiertos, <b>canal mostrador</b>, <b>tipo foto_documento</b>, autor <b>m.lopez</b> y hora del servidor <b>17 dic 11:02</b>; los eventos quedan inmutables, sin editar ni borrar, y no cambia el estado de los pedidos ni la ruta. La misma foto respalda ambos pedidos y la <b>Observación</b> opcional se conserva. No se capturaron por separado nombre, rol/nota ni nota de faltantes. <span class="ids">E03-REQ-75..85 · E03-UJ-2 · decisión del dueño 2026-12-25</span>',
   correccion: '<b>W12.</b> Corrección de tripulación de un viaje ya ocurrido (<span class="mono">V-40 cerrado</span>, veredicto sin congelar): formulario en línea con <b>Unidad</b> bloqueada y nota <b>La unidad no cambia: solo se corrige la persona (INV-19).</b>, <b>Operador *</b>, <b>Ayudantes</b> (hasta cinco, catálogo de E02), <b>Motivo (opcional)</b>, aviso de autor/hora/valores anteriores y nuevos/evidencia intacta/resto del viaje sin cambios, <b>Cancelar</b> / <b>Guardar corrección</b>. <span class="ids">E03-REQ-94..104 · E03-UJ-4</span>',
   'correccion-guardada': '<b>W13.</b> Corrección guardada: franja <b>ok</b> con autor, hora y cambio <b>Luis Ramírez → Carlos Díaz</b>; <b>Tripulación vigente</b> actualizada con unidad inmutable; <b>Historial de correcciones</b> append-only con <b>Antes:</b> / <b>Después:</b>, motivo, autor y hora; la tarjeta de evidencia muestra <b>Operador (tripulación vigente): Carlos Díaz</b> sin reescribir firma, nota ni foto; no cambian paradas, pedidos, ruta, horas ni veredicto. <span class="ids">E03-REQ-99..104 · INV-19, INV-16</span>',
   'correccion-cancelado': '<b>W14.</b> Viaje cancelado: no admite captura en mostrador ni corrección de tripulación; franja <b>Viaje cancelado…</b> y error explícito <b>Un viaje cancelado no admite corrección de tripulación.</b>; la evidencia existente sigue consultable en solo lectura. <span class="ids">E03-REQ-98, 86</span>',

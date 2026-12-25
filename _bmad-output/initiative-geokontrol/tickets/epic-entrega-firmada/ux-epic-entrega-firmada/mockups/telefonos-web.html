@@ -218,9 +218,9 @@ function qrSvg(){
 }
 
 const PHONES = {
-  p1: { id:'p1', label:'Teléfono de campo 1 · Android · app 1.0.0', status:'vinculado', statusTone:'ok', trip:'V-42 · U-01 · en_curso', tripTone:'ok', lastSync:'17 dic 10:24:35 · hace 2 min', pending:3, pendingTone:'warn' },
-  p2: { id:'p2', label:'Teléfono de campo 2 · Android · app 1.0.0', status:'vinculado', statusTone:'ok', trip:'V-40 · U-02 · cerrado', tripTone:'neutral', lastSync:'17 dic 10:10:02 · hace 14 min', pending:0, pendingTone:'neutral' },
-  p3: { id:'p3', label:'Teléfono de campo 3 · Android · app 1.0.0', status:'revocado', statusTone:'danger', trip:'V-41 · U-03 · cerrado', tripTone:'neutral', lastSync:'16 dic 18:40:11', pending:2, pendingTone:'warn' }
+  p1: { id:'p1', alias:'Teléfono 01', model:'Android · app 1.0.0', status:'vinculado', statusTone:'ok', trip:'V-42 · U-01 · en_curso', tripTone:'ok', lastContact:'17 dic 10:24:35 · hace 2 min', lastSync:'17 dic 10:24:30', pending:3, pendingAt:'17 dic 10:24:35', pendingTone:'warn', discardInstructed:false },
+  p2: { id:'p2', alias:'Teléfono 02', model:'Android · app 1.0.0', status:'vinculado', statusTone:'ok', trip:'V-40 · U-02 · cerrado', tripTone:'neutral', lastContact:'17 dic 10:10:02 · hace 14 min', lastSync:'17 dic 10:10:00', pending:0, pendingAt:'17 dic 10:10:02', pendingTone:'neutral', discardInstructed:false },
+  p3: { id:'p3', alias:'Teléfono 03', model:'Android · app 1.0.0', status:'revocado', statusTone:'danger', trip:'V-41 · U-03 · cerrado', tripTone:'neutral', lastContact:'16 dic 18:40:11', lastSync:'16 dic 18:40:11', pending:2, pendingAt:'16 dic 18:40:11', pendingTone:'warn', discardInstructed:false }
 };
 
 function sidebar(){
@@ -280,17 +280,17 @@ function tabs(){
 function phonesTable(phones, selectedId){
   return `<div class="table-wrap"><table aria-label="Teléfonos de campo emparejados">
     <thead><tr>
-      <th scope="col">Teléfono</th><th scope="col">Estado</th><th scope="col">Viaje publicado</th><th scope="col">Última sincronización</th><th scope="col">Cola pendiente</th><th scope="col">Acciones</th>
+      <th scope="col">Teléfono</th><th scope="col">Estado</th><th scope="col">Viaje publicado</th><th scope="col">Último contacto / sincronización</th><th scope="col">Cola pendiente · último conteo conocido</th><th scope="col">Acciones</th>
     </tr></thead>
     <tbody>
       ${phones.map(p => {
         const revoked = p.status === 'revocado';
         return `<tr class="${selectedId===p.id?'sel':''}" tabindex="0" role="button" aria-expanded="${selectedId===p.id}">
-          <td><b>${p.label}</b><span class="cell-sub">${p.id === 'p1' ? 'Etiqueta y modelo reportados por el dispositivo' : 'Identificado por el teléfono'}</span></td>
+          <td><b>${p.alias}</b><span class="cell-sub">${p.model || 'sin dato'} · alias operativo (no identifica al operador)</span></td>
           <td><span class="pill ${p.statusTone}">${p.status}</span></td>
           <td>${p.trip ? `<span class="pill ${p.tripTone}">${p.trip}</span>` : '<span class="muted">Sin viaje publicado</span>'}</td>
-          <td class="tnum">${p.lastSync || 'sin dato'}</td>
-          <td><span class="pill ${p.pendingTone}">${p.pending} elementos</span></td>
+          <td class="tnum">${p.lastContact || 'sin dato'}<span class="cell-sub">Última sincronización: ${p.lastSync || 'sin dato'}</span></td>
+          <td><span class="pill ${p.pendingTone}">${p.pending} elementos</span>${p.discardInstructed ? ' <span class="pill warn">descarte instruido</span>' : ''}<span class="cell-sub">Último conteo conocido: ${p.pendingAt || 'sin dato'}</span><span class="cell-sub">Sin conexión no se conoce el estado actual</span></td>
           <td><div class="actions">
             <button type="button" class="btn sm focusable">Ver detalle</button>
             ${revoked
@@ -308,42 +308,49 @@ function pairingPanel(opts){
   if (o.noTrips){
     return `<div class="panel-inline" aria-label="Emparejar teléfono y publicar viaje">
       <div><b>Emparejar teléfono y publicar viaje</b><div class="inline-note">El código se emite para un solo viaje publicado (asignado o en curso).</div></div>
-      <div class="field full"><label for="pub-trip">Viaje publicado <span class="req">*</span></label><select class="input" id="pub-trip" disabled><option>Sin viajes publicados (asignados o en curso).</option></select>
-        <span class="hint">Programa o arma un viaje en Despacho y vuelve a intentar. <a href="javascript:void(0)" class="mono">Ir al despacho</a>.</span></div>
+      <div class="form-row">
+        <div class="field full"><label for="pub-alias">Alias del teléfono <span class="req">*</span></label><input class="input" id="pub-alias" value="Teléfono 01" /><span class="hint">Etiqueta operativa editable con valor sugerido; no identifica al operador.</span></div>
+        <div class="field full"><label for="pub-trip">Viaje publicado <span class="req">*</span></label><select class="input" id="pub-trip" disabled><option>Sin viajes publicados (asignados o en curso).</option></select>
+          <span class="hint">Programa o arma un viaje en Despacho y vuelve a intentar. <a href="javascript:void(0)" class="mono">Ir al despacho</a>.</span></div>
+      </div>
       <div class="actions"><button type="button" class="btn primary focusable" disabled>Generar código de emparejamiento</button><button type="button" class="btn focusable">Cancelar</button><span class="inline-note">Sin viajes publicados.</span></div>
     </div>`;
   }
   if (o.generated){
     return `<div class="panel-inline" aria-label="Emparejar teléfono y publicar viaje">
-      <div><b>Emparejar teléfono y publicar viaje</b><div class="inline-note">Viaje seleccionado: <b>V-42 · U-01 · en_curso · 2 paradas · 4 pedidos</b>. El teléfono solo verá la hoja de ruta de ese viaje.</div></div>
+      <div><b>Emparejar teléfono y publicar viaje</b><div class="inline-note">Alias: <b>Teléfono 01</b> · Viaje seleccionado: <b>V-42 · U-01 · en_curso · 2 paradas · 4 pedidos</b>. El teléfono solo verá la hoja de ruta de ese viaje.</div></div>
       <div class="qr-card">
         <div class="qr-box">${qrSvg()}</div>
         <div class="qr-copy">
           <span class="label">Código de emparejamiento</span>
           <div class="code-big">GK-7F3K-92</div>
-          <div class="pills"><span class="pill warn">pendiente de canje</span><span class="pill neutral">un solo uso</span></div>
-          <div class="inline-note"><b>Vigente hasta 10:42 (America/Mexico_City).</b> Código temporal de un solo uso. Se invalida al canjearlo o al expirar. El teléfono lo captura escaneando el QR o escribiendo el código; no hay cuenta ni contraseña de operador.</div>
-          <div class="inline-note">El QR se acompaña siempre del código en texto para captura manual. Vigencia y formato exactos los fija el contrato (GAP-E03-UX-10); los valores son ilustrativos.</div>
+          <div class="pills"><span class="pill warn">pendiente de canje</span><span class="pill neutral">un solo uso</span><span class="pill neutral">vigencia corta</span></div>
+          <div class="inline-note"><b>Vigente hasta 10:42 (America/Mexico_City).</b> Código temporal de un solo uso, de vigencia corta. Se invalida al canjearlo o al expirar. Un solo código activo por viaje/dispositivo. El teléfono lo captura escaneando el QR o escribiendo el código; no hay cuenta ni contraseña de operador.</div>
+          <div class="inline-note">El QR se acompaña siempre del código en texto para captura manual. Vigencia y formato exactos los fija el contrato (GAP-E03-UX-01); los valores son ilustrativos.</div>
         </div>
       </div>
       <div class="actions">
         <button type="button" class="btn primary focusable">Actualizar</button>
         <button type="button" class="btn focusable">Generar código nuevo</button>
         <button type="button" class="btn ghost focusable">Cancelar</button>
-        <span class="inline-note">Al generar uno nuevo, el código anterior deja de servir (sujeto a confirmación del contrato).</span>
+        <span class="inline-note">Al generar uno nuevo, el código anterior deja de servir. Reemitir es acción del supervisor.</span>
       </div>
     </div>`;
   }
   return `<div class="panel-inline" aria-label="Emparejar teléfono y publicar viaje">
     <div><b>Emparejar teléfono y publicar viaje</b><div class="inline-note">El código se emite para un solo viaje publicado (asignado o en curso). El teléfono solo verá la hoja de ruta de ese viaje; no hay cuenta ni contraseña de operador.</div></div>
     <div class="form-row">
+      <div class="field full"><label for="pub-alias">Alias del teléfono <span class="req">*</span></label>
+        <input class="input" id="pub-alias" value="Teléfono 01" placeholder="Teléfono 01 / Operador/ruta X" />
+        <span class="hint">Alias editable por el supervisor con valor por defecto sugerido; es etiqueta operativa y no identifica al operador. La identidad del operador sale del viaje y su corrección.</span>
+      </div>
       <div class="field full"><label for="pub-trip">Viaje publicado <span class="req">*</span></label>
         <select class="input" id="pub-trip">
           <option selected>V-42 · U-01 · en_curso · 2 paradas · 4 pedidos</option>
           <option>V-43 · U-04 · en_curso · 1 parada · 1 pedido</option>
           <option>V-45 · U-06 · asignado · 2 paradas · 3 pedidos</option>
         </select>
-        <span class="hint">Solo viajes asignados o en curso. El código temporal es de un solo uso y se invalida al canjear o expirar.</span>
+        <span class="hint">Solo viajes asignados o en curso. El código temporal es de un solo uso, de vigencia corta, y se invalida al canjear o expirar; un solo código activo por viaje/dispositivo.</span>
       </div>
     </div>
     <div class="actions"><button type="button" class="btn primary focusable">Generar código de emparejamiento</button><button type="button" class="btn ghost focusable">Cancelar</button></div>
@@ -354,34 +361,35 @@ function drawer(p, opts){
   const revoked = p.status === 'revocado';
   const confirmRevoke = o.confirmRevoke ? `<div class="confirm danger">
       <div class="title">¿Revocar este teléfono?</div>
-      <div>El acceso se corta al instante: toda lectura y sincronización se rechaza. La cola local (<b>${p.pending} elementos</b>) se conserva en el teléfono y no se borra. Para usarlo de nuevo, genera un código y re-vincúlalo.</div>
+      <div>El acceso se corta al instante: toda lectura y sincronización se rechaza. La cola local (último conteo conocido: <b>${p.pending} elementos al ${p.pendingAt || 'sin dato'}</b>) se conserva en el teléfono y no se borra. Sin conexión no se conoce el estado actual; el descarte es una instrucción que se aplica al re-vincular y sin contacto no hay borrado remoto. Para usarlo de nuevo, genera un código y re-vincúlalo.</div>
       <div class="actions"><button type="button" class="btn ghost focusable">Cancelar</button><button type="button" class="btn danger focusable">Revocar teléfono</button></div>
     </div>` : '';
   const confirmDiscard = o.confirmDiscard ? `<div class="confirm warn">
       <div class="title">Confirmar descarte explícito</div>
-      <div>Se descartarán <b>3 elementos</b> pendientes no sincronizables del teléfono de <b>V-42</b>. Se registrarán autor (<b>m.lopez</b>), hora del servidor (<b>17 dic 11:15</b>) y cantidad (<b>3</b>). Los elementos descartados no se sincronizarán. Esta acción no se puede deshacer.</div>
+      <div>Se registrará la instrucción de descartar <b>3 elementos</b> pendientes no sincronizables del teléfono de <b>V-42</b>, con autor (<b>m.lopez</b>), hora del servidor (<b>17 dic 11:15</b>) y cantidad (<b>3</b>). La instrucción se aplicará cuando el teléfono se re-vincule; sin contacto no hay borrado remoto. Los elementos descartados no se sincronizarán. Esta acción no se puede deshacer.</div>
       <div class="actions"><button type="button" class="btn ghost focusable">Cancelar</button><button type="button" class="btn primary focusable">Confirmar descarte</button></div>
     </div>` : '';
   const publishOther = o.publishOther ? `<div class="confirm" style="border-color:var(--accent)">
       <div class="title">Publicar otro viaje a este teléfono</div>
-      <div>Al canjear el nuevo código, este teléfono mostrará únicamente la hoja de ruta del viaje nuevo; los eventos pendientes del viaje anterior se conservan en la cola local.</div>
+      <div>Al canjear el nuevo código, este teléfono mostrará únicamente la hoja de ruta del viaje nuevo (reemplaza la hoja visible), pero <b>no borra la cola local</b>: los pendientes del viaje anterior siguen visibles con su estado hasta sincronizarse o descartarse.</div>
       <div class="field"><label for="other-trip">Viaje publicado <span class="req">*</span></label>
         <select class="input" id="other-trip"><option>V-43 · U-04 · en_curso · 1 parada · 1 pedido</option><option>V-45 · U-06 · asignado · 2 paradas · 3 pedidos</option><option>V-42 · U-01 · en_curso · 2 paradas · 4 pedidos</option></select>
-        <span class="hint">Solo viajes asignados o en curso del mismo despliegue.</span>
+        <span class="hint">Solo viajes asignados o en curso del mismo despliegue. La cola local y sus pendientes no se borran.</span>
       </div>
       <div class="actions"><button type="button" class="btn ghost focusable">Cancelar</button><button type="button" class="btn accent focusable">Generar código de emparejamiento</button></div>
     </div>` : '';
   const discardHistory = o.discardHistory ? `<h5>Descartes registrados <span class="pill neutral">solo lectura</span></h5>
-    <div class="history"><div class="history-item"><span><b>17 dic 11:15</b> · 3 elementos</span><span>Autor <span class="mono">m.lopez</span></span></div></div>` : '';
-  const reLinkedNote = o.reLinked ? `<div class="box ok" style="margin-bottom:10px"><b>Teléfono re-vinculado.</b> La cola de viajes de la misma unidad se sincroniza con la credencial nueva; el resto se conserva para re-vincular o descarte explícito.</div>` : '';
+    <div class="history"><div class="history-item"><span><b>17 dic 11:15</b> · 3 elementos</span><span>Autor <span class="mono">m.lopez</span> · instrucción pendiente de aplicar al re-vincular</span></div></div>` : '';
+  const reLinkedNote = o.reLinked ? `<div class="box ok" style="margin-bottom:10px"><b>Teléfono re-vinculado.</b> Se sincroniza lo pendiente que corresponda a viajes de la misma unidad; el resto se conserva para otra re-vinculación o descarte explícito. La instrucción de descarte registrada se aplica al re-vincular.</div>` : '';
   return `<div class="drawer" id="phone-drawer" aria-label="Ficha del teléfono">
     <div class="drawer-head">
       <div>
-        <h4>Teléfono · ${p.label}</h4>
+        <h4>Teléfono · ${p.alias}</h4>
         <div class="pills" style="margin-top:6px">
           <span class="pill ${p.statusTone}">${p.status}</span>
           ${p.trip ? `<span class="pill ${p.tripTone}">${p.trip}</span>` : ''}
-          ${p.pending>0 ? `<span class="pill warn">cola pendiente ${p.pending} elementos</span>` : '<span class="pill neutral">sin cola pendiente</span>'}
+          ${p.pending>0 ? `<span class="pill warn">cola pendiente (último conteo conocido) ${p.pending} elementos</span>` : '<span class="pill neutral">sin cola pendiente</span>'}
+          ${p.discardInstructed ? '<span class="pill warn">descarte instruido</span>' : ''}
         </div>
       </div>
       <div class="actions">
@@ -396,28 +404,31 @@ function drawer(p, opts){
     ${reLinkedNote}
     <h5>Teléfono y viaje</h5>
     <div class="summary-box">
-      <div><span class="k">Teléfono</span><span class="v">${p.label}</span></div>
+      <div><span class="k">Alias del teléfono</span><span class="v">${p.alias}</span></div>
+      <div><span class="k">Modelo / versión</span><span class="v">${p.model || 'sin dato'}</span></div>
       <div><span class="k">Estado</span><span class="v">${p.status}</span></div>
       <div><span class="k">Viaje publicado</span><span class="v mono">${p.trip || 'Sin viaje publicado'}</span></div>
+      <div><span class="k">Último contacto</span><span class="v tnum">${p.lastContact || 'sin dato'}</span></div>
       <div><span class="k">Última sincronización</span><span class="v tnum">${p.lastSync || 'sin dato'}</span></div>
     </div>
-    <div class="inline-note" style="margin-top:7px">Solo el viaje publicado está autorizado en este teléfono. La identidad del operador sale del viaje y su corrección, nunca del teléfono. La última sincronización se muestra solo al supervisor. Etiqueta/modelo es asunto de contrato (pregunta 4 al dueño).</div>
-    <h5>Cola pendiente</h5>
+    <div class="inline-note" style="margin-top:7px">El alias es una etiqueta operativa editable por el supervisor (valor sugerido); no identifica al operador. Solo el viaje publicado está autorizado en este teléfono. La identidad del operador sale del viaje y su corrección, nunca del teléfono. El último contacto/sincronización se muestra solo al supervisor.</div>
+    <h5>Cola pendiente · último conteo conocido</h5>
     <div class="queue-summary">
-      <div class="qmetric"><span class="k">Total pendiente</span><span class="v">${p.pending} elementos</span></div>
+      <div class="qmetric"><span class="k">Último conteo conocido</span><span class="v">${p.pending} elementos</span></div>
+      <div class="qmetric"><span class="k">Reportado en último contacto</span><span class="v" style="font-size:13px">${p.pendingAt || 'sin dato'}</span></div>
       <div class="qmetric"><span class="k">Entregas</span><span class="v">1</span></div>
       <div class="qmetric"><span class="k">GPS</span><span class="v">1</span></div>
       <div class="qmetric"><span class="k">Cierre sugerido</span><span class="v">1</span></div>
     </div>
-    <div class="box warn" style="margin-top:9px">Solo aquí se ve el conteo de la cola del teléfono; en <b>Evidencia</b> solo se muestra lo sincronizado. El desglose por tipo depende del contrato (<b>GAP-E03-UX-07</b>).</div>
+    <div class="box warn" style="margin-top:9px"><b>Sin conexión no se conoce el estado actual de la cola del teléfono;</b> este es el último conteo reportado en el último contacto autenticado. Solo aquí se ve el conteo de la cola; en <b>Evidencia</b> solo se muestra lo sincronizado. El descarte es una instrucción registrada que se aplica al re-vincular; sin contacto no hay borrado remoto (<b>GAP-E03-UX-05</b>).</div>
     <div class="actions" style="margin-top:9px">
-      <button type="button" class="btn danger focusable" ${p.pending===0?'disabled':''}>Descartar pendientes…</button>
-      <span class="inline-note">${p.pending===0 ? 'Sin cola pendiente.' : 'Exige confirmación explícita con autor, hora y cantidad.'}</span>
+      <button type="button" class="btn danger focusable" ${p.pending===0 || p.discardInstructed ?'disabled':''}>Descartar pendientes…</button>
+      <span class="inline-note">${p.pending===0 ? 'Sin cola pendiente.' : (p.discardInstructed ? 'Descarte ya instruido; se aplicará al re-vincular.' : 'Exige confirmación explícita con autor, hora y cantidad; se aplica al re-vincular.')}</span>
     </div>
     ${confirmDiscard}
     ${discardHistory}
     <h5>Revocación</h5>
-    ${revoked ? '<div class="box danger">Teléfono revocado. El acceso quedó cortado al instante; la cola local se conserva en el teléfono y no se borra. Para usarlo de nuevo, genera un código y re-vincúlalo; la re-vinculación no transfiere identidad ni crea sesión de operador.</div>' : confirmRevoke || '<div class="inline-note">Revocar corta lectura y sincronización al instante y conserva la cola local. <b>Reintentar</b>/<b>Actualizar</b> solo releen.</div>'}
+    ${revoked ? `<div class="box danger">Teléfono revocado. El acceso quedó cortado al instante; la cola local (último conteo conocido: ${p.pending} elementos · ${p.pendingAt || 'sin dato'}) se conserva en el teléfono y no se borra. Para usarlo de nuevo, genera un código y re-vincúlalo; la re-vinculación no transfiere identidad ni crea sesión de operador y sincroniza lo pendiente de la misma unidad conservando el resto para otra re-vinculación o descarte explícito.</div>` : confirmRevoke || '<div class="inline-note">Revocar corta lectura y sincronización al instante y conserva la cola local (último conteo conocido con hora; sin contacto no hay borrado remoto). <b>Reintentar</b>/<b>Actualizar</b> solo releen.</div>'}
     ${publishOther}
   </div>`;
 }
@@ -447,9 +458,9 @@ const VIEWS = {
   emparejar: () => phonesScreen({panel: pairingPanel({})}),
   codigo: () => phonesScreen({panel: pairingPanel({generated:true})}),
   vinculado: () => phonesScreen({
-    topStrip:`<div class="strip ok" role="status"><span class="tag">Vinculado</span><span class="grow"><b>Teléfono vinculado a V-42 · 17 dic 10:31.</b> El código quedó inválido y la hoja de ruta de V-42 se publicó en el teléfono. La identidad del operador sigue saliendo del viaje.</span></div>`,
+    topStrip:`<div class="strip ok" role="status"><span class="tag">Vinculado</span><span class="grow"><b>Teléfono vinculado a V-42 · 17 dic 10:31.</b> Alias <b>Teléfono 01</b>; el código quedó inválido y la hoja de ruta de V-42 se publicó en el teléfono. La identidad del operador sigue saliendo del viaje.</span></div>`,
     phones:[
-      { id:'p1', label:'Teléfono de campo 1 · Android · app 1.0.0', status:'vinculado', statusTone:'ok', trip:'V-42 · U-01 · en_curso', tripTone:'ok', lastSync:'sin dato', pending:0, pendingTone:'neutral' },
+      { id:'p1', alias:'Teléfono 01', model:'Android · app 1.0.0', status:'vinculado', statusTone:'ok', trip:'V-42 · U-01 · en_curso', tripTone:'ok', lastContact:'sin dato', lastSync:'sin dato', pending:0, pendingAt:'sin dato', pendingTone:'neutral', discardInstructed:false },
       PHONES.p2, PHONES.p3
     ],
     counts:'3 teléfonos · 2 vinculados · 1 con pendientes'
@@ -457,7 +468,7 @@ const VIEWS = {
   'publicar-otro': () => phonesScreen({selected:'p1', publishOther:true}),
   revocar: () => phonesScreen({selected:'p1', confirmRevoke:true}),
   revocado: () => phonesScreen({
-    topStrip:`<div class="strip ok" role="status"><span class="tag">Revocado</span><span class="grow"><b>Teléfono revocado por m.lopez · 17 dic 11:10.</b> El acceso quedó cortado al instante; la cola local (3 elementos) se conserva en el teléfono.</span></div>`,
+    topStrip:`<div class="strip ok" role="status"><span class="tag">Revocado</span><span class="grow"><b>Teléfono revocado por m.lopez · 17 dic 11:10.</b> El acceso quedó cortado al instante; la cola local (último conteo conocido: 3 elementos · 17 dic 10:24:35) se conserva en el teléfono. Sin conexión no se conoce el estado actual y sin contacto no hay borrado remoto.</span></div>`,
     phones:[{...PHONES.p1, status:'revocado', statusTone:'danger'}, PHONES.p2, PHONES.p3],
     selected:'p1',
     counts:'3 teléfonos · 1 vinculado · 2 con pendientes'
@@ -465,15 +476,15 @@ const VIEWS = {
   descartar: () => phonesScreen({selected:'p1', confirmDiscard:true}),
   'descarte-registrado': () => phonesScreen({
     selected:'p1',
-    topStrip:`<div class="strip ok" role="status"><span class="tag">Descarte</span><span class="grow"><b>Descarte registrado: 3 elementos · autor m.lopez · 17 dic 11:15.</b> La cola pendiente quedó en 0 elementos.</span></div>`,
-    phones:[{...PHONES.p1, pending:0, pendingTone:'neutral'}, PHONES.p2, PHONES.p3],
+    topStrip:`<div class="strip ok" role="status"><span class="tag">Descarte</span><span class="grow"><b>Instrucción de descarte registrada: 3 elementos · autor m.lopez · 17 dic 11:15.</b> Se aplicará al re-vincular; sin contacto no hay borrado remoto. El último conteo conocido permanece con su hora hasta re-vincular.</span></div>`,
+    phones:[{...PHONES.p1, pending:3, pendingTone:'warn', discardInstructed:true}, PHONES.p2, PHONES.p3],
     discardHistory:true,
-    counts:'3 teléfonos · 2 vinculados · 0 con pendientes'
+    counts:'3 teléfonos · 2 vinculados · 1 con descarte instruido'
   }),
   're-vinculado': () => phonesScreen({
     selected:'p1',
     reLinked:true,
-    phones:[{...PHONES.p1, status:'vinculado', statusTone:'ok', lastSync:'17 dic 11:40:12 · hace 1 min', pending:1, pendingTone:'warn'}, PHONES.p2, PHONES.p3],
+    phones:[{...PHONES.p1, status:'vinculado', statusTone:'ok', lastContact:'17 dic 11:40:12 · hace 1 min', lastSync:'17 dic 11:40:10', pending:1, pendingAt:'17 dic 11:40:12', pendingTone:'warn', discardInstructed:false}, PHONES.p2, PHONES.p3],
     counts:'3 teléfonos · 2 vinculados · 1 con pendientes'
   }),
   'sin-viajes': () => phonesScreen({panel: pairingPanel({noTrips:true})}),
@@ -508,20 +519,20 @@ const VIEWS = {
 };
 
 const CAPTIONS = {
-  telefonos: '<b>T1.</b> <b>Teléfonos</b> (solo supervisor): tabla con etiqueta/modelo/versión, estado (<b>vinculado</b> ok, <b>revocado</b> danger), <b>Viaje publicado</b>, <b>Última sincronización</b> (fecha local o <b>sin dato</b>) y <b>Cola pendiente</b> (elementos). Acciones <b>Ver detalle</b>, <b>Revocar teléfono</b>, <b>Publicar otro viaje</b>; botón <b>＋ Emparejar teléfono</b>. El dueño no ve esta pestaña. <span class="ids">E03-REQ-06..16, 55 · E03-UJ-1</span>',
-  emparejar: '<b>T2.</b> Panel en línea <b>Emparejar teléfono y publicar viaje</b>: <b>Viaje publicado *</b> solo con viajes <b>asignado</b> o <b>en_curso</b> (aquí <span class="mono">V-42 · U-01 · en_curso</span>); ayuda de un solo viaje autorizado y sin cuenta/contraseña de operador; <b>Generar código de emparejamiento</b> / <b>Cancelar</b>. <span class="ids">E03-REQ-06..08, 19..21 · E03-UJ-1</span>',
-  codigo: '<b>T3.</b> Código generado: código <b>GK-7F3K-92</b> en mono, QR con texto alternativo y código en texto para captura manual, <b>Vigente hasta 10:42 (America/Mexico_City)</b>, pill <b>pendiente de canje</b>, nota de un solo uso que se invalida al canjear o expirar; <b>Actualizar</b> relee, <b>Generar código nuevo</b> advierte que el anterior deja de servir y <b>Cancelar</b> cierra sin cambios. Vigencia/formato los fija el contrato. <span class="ids">E03-REQ-06..09, 55 · GAP-E03-UX-10</span>',
-  vinculado: '<b>T4.</b> Código canjeado por la app: franja <b>ok</b> <b>Teléfono vinculado a V-42 · 17 dic 10:31</b>; el código quedó inválido y la hoja de ruta de ese viaje se publicó en el teléfono; la fila muestra <b>vinculado</b>, viaje publicado y última sincronización <b>sin dato</b> hasta el primer contacto. <span class="ids">E03-REQ-08, 13, 20, 55 · E03-UJ-1</span>',
-  'publicar-otro': '<b>T5.</b> <b>Publicar otro viaje</b> desde la ficha: advierte que al canjear el nuevo código el teléfono mostrará únicamente la hoja del viaje nuevo y los eventos pendientes del viaje anterior se conservan en la cola local. Sin transferir identidad ni crear sesión. <span class="ids">E03-REQ-07, 08, 12, 15, 21</span>',
-  revocar: '<b>T6.</b> <b>Revocar teléfono</b> con cola pendiente: confirmación en línea que explica corte inmediato de lectura y sincronización y que la cola local (3 elementos) se conserva sin borrarse; <b>Cancelar</b> / <b>Revocar teléfono</b>. <span class="ids">E03-REQ-10, 11, 14 · E03-UJ-1</span>',
-  revocado: '<b>T7.</b> Teléfono revocado: franja <b>ok</b> con autor y hora (<b>m.lopez · 17 dic 11:10</b>), pill <b>revocado</b> (danger), <b>cola local conservada: 3 elementos</b>, y <b>Generar código para re-vincular</b>; la re-vinculación no transfiere identidad ni crea sesión de operador. <span class="ids">E03-REQ-10..12, 14, 15</span>',
-  descartar: '<b>T8.</b> Descarte explícito de pendientes no sincronizables: confirmación en línea con cantidad (3), autor (m.lopez), hora del servidor (17 dic 11:15) y aviso de que no se puede deshacer; <b>Confirmar descarte</b> / <b>Cancelar</b>. No existe descarte en la app ni descarte silencioso. <span class="ids">E03-REQ-16, 17 · GAP-E03-UX-07</span>',
-  'descarte-registrado': '<b>T9.</b> Descarte registrado: franja <b>ok</b> <b>Descarte registrado: 3 elementos · autor m.lopez · 17 dic 11:15.</b>, cola pendiente en <b>0 elementos</b> y sección <b>Descartes registrados</b> append-only con fecha, cantidad y autor; <b>Descartar pendientes…</b> queda deshabilitado. <span class="ids">E03-REQ-16, 17</span>',
-  're-vinculado': '<b>T10.</b> Teléfono re-vinculado con código nuevo: vuelve a <b>vinculado</b>; la cola de viajes de la misma unidad se sincroniza con la credencial nueva y el resto se conserva para re-vincular o descarte explícito; nada se borra en silencio. <span class="ids">E03-REQ-12..15 · E03-UJ-1</span>',
-  'sin-viajes': '<b>T11.</b> Emparejar sin viajes publicados: selector deshabilitado <b>Sin viajes publicados (asignados o en curso).</b> con <b>Ir al despacho</b> y botón <b>Generar código de emparejamiento</b> deshabilitado con razón <b>Sin viajes publicados.</b> No se inventan viajes. <span class="ids">E03-REQ-07, 81</span>',
+  telefonos: '<b>T1.</b> <b>Teléfonos</b> (solo supervisor): tabla con <b>alias editable</b> (etiqueta operativa con valor sugerido; no identifica al operador) y modelo/versión, estado (<b>vinculado</b> ok, <b>revocado</b> danger, <b>pendiente de canje</b> warn), <b>Viaje publicado</b>, <b>Último contacto / sincronización</b> (fecha local o <b>sin dato</b>) y <b>Cola pendiente · último conteo conocido</b> con su hora y nota <b>Sin conexión no se conoce el estado actual</b>. Acciones <b>Ver detalle</b>, <b>Revocar teléfono</b>, <b>Publicar otro viaje</b>; botón <b>＋ Emparejar teléfono</b>. El dueño no ve esta pestaña. <span class="ids">E03-REQ-06..16, 55 · E03-UJ-1</span>',
+  emparejar: '<b>T2.</b> Panel en línea <b>Emparejar teléfono y publicar viaje</b>: <b>Alias del teléfono *</b> editable por el supervisor con valor sugerido (<b>Teléfono 01</b>; etiqueta operativa, no identidad de operador), <b>Viaje publicado *</b> solo con viajes <b>asignado</b> o <b>en_curso</b> (aquí <span class="mono">V-42 · U-01 · en_curso</span>); ayuda de un solo viaje autorizado y sin cuenta/contraseña de operador; <b>Generar código de emparejamiento</b> / <b>Cancelar</b>. <span class="ids">E03-REQ-06..08, 19..21 · E03-UJ-1</span>',
+  codigo: '<b>T3.</b> Código generado: código <b>GK-7F3K-92</b> en mono, QR con texto alternativo y código en texto para captura manual, <b>Vigente hasta 10:42 (America/Mexico_City)</b>, pill <b>pendiente de canje</b>, nota de un solo uso, de vigencia corta y un solo código activo por viaje/dispositivo; <b>Actualizar</b> relee, <b>Generar código nuevo</b> <b>sí reemite</b> e invalida el anterior no usado, con aviso <b>Al generar uno nuevo, el código anterior deja de servir. Reemitir es acción del supervisor.</b>; <b>Cancelar</b> cierra sin cambios. Vigencia/formato los fija el contrato. <span class="ids">E03-REQ-06..09, 55 · GAP-E03-UX-01</span>',
+  vinculado: '<b>T4.</b> Código canjeado por la app: franja <b>ok</b> <b>Teléfono vinculado a V-42 · 17 dic 10:31</b>; alias <b>Teléfono 01</b>; el código quedó inválido y la hoja de ruta de ese viaje se publicó en el teléfono; la fila muestra <b>vinculado</b>, viaje publicado y último contacto/sincronización <b>sin dato</b> hasta el primer contacto. <span class="ids">E03-REQ-08, 13, 20, 55 · E03-UJ-1</span>',
+  'publicar-otro': '<b>T5.</b> <b>Publicar otro viaje</b> desde la ficha: advierte que al canjear el nuevo código el teléfono mostrará únicamente la hoja del viaje nuevo (<b>reemplaza la hoja visible</b>), pero <b>no borra la cola local</b>: los pendientes del viaje anterior siguen visibles con su estado hasta sincronizarse o descartarse. Sin transferir identidad ni crear sesión. <span class="ids">E03-REQ-07, 08, 12, 15, 21 · GAP-E03-UX-06</span>',
+  revocar: '<b>T6.</b> <b>Revocar teléfono</b> con cola pendiente: confirmación en línea que explica corte inmediato de lectura y sincronización y que la cola local (<b>último conteo conocido: 3 elementos al 17 dic 10:24:35</b>) se conserva sin borrarse; <b>Sin conexión no se conoce el estado actual; el descarte es una instrucción que se aplica al re-vincular y sin contacto no hay borrado remoto</b>; <b>Cancelar</b> / <b>Revocar teléfono</b>. <span class="ids">E03-REQ-10, 11, 14 · E03-UJ-1 · GAP-E03-UX-05</span>',
+  revocado: '<b>T7.</b> Teléfono revocado: franja <b>ok</b> con autor y hora (<b>m.lopez · 17 dic 11:10</b>), pill <b>revocado</b> (danger), <b>cola local conservada: último conteo conocido 3 elementos · 17 dic 10:24:35</b> y <b>Generar código para re-vincular</b>; la re-vinculación no transfiere identidad ni crea sesión de operador, sincroniza lo pendiente de la misma unidad y conserva el resto para otra re-vinculación o descarte explícito. <span class="ids">E03-REQ-10..12, 14, 15 · GAP-E03-UX-06</span>',
+  descartar: '<b>T8.</b> Descarte explícito de pendientes no sincronizables como <b>instrucción registrada</b>: confirmación en línea con cantidad (3), autor (m.lopez), hora del servidor (17 dic 11:15), aviso de que se aplicará al re-vincular, sin contacto no hay borrado remoto y no se puede deshacer; <b>Confirmar descarte</b> / <b>Cancelar</b>. No existe descarte en la app ni descarte silencioso. <span class="ids">E03-REQ-16, 17 · GAP-E03-UX-05</span>',
+  'descarte-registrado': '<b>T9.</b> Instrucción de descarte registrada: franja <b>ok</b> <b>Instrucción de descarte registrada: 3 elementos · autor m.lopez · 17 dic 11:15. Se aplicará al re-vincular.</b>; el último conteo conocido (3 elementos · 17 dic 10:24:35) permanece con su hora y pill <b>descarte instruido</b> (no baja a 0 hasta re-vincular); <b>Descartar pendientes…</b> queda deshabilitado; <b>Descartes registrados</b> conserva la instrucción pendiente de aplicar. <span class="ids">E03-REQ-16, 17 · GAP-E03-UX-05</span>',
+  're-vinculado': '<b>T10.</b> Teléfono re-vinculado con código nuevo: vuelve a <b>vinculado</b>; se sincroniza lo pendiente que corresponda a viajes de la misma unidad y el resto (1 elemento) se conserva para otra re-vinculación o descarte explícito; la instrucción de descarte registrada se aplica al re-vincular; nada se borra en silencio. <span class="ids">E03-REQ-12..15 · E03-UJ-1 · GAP-E03-UX-06</span>',
+  'sin-viajes': '<b>T11.</b> Emparejar sin viajes publicados: <b>Alias del teléfono *</b> con valor sugerido, selector deshabilitado <b>Sin viajes publicados (asignados o en curso).</b> con <b>Ir al despacho</b> y botón <b>Generar código de emparejamiento</b> deshabilitado con razón <b>Sin viajes publicados.</b> No se inventan viajes. <span class="ids">E03-REQ-07, 81</span>',
   vacio: '<b>T12.</b> Sin teléfonos emparejados: vacío explícito con explicación y <b>＋ Emparejar teléfono</b>; conteo <b>0 teléfonos</b>. <span class="ids">estado vacío · E03-REQ-06</span>',
   cargando: '<b>T13.</b> Carga inicial: esqueletos y conteo <b>—</b>; barra lateral y pestañas operables; sin ceros provisionales. <span class="ids">estado carga inicial del sistema</span>',
-  error: '<b>T14.</b> Error al cargar teléfonos: franja <b>danger</b> (<span class="mono">role="alert"</span>) <b>No se pudieron cargar los teléfonos.</b> + <b>Reintentar</b>; conserva la última lectura si existía. Errores de acción equivalentes: <b>No se generó el código: &lt;motivo&gt;.</b>, <b>No se descartaron los pendientes: &lt;motivo&gt;.</b> <span class="ids">estado error</span>',
+  error: '<b>T14.</b> Error al cargar teléfonos: franja <b>danger</b> (<span class="mono">role="alert"</span>) <b>No se pudieron cargar los teléfonos.</b> + <b>Reintentar</b>; conserva la última lectura si existía. Errores de acción equivalentes: <b>No se generó el código: &lt;motivo&gt;.</b>, <b>No se registró la instrucción de descarte: &lt;motivo&gt;.</b> <span class="ids">estado error</span>',
   'sin-permiso': '<b>T15.</b> Sin permiso: <b>Teléfonos</b> es exclusivo de <b>supervisor</b>. <b>vendedor</b> y <b>administrador</b> no ven <b>Entregas</b> y la URL directa redirige a <span class="mono">/mostrador</span> o <span class="mono">/admin/cuentas</span>; el <b>dueño</b> solo ve <b>Evidencia</b> y es redirigido de <span class="mono">/entregas/telefonos</span> y <span class="mono">/entregas/mostrador</span> a <span class="mono">/entregas</span>. Sin contenido, códigos ni colas. <span class="ids">E03-REQ-86, 89..91 · AD-14</span>'
 };
 
