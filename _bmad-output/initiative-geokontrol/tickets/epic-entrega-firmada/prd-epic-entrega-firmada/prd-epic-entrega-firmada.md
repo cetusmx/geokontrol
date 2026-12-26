@@ -12,7 +12,7 @@ rubric: C:/Users/rodro/Documents/workspace/Proyectos-Spec-Driven/BMAD/Geokontrol
 lint: uv run "{project-root}/_bmad/method/scripts/spec_lint.py" "{doc}"
 status: final
 created: "2026-12-25"
-updated: "2026-12-25"
+updated: "2026-12-26"
 view: offer
 mode: freeform
 sources:
@@ -47,7 +47,7 @@ sources:
 - [Changes to the parent](#changes-to-the-parent) — deltas propuestos al PRD de la iniciativa y a la espina
 - [Chunky story slice map](#chunky-story-slice-map) — cinco historias propuestas y matriz de cobertura
 - [Open questions](#open-questions) — once decisiones cerradas, compuertas y dependencias pendientes
-- [Notes](#notes) — precisión de revisión de `E03-REQ-87` y aceptación de la retrospectiva
+- [Notes](#notes) — redacción reconciliada de `E03-REQ-87` y aceptación de la retrospectiva
 
 ## Context
 
@@ -333,7 +333,7 @@ stateDiagram-v2
 - **E03-REQ-84 — Hora de captura sin retroactividad:** El sistema shall fechar el Evento de mostrador con la hora de captura y no aceptar una fecha retroactiva declarada.
 - **E03-REQ-85 — Inmutabilidad del evento de mostrador:** El sistema shall no permitir editar ni borrar un Evento de entrega de mostrador guardado ([INV-16](../../../prd-geokontrol/prd-geokontrol.md#invariants)).
 - **E03-REQ-86 — Consulta de evidencia por dueño y supervisor:** El sistema shall permitir al dueño y al supervisor consultar los Eventos de entrega en solo lectura.
-- **E03-REQ-87 — Contenido de la consulta de evidencia:** La consulta shall mostrar canal, tipo de evidencia, hora, autor de mostrador, nombre de quien recibe, rol o parentesco, nota y nota de faltantes.
+- **E03-REQ-87 — Contenido de la consulta de evidencia:** La consulta shall mostrar canal, tipo de evidencia, hora, autor de mostrador, nombre, rol/nota, faltantes; en mostrador, recepción nula con `No capturado por separado · ver documento firmado`, remitiendo al documento firmado.
 - **E03-REQ-88 — Consulta de firma y fotografía:** La consulta shall incluir la imagen de la firma de campo y la fotografía del documento firmado de mostrador.
 - **E03-REQ-89 — Dueño en solo lectura:** El sistema shall no ofrecer al dueño acciones de captura, edición, sincronización forzada ni descarte sobre la evidencia.
 - **E03-REQ-90 — Rechazo a vendedor y administrador:** IF un Usuario con rol `vendedor` o `administrador` solicita las vistas o la API de evidencia de `E03`, THEN el sistema shall rechazar el acceso.
@@ -558,5 +558,5 @@ Las once preguntas de producto quedaron cerradas con el dueño el 2026-12-25. No
 
 ## Notes
 
-- **Revisión 2026-12-25 — `E03-REQ-87`:** en mostrador los campos de recepción (nombre de quien recibe, rol o parentesco, nota y nota de faltantes) no se capturan por separado y quedan nulos; la consulta los muestra como estado nulo con «No capturado por separado · ver documento firmado» y remite al documento firmado. La captura de esos campos aplica a la firma en campo. El texto y la numeración de `E03-REQ-87` no cambian; esta precisión refleja la decisión aceptada del dueño del 2026-12-25.
+- **Revisión 2026-12-26 — `E03-REQ-87`:** el texto de `E03-REQ-87` se reconcilió con la pantalla de mostrador aceptada el 2026-12-25: en mostrador los campos de recepción (nombre de quien recibe, rol o parentesco, nota y nota de faltantes) no se capturan por separado y quedan nulos; la consulta los muestra como estado nulo con «No capturado por separado · ver documento firmado» y remite al documento firmado. La captura de esos campos aplica a la firma en campo. La numeración `E03-REQ-01`..`E03-REQ-104` y el resto del texto normativo no cambian.
 - **Aceptación 2026-12-25:** `E03` quedó cerrada en `done` con retrospectiva `accepted-with-open-items` (`criteria: declared`, confirmada por el dueño; [retrospectiva](../epic-entrega-firmada-retrospective.md)), las cinco historias `E03-S1`..`E03-S5` en `done` y `tickets.py trace` en `clean: true`. Los deltas de [Changes to the parent](#changes-to-the-parent) se sincronizaron en el PRD de la iniciativa el 2026-12-25; los pendientes abiertos viven en los tickets de `_bmad-output/backlog/` y en la espina/contrato de `E02` a cargo del arquitecto.

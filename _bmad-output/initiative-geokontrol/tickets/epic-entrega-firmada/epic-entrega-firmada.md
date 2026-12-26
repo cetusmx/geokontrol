@@ -138,7 +138,7 @@ Cada parada cuenta con evento de entrega inmutable y evidencia trazable (firma e
 - **E03-REQ-84 — Hora de captura sin retroactividad:** El sistema shall fechar el Evento de mostrador con la hora de captura y no aceptar una fecha retroactiva declarada.
 - **E03-REQ-85 (OKR-1) — Inmutabilidad del evento de mostrador:** El sistema shall no permitir editar ni borrar un Evento de entrega de mostrador guardado ([INV-16](../../../prd-geokontrol/prd-geokontrol.md#invariants)).
 - **E03-REQ-86 — Consulta de evidencia por dueño y supervisor:** El sistema shall permitir al dueño y al supervisor consultar los Eventos de entrega en solo lectura.
-- **E03-REQ-87 — Contenido de la consulta de evidencia:** La consulta shall mostrar canal, tipo de evidencia, hora, autor de mostrador, nombre de quien recibe, rol o parentesco, nota y nota de faltantes.
+- **E03-REQ-87 — Contenido de la consulta de evidencia:** La consulta shall mostrar canal, tipo de evidencia, hora, autor de mostrador, nombre, rol/nota, faltantes; en mostrador, recepción nula con `No capturado por separado · ver documento firmado`, remitiendo al documento firmado.
 - **E03-REQ-88 — Consulta de firma y fotografía:** La consulta shall incluir la imagen de la firma de campo y la fotografía del documento firmado de mostrador.
 - **E03-REQ-89 — Dueño en solo lectura:** El sistema shall no ofrecer al dueño acciones de captura, edición, sincronización forzada ni descarte sobre la evidencia.
 - **E03-REQ-90 — Rechazo a vendedor y administrador:** IF un Usuario con rol `vendedor` o `administrador` solicita las vistas o la API de evidencia de `E03`, THEN el sistema shall rechazar el acceso.
