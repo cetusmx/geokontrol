@@ -497,3 +497,11 @@
 - source_plan: `_bmad-output/initiative-geokontrol/tickets/epic-entrega-firmada/tickets/story-cola-offline-gps-de-respaldo-y-sincronizacion-plan.md`
   summary: Persistir de forma autónoma los fixes GPS en la tarea headless de TaskManager (`geokontrol-gps-backup`) cuando Android recrea el proceso y el listener en memoria aún no está registrado; hoy el controlador detiene servicios huérfanos y reporta errores de tarea, pero un fix recibido antes de montar la app se ignora.
   evidence: Hallazgo adversarial de la revisión E03-S3 2026-12-25 (`apps/mobile/src/location/gpsTask.ts`); resolverlo exige abrir SQLite/SecureStore dentro del ejecutor de la tarea o persistir un buffer durable de fixes, lo que conviene validar con la prueba de humo en dispositivo Android real ya diferida.
+
+- source_plan: `_bmad-output/initiative-geokontrol/tickets/epic-entrega-firmada/tickets/story-mostrador-uj-1a-y-consulta-de-evidencia-plan.md`
+  summary: Agrupar «Pedidos cubiertos» por parada en /entregas/mostrador; el contrato v1.1.0 de CounterEligibleTrip.orders no incluye parada ni secuencia, por lo que la UI lista los pedidos con folio y estado actual.
+  evidence: La historia pide casillas agrupadas por parada (E03-UJ-2 paso 2), pero `CounterEligibleOrder` solo expone orderId, erpFolio, orderStatus, hasEvent, eligible y reason; agrupar requiere ampliar el DTO/contrato o añadir stops al endpoint de elegibilidad. No bloquea la captura ni la asignación de eventos.
+
+- source_plan: `_bmad-output/initiative-geokontrol/tickets/epic-entrega-firmada/tickets/story-mostrador-uj-1a-y-consulta-de-evidencia-plan.md`
+  summary: Adoptar de forma aditiva en E08 la referencia de evidencia de E03 (`evidenceReference` / `DeliveryEventForAnalysis`) y dejar de escribir `deliveryEvent=null` en `apps/api/src/analysis/builder.ts`.
+  evidence: E03-S4 expone el evento de mostrador y campo en `delivery_event_analysis_v` y en `DeliveryEventForAnalysis` con `occurredAt`, canal, tipo y referencia `firma:<id>|foto:<id>`, pero la historia prohíbe tocar E08 y `builder.ts` sigue con `deliveryEvent=null`; la adopción es un cambio posterior de E08 sin tocar la compuerta FMC130.

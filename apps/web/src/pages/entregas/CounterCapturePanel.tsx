@@ -1,0 +1,609 @@
+import { useCallback, useEffect, useRef, useState, type ChangeEvent } from 'react';
+import { useSearchParams } from 'react-router-dom';
+import {
+  ERROR_CODES,
+  formatTripFolio,
+  type CounterCaptureResponse,
+  type CounterEligibleOrder,
+  type CounterEligibleTrip,
+  type CounterEligibleTripsResponse,
+} from '@geokontrol/core';
+import { useAuth } from '../../auth/AuthContext.js';
+import { ApiError, api, formatApiError } from '../../lib/api.js';
+import { formatDateTime } from '../../lib/datetime.js';
+
+const ACCEPTED_PHOTO_TYPES = 'image/jpeg,image/png,image/webp';
+
+function tripOptionLabel(item: CounterEligibleTrip): string {
+  const { trip } = item;
+  const verdictText =
+    trip.verdict && !trip.verdict.frozen
+      ? 'veredicto en conciliación'
+      : 'sin veredicto / en conciliación';
+  return `${formatTripFolio(trip.tripNumber)} · ${trip.unit.code} · ${trip.status} · ${verdictText}`;
+}
+
+function orderReasonText(order: CounterEligibleOrder): string | null {
+  if (order.reason === 'cancelado') return 'Pedido cancelado: no admite evento de entrega.';
+  if (order.reason === 'ya_tiene_evento') return 'Ya tiene evento de entrega.';
+  return null;
+}
+
+function specificRejection(reason: string | null | undefined): string {
+  if (reason === 'cancelado') return 'Un viaje cancelado no admite captura en mostrador.';
+  if (reason === 'veredicto_congelado') {
+    return 'El veredicto ya está congelado; la captura en mostrador no está disponible.';
+  }
+  return 'La captura en mostrador solo está disponible para viajes en curso o cerrados con el veredicto de E05 sin congelar.';
+}
+
+export function CounterCapturePanel() {
+  const { user } = useAuth();
+  const [searchParams] = useSearchParams();
+  const requestedTripId = searchParams.get('trip')?.toLowerCase() ?? null;
+
+  const [eligible, setEligible] = useState<CounterEligibleTripsResponse | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState<string | null>(null);
+  const [forbidden, setForbidden] = useState(false);
+  const [refreshKey, setRefreshKey] = useState(0);
+  const [ineligibleReason, setIneligibleReason] = useState<string | null>(null);
+
+  const [selectedTripId, setSelectedTripId] = useState('');
+  const [selectedOrderIds, setSelectedOrderIds] = useState<string[]>([]);
+  const [photoFile, setPhotoFile] = useState<File | null>(null);
+  const [previewUrl, setPreviewUrl] = useState<string | null>(null);
+  const [uploadedPhotoId, setUploadedPhotoId] = useState<string | null>(null);
+  const [photoError, setPhotoError] = useState<string | null>(null);
+  const [photoInputKey, setPhotoInputKey] = useState(0);
+  const [observation, setObservation] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [uploading, setUploading] = useState(false);
+  const [saveError, setSaveError] = useState<string | null>(null);
+  const [okMessage, setOkMessage] = useState<string | null>(null);
+
+  const cameraInputRef = useRef<HTMLInputElement | null>(null);
+
+  const loadEligible = useCallback(async (signal?: AbortSignal) => {
+    setLoading(true);
+    setLoadError(null);
+    setForbidden(false);
+    try {
+      const response = await api.listCounterEligibleTrips({ signal });
+      setEligible(response);
+      if (requestedTripId) {
+        const requested = response.items.find(
+          (item) => item.trip.tripId === requestedTripId,
+        );
+        if (requested) {
+          setSelectedTripId(requestedTripId);
+          setIneligibleReason(null);
+        } else {
+          setSelectedTripId('');
+          try {
+            const detail = await api.getEvidenceTripDetail(requestedTripId, { signal });
+            setIneligibleReason(
+              specificRejection(detail.eligibility.counterBlockReason),
+            );
+          } catch (err) {
+            if (err instanceof DOMException && err.name === 'AbortError') return;
+            setIneligibleReason(
+              'La captura en mostrador solo está disponible para viajes en curso o cerrados con el veredicto de E05 sin congelar.',
+            );
+          }
+        }
+      } else if (selectedTripId) {
+        const still = response.items.find((item) => item.trip.tripId === selectedTripId);
+        if (!still) setSelectedTripId('');
+      }
+    } catch (err) {
+      if (err instanceof DOMException && err.name === 'AbortError') return;
+      if (err instanceof ApiError && (err.status === 403 || err.code === ERROR_CODES.FORBIDDEN)) {
+        setForbidden(true);
+      } else {
+        setLoadError(
+          formatApiError(err, 'No se pudieron cargar los viajes elegibles para mostrador.'),
+        );
+      }
+    } finally {
+      setLoading(false);
+    }
+    // selectedTripId se lee solo para conservar la selección tras recargar.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [requestedTripId]);
+
+  useEffect(() => {
+    const controller = new AbortController();
+    void loadEligible(controller.signal);
+    return () => controller.abort();
+  }, [loadEligible, refreshKey]);
+
+  const selectedTrip = eligible?.items.find(
+    (item) => item.trip.tripId === selectedTripId,
+  ) ?? null;
+
+  const handleTripChange = (nextTripId: string) => {
+    setSelectedTripId(nextTripId);
+    setSelectedOrderIds([]);
+    setPhotoFile(null);
+    setPreviewUrl(null);
+    setUploadedPhotoId(null);
+    setPhotoError(null);
+    setPhotoInputKey((value) => value + 1);
+    setObservation('');
+    setSaveError(null);
+    setOkMessage(null);
+  };
+
+  const handleFileChange = (event: ChangeEvent<HTMLInputElement>) => {
+    const file = event.target.files?.[0] ?? null;
+    if (!file) return;
+    setPhotoFile(file);
+    setUploadedPhotoId(null);
+    setPhotoError(null);
+    setSaveError(null);
+    setOkMessage(null);
+    if (typeof FileReader !== 'undefined') {
+      const reader = new FileReader();
+      reader.onload = () => {
+        if (typeof reader.result === 'string') setPreviewUrl(reader.result);
+      };
+      reader.readAsDataURL(file);
+    } else if (typeof URL !== 'undefined' && typeof URL.createObjectURL === 'function') {
+      setPreviewUrl(URL.createObjectURL(file));
+    }
+  };
+
+  const toggleOrder = (orderId: string) => {
+    setSelectedOrderIds((current) =>
+      current.includes(orderId)
+        ? current.filter((id) => id !== orderId)
+        : [...current, orderId],
+    );
+    setSaveError(null);
+    setOkMessage(null);
+  };
+
+  const missingParts: string[] = [];
+  if (!selectedTripId) missingParts.push('viaje');
+  if (selectedOrderIds.length === 0) missingParts.push('pedidos cubiertos');
+  if (!photoFile && !uploadedPhotoId) missingParts.push('fotografía del documento firmado');
+  const hasMissing = missingParts.length > 0;
+
+  const handleSave = async () => {
+    if (busy || uploading || hasMissing || !selectedTripId) return;
+    setSaveError(null);
+    setOkMessage(null);
+    setPhotoError(null);
+    let photoId = uploadedPhotoId;
+    if (!photoId) {
+      if (!photoFile) return;
+      setUploading(true);
+      try {
+        const meta = await api.uploadDeliveryPhoto(photoFile);
+        photoId = meta.id;
+        setUploadedPhotoId(meta.id);
+      } catch (err) {
+        if (err instanceof ApiError && err.status === 403) {
+          setForbidden(true);
+          return;
+        }
+        setPhotoError(`No se subió la foto: ${formatApiError(err, 'no se pudo subir la fotografía.')}`);
+        return;
+      } finally {
+        setUploading(false);
+      }
+    }
+    setBusy(true);
+    try {
+      const response: CounterCaptureResponse = await api.createCounterCapture({
+        tripId: selectedTripId,
+        orderIds: selectedOrderIds,
+        photoId,
+        observation: observation.trim() ? observation.trim() : null,
+      });
+      const folios = response.events
+        .map((event) => {
+          const order = selectedTrip?.orders.find((item) => item.orderId === event.orderId);
+          return order?.erpFolio ?? event.orderId;
+        })
+        .join(', ');
+      const occurredAt = response.events[0]?.occurredAt ?? response.photo.uploadedAt;
+      setOkMessage(
+        `Entrega en mostrador registrada para ${response.events.length} pedidos: ${folios} · canal mostrador · tipo foto_documento · autor ${user?.username ?? 'supervisor'} · ${formatDateTime(occurredAt)}. El evento quedó inmutable y no cambió el estado de los pedidos ni la ruta.`,
+      );
+      setSelectedOrderIds([]);
+      setPhotoFile(null);
+      setPreviewUrl(null);
+      setUploadedPhotoId(null);
+      setPhotoError(null);
+      setObservation('');
+      setPhotoInputKey((value) => value + 1);
+      setRefreshKey((value) => value + 1);
+    } catch (err) {
+      if (err instanceof ApiError && err.status === 403) {
+        setForbidden(true);
+        return;
+      }
+      if (
+        err instanceof ApiError &&
+        (err.code === ERROR_CODES.DELIVERY_PHOTO_NOT_FOUND ||
+          err.code === ERROR_CODES.DELIVERY_PHOTO_ALREADY_USED)
+      ) {
+        setUploadedPhotoId(null);
+      }
+      setSaveError(
+        `No se guardó la entrega en mostrador: ${formatApiError(err, 'intenta de nuevo.')}`,
+      );
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  if (forbidden) {
+    return (
+      <section className="rounded-[12px] border border-[var(--danger-fg)] bg-[var(--danger-bg)] p-6">
+        <h2 className="m-0 text-[17px] font-bold">Sin permiso</h2>
+        <p className="mt-2 text-[13px] text-[var(--ink)]">
+          Solo el supervisor captura en mostrador. El dueño consulta la evidencia en solo
+          lectura.
+        </p>
+      </section>
+    );
+  }
+
+  return (
+    <div className="flex flex-col gap-3">
+      <section className="rounded-[12px] border border-[var(--border)] bg-[var(--card)] p-4">
+        <div className="flex flex-wrap items-start justify-between gap-2">
+          <div>
+            <h2 className="m-0 text-[17px] font-bold">Mostrador sin teléfono</h2>
+            <p className="mt-1 max-w-[95ch] text-[13px] text-[var(--ink-muted)]">
+              Captura la entrega cuando no hubo teléfono o el teléfono falló, se apagó, quedó sin
+              batería o impidió la firma en campo.
+            </p>
+          </div>
+          <span className="rounded-full border border-dashed border-[var(--border)] px-2.5 py-1 text-[11px] font-bold uppercase tracking-wide">
+            Solo supervisor
+          </span>
+        </div>
+        <div className="mt-3 rounded-[8px] border border-[var(--border)] bg-[var(--surface)] p-3 text-[12.5px] text-[var(--ink)]">
+          La evidencia queda con canal mostrador y tipo foto_documento, con tu usuario de sesión y
+          la hora del servidor. Un evento por pedido cubierto; la misma foto puede respaldar varios
+          pedidos del viaje. No se piden por separado nombre, rol/nota ni nota de faltantes: ya
+          están en el documento firmado. No se acepta fecha retroactiva y el evento guardado es
+          inmutable.
+        </div>
+      </section>
+
+      {loading && (
+        <div role="status" className="rounded-[10px] border border-[var(--border)] bg-[var(--card)] p-4 text-[13px] text-[var(--ink-muted)]">
+          Cargando viajes elegibles…
+        </div>
+      )}
+      {loadError && (
+        <div role="alert" className="rounded-[10px] border border-[var(--danger-fg)] bg-[var(--danger-bg)] p-4 text-[13px] text-[var(--ink)]">
+          {loadError}{' '}
+          <button
+            type="button"
+            className="gk-focus font-semibold underline"
+            onClick={() => setRefreshKey((value) => value + 1)}
+          >
+            Reintentar
+          </button>
+        </div>
+      )}
+
+      {!loading && !loadError && ineligibleReason && (
+        <div
+          role="alert"
+          className="rounded-[10px] border border-[var(--danger-fg)] bg-[var(--danger-bg)] p-4 text-[13px] text-[var(--ink)]"
+        >
+          {ineligibleReason}
+        </div>
+      )}
+
+      {!loading && !loadError && !ineligibleReason && eligible && (
+        <>
+          {eligible.items.length === 0 ? (
+            <section className="rounded-[12px] border border-[var(--border)] bg-[var(--card)] p-4">
+              <div className="text-[13px] text-[var(--ink-muted)]">
+                No hay viajes en curso o cerrados con veredicto sin congelar para capturar en
+                mostrador.
+              </div>
+              <button
+                type="button"
+                disabled
+                className="gk-focus mt-3 h-9 rounded-[8px] bg-[var(--primary)] px-3 text-[12.5px] font-bold text-[var(--primary-fg)] opacity-50"
+              >
+                Sin viajes elegibles.
+              </button>
+            </section>
+          ) : (
+            <section className="rounded-[12px] border border-[var(--border)] bg-[var(--card)] p-4">
+              <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+                <h3 className="m-0 text-[15px] font-bold">Captura en mostrador</h3>
+                <span className="text-[12px] text-[var(--ink-muted)]">
+                  {selectedTrip ? tripOptionLabel(selectedTrip) : 'Selecciona un viaje elegible'}
+                </span>
+              </div>
+
+              {okMessage && (
+                <div
+                  role="status"
+                  className="mb-3 rounded-[8px] border border-[var(--ok-fg)] bg-[var(--ok-bg)] p-3 text-[12.5px] text-[var(--ok-fg)]"
+                >
+                  {okMessage}{' '}
+                  <div className="mt-1 text-[11.5px]">
+                    Los eventos de mostrador no se editan ni se borran (INV-16).
+                  </div>
+                </div>
+              )}
+              {saveError && (
+                <div
+                  role="alert"
+                  className="mb-3 rounded-[8px] border border-[var(--danger-fg)] bg-[var(--danger-bg)] p-3 text-[12.5px] text-[var(--ink)]"
+                >
+                  {saveError}
+                </div>
+              )}
+
+              <div className="flex flex-col gap-4">
+                <div className="flex flex-col gap-1">
+                  <label
+                    htmlFor="counter-trip-id"
+                    className="text-[12px] font-semibold text-[var(--ink)]"
+                  >
+                    Viaje *
+                  </label>
+                  <select
+                    id="counter-trip-id"
+                    value={selectedTripId}
+                    disabled={busy || uploading}
+                    onChange={(event) => handleTripChange(event.target.value)}
+                    className="gk-focus h-9 rounded-[8px] border border-[var(--border)] bg-[var(--surface)] px-2 text-[13px] font-normal"
+                  >
+                    <option value="">
+                      Elige un viaje en curso o cerrado con veredicto sin congelar.
+                    </option>
+                    {eligible.items.map((item) => (
+                      <option key={item.trip.tripId} value={item.trip.tripId}>
+                        {tripOptionLabel(item)}
+                      </option>
+                    ))}
+                  </select>
+                  <span className="text-[11.5px] font-normal text-[var(--ink-muted)]">
+                    Solo viajes en curso o cerrados con el veredicto de E05 sin congelar. Si el
+                    veredicto se congela o el viaje se cancela, la captura se rechaza con error
+                    explícito.
+                  </span>
+                </div>
+
+                {selectedTrip && (
+                  <div className="rounded-[8px] border border-[var(--border)] bg-[var(--surface)] p-3 text-[12.5px]">
+                    <div className="font-semibold">Ventana de conciliación abierta</div>
+                    <div className="text-[var(--ink-muted)]">
+                      El veredicto de E05 aún no está congelado. Se puede capturar en mostrador.
+                    </div>
+                  </div>
+                )}
+
+                <fieldset className="m-0 flex flex-col gap-2 border-0 p-0">
+                  <legend className="mb-1 p-0 text-[12px] font-semibold text-[var(--ink)]">
+                    Pedidos cubiertos *
+                  </legend>
+                  {!selectedTrip ? (
+                    <div className="text-[12.5px] text-[var(--ink-muted)]">
+                      Elige un viaje en curso o cerrado con veredicto sin congelar.
+                    </div>
+                  ) : selectedTrip.orders.length === 0 ? (
+                    <div className="text-[12.5px] text-[var(--ink-muted)]">
+                      Este viaje no tiene pedidos en paradas de entrega.
+                    </div>
+                  ) : (
+                    <div className="flex flex-col gap-1.5">
+                      {selectedTrip.orders.map((order) => {
+                        const reason = orderReasonText(order);
+                        const disabled = !order.eligible || busy || uploading;
+                        return (
+                          <label
+                            key={order.orderId}
+                            data-testid={`counter-order-${order.orderId}`}
+                            className={`flex items-start gap-2 rounded-[6px] border border-[var(--border)] p-2 ${
+                              disabled ? 'opacity-70' : ''
+                            }`}
+                          >
+                            <input
+                              type="checkbox"
+                              checked={selectedOrderIds.includes(order.orderId)}
+                              disabled={disabled}
+                              onChange={() => toggleOrder(order.orderId)}
+                              className="gk-focus mt-0.5"
+                            />
+                            <span className="flex flex-col text-[12.5px]">
+                              <span>
+                                <span className="font-mono font-semibold">{order.erpFolio}</span>
+                                {` · estado actual: ${order.orderStatus}`}
+                              </span>
+                              {reason && (
+                                <span className="text-[11.5px] text-[var(--danger-fg)]">
+                                  {reason}
+                                </span>
+                              )}
+                            </span>
+                          </label>
+                        );
+                      })}
+                    </div>
+                  )}
+                  <span className="text-[11.5px] text-[var(--ink-muted)]">
+                    Se registrará un evento por cada pedido seleccionado; los pedidos no
+                    seleccionados no reciben evento y su estado no cambia.
+                  </span>
+                </fieldset>
+
+                <div className="flex flex-col gap-1.5">
+                  <span className="text-[12px] font-semibold text-[var(--ink)]">
+                    Foto del documento firmado *
+                  </span>
+                  <div
+                    aria-busy={uploading}
+                    className="rounded-[8px] border border-[var(--border)] bg-[var(--surface)] p-3"
+                  >
+                    {previewUrl ? (
+                      <div className="mb-2 flex flex-col gap-1">
+                        <img
+                          src={previewUrl}
+                          alt="Vista previa de la fotografía del documento firmado"
+                          className="max-h-[220px] w-full rounded-[6px] border border-[var(--border)] bg-white object-contain"
+                        />
+                        <span className="text-[11.5px] text-[var(--ink-muted)]">
+                          Vista previa local · Fotografía del documento firmado
+                        </span>
+                      </div>
+                    ) : (
+                      <div className="mb-2 text-[12.5px] text-[var(--ink-muted)]">
+                        Falta la fotografía del documento firmado. Adjunta una foto del documento
+                        firmado por el cliente.
+                      </div>
+                    )}
+                    {uploading && (
+                      <div role="status" className="mb-2 text-[12px] text-[var(--ink-muted)]">
+                        Subiendo foto…
+                      </div>
+                    )}
+                    <div className="flex flex-wrap items-center gap-2">
+                      <label className="gk-focus inline-flex h-9 cursor-pointer items-center rounded-[8px] border border-[var(--border)] bg-[var(--card)] px-3 text-[12.5px] font-semibold text-[var(--ink)]">
+                        Elegir archivo
+                        <input
+                          key={photoInputKey}
+                          type="file"
+                          accept={ACCEPTED_PHOTO_TYPES}
+                          aria-label="Elegir archivo"
+                          disabled={busy || uploading}
+                          onChange={handleFileChange}
+                          className="sr-only"
+                        />
+                      </label>
+                      <button
+                        type="button"
+                        disabled={busy || uploading}
+                        onClick={() => cameraInputRef.current?.click()}
+                        className="gk-focus h-9 rounded-[8px] bg-[var(--primary)] px-3 text-[12.5px] font-bold text-[var(--primary-fg)] disabled:opacity-50"
+                      >
+                        Tomar foto
+                      </button>
+                      <input
+                        ref={cameraInputRef}
+                        type="file"
+                        accept={ACCEPTED_PHOTO_TYPES}
+                        capture="environment"
+                        aria-label="Tomar foto"
+                        disabled={busy || uploading}
+                        onChange={handleFileChange}
+                        className="sr-only"
+                      />
+                      {photoError && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setPhotoError(null);
+                            void handleSave();
+                          }}
+                          className="gk-focus h-9 rounded-[8px] border border-[var(--border)] bg-[var(--card)] px-3 text-[12.5px] font-semibold text-[var(--ink)]"
+                        >
+                          Reintentar
+                        </button>
+                      )}
+                    </div>
+                    {photoError && (
+                      <div role="alert" className="mt-2 text-[12px] font-semibold text-[var(--danger-fg)]">
+                        {photoError}
+                      </div>
+                    )}
+                    <div className="mt-2 text-[11.5px] text-[var(--ink-muted)]">
+                      Obligatoria. Fotografía del documento firmado por el cliente; se guarda
+                      vinculada a los pedidos cubiertos y se sirve por API autenticada, nunca por
+                      URL pública.
+                    </div>
+                  </div>
+                </div>
+
+                <div className="flex flex-col gap-1">
+                  <label
+                    htmlFor="counter-observation"
+                    className="text-[12px] font-semibold text-[var(--ink)]"
+                  >
+                    Observación o motivo de contingencia (opcional)
+                  </label>
+                  <textarea
+                    id="counter-observation"
+                    value={observation}
+                    disabled={busy || uploading}
+                    maxLength={500}
+                    onChange={(event) => setObservation(event.target.value)}
+                    className="gk-focus min-h-[72px] rounded-[8px] border border-[var(--border)] bg-[var(--surface)] px-2 py-1.5 text-[13px] font-normal"
+                  />
+                  <span className="text-[11.5px] font-normal text-[var(--ink-muted)]">
+                    Opcional: observación o motivo de la contingencia (por ejemplo, sin teléfono o
+                    teléfono falló). Texto libre, sin catálogo ni obligatoriedad; no bloquea la
+                    captura si la dejas vacía.
+                  </span>
+                </div>
+
+                <div className="grid grid-cols-1 gap-x-4 gap-y-1 rounded-[8px] border border-[var(--border)] bg-[var(--surface)] p-3 text-[12.5px] sm:grid-cols-2">
+                  <div>
+                    <span className="block text-[11px] font-semibold uppercase tracking-wide text-[var(--ink-muted)]">
+                      Canal
+                    </span>
+                    <span>Canal: mostrador</span>
+                  </div>
+                  <div>
+                    <span className="block text-[11px] font-semibold uppercase tracking-wide text-[var(--ink-muted)]">
+                      Tipo de evidencia
+                    </span>
+                    <span>Tipo de evidencia: foto_documento</span>
+                  </div>
+                  <div>
+                    <span className="block text-[11px] font-semibold uppercase tracking-wide text-[var(--ink-muted)]">
+                      Autor
+                    </span>
+                    <span>{`Autor: ${user?.username ?? 'supervisor'} (sesión web)`}</span>
+                  </div>
+                  <div>
+                    <span className="block text-[11px] font-semibold uppercase tracking-wide text-[var(--ink-muted)]">
+                      Hora de captura
+                    </span>
+                    <span>
+                      Hora de captura: Hora del servidor al guardar (no se acepta fecha retroactiva)
+                    </span>
+                  </div>
+                </div>
+
+                <div className="flex flex-wrap items-center gap-2">
+                  <button
+                    type="button"
+                    disabled={hasMissing || busy || uploading}
+                    onClick={() => void handleSave()}
+                    className="gk-focus h-9 rounded-[8px] bg-[var(--primary)] px-3 text-[12.5px] font-bold text-[var(--primary-fg)] disabled:opacity-50"
+                  >
+                    {busy || uploading ? 'Guardando entrega en mostrador…' : 'Guardar entrega en mostrador'}
+                  </button>
+                  {hasMissing && (
+                    <span className="text-[12px] font-semibold text-[var(--danger-fg)]">
+                      {`Faltan: ${missingParts.join(', ')}.`}
+                    </span>
+                  )}
+                </div>
+                <div className="text-[11.5px] text-[var(--ink-muted)]">
+                  Los eventos de mostrador no se editan ni se borran (INV-16). No existe campo de
+                  fecha/hora editable.
+                </div>
+              </div>
+            </section>
+          )}
+        </>
+      )}
+    </div>
+  );
+}

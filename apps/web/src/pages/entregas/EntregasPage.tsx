@@ -5,6 +5,7 @@ import { useAuth } from '../../auth/AuthContext.js';
 import { ThemeToggle } from '../../components/ThemeToggle.js';
 import { TelefonosPanel } from './TelefonosPanel.js';
 import { EvidencePanel } from './EvidencePanel.js';
+import { CounterCapturePanel } from './CounterCapturePanel.js';
 
 const TABS = [
   { id: 'evidencia', label: 'Evidencia', path: '/entregas' },
@@ -186,13 +187,7 @@ export function EntregasPage() {
           {activeTab === 'telefonos' && isSupervisor ? (
             <TelefonosPanel />
           ) : activeTab === 'mostrador' && isSupervisor ? (
-            <section className="rounded-[12px] border border-[var(--border)] bg-[var(--card)] p-6">
-              <h2 className="m-0 text-[17px] font-bold">Mostrador sin teléfono</h2>
-              <p className="mt-2 text-[13px] text-[var(--ink-muted)]">
-                La captura en mostrador con fotografía del documento firmado se habilita en
-                E03-S4. La ruta, el guard y el shell quedan listos para esa historia.
-              </p>
-            </section>
+            <CounterCapturePanel />
           ) : (
             <EvidencePanel readOnly={isOwner} />
           )}

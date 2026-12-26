@@ -14,6 +14,15 @@ import {
   signatureInvalidError,
 } from '../src/deliveries/signature.js';
 import { mapAnalysisRow } from '../src/deliveries/evidence.js';
+import { newUuidV7 } from '../src/deliveries/counter.js';
+import {
+  deliveryPhotoSha256Hex,
+  deliveryPhotoTooLargeError,
+  deliveryPhotoUnsupportedTypeError,
+  deliveryPhotoInvalidError,
+  isDeliveryPhotoMediaType,
+  validateDeliveryPhoto,
+} from '../src/deliveries/photo.js';
 
 const UUID7 = '01950000-0000-7000-8000-000000000001';
 const UUID4 = '550e8400-e29b-41d4-a716-446655440000';
@@ -176,5 +185,61 @@ describe('E03-S2 API delivery core', () => {
       evidenceReference: `firma:${UUID7}`,
       receivedAt: '2026-12-25T12:00:00.000Z',
     });
+  });
+});
+
+describe('E03-S4 API delivery photo and counter core', () => {
+  const jpeg = Buffer.from([0xff, 0xd8, 0xff, 0xe0, 0x00, 0x10]);
+  const png = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00]);
+  const webp = Buffer.concat([
+    Buffer.from('RIFF', 'ascii'),
+    Buffer.from([0x24, 0x00, 0x00, 0x00]),
+    Buffer.from('WEBP', 'ascii'),
+    Buffer.from([0x56, 0x50, 0x38, 0x20]),
+  ]);
+
+  it('validates magic bytes, declared type, limit and sha256', () => {
+    expect(isDeliveryPhotoMediaType('image/jpeg')).toBe(true);
+    expect(isDeliveryPhotoMediaType('image/gif')).toBe(false);
+    expect(() => validateDeliveryPhoto('image/jpeg', jpeg)).not.toThrow();
+    expect(() => validateDeliveryPhoto('image/png', png)).not.toThrow();
+    expect(() => validateDeliveryPhoto('image/webp', webp)).not.toThrow();
+    for (const [type, content] of [
+      ['image/jpeg', png],
+      ['image/png', jpeg],
+      ['image/webp', jpeg],
+      ['image/jpeg', Buffer.alloc(0)],
+    ] as const) {
+      let caught: unknown;
+      try {
+        validateDeliveryPhoto(type, Buffer.from(content));
+      } catch (err) {
+        caught = err;
+      }
+      expect(caught).toMatchObject({ statusCode: 400, code: ERROR_CODES.DELIVERY_PHOTO_INVALID });
+    }
+    expect(deliveryPhotoInvalidError().code).toBe(ERROR_CODES.DELIVERY_PHOTO_INVALID);
+    expect(deliveryPhotoTooLargeError()).toMatchObject({
+      statusCode: 413,
+      code: ERROR_CODES.DELIVERY_PHOTO_TOO_LARGE,
+    });
+    expect(deliveryPhotoUnsupportedTypeError()).toMatchObject({
+      statusCode: 415,
+      code: ERROR_CODES.DELIVERY_PHOTO_UNSUPPORTED_TYPE,
+    });
+    expect(() => validateDeliveryPhoto('image/gif', jpeg)).toThrow();
+    expect(() => validateDeliveryPhoto('image/jpeg', jpeg, 5)).toThrow();
+    const digest = deliveryPhotoSha256Hex(jpeg);
+    expect(digest).toMatch(/^[0-9a-f]{64}$/);
+    expect(deliveryPhotoSha256Hex(jpeg)).toBe(digest);
+    expect(digest.length).toBe(64);
+  });
+
+  it('generates server UUIDv7 values for counter events', () => {
+    const now = new Date('2026-12-25T12:00:00.000Z');
+    const first = newUuidV7(now);
+    const second = newUuidV7(now);
+    expect(first).toMatch(/^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/);
+    expect(second).not.toBe(first);
   });
 });

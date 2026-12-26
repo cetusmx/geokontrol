@@ -102,7 +102,7 @@ export async function loadDeliveryEventsForAnalysis(
  * Evidencia de viaje (lectura web)
  * ------------------------------------------------------------------ */
 
-interface TripListRow {
+export interface TripListRow {
   id: string;
   trip_number: number | string;
   operational_date: string | Date;
@@ -123,7 +123,7 @@ interface TripListRow {
   channels: string[] | null;
 }
 
-const TRIP_EVIDENCE_SELECT = `
+export const TRIP_EVIDENCE_SELECT = `
   SELECT t.id,
          t.trip_number,
          t.operational_date::text AS operational_date,
@@ -174,7 +174,7 @@ function verdictSummary(row: {
   };
 }
 
-function mapTripSummary(row: TripListRow): EvidenceTripSummary {
+export function mapTripSummary(row: TripListRow): EvidenceTripSummary {
   const channels = (row.channels ?? [])
     .filter((value): value is DeliveryChannel => value === 'campo' || value === 'mostrador')
     .sort();

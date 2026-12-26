@@ -955,3 +955,94 @@ export type EvidenceTripListQuery = z.infer<typeof EvidenceTripListQuerySchema>;
 export const DeliverySignatureParamsSchema = z.object({
   signatureId: z.string().uuid('ID de firma inválido.'),
 });
+
+export const DeliveryPhotoParamsSchema = z.object({
+  photoId: z.string().uuid('ID de foto inválido.'),
+});
+
+/* ------------------------------------------------------------------ *
+ * E03-S4 — Mostrador UJ-1a y consulta de evidencia
+ * ------------------------------------------------------------------ */
+
+export const DeliveryPhotoMediaTypeSchema = z.enum(DELIVERY_PHOTO_MEDIA_TYPES);
+export type DeliveryPhotoMediaType = z.infer<typeof DeliveryPhotoMediaTypeSchema>;
+
+export const DeliveryPhotoMetaSchema = z.object({
+  id: z.string().uuid(),
+  mediaType: DeliveryPhotoMediaTypeSchema,
+  byteSize: z.number().int().positive(),
+  sha256Hex: z.string().regex(/^[0-9a-f]{64}$/),
+  uploadedBy: z.object({
+    id: z.string().uuid(),
+    fullName: z.string(),
+  }),
+  uploadedAt: IsoDateTimeSchema,
+  imageUrl: z.string(),
+});
+export type DeliveryPhotoMeta = z.infer<typeof DeliveryPhotoMetaSchema>;
+
+export const CounterEligibleOrderSchema = z.object({
+  orderId: z.string().uuid(),
+  erpFolio: z.string(),
+  orderStatus: OrderStatusSchema,
+  hasEvent: z.boolean(),
+  eligible: z.boolean(),
+  reason: z.enum(['cancelado', 'ya_tiene_evento']).nullable(),
+});
+export type CounterEligibleOrder = z.infer<typeof CounterEligibleOrderSchema>;
+
+export const CounterEligibleTripSchema = z.object({
+  trip: EvidenceTripSummarySchema,
+  orders: z.array(CounterEligibleOrderSchema),
+});
+export type CounterEligibleTrip = z.infer<typeof CounterEligibleTripSchema>;
+
+export const CounterEligibleTripsResponseSchema = z.object({
+  items: z.array(CounterEligibleTripSchema),
+  serverTime: IsoDateTimeSchema,
+});
+export type CounterEligibleTripsResponse = z.infer<typeof CounterEligibleTripsResponseSchema>;
+
+export const CounterObservationSchema = z
+  .union([z.string(), z.null()])
+  .optional()
+  .transform((value) => {
+    if (value === null || value === undefined) return null;
+    const trimmed = value.trim();
+    return trimmed.length === 0 ? null : trimmed;
+  })
+  .refine((value) => value === null || value.length <= COUNTER_OBSERVATION_MAX, {
+    message: `La observación no puede exceder ${COUNTER_OBSERVATION_MAX} caracteres.`,
+  });
+
+export const CreateCounterCaptureRequestSchema = z
+  .object({
+    tripId: z.string().uuid('tripId inválido.'),
+    orderIds: z
+      .array(z.string().uuid('orderId inválido.'))
+      .min(1, 'Selecciona al menos un pedido cubierto.')
+      .superRefine((value, ctx) => {
+        const seen = new Set<string>();
+        for (let index = 0; index < value.length; index += 1) {
+          const id = value[index]!;
+          if (seen.has(id)) {
+            ctx.addIssue({
+              code: 'custom',
+              path: [index],
+              message: 'Los pedidos cubiertos no deben repetirse.',
+            });
+          }
+          seen.add(id);
+        }
+      }),
+    photoId: z.string().uuid('photoId inválido.'),
+    observation: CounterObservationSchema,
+  })
+  .strict();
+export type CreateCounterCaptureRequest = z.infer<typeof CreateCounterCaptureRequestSchema>;
+
+export const CounterCaptureResponseSchema = z.object({
+  events: z.array(DeliveryEventEvidenceSchema),
+  photo: DeliveryPhotoMetaSchema,
+});
+export type CounterCaptureResponse = z.infer<typeof CounterCaptureResponseSchema>;

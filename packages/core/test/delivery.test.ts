@@ -1,7 +1,12 @@
 import { describe, expect, it } from 'vitest';
 import {
   AnalysisDeliveryEventSchema,
+  CounterCaptureResponseSchema,
+  CounterEligibleTripsResponseSchema,
+  CreateCounterCaptureRequestSchema,
   DeliveryEventEvidenceSchema,
+  DeliveryPhotoMetaSchema,
+  DeliveryPhotoParamsSchema,
   DeliveryEventForAnalysisSchema,
   ERROR_CODES,
   EvidenceTripListQuerySchema,
@@ -240,5 +245,188 @@ describe('E03-S2 core delivery contracts', () => {
     expect(EvidenceTripListQuerySchema.safeParse({ date: '2026-02-31' }).success).toBe(false);
     expect(EvidenceTripListQuerySchema.safeParse({ date: '2026-13-01' }).success).toBe(false);
     expect(EvidenceTripListQuerySchema.safeParse({ date: '25-12-2026' }).success).toBe(false);
+  });
+});
+
+describe('E03-S4 core counter and evidence photo contracts', () => {
+  const PHOTO_ID = '01950000-0000-7000-8000-000000000030';
+  const ORDER_B = '01950000-0000-7000-8000-000000000021';
+
+  it('defines counter and photo error codes and constants', () => {
+    for (const code of [
+      'COUNTER_TRIP_NOT_ELIGIBLE',
+      'TRIP_VERDICT_FROZEN',
+      'DELIVERY_PHOTO_ALREADY_USED',
+      'DELIVERY_PHOTO_INVALID',
+      'DELIVERY_PHOTO_TOO_LARGE',
+      'DELIVERY_PHOTO_UNSUPPORTED_TYPE',
+      'DELIVERY_PHOTO_NOT_FOUND',
+    ]) {
+      expect(ERROR_CODES).toHaveProperty(code);
+    }
+  });
+
+  it('validates CreateCounterCaptureRequest strictly with deduped orders and optional observation', () => {
+    const base = {
+      tripId: TRIP_ID,
+      orderIds: [ORDER_ID, ORDER_B],
+      photoId: PHOTO_ID,
+    };
+    const parsed = CreateCounterCaptureRequestSchema.parse(base);
+    expect(parsed.observation).toBeNull();
+    const withObservation = CreateCounterCaptureRequestSchema.parse({
+      ...base,
+      observation: '  El teléfono se quedó sin batería  ',
+    });
+    expect(withObservation.observation).toBe('El teléfono se quedó sin batería');
+    expect(
+      CreateCounterCaptureRequestSchema.parse({ ...base, observation: '   ' }).observation,
+    ).toBeNull();
+    expect(
+      CreateCounterCaptureRequestSchema.safeParse({ ...base, observation: 'x'.repeat(501) })
+        .success,
+    ).toBe(false);
+    expect(
+      CreateCounterCaptureRequestSchema.safeParse({ ...base, orderIds: [ORDER_ID, ORDER_ID] })
+        .success,
+    ).toBe(false);
+    expect(
+      CreateCounterCaptureRequestSchema.safeParse({ ...base, orderIds: [] }).success,
+    ).toBe(false);
+    expect(
+      CreateCounterCaptureRequestSchema.safeParse({ ...base, orderIds: ['no-uuid'] }).success,
+    ).toBe(false);
+    for (const extra of [
+      { occurredAt: '2026-12-25T10:00:00.000Z' },
+      { date: '2026-12-25' },
+      { retroactiveDate: '2026-12-25' },
+      { recipientName: 'Ana Torres' },
+      { recipientRole: 'Encargada' },
+      { recipientNote: 'Nota' },
+      { missingItemsNote: 'Faltó' },
+    ]) {
+      expect(CreateCounterCaptureRequestSchema.safeParse({ ...base, ...extra }).success).toBe(
+        false,
+      );
+    }
+  });
+
+  it('validates DeliveryPhotoMeta and photo params', () => {
+    expect(
+      DeliveryPhotoParamsSchema.safeParse({ photoId: PHOTO_ID }).success,
+    ).toBe(true);
+    expect(DeliveryPhotoParamsSchema.safeParse({ photoId: 'bad' }).success).toBe(false);
+    const meta = {
+      id: PHOTO_ID,
+      mediaType: 'image/jpeg',
+      byteSize: 3,
+      sha256Hex: 'a'.repeat(64),
+      uploadedBy: { id: ORDER_ID, fullName: 'Supervisor' },
+      uploadedAt: '2026-12-25T12:00:00.000Z',
+      imageUrl: `/api/v1/deliveries/photos/${PHOTO_ID}/content`,
+    };
+    expect(DeliveryPhotoMetaSchema.parse(meta)).toEqual(meta);
+    expect(DeliveryPhotoMetaSchema.safeParse({ ...meta, mediaType: 'image/gif' }).success).toBe(
+      false,
+    );
+    expect(DeliveryPhotoMetaSchema.safeParse({ ...meta, byteSize: 0 }).success).toBe(false);
+    expect(DeliveryPhotoMetaSchema.safeParse({ ...meta, sha256Hex: 'abc' }).success).toBe(false);
+  });
+
+  it('validates eligible trips and counter capture responses', () => {
+    expect(CounterEligibleTripsResponseSchema.parse({ items: [], serverTime: '2026-12-25T12:00:00.000Z' })).toEqual({
+      items: [],
+      serverTime: '2026-12-25T12:00:00.000Z',
+    });
+    const eligible = CounterEligibleTripsResponseSchema.parse({
+      items: [
+        {
+          trip: {
+            tripId: TRIP_ID,
+            tripNumber: 42,
+            operationalDate: '2026-12-25',
+            status: 'en_curso',
+            unit: { id: ORDER_ID, code: 'U-01', plate: null },
+            plannedDepartureAt: '2026-12-25T08:00:00.000Z',
+            plannedReturnAt: null,
+            startedAt: '2026-12-25T08:05:00.000Z',
+            closedAt: null,
+            verdict: null,
+            deliveryStopCount: 1,
+            deliveryOrderCount: 2,
+            ordersWithEvidenceCount: 0,
+            channels: [],
+          },
+          orders: [
+            {
+              orderId: ORDER_ID,
+              erpFolio: 'ERP-1',
+              orderStatus: 'asignado',
+              hasEvent: false,
+              eligible: true,
+              reason: null,
+            },
+            {
+              orderId: ORDER_B,
+              erpFolio: 'ERP-2',
+              orderStatus: 'cancelado',
+              hasEvent: false,
+              eligible: false,
+              reason: 'cancelado',
+            },
+          ],
+        },
+      ],
+      serverTime: '2026-12-25T12:00:00.000Z',
+    });
+    expect(eligible.items[0]!.orders[1]!.eligible).toBe(false);
+
+    const event = {
+      id: PHOTO_ID,
+      orderId: ORDER_ID,
+      tripId: TRIP_ID,
+      tripStopId: ORDER_B,
+      occurredAt: '2026-12-25T12:00:00.000Z',
+      deviceOccurredAt: null,
+      clockOffsetMs: null,
+      receivedAt: '2026-12-25T12:00:00.000Z',
+      channel: 'mostrador',
+      evidenceType: 'foto_documento',
+      recipientName: null,
+      recipientRole: null,
+      recipientNote: null,
+      missingItemsNote: null,
+      counterObservation: 'Sin teléfono',
+      operator: { id: ORDER_B, fullName: 'Luis Ramírez' },
+      recordedByUser: {
+        id: ORDER_B,
+        username: 'm.lopez',
+        fullName: 'María López',
+        role: 'supervisor',
+      },
+      recordedByMobileDevice: null,
+      evidence: {
+        type: 'foto_documento',
+        photoId: PHOTO_ID,
+        imageUrl: `/api/v1/deliveries/photos/${PHOTO_ID}/content`,
+        mediaType: 'image/jpeg',
+        byteSize: 3,
+        sha256Hex: 'a'.repeat(64),
+      },
+    };
+    const response = CounterCaptureResponseSchema.parse({
+      events: [event],
+      photo: {
+        id: PHOTO_ID,
+        mediaType: 'image/jpeg',
+        byteSize: 3,
+        sha256Hex: 'a'.repeat(64),
+        uploadedBy: { id: ORDER_B, fullName: 'María López' },
+        uploadedAt: '2026-12-25T12:00:00.000Z',
+        imageUrl: `/api/v1/deliveries/photos/${PHOTO_ID}/content`,
+      },
+    });
+    expect(response.events[0]!.evidence.type).toBe('foto_documento');
+    expect(CounterCaptureResponseSchema.safeParse({ events: [event] }).success).toBe(false);
   });
 });

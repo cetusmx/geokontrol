@@ -18,11 +18,14 @@ import {
   type AuthMeResponse,
   type CancelOrderResponse,
   type CompanySettings,
+  type CounterCaptureResponse,
+  type CounterEligibleTripsResponse,
   type CreateCatalogAssistantRequest,
   type CreateCatalogFuelStationRequest,
   type CreateCatalogOperatorRequest,
   type CreateCatalogUnitRequest,
   type CreateCatalogWarehouseRequest,
+  type CreateCounterCaptureRequest,
   type CreateOrderRequest,
   type CreateOrderResponse,
   type CreateFuelLoadRequest,
@@ -80,6 +83,7 @@ import {
   type CreateMobileDeviceRequest,
   type CreateMobileDeviceResponse,
   type CreatePairingCodeRequest,
+  type DeliveryPhotoMeta,
   type DiscardInstruction,
   type DiscardInstructionRequest,
   type EvidenceTripDetail,
@@ -1360,5 +1364,65 @@ export const api = {
       throw new ApiError(response.status, envelope);
     }
     return response.text();
+  },
+
+  async getDeliveryPhotoDataUrl(
+    photoId: string,
+  ): Promise<{ mediaType: string; dataUrl: string }> {
+    const response = await fetch(apiUrl(`/deliveries/photos/${photoId}/content`), {
+      method: 'GET',
+      credentials: 'include',
+    });
+    if (!response.ok) {
+      const contentType = response.headers.get('content-type') ?? '';
+      const payload = contentType.includes('application/json') ? await response.json() : null;
+      const envelope: ErrorEnvelope =
+        payload && typeof payload.code === 'string' && typeof payload.message === 'string'
+          ? (payload as ErrorEnvelope)
+          : {
+              code: ERROR_CODES.INTERNAL_ERROR,
+              message: 'No se pudo cargar la fotografía.',
+            };
+      if (response.status === 401) hooks.onUnauthorized?.();
+      throw new ApiError(response.status, envelope);
+    }
+    const mediaType = (response.headers.get('content-type') ?? 'image/jpeg')
+      .split(';')[0]!
+      .trim();
+    const bytes = new Uint8Array(await response.arrayBuffer());
+    let binary = '';
+    for (let index = 0; index < bytes.length; index += 1) {
+      binary += String.fromCharCode(bytes[index]!);
+    }
+    return { mediaType, dataUrl: `data:${mediaType};base64,${btoa(binary)}` };
+  },
+
+  listCounterEligibleTrips(options?: {
+    signal?: AbortSignal;
+  }): Promise<CounterEligibleTripsResponse> {
+    return requestJson<CounterEligibleTripsResponse>('/deliveries/counter/eligible-trips', {
+      method: 'GET',
+      signal: options?.signal,
+    });
+  },
+
+  uploadDeliveryPhoto(
+    file: Blob,
+    options?: { mediaType?: string; signal?: AbortSignal },
+  ): Promise<DeliveryPhotoMeta> {
+    const mediaType = options?.mediaType ?? (file.type || 'application/octet-stream');
+    return requestJson<DeliveryPhotoMeta>('/deliveries/counter/photos', {
+      method: 'POST',
+      body: file,
+      headers: { 'Content-Type': mediaType },
+      signal: options?.signal,
+    });
+  },
+
+  createCounterCapture(body: CreateCounterCaptureRequest): Promise<CounterCaptureResponse> {
+    return requestJson<CounterCaptureResponse>('/deliveries/counter', {
+      method: 'POST',
+      body: JSON.stringify(body),
+    });
   },
 };

@@ -260,7 +260,7 @@ describe('Entregas · Evidencia de campo (E03-S2 web)', () => {
     });
     expect(screen.getAllByText('Ver más grande').length).toBeGreaterThan(0);
     expect(screen.getAllByText(/Evidencia de solo lectura/).length).toBeGreaterThan(0);
-    expect(screen.queryByText('Capturar en mostrador')).not.toBeInTheDocument();
+    expect(screen.getByRole('link', { name: 'Capturar en mostrador' })).toBeInTheDocument();
     expect(screen.queryByText('Corregir tripulación')).not.toBeInTheDocument();
     expect(screen.queryByRole('button', { name: /editar/i })).not.toBeInTheDocument();
     expect(screen.queryByRole('button', { name: /borrar/i })).not.toBeInTheDocument();

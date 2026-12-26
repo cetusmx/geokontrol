@@ -1,12 +1,14 @@
 import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react';
-import { useSearchParams } from 'react-router-dom';
+import { Link, useSearchParams } from 'react-router-dom';
 import {
   formatTripFolio,
   getTodayInTimezone,
+  isValidCalendarDate,
   type DeliveryChannel,
   type EvidenceTripDetail,
   type EvidenceTripListResponse,
   type EvidenceTripSummary,
+  type FuelUnitOption,
   type TripStatus,
 } from '@geokontrol/core';
 import { ApiError, api, formatApiError } from '../../lib/api.js';
@@ -22,13 +24,55 @@ function verdictLabel(trip: EvidenceTripSummary): string {
   return `${trip.verdict.verdict ?? 'sin dato'} · ${frozen}`;
 }
 
-function channelsLabel(trip: EvidenceTripSummary): string {
-  return trip.channels.length > 0 ? trip.channels.join(', ') : 'Sin eventos sincronizados';
+function statusPillClass(status: TripStatus): string {
+  if (status === 'en_curso') return 'bg-[var(--ok-bg)] text-[var(--ok-fg)]';
+  if (status === 'cancelado') return 'bg-[var(--danger-bg)] text-[var(--danger-fg)]';
+  return 'bg-[var(--muted)] text-[var(--ink)]';
+}
+
+function reconciliationBanner(detail: EvidenceTripDetail): {
+  tone: 'ok' | 'warn' | 'neutral';
+  text: string;
+} {
+  const frozen = detail.verdict?.frozen ?? false;
+  if (frozen) {
+    return {
+      tone: 'warn',
+      text: `Veredicto congelado el ${formatDateTime(detail.verdict?.frozenAt)} (America/Mexico_City): la evidencia es de solo lectura definitiva; no se aceptan capturas en mostrador ni correcciones de tripulación.`,
+    };
+  }
+  if (detail.trip.status === 'cancelado') {
+    return {
+      tone: 'warn',
+      text: 'Viaje cancelado: no admite captura en mostrador ni corrección de tripulación; la evidencia existente sigue consultable.',
+    };
+  }
+  if (detail.trip.status === 'asignado') {
+    return {
+      tone: 'neutral',
+      text: 'Viaje asignado: la captura en mostrador y la corrección de tripulación de viaje cerrado aún no aplican.',
+    };
+  }
+  return {
+    tone: 'ok',
+    text: 'Ventana de reconciliación abierta: el veredicto de E05 aún no está congelado. Se puede capturar en mostrador y, si el viaje está cerrado, corregir la tripulación.',
+  };
+}
+
+function counterBlockMessage(detail: EvidenceTripDetail): string {
+  if (detail.eligibility.counterBlockReason === 'cancelado') {
+    return 'Un viaje cancelado no admite captura en mostrador.';
+  }
+  if (detail.eligibility.counterBlockReason === 'veredicto_congelado') {
+    return 'El veredicto ya está congelado; la captura en mostrador no está disponible.';
+  }
+  return 'La captura en mostrador solo está disponible para viajes en curso o cerrados con el veredicto de E05 sin congelar.';
 }
 
 export function EvidencePanel({ readOnly = false }: { readOnly?: boolean }) {
   const [searchParams, setSearchParams] = useSearchParams();
   const initialTrip = searchParams.get('trip')?.toLowerCase() ?? null;
+  const highlightOrderId = searchParams.get('order')?.toLowerCase() ?? null;
   const [list, setList] = useState<EvidenceTripListResponse | null>(null);
   const [loading, setLoading] = useState(true);
   const [loadingMore, setLoadingMore] = useState(false);
@@ -39,11 +83,15 @@ export function EvidencePanel({ readOnly = false }: { readOnly?: boolean }) {
 
   const [search, setSearch] = useState('');
   const [date, setDate] = useState(getTodayInTimezone(APP_TIMEZONE));
+  const [dateError, setDateError] = useState<string | null>(null);
+  const [unitId, setUnitId] = useState('');
+  const [units, setUnits] = useState<FuelUnitOption[]>([]);
   const [channel, setChannel] = useState<DeliveryChannel | ''>('');
   const [status, setStatus] = useState<TripStatus | ''>('');
   const [applied, setApplied] = useState<{
     search?: string;
     date?: string;
+    unitId?: string;
     channel?: DeliveryChannel;
     status?: TripStatus;
   }>({ date: getTodayInTimezone(APP_TIMEZONE) });
@@ -52,6 +100,20 @@ export function EvidencePanel({ readOnly = false }: { readOnly?: boolean }) {
   const [detail, setDetail] = useState<EvidenceTripDetail | null>(null);
   const [detailLoading, setDetailLoading] = useState(false);
   const [detailError, setDetailError] = useState<string | null>(null);
+
+  useEffect(() => {
+    const controller = new AbortController();
+    void (async () => {
+      try {
+        const response = await api.listFuelUnits({ signal: controller.signal });
+        setUnits(response.items);
+      } catch {
+        // El filtro de unidad es opcional; si el catálogo no está disponible se
+        // conserva «Todas» sin bloquear la evidencia.
+      }
+    })();
+    return () => controller.abort();
+  }, []);
 
   const loadList = useCallback(async (signal?: AbortSignal) => {
     const requestId = ++listRequestIdRef.current;
@@ -119,7 +181,11 @@ export function EvidencePanel({ readOnly = false }: { readOnly?: boolean }) {
     } catch (err) {
       if (requestId !== detailRequestIdRef.current) return;
       if (err instanceof DOMException && err.name === 'AbortError') return;
-      setDetailError(formatApiError(err, 'No se pudo cargar la evidencia del viaje.'));
+      if (err instanceof ApiError && err.status === 404) {
+        setDetailError('El viaje ya no está disponible.');
+      } else {
+        setDetailError(formatApiError(err, 'No se pudo cargar la evidencia del viaje.'));
+      }
     } finally {
       if (requestId === detailRequestIdRef.current) setDetailLoading(false);
     }
@@ -135,11 +201,25 @@ export function EvidencePanel({ readOnly = false }: { readOnly?: boolean }) {
     return () => controller.abort();
   }, [selectedTripId, loadDetail]);
 
+  useEffect(() => {
+    if (!detail || !highlightOrderId) return;
+    const target = document.getElementById(`evidence-order-${highlightOrderId}`);
+    if (target && typeof target.scrollIntoView === 'function') {
+      target.scrollIntoView({ block: 'nearest' });
+    }
+  }, [detail, highlightOrderId]);
+
   const handleApply = (event: FormEvent) => {
     event.preventDefault();
-    const next: typeof applied = {};
+    const trimmedDate = date.trim();
+    if (!trimmedDate || !isValidCalendarDate(trimmedDate)) {
+      setDateError('Indica una fecha válida.');
+      return;
+    }
+    setDateError(null);
+    const next: typeof applied = { date: trimmedDate };
     if (search.trim()) next.search = search.trim();
-    if (date.trim()) next.date = date.trim();
+    if (unitId) next.unitId = unitId;
     if (channel) next.channel = channel;
     if (status) next.status = status;
     setApplied(next);
@@ -149,16 +229,11 @@ export function EvidencePanel({ readOnly = false }: { readOnly?: boolean }) {
     setSearch('');
     const today = getTodayInTimezone(APP_TIMEZONE);
     setDate(today);
+    setDateError(null);
+    setUnitId('');
     setChannel('');
     setStatus('');
     setApplied({ date: today });
-  };
-
-  const openTrip = (tripId: string) => {
-    setSelectedTripId(tripId);
-    const next = new URLSearchParams(searchParams);
-    next.set('trip', tripId);
-    setSearchParams(next, { replace: true });
   };
 
   const closeTrip = () => {
@@ -168,6 +243,26 @@ export function EvidencePanel({ readOnly = false }: { readOnly?: boolean }) {
     next.delete('trip');
     setSearchParams(next, { replace: true });
   };
+
+  const openTrip = (tripId: string) => {
+    if (selectedTripId === tripId) {
+      closeTrip();
+      return;
+    }
+    setSelectedTripId(tripId);
+    const next = new URLSearchParams(searchParams);
+    next.set('trip', tripId);
+    setSearchParams(next, { replace: true });
+  };
+
+  useEffect(() => {
+    if (!selectedTripId) return;
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') closeTrip();
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  });
 
   if (forbidden) {
     return (
@@ -179,6 +274,10 @@ export function EvidencePanel({ readOnly = false }: { readOnly?: boolean }) {
       </section>
     );
   }
+
+  const hasActiveFilters = Boolean(
+    search.trim() || unitId || channel || status || (applied.search || applied.unitId || applied.channel || applied.status),
+  );
 
   return (
     <div className="flex flex-col gap-3">
@@ -197,6 +296,7 @@ export function EvidencePanel({ readOnly = false }: { readOnly?: boolean }) {
       </div>
       <form
         onSubmit={handleApply}
+        aria-label="Filtros de evidencia"
         className="flex flex-wrap items-end gap-2 rounded-[12px] border border-[var(--border)] bg-[var(--card)] p-3"
       >
         <label className="flex flex-col gap-1 text-[12px] font-semibold text-[var(--ink)]">
@@ -214,9 +314,31 @@ export function EvidencePanel({ readOnly = false }: { readOnly?: boolean }) {
           <input
             type="date"
             value={date}
-            onChange={(event) => setDate(event.target.value)}
-            className="gk-focus h-9 rounded-[8px] border border-[var(--border)] bg-[var(--surface)] px-2 text-[13px] font-normal"
+            aria-invalid={dateError ? 'true' : undefined}
+            aria-describedby={dateError ? 'evidence-date-error' : undefined}
+            onChange={(event) => {
+              setDate(event.target.value);
+              if (dateError) setDateError(null);
+            }}
+            className={`gk-focus h-9 rounded-[8px] border bg-[var(--surface)] px-2 text-[13px] font-normal tabular-nums ${
+              dateError ? 'border-[var(--danger-fg)]' : 'border-[var(--border)]'
+            }`}
           />
+        </label>
+        <label className="flex flex-col gap-1 text-[12px] font-semibold text-[var(--ink)]">
+          Unidad
+          <select
+            value={unitId}
+            onChange={(event) => setUnitId(event.target.value)}
+            className="gk-focus h-9 rounded-[8px] border border-[var(--border)] bg-[var(--surface)] px-2 text-[13px] font-normal"
+          >
+            <option value="">Todas</option>
+            {units.map((unit) => (
+              <option key={unit.id} value={unit.id}>
+                {`${unit.code}${unit.plate ? ` · ${unit.plate}` : ''}${unit.isActive ? '' : ' · inactiva'}`}
+              </option>
+            ))}
+          </select>
         </label>
         <label className="flex flex-col gap-1 text-[12px] font-semibold text-[var(--ink)]">
           Canal
@@ -257,10 +379,16 @@ export function EvidencePanel({ readOnly = false }: { readOnly?: boolean }) {
         <button
           type="button"
           onClick={handleClear}
-          className="gk-focus h-9 rounded-[8px] border border-[var(--border)] bg-[var(--card)] px-3 text-[12.5px] font-semibold text-[var(--ink)]"
+          disabled={!hasActiveFilters}
+          className="gk-focus h-9 rounded-[8px] border border-[var(--border)] bg-[var(--card)] px-3 text-[12.5px] font-semibold text-[var(--ink)] disabled:opacity-50"
         >
           Limpiar filtros
         </button>
+        {dateError && (
+          <div id="evidence-date-error" className="w-full text-[12px] font-semibold text-[var(--danger-fg)]">
+            {dateError}
+          </div>
+        )}
       </form>
 
       {loading && (
@@ -285,13 +413,26 @@ export function EvidencePanel({ readOnly = false }: { readOnly?: boolean }) {
         <section className="overflow-hidden rounded-[12px] border border-[var(--border)] bg-[var(--card)]">
           {list.items.length === 0 ? (
             <div className="p-4 text-[13px] text-[var(--ink-muted)]">
-              {applied.search || applied.channel || applied.status
-                ? 'Sin resultados con estos filtros. Limpia los filtros o amplía la búsqueda.'
-                : `Sin viajes con paradas de entrega para ${applied.date ?? 'la fecha'}.`}
+              {applied.search || applied.channel || applied.status || applied.unitId ? (
+                <>
+                  <div className="font-semibold text-[var(--ink)]">Sin resultados con estos filtros.</div>
+                  <div>Limpia los filtros o amplía la búsqueda.</div>
+                  <button
+                    type="button"
+                    onClick={handleClear}
+                    className="gk-focus mt-2 h-8 rounded-[8px] border border-[var(--border)] bg-[var(--card)] px-2.5 text-[12px] font-semibold text-[var(--ink)]"
+                  >
+                    Limpiar filtros
+                  </button>
+                </>
+              ) : (
+                `Sin viajes con paradas de entrega para ${applied.date ?? 'la fecha'}.`
+              )}
             </div>
           ) : (
             <div className="overflow-x-auto">
               <table className="w-full border-collapse text-left text-[12.5px]">
+                <caption className="sr-only">Viajes con paradas de entrega</caption>
                 <thead>
                   <tr className="border-b border-[var(--border)] bg-[var(--surface)]">
                     <th scope="col" className="px-3 py-2 font-semibold">Viaje</th>
@@ -310,7 +451,14 @@ export function EvidencePanel({ readOnly = false }: { readOnly?: boolean }) {
                         key={trip.tripId}
                         data-testid={`evidence-trip-row-${trip.tripId}`}
                         aria-selected={selected}
+                        tabIndex={0}
                         onClick={() => openTrip(trip.tripId)}
+                        onKeyDown={(event) => {
+                          if (event.key === 'Enter' || event.key === ' ') {
+                            event.preventDefault();
+                            openTrip(trip.tripId);
+                          }
+                        }}
                         className={`cursor-pointer border-b border-[var(--border)] ${
                           selected ? 'bg-[var(--muted)]' : ''
                         }`}
@@ -327,17 +475,55 @@ export function EvidencePanel({ readOnly = false }: { readOnly?: boolean }) {
                           >
                             {formatTripFolio(trip.tripNumber)}
                           </button>
+                          <div className="text-[11px] font-normal text-[var(--ink-muted)]">
+                            {trip.operationalDate}
+                          </div>
                         </td>
                         <td className="px-3 py-2">
                           {trip.unit.code}
                           {trip.unit.plate ? ` · ${trip.unit.plate}` : ''}
                         </td>
-                        <td className="px-3 py-2">{trip.status}</td>
-                        <td className="px-3 py-2">{verdictLabel(trip)}</td>
-                        <td className="px-3 py-2 tabular-nums">
-                          {`${trip.ordersWithEvidenceCount} de ${trip.deliveryOrderCount}`}
+                        <td className="px-3 py-2">
+                          <span className={`rounded-full px-2 py-0.5 text-[11px] font-bold ${statusPillClass(trip.status)}`}>
+                            {trip.status}
+                          </span>
                         </td>
-                        <td className="px-3 py-2">{channelsLabel(trip)}</td>
+                        <td className="px-3 py-2">
+                          <div>{verdictLabel(trip)}</div>
+                          {trip.verdict && (
+                            <div className="text-[11px] text-[var(--ink-muted)]">
+                              {trip.verdict.frozen ? 'congelado' : 'en conciliación'}
+                            </div>
+                          )}
+                        </td>
+                        <td className="px-3 py-2 tabular-nums">
+                          {trip.ordersWithEvidenceCount > 0 ? (
+                            `${trip.ordersWithEvidenceCount} de ${trip.deliveryOrderCount}`
+                          ) : (
+                            <>
+                              <div>{`0 de ${trip.deliveryOrderCount}`}</div>
+                              <div className="text-[11px] text-[var(--ink-muted)]">
+                                Sin eventos sincronizados
+                              </div>
+                            </>
+                          )}
+                        </td>
+                        <td className="px-3 py-2">
+                          {trip.channels.length > 0 ? (
+                            <span className="flex flex-wrap gap-1">
+                              {trip.channels.map((value) => (
+                                <span
+                                  key={value}
+                                  className="rounded-full bg-[var(--muted)] px-2 py-0.5 text-[11px] font-bold text-[var(--ink)]"
+                                >
+                                  {value}
+                                </span>
+                              ))}
+                            </span>
+                          ) : (
+                            <span aria-label="Sin canales">—</span>
+                          )}
+                        </td>
                       </tr>
                     );
                   })}
@@ -363,7 +549,7 @@ export function EvidencePanel({ readOnly = false }: { readOnly?: boolean }) {
       {selectedTripId && (
         <section
           data-testid="trip-evidence-detail"
-          className="flex flex-col gap-3 rounded-[12px] border border-[var(--border)] bg-[var(--card)] p-4"
+          className="flex flex-col gap-3 rounded-[12px] border border-[var(--border)] border-l-4 border-l-[var(--primary)] bg-[var(--card)] p-4"
         >
           <div className="flex flex-wrap items-center justify-between gap-2">
             <h2 className="m-0 text-[16px] font-bold">Evidencia de entrega</h2>
@@ -387,13 +573,15 @@ export function EvidencePanel({ readOnly = false }: { readOnly?: boolean }) {
           {detailError && (
             <div role="alert" className="text-[12.5px] text-[var(--danger-fg)]">
               {detailError}{' '}
-              <button
-                type="button"
-                className="gk-focus font-semibold underline"
-                onClick={() => void loadDetail(selectedTripId)}
-              >
-                Reintentar
-              </button>
+              {detailError !== 'El viaje ya no está disponible.' && (
+                <button
+                  type="button"
+                  className="gk-focus font-semibold underline"
+                  onClick={() => void loadDetail(selectedTripId)}
+                >
+                  Reintentar
+                </button>
+              )}
             </div>
           )}
           {detail && detail.trip.tripId === selectedTripId && (
@@ -402,13 +590,67 @@ export function EvidencePanel({ readOnly = false }: { readOnly?: boolean }) {
                 <span className="font-mono font-bold">
                   {formatTripFolio(detail.trip.tripNumber)}
                 </span>
+                <span>{detail.trip.operationalDate}</span>
                 <span>
                   {detail.crew.unit.code}
                   {detail.crew.unit.plate ? ` · ${detail.crew.unit.plate}` : ''}
                 </span>
-                <span>{detail.trip.status}</span>
+                <span className="rounded-full bg-[var(--muted)] px-2 py-0.5 text-[11px] font-bold">
+                  {detail.trip.status}
+                </span>
+                {detail.verdict && (
+                  <span className="rounded-full bg-[var(--muted)] px-2 py-0.5 text-[11px] font-bold">
+                    {`${detail.verdict.verdict ?? 'sin dato'} · ${detail.verdict.frozen ? 'congelado' : 'en conciliación'}`}
+                  </span>
+                )}
                 <span>{formatDateTime(detail.trip.plannedDepartureAt)}</span>
               </div>
+
+              {(() => {
+                const banner = reconciliationBanner(detail);
+                const toneClass =
+                  banner.tone === 'ok'
+                    ? 'bg-[var(--ok-bg)] text-[var(--ok-fg)] border-[var(--ok-fg)]'
+                    : banner.tone === 'warn'
+                      ? 'bg-[var(--warn-bg)] text-[var(--warn-fg)] border-[var(--warn-fg)]'
+                      : 'bg-[var(--surface)] text-[var(--ink)] border-[var(--border)]';
+                return (
+                  <div
+                    role="status"
+                    className={`rounded-[8px] border p-3 text-[12.5px] ${toneClass}`}
+                  >
+                    {banner.text}
+                  </div>
+                );
+              })()}
+
+              {!readOnly && (
+                <div className="flex flex-wrap items-center gap-2">
+                  {detail.eligibility.canCaptureCounter ? (
+                    <Link
+                      to={`/entregas/mostrador?trip=${detail.trip.tripId}`}
+                      className="gk-focus inline-flex h-9 items-center rounded-[8px] bg-[var(--primary)] px-3 text-[12.5px] font-bold text-[var(--primary-fg)]"
+                    >
+                      Capturar en mostrador
+                    </Link>
+                  ) : (
+                    <button
+                      type="button"
+                      disabled
+                      title={counterBlockMessage(detail)}
+                      className="gk-focus h-9 rounded-[8px] bg-[var(--primary)] px-3 text-[12.5px] font-bold text-[var(--primary-fg)] opacity-50"
+                    >
+                      Capturar en mostrador
+                    </button>
+                  )}
+                  {!detail.eligibility.canCaptureCounter && (
+                    <span className="text-[12px] text-[var(--ink-muted)]">
+                      {counterBlockMessage(detail)}
+                    </span>
+                  )}
+                </div>
+              )}
+
               <div className="rounded-[8px] border border-[var(--border)] bg-[var(--surface)] p-3 text-[12.5px]">
                 <div className="font-semibold">Tripulación vigente</div>
                 <div>{`Operador: ${detail.crew.operator.fullName}`}</div>
@@ -417,11 +659,43 @@ export function EvidencePanel({ readOnly = false }: { readOnly?: boolean }) {
                     ? `Ayudantes: ${detail.crew.assistants.map((item) => item.fullName).join(', ')}`
                     : 'Sin ayudantes'}
                 </div>
+                <div>{`Unidad: ${detail.crew.unit.code}${detail.crew.unit.plate ? ` · ${detail.crew.unit.plate}` : ''}`}</div>
                 <div className="mt-1 text-[11.5px] text-[var(--ink-muted)]">
-                  La identidad del operador de los eventos de entrega se lee de la tripulación
-                  vigente; la evidencia no se reescribe.
+                  La unidad no cambia al corregir tripulación (INV-19). La identidad del operador
+                  de los eventos de entrega se lee de la tripulación vigente; la evidencia no se
+                  reescribe.
                 </div>
               </div>
+
+              {(detail.crewHistory.length > 0 || detail.trip.status === 'cerrado') && (
+                <div className="rounded-[8px] border border-[var(--border)] bg-[var(--surface)] p-3 text-[12.5px]">
+                  <div className="font-semibold">Historial de correcciones</div>
+                  {detail.crewHistory.length === 0 ? (
+                    <div className="text-[var(--ink-muted)]">Sin correcciones de tripulación.</div>
+                  ) : (
+                    <ul className="m-0 flex list-none flex-col gap-2 p-0">
+                      {detail.crewHistory.map((entry) => (
+                        <li key={entry.id} className="rounded-[6px] border border-[var(--border)] bg-[var(--card)] p-2">
+                          <div className="font-semibold">
+                            {`Corrección · ${entry.author.fullName} · ${formatDateTime(entry.correctedAt)}`}
+                          </div>
+                          <div>{`Antes: Operador ${entry.previous.operatorFullName || 'sin dato'} · Ayudantes: ${entry.previous.assistantNames.length > 0 ? entry.previous.assistantNames.join(', ') : 'sin ayudantes'}`}</div>
+                          <div>{`Después: Operador ${entry.next.operatorFullName || 'sin dato'} · Ayudantes: ${entry.next.assistantNames.length > 0 ? entry.next.assistantNames.join(', ') : 'sin ayudantes'}`}</div>
+                          <div className="text-[var(--ink-muted)]">
+                            {`Motivo: ${entry.reason ?? 'Sin motivo'}`}
+                          </div>
+                        </li>
+                      ))}
+                    </ul>
+                  )}
+                  <div className="mt-1 text-[11.5px] text-[var(--ink-muted)]">
+                    El historial es de solo adición; las correcciones anteriores no se borran. La
+                    evidencia de entrega no se reescribe.
+                  </div>
+                </div>
+              )}
+
+              <div className="text-[13px] font-bold">Evidencia por pedido</div>
               <div className="flex flex-col gap-3">
                 {detail.stops.length === 0 && (
                   <div className="text-[12.5px] text-[var(--ink-muted)]">
@@ -433,38 +707,53 @@ export function EvidencePanel({ readOnly = false }: { readOnly?: boolean }) {
                     <div className="text-[13px] font-bold">
                       {`Parada ${stop.sequence}${stop.label ? ` · ${stop.label}` : ''}`}
                     </div>
-                    {stop.orders.map((order) => (
-                      <div
-                        key={order.orderId}
-                        className="flex flex-col gap-2 rounded-[10px] border border-[var(--border)] p-3"
-                      >
-                        <div className="flex flex-wrap items-center justify-between gap-2">
-                          <span className="font-mono text-[12.5px] font-bold">
-                            {order.erpFolio}
-                          </span>
-                          <span className="rounded-full bg-[var(--muted)] px-2 py-0.5 text-[11px] font-bold text-[var(--ink)]">
-                            {order.orderStatus}
-                          </span>
-                        </div>
-                        {order.event ? (
-                          <EvidenceCard event={order.event} erpFolio={order.erpFolio} />
-                        ) : (
-                          <div className="rounded-[8px] border border-dashed border-[var(--border)] p-2.5 text-[12.5px] text-[var(--ink-muted)]">
-                            <div className="font-semibold text-[var(--ink)]">
-                              Sin evento de entrega.
-                            </div>
-                            <div>
-                              No todos los pedidos tienen evento: los pedidos no entregados o la
-                              parte no entregada de una entrega parcial no lo reciben; la ausencia
-                              de evento no es un error.
-                            </div>
+                    {stop.orders.map((order) => {
+                      const highlighted = highlightOrderId === order.orderId;
+                      return (
+                        <div
+                          key={order.orderId}
+                          id={`evidence-order-${order.orderId}`}
+                          data-testid={`evidence-order-${order.orderId}`}
+                          data-highlighted={highlighted ? 'true' : undefined}
+                          className={`flex flex-col gap-2 rounded-[10px] border p-3 ${
+                            highlighted
+                              ? 'border-[var(--primary)] ring-2 ring-[var(--primary)]'
+                              : 'border-[var(--border)]'
+                          }`}
+                        >
+                          <div className="flex flex-wrap items-center justify-between gap-2">
+                            <span className="font-mono text-[12.5px] font-bold">
+                              {order.erpFolio}
+                            </span>
+                            <span className="rounded-full bg-[var(--muted)] px-2 py-0.5 text-[11px] font-bold text-[var(--ink)]">
+                              {order.orderStatus}
+                            </span>
                           </div>
-                        )}
-                      </div>
-                    ))}
+                          {order.event ? (
+                            <EvidenceCard event={order.event} erpFolio={order.erpFolio} />
+                          ) : (
+                            <div className="rounded-[8px] border border-dashed border-[var(--border)] p-2.5 text-[12.5px] text-[var(--ink-muted)]">
+                              <div className="font-semibold text-[var(--ink)]">
+                                Sin evento de entrega.
+                              </div>
+                              <div>
+                                No todos los pedidos tienen evento: los pedidos no entregados o la
+                                parte no entregada de una entrega parcial no lo reciben; la ausencia
+                                de evento no es un error.
+                              </div>
+                            </div>
+                          )}
+                        </div>
+                      );
+                    })}
                   </div>
                 ))}
               </div>
+              <p className="m-0 text-[11.5px] text-[var(--ink-muted)]">
+                Solo se muestra lo sincronizado; los elementos pendientes de la cola del teléfono
+                no aparecen aquí (E03-REQ-54). No hay botones de editar ni borrar en la evidencia
+                (INV-16).
+              </p>
             </>
           )}
         </section>

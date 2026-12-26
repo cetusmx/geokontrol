@@ -82,6 +82,82 @@ function SignatureImage({
   );
 }
 
+function PhotoImage({ photoId, erpFolio }: { photoId: string; erpFolio: string }) {
+  const [dataUrl, setDataUrl] = useState<string | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [failed, setFailed] = useState(false);
+  const [expanded, setExpanded] = useState(false);
+  const [seq, setSeq] = useState(0);
+
+  useEffect(() => {
+    let cancelled = false;
+    setLoading(true);
+    setFailed(false);
+    setDataUrl(null);
+    void (async () => {
+      try {
+        const image = await api.getDeliveryPhotoDataUrl(photoId);
+        if (cancelled) return;
+        setDataUrl(image.dataUrl);
+        setLoading(false);
+      } catch {
+        if (cancelled) return;
+        setFailed(true);
+        setLoading(false);
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [photoId, seq]);
+
+  return (
+    <div
+      data-testid="photo-pad"
+      className="rounded-[8px] border border-[var(--border)] bg-[var(--surface)] p-2.5"
+    >
+      {loading && (
+        <div role="status" className="text-[12px] text-[var(--ink-muted)]">
+          Cargando fotografía…
+        </div>
+      )}
+      {failed && (
+        <div role="alert" className="text-[12px] text-[var(--danger-fg)]">
+          No se pudo cargar la fotografía.{' '}
+          <button
+            type="button"
+            className="gk-focus font-semibold underline"
+            onClick={() => setSeq((value) => value + 1)}
+          >
+            Reintentar
+          </button>
+        </div>
+      )}
+      {dataUrl && !loading && !failed && (
+        <>
+          <img
+            src={dataUrl}
+            alt={`Fotografía del documento firmado de ${erpFolio}`}
+            className={`rounded-[6px] border border-[var(--border)] bg-white object-contain ${
+              expanded ? 'max-h-[320px] w-full' : 'h-[120px] w-full'
+            }`}
+          />
+          <button
+            type="button"
+            className="gk-focus mt-1.5 text-[12px] font-semibold text-[var(--primary)] underline"
+            onClick={() => setExpanded((value) => !value)}
+          >
+            {expanded ? 'Cerrar vista' : 'Ver más grande'}
+          </button>
+        </>
+      )}
+      <div className="mt-1 text-[11px] text-[var(--ink-muted)]">
+        Fotografía del documento firmado
+      </div>
+    </div>
+  );
+}
+
 export function EvidenceCard({
   event,
   erpFolio,
@@ -108,9 +184,7 @@ export function EvidenceCard({
       {event.evidence.type === 'firma' ? (
         <SignatureImage signatureId={event.evidence.signatureId} erpFolio={erpFolio} />
       ) : (
-        <div className="rounded-[8px] border border-dashed border-[var(--border)] p-2 text-[12px] text-[var(--ink-muted)]">
-          Fotografía del documento firmado
-        </div>
+        <PhotoImage photoId={event.evidence.photoId} erpFolio={erpFolio} />
       )}
 
       <dl className="grid grid-cols-1 gap-x-4 gap-y-1.5 sm:grid-cols-2">
@@ -150,8 +224,18 @@ export function EvidenceCard({
             />
           </>
         )}
+        <Field
+          label="Canal y tipo de evidencia"
+          value={`Canal: ${event.channel} · Tipo de evidencia: ${event.evidenceType}`}
+        />
       </dl>
 
+      {!isField && (
+        <p className="m-0 text-[11.5px] text-[var(--ink-muted)]">
+          El documento firmado contiene los datos de recepción; no se capturaron por separado.
+          La foto se sirve por API autenticada; nunca por URL pública.
+        </p>
+      )}
       <p className="m-0 text-[11.5px] text-[var(--ink-muted)]">
         Evidencia de solo lectura: no se edita ni se borra (INV-16).
       </p>
