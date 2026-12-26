@@ -122,17 +122,17 @@ Esta épica no agrega invariantes locales. Rigen, sin reescritura, la [fuente de
 - **Inicio:** el viaje salió con localizador pero el operador no llevó teléfono, o el teléfono falló, se apagó, quedó sin batería o impidió la firma en campo; al regreso hay un documento firmado por el cliente.
 - **Recorrido:**
   1. El supervisor abre el viaje `en_curso` o `cerrado` mientras el veredicto de `E05` no esté congelado y elige los pedidos entregados que respalda el documento (`E03-REQ-75`, `E03-REQ-80`, `E03-REQ-81`).
-  2. Adjunta la fotografía obligatoria del documento firmado y guarda el evento de cada pedido cubierto con canal `mostrador` y tipo de evidencia `foto_documento`; el sistema guarda su autor de sesión y la hora de captura (`E03-REQ-76`..`E03-REQ-79`, `E03-REQ-83`, `E03-REQ-84`).
+  2. Adjunta la fotografía obligatoria del documento firmado y guarda el evento de cada pedido cubierto con canal `mostrador` y tipo de evidencia `foto_documento`; la misma foto ya guardada respalda únicamente los pedidos cubiertos de esa captura `POST /api/v1/deliveries/counter` y reutilizarla en otra captura se rechaza con `DELIVERY_PHOTO_ALREADY_USED`; el sistema guarda su autor de sesión y la hora de captura (`E03-REQ-76`..`E03-REQ-80`, `E03-REQ-83`, `E03-REQ-84`).
   3. Si intenta capturar con el viaje `asignado`, `cancelado` o con el veredicto ya congelado, el sistema rechaza la captura con un error explícito (`E03-REQ-82`).
   4. **Momento de valor:** el evento queda inmutable y marcado como de mostrador; la entrega del viaje queda respaldada sin haber tenido teléfono en campo (`E03-REQ-78`..`E03-REQ-80`, `E03-REQ-85`).
-- **Resolución:** la evidencia de mostrador aparece consultable por supervisor y dueño en solo lectura, con la fotografía del documento; vendedor y administrador no acceden (`E03-REQ-86`..`E03-REQ-92`).
+- **Resolución:** la evidencia de mostrador aparece consultable por supervisor y dueño en solo lectura, con la fotografía del documento y los campos de recepción como estado nulo con «No capturado por separado · ver documento firmado»; vendedor y administrador no acceden (`E03-REQ-86`..`E03-REQ-92`).
 
 ### E03-UJ-3 — El dueño o el supervisor consulta la evidencia de una entrega
 
 - **Protagonista:** `dueño` o `supervisor` en `apps/web`, en solo lectura; el `dueño` no tiene acciones de escritura.
 - **Inicio:** quiere comprobar cómo se entregó un pedido de un viaje pasado o reciente.
 - **Recorrido:**
-  1. Abre la evidencia del pedido o del viaje y ve canal (`campo` o `mostrador`), tipo de evidencia, hora de captura, autor cuando es mostrador, nombre de quien recibe, rol o parentesco, nota y nota de faltantes (`E03-REQ-86`, `E03-REQ-87`).
+  1. Abre la evidencia del pedido o del viaje y ve canal (`campo` o `mostrador`), tipo de evidencia, hora de captura, autor cuando es mostrador, nombre de quien recibe, rol o parentesco, nota y nota de faltantes; en mostrador, los campos de recepción se muestran como estado nulo con «No capturado por separado · ver documento firmado» (`E03-REQ-86`, `E03-REQ-87`).
   2. Si el evento es de campo, ve la imagen de la firma; si es de mostrador, ve la fotografía del documento firmado. No hay botones de editar ni borrar (`E03-REQ-30`, `E03-REQ-31`, `E03-REQ-85`, `E03-REQ-88`, `E03-REQ-89`).
   3. Si entra con rol `vendedor` o `administrador`, el sistema rechaza el acceso (`E03-REQ-90`).
 - **Resolución:** el dueño puede auditar la evidencia sin llamar al operador; el supervisor conserva la captura y la consulta; el operador no tiene vista web.
@@ -209,7 +209,7 @@ flowchart TD
 | Cierre sugerido en o después de la compuerta | No abre `cierre_sugerido`; el cierre sigue el camino automático o manual de `E05` (`E03-REQ-72`). |
 | Cierre sugerido sin señal | Se encola con UUIDv7 y hora; al sincronizar se evalúa contra la telemetría; el cierre efectivo es del supervisor (`E03-REQ-73`, `E03-REQ-74`). |
 | Mostrador sin contingencia o fuera de plazo | Solo se permite cuando faltó teléfono o falló en campo, con viaje `en_curso` o `cerrado` y veredicto no congelado; se rechaza en viaje `asignado`, `cancelado`, veredicto congelado o con foto faltante (`E03-REQ-76`, `E03-REQ-81`, `E03-REQ-82`). |
-| Evidencia de mostrador | Exige foto del documento firmado; canal `mostrador`, tipo `foto_documento`, un evento por pedido cubierto y la misma foto puede respaldar varios eventos de la parada (`INV-8`, `E03-REQ-77`..`E03-REQ-80`). |
+| Evidencia de mostrador | Exige foto del documento firmado; canal `mostrador`, tipo `foto_documento` y un evento por pedido cubierto; la misma foto ya guardada respalda los pedidos cubiertos de la misma captura `POST /api/v1/deliveries/counter` y reutilizarla en otra captura se rechaza con `409 DELIVERY_PHOTO_ALREADY_USED` (`INV-8`, `E03-REQ-77`..`E03-REQ-80`). |
 | Evidencia de mostrador en consulta | Los campos de recepción (nombre de quien recibe, rol o parentesco, nota y faltantes) no se capturan por separado y quedan nulos; la consulta los muestra como estado nulo con «No capturado por separado · ver documento firmado» y remite al documento firmado (`E03-REQ-87`). |
 | Autor y hora en mostrador | Autor: supervisor de la sesión web; hora: hora de captura del servidor; no se acepta fecha retroactiva (`E03-REQ-83`, `E03-REQ-84`). |
 | Consulta de evidencia por rol | Supervisor y dueño en solo lectura, incluida firma y foto; vendedor y administrador rechazados; dueño sin acciones de escritura; captura de mostrador solo supervisor (`AD-14`, `E03-REQ-86`..`E03-REQ-91`). |
@@ -333,7 +333,7 @@ stateDiagram-v2
 - **E03-REQ-84 — Hora de captura sin retroactividad:** El sistema shall fechar el Evento de mostrador con la hora de captura y no aceptar una fecha retroactiva declarada.
 - **E03-REQ-85 — Inmutabilidad del evento de mostrador:** El sistema shall no permitir editar ni borrar un Evento de entrega de mostrador guardado ([INV-16](../../../prd-geokontrol/prd-geokontrol.md#invariants)).
 - **E03-REQ-86 — Consulta de evidencia por dueño y supervisor:** El sistema shall permitir al dueño y al supervisor consultar los Eventos de entrega en solo lectura.
-- **E03-REQ-87 — Contenido de la consulta de evidencia:** La consulta shall mostrar canal, tipo de evidencia, hora, autor de mostrador, nombre, rol/nota, faltantes; en mostrador, recepción nula con `No capturado por separado · ver documento firmado`, remitiendo al documento firmado.
+- **E03-REQ-87 — Contenido de la consulta de evidencia:** La consulta shall mostrar canal, tipo de evidencia, hora, autor de mostrador, nombre, rol/nota, faltantes; en mostrador, los campos de recepción quedan nulos con `No capturado por separado · ver documento firmado`.
 - **E03-REQ-88 — Consulta de firma y fotografía:** La consulta shall incluir la imagen de la firma de campo y la fotografía del documento firmado de mostrador.
 - **E03-REQ-89 — Dueño en solo lectura:** El sistema shall no ofrecer al dueño acciones de captura, edición, sincronización forzada ni descarte sobre la evidencia.
 - **E03-REQ-90 — Rechazo a vendedor y administrador:** IF un Usuario con rol `vendedor` o `administrador` solicita las vistas o la API de evidencia de `E03`, THEN el sistema shall rechazar el acceso.
@@ -558,5 +558,5 @@ Las once preguntas de producto quedaron cerradas con el dueño el 2026-12-25. No
 
 ## Notes
 
-- **Revisión 2026-12-26 — `E03-REQ-87`:** el texto de `E03-REQ-87` se reconcilió con la pantalla de mostrador aceptada el 2026-12-25: en mostrador los campos de recepción (nombre de quien recibe, rol o parentesco, nota y nota de faltantes) no se capturan por separado y quedan nulos; la consulta los muestra como estado nulo con «No capturado por separado · ver documento firmado» y remite al documento firmado. La captura de esos campos aplica a la firma en campo. La numeración `E03-REQ-01`..`E03-REQ-104` y el resto del texto normativo no cambian.
+- **Revisión 2026-12-26 — `E03-REQ-87`:** se reconcilió con la pantalla de mostrador aceptada el 2026-12-25: en mostrador los campos de recepción (nombre de quien recibe, rol o parentesco, nota y nota de faltantes) no se capturan por separado y quedan nulos; la consulta los muestra con la leyenda «No capturado por separado · ver documento firmado» y remite al documento firmado. La captura de esos campos aplica a la firma en campo. La numeración `E03-REQ-01`..`E03-REQ-104` y las demás cláusulas de requisitos no cambian.
 - **Aceptación 2026-12-25:** `E03` quedó cerrada en `done` con retrospectiva `accepted-with-open-items` (`criteria: declared`, confirmada por el dueño; [retrospectiva](../epic-entrega-firmada-retrospective.md)), las cinco historias `E03-S1`..`E03-S5` en `done` y `tickets.py trace` en `clean: true`. Los deltas de [Changes to the parent](#changes-to-the-parent) se sincronizaron en el PRD de la iniciativa el 2026-12-25; los pendientes abiertos viven en los tickets de `_bmad-output/backlog/` y en la espina/contrato de `E02` a cargo del arquitecto.
