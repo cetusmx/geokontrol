@@ -3,7 +3,7 @@ title: 'Mostrador UJ-1a y consulta de evidencia'
 type: feature
 ticket: story-mostrador-uj-1a-y-consulta-de-evidencia
 created: '2026-12-25'
-status: built
+status: done
 baseline_revision: '7cdd829'
 route: full
 route_source: auto
