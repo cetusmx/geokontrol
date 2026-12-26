@@ -1,13 +1,17 @@
 import {
+  CloseSignalInputSchema,
   DiscardAckInputSchema,
   FieldDeliveryEventInputSchema,
   PhonePointInputSchema,
   SignatureInputSchema,
   SYNC_BODY_MAX_BYTES,
+  SYNC_MAX_CLOSE_SIGNALS,
   SYNC_MAX_DISCARD_ACKS,
   SYNC_MAX_EVENTS,
   SYNC_MAX_POINTS,
   SYNC_MAX_SIGNATURES,
+  type CloseSignalInput,
+  type CloseSignalSyncResult,
   type DiscardAckInput,
   type DiscardAckResult,
   type EventSyncResult,
@@ -29,6 +33,10 @@ import type {
   LocalSignaturePayload,
 } from './capture';
 import { buildQueueSnapshot } from './session';
+import {
+  parseCloseSignalPayload,
+  saveCloseSignalResult,
+} from './closeSignal';
 
 export interface SaveCapturedResult {
   saved: boolean;
@@ -212,6 +220,7 @@ export interface DeliverySyncOutcome {
   response: SyncResponse | null;
   resultsById: Record<string, EventSyncResult>;
   pointResultsById: Record<string, PointSyncResult>;
+  closeSignalResultsById: Record<string, CloseSignalSyncResult>;
   discardAckResults: DiscardAckResult[];
   acks: SyncAckView[];
 }
@@ -232,6 +241,11 @@ interface SelectedEvent {
 interface SelectedPoint {
   item: QueueItemRow;
   payload: PhonePointInput;
+}
+
+interface SelectedSignal {
+  item: QueueItemRow;
+  payload: CloseSignalInput;
 }
 
 interface SelectedAck {
@@ -276,6 +290,7 @@ export async function syncDeliveryQueue(
     response: null,
     resultsById: {},
     pointResultsById: {},
+    closeSignalResultsById: {},
     discardAckResults: [],
     acks: [],
   };
@@ -341,6 +356,9 @@ export async function syncDeliveryQueue(
     const pendingPoints = eligibleItems.filter(
       (item) => item.kind === 'gps_point' && item.status === 'pendiente',
     );
+    const pendingCloseSignals = eligibleItems.filter(
+      (item) => item.kind === 'close_signal' && item.status === 'pendiente',
+    );
 
     const selectedEvents: SelectedEvent[] = [];
     const signaturesById = new Map<string, SignatureInput>();
@@ -396,6 +414,22 @@ export async function syncDeliveryQueue(
       selectedPoints.push({ item, payload });
     }
 
+    const selectedSignals: SelectedSignal[] = [];
+    for (const item of pendingCloseSignals) {
+      if (selectedSignals.length >= SYNC_MAX_CLOSE_SIGNALS) break;
+      const payload = parseCloseSignalPayload(item);
+      const parsedSignal = payload ? CloseSignalInputSchema.safeParse(payload) : null;
+      if (!payload || !parsedSignal || !parsedSignal.success) {
+        await deps.db.markQueueItemError(item.id, {
+          code: 'VALIDATION_ERROR',
+          message: 'La señal de cierre guardada localmente no es válida.',
+          attemptedAt: deviceNowIso,
+        });
+        continue;
+      }
+      selectedSignals.push({ item, payload });
+    }
+
     const selectedAcks: SelectedAck[] = [];
     const rawAcks = await deps.db.getPendingDiscardAcks();
     for (const rawAck of rawAcks) {
@@ -421,6 +455,7 @@ export async function syncDeliveryQueue(
     if (
       selectedEvents.length === 0 &&
       selectedPoints.length === 0 &&
+      selectedSignals.length === 0 &&
       selectedAcks.length === 0
     ) {
       break;
@@ -446,7 +481,7 @@ export async function syncDeliveryQueue(
       signatures: [...activeSignatures.values()],
       events: selectedEvents.map((entry) => entry.payload),
       points: selectedPoints.map((entry) => entry.payload),
-      closeSignals: [],
+      closeSignals: selectedSignals.map((entry) => entry.payload),
       discardAcks: selectedAcks.map((entry) => entry.input),
     });
 
@@ -459,9 +494,16 @@ export async function syncDeliveryQueue(
     let bodyBytes = utf8Length(JSON.stringify(body));
     let batchBlocked = false;
     while (bodyBytes > SYNC_BODY_MAX_BYTES) {
-      const total = selectedEvents.length + selectedPoints.length + selectedAcks.length;
+      const total =
+        selectedEvents.length +
+        selectedPoints.length +
+        selectedSignals.length +
+        selectedAcks.length;
       if (total <= 1) {
-        const single = selectedPoints[0]?.item ?? selectedEvents[0]?.item;
+        const single =
+          selectedPoints[0]?.item ??
+          selectedEvents[0]?.item ??
+          selectedSignals[0]?.item;
         if (single) {
           await deps.db.markQueueItemError(single.id, {
             code: 'PAYLOAD_TOO_LARGE',
@@ -470,6 +512,7 @@ export async function syncDeliveryQueue(
           });
           if (selectedPoints.length > 0) selectedPoints.pop();
           if (selectedEvents.length > 0) selectedEvents.pop();
+          if (selectedSignals.length > 0) selectedSignals.pop();
         }
         if (selectedAcks.length === 1) {
           // Un acuse que solo no cabe en 2 MiB no se borra en silencio: se
@@ -486,6 +529,7 @@ export async function syncDeliveryQueue(
         if (total <= 1 && bodyBytes > SYNC_BODY_MAX_BYTES) {
           selectedEvents.length = 0;
           selectedPoints.length = 0;
+          selectedSignals.length = 0;
           selectedAcks.length = 0;
           break;
         }
@@ -505,6 +549,8 @@ export async function syncDeliveryQueue(
       } else if (selectedEvents.length === 1) {
         selectedEvents.pop();
         activeSignatures.clear();
+      } else if (selectedSignals.length > 0) {
+        selectedSignals.pop();
       } else if (selectedAcks.length > 0) {
         selectedAcks.pop();
       }
@@ -515,6 +561,7 @@ export async function syncDeliveryQueue(
     if (
       selectedEvents.length === 0 &&
       selectedPoints.length === 0 &&
+      selectedSignals.length === 0 &&
       selectedAcks.length === 0
     ) {
       if (batchBlocked) break;
@@ -524,14 +571,17 @@ export async function syncDeliveryQueue(
     body.queue = buildQueueSnapshot(await deps.db.getQueueCounts());
 
     const selectedTotal =
-      selectedEvents.length + selectedPoints.length + selectedAcks.length;
+      selectedEvents.length +
+      selectedPoints.length +
+      selectedSignals.length +
+      selectedAcks.length;
 
     let response: SyncResponse;
     try {
       response = await deps.api.sync(token, body);
     } catch (error) {
       if (error instanceof MobileNetworkError) {
-        for (const entry of [...selectedEvents, ...selectedPoints]) {
+        for (const entry of [...selectedEvents, ...selectedPoints, ...selectedSignals]) {
           await deps.db.recordQueueItemAttempt(entry.item.id, deviceNowIso);
         }
         outcome.attempted += selectedTotal;
@@ -559,7 +609,7 @@ export async function syncDeliveryQueue(
           return outcome;
         }
         if (error.status >= 500) {
-          for (const entry of [...selectedEvents, ...selectedPoints]) {
+          for (const entry of [...selectedEvents, ...selectedPoints, ...selectedSignals]) {
             await deps.db.recordQueueItemAttempt(entry.item.id, deviceNowIso);
           }
           outcome.attempted += selectedTotal;
@@ -580,6 +630,14 @@ export async function syncDeliveryQueue(
           outcome.errors.push({ id: entry.item.id, code: error.code, message: error.message });
         }
         for (const entry of selectedPoints) {
+          await deps.db.markQueueItemError(entry.item.id, {
+            code: error.code,
+            message: error.message,
+            attemptedAt: deviceNowIso,
+          });
+          outcome.errors.push({ id: entry.item.id, code: error.code, message: error.message });
+        }
+        for (const entry of selectedSignals) {
           await deps.db.markQueueItemError(entry.item.id, {
             code: error.code,
             message: error.message,
@@ -649,6 +707,40 @@ export async function syncDeliveryQueue(
         if (result.duplicate) outcome.duplicates.push(entry.item.id);
         else outcome.synced.push(entry.item.id);
         outcome.acks.push({ id: entry.item.id, kind: 'gps_point', syncedAt });
+      } else {
+        const code = result.code ?? 'SYNC_ERROR';
+        const message = result.message ?? 'Error de sincronización.';
+        await deps.db.markQueueItemError(entry.item.id, {
+          code,
+          message,
+          attemptedAt: deviceNowIso,
+        });
+        progressed += 1;
+        outcome.errors.push({ id: entry.item.id, code, message });
+      }
+    }
+
+    const resultsBySignal = new Map(
+      response.results.closeSignals.map((result) => [result.id.toLowerCase(), result]),
+    );
+    for (const entry of selectedSignals) {
+      const result = resultsBySignal.get(entry.item.id.toLowerCase());
+      if (!result) {
+        await deps.db.recordQueueItemAttempt(entry.item.id, deviceNowIso);
+        continue;
+      }
+      outcome.closeSignalResultsById[entry.item.id] = result;
+      if (result.status === 'aceptada') {
+        await deps.db.deleteQueueItem(entry.item.id);
+        await saveCloseSignalResult(deps.db, entry.payload.tripId, result);
+        progressed += 1;
+        if (result.duplicate) outcome.duplicates.push(entry.item.id);
+        else outcome.synced.push(entry.item.id);
+        outcome.acks.push({ id: entry.item.id, kind: 'close_signal', syncedAt });
+      } else if (result.status === 'no_procede') {
+        await deps.db.deleteQueueItem(entry.item.id);
+        await saveCloseSignalResult(deps.db, entry.payload.tripId, result);
+        progressed += 1;
       } else {
         const code = result.code ?? 'SYNC_ERROR';
         const message = result.message ?? 'Error de sincronización.';

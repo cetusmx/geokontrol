@@ -510,6 +510,10 @@ export const SYNC_MAX_POINTS = 300;
 export const SYNC_MAX_CLOSE_SIGNALS = 5;
 export const SYNC_MAX_DISCARD_ACKS = 25;
 export const SYNC_BODY_MAX_BYTES = 2_097_152;
+export const CLOSE_SIGNAL_WINDOW_BEFORE_MINUTES = 5;
+export const CLOSE_SIGNAL_WINDOW_AFTER_MINUTES = 2;
+export const CLOSE_SIGNAL_PREFERENCE_NEIGHBOR_SECONDS = 90;
+export const CLOSE_SIGNAL_FUTURE_TOLERANCE_SECONDS = 300;
 export const SYNC_BATCH_LIMITS = {
   events: SYNC_MAX_EVENTS,
   signatures: SYNC_MAX_SIGNATURES,
@@ -689,6 +693,42 @@ export const DiscardAckInputSchema = z.object({
 });
 export type DiscardAckInput = z.infer<typeof DiscardAckInputSchema>;
 
+export const CLOSE_SIGNAL_OUTCOMES = ['aceptada', 'no_procede'] as const;
+export type CloseSignalOutcome = (typeof CLOSE_SIGNAL_OUTCOMES)[number];
+export const CloseSignalOutcomeSchema = z.enum(CLOSE_SIGNAL_OUTCOMES);
+
+export const CLOSE_SIGNAL_REASONS = [
+  'corralon_probado_antes_de_compuerta',
+  'trip_no_en_curso',
+  'trip_no_publicado',
+  'sin_prueba_corralon',
+  'en_o_despues_de_compuerta',
+] as const;
+export type CloseSignalReason = (typeof CLOSE_SIGNAL_REASONS)[number];
+export const CloseSignalReasonSchema = z.enum(CLOSE_SIGNAL_REASONS);
+
+export const CloseSignalInputSchema = z.object({
+  id: UuidV7Schema,
+  tripId: z.string().uuid('tripId inválido.'),
+  capturedAt: IsoDateTimeSchema,
+});
+export type CloseSignalInput = z.infer<typeof CloseSignalInputSchema>;
+
+export const CloseSignalSyncResultSchema = z.object({
+  id: z.string().uuid(),
+  status: z.enum(['aceptada', 'no_procede', 'error']),
+  duplicate: z.boolean(),
+  reasonCode: CloseSignalReasonSchema.nullable(),
+  message: z.string(),
+  alertId: z.string().uuid().nullable(),
+  alertOpened: z.boolean().nullable(),
+  capturedAt: IsoDateTimeSchema.nullable(),
+  deviceCapturedAt: IsoDateTimeSchema.nullable(),
+  clockOffsetMs: z.number().int().nullable(),
+  code: z.string().optional(),
+});
+export type CloseSignalSyncResult = z.infer<typeof CloseSignalSyncResultSchema>;
+
 export const DiscardAckResultSchema = z.object({
   instructionId: z.string().uuid(),
   applied: z.boolean(),
@@ -800,9 +840,8 @@ export function evidenceReferenceForEvent(
 }
 
 /**
- * Sincronización de E03. Puntos y acuses de descarte se procesan en S3; las
- * señales de cierre pertenecen a E03-S5 y el endpoint las rechaza explícitamente
- * hasta esa historia.
+ * Sincronización de E03: eventos, firmas, puntos, señales de cierre sugerido
+ * (E03-S5) y acuses de descarte.
  */
 export const SyncRequestSchema = z.object({
   deviceNow: IsoDateTimeSchema,
@@ -810,7 +849,7 @@ export const SyncRequestSchema = z.object({
   signatures: z.array(SignatureInputSchema).max(SYNC_MAX_SIGNATURES).default([]),
   events: z.array(FieldDeliveryEventInputSchema).max(SYNC_MAX_EVENTS).default([]),
   points: z.array(PhonePointInputSchema).max(SYNC_MAX_POINTS).default([]),
-  closeSignals: z.array(z.unknown()).max(SYNC_MAX_CLOSE_SIGNALS).default([]),
+  closeSignals: z.array(CloseSignalInputSchema).max(SYNC_MAX_CLOSE_SIGNALS).default([]),
   discardAcks: z.array(DiscardAckInputSchema).max(SYNC_MAX_DISCARD_ACKS).default([]),
 });
 export type SyncRequest = z.infer<typeof SyncRequestSchema>;
@@ -835,7 +874,7 @@ export const SyncResponseSchema = z.object({
   results: z.object({
     events: z.array(EventSyncResultSchema),
     points: z.array(PointSyncResultSchema),
-    closeSignals: z.array(z.unknown()),
+    closeSignals: z.array(CloseSignalSyncResultSchema),
     discardAcks: z.array(DiscardAckResultSchema),
   }),
 });

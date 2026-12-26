@@ -1,8 +1,9 @@
 import { useState } from 'react';
 import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
-import { PHONE_MAX_ACCURACY_M } from '@geokontrol/core';
+import { PHONE_MAX_ACCURACY_M, type CloseSignalSyncResult } from '@geokontrol/core';
 import type { QueueCounts, QueueItemRow, StorageUsage } from '../storage/localDb';
 import type { SyncAckView } from '../logic/sync';
+import { closeSignalReasonMessage } from '../logic/closeSignal';
 import { colors, mono } from '../ui/theme';
 import { ConnectivityBar } from './ConnectivityBar';
 
@@ -73,7 +74,10 @@ function describeQueueItem(
   }
   return {
     title: 'Cierre sugerido',
-    detail: 'Se evaluará contra la telemetría de E05 al sincronizar.',
+    detail:
+      item.status === 'error'
+        ? 'error, reintentar'
+        : 'en cola · se evaluará contra la telemetría de E05 al sincronizar.',
     warning: null,
   };
 }
@@ -89,6 +93,7 @@ export function QueueScreen({
   syncing = false,
   acks = [],
   orderFolios = {},
+  closeSignalResult = null,
 }: {
   online: boolean;
   counts: QueueCounts;
@@ -100,6 +105,7 @@ export function QueueScreen({
   syncing?: boolean;
   acks?: SyncAckView[];
   orderFolios?: Record<string, string>;
+  closeSignalResult?: CloseSignalSyncResult | null;
 }) {
   const [filter, setFilter] = useState<QueueFilter>('todo');
   const visibleItems =
@@ -176,6 +182,36 @@ export function QueueScreen({
         <Text style={styles.note}>
           Sin conexión: se reintentará automáticamente al recuperarla.
         </Text>
+      )}
+
+      {closeSignalResult && (filter === 'todo' || filter === 'close_signal') && (
+        <View testID="cierre-sugerido-result" style={styles.itemCard}>
+          <View style={styles.itemTop}>
+            <Text style={styles.itemKind}>Cierre sugerido</Text>
+            <Text
+              style={
+                closeSignalResult.status === 'aceptada' ? styles.pillOk : styles.pillWarn
+              }
+            >
+              {closeSignalResult.status === 'aceptada' ? 'señal recibida' : 'no procede'}
+            </Text>
+          </View>
+          {closeSignalResult.status === 'aceptada' ? (
+            <Text style={styles.note}>
+              señal recibida, el supervisor confirmará el cierre
+            </Text>
+          ) : (
+            <>
+              <Text style={styles.note}>no procede</Text>
+              <Text style={styles.note}>
+                {closeSignalReasonMessage(closeSignalResult.reasonCode)}
+              </Text>
+            </>
+          )}
+          {closeSignalResult.capturedAt && (
+            <Text style={styles.note}>{`Capturada: ${closeSignalResult.capturedAt}`}</Text>
+          )}
+        </View>
       )}
 
       {visibleAcks.map((ack) => (

@@ -1,6 +1,7 @@
 import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import {
   formatTripFolio,
+  type CloseSignalSyncResult,
   type MobileRouteSheet,
   type MobileStop,
   type MobileStopOrder,
@@ -9,6 +10,7 @@ import type { QueueCounts, StorageUsage } from '../storage/localDb';
 import type { GpsUiState } from '../logic/gps';
 import { colors, mono } from '../ui/theme';
 import { ConnectivityBar } from './ConnectivityBar';
+import { CloseSignalPanel, type CloseSignalPendingView } from './CloseSignalPanel';
 import { GpsStatusBlock } from './GpsStatus';
 import { UpdateRequiredBanner } from './SessionBanners';
 
@@ -64,6 +66,10 @@ export interface RouteSheetScreenProps {
   gpsLastHasFix?: boolean | null;
   gpsStorageBlocked?: boolean;
   onOpenGpsSettings?: () => void;
+  closeSignalPending?: CloseSignalPendingView | null;
+  closeSignalResult?: CloseSignalSyncResult | null;
+  onSignalClose?: () => Promise<{ saved: boolean; errorMessage?: string }>;
+  onRetryCloseSignal?: (id: string) => void | Promise<void>;
 }
 
 export function RouteSheetScreen({
@@ -86,6 +92,10 @@ export function RouteSheetScreen({
   gpsLastHasFix = null,
   gpsStorageBlocked = false,
   onOpenGpsSettings,
+  closeSignalPending = null,
+  closeSignalResult = null,
+  onSignalClose,
+  onRetryCloseSignal,
 }: RouteSheetScreenProps) {
   const trip = routeSheet.trip;
   const notice = tripNotice(routeSheet);
@@ -304,6 +314,17 @@ export function RouteSheetScreen({
         su estado de E01/E02; E03 no cambia estados.
       </Text>
 
+      {onSignalClose && (
+        <CloseSignalPanel
+          tripStatus={trip.status}
+          canSignalClose={routeSheet.canSignalClose}
+          pending={closeSignalPending}
+          result={closeSignalResult}
+          onSignal={onSignalClose}
+          onRetry={onRetryCloseSignal ?? (() => undefined)}
+        />
+      )}
+
       <Pressable
         accessibilityRole="button"
         style={styles.queueButton}
@@ -314,7 +335,7 @@ export function RouteSheetScreen({
         </Text>
       </Pressable>
 
-      {trip.status !== 'en_curso' && (
+      {trip.status !== 'en_curso' && !onSignalClose && (
         <Text style={styles.footerNote}>
           El aviso de regreso al corralón se habilita con el viaje en curso.
         </Text>

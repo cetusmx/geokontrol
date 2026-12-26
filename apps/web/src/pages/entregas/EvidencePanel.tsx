@@ -13,7 +13,9 @@ import {
 } from '@geokontrol/core';
 import { ApiError, api, formatApiError } from '../../lib/api.js';
 import { APP_TIMEZONE, formatDateTime } from '../../lib/datetime.js';
+import { useAuth } from '../../auth/AuthContext.js';
 import { EvidenceCard } from './EvidenceCard.js';
+import { CrewCorrectionForm } from './CrewCorrectionForm.js';
 
 const CHANNELS: DeliveryChannel[] = ['campo', 'mostrador'];
 const STATUSES: TripStatus[] = ['asignado', 'en_curso', 'cerrado', 'cancelado'];
@@ -70,6 +72,7 @@ function counterBlockMessage(detail: EvidenceTripDetail): string {
 }
 
 export function EvidencePanel({ readOnly = false }: { readOnly?: boolean }) {
+  const { user } = useAuth();
   const [searchParams, setSearchParams] = useSearchParams();
   const initialTrip = searchParams.get('trip')?.toLowerCase() ?? null;
   const highlightOrderId = searchParams.get('order')?.toLowerCase() ?? null;
@@ -100,6 +103,11 @@ export function EvidencePanel({ readOnly = false }: { readOnly?: boolean }) {
   const [detail, setDetail] = useState<EvidenceTripDetail | null>(null);
   const [detailLoading, setDetailLoading] = useState(false);
   const [detailError, setDetailError] = useState<string | null>(null);
+  const [crewFormOpen, setCrewFormOpen] = useState(false);
+  const [crewStrip, setCrewStrip] = useState<{
+    tone: 'ok' | 'danger';
+    text: string;
+  } | null>(null);
 
   useEffect(() => {
     const controller = new AbortController();
@@ -176,16 +184,18 @@ export function EvidencePanel({ readOnly = false }: { readOnly?: boolean }) {
     setDetailError(null);
     try {
       const response = await api.getEvidenceTripDetail(tripId, { signal });
-      if (requestId !== detailRequestIdRef.current) return;
+      if (requestId !== detailRequestIdRef.current) return null;
       setDetail(response);
+      return response;
     } catch (err) {
-      if (requestId !== detailRequestIdRef.current) return;
-      if (err instanceof DOMException && err.name === 'AbortError') return;
+      if (requestId !== detailRequestIdRef.current) return null;
+      if (err instanceof DOMException && err.name === 'AbortError') return null;
       if (err instanceof ApiError && err.status === 404) {
         setDetailError('El viaje ya no está disponible.');
       } else {
         setDetailError(formatApiError(err, 'No se pudo cargar la evidencia del viaje.'));
       }
+      return null;
     } finally {
       if (requestId === detailRequestIdRef.current) setDetailLoading(false);
     }
@@ -239,6 +249,8 @@ export function EvidencePanel({ readOnly = false }: { readOnly?: boolean }) {
   const closeTrip = () => {
     setSelectedTripId(null);
     setDetail(null);
+    setCrewFormOpen(false);
+    setCrewStrip(null);
     const next = new URLSearchParams(searchParams);
     next.delete('trip');
     setSearchParams(next, { replace: true });
@@ -250,9 +262,33 @@ export function EvidencePanel({ readOnly = false }: { readOnly?: boolean }) {
       return;
     }
     setSelectedTripId(tripId);
+    setCrewFormOpen(false);
+    setCrewStrip(null);
     const next = new URLSearchParams(searchParams);
     next.set('trip', tripId);
     setSearchParams(next, { replace: true });
+  };
+
+  const handleCrewSaved = async (
+    tripId: string,
+    previousOperatorName: string,
+    nextOperatorName: string,
+  ) => {
+    let refreshed: EvidenceTripDetail | null = null;
+    try {
+      refreshed = await loadDetail(tripId);
+    } catch {
+      refreshed = null;
+    }
+    const lastEntry = refreshed?.crewHistory[refreshed.crewHistory.length - 1];
+    const author = user?.username ?? lastEntry?.author.fullName ?? 'supervisor';
+    const when = formatDateTime(lastEntry?.correctedAt ?? new Date().toISOString());
+    const after = refreshed?.crew.operator.fullName ?? nextOperatorName;
+    setCrewFormOpen(false);
+    setCrewStrip({
+      tone: 'ok',
+      text: `Corrección registrada por ${author} · ${when}. Operador: ${previousOperatorName} → ${after}.`,
+    });
   };
 
   useEffect(() => {
@@ -642,6 +678,19 @@ export function EvidencePanel({ readOnly = false }: { readOnly?: boolean }) {
                 );
               })()}
 
+              {crewStrip && (
+                <div
+                  role={crewStrip.tone === 'ok' ? 'status' : 'alert'}
+                  className={`rounded-[8px] border p-3 text-[12.5px] ${
+                    crewStrip.tone === 'ok'
+                      ? 'border-[var(--ok-fg)] bg-[var(--ok-bg)] text-[var(--ok-fg)]'
+                      : 'border-[var(--danger-fg)] bg-[var(--danger-bg)] text-[var(--ink)]'
+                  }`}
+                >
+                  {crewStrip.text}
+                </div>
+              )}
+
               {!readOnly && (
                 <div className="flex flex-wrap items-center gap-2">
                   {detail.eligibility.canCaptureCounter ? (
@@ -666,6 +715,25 @@ export function EvidencePanel({ readOnly = false }: { readOnly?: boolean }) {
                       {counterBlockMessage(detail)}
                     </span>
                   )}
+                  {detail.trip.status === 'cerrado' &&
+                    detail.eligibility.canCorrectCrew &&
+                    !crewFormOpen && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setCrewStrip(null);
+                          setCrewFormOpen(true);
+                        }}
+                        className="gk-focus h-9 rounded-[8px] border border-[var(--primary)] bg-[var(--card)] px-3 text-[12.5px] font-bold text-[var(--ink)]"
+                      >
+                        Corregir tripulación
+                      </button>
+                    )}
+                  {(detail.trip.status === 'asignado' || detail.trip.status === 'en_curso') && (
+                    <span className="text-[12px] text-[var(--ink-muted)]">
+                      La tripulación de un viaje en curso o asignado se corrige desde Despacho.
+                    </span>
+                  )}
                 </div>
               )}
 
@@ -685,8 +753,28 @@ export function EvidencePanel({ readOnly = false }: { readOnly?: boolean }) {
                 </div>
               </div>
 
+              {!readOnly &&
+                crewFormOpen &&
+                detail.trip.status === 'cerrado' &&
+                detail.eligibility.canCorrectCrew && (
+                  <CrewCorrectionForm
+                    detail={detail}
+                    onCancel={() => setCrewFormOpen(false)}
+                    onSaved={(nextOperatorName) =>
+                      handleCrewSaved(
+                        detail.trip.tripId,
+                        detail.crew.operator.fullName,
+                        nextOperatorName,
+                      )
+                    }
+                  />
+                )}
+
               {(detail.crewHistory.length > 0 || detail.trip.status === 'cerrado') && (
-                <div className="rounded-[8px] border border-[var(--border)] bg-[var(--surface)] p-3 text-[12.5px]">
+                <div
+                  data-testid="crew-history-list"
+                  className="rounded-[8px] border border-[var(--border)] bg-[var(--surface)] p-3 text-[12.5px]"
+                >
                   <div className="font-semibold">Historial de correcciones</div>
                   {detail.crewHistory.length === 0 ? (
                     <div className="text-[var(--ink-muted)]">Sin correcciones de tripulación.</div>

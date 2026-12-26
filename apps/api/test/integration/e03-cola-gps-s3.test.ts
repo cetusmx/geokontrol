@@ -457,7 +457,7 @@ describe.skipIf(!TEST_DB_URL)(
       await env?.close();
     }, 30_000);
 
-    it('rejects invalid batches, roles/version/size, closeSignals and array limits without mutating telemetry', async () => {
+    it('rejects invalid batches, roles/version/size, malformed closeSignals and array limits without mutating telemetry', async () => {
       currentNow = new Date('2026-12-25T12:00:00.000Z');
       const before = await pool.query<{ count: string }>(
         `SELECT count(*)::text AS count FROM telemetry_points`,
@@ -514,7 +514,11 @@ describe.skipIf(!TEST_DB_URL)(
       });
       expect(closeSignal.statusCode).toBe(400);
       expect(closeSignal.json().code).toBe(ERROR_CODES.VALIDATION_ERROR);
-      expect(closeSignal.json().fields).toHaveProperty('closeSignals');
+      expect(
+        Object.keys(closeSignal.json().fields as Record<string, string[]>).some((key) =>
+          key.startsWith('closeSignals'),
+        ),
+      ).toBe(true);
 
       const oldVersion = await sync(deviceActive.token, {
         deviceNow: currentNow.toISOString(),

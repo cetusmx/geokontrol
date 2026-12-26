@@ -1941,7 +1941,9 @@ describe.skipIf(!TEST_DB_URL)('PostgreSQL 18 integration & concurrency suite —
     expect(unitImmutable.statusCode).toBe(409);
     expect(unitImmutable.json().code).toBe('TRIP_UNIT_IMMUTABLE');
 
-    // El cierre es de E05: aquí se simula el estado para comprobar el rechazo.
+    // E03-S5: la extensión aditiva permite corregir tripulación de un viaje
+    // cerrado mientras el veredicto de E05 no esté congelado (aquí no hay fila
+    // en trip_verdicts) y registra el motivo.
     await pool.query(`UPDATE trips SET status = 'cerrado', closed_at = now() WHERE id = $1`, [
       crewTrip.trip.id,
     ]);
@@ -1949,10 +1951,23 @@ describe.skipIf(!TEST_DB_URL)('PostgreSQL 18 integration & concurrency suite —
       method: 'PATCH',
       url: `/api/v1/dispatch/trips/${crewTrip.trip.id}/crew`,
       cookies: auth,
-      payload: { operatorId: operatorCrew },
+      payload: {
+        operatorId: replacementOperator,
+        assistantIds: [assistant],
+        reason: 'Corrección posterior al cierre',
+      },
     });
-    expect(closedCrew.statusCode).toBe(409);
-    expect(closedCrew.json().code).toBe('TRIP_NOT_EDITABLE_IN_STATUS');
+    expect(closedCrew.statusCode, JSON.stringify(closedCrew.json())).toBe(200);
+    const closedDetail = closedCrew.json() as {
+      crew: { operator: { id: string }; assistants: Array<{ assistantId: string }> };
+      auditEvents: Array<{ eventType: string; payload: Record<string, unknown> }>;
+    };
+    expect(closedDetail.crew.operator.id).toBe(replacementOperator);
+    expect(closedDetail.crew.assistants.map((row) => row.assistantId)).toEqual([assistant]);
+    expect(
+      closedDetail.auditEvents.filter((event) => event.eventType === 'crew_corrected').at(-1)
+        ?.payload,
+    ).toMatchObject({ reason: 'Corrección posterior al cierre' });
 
     // ---- E02-REQ-43: el pedido en cancelación solicitada llega al tablero ----
     const cancelOrders = [

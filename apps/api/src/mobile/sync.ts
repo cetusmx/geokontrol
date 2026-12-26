@@ -1,6 +1,7 @@
 import {
   AppError,
   ERROR_CODES,
+  type CloseSignalSyncResult,
   type DiscardAckResult,
   type EventSyncResult,
   type PointSyncResult,
@@ -23,6 +24,10 @@ import {
 import { buildRouteSheet, tripStateFromSheet } from './sheet.js';
 import { parsePointSlots, processPhonePoint } from './points.js';
 import { parseDiscardAckSlots, processDiscardAck } from './discards.js';
+import {
+  parseCloseSignalSlots,
+  processCloseSignal,
+} from './close-signals.js';
 import {
   runTelemetryPostCommitEffects,
   type TelemetryPostCommitLogger,
@@ -51,19 +56,10 @@ export async function processSyncRequest(params: ProcessSyncParams): Promise<Syn
       deviceNow: [message],
     });
   }
-  if (body.closeSignals.length > 0) {
-    throw new AppError(
-      400,
-      ERROR_CODES.VALIDATION_ERROR,
-      'Las señales de cierre de este lote pertenecen a E03-S5.',
-      {
-        closeSignals: ['Las señales de cierre pertenecen a E03-S5.'],
-      },
-    );
-  }
   const eventSlots = parseEventSlots(body.events);
   const signatureCandidates = parseSignatureCandidates(body.signatures);
   const pointSlots = parsePointSlots(body.points);
+  const closeSignalSlots = parseCloseSignalSlots(body.closeSignals);
   const discardAckSlots = parseDiscardAckSlots(body.discardAcks);
 
   // El contacto y el último conteo conocido se registran al recibir el lote;
@@ -181,6 +177,34 @@ export async function processSyncRequest(params: ProcessSyncParams): Promise<Syn
     }
   }
 
+  const closeSignalResults: CloseSignalSyncResult[] = [];
+  for (const input of closeSignalSlots) {
+    try {
+      const result = await withTransaction(pool, (client) =>
+        processCloseSignal(client, { device, clock, input }),
+      );
+      closeSignalResults.push(result);
+    } catch (error) {
+      if (error instanceof SyncItemError) {
+        closeSignalResults.push({
+          id: input.id,
+          status: 'error',
+          duplicate: false,
+          reasonCode: null,
+          message: error.message,
+          alertId: null,
+          alertOpened: null,
+          capturedAt: null,
+          deviceCapturedAt: null,
+          clockOffsetMs: null,
+          code: error.code,
+        });
+        continue;
+      }
+      throw error;
+    }
+  }
+
   const discardAckResults: DiscardAckResult[] = [];
   for (const input of discardAckSlots) {
     try {
@@ -241,7 +265,7 @@ export async function processSyncRequest(params: ProcessSyncParams): Promise<Syn
     results: {
       events: eventResults,
       points: pointResults,
-      closeSignals: [],
+      closeSignals: closeSignalResults,
       discardAcks: discardAckResults,
     },
   };

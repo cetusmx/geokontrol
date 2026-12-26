@@ -656,7 +656,12 @@ export const api = {
 
   updateTripCrew(
     id: string,
-    body: { operatorId: string; assistantIds?: string[]; unitId?: string },
+    body: {
+      operatorId: string;
+      assistantIds?: string[];
+      unitId?: string | null;
+      reason?: string | null;
+    },
   ): Promise<TripDetail> {
     return requestJson<TripDetail>(`/dispatch/trips/${id}/crew`, {
       method: 'PATCH',

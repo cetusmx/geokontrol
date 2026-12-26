@@ -259,6 +259,7 @@ export async function tripRoutes(
         operatorId: request.body.operatorId.toLowerCase(),
         assistantIds: (request.body.assistantIds ?? []).map((id) => id.toLowerCase()),
         unitId: request.body.unitId?.toLowerCase(),
+        reason: request.body.reason ?? null,
       });
     },
   );

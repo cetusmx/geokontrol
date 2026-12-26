@@ -1425,12 +1425,42 @@ export const UpdateTripStopsRequestSchema = z.object({
 });
 export type UpdateTripStopsRequest = z.infer<typeof UpdateTripStopsRequestSchema>;
 
+export const CREW_CORRECTION_REASON_MAX = 500;
+
+/** Motivo opcional de la corrección: se recorta; vacío equivale a sin motivo. */
+const CrewCorrectionReasonSchema = z
+  .union([z.string(), z.null()])
+  .optional()
+  .transform((value) => {
+    if (value === null || value === undefined) return null;
+    const trimmed = value.trim();
+    return trimmed.length === 0 ? null : trimmed;
+  })
+  .refine((value) => value === null || value.length <= CREW_CORRECTION_REASON_MAX, {
+    message: `El motivo no puede exceder ${CREW_CORRECTION_REASON_MAX} caracteres.`,
+  });
+
 /** Corrección de personas: la unidad viaja solo para detectar el intento (INV-19). */
-export const UpdateTripCrewRequestSchema = z.object({
-  operatorId: z.string().uuid('Selecciona el operador.'),
-  assistantIds: z.array(z.string().uuid('assistantId inválido.')).optional(),
-  unitId: z.string().uuid('unitId inválido.').optional(),
-});
+export const UpdateTripCrewRequestSchema = z
+  .object({
+    operatorId: z.string().uuid('Selecciona el operador.'),
+    assistantIds: z
+      .array(z.string().uuid('assistantId inválido.'))
+      .max(5, 'Un viaje lleva como máximo 5 ayudantes.')
+      .optional(),
+    unitId: z.string().uuid('unitId inválido.').nullable().optional(),
+    reason: CrewCorrectionReasonSchema,
+  })
+  .superRefine((value, ctx) => {
+    const ids = (value.assistantIds ?? []).map((id) => id.toLowerCase());
+    if (new Set(ids).size !== ids.length) {
+      ctx.addIssue({
+        code: 'custom',
+        path: ['assistantIds'],
+        message: 'Un ayudante no puede ir dos veces en el mismo viaje.',
+      });
+    }
+  });
 export type UpdateTripCrewRequest = z.infer<typeof UpdateTripCrewRequestSchema>;
 
 /** Salida manual con hora real opcional; sin ella se usa el reloj del backend. */

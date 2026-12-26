@@ -2447,7 +2447,84 @@ export interface UpdateTripCrewOptions {
   actorId: string;
   operatorId: string;
   assistantIds: string[];
-  unitId?: string;
+  unitId?: string | null;
+  reason?: string | null;
+}
+
+export interface CrewCorrectionStateError {
+  statusCode: number;
+  code: string;
+  message: string;
+}
+
+/**
+ * Regla de estado de la corrección de tripulación (E02 + extensión aditiva
+ * E03-S5): abierto conserva E02; `cerrado` solo antes de congelar el veredicto
+ * de E05; `cancelado` no admite corrección (E03-REQ-94, 97, 98).
+ */
+export function crewCorrectionStateError(
+  status: string,
+  verdictFrozen: boolean,
+): CrewCorrectionStateError | null {
+  if (status === 'asignado' || status === 'en_curso') return null;
+  if (status === 'cerrado') {
+    if (verdictFrozen) {
+      return {
+        statusCode: 409,
+        code: ERROR_CODES.TRIP_VERDICT_FROZEN,
+        message: 'El veredicto ya está congelado; la corrección de tripulación no está disponible.',
+      };
+    }
+    return null;
+  }
+  return {
+    statusCode: 409,
+    code: ERROR_CODES.TRIP_NOT_EDITABLE_IN_STATUS,
+    message: 'El viaje ya no admite corrección de tripulación.',
+  };
+}
+
+/** La unidad se corrige nunca; no depende del estado del viaje (INV-19). */
+export function crewCorrectionUnitError(
+  tripUnitId: string,
+  requestedUnitId: string | null | undefined,
+): AppError | null {
+  if (!requestedUnitId) return null;
+  if (requestedUnitId.toLowerCase() === tripUnitId.toLowerCase()) return null;
+  return new AppError(
+    409,
+    ERROR_CODES.TRIP_UNIT_IMMUTABLE,
+    'La unidad del viaje no se puede cambiar.',
+    { unitId: ['Corrige el operador o los ayudantes; la unidad queda como está.'] },
+  );
+}
+
+export function buildCrewCorrectionPayload(options: {
+  tripNumber: number;
+  unitCode: string;
+  previousOperator: { id: string; fullName: string };
+  previousAssistants: Array<{ id: string; fullName: string }>;
+  nextOperator: { id: string; fullName: string };
+  nextAssistants: Array<{ id: string; fullName: string }>;
+  reason: string | null;
+}): Record<string, unknown> {
+  return {
+    tripNumber: options.tripNumber,
+    unitCode: options.unitCode,
+    previous: {
+      operatorId: options.previousOperator.id,
+      operatorFullName: options.previousOperator.fullName,
+      assistantIds: options.previousAssistants.map((assistant) => assistant.id),
+      assistantNames: options.previousAssistants.map((assistant) => assistant.fullName),
+    },
+    next: {
+      operatorId: options.nextOperator.id,
+      operatorFullName: options.nextOperator.fullName,
+      assistantIds: options.nextAssistants.map((assistant) => assistant.id),
+      assistantNames: options.nextAssistants.map((assistant) => assistant.fullName),
+    },
+    reason: options.reason,
+  };
 }
 
 /** La persona se corrige; la unidad del viaje nunca cambia (AD-28). */
@@ -2457,20 +2534,23 @@ export async function updateTripCrew(
 ): Promise<TripDetail> {
   await withTransaction(pool, async (client) => {
     const trip = await loadTripRow(client, options.tripId, true);
-    if (trip.status !== 'asignado' && trip.status !== 'en_curso') {
-      throw new AppError(
-        409,
-        ERROR_CODES.TRIP_NOT_EDITABLE_IN_STATUS,
-        'El viaje ya no admite corrección de tripulación.',
+    const unitError = crewCorrectionUnitError(trip.unit_id, options.unitId);
+    if (unitError) throw unitError;
+
+    let verdictFrozen = false;
+    if (trip.status === 'cerrado') {
+      const verdict = await client.query<{ frozen_at: Date | string | null }>(
+        `SELECT frozen_at
+           FROM trip_verdicts
+          WHERE trip_id = $1
+          FOR SHARE`,
+        [trip.id],
       );
+      verdictFrozen = verdict.rows[0]?.frozen_at !== null && verdict.rows[0]?.frozen_at !== undefined;
     }
-    if (options.unitId && options.unitId.toLowerCase() !== trip.unit_id.toLowerCase()) {
-      throw new AppError(
-        409,
-        ERROR_CODES.TRIP_UNIT_IMMUTABLE,
-        'La unidad del viaje no se puede cambiar.',
-        { unitId: ['Corrige el operador o los ayudantes; la unidad queda como está.'] },
-      );
+    const stateError = crewCorrectionStateError(trip.status, verdictFrozen);
+    if (stateError) {
+      throw new AppError(stateError.statusCode, stateError.code, stateError.message);
     }
 
     const operatorRes = await client.query<{ id: string; full_name: string }>(
@@ -2484,25 +2564,28 @@ export async function updateTripCrew(
       });
     }
 
-    // El operador de otro viaje abierto se rechaza: la corrección no tiene
-    // confirmación en línea y duplicarlo dejaría a un chofer en dos viajes
-    // (E02-REQ-26, E02-REQ-40).
-    const operatorBusy = await findOpenTrip(
-      client,
-      'operator_id',
-      options.operatorId,
-      options.tripId,
-    );
-    if (operatorBusy) {
-      throw new AppError(
-        409,
-        ERROR_CODES.TRIP_OPERATOR_BUSY,
-        `${operator.full_name} ya va en otro viaje abierto.`,
-        {
-          operatorName: [operator.full_name],
-          conflictTripNumber: [formatTripFolio(Number(operatorBusy.trip_number))],
-        },
+    // El operador de otro viaje abierto se rechaza en viajes abiertos: la
+    // corrección no tiene confirmación en línea y duplicarlo dejaría a un chofer
+    // en dos viajes (E02-REQ-26, E02-REQ-40). Un viaje ya ocurrido (`cerrado`)
+    // no lo bloquea: la persona pudo salir después en otro viaje (ADR OQ-6).
+    if (trip.status !== 'cerrado') {
+      const operatorBusy = await findOpenTrip(
+        client,
+        'operator_id',
+        options.operatorId,
+        options.tripId,
       );
+      if (operatorBusy) {
+        throw new AppError(
+          409,
+          ERROR_CODES.TRIP_OPERATOR_BUSY,
+          `${operator.full_name} ya va en otro viaje abierto.`,
+          {
+            operatorName: [operator.full_name],
+            conflictTripNumber: [formatTripFolio(Number(operatorBusy.trip_number))],
+          },
+        );
+      }
     }
 
     const assistants = await loadAssistantsForSave(client, options.assistantIds);
@@ -2514,6 +2597,7 @@ export async function updateTripCrew(
        ORDER BY ta.position ASC`,
       [options.tripId],
     );
+    const reason = options.reason?.trim() || null;
 
     await client.query('DELETE FROM trip_assistants WHERE trip_id = $1', [options.tripId]);
     for (const [index, assistant] of assistants.entries()) {
@@ -2536,22 +2620,24 @@ export async function updateTripCrew(
     await insertDispatchEvent(client, {
       tripId: options.tripId,
       eventType: 'crew_corrected',
-      payload: {
+      payload: buildCrewCorrectionPayload({
         tripNumber: Number(trip.trip_number),
         unitCode: trip.unit_code,
-        previous: {
-          operatorId: trip.operator_id,
-          operatorFullName: trip.operator_full_name,
-          assistantIds: previousRes.rows.map((row) => row.assistant_id),
-          assistantNames: previousRes.rows.map((row) => row.full_name),
+        previousOperator: {
+          id: trip.operator_id,
+          fullName: trip.operator_full_name,
         },
-        next: {
-          operatorId: operator.id,
-          operatorFullName: operator.full_name,
-          assistantIds: assistants.map((assistant) => assistant.id),
-          assistantNames: assistants.map((assistant) => assistant.fullName),
-        },
-      },
+        previousAssistants: previousRes.rows.map((row) => ({
+          id: row.assistant_id,
+          fullName: row.full_name,
+        })),
+        nextOperator: { id: operator.id, fullName: operator.full_name },
+        nextAssistants: assistants.map((assistant) => ({
+          id: assistant.id,
+          fullName: assistant.fullName,
+        })),
+        reason,
+      }),
       authorId: options.actorId,
     });
   });

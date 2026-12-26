@@ -525,3 +525,11 @@
 - source_plan: `_bmad-output/initiative-geokontrol/tickets/epic-entrega-firmada/tickets/story-mostrador-uj-1a-y-consulta-de-evidencia-plan.md`
   summary: Endurecer validación estructural de imágenes (más allá de la firma mágica), añadir timeout/abort a subida y captura, servir fotos con blob URL/thumbnails y refrescar elegibles tras rechazos 409.
   evidence: El contrato exige firma mágica JPEG/PNG/WebP, que la implementación ya valida, pero no decode de dimensiones/chunks ni límites de espera; la caché por `photoId` evita descargas repetidas y el resto son endurecimientos de UX/rendimiento no bloqueantes.
+
+- source_plan: `_bmad-output/initiative-geokontrol/tickets/epic-entrega-firmada/tickets/story-cierre-sugerido-del-operador-y-correccion-de-tripulacion-ya-ocurrida-plan.md`
+  summary: Prueba de humo en dispositivo Android real de la acción de cierre sugerido (confirmación en línea, encolado sin red, sincronización y resultado) y de la conservación de cola/hoja tras `426 APP_UPDATE_REQUIRED`; la suite local cubre el componente, la lógica de cola y `syncDeliveryQueue` con SQLite encapsulado.
+  evidence: El contrato exige operación real sin señal y confirmación explícita que no cierra el viaje; las pruebas de `apps/mobile` no pueden validar el binario Android, la red física ni el evento de actualización en tienda.
+
+- source_plan: `_bmad-output/initiative-geokontrol/tickets/epic-entrega-firmada/tickets/story-cierre-sugerido-del-operador-y-correccion-de-tripulacion-ya-ocurrida-plan.md`
+  summary: Añadir una prueba de montaje de `MobileApp` que ejercite el flujo completo de cierre sugerido (guardar en cola, refrescar contadores, sincronizar y mostrar el resultado terminal desde `local_meta` en hoja y cola).
+  evidence: Hoy se prueban por separado `enqueueCloseSignalLocally`, `syncDeliveryQueue`, `CloseSignalPanel` y `RouteSheetScreen`; el cableado de estado de `MobileApp` con `refreshLocal`/`runSync` no tiene montaje interactivo, igual que el montaje general ya diferido para E03-S3.

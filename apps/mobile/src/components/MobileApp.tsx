@@ -10,7 +10,12 @@ import {
   View,
 } from 'react-native';
 import NetInfo from '@react-native-community/netinfo';
-import type { MobileStop, MobileStopOrder, SignatureInput } from '@geokontrol/core';
+import type {
+  CloseSignalSyncResult,
+  MobileStop,
+  MobileStopOrder,
+  SignatureInput,
+} from '@geokontrol/core';
 import { MobileApiClient, currentMobileAppInfo } from '../api/client';
 import { createExpoSqliteAdapter } from '../storage/expoSqliteAdapter';
 import { LocalQueueDb, type QueueCounts, type QueueItemRow, type StorageUsage } from '../storage/localDb';
@@ -40,6 +45,10 @@ import {
   type GpsProvider,
 } from '../logic/gps';
 import { createExpoGpsProvider } from '../location/expoGpsProvider';
+import {
+  enqueueCloseSignalLocally,
+  loadCloseSignalResult,
+} from '../logic/closeSignal';
 import { colors } from '../ui/theme';
 import { PairingScreen } from './PairingScreen';
 import { RouteSheetScreen, type OrderDeliveryEventStatus } from './RouteSheetScreen';
@@ -120,6 +129,9 @@ export function MobileApp({
   const [items, setItems] = useState<QueueItemRow[]>([]);
   const [bootError, setBootError] = useState<string | null>(null);
   const [orderEvents, setOrderEvents] = useState<Record<string, LocalOrderEventState>>({});
+  const [closeSignalResults, setCloseSignalResults] = useState<
+    Record<string, CloseSignalSyncResult | null>
+  >({});
   const [captureTarget, setCaptureTarget] = useState<{
     stop: MobileStop;
     order: MobileStopOrder;
@@ -159,7 +171,7 @@ export function MobileApp({
   }, [onlineProp]);
 
   const refreshLocal = useCallback(
-    async (database: LocalQueueDb) => {
+    async (database: LocalQueueDb, tripIdOverride?: string | null) => {
       const [nextCounts, nextStorage, nextItems, nextSignatures] = await Promise.all([
         database.getQueueCounts(),
         database.getStorageUsage(),
@@ -169,6 +181,15 @@ export function MobileApp({
       setCounts(nextCounts);
       setStorage(nextStorage);
       setItems(nextItems);
+      const resultTripId = tripIdOverride ?? routeSheetRef.current?.trip.id ?? null;
+      if (resultTripId) {
+        const signalResult = await loadCloseSignalResult(database, resultTripId);
+        setCloseSignalResults((prev) =>
+          prev[resultTripId] === signalResult
+            ? prev
+            : { ...prev, [resultTripId]: signalResult },
+        );
+      }
       const signatures = new Map<string, SignatureInput>();
       for (const row of nextSignatures) {
         try {
@@ -301,7 +322,7 @@ export function MobileApp({
               return next;
             });
           }
-          await refreshLocal(database);
+          await refreshLocal(database, tripState?.tripId ?? routeSheetRef.current?.trip.id);
           if (!result.revoked && !result.updateRequired) {
             if (result.transientFailure || result.offline) {
               backoffAttemptsRef.current += 1;
@@ -364,7 +385,7 @@ export function MobileApp({
       setOutcome(result);
       const credentialAvailable = Boolean(await store.getCredential());
       setHasCredential(credentialAvailable);
-      await refreshLocal(database);
+      await refreshLocal(database, result.routeSheet?.trip.id);
       if (result.revoked) {
         setHasCredential(false);
         setScreen('revoked');
@@ -515,7 +536,7 @@ export function MobileApp({
         code,
       );
       setHasCredential(true);
-      await refreshLocal(db);
+      await refreshLocal(db, result.routeSheet.trip.id);
       setOutcome({
         routeSheet: result.routeSheet,
         sheetRevision: result.sheetRevision,
@@ -586,6 +607,41 @@ export function MobileApp({
     },
     [captureTarget, db, online, outcome, refreshLocal, runSync],
   );
+
+  const handleSignalClose = useCallback(async (): Promise<{
+    saved: boolean;
+    errorMessage?: string;
+  }> => {
+    if (!db) {
+      return { saved: false, errorMessage: 'Almacenamiento local no disponible.' };
+    }
+    const routeSheet = outcome?.routeSheet;
+    if (!routeSheet) {
+      return { saved: false, errorMessage: 'No hay hoja de ruta publicada.' };
+    }
+    if (routeSheet.trip.status !== 'en_curso' || !routeSheet.canSignalClose) {
+      return { saved: false, errorMessage: 'El viaje no está en curso para señalar el cierre.' };
+    }
+    const current = now ? now() : new Date();
+    const saveResult = await enqueueCloseSignalLocally(db, {
+      tripId: routeSheet.trip.id,
+      unitId: routeSheet.trip.unit.id,
+      now: current,
+    });
+    if (!saveResult.saved) {
+      return {
+        saved: false,
+        errorMessage:
+          saveResult.reason === 'sqlite_full'
+            ? 'Sin espacio en este teléfono. Conserva la hoja y sincroniza o libera espacio antes de guardar la señal.'
+            : 'Sin espacio local para guardar la señal. Sincroniza o libera espacio antes de guardar. No se descartó nada.',
+      };
+    }
+    setStorageErrorMessage(null);
+    await refreshLocal(db, routeSheet.trip.id);
+    if (online) await runSync(db);
+    return { saved: true };
+  }, [db, now, online, outcome, refreshLocal, runSync]);
 
   const handleRetryAll = useCallback(async () => {
     if (!db) return;
@@ -710,6 +766,7 @@ export function MobileApp({
     for (const stop of outcome?.routeSheet?.stops ?? []) {
       for (const order of stop.orders) orderFolios[order.id] = order.erpFolio;
     }
+    const queueTripId = outcome?.routeSheet?.trip.id;
     return (
       <QueueScreen
         online={online}
@@ -722,6 +779,7 @@ export function MobileApp({
         syncing={syncing}
         acks={syncAcks}
         orderFolios={orderFolios}
+        closeSignalResult={queueTripId ? closeSignalResults[queueTripId] ?? null : null}
       />
     );
   }
@@ -809,6 +867,19 @@ export function MobileApp({
         </View>
       );
     }
+    const currentTripId = outcome.routeSheet.trip.id;
+    const pendingCloseSignalRow = items.find(
+      (item) => item.kind === 'close_signal' && item.tripId === currentTripId,
+    );
+    const closeSignalPending = pendingCloseSignalRow
+      ? {
+          id: pendingCloseSignalRow.id,
+          capturedAt: pendingCloseSignalRow.capturedAt,
+          status: pendingCloseSignalRow.status,
+          errorMessage: pendingCloseSignalRow.errorMessage,
+          errorCode: pendingCloseSignalRow.errorCode,
+        }
+      : null;
     return (
       <View style={styles.flex}>
         <RouteSheetScreen
@@ -826,6 +897,10 @@ export function MobileApp({
           gpsLastHasFix={gpsSnapshot.lastHasFix}
           gpsStorageBlocked={gpsSnapshot.storageBlocked}
           onOpenGpsSettings={openGpsSettings}
+          closeSignalPending={closeSignalPending}
+          closeSignalResult={closeSignalResults[currentTripId] ?? null}
+          onSignalClose={handleSignalClose}
+          onRetryCloseSignal={(id) => void handleRetryItem(id)}
           onRetry={() => {
             if (!db) return;
             void (async () => {
