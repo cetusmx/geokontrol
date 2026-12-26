@@ -5,22 +5,41 @@ import type { SqliteAdapter } from '../src/storage/sqliteAdapter.js';
 export function createNodeSqliteAdapter(
   database: DatabaseSync = new DatabaseSync(':memory:'),
   options: { failOnQueueInsert?: () => boolean } = {},
-): SqliteAdapter & { database: DatabaseSync; setFailOnQueueInsert: (value: boolean) => void } {
+): SqliteAdapter & {
+  database: DatabaseSync;
+  setFailOnQueueInsert: (value: boolean) => void;
+  setFailOnQueueInsertAfter: (count: number | null) => void;
+} {
   let failInsert = false;
+  let failAfter: number | null = null;
+  let queueInsertAttempts = 0;
   if (options.failOnQueueInsert) failInsert = options.failOnQueueInsert();
   return {
     database,
     setFailOnQueueInsert(value: boolean) {
       failInsert = value;
     },
+    setFailOnQueueInsertAfter(count: number | null) {
+      failAfter = count;
+      queueInsertAttempts = 0;
+    },
     async execAsync(sql: string) {
       database.exec(sql);
     },
     async runAsync(sql: string, params: unknown[] = []) {
-      if (failInsert && /INSERT\s+INTO\s+queue_items/i.test(sql)) {
-        const error = new Error('SQLITE_FULL: database or disk is full');
-        (error as Error & { code?: string }).code = 'SQLITE_FULL';
-        throw error;
+      if (/INSERT\s+INTO\s+queue_items/i.test(sql)) {
+        if (failAfter !== null) {
+          if (queueInsertAttempts >= failAfter) {
+            const error = new Error('SQLITE_FULL: database or disk is full');
+            (error as Error & { code?: string }).code = 'SQLITE_FULL';
+            throw error;
+          }
+          queueInsertAttempts += 1;
+        } else if (failInsert) {
+          const error = new Error('SQLITE_FULL: database or disk is full');
+          (error as Error & { code?: string }).code = 'SQLITE_FULL';
+          throw error;
+        }
       }
       const statement = database.prepare(sql);
       const result = statement.run(...(params as never[]));

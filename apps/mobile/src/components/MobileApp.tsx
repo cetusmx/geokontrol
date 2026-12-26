@@ -105,6 +105,8 @@ export function MobileApp({
   } | null>(null);
   const [eventOrderIds, setEventOrderIds] = useState<string[]>([]);
   const [syncing, setSyncing] = useState(false);
+  const [syncErrorMessage, setSyncErrorMessage] = useState<string | null>(null);
+  const syncPromiseRef = useRef<Promise<void> | null>(null);
   const previousOnlineRef = useRef(onlineProp ?? true);
 
   useEffect(() => {
@@ -173,49 +175,81 @@ export function MobileApp({
 
   const runSync = useCallback(
     async (databaseArg?: LocalQueueDb) => {
+      if (syncPromiseRef.current) return syncPromiseRef.current;
       const database = databaseArg ?? db;
       if (!database) return;
-      setSyncing(true);
-      try {
-        const result = await syncDeliveryQueue({
-          db: database,
-          api,
-          secureStore,
-          now,
-          online,
-        });
-        if (result.revoked) {
-          await markDeviceRevoked({ db: database, secureStore });
-          setScreen('revoked');
-        } else if (result.updateRequired) {
-          setOutcome((prev) =>
-            prev ? { ...prev, updateRequired: result.updateRequired } : prev,
-          );
-        }
-        if (result.attempted > 0) {
-          setOrderEvents((prev) => {
-            const next = { ...prev };
-            for (const orderId of Object.keys(next)) {
-              const state = next[orderId]!;
-              const itemResult = result.resultsById[state.event.id];
-              if (!itemResult) continue;
-              if (itemResult.status === 'sincronizado') {
-                next[orderId] = { ...state, status: 'sincronizado', errorMessage: null };
-              } else {
-                next[orderId] = {
-                  ...state,
-                  status: 'error',
-                  errorMessage: itemResult.message ?? 'Error de sincronización.',
-                };
-              }
-            }
-            return next;
+      const task = (async () => {
+        setSyncing(true);
+        try {
+          const result = await syncDeliveryQueue({
+            db: database,
+            api,
+            secureStore,
+            now,
+            online,
           });
+          setSyncErrorMessage(result.errorMessage);
+          if (result.revoked) {
+            await markDeviceRevoked({ db: database, secureStore });
+            setScreen('revoked');
+          } else if (result.updateRequired) {
+            setOutcome((prev) =>
+              prev ? { ...prev, updateRequired: result.updateRequired } : prev,
+            );
+          }
+          const tripState = result.response?.tripState;
+          if (tripState) {
+            setOutcome((prev) =>
+              prev?.routeSheet
+                ? {
+                    ...prev,
+                    sheetRevision: result.response?.sheetRevision ?? prev.sheetRevision,
+                    routeSheet: {
+                      ...prev.routeSheet,
+                      sheetState: tripState.sheetState,
+                      canCaptureDeliveries: tripState.canCaptureDeliveries,
+                      canCaptureGps: tripState.canCaptureGps,
+                      canSignalClose: tripState.canSignalClose,
+                      trip: {
+                        ...prev.routeSheet.trip,
+                        status: tripState.status,
+                        operator: tripState.operator,
+                      },
+                    },
+                  }
+                : prev,
+            );
+          }
+          if (result.attempted > 0) {
+            setOrderEvents((prev) => {
+              const next = { ...prev };
+              for (const orderId of Object.keys(next)) {
+                const state = next[orderId]!;
+                const itemResult = result.resultsById[state.event.id];
+                if (!itemResult) continue;
+                if (itemResult.status === 'sincronizado') {
+                  next[orderId] = { ...state, status: 'sincronizado', errorMessage: null };
+                } else {
+                  next[orderId] = {
+                    ...state,
+                    status: 'error',
+                    errorMessage: itemResult.message ?? 'Error de sincronización.',
+                  };
+                }
+              }
+              return next;
+            });
+          }
+          await refreshLocal(database);
+        } finally {
+          setSyncing(false);
         }
-        await refreshLocal(database);
-      } finally {
-        setSyncing(false);
-      }
+      })();
+      const guarded = task.finally(() => {
+        syncPromiseRef.current = null;
+      });
+      syncPromiseRef.current = guarded;
+      return guarded;
     },
     [api, db, now, online, refreshLocal, secureStore],
   );
@@ -537,6 +571,25 @@ export function MobileApp({
     const views = eventOrderIds
       .map((orderId) => orderEvents[orderId])
       .filter((state): state is LocalOrderEventState => Boolean(state));
+    const back = () => setScreen(outcome?.routeSheet ? 'sheet' : 'offline-empty');
+    if (views.length === 0) {
+      return (
+        <View style={styles.centered}>
+          <Text style={styles.mutedText}>El evento ya no está disponible en este teléfono.</Text>
+          <Pressable accessibilityRole="button" style={styles.button} onPress={back}>
+            <Text style={styles.buttonText}>Volver a la parada</Text>
+          </Pressable>
+        </View>
+      );
+    }
+    const folioFor = (orderId: string, fallback: string): string => {
+      for (const stop of outcome?.routeSheet?.stops ?? []) {
+        for (const order of stop.orders) {
+          if (order.id === orderId) return order.erpFolio;
+        }
+      }
+      return fallback;
+    };
     return (
       <ScrollView style={styles.screen} contentContainerStyle={styles.eventContent}>
         {views.map((state) => (
@@ -544,12 +597,12 @@ export function MobileApp({
             key={state.event.id}
             view={{
               event: state.event,
-              erpFolio: state.erpFolio,
+              erpFolio: folioFor(state.event.orderId, state.erpFolio),
               signature: state.signature,
               status: state.status,
               errorMessage: state.errorMessage,
             }}
-            onBack={() => setScreen(outcome?.routeSheet ? 'sheet' : 'offline-empty')}
+            onBack={back}
             onRetry={() => void handleRetryItem(state.event.id)}
           />
         ))}
@@ -585,6 +638,7 @@ export function MobileApp({
           storage={storage}
           updateRequired={outcome.updateRequired}
           errorMessage={outcome.errorMessage}
+          syncErrorMessage={syncErrorMessage}
           onRetry={() => {
             if (db) void refreshFromServer(db, secureStore, online);
           }}

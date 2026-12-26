@@ -1,7 +1,11 @@
 import { z } from 'zod';
 import { AnalysisOrderChannelSchema, type AnalysisDeliveryEvent } from './analysis.js';
 import { IsoDateTimeSchema } from './iso-datetime.js';
-import { OrderStatusSchema, TripStatusSchema } from './schemas.js';
+import {
+  OrderStatusSchema,
+  TripStatusSchema,
+  isValidCalendarDate,
+} from './schemas.js';
 
 /**
  * E03 — Entrega firmada: emparejamiento de teléfonos, credencial de dispositivo,
@@ -543,6 +547,7 @@ export const SignatureInputSchema = z
   })
   .superRefine((value, ctx) => {
     let points = 0;
+    let hasMovement = false;
     for (let strokeIndex = 0; strokeIndex < value.strokes.length; strokeIndex += 1) {
       const stroke = value.strokes[strokeIndex]!;
       if (stroke.length === 0) {
@@ -567,6 +572,12 @@ export const SignatureInputSchema = z
             message: 'Las coordenadas de la firma deben estar dentro del viewBox.',
           });
         }
+        if (pointIndex > 0) {
+          const previous = stroke[pointIndex - 1]!;
+          if (previous[0] !== point[0] || previous[1] !== point[1]) {
+            hasMovement = true;
+          }
+        }
       }
     }
     if (points < SIGNATURE_MIN_POINTS) {
@@ -581,6 +592,13 @@ export const SignatureInputSchema = z
         code: 'custom',
         path: ['strokes'],
         message: `La firma admite como máximo ${SIGNATURE_MAX_POINTS} puntos.`,
+      });
+    }
+    if (points >= SIGNATURE_MIN_POINTS && !hasMovement) {
+      ctx.addIssue({
+        code: 'custom',
+        path: ['strokes'],
+        message: 'La firma requiere un trazo con movimiento visible.',
       });
     }
   });
@@ -859,6 +877,7 @@ export const EvidenceTripListQuerySchema = z.object({
   date: z
     .string()
     .regex(/^\d{4}-\d{2}-\d{2}$/, 'Indica una fecha válida.')
+    .refine(isValidCalendarDate, 'Indica una fecha válida.')
     .optional(),
   unitId: z.string().uuid('unitId inválido.').optional(),
   channel: DeliveryChannelSchema.optional(),

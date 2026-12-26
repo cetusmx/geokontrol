@@ -4,6 +4,7 @@ import {
   DeliveryEventEvidenceSchema,
   DeliveryEventForAnalysisSchema,
   ERROR_CODES,
+  EvidenceTripListQuerySchema,
   FieldDeliveryEventInputSchema,
   MISSING_ITEMS_NOTE_MAX,
   RECIPIENT_NAME_MAX,
@@ -125,6 +126,18 @@ describe('E03-S2 core delivery contracts', () => {
     expect(
       SignatureInputSchema.safeParse(
         validSignature({
+          strokes: [
+            [
+              [10, 20],
+              [10, 20],
+            ],
+          ],
+        }),
+      ).success,
+    ).toBe(false);
+    expect(
+      SignatureInputSchema.safeParse(
+        validSignature({
           strokes: Array.from({ length: 9 }, () => [
             [1, 1],
             [2, 2],
@@ -220,5 +233,12 @@ describe('E03-S2 core delivery contracts', () => {
     expect(Object.keys(mapped).sort()).toEqual(['channel', 'evidence', 'occurredAt']);
     expect(AnalysisDeliveryEventSchema.parse(mapped)).toEqual(mapped);
     expect(DeliveryEventEvidenceSchema.safeParse({}).success).toBe(false);
+  });
+
+  it('validates calendar dates in evidence filters', () => {
+    expect(EvidenceTripListQuerySchema.safeParse({ date: '2026-12-25' }).success).toBe(true);
+    expect(EvidenceTripListQuerySchema.safeParse({ date: '2026-02-31' }).success).toBe(false);
+    expect(EvidenceTripListQuerySchema.safeParse({ date: '2026-13-01' }).success).toBe(false);
+    expect(EvidenceTripListQuerySchema.safeParse({ date: '25-12-2026' }).success).toBe(false);
   });
 });

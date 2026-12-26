@@ -50,6 +50,7 @@ export interface RouteSheetScreenProps {
   storage: StorageUsage;
   updateRequired: { minVersion: string; minBuild: number } | null;
   errorMessage?: string | null;
+  syncErrorMessage?: string | null;
   onRetry?: () => void;
   onOpenQueue: () => void;
   deliveryEventsByOrder?: Record<string, OrderDeliveryEventStatus>;
@@ -65,6 +66,7 @@ export function RouteSheetScreen({
   storage,
   updateRequired,
   errorMessage,
+  syncErrorMessage,
   onRetry,
   onOpenQueue,
   deliveryEventsByOrder = {},
@@ -87,6 +89,23 @@ export function RouteSheetScreen({
         <View style={[styles.strip, styles.danger]}>
           <Text style={styles.stripText}>
             {`No se pudo actualizar la hoja: ${errorMessage}`}
+          </Text>
+          {onRetry && (
+            <Pressable
+              accessibilityRole="button"
+              style={styles.queueButton}
+              onPress={onRetry}
+            >
+              <Text style={styles.queueButtonText}>Reintentar</Text>
+            </Pressable>
+          )}
+        </View>
+      )}
+
+      {syncErrorMessage && (
+        <View style={[styles.strip, styles.danger]}>
+          <Text style={styles.stripText}>
+            {`No se pudo sincronizar la cola: ${syncErrorMessage}`}
           </Text>
           {onRetry && (
             <Pressable
@@ -211,6 +230,11 @@ export function RouteSheetScreen({
                     {`Teléfono: ${order.contactPhone} · Ventana: ${order.deliveryWindowText}`}
                   </Text>
                   <Text style={styles.orderStatus}>{`Estado del pedido: ${order.status}`}</Text>
+                  {order.status === 'cancelado' && (
+                    <Text style={styles.note}>
+                      Pedido cancelado: no admite evento de entrega.
+                    </Text>
+                  )}
                   {eventState?.status === 'error' && eventState.errorMessage ? (
                     <Text style={styles.errorText}>{eventState.errorMessage}</Text>
                   ) : null}
@@ -224,6 +248,7 @@ export function RouteSheetScreen({
                     </Pressable>
                   ) : null}
                   {!eventState &&
+                  order.status !== 'cancelado' &&
                   routeSheet.canCaptureDeliveries &&
                   stop.stopType === 'entrega' &&
                   onCaptureOrder ? (

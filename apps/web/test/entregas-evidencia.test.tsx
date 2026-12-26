@@ -24,6 +24,7 @@ const EVENT_B = '01950000-0000-7000-8000-000000002302';
 const SIGNATURE_A = '01950000-0000-7000-8000-000000002401';
 const SIGNATURE_B = '01950000-0000-7000-8000-000000002402';
 const ISO = '2026-12-25T17:36:00.000Z';
+let fetchedUrls: string[] = [];
 
 function jsonResponse(body: unknown, status = 200): Response {
   return new Response(JSON.stringify(body), {
@@ -177,6 +178,7 @@ function installFetch(role: Role, options: { forbidden?: boolean; noEvents?: boo
   }
   return vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
     const url = String(input);
+    fetchedUrls.push(url);
     if (url.endsWith('/auth/me')) {
       return jsonResponse({
         user: roleUser(role),
@@ -221,6 +223,7 @@ describe('Entregas · Evidencia de campo (E03-S2 web)', () => {
   beforeEach(() => {
     vi.restoreAllMocks();
     vi.unstubAllEnvs();
+    fetchedUrls = [];
   });
 
   it('shows the read-only evidence table and field event detail for supervisor', async () => {
@@ -229,6 +232,7 @@ describe('Entregas · Evidencia de campo (E03-S2 web)', () => {
     renderAt('/entregas');
     await screen.findByText('Evidencia de entrega');
     await screen.findByText('V-42');
+    expect(screen.getByRole('button', { name: 'V-42' })).toBeInTheDocument();
     expect(screen.getByText('2 de 3')).toBeInTheDocument();
     expect(screen.getAllByText('campo').length).toBeGreaterThan(0);
     expect(screen.queryByRole('button', { name: /editar/i })).not.toBeInTheDocument();
@@ -272,6 +276,36 @@ describe('Entregas · Evidencia de campo (E03-S2 web)', () => {
     expect(screen.queryByText('Capturar en mostrador')).not.toBeInTheDocument();
     expect(screen.queryByRole('button', { name: /editar/i })).not.toBeInTheDocument();
     expect(screen.queryByRole('button', { name: /borrar/i })).not.toBeInTheDocument();
+  });
+
+  it('sends selected filters to the evidence API and clears them', async () => {
+    installFetch('supervisor');
+    const user = userEvent.setup();
+    renderAt('/entregas');
+    await screen.findByText('V-42');
+    fetchedUrls = [];
+    await user.selectOptions(screen.getByLabelText('Canal'), 'campo');
+    await user.selectOptions(screen.getByLabelText('Estado'), 'cerrado');
+    await user.type(screen.getByLabelText('Buscar'), 'ERP-10482');
+    await user.click(screen.getByRole('button', { name: 'Aplicar filtros' }));
+    await waitFor(() => {
+      const filtered = fetchedUrls.find((url) => url.includes('/deliveries/evidence/trips?'));
+      expect(filtered).toBeTruthy();
+      const params = new URL(filtered!, 'http://localhost').searchParams;
+      expect(params.get('channel')).toBe('campo');
+      expect(params.get('status')).toBe('cerrado');
+      expect(params.get('search')).toBe('ERP-10482');
+    });
+    fetchedUrls = [];
+    await user.click(screen.getByRole('button', { name: 'Limpiar filtros' }));
+    await waitFor(() => {
+      const filtered = fetchedUrls.find((url) => url.includes('/deliveries/evidence/trips?'));
+      expect(filtered).toBeTruthy();
+      const params = new URL(filtered!, 'http://localhost').searchParams;
+      expect(params.get('channel')).toBeNull();
+      expect(params.get('status')).toBeNull();
+      expect(params.get('search')).toBeNull();
+    });
   });
 
   it('shows Sin evento de entrega when trips have no synced events and Sin permiso on 403', async () => {

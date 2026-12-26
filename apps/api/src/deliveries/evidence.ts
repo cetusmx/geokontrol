@@ -230,7 +230,7 @@ export async function listEvidenceTrips(
     );
   }
   if (query.search) {
-    const pattern = `%${query.search.replace(/[%_]/g, '\\$&')}%`;
+    const pattern = `%${query.search.replace(/[\\%_]/g, '\\$&')}%`;
     const param = add(pattern);
     conditions.push(`(
       ('V-' || t.trip_number::text) ILIKE ${param}
@@ -269,16 +269,19 @@ export async function listEvidenceTrips(
       [query.cursor],
     );
     const cursor = cursorRow.rows[0];
-    if (cursor) {
-      const opParam = add(cursor.operational_date);
-      const depParam = add(cursor.planned_departure_at);
-      const numParam = add(cursor.trip_number);
-      const idParam = add(cursor.id);
-      listConditions.push(
-        `(t.operational_date, t.planned_departure_at, t.trip_number, t.id)
-           < (${opParam}::date, ${depParam}::timestamptz, ${numParam}::int, ${idParam}::uuid)`,
-      );
+    if (!cursor) {
+      throw new AppError(400, ERROR_CODES.VALIDATION_ERROR, 'cursor inválido.', {
+        cursor: ['El cursor de paginación no existe.'],
+      });
     }
+    const opParam = add(cursor.operational_date);
+    const depParam = add(cursor.planned_departure_at);
+    const numParam = add(cursor.trip_number);
+    const idParam = add(cursor.id);
+    listConditions.push(
+      `(t.operational_date, t.planned_departure_at, t.trip_number, t.id)
+         < (${opParam}::date, ${depParam}::timestamptz, ${numParam}::int, ${idParam}::uuid)`,
+    );
   }
   const limitParam = add(query.limit + 1);
   const rows = await pool.query<TripListRow>(
@@ -440,7 +443,10 @@ async function loadEvidenceStops(
        FROM trip_stops s
        JOIN trip_stop_orders tso ON tso.trip_stop_id = s.id
        JOIN orders o ON o.id = tso.order_id
-       LEFT JOIN delivery_events e ON e.order_id = o.id
+       LEFT JOIN delivery_events e
+         ON e.order_id = o.id
+        AND e.trip_id = s.trip_id
+        AND e.trip_stop_id = s.id
        LEFT JOIN delivery_signatures sig ON sig.id = e.signature_id
        LEFT JOIN delivery_document_photos ph ON ph.id = e.photo_id
        LEFT JOIN users ru ON ru.id = e.recorded_by_user_id

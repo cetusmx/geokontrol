@@ -85,12 +85,21 @@ export function countStrokePoints(strokes: Strokes): number {
 }
 
 export function hasSignatureTrace(strokes: Strokes): boolean {
+  const points = countStrokePoints(strokes);
+  const hasMovement = strokes.some((stroke) =>
+    stroke.some((point, index) => {
+      if (index === 0) return false;
+      const previous = stroke[index - 1]!;
+      return previous[0] !== point[0] || previous[1] !== point[1];
+    }),
+  );
   return (
     strokes.length >= 1 &&
     strokes.length <= 8 &&
     strokes.every((stroke) => stroke.length >= 1) &&
-    countStrokePoints(strokes) >= 2 &&
-    countStrokePoints(strokes) <= 2000
+    points >= 2 &&
+    points <= 2000 &&
+    hasMovement
   );
 }
 

@@ -43,6 +43,7 @@ export function DeliveryCaptureSheet({
     () =>
       stop.orders
         .filter((candidate) => candidate.id !== order.id)
+        .filter((candidate) => candidate.status !== 'cancelado')
         .filter((candidate) => !existingEventOrderIds.includes(candidate.id))
         .map((candidate) => ({ orderId: candidate.id, erpFolio: candidate.erpFolio })),
     [stop.orders, order.id, existingEventOrderIds],
@@ -56,7 +57,12 @@ export function DeliveryCaptureSheet({
   const signatureCaptured = validation.hasSignature;
 
   if (showNoSignature) {
-    return <NoSignatureState onContinue={onCancel} />;
+    return (
+      <NoSignatureState
+        onContinue={onCancel}
+        onBack={() => setShowNoSignature(false)}
+      />
+    );
   }
 
   const updateShared = (

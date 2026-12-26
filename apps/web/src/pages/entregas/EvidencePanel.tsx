@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState, type FormEvent } from 'react';
+import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import {
   formatTripFolio,
@@ -28,11 +28,14 @@ function channelsLabel(trip: EvidenceTripSummary): string {
 
 export function EvidencePanel({ readOnly = false }: { readOnly?: boolean }) {
   const [searchParams, setSearchParams] = useSearchParams();
-  const initialTrip = searchParams.get('trip');
+  const initialTrip = searchParams.get('trip')?.toLowerCase() ?? null;
   const [list, setList] = useState<EvidenceTripListResponse | null>(null);
   const [loading, setLoading] = useState(true);
+  const [loadingMore, setLoadingMore] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [forbidden, setForbidden] = useState(false);
+  const listRequestIdRef = useRef(0);
+  const detailRequestIdRef = useRef(0);
 
   const [search, setSearch] = useState('');
   const [date, setDate] = useState(getTodayInTimezone(APP_TIMEZONE));
@@ -51,13 +54,16 @@ export function EvidencePanel({ readOnly = false }: { readOnly?: boolean }) {
   const [detailError, setDetailError] = useState<string | null>(null);
 
   const loadList = useCallback(async (signal?: AbortSignal) => {
+    const requestId = ++listRequestIdRef.current;
     setLoading(true);
     setError(null);
     setForbidden(false);
     try {
       const response = await api.listEvidenceTrips(applied, { signal });
+      if (requestId !== listRequestIdRef.current) return;
       setList(response);
     } catch (err) {
+      if (requestId !== listRequestIdRef.current) return;
       if (err instanceof DOMException && err.name === 'AbortError') return;
       if (err instanceof ApiError && err.status === 403) {
         setForbidden(true);
@@ -66,7 +72,7 @@ export function EvidencePanel({ readOnly = false }: { readOnly?: boolean }) {
         setError(formatApiError(err, 'No se pudo cargar la evidencia de entrega.'));
       }
     } finally {
-      setLoading(false);
+      if (requestId === listRequestIdRef.current) setLoading(false);
     }
   }, [applied]);
 
@@ -76,17 +82,46 @@ export function EvidencePanel({ readOnly = false }: { readOnly?: boolean }) {
     return () => controller.abort();
   }, [loadList]);
 
+  const loadMore = useCallback(async () => {
+    if (!list?.nextCursor || loadingMore) return;
+    setLoadingMore(true);
+    setError(null);
+    try {
+      const response = await api.listEvidenceTrips({
+        ...applied,
+        cursor: list.nextCursor,
+      });
+      setList((prev) =>
+        prev
+          ? {
+              items: [...prev.items, ...response.items],
+              counts: response.counts,
+              nextCursor: response.nextCursor,
+              serverTime: response.serverTime,
+            }
+          : response,
+      );
+    } catch (err) {
+      setError(formatApiError(err, 'No se pudo cargar la siguiente página de evidencia.'));
+    } finally {
+      setLoadingMore(false);
+    }
+  }, [applied, list?.nextCursor, loadingMore]);
+
   const loadDetail = useCallback(async (tripId: string, signal?: AbortSignal) => {
+    const requestId = ++detailRequestIdRef.current;
     setDetailLoading(true);
     setDetailError(null);
     try {
       const response = await api.getEvidenceTripDetail(tripId, { signal });
+      if (requestId !== detailRequestIdRef.current) return;
       setDetail(response);
     } catch (err) {
+      if (requestId !== detailRequestIdRef.current) return;
       if (err instanceof DOMException && err.name === 'AbortError') return;
       setDetailError(formatApiError(err, 'No se pudo cargar la evidencia del viaje.'));
     } finally {
-      setDetailLoading(false);
+      if (requestId === detailRequestIdRef.current) setDetailLoading(false);
     }
   }, []);
 
@@ -281,7 +316,17 @@ export function EvidencePanel({ readOnly = false }: { readOnly?: boolean }) {
                         }`}
                       >
                         <td className="px-3 py-2 font-mono font-semibold">
-                          {formatTripFolio(trip.tripNumber)}
+                          <button
+                            type="button"
+                            aria-expanded={selected}
+                            className="gk-focus cursor-pointer text-left font-mono font-semibold text-[var(--ink)] underline-offset-2 hover:underline"
+                            onClick={(event) => {
+                              event.stopPropagation();
+                              openTrip(trip.tripId);
+                            }}
+                          >
+                            {formatTripFolio(trip.tripNumber)}
+                          </button>
                         </td>
                         <td className="px-3 py-2">
                           {trip.unit.code}
@@ -298,6 +343,18 @@ export function EvidencePanel({ readOnly = false }: { readOnly?: boolean }) {
                   })}
                 </tbody>
               </table>
+            </div>
+          )}
+          {list.nextCursor && (
+            <div className="flex justify-center border-t border-[var(--border)] p-2.5">
+              <button
+                type="button"
+                disabled={loadingMore}
+                onClick={() => void loadMore()}
+                className="gk-focus h-9 rounded-[8px] border border-[var(--border)] bg-[var(--card)] px-3 text-[12.5px] font-semibold text-[var(--ink)] disabled:opacity-50"
+              >
+                {loadingMore ? 'Cargando más…' : 'Cargar más viajes'}
+              </button>
             </div>
           )}
         </section>

@@ -1,4 +1,6 @@
 import {
+  FieldDeliveryEventInputSchema,
+  SignatureInputSchema,
   SYNC_MAX_EVENTS,
   SYNC_MAX_SIGNATURES,
   type EventSyncResult,
@@ -204,7 +206,7 @@ export async function syncDeliveryQueue(
     return { ...empty, pending: allItems.length };
   }
 
-  const signatureCache = new Map<string, SignatureInput | null>();
+  const signatureCache = new Map<string, SignatureInput | 'invalid' | null>();
   const loadSignature = async (id: string, capturedAtFallback: string) => {
     if (signatureCache.has(id)) return signatureCache.get(id)!;
     const local = await deps.db.getLocalSignature(id);
@@ -214,18 +216,22 @@ export async function syncDeliveryQueue(
     }
     try {
       const payload = JSON.parse(local.payloadJson) as LocalSignaturePayload;
-      const signature: SignatureInput = {
+      const parsed = SignatureInputSchema.safeParse({
         id,
         capturedAt: local.createdAt || capturedAtFallback,
         viewBoxWidth: payload.viewBoxWidth,
         viewBoxHeight: payload.viewBoxHeight,
         strokes: payload.strokes,
-      };
-      signatureCache.set(id, signature);
-      return signature;
+      });
+      if (!parsed.success) {
+        signatureCache.set(id, 'invalid');
+        return 'invalid';
+      }
+      signatureCache.set(id, parsed.data);
+      return parsed.data;
     } catch {
-      signatureCache.set(id, null);
-      return null;
+      signatureCache.set(id, 'invalid');
+      return 'invalid';
     }
   };
 
@@ -234,7 +240,10 @@ export async function syncDeliveryQueue(
   for (const item of pendingEvents) {
     if (selectedEvents.length >= SYNC_MAX_EVENTS) break;
     const payload = parseDeliveryEventPayload(item);
-    if (!payload) {
+    const parsedEvent = payload
+      ? FieldDeliveryEventInputSchema.safeParse(payload)
+      : null;
+    if (!payload || !parsedEvent || !parsedEvent.success) {
       await deps.db.markQueueItemError(item.id, {
         code: 'VALIDATION_ERROR',
         message: 'El evento guardado localmente no es válido.',
@@ -242,9 +251,18 @@ export async function syncDeliveryQueue(
       });
       continue;
     }
-    if (!signaturesById.has(payload.signatureId)) {
+    const eventPayload = parsedEvent.data;
+    if (!signaturesById.has(eventPayload.signatureId)) {
       if (signaturesById.size >= SYNC_MAX_SIGNATURES) break;
-      const signature = await loadSignature(payload.signatureId, payload.occurredAt);
+      const signature = await loadSignature(eventPayload.signatureId, eventPayload.occurredAt);
+      if (signature === 'invalid') {
+        await deps.db.markQueueItemError(item.id, {
+          code: 'SIGNATURE_INVALID',
+          message: 'La firma local del evento no es válida.',
+          attemptedAt: deviceNowIso,
+        });
+        continue;
+      }
       if (!signature) {
         await deps.db.markQueueItemError(item.id, {
           code: 'DELIVERY_SIGNATURE_NOT_FOUND',
@@ -253,9 +271,9 @@ export async function syncDeliveryQueue(
         });
         continue;
       }
-      signaturesById.set(payload.signatureId, signature);
+      signaturesById.set(eventPayload.signatureId, signature);
     }
-    selectedEvents.push({ item, payload });
+    selectedEvents.push({ item, payload: eventPayload });
   }
   if (selectedEvents.length === 0) {
     return { ...empty, pending: (await deps.db.getQueueCounts()).total };

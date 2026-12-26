@@ -1,4 +1,5 @@
 import {
+  AppError,
   ERROR_CODES,
   type EventSyncResult,
   type SyncRequestEnvelope,
@@ -8,6 +9,7 @@ import {
 import type { Pool } from 'pg';
 import { withTransaction } from '../db.js';
 import {
+  MAX_CLOCK_OFFSET_MS,
   parseEventSlots,
   parseSignatureCandidates,
   processFieldDeliveryEvent,
@@ -28,6 +30,28 @@ export interface ProcessSyncParams {
 
 export async function processSyncRequest(params: ProcessSyncParams): Promise<SyncResponse> {
   const { pool, device, body, clock, app } = params;
+  if (Math.abs(clock.clockOffsetMs) > MAX_CLOCK_OFFSET_MS) {
+    const message = 'El reloj del dispositivo está fuera del rango permitido.';
+    throw new AppError(400, ERROR_CODES.VALIDATION_ERROR, message, {
+      deviceNow: [message],
+    });
+  }
+  if (
+    body.points.length > 0 ||
+    body.closeSignals.length > 0 ||
+    body.discardAcks.length > 0
+  ) {
+    throw new AppError(
+      400,
+      ERROR_CODES.VALIDATION_ERROR,
+      'El lote de este endpoint solo procesa firmas y eventos de campo.',
+      {
+        points: body.points.length > 0 ? ['Los puntos GPS pertenecen a E03-S3.'] : [],
+        closeSignals: body.closeSignals.length > 0 ? ['Las señales de cierre pertenecen a E03-S5.'] : [],
+        discardAcks: body.discardAcks.length > 0 ? ['Los acuses de descarte pertenecen a E03-S3.'] : [],
+      },
+    );
+  }
   const eventSlots = parseEventSlots(body.events);
   const signatureCandidates = parseSignatureCandidates(body.signatures);
 
@@ -109,9 +133,13 @@ export async function processSyncRequest(params: ProcessSyncParams): Promise<Syn
       );
       sheetRevision = sheet.sheetRevision;
       tripState = tripStateFromSheet(sheet.routeSheet, sheet.sheetRevision);
-    } catch {
-      tripState = null;
-      sheetRevision = null;
+    } catch (error) {
+      if (error instanceof AppError && error.code === ERROR_CODES.MOBILE_TRIP_NOT_PUBLISHED) {
+        tripState = null;
+        sheetRevision = null;
+      } else {
+        throw error;
+      }
     }
   }
 

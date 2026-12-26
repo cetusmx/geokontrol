@@ -31,8 +31,11 @@ const UUID7_D = '01950000-0000-7000-8000-000000010004';
 const UUID7_E = '01950000-0000-7000-8000-000000010005';
 const UUID7_INVALID = '550e8400-e29b-41d4-a716-446655440000';
 const UUID7_CONCURRENT = '01950000-0000-7000-8000-000000010008';
+const UUID7_K = '01950000-0000-7000-8000-000000010009';
+const UUID7_L = '01950000-0000-7000-8000-000000010010';
 const SIG_ID = '01950000-0000-7000-8000-000000020001';
 const SIG_CONFLICT_ID = '01950000-0000-7000-8000-000000020002';
+const SIG_RACE_ID = '01950000-0000-7000-8000-000000020003';
 
 function signature(id = SIG_ID, overrides: Record<string, unknown> = {}) {
   return {
@@ -112,6 +115,8 @@ describe.skipIf(!TEST_DB_URL)(
     let orderG: string;
     let orderH: string;
     let orderJ: string;
+    let orderK: string;
+    let orderL: string;
 
     let deviceActive: { id: string; token: string };
     let deviceClosed: { id: string; token: string };
@@ -326,6 +331,8 @@ describe.skipIf(!TEST_DB_URL)(
       orderG = await insertOrder('ERP-20488', 'asignado');
       orderH = await insertOrder('ERP-20489', 'cancelado');
       orderJ = await insertOrder('ERP-20490', 'asignado');
+      orderK = await insertOrder('ERP-20491', 'asignado');
+      orderL = await insertOrder('ERP-20492', 'asignado');
 
       const activeStop = await insertStop(tripActive, 1, 'entrega');
       const specialStop = await insertStop(tripActive, 2, 'comida');
@@ -334,6 +341,8 @@ describe.skipIf(!TEST_DB_URL)(
       await attachOrder(activeStop, orderC);
       await attachOrder(activeStop, orderH);
       await attachOrder(activeStop, orderJ);
+      await attachOrder(activeStop, orderK);
+      await attachOrder(activeStop, orderL);
       await attachOrder(specialStop, orderD);
 
       const closedStop = await insertStop(tripClosedFrozen, 1, 'entrega');
@@ -344,6 +353,7 @@ describe.skipIf(!TEST_DB_URL)(
       await attachOrder(assignedStop, orderF);
       await attachOrder(cancelledStop, orderG);
       await attachOrder(otherStop, orderH);
+      await attachOrder(otherStop, orderA);
 
       deviceActive = await pairDevice(tripActive, 'Teléfono Campo 01');
       deviceClosed = await pairDevice(tripClosedFrozen, 'Teléfono Campo 02');
@@ -439,6 +449,30 @@ describe.skipIf(!TEST_DB_URL)(
       expect(tooLarge.statusCode).toBe(413);
       expect(tooLarge.json().code).toBe(ERROR_CODES.PAYLOAD_TOO_LARGE);
 
+      const clockOverflow = await sync(deviceActive.token, {
+        deviceNow: '1970-01-01T00:00:00.000Z',
+        queue: queueFor(1),
+        signatures: [signature()],
+        events: [event(UUID7_A, orderA, { tripId: tripActive })],
+        points: [],
+        closeSignals: [],
+        discardAcks: [],
+      });
+      expect(clockOverflow.statusCode).toBe(400);
+      expect(clockOverflow.json().code).toBe(ERROR_CODES.VALIDATION_ERROR);
+
+      const unsupportedPoints = await sync(deviceActive.token, {
+        deviceNow: currentNow.toISOString(),
+        queue: queueFor(0),
+        signatures: [],
+        events: [],
+        points: [{ id: UUID7_A }],
+        closeSignals: [],
+        discardAcks: [],
+      });
+      expect(unsupportedPoints.statusCode).toBe(400);
+      expect(unsupportedPoints.json().code).toBe(ERROR_CODES.VALIDATION_ERROR);
+
       const noRows = await pool.query(`SELECT id FROM delivery_events`);
       expect(noRows.rows).toEqual([]);
     });
@@ -523,6 +557,41 @@ describe.skipIf(!TEST_DB_URL)(
       expect(rowB.occurred_at.toISOString()).toBe('2026-12-25T11:57:00.000Z');
       expect(rowB.device_occurred_at.toISOString()).toBe('2026-12-25T11:27:00.000Z');
       expect(rowB.missing_items_note).toBeNull();
+
+      const deviceRow = await pool.query<{
+        last_sync_at: Date;
+        last_contact_at: Date;
+        last_queue_count: number;
+        last_queue_pending: number;
+        last_queue_error: number;
+        last_queue_deliveries: number;
+        last_queue_points: number;
+        last_queue_close_signals: number;
+        last_queue_oldest_at: Date;
+        last_queue_reported_at: Date;
+      }>(
+        `SELECT last_sync_at, last_contact_at, last_queue_count, last_queue_pending,
+                last_queue_error, last_queue_deliveries, last_queue_points,
+                last_queue_close_signals, last_queue_oldest_at, last_queue_reported_at
+           FROM mobile_devices WHERE id = $1`,
+        [deviceActive.id],
+      );
+      expect(deviceRow.rows[0]).toMatchObject({
+        last_queue_count: 2,
+        last_queue_pending: 2,
+        last_queue_error: 0,
+        last_queue_deliveries: 2,
+        last_queue_points: 0,
+        last_queue_close_signals: 0,
+      });
+      expect(deviceRow.rows[0]!.last_sync_at.toISOString()).toBe('2026-12-25T12:00:00.000Z');
+      expect(deviceRow.rows[0]!.last_contact_at.toISOString()).toBe('2026-12-25T12:00:00.000Z');
+      expect(deviceRow.rows[0]!.last_queue_reported_at.toISOString()).toBe(
+        '2026-12-25T12:00:00.000Z',
+      );
+      expect(deviceRow.rows[0]!.last_queue_oldest_at.toISOString()).toBe(
+        '2026-12-25T11:26:00.000Z',
+      );
 
       const signatures = await pool.query<{
         id: string;
@@ -626,6 +695,20 @@ describe.skipIf(!TEST_DB_URL)(
       expect(Number(stored.rows[0]!.clock_offset_ms)).toBe(1_800_000);
       expect(stored.rows[0]!.received_at.toISOString()).toBe('2026-12-25T12:00:00.000Z');
       expect(stored.rows[0]!.recipient_name).toBe('Ana Torres');
+
+      const uppercaseRetry = await sync(deviceActive.token, {
+        deviceNow: '2026-12-25T11:40:00.000Z',
+        queue: queueFor(1),
+        signatures: [],
+        events: [event(UUID7_A.toUpperCase(), orderA, { tripId: tripActive })],
+        points: [],
+        closeSignals: [],
+        discardAcks: [],
+      });
+      expect(uppercaseRetry.statusCode).toBe(200);
+      expect((uppercaseRetry.json() as SyncResponse).results.events).toEqual([
+        { id: UUID7_A, status: 'sincronizado', duplicate: true },
+      ]);
 
       const sig = await pool.query<{ captured_at: Date; clock_offset_ms: number; count: string }>(
         `SELECT captured_at, clock_offset_ms, count(*) OVER () AS count
@@ -1021,7 +1104,7 @@ describe.skipIf(!TEST_DB_URL)(
       const listBody = list.json() as EvidenceTripListResponse;
       const summary = listBody.items.find((item) => item.tripId === tripActive)!;
       expect(summary.ordersWithEvidenceCount).toBe(2);
-      expect(summary.deliveryOrderCount).toBe(5);
+      expect(summary.deliveryOrderCount).toBe(7);
       expect(summary.channels).toEqual(['campo']);
       expect(summary.verdict).toBeNull();
       const closedSummary = listBody.items.find((item) => item.tripId === tripClosedFrozen)!;
@@ -1085,6 +1168,17 @@ describe.skipIf(!TEST_DB_URL)(
         cookies: { [SESSION_COOKIE_NAME]: dueno.cookie },
       });
       expect(detailOwner.statusCode).toBe(200);
+
+      const detailOther = await app.inject({
+        method: 'GET',
+        url: `/api/v1/deliveries/evidence/trips/${tripOtherUnit}`,
+        cookies: supervisorCookies(),
+      });
+      expect(detailOther.statusCode).toBe(200);
+      const otherBody = detailOther.json() as EvidenceTripDetail;
+      const otherOrderA = otherBody.stops[0]!.orders.find((order) => order.orderId === orderA)!;
+      expect(otherOrderA.event).toBeNull();
+      expect(otherBody.trip.ordersWithEvidenceCount).toBe(0);
 
       for (const capped of [vendedor, administrador]) {
         const cookies = { [SESSION_COOKIE_NAME]: capped.cookie };
@@ -1153,6 +1247,52 @@ describe.skipIf(!TEST_DB_URL)(
           ) AND column_name = 'empresa_id'`,
       );
       expect(columns.rows).toEqual([]);
+    });
+
+    it('validates evidence filters, calendar dates and cursor pagination', async () => {
+      const invalidDate = await app.inject({
+        method: 'GET',
+        url: '/api/v1/deliveries/evidence/trips?date=2026-02-31',
+        cookies: supervisorCookies(),
+      });
+      expect(invalidDate.statusCode).toBe(400);
+      expect(invalidDate.json().code).toBe(ERROR_CODES.VALIDATION_ERROR);
+
+      const unknownCursor = await app.inject({
+        method: 'GET',
+        url: '/api/v1/deliveries/evidence/trips?date=2026-12-25&cursor=01950000-0000-7000-8000-000000099999',
+        cookies: supervisorCookies(),
+      });
+      expect(unknownCursor.statusCode).toBe(400);
+      expect(unknownCursor.json().code).toBe(ERROR_CODES.VALIDATION_ERROR);
+
+      const filtered = await app.inject({
+        method: 'GET',
+        url: '/api/v1/deliveries/evidence/trips?date=2026-12-25&channel=campo&status=cerrado&search=ERP-20486',
+        cookies: supervisorCookies(),
+      });
+      expect(filtered.statusCode).toBe(200);
+      const filteredBody = filtered.json() as EvidenceTripListResponse;
+      expect(filteredBody.items.map((item) => item.tripId)).toEqual([tripClosedFrozen]);
+
+      const firstPage = await app.inject({
+        method: 'GET',
+        url: '/api/v1/deliveries/evidence/trips?date=2026-12-25&limit=1',
+        cookies: supervisorCookies(),
+      });
+      expect(firstPage.statusCode).toBe(200);
+      const firstBody = firstPage.json() as EvidenceTripListResponse;
+      expect(firstBody.items).toHaveLength(1);
+      expect(firstBody.nextCursor).toBeTruthy();
+      const secondPage = await app.inject({
+        method: 'GET',
+        url: `/api/v1/deliveries/evidence/trips?date=2026-12-25&limit=1&cursor=${firstBody.nextCursor}`,
+        cookies: supervisorCookies(),
+      });
+      expect(secondPage.statusCode).toBe(200);
+      const secondBody = secondPage.json() as EvidenceTripListResponse;
+      expect(secondBody.items).toHaveLength(1);
+      expect(secondBody.items[0]!.tripId).not.toBe(firstBody.items[0]!.tripId);
     });
 
     it('handles concurrent sync of the same UUIDv7 and of two events for one order', async () => {
@@ -1227,6 +1367,50 @@ describe.skipIf(!TEST_DB_URL)(
         [orderC],
       );
       expect(storedC.rows[0]!.count).toBe('1');
+
+      const sharedRaceBody = (id: string, orderId: string) => ({
+        deviceNow: currentNow.toISOString(),
+        queue: queueFor(1),
+        signatures: [signature(SIG_RACE_ID, { capturedAt: currentNow.toISOString() })],
+        events: [
+          event(id, orderId, {
+            tripId: tripActive,
+            signatureId: SIG_RACE_ID,
+            occurredAt: currentNow.toISOString(),
+          }),
+        ],
+        points: [],
+        closeSignals: [],
+        discardAcks: [],
+      });
+      const [sharedOne, sharedTwo] = await Promise.all([
+        sync(deviceActive.token, sharedRaceBody(UUID7_K, orderK)),
+        sync(deviceActive.token, sharedRaceBody(UUID7_L, orderL)),
+      ]);
+      expect(sharedOne.statusCode).toBe(200);
+      expect(sharedTwo.statusCode).toBe(200);
+      expect((sharedOne.json() as SyncResponse).results.events[0]).toMatchObject({
+        id: UUID7_K,
+        status: 'sincronizado',
+        duplicate: false,
+      });
+      expect((sharedTwo.json() as SyncResponse).results.events[0]).toMatchObject({
+        id: UUID7_L,
+        status: 'sincronizado',
+        duplicate: false,
+      });
+      const raceSignatures = await pool.query<{ count: string }>(
+        `SELECT count(*)::text AS count FROM delivery_signatures WHERE id = $1`,
+        [SIG_RACE_ID],
+      );
+      expect(raceSignatures.rows[0]!.count).toBe('1');
+      const raceEvents = await pool.query<{ order_id: string; signature_id: string }>(
+        `SELECT order_id, signature_id FROM delivery_events
+          WHERE order_id = ANY($1::uuid[]) ORDER BY order_id`,
+        [[orderK, orderL]],
+      );
+      expect(raceEvents.rows).toHaveLength(2);
+      expect(raceEvents.rows.every((row) => row.signature_id === SIG_RACE_ID)).toBe(true);
     });
   },
 );

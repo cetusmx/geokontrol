@@ -115,7 +115,7 @@ export function SignaturePad({
     const current = strokesRef.current;
     if (current.length === 0) return;
     let next = current;
-    if (point) {
+    if (point && totalPoints(current) < 2000) {
       const lastIndex = current.length - 1;
       const lastStroke = current[lastIndex]!;
       const previous = lastStroke[lastStroke.length - 1];

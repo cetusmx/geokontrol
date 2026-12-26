@@ -40,8 +40,21 @@ export interface ParsedEventSlot {
 
 const UuidSchema = z.string().uuid();
 
+export const MAX_CLOCK_OFFSET_MS = 2_147_483_647;
+
 export function computeClockOffsetMs(serverNow: Date, deviceNow: Date): number {
   return Math.round(serverNow.getTime() - deviceNow.getTime());
+}
+
+function safeCorrectedTime(raw: Date, clockOffsetMs: number, label: string): Date {
+  const corrected = correctedDeviceTime(raw, clockOffsetMs);
+  if (!Number.isFinite(corrected.getTime())) {
+    throw new SyncItemError(
+      ERROR_CODES.VALIDATION_ERROR,
+      `${label} fuera de rango después de corregir el reloj.`,
+    );
+  }
+  return corrected;
 }
 
 export function normalizeDeviceTime(raw: string): Date {
@@ -95,7 +108,7 @@ export function parseEventSlots(rawEvents: unknown[]): ParsedEventSlot[] {
         [`events.${index}.signatureId`]: ['El signatureId debe ser un UUIDv7 válido.'],
       });
     }
-    slots.push({ index, id, raw });
+    slots.push({ index, id: id.toLowerCase(), raw });
   }
   return slots;
 }
@@ -111,9 +124,10 @@ export function parseSignatureCandidates(rawSignatures: unknown[]): Map<string, 
     if (typeof id !== 'string' || !UuidSchema.safeParse(id).success || !isUuidV7(id)) {
       throw invalidBatch({ [`signatures.${index}.id`]: ['El id debe ser un UUIDv7 válido.'] });
     }
-    const list = map.get(id) ?? [];
+    const key = id.toLowerCase();
+    const list = map.get(key) ?? [];
     list.push(raw);
-    map.set(id, list);
+    map.set(key, list);
   }
   return map;
 }
@@ -128,7 +142,16 @@ export function validateEventContent(
       message: parsed.error.issues[0]?.message ?? 'Evento de entrega inválido.',
     };
   }
-  return { ok: true, value: parsed.data };
+  return {
+    ok: true,
+    value: {
+      ...parsed.data,
+      id: parsed.data.id.toLowerCase(),
+      tripId: parsed.data.tripId.toLowerCase(),
+      orderId: parsed.data.orderId.toLowerCase(),
+      signatureId: parsed.data.signatureId.toLowerCase(),
+    },
+  };
 }
 
 interface ExistingEventRow {
@@ -206,31 +229,49 @@ async function resolveSignature(
   }
 
   const deviceCapturedAt = normalizeDeviceTime(canonical.input.capturedAt);
-  const capturedAt = correctedDeviceTime(deviceCapturedAt, params.clock.clockOffsetMs);
-  const inserted = await client.query<{ id: string }>(
-    `INSERT INTO delivery_signatures (
-       id, mobile_device_id, view_box_width, view_box_height, strokes,
-       stroke_count, point_count, sha256, byte_size, received_at,
-       device_captured_at, clock_offset_ms, captured_at
-     ) VALUES ($1, $2, $3, $4, $5::jsonb, $6, $7, $8, $9, $10, $11, $12, $13)
-     ON CONFLICT (id) DO NOTHING
-     RETURNING id`,
-    [
-      params.signatureId,
-      params.deviceId,
-      canonical.input.viewBoxWidth,
-      canonical.input.viewBoxHeight,
-      JSON.stringify(canonical.strokes),
-      canonical.strokeCount,
-      canonical.pointCount,
-      canonical.sha256,
-      canonical.byteSize,
-      params.clock.serverNow,
-      deviceCapturedAt,
-      params.clock.clockOffsetMs,
-      capturedAt,
-    ],
+  const capturedAt = safeCorrectedTime(
+    deviceCapturedAt,
+    params.clock.clockOffsetMs,
+    'La hora de firma',
   );
+  let inserted: { rows: Array<{ id: string }> };
+  try {
+    inserted = await client.query<{ id: string }>(
+      `INSERT INTO delivery_signatures (
+         id, mobile_device_id, view_box_width, view_box_height, strokes,
+         stroke_count, point_count, sha256, byte_size, received_at,
+         device_captured_at, clock_offset_ms, captured_at
+       ) VALUES ($1, $2, $3, $4, $5::jsonb, $6, $7, $8, $9, $10, $11, $12, $13)
+       ON CONFLICT (id) DO NOTHING
+       RETURNING id`,
+      [
+        params.signatureId,
+        params.deviceId,
+        canonical.input.viewBoxWidth,
+        canonical.input.viewBoxHeight,
+        JSON.stringify(canonical.strokes),
+        canonical.strokeCount,
+        canonical.pointCount,
+        canonical.sha256,
+        canonical.byteSize,
+        params.clock.serverNow,
+        deviceCapturedAt,
+        params.clock.clockOffsetMs,
+        capturedAt,
+      ],
+    );
+  } catch (error) {
+    const pgError = error as { code?: string };
+    if (
+      pgError.code === '22003' ||
+      pgError.code === '22007' ||
+      pgError.code === '22008' ||
+      pgError.code === '23514'
+    ) {
+      throw new SyncItemError(ERROR_CODES.VALIDATION_ERROR, 'Firma inválida.');
+    }
+    throw error;
+  }
   if (inserted.rows[0]) {
     return inserted.rows[0].id;
   }
@@ -401,7 +442,7 @@ export async function processFieldDeliveryEvent(
   });
 
   const deviceOccurredAt = normalizeDeviceTime(input.occurredAt);
-  const occurredAt = correctedDeviceTime(deviceOccurredAt, clock.clockOffsetMs);
+  const occurredAt = safeCorrectedTime(deviceOccurredAt, clock.clockOffsetMs, 'La hora del evento');
 
   try {
     await client.query(
@@ -448,6 +489,14 @@ export async function processFieldDeliveryEvent(
         ERROR_CODES.SYNC_ITEM_ID_CONFLICT,
         'El UUIDv7 del evento ya existe.',
       );
+    }
+    if (
+      pgError.code === '22003' ||
+      pgError.code === '22007' ||
+      pgError.code === '22008' ||
+      pgError.code === '23514'
+    ) {
+      throw new SyncItemError(ERROR_CODES.VALIDATION_ERROR, 'Evento de entrega inválido.');
     }
     throw error;
   }

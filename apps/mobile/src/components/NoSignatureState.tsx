@@ -1,7 +1,13 @@
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 import { colors } from '../ui/theme';
 
-export function NoSignatureState({ onContinue }: { onContinue: () => void }) {
+export function NoSignatureState({
+  onContinue,
+  onBack,
+}: {
+  onContinue: () => void;
+  onBack?: () => void;
+}) {
   return (
     <View style={styles.card}>
       <Text style={styles.pill}>Sin firma</Text>
@@ -20,6 +26,15 @@ export function NoSignatureState({ onContinue }: { onContinue: () => void }) {
       >
         <Text style={styles.buttonText}>Continuar sin evento</Text>
       </Pressable>
+      {onBack && (
+        <Pressable
+          accessibilityRole="button"
+          style={styles.secondaryButton}
+          onPress={onBack}
+        >
+          <Text style={styles.secondaryButtonText}>Volver a la captura</Text>
+        </Pressable>
+      )}
     </View>
   );
 }
@@ -55,4 +70,15 @@ const styles = StyleSheet.create({
     paddingHorizontal: 12,
   },
   buttonText: { color: colors.primaryFg, fontSize: 13, fontWeight: '700' },
+  secondaryButton: {
+    minHeight: 44,
+    alignItems: 'center',
+    justifyContent: 'center',
+    borderRadius: 8,
+    borderWidth: 1,
+    borderColor: colors.border,
+    backgroundColor: colors.card,
+    paddingHorizontal: 12,
+  },
+  secondaryButtonText: { color: colors.ink, fontSize: 12.5, fontWeight: '700' },
 });

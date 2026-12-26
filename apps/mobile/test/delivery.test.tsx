@@ -2,7 +2,7 @@ import React from 'react';
 import { describe, expect, it, vi } from 'vitest';
 import { act, create, type ReactTestInstance, type ReactTestRenderer } from 'react-test-renderer';
 import type { MobileRouteSheet, MobileStopOrder, SyncRequest, SyncResponse } from '@geokontrol/core';
-import type { MobileApiClient } from '../src/api/client.js';
+import { MobileApiClient, MobileApiError, MobileNetworkError } from '../src/api/client.js';
 import { DeliveryCaptureSheet } from '../src/components/DeliveryCaptureSheet.js';
 import { ImmutableEventCard } from '../src/components/ImmutableEventCard.js';
 import { RouteSheetScreen } from '../src/components/RouteSheetScreen.js';
@@ -119,6 +119,7 @@ describe('E03-S2 mobile capture, immutable event and no-signature states', () =>
 
   it('blocks save without signature/name, edits before save and captures shared signature per order', async () => {
     const stop = makeStop();
+    stop.orders[2] = { ...stop.orders[2]!, status: 'cancelado' };
     const primary = stop.orders[0]!;
     const onSave = vi.fn(async () => ({ saved: true }));
     const onCancel = vi.fn();
@@ -176,6 +177,9 @@ describe('E03-S2 mobile capture, immutable event and no-signature states', () =>
       );
     });
     expect(allText(renderer)).toContain('Firma compartida en la parada');
+    expect(allText(renderer)).not.toContain(
+      'Aplicar la misma firma y datos de recepción a ERP-10484',
+    );
     act(() => {
       renderer.root
         .find((node) => node.props.testID === `share-order-${stop.orders[1]!.id}`)
@@ -257,6 +261,16 @@ describe('E03-S2 mobile capture, immutable event and no-signature states', () =>
     expect(text).not.toContain('Nota de faltantes');
     expect(onSave).not.toHaveBeenCalled();
     act(() => {
+      pressableByText(renderer, 'Volver a la captura').props.onPress();
+    });
+    expect(allText(renderer)).toContain('Guardar entrega');
+    expect(inputByTestId(renderer, 'missing-items-note-input').props.value).toBe(
+      'No debe guardarse',
+    );
+    act(() => {
+      pressableByText(renderer, 'El cliente no firma').props.onPress();
+    });
+    act(() => {
       pressableByText(renderer, 'Continuar sin evento').props.onPress();
     });
     expect(onCancel).toHaveBeenCalledTimes(1);
@@ -267,6 +281,18 @@ describe('E03-S2 mobile capture, immutable event and no-signature states', () =>
       hasSignature: false,
       canSave: false,
       missingReason: 'Falta la firma del cliente y el nombre de quien recibe.',
+    });
+    draft.strokes = [
+      [
+        [10, 20],
+        [10, 20],
+      ],
+    ];
+    draft.recipientName = 'Ana Torres';
+    expect(validateCaptureDraft(draft)).toMatchObject({
+      hasSignature: false,
+      canSave: false,
+      missingReason: 'Falta la firma del cliente.',
     });
   });
 
@@ -290,6 +316,39 @@ describe('E03-S2 mobile capture, immutable event and no-signature states', () =>
       [10, 20],
       [30, 40],
     ]);
+
+    const scaledOnChange = vi.fn();
+    const scaled = render(
+      <SignaturePad
+        strokes={[]}
+        viewBoxWidth={1000}
+        viewBoxHeight={400}
+        onChange={scaledOnChange}
+      />,
+    );
+    const pad = () =>
+      scaled.root.find(
+        (node) => node.type === 'View' && node.props.testID === 'signature-pad',
+      );
+    act(() => {
+      pad().props.onLayout({
+        nativeEvent: { layout: { width: 300, height: 160 } },
+      });
+    });
+    act(() => {
+      pad().props.onResponderGrant({ nativeEvent: { locationX: 150, locationY: 80 } });
+    });
+    act(() => {
+      pad().props.onResponderMove({ nativeEvent: { locationX: 400, locationY: 500 } });
+    });
+    act(() => {
+      pad().props.onResponderRelease({ nativeEvent: { locationX: 400, locationY: 500 } });
+    });
+    const scaledLast = scaledOnChange.mock.calls[scaledOnChange.mock.calls.length - 1]![0] as Array<
+      Array<[number, number]>
+    >;
+    expect(scaledLast[0]![0]).toEqual([500, 200]);
+    expect(scaledLast[0]![1]).toEqual([1000, 400]);
   });
 
   it('shows the immutable event card without edit/delete actions and retries errors', () => {
@@ -375,6 +434,11 @@ describe('E03-S2 mobile capture, immutable event and no-signature states', () =>
     );
     expect(allText(renderer)).toContain('Evento guardado · pendiente');
     expect(allText(renderer)).toContain('Ver evento (solo lectura)');
+    expect(
+      pressables(renderer).some((node) =>
+        textOf(node.props.children).includes('Capturar entrega'),
+      ),
+    ).toBe(false);
     act(() => {
       pressableByText(renderer, 'Ver evento (solo lectura)').props.onPress();
     });
@@ -404,6 +468,52 @@ describe('E03-S2 mobile capture, immutable event and no-signature states', () =>
       pressableByText(second, 'Capturar entrega').props.onPress();
     });
     expect(onCapture).toHaveBeenCalled();
+
+    const closedRouteSheet = makeRouteSheet();
+    closedRouteSheet.canCaptureDeliveries = false;
+    closedRouteSheet.sheetState = 'cerrada_solo_lectura';
+    const closed = render(
+      <RouteSheetScreen
+        routeSheet={closedRouteSheet}
+        sheetRevision="rev-1"
+        online={true}
+        counts={COUNTS}
+        storage={STORAGE}
+        updateRequired={null}
+        onOpenQueue={() => {}}
+        onCaptureOrder={onCapture}
+      />,
+    );
+    expect(
+      pressables(closed).some((node) =>
+        textOf(node.props.children).includes('Capturar entrega'),
+      ),
+    ).toBe(false);
+
+    const cancelledRouteSheet = makeRouteSheet();
+    cancelledRouteSheet.stops[0]!.orders = [
+      { ...firstOrder, id: '01950000-0000-7000-8000-000000000598', status: 'cancelado' },
+    ];
+    const cancelled = render(
+      <RouteSheetScreen
+        routeSheet={cancelledRouteSheet}
+        sheetRevision="rev-1"
+        online={true}
+        counts={COUNTS}
+        storage={STORAGE}
+        updateRequired={null}
+        onOpenQueue={() => {}}
+        onCaptureOrder={onCapture}
+      />,
+    );
+    expect(allText(cancelled)).toContain(
+      'Pedido cancelado: no admite evento de entrega.',
+    );
+    expect(
+      pressables(cancelled).some((node) =>
+        textOf(node.props.children).includes('Capturar entrega'),
+      ),
+    ).toBe(false);
   });
 });
 
@@ -621,6 +731,113 @@ describe('E03-S2 mobile local queue and sync', () => {
     expect(retriedBody.events[0]!.id).toBe(eventId);
   });
 
+  it('maps network, revoked and update-required sync errors while keeping queue pending', async () => {
+    const bundle = await makeBundle();
+
+    const networkDb = new LocalQueueDb(createNodeSqliteAdapter());
+    await networkDb.initialize();
+    await saveCapturedDeliveryLocally(networkDb, {
+      unitId: '01950000-0000-7000-8000-000000000101',
+      bundle,
+    });
+    const networkOutcome = await syncDeliveryQueue({
+      db: networkDb,
+      api: {
+        sync: vi.fn(async () => {
+          throw new MobileNetworkError();
+        }),
+      } as unknown as MobileApiClient,
+      secureStore: memorySecureStore(),
+      now: () => new Date('2026-12-25T16:12:00.000Z'),
+      online: true,
+    });
+    expect(networkOutcome).toMatchObject({
+      attempted: 2,
+      offline: true,
+      pending: 2,
+    });
+    const attempts = await networkDb.getQueueItem(bundle.events[0]!.id);
+    expect(attempts).toMatchObject({ status: 'pendiente', attempts: 1 });
+
+    const revokedDb = new LocalQueueDb(createNodeSqliteAdapter());
+    await revokedDb.initialize();
+    await saveCapturedDeliveryLocally(revokedDb, {
+      unitId: '01950000-0000-7000-8000-000000000101',
+      bundle,
+    });
+    const revokedOutcome = await syncDeliveryQueue({
+      db: revokedDb,
+      api: {
+        sync: vi.fn(async () => {
+          throw new MobileApiError(401, {
+            code: 'MOBILE_DEVICE_REVOKED',
+            message: 'Teléfono revocado.',
+          });
+        }),
+      } as unknown as MobileApiClient,
+      secureStore: memorySecureStore(),
+      now: () => new Date('2026-12-25T16:12:00.000Z'),
+      online: true,
+    });
+    expect(revokedOutcome.revoked).toBe(true);
+    expect(revokedOutcome.pending).toBe(2);
+    expect((await revokedDb.listQueueItems()).every((item) => item.status === 'pendiente')).toBe(
+      true,
+    );
+
+    const updateDb = new LocalQueueDb(createNodeSqliteAdapter());
+    await updateDb.initialize();
+    await saveCapturedDeliveryLocally(updateDb, {
+      unitId: '01950000-0000-7000-8000-000000000101',
+      bundle,
+    });
+    const updateOutcome = await syncDeliveryQueue({
+      db: updateDb,
+      api: {
+        sync: vi.fn(async () => {
+          throw new MobileApiError(426, {
+            code: 'APP_UPDATE_REQUIRED',
+            message: 'Actualiza la app.',
+            minVersion: '2.0.0',
+            minBuild: 3,
+          });
+        }),
+      } as unknown as MobileApiClient,
+      secureStore: memorySecureStore(),
+      now: () => new Date('2026-12-25T16:12:00.000Z'),
+      online: true,
+    });
+    expect(updateOutcome.updateRequired).toEqual({ minVersion: '2.0.0', minBuild: 3 });
+    expect(updateOutcome.pending).toBe(2);
+  });
+
+  it('marks malformed local payloads as error without poisoning the batch', async () => {
+    const db = new LocalQueueDb(createNodeSqliteAdapter());
+    await db.initialize();
+    await db.saveQueueItem({
+      id: '01950000-0000-7000-8000-000000009001',
+      kind: 'delivery_event',
+      tripId: '01950000-0000-7000-8000-000000000042',
+      unitId: '01950000-0000-7000-8000-000000000101',
+      payloadJson: JSON.stringify({ id: 'bad' }),
+      capturedAt: '2026-12-25T16:08:00.000Z',
+    });
+    const api = { sync: vi.fn() } as unknown as MobileApiClient;
+    const outcome = await syncDeliveryQueue({
+      db,
+      api,
+      secureStore: memorySecureStore(),
+      now: () => new Date('2026-12-25T16:12:00.000Z'),
+      online: true,
+    });
+    expect(outcome.attempted).toBe(0);
+    expect(api.sync).not.toHaveBeenCalled();
+    expect(await db.getQueueItem('01950000-0000-7000-8000-000000009001')).toMatchObject({
+      status: 'error',
+      errorCode: 'VALIDATION_ERROR',
+    });
+  });
+
   it('does not save partially when local storage is blocked or SQLITE_FULL', async () => {
     const adapter = createNodeSqliteAdapter();
     const db = new LocalQueueDb(adapter);
@@ -637,6 +854,17 @@ describe('E03-S2 mobile local queue and sync', () => {
     expect(await db.getLocalSignature(bundle.signatureId)).toBeNull();
 
     adapter.setFailOnQueueInsert(false);
+    adapter.setFailOnQueueInsertAfter(1);
+    const secondFailed = await saveCapturedDeliveryLocally(db, {
+      unitId: '01950000-0000-7000-8000-000000000101',
+      bundle,
+    });
+    expect(secondFailed.saved).toBe(false);
+    expect(secondFailed.reason).toBe('sqlite_full');
+    expect(await db.getQueueCounts()).toMatchObject({ total: 0 });
+    expect(await db.getLocalSignature(bundle.signatureId)).toBeNull();
+
+    adapter.setFailOnQueueInsertAfter(null);
     await db.setMeta('storage_overhead_queue', String(20_971_520));
     const blocked = await saveCapturedDeliveryLocally(db, {
       unitId: '01950000-0000-7000-8000-000000000101',
