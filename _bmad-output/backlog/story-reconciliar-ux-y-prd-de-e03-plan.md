@@ -3,7 +3,7 @@ title: 'Reconciliar UX y PRD de E03 con el contrato vigente'
 type: chore
 ticket: 'story-reconciliar-ux-y-prd-de-e03'
 created: '2026-12-26'
-status: built
+status: done
 baseline_revision: 'cc74485dffc505d160bd9858ee00087be0ccf845'
 route: oneshot
 route_source: auto
