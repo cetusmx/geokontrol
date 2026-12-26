@@ -2,7 +2,7 @@
 title: "Geokontrol — PRD de la iniciativa"
 template: prd
 label: "Initiative PRD"
-version: 1.7.0
+version: 1.8.0
 description: "Outcomes, guardrails and the epic map for work with several capabilities."
 not_for: "Multi-initiative programs (`prd-program`); one capability's detailed requirements (`prd-epic`); deciding whether to build (`opportunity`) or writing down why (`brief`); a hobby project, or an idea to try before committing (`prototype-plan`); a regulated or contracted baseline (`srs`); what a business signs for when the builder is a separate party (`brd`)."
 agents: [bmad-agent-pm]
@@ -13,12 +13,14 @@ forbid_id_prefixes: [FR, REQ]
 lint: uv run "{project-root}/_bmad/method/scripts/spec_lint.py" "{doc}"
 status: final
 created: "2026-12-05"
-updated: "2026-12-17"
+updated: "2026-12-25"
 view: offer
 mode: freeform
 sources:
   - "_bmad-output/brief-geokontrol/brief-geokontrol.md (Product Brief, status final)"
   - "AGENTS.md (contexto del repo: greenfield BMAD, stack y restricciones no obvias)"
+  - "_bmad-output/initiative-geokontrol/tickets/epic-entrega-firmada/prd-epic-entrega-firmada/prd-epic-entrega-firmada.md (v1.0.1, deltas de Changes to the parent y cierre de OQ-6, 2026-12-25)"
+  - "_bmad-output/initiative-geokontrol/tickets/epic-entrega-firmada/epic-entrega-firmada-retrospective.md (accepted-with-open-items, 2026-12-25)"
 ---
 
 <!-- The template, from .agents\skills\bmod-method\doc-templates\template-prd.md. -->
@@ -90,10 +92,10 @@ Capturado del relato del usuario y confirmado en conversación.
 2. **Vendedor, con el cliente presente.** Coloca el pin en la ubicación que el cliente señala; el sistema calcula el tiempo estimado en ese momento. Es el paso de mayor peso del recorrido y se hace delante del cliente. (E01)
 3. **Supervisor.** Asigna el pedido a un operador y decide cuántos pedidos van en el viaje. La asignación fija quién responde por el viaje. (E02)
 4. **Supervisor, antes de salir.** Registra la salida a cargar combustible cuando la carga se requiere; no hay periodicidad, porque un tanque lleno alcanza para uno o varios viajes. Esa salida es un viaje propio: sale del centro y vuelve a él. (E04)
-5. **Operador.** Recorre los puntos y entrega. En cada parada el cliente firma digitalmente la recepción de conformidad. (E03)
-6. **Operador.** Si el pedido va incompleto, agrega una nota de faltantes y el cliente firma igual: la nota ampara lo pendiente. (E03)
+5. **Operador.** Recorre los puntos y entrega. En cada parada el cliente firma digitalmente la recepción de conformidad: la firma captura trazo y nombre de quien recibe, con rol o parentesco y nota opcionales; la identidad del operador sale del viaje y no de la credencial del teléfono. (E03)
+6. **Operador.** Si el pedido va incompleto, agrega una nota de faltantes y el cliente firma igual: la nota queda amarrada a la firma y ampara lo pendiente; sin firma no se guarda evento de entrega. (E03)
 7. **Supervisor.** Captura la carga de combustible cuando lo considera, con litros, costo, marca de tanque lleno y comprobante fotográfico opcional; no exige un viaje previo. (E04)
-8. **Sistema.** Cierra el viaje al detectar el regreso de la unidad al corralón. El supervisor puede cerrarlo a mano cuando el localizador se quedó sin datos, y puede revisar cualquier viaje en cualquier momento. (E05)
+8. **Sistema.** Cierra el viaje al detectar el regreso de la unidad al corralón. El supervisor puede cerrarlo a mano cuando el localizador se quedó sin datos, y puede revisar cualquier viaje en cualquier momento. El operador puede señalar el regreso desde la app para sugerir el cierre, pero el cierre efectivo sigue siendo automático de `E05` o manual del supervisor. (E03, E05)
 
 ### UJ-1a — Cuando el operador no lleva teléfono
 
@@ -101,8 +103,8 @@ Variante de UJ-1, aceptada como excepción.
 
 1. El viaje se asigna igual y el localizador registra la posición y la hora. (E02, E05)
 2. No hay eventos en campo: la entrega no se firma en el dispositivo.
-3. Al regreso, el supervisor captura los eventos y adjunta la fotografía del documento que el cliente firmó. (E03)
-4. El viaje se cierra con la evidencia marcada como capturada en mostrador, no en campo. (E03)
+3. Al regreso, cuando no hubo teléfono o el teléfono falló, el supervisor captura los eventos con fotografía obligatoria del documento firmado por el cliente. (E03)
+4. El viaje se cierra con la evidencia marcada como capturada en mostrador, no en campo, con canal `mostrador` y tipo `foto_documento`, dentro de la ventana hasta el congelamiento del veredicto de `E05`; el dueño y el supervisor la consultan en solo lectura. (E03)
 
 ### UJ-2 — La consulta del dueño
 
@@ -256,7 +258,7 @@ Borrador del PM a partir de lo hablado. Un sustantivo que solo use una épica no
 | **Empresa** | El dueño de la operación; delimita todo lo demás | — | Base relacional |
 | **Cliente** | Quien recibe y firma; atributo del pedido, nunca llave; conserva historial de puntos de entrega verificados | — | Base relacional |
 | **Unidad** | El vehículo de reparto; guarda su rendimiento de referencia en litros por 100 km | disponible, en viaje, en corralón, fuera de servicio | Base relacional |
-| **Dispositivo** | El teléfono o el localizador instalado | vinculado, reportando, sin reporte | Base relacional; el puente de protocolo solo traduce |
+| **Dispositivo** | El teléfono del operador (credencial propia de `E03`, sin cuenta de operador) o el localizador instalado | vinculado, reportando, sin reporte | Base relacional; el puente de protocolo solo traduce |
 | **Mecanismo de localización** | Vínculo entre la unidad y su dispositivo | teléfono, localizador, ambos | Base relacional |
 | **Usuario** | Vendedor, supervisor, dueño o administrador (web con sesión) y operador (móvil sin sesión, AD-5) | activo, inactivo | Base relacional |
 | **Pedido** | La venta que hay que entregar; uno o más por parada y más de uno por folio en entregas parciales | capturado, asignado a una parada, entregado, entregado con nota, devuelto, cancelación solicitada, cancelado | Base relacional |
@@ -267,7 +269,7 @@ Borrador del PM a partir de lo hablado. Un sustantivo que solo use una épica no
 | **Parada de comida** | Bloque de una hora dentro de la secuencia de un viaje; no tiene pin ni entra al ruteo | — | Base relacional |
 | **Gasolinera** | Punto de carga con pin y nombre, en catálogo propio que administra el administrador | activa, inactiva | Base relacional |
 | **Almacén** | Punto de carga secundario con pin, nombre y tiempo de carga propio (30 min por defecto, configurable), en catálogo que administra el administrador | activo, inactivo | Base relacional |
-| **Evento de entrega** | El acto de entregar: firma, nota de faltantes y evidencia | capturado en campo, capturado en mostrador | Base relacional, inmutable |
+| **Evento de entrega** | El acto de entregar un pedido: firma o fotografía del documento firmado, nota de faltantes, canal y tipo de evidencia; uno por pedido, solo adición | capturado en campo, capturado en mostrador | Base relacional, inmutable |
 | **Punto de telemetría** | Una lectura de posición de una unidad | almacenado, inmutable | Series temporales |
 | **Veredicto de continuidad** | El juicio sobre si la telemetría y los eventos de un viaje alcanzan para medirlo | completo, incompleto, excluido | Backend; se recalcula al reconciliar |
 | **Carga de combustible** | Litros, costo, marca de tanque lleno y comprobante opcional de una carga | — | Base relacional |
@@ -293,7 +295,7 @@ La unidad no puede ser la llave del pedido: el pedido existe antes de que se le 
 | Google Maps Platform | Captura del pin y mapas | Google para el mapa; Geokontrol para el pin ya validado |
 | Servicio de ruteo autoalojado | Ruta, distancia y tiempo estimado | El proveedor, que opera el servidor; solo el backend lo consulta |
 | Puente de protocolo del localizador | Posiciones binarias decodificadas | El proveedor del localizador; no es fuente de verdad |
-| Teléfono del operador | Eventos, firma y, si aplica, posición | Geokontrol en cuanto se sincroniza |
+| Teléfono del operador | Hoja de ruta, eventos de entrega con firma, puntos GPS de respaldo y señal de cierre sugerido | Geokontrol en cuanto se sincroniza; la app usa credencial de dispositivo y no calcula ETA ni consulta OSRM |
 | Canal de aviso fuera del tablero | Mensajes al supervisor | Por decidir en OQ-7; si entra un proveedor externo, él responde por la entrega |
 
 ## Capabilities Matrix
@@ -334,10 +336,10 @@ E05 sostiene tres capacidades y mueve cuatro key results: es la más pesada y la
 
 ### E03: Entrega firmada
 
-**CAP-3.** Lo usan el operador y el cliente. Entrega el evento de entrega con firma, nota de faltantes y evidencia, sin señal y sin datos, con sincronización por wifi.
-**Se comprueba:** una entrega hecha sin conexión aparece completa, con su firma, al sincronizar.
-**Mueve:** KR-1.2. **Depende de E02.**
-**Guardado para esta épica:** la nota de faltantes se amarra a la firma; la firma solo se corrige mientras se captura; si no hubo teléfono, el supervisor captura la entrega con foto del documento y el evento queda marcado como de mostrador; la entrega la captura el operador en campo y el supervisor solo en su ausencia. Cuando exista el contrato de `E03`, `E08` leerá su hora y canal de captura como evidencia opcional; `E03` no bloquea a `E08` y `E08` no bloquea a `E03`.
+**CAP-3.** La usan el operador en campo con la app móvil (`apps/mobile`, React Native + Expo para Android, distribución interna por APK), el cliente al firmar, el supervisor en mostrador como contingencia (`UJ-1a`) y el dueño o supervisor en consulta de solo lectura. Entrega la hoja de ruta sin conexión, la firma digital con nota de faltantes, el evento de entrega por pedido con evidencia y canal, la cola offline, la captura en mostrador con foto obligatoria y la corrección de tripulación de viaje cerrado antes de congelar el veredicto (`OQ-6`).
+**Se comprueba:** una entrega hecha sin conexión aparece completa, con su firma, al sincronizar; el supervisor puede capturar en mostrador una entrega sin teléfono y corregir la tripulación ya ocurrida con trazabilidad.
+**Mueve:** KR-1.2. **Depende de E01, E02 y E05.**
+**Guardado para esta épica:** la firma en campo captura trazo y nombre de quien recibe, con rol o parentesco y nota opcionales; la nota de faltantes se amarra a la firma y sin firma no se guarda evento; firma y nota se corrigen solo mientras se captura y quedan inmutables al guardar (`INV-16`); un evento por pedido con canal `campo` o `mostrador`, tipo de evidencia (`firma` o `foto_documento`) y hora de captura, sin cambiar el estado de los pedidos de `E01`/`E02`; si no hubo teléfono o el teléfono falló, el supervisor captura en mostrador con fotografía obligatoria del documento firmado, dentro de la ventana hasta el congelamiento del veredicto de `E05`, y dueño y supervisor consultan la evidencia en solo lectura; en mostrador no se capturan nombre, rol, nota ni faltantes por separado: la consulta muestra el estado nulo y remite al documento firmado (`E03-REQ-87`); la cola offline guarda puntos GPS, eventos y señal de cierre sugerido con UUIDv7 y los sincroniza sin duplicar; el GPS del teléfono es respaldo solo con el viaje `en_curso`, con cadencia de `E05`, y nunca define presencia; el supervisor empareja el teléfono con código temporal por viaje publicado y lo revoca de inmediato; el operador puede señalar el regreso para `cierre_sugerido` sin cerrar el viaje, que sigue siendo decisión de `E05` y del supervisor; el supervisor corrige la tripulación de un viaje cerrado solo mientras el veredicto de `E05` no esté congelado, sin cambiar la unidad (`INV-19`) y con autor, hora, valores y motivo opcional (`OQ-6`, cerrada el 2026-12-25); `E03` no calcula ETA ni alertas ni consulta OSRM y no agrega cuenta de operador (`AD-5`, `INV-11`, `INV-13`); `E08` lee la evidencia de `E03` como dato opcional sin bloquearse mutuamente.
 
 ### E04: Combustible
 
@@ -385,7 +387,7 @@ E05 sostiene tres capacidades y mueve cuatro key results: es la más pesada y la
 
 **E09 abre en paralelo con E02**: sus catálogos y parámetros se necesitan al asignar tripulación y paradas de carga (`E02-S3`/`S4`), y `E05` espera de ella el catálogo de unidades y operadores.
 
-Después van **E05**, que sostiene tres capacidades y cuatro key results, y **E04**, cuyos kilómetros salen de la telemetría de E05. **E08** viene enseguida: es la respuesta que el dueño pidió y la razón de ser del sistema. **E06** cierra la cadena, comparando periodos con datos ya completos. **E03** y **E07** se abren donde el equipo tenga espacio: E03 es la app del operador y la de mayor exigencia de adopción; E07 no bloquea a nadie salvo que la captura de la traza real de su Fase 1 es compuerta de cierre de `E08-S1` y de `E08`.
+Después van **E05**, que sostiene tres capacidades y cuatro key results, y **E04**, cuyos kilómetros salen de la telemetría de E05. **E08** viene enseguida: es la respuesta que el dueño pidió y la razón de ser del sistema. **E06** cierra la cadena, comparando periodos con datos ya completos. **E03** y **E07** se abren donde el equipo tenga espacio: E03 es la app del operador y la de mayor exigencia de adopción, y quedó cerrada en `done` el 2026-12-25; E07 no bloquea a nadie salvo que la captura de la traza real de su Fase 1 es compuerta de cierre de `E08-S1` y de `E08`.
 
 El brief pedía "combustible primero". La dependencia de la telemetría lo reordena a **E01 → E02 → E05 → E04**, y así el combustible sigue siendo la primera medición de costo que se entrega.
 
@@ -403,7 +405,6 @@ El brief pedía "combustible primero". La dependencia de la telemetría lo reord
 | OQ-2 | Si una cadena de viajes puede cruzar de un día a otro | Dueño (gerencia) | Antes de E05 |
 | OQ-4 | Quién, además del supervisor, puede cerrar un viaje a mano | Dueño (gerencia) | Antes de E05 |
 | OQ-5 | Frecuencia de reporte del localizador y del teléfono | Arquitecto | Antes de E05 |
-| OQ-6 | Ventana para corregir la tripulación de un viaje ya ocurrido | Dueño (gerencia) | Antes de E03 |
 | OQ-7 | Si el aviso al supervisor sale del tablero o también por otro canal | Dueño (gerencia) | Antes de E05 |
 | OQ-8 | Ancho del corredor de la ruta planeada y sus alertas | Dueño (gerencia) | Antes de E05 |
 | OQ-9 | Validación de la cadena de hardware del registro de decisiones en `bmad-party-mode` | Dueño y arquitecto | Antes de E07 |
@@ -420,6 +421,7 @@ Dueño (gerencia) es la misma persona que el documento llama "el dueño"; no es 
 - **OQ-3 (2026-12-06, dueño):** Un folio anulado en el ERP se cancela en Geokontrol (`cancelado`, sin borrarse) y, si se genera un nuevo folio en el ERP, se captura un pedido nuevo. El folio admite varios pedidos activos para entregas parciales y puede corregirse por error de captura; un error en la ubicación obliga a cancelar y recapturar. El vendedor cancela directo solo mientras el pedido no está asignado (`capturado`), avisando en tablero al supervisor sin intervención; si ya está asignado, el vendedor solicita la cancelación y el supervisor la concluye de inmediato para reorganizar el viaje.
 - **OQ-13 (2026-12-06, dueño y arquitecto — D-11 / AD-14):** Sesión web opaca en PostgreSQL con cookie `HttpOnly` (`SameSite=Lax`, `Secure`), expiración de 12 h por inactividad (*sliding*) y tope de 7 días, revocación inmediata ante baja/cambio de rol/reseteo y credenciales con `username` único + hash `scrypt` (o `argon2id`). Cuatro roles web fijos: `vendedor` (exclusivo mostrador E01), `supervisor` (despacho, mostrador sin teléfono, combustible, mapa vivo y dispositivos), `dueño` (solo lectura operativa y auditoría) y `administrador` (alta/baja de cuentas, roles, reseteo temporal con cambio obligatorio al ingresar y datos de empresa, sin acceso operativo ni de auditoría y sin desactivar al último administrador; primer administrador sembrado por CLI en `infra/`). Operador móvil sigue sin cuenta propia (AD-5).
 - **OQ-11 (2026-12-14, dueño):** cada unidad tiene un rendimiento de referencia fijado por gerencia y administrado por el administrador en el catálogo de unidades; se guarda en litros por 100 km y se muestra en km/L con una sola conversión; el promedio de flota es contexto, no la vara; cada comparación conserva su referencia; sin referencia la unidad se marca «sin referencia» y su comparación queda incompleta (INV-9).
+- **OQ-6 (2026-12-25, dueño):** solo el supervisor corrige la tripulación de un viaje ya ocurrido, sobre un viaje `cerrado` mientras el veredicto de continuidad de `E05` no esté congelado; la unidad no cambia (`INV-19`), se guardan autor, hora, valores anteriores y nuevos de operador y ayudantes y motivo opcional, la evidencia de entrega no se reescribe y la identidad del operador se lee de la tripulación corregida vigente.
 
 **Riesgos del conjunto**
 

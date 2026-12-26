@@ -176,7 +176,7 @@ Cada parada cuenta con evento de entrega inmutable y evidencia trazable (firma e
 
 - [parent — _bmad-output/initiative-geokontrol/initiative-geokontrol.md, section Capabilities]
 - [prd — _bmad-output/initiative-geokontrol/prd-geokontrol/prd-geokontrol.md, section Epic map (E03) y UJ-1a]
-- [prd-epic - _bmad-output/initiative-geokontrol/tickets/epic-entrega-firmada/prd-epic-entrega-firmada/prd-epic-entrega-firmada.md, v1.0.0, 104 requisitos]
+- [prd-epic - _bmad-output/initiative-geokontrol/tickets/epic-entrega-firmada/prd-epic-entrega-firmada/prd-epic-entrega-firmada.md, v1.0.1, 104 requisitos]
 - [architecture — _bmad-output/initiative-geokontrol/arch-spine-geokontrol/arch-spine-geokontrol.md, section Invariants and decisions (AD-5, AD-8, AD-14) y Stack]
 
 ## Notes

@@ -2,7 +2,7 @@
 title: "E03: Entrega firmada — Epic PRD"
 template: prd-epic
 label: "Epic PRD"
-version: 1.0.0
+version: 1.0.1
 description: "One capability's requirements, with or without a parent PRD: journeys, EARS requirements, rules, measures."
 not_for: "Work with several capabilities, which needs its outcomes and epic map first (`prd`); a hobby project, or an idea to try before committing (`prototype-plan`); a single story, which is a story ticket from Sofia (`bmad-agent-po`); a regulated or contracted baseline (`srs`)."
 agents: [bmad-agent-pm]
@@ -29,6 +29,7 @@ sources:
   - "_bmad-output/initiative-geokontrol/ux-system-geokontrol/ux-system-geokontrol.md, DESIGN.md y EXPERIENCE.md (base móvil y patrones de estado)"
   - "packages/telemetry/src/normalize.ts, packages/telemetry/src/traccar.ts, apps/api/src/auth/ y infra/migrations/ (estado del código al abrir E03)"
   - "Respuestas del dueño al refinamiento de E03 (2026-12-25)"
+  - "_bmad-output/initiative-geokontrol/tickets/epic-entrega-firmada/epic-entrega-firmada-retrospective.md (accepted-with-open-items, 2026-12-25)"
 ---
 
 # E03: Entrega firmada — Epic PRD
@@ -46,6 +47,7 @@ sources:
 - [Changes to the parent](#changes-to-the-parent) — deltas propuestos al PRD de la iniciativa y a la espina
 - [Chunky story slice map](#chunky-story-slice-map) — cinco historias propuestas y matriz de cobertura
 - [Open questions](#open-questions) — once decisiones cerradas, compuertas y dependencias pendientes
+- [Notes](#notes) — precisión de revisión de `E03-REQ-87` y aceptación de la retrospectiva
 
 ## Context
 
@@ -208,6 +210,7 @@ flowchart TD
 | Cierre sugerido sin señal | Se encola con UUIDv7 y hora; al sincronizar se evalúa contra la telemetría; el cierre efectivo es del supervisor (`E03-REQ-73`, `E03-REQ-74`). |
 | Mostrador sin contingencia o fuera de plazo | Solo se permite cuando faltó teléfono o falló en campo, con viaje `en_curso` o `cerrado` y veredicto no congelado; se rechaza en viaje `asignado`, `cancelado`, veredicto congelado o con foto faltante (`E03-REQ-76`, `E03-REQ-81`, `E03-REQ-82`). |
 | Evidencia de mostrador | Exige foto del documento firmado; canal `mostrador`, tipo `foto_documento`, un evento por pedido cubierto y la misma foto puede respaldar varios eventos de la parada (`INV-8`, `E03-REQ-77`..`E03-REQ-80`). |
+| Evidencia de mostrador en consulta | Los campos de recepción (nombre de quien recibe, rol o parentesco, nota y faltantes) no se capturan por separado y quedan nulos; la consulta los muestra como estado nulo con «No capturado por separado · ver documento firmado» y remite al documento firmado (`E03-REQ-87`). |
 | Autor y hora en mostrador | Autor: supervisor de la sesión web; hora: hora de captura del servidor; no se acepta fecha retroactiva (`E03-REQ-83`, `E03-REQ-84`). |
 | Consulta de evidencia por rol | Supervisor y dueño en solo lectura, incluida firma y foto; vendedor y administrador rechazados; dueño sin acciones de escritura; captura de mostrador solo supervisor (`AD-14`, `E03-REQ-86`..`E03-REQ-91`). |
 | Corrección de tripulación de viaje cerrado | Solo supervisor, solo con veredicto no congelado y unidad sin cambio; guarda autor, hora, valores anteriores y nuevos y motivo opcional; rechaza viaje cancelado o veredicto congelado (`INV-19`, `E03-REQ-94`..`E03-REQ-99`). |
@@ -378,7 +381,7 @@ No aplica: la épica es una app móvil interna de captura en campo y una vista w
 
 ## Changes to the parent
 
-Deltas acordados el 2026-12-25 que el PRD de la iniciativa y la espina deben reflejar; no se editaron aquí para no mezclar el PRD padre con el refinamiento de una épica (Sofía y el arquitecto los sincronizan):
+Deltas acordados el 2026-12-25. El PRD de la iniciativa los incorporó el 2026-12-25 (`v1.8.0`); la espina de arquitectura y la extensión aditiva del contrato/diseño de `E02` los sincroniza el arquitecto:
 
 - **Entrada `E03` del mapa de épicas:** «Lo usan el operador y el cliente» pasa a «lo usan el operador en campo, el cliente al firmar, el supervisor en mostrador y el dueño/supervisor en consulta de solo lectura»; «Guardado para esta épica» suma: firma con trazo y nombre de quien recibe, rol/nota opcional y nota de faltantes amarrada; firma y nota inmutables al guardar; evento de entrega por pedido con canal `campo`/`mostrador` y tipo de evidencia; cola offline de puntos, eventos y señal de regreso con UUIDv7; GPS de respaldo solo con viaje `en_curso` y cadencia de `E05`; emparejamiento del teléfono por código temporal por viaje publicado y revocación inmediata del supervisor; mostrador con foto obligatoria hasta el congelamiento del veredicto; cierre sugerido del operador sin cerrar el viaje; corrección de tripulación de viaje cerrado antes de congelar; app Android React Native + Expo con distribución interna por APK; y lectura opcional de `E08` sin bloquearse mutuamente.
 - **UJ-1 de la iniciativa:** el paso 5 (operador entrega y firma) aclara que la firma captura trazo y nombre de quien recibe, rol/nota opcional, y que la identidad del operador sale del viaje; el paso 6 (nota de faltantes) aclara que la nota va amarrada a la firma y que sin firma no se guarda evento. El paso 8 (cierre) suma que el operador puede señalar el regreso para `cierre_sugerido`, pero el cierre efectivo sigue siendo automático de `E05` o manual del supervisor.
@@ -543,12 +546,17 @@ Las once preguntas de producto quedaron cerradas con el dueño el 2026-12-25. No
 | `E03-OQ-10` | **Roles web:** supervisor captura mostrador, administra teléfonos (emparejar/revocar) y corrige tripulación; supervisor y dueño consultan evidencia en solo lectura incluida firma y foto; vendedor y administrador rechazados; dueño sin acciones de escritura; operador solo app por dispositivo, sin rol web. |
 | `E03-OQ-11` | **Plataforma y distribución:** React Native + Expo vigente al abrir `E03`, Android, distribución interna por APK/EAS o sideload controlado por la empresa con actualización dirigida; versiones exactas de React Native y Expo las fija el arquitecto al abrir la épica. |
 
-**Compuertas y dependencias pendientes (no son preguntas de producto abiertas):**
+**Estado de compuertas y dependencias (no son preguntas de producto abiertas):**
 
-- **Diseño de arquitectura y contrato de `E03`** — dueño: arquitecto/`E03`; se necesita antes de construir. Debe fijar: versiones de React Native y Expo, módulo, tablas y migraciones de dispositivos móviles/credenciales/códigos de emparejamiento, eventos de entrega y fotos, endpoints, esquema de la cola local, formato y caducidad del código, almacenamiento seguro de la credencial, corrección de reloj del punto del teléfono, idempotencia de eventos y puntos, y la extensión aditiva de `PATCH /crew` en `E02` y del endpoint de sincronización sobre el normalizador de `E05`.
-- **Diseño UX de épica** — dueño: Sally/UX; se necesita antes de construir la app y las vistas web de mostrador, evidencia, teléfonos y corrección de tripulación. El sistema UX existente fija paleta, objetivos táctiles, Modo Día/Noche y el estado «Cola offline móvil», pero no hay `EXPERIENCE.md` de épica de `E03`.
-- **Costura aditiva con `E02`** — dueño: arquitecto/Sofía; la corrección de tripulación de viaje cerrado antes de congelar y la publicación del viaje al dispositivo deben reflejarse en el contrato de `E02` sin cambiar paradas, pedidos, ruta ni horas; la publicación del viaje y la corrección cerrada no existen todavía como rutas públicas de `E03`.
-- **Costura aditiva con `E05`** — dueño: arquitecto; el endpoint de sincronización de `E03` llama al normalizador compartido y la señal de cierre sugerido se integra con `cierre_sugerido` sin escribir `close_status` ni cambiar la regla de cierre; `E05` conserva la propiedad de `telemetry_points`, alertas y veredicto. El contrato de `E05` reserva la sincronización del teléfono a `E03`.
-- **Ruta positiva de `E08-REQ-26`** — dueño: Sofía/`E08`; se verifica cuando exista el contrato de `E03` y la lectura de `occurredAt`, canal y evidencia por pedido; `E03` no bloquea a `E08` y `E08` no bloquea a `E03`. No se reabre la compuerta FMC130/`E07` ni el alcance de `E07`.
-- **Sincronización del PRD padre y de la espina** — dueño: Sofía/arquitecto; se necesita al abrir el refinamiento de historias, con los deltas de [Changes to the parent](#changes-to-the-parent), incluida la retirada de `OQ-6` de decisiones diferidas y la nota de versión de React Native/Expo y distribución Android.
-- **Definición técnica de distribución Android** — dueño: arquitecto; el producto ya eligió APK interno/EAS o sideload controlado por la empresa; faltan canal concreto, firma, versión mínima y política de actualización.
+- **Diseño de arquitectura y contrato de `E03`** — cumplido: `arch-epic-entrega-firmada` v1.1.0 y `contract.yaml` v1.1.0 (`AD-83`..`AD-93`) fijaron versiones, módulos, tablas, migraciones, endpoints, cola local, credencial, reloj, idempotencia y costuras; implementado y verificado en las cinco historias.
+- **Diseño UX de épica** — cumplido: `ux-epic-entrega-firmada` v1.1.0 y `EXPERIENCE.md` con mockups; queda la pasada de reconciliación de textos y ejemplos en el ticket de backlog de UX/PRD de `E03`.
+- **Costura aditiva con `E02`** — la publicación del viaje y la corrección de tripulación de viaje cerrado antes de congelar ya existen y se implementaron en `E03`; falta anotar la extensión aditiva en el contrato/diseño de `E02` (`PATCH /crew` cerrado con `reason` y `TRIP_VERDICT_FROZEN`), a cargo del arquitecto.
+- **Costura aditiva con `E05`** — cumplida: el endpoint de sincronización de `E03` llama al normalizador compartido y la señal de cierre sugerido se integra con `cierre_sugerido` sin cerrar el viaje ni escribir `close_source`/`closed_by`/`closed_at`; `E05` conserva `telemetry_points`, alertas y veredicto.
+- **Ruta positiva de `E08-REQ-26`** — pendiente en el ticket `_bmad-output/backlog/story-adoptar-evidencia-de-e03-en-e08.md`; el contrato de `E03` y la vista `delivery_event_analysis_v` ya existen, y `E03` no bloquea a `E08` ni `E08` a `E03`. No se reabre la compuerta FMC130/`E07` ni el alcance de `E07`.
+- **Sincronización de la espina y del contrato de `E02`** — dueño: arquitecto; el PRD de la iniciativa ya incorporó los deltas de [Changes to the parent](#changes-to-the-parent) el 2026-12-25 (`v1.8.0`), incluida la retirada de `OQ-6` y la entrada de `E03`; quedan pendientes la espina, la extensión aditiva del contrato/diseño de `E02` y la pasada de UX de `E03` en el ticket de reconciliación.
+- **Definición técnica de distribución Android** — el producto eligió APK interno/EAS o sideload controlado por la empresa y la decisión quedó en el ADR de stack móvil; la política de actualización queda como operación.
+
+## Notes
+
+- **Revisión 2026-12-25 — `E03-REQ-87`:** en mostrador los campos de recepción (nombre de quien recibe, rol o parentesco, nota y nota de faltantes) no se capturan por separado y quedan nulos; la consulta los muestra como estado nulo con «No capturado por separado · ver documento firmado» y remite al documento firmado. La captura de esos campos aplica a la firma en campo. El texto y la numeración de `E03-REQ-87` no cambian; esta precisión refleja la decisión aceptada del dueño del 2026-12-25.
+- **Aceptación 2026-12-25:** `E03` quedó cerrada en `done` con retrospectiva `accepted-with-open-items` (`criteria: declared`, confirmada por el dueño; [retrospectiva](../epic-entrega-firmada-retrospective.md)), las cinco historias `E03-S1`..`E03-S5` en `done` y `tickets.py trace` en `clean: true`. Los deltas de [Changes to the parent](#changes-to-the-parent) se sincronizaron en el PRD de la iniciativa el 2026-12-25; los pendientes abiertos viven en los tickets de `_bmad-output/backlog/` y en la espina/contrato de `E02` a cargo del arquitecto.
