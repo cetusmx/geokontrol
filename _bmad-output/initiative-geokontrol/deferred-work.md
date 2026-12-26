@@ -568,8 +568,10 @@
   summary: Si arquitectura endurece el contrato v1.1.0 de la señal, alinear la prueba de corralón con la compuerta completa de regreso de E05 (salida posterior a `started_at` y anclaje temporal del viaje); la implementación actual sigue literalmente las validaciones listadas en `contract.yaml` (ventana, radio, `classifyPreferred` y `closeGateAt`).
   evidence: Revisión adversarial E03-S5 2026-12-25; `close_signal_processing.validations` no exige salida del corralón ni cota inferior distinta de la ventana, y el mandato de la historia prohíbe tocar reglas de E05.
   follow_up: 2026-12-25 — pendiente en `story-decisiones-de-costura-e03-e05-e02.md`.
+  resolved: 2026-12-26 — `evaluateCloseSignal`/`processCloseSignal` exigen `started_at`, salida vía `hasCorralonExit` y prueba preferida anclada al viaje estrictamente antes de la compuerta; `sin_prueba_corralon` cubre las ausencias sin motivo nuevo (AD-89, E03 v1.3.0).
 
 - source_plan: `_bmad-output/initiative-geokontrol/tickets/epic-entrega-firmada/tickets/story-cierre-sugerido-del-operador-y-correccion-de-tripulacion-ya-ocurrida-plan.md`
   summary: Evaluar si la corrección de tripulación debe ser no-op cuando operador, ayudantes y motivo no cambian; hoy cada `PATCH /crew` válido inserta un `crew_corrected` append-only con `previous` y `next` idénticos.
   evidence: Revisión adversarial E03-S5 2026-12-25; el contrato pide registrar cada corrección con autor/hora/valores, pero no define un rechazo o no-op explícito para envíos sin cambio real.
   follow_up: 2026-12-25 — pendiente en `story-decisiones-de-costura-e03-e05-e02.md`.
+  resolved: 2026-12-26 — `PATCH /crew` rechaza con 409 `TRIP_CREW_NO_CHANGE` sin evento ni escritura cuando operador y conjunto de ayudantes no cambian tras normalizar; `reason` solo se guarda con cambio real (AD-90, E02 v1.2.0).

@@ -12,6 +12,7 @@ import {
 import { SESSION_COOKIE_NAME } from '../../src/auth/session.js';
 import {
   TEST_DB_URL,
+  addCorralonExit,
   createIntegrationEnvironment,
   createSessionUser,
   ensureCompanyCenter,
@@ -37,8 +38,13 @@ const UUID7 = {
   noProofWindow: '01950000-0000-7000-8000-000000050009',
   outsideRadius: '01950000-0000-7000-8000-000000050010',
   afterGate: '01950000-0000-7000-8000-000000050011',
+  afterGateNoProof: '01950000-0000-7000-8000-000000050022',
   noGate: '01950000-0000-7000-8000-000000050012',
   noCorralon: '01950000-0000-7000-8000-000000050013',
+  noStart: '01950000-0000-7000-8000-000000050023',
+  noExit: '01950000-0000-7000-8000-000000050024',
+  unanchored: '01950000-0000-7000-8000-000000050025',
+  gateProof: '01950000-0000-7000-8000-000000050026',
   concurrentA: '01950000-0000-7000-8000-000000050014',
   concurrentB: '01950000-0000-7000-8000-000000050015',
   sameIdA: '01950000-0000-7000-8000-000000050016',
@@ -102,6 +108,10 @@ describe.skipIf(!TEST_DB_URL)(
     let tripConcurrent: string;
     let tripSameId: string;
     let tripOutside: string;
+    let tripNoStart: string;
+    let tripNoExit: string;
+    let tripUnanchored: string;
+    let tripGateProof: string;
     let tripCrewClosedNoVerdict: string;
     let tripCrewClosedOpenVerdict: string;
     let tripCrewClosedFrozen: string;
@@ -121,6 +131,10 @@ describe.skipIf(!TEST_DB_URL)(
     let unitConcurrent: string;
     let unitSameId: string;
     let unitOutside: string;
+    let unitNoStart: string;
+    let unitNoExit: string;
+    let unitUnanchored: string;
+    let unitGateProof: string;
     let unitCrewClosed: string;
     let unitCrewOpenVerdict: string;
     let unitCrewFrozen: string;
@@ -148,6 +162,10 @@ describe.skipIf(!TEST_DB_URL)(
     let deviceConcurrent: { id: string; token: string; clientId: string };
     let deviceSameId: { id: string; token: string; clientId: string };
     let deviceOutside: { id: string; token: string; clientId: string };
+    let deviceNoStart: { id: string; token: string; clientId: string };
+    let deviceNoExit: { id: string; token: string; clientId: string };
+    let deviceUnanchored: { id: string; token: string; clientId: string };
+    let deviceGateProof: { id: string; token: string; clientId: string };
     let corralonId: string;
     let tripCounter = 500;
     let ipCounter = 1;
@@ -376,6 +394,10 @@ describe.skipIf(!TEST_DB_URL)(
       unitConcurrent = await insertUnit('US5-09');
       unitSameId = await insertUnit('US5-10');
       unitOutside = await insertUnit('US5-18');
+      unitNoStart = await insertUnit('US5-21');
+      unitNoExit = await insertUnit('US5-22');
+      unitUnanchored = await insertUnit('US5-23');
+      unitGateProof = await insertUnit('US5-24');
       unitCrewClosed = await insertUnit('US5-11');
       unitCrewOpenVerdict = await insertUnit('US5-12');
       unitCrewFrozen = await insertUnit('US5-13');
@@ -403,6 +425,22 @@ describe.skipIf(!TEST_DB_URL)(
       tripConcurrent = await insertTrip({ unitId: unitConcurrent, status: 'en_curso' });
       tripSameId = await insertTrip({ unitId: unitSameId, status: 'en_curso' });
       tripOutside = await insertTrip({ unitId: unitOutside, status: 'en_curso' });
+      tripNoStart = await insertTrip({
+        unitId: unitNoStart,
+        status: 'en_curso',
+        startedAt: null,
+      });
+      tripNoExit = await insertTrip({ unitId: unitNoExit, status: 'en_curso' });
+      tripUnanchored = await insertTrip({
+        unitId: unitUnanchored,
+        status: 'en_curso',
+        startedAt: '2026-12-25T11:54:00.000Z',
+      });
+      tripGateProof = await insertTrip({
+        unitId: unitGateProof,
+        status: 'en_curso',
+        plannedReturnAt: '2026-12-25T12:26:00.000Z',
+      });
 
       tripCrewClosedNoVerdict = await insertTrip({
         unitId: unitCrewClosed,
@@ -471,6 +509,10 @@ describe.skipIf(!TEST_DB_URL)(
       deviceConcurrent = await pairDevice(tripConcurrent, 'Teléfono S5 Concurrente');
       deviceSameId = await pairDevice(tripSameId, 'Teléfono S5 Mismo ID');
       deviceOutside = await pairDevice(tripOutside, 'Teléfono S5 Fuera de Radio');
+      deviceNoStart = await pairDevice(tripNoStart, 'Teléfono S5 Sin Arranque');
+      deviceNoExit = await pairDevice(tripNoExit, 'Teléfono S5 Sin Salida');
+      deviceUnanchored = await pairDevice(tripUnanchored, 'Teléfono S5 Sin Anclaje');
+      deviceGateProof = await pairDevice(tripGateProof, 'Teléfono S5 Prueba en Compuerta');
 
       await pool.query(
         `UPDATE trips
@@ -505,7 +547,7 @@ describe.skipIf(!TEST_DB_URL)(
       });
       await insertPoint(pool, {
         unitId: unitGate,
-        at: new Date('2026-12-25T12:34:00.000Z'),
+        at: new Date('2026-12-25T12:29:00.000Z'),
         lat: 21.10421,
         lng: -101.62184,
       });
@@ -527,6 +569,60 @@ describe.skipIf(!TEST_DB_URL)(
         lat: 21.10421,
         lng: -101.62184,
       });
+      await insertPoint(pool, {
+        unitId: unitNoStart,
+        at: new Date('2026-12-25T11:55:00.000Z'),
+        lat: 21.10421,
+        lng: -101.62184,
+      });
+      await insertPoint(pool, {
+        unitId: unitNoExit,
+        at: new Date('2026-12-25T11:55:00.000Z'),
+        lat: 21.10421,
+        lng: -101.62184,
+      });
+      // Punto dentro de la ventana de captura, pero antes de started_at - 1 s.
+      await insertPoint(pool, {
+        unitId: unitUnanchored,
+        at: new Date('2026-12-25T11:51:00.000Z'),
+        lat: 21.10421,
+        lng: -101.62184,
+      });
+      // Punto preferido justo en la compuerta (11:56): no cuenta por ser estricto.
+      await insertPoint(pool, {
+        unitId: unitGateProof,
+        at: new Date('2026-12-25T11:56:00.000Z'),
+        lat: 21.10421,
+        lng: -101.62184,
+      });
+
+      // Salidas del corralón de los viajes que sí deben probar regreso. Los
+      // viajes sin salida (tripNoExit) y sin started_at no reciben evento.
+      for (const [unitId, tripId] of [
+        [unitAccepted, tripAccepted],
+        [unitNoGate, tripNoGate],
+        [unitGate, tripGate],
+        [unitNoCorral, tripNoCorral],
+        [unitConcurrent, tripConcurrent],
+        [unitSameId, tripSameId],
+        [unitOutside, tripOutside],
+        [unitGateProof, tripGateProof],
+      ] as const) {
+        await addCorralonExit(
+          pool,
+          corralonId,
+          unitId,
+          tripId,
+          new Date('2026-12-25T10:05:00.000Z'),
+        );
+      }
+      await addCorralonExit(
+        pool,
+        corralonId,
+        unitUnanchored,
+        tripUnanchored,
+        new Date('2026-12-25T11:54:30.000Z'),
+      );
 
       // Evidencia previa del viaje cerrado sin veredicto: debe quedar intacta
       // al corregir la tripulación y leer al operador vigente.
@@ -776,6 +872,16 @@ describe.skipIf(!TEST_DB_URL)(
         dedupe_key: `cierre_sugerido:${tripAccepted}`,
       });
       expect(new Date(alert.rows[0]!.origin_time).toISOString()).toBe('2026-12-25T11:55:00.000Z');
+      const acceptedExit = await pool.query<{ id: string }>(
+        `SELECT id
+           FROM geofence_events
+          WHERE unit_id = $1
+            AND geofence_kind = 'corralon'
+            AND event = 'salida'
+          ORDER BY origin_time DESC
+          LIMIT 1`,
+        [unitAccepted],
+      );
       expect(alert.rows[0]!.detail).toMatchObject({
         source: 'senal_operador',
         signalId: UUID7.accepted,
@@ -787,6 +893,9 @@ describe.skipIf(!TEST_DB_URL)(
         receivedAt: '2026-12-25T12:00:00.000Z',
         plannedReturnAt: '2026-12-25T13:00:00.000Z',
         gateAt: '2026-12-25T12:30:00.000Z',
+        startedAt: '2026-12-25T10:00:00.000Z',
+        exitEvidenceId: acceptedExit.rows[0]!.id,
+        exitEvidenceAt: '2026-12-25T10:05:00.000Z',
       });
       expect(typeof alert.rows[0]!.detail.evidencePointId).toBe('string');
 
@@ -904,6 +1013,19 @@ describe.skipIf(!TEST_DB_URL)(
         `SELECT id, status, closed_at, closed_by, close_source FROM trips ORDER BY id`,
       );
       expect(tripsAfter.rows).toEqual(tripsBefore.rows);
+      expect(
+        (
+          await pool.query(
+            `SELECT status, closed_at, closed_by, close_source FROM trips WHERE id = $1`,
+            [tripAccepted],
+          )
+        ).rows[0],
+      ).toEqual({
+        status: 'en_curso',
+        closed_at: null,
+        closed_by: null,
+        close_source: null,
+      });
       const verdictsAfter = await pool.query(`SELECT * FROM trip_verdicts ORDER BY trip_id`);
       expect(verdictsAfter.rows).toEqual(verdictsBefore.rows);
 
@@ -1010,14 +1132,15 @@ describe.skipIf(!TEST_DB_URL)(
         alertOpened: false,
       });
 
-      // En o después de la compuerta: corregido 12:35, compuerta 12:30.
+      // En o después de la compuerta: corregido 12:31, compuerta 12:30, con
+      // prueba anclada a las 12:29 (antes de la compuerta).
       currentNow = new Date('2026-12-25T12:40:00.000Z');
       await expectNoProceed(
         deviceGate.token,
         UUID7.afterGate,
         tripGate,
         'en_o_despues_de_compuerta',
-        '2026-12-25T12:20:00.000Z',
+        '2026-12-25T12:16:00.000Z',
         '2026-12-25T12:25:00.000Z',
       );
       expect(
@@ -1076,6 +1199,67 @@ describe.skipIf(!TEST_DB_URL)(
       expect(Number(after.geofence_events)).toBe(Number(before.geofence_events));
       expect(Number(after.trip_verdicts)).toBe(Number(before.trip_verdicts));
       expect(Number(after.telemetry)).toBe(Number(before.telemetry) + 1);
+    });
+
+    it('rejects signals without started_at, exit evidence, anchored proof or proof before the gate with sin_prueba_corralon', async () => {
+      currentNow = new Date('2026-12-25T12:00:00.000Z');
+      const before = await currentCounts();
+      const tripRowsBefore = await pool.query(
+        `SELECT id, status, closed_at, closed_by, close_source FROM trips ORDER BY id`,
+      );
+      const beforeAlerts = await pool.query<{ count: string }>(
+        `SELECT count(*)::text AS count FROM alerts`,
+      );
+
+      const expectProofFailure = async (
+        token: string,
+        signalId: string,
+        tripId: string,
+        capturedAt = '2026-12-25T11:40:00.000Z',
+        deviceNow = '2026-12-25T11:45:00.000Z',
+      ) => {
+        const response = await sync(token, {
+          deviceNow,
+          queue: queue(),
+          closeSignals: [closeSignal(signalId, tripId, capturedAt)],
+        });
+        expect(response.statusCode, JSON.stringify(response.json())).toBe(200);
+        expect(resultFor(response, signalId)).toMatchObject({
+          status: 'no_procede',
+          duplicate: false,
+          reasonCode: 'sin_prueba_corralon',
+          alertId: null,
+          alertOpened: false,
+        });
+      };
+
+      await expectProofFailure(deviceNoStart.token, UUID7.noStart, tripNoStart);
+      await expectProofFailure(deviceNoExit.token, UUID7.noExit, tripNoExit);
+      await expectProofFailure(deviceUnanchored.token, UUID7.unanchored, tripUnanchored);
+      await expectProofFailure(deviceGateProof.token, UUID7.gateProof, tripGateProof);
+
+      // Corregido 12:35 (gate 12:30): la única prueba (12:29) queda fuera de
+      // [capturedAt - 5 min, gateAt) y sin prueba prevalece sin_prueba_corralon.
+      currentNow = new Date('2026-12-25T12:40:00.000Z');
+      await expectProofFailure(
+        deviceGate.token,
+        UUID7.afterGateNoProof,
+        tripGate,
+        '2026-12-25T12:20:00.000Z',
+        '2026-12-25T12:25:00.000Z',
+      );
+
+      expect(
+        (await pool.query(`SELECT id, status, closed_at, closed_by, close_source FROM trips ORDER BY id`))
+          .rows,
+      ).toEqual(tripRowsBefore.rows);
+      expect(
+        (
+          await pool.query<{ count: string }>(`SELECT count(*)::text AS count FROM alerts`)
+        ).rows[0]!.count,
+      ).toBe(beforeAlerts.rows[0]!.count);
+      const after = await currentCounts();
+      expect(after).toEqual(before);
     });
 
     it('handles concurrency: two signals open one alert and one id is processed once', async () => {
@@ -1468,6 +1652,194 @@ describe.skipIf(!TEST_DB_URL)(
       expect((assignedOk.json() as TripDetail).crew.operator.id).toBe(operatorD);
     });
 
+    it('rejects crew correction with no real change and preserves precedence over unit, state, validation and occupancy', async () => {
+      currentNow = new Date('2026-12-25T12:00:00.000Z');
+      const unitNoOp = await insertUnit('US5-25');
+      const tripNoOp = await insertTrip({
+        unitId: unitNoOp,
+        status: 'asignado',
+        startedAt: null,
+        route: false,
+      });
+      // Para el cambio real posterior la ruta vigente debe existir en el detalle.
+      await pool.query(
+        `INSERT INTO trip_planned_routes (
+           trip_id, version, is_current, order_mode, osrm_service, geometry, legs,
+           total_duration_seconds, total_distance_meters, service_seconds, computed_at
+         ) VALUES ($1, 1, true, 'propuesto', 'trip', '[]'::jsonb, '[]'::jsonb, 3600, 25000, 0, $2)`,
+        [tripNoOp, '2026-12-25T10:00:00.000Z'],
+      );
+      await pool.query(
+        `INSERT INTO trip_assistants (trip_id, assistant_id, position)
+         VALUES ($1, $2, 1), ($1, $3, 2)`,
+        [tripNoOp, assistant1, assistant2],
+      );
+      const unitNoOpClosed = await insertUnit('US5-26');
+      const tripNoOpClosed = await insertTrip({
+        unitId: unitNoOpClosed,
+        status: 'cerrado',
+        plannedDepartureAt: '2026-12-25T09:00:00.000Z',
+        plannedReturnAt: '2026-12-25T11:00:00.000Z',
+        startedAt: '2026-12-25T09:00:00.000Z',
+        closedAt: '2026-12-25T10:50:00.000Z',
+      });
+      const unitNoOpInactive = await insertUnit('US5-27');
+      const tripNoOpInactive = await insertTrip({
+        unitId: unitNoOpInactive,
+        status: 'asignado',
+        startedAt: null,
+      });
+      await pool.query(
+        `INSERT INTO trip_assistants (trip_id, assistant_id, position)
+         VALUES ($1, $2, 1)`,
+        [tripNoOpInactive, assistantInactive],
+      );
+
+      const patch = (tripId: string, payload: Record<string, unknown>) =>
+        app.inject({
+          method: 'PATCH',
+          url: `/api/v1/dispatch/trips/${tripId}/crew`,
+          cookies: supervisorCookies(),
+          payload,
+        });
+
+      const tripsBefore = await pool.query(
+        `SELECT id, operator_id, updated_by, updated_at FROM trips WHERE id = ANY($1::uuid[]) ORDER BY id`,
+        [[tripNoOp, tripNoOpClosed, tripNoOpInactive]],
+      );
+      const assistantsBefore = await pool.query(
+        `SELECT trip_id, assistant_id, position FROM trip_assistants WHERE trip_id = ANY($1::uuid[]) ORDER BY trip_id, position`,
+        [[tripNoOp, tripNoOpClosed, tripNoOpInactive]],
+      );
+      const eventsBefore = await pool.query<{ count: string }>(
+        `SELECT count(*)::text AS count FROM dispatch_events WHERE entity_id = ANY($1::uuid[])`,
+        [[tripNoOp, tripNoOpClosed, tripNoOpInactive]],
+      );
+
+      // No-op con motivo distinto, sin motivo y con distinto casing/orden.
+      for (const payload of [
+        { operatorId: operatorA, assistantIds: [assistant1, assistant2], reason: 'Motivo distinto' },
+        { operatorId: operatorA, assistantIds: [assistant1, assistant2] },
+        { operatorId: operatorA.toUpperCase(), assistantIds: [assistant2.toUpperCase(), assistant1] },
+      ]) {
+        const noChange = await patch(tripNoOp, payload);
+        expect(noChange.statusCode).toBe(409);
+        expect(noChange.json().code).toBe(ERROR_CODES.TRIP_CREW_NO_CHANGE);
+      }
+
+      // Unidad distinta precede al no-op (en cualquier estado).
+      const unitFirst = await patch(tripNoOp, {
+        operatorId: operatorA,
+        assistantIds: [assistant1, assistant2],
+        unitId: unitAccepted,
+      });
+      expect(unitFirst.statusCode).toBe(409);
+      expect(unitFirst.json().code).toBe(ERROR_CODES.TRIP_UNIT_IMMUTABLE);
+
+      // Estado no editable precede al no-op.
+      const frozenNoChange = await patch(tripCrewClosedFrozen, {
+        operatorId: operatorA,
+        assistantIds: [],
+      });
+      expect(frozenNoChange.statusCode).toBe(409);
+      expect(frozenNoChange.json().code).toBe(ERROR_CODES.TRIP_VERDICT_FROZEN);
+      const cancelledNoChange = await patch(tripCrewCancelled, {
+        operatorId: operatorA,
+        assistantIds: [],
+      });
+      expect(cancelledNoChange.statusCode).toBe(409);
+      expect(cancelledNoChange.json().code).toBe(ERROR_CODES.TRIP_NOT_EDITABLE_IN_STATUS);
+
+      // Cerrado no congelado también responde no-op si la tripulación es igual.
+      const closedNoChange = await patch(tripNoOpClosed, {
+        operatorId: operatorA,
+        assistantIds: [],
+        reason: 'Sin cambio en cerrado',
+      });
+      expect(closedNoChange.statusCode).toBe(409);
+      expect(closedNoChange.json().code).toBe(ERROR_CODES.TRIP_CREW_NO_CHANGE);
+
+      // El no-op no valida activos ni ocupación: ayudante inactivo y operador
+      // ocupado siguen respondiendo TRIP_CREW_NO_CHANGE.
+      const inactiveNoChange = await patch(tripNoOpInactive, {
+        operatorId: operatorA,
+        assistantIds: [assistantInactive],
+      });
+      expect(inactiveNoChange.statusCode).toBe(409);
+      expect(inactiveNoChange.json().code).toBe(ERROR_CODES.TRIP_CREW_NO_CHANGE);
+
+      // Validación de forma (400) precede a 404; viaje inexistente válido -> 404.
+      const invalidShape = await patch('01950000-0000-7000-8000-000000059999', {
+        operatorId: operatorA,
+        assistantIds: [assistant1, assistant1],
+      });
+      expect(invalidShape.statusCode).toBe(400);
+      expect(invalidShape.json().code).toBe(ERROR_CODES.VALIDATION_ERROR);
+      const missingTrip = await patch('01950000-0000-7000-8000-000000059999', {
+        operatorId: operatorA,
+      });
+      expect(missingTrip.statusCode).toBe(404);
+      expect(missingTrip.json().code).toBe(ERROR_CODES.TRIP_NOT_FOUND);
+
+      expect(tripsBefore.rows).toEqual(
+        (
+          await pool.query(
+            `SELECT id, operator_id, updated_by, updated_at FROM trips WHERE id = ANY($1::uuid[]) ORDER BY id`,
+            [[tripNoOp, tripNoOpClosed, tripNoOpInactive]],
+          )
+        ).rows,
+      );
+      expect(assistantsBefore.rows).toEqual(
+        (
+          await pool.query(
+            `SELECT trip_id, assistant_id, position FROM trip_assistants WHERE trip_id = ANY($1::uuid[]) ORDER BY trip_id, position`,
+            [[tripNoOp, tripNoOpClosed, tripNoOpInactive]],
+          )
+        ).rows,
+      );
+      expect(
+        (
+          await pool.query<{ count: string }>(
+            `SELECT count(*)::text AS count FROM dispatch_events WHERE entity_id = ANY($1::uuid[])`,
+            [[tripNoOp, tripNoOpClosed, tripNoOpInactive]],
+          )
+        ).rows[0]!.count,
+      ).toBe(eventsBefore.rows[0]!.count);
+
+      // Cambio real: sí inserta crew_corrected con motivo recortado.
+      const freshOperator = await pool.query<{ id: string }>(
+        `INSERT INTO operators (full_name, created_by) VALUES ('Elena S5 No-op', $1) RETURNING id`,
+        [supervisor.userId],
+      );
+      const operatorNoOp = freshOperator.rows[0]!.id;
+      const realChange = await patch(tripNoOp, {
+        operatorId: operatorNoOp,
+        assistantIds: [assistant1],
+        reason: '  Corrección real  ',
+      });
+      expect(realChange.statusCode, JSON.stringify(realChange.json())).toBe(200);
+      const detail = realChange.json() as TripDetail;
+      expect(detail.crew.operator.id).toBe(operatorNoOp);
+      expect(detail.crew.assistants.map((row) => row.assistantId)).toEqual([assistant1]);
+      const events = await pool.query<{ payload: Record<string, unknown> }>(
+        `SELECT payload FROM dispatch_events
+          WHERE entity_id = $1 AND event_type = 'crew_corrected'`,
+        [tripNoOp],
+      );
+      expect(events.rows).toHaveLength(1);
+      expect(events.rows[0]!.payload).toMatchObject({
+        previous: {
+          operatorId: operatorA,
+          assistantIds: [assistant1, assistant2],
+        },
+        next: {
+          operatorId: operatorNoOp,
+          assistantIds: [assistant1],
+        },
+        reason: 'Corrección real',
+      });
+    });
+
     it('isolates close signal items in a batch and maps an unknown trip to SYNC_ITEM_OUTSIDE_AUTHORIZED_UNIT', async () => {
       currentNow = new Date('2026-12-25T12:00:00.000Z');
       const unit = await insertUnit('US5-19');
@@ -1479,6 +1851,13 @@ describe.skipIf(!TEST_DB_URL)(
         lat: 21.10421,
         lng: -101.62184,
       });
+      await addCorralonExit(
+        pool,
+        corralonId,
+        unit,
+        trip,
+        new Date('2026-12-25T10:05:00.000Z'),
+      );
       const goodId = '01950000-0000-7000-8000-000000050020';
       const unknownTripId = '01950000-0000-7000-8000-000000050099';
       const response = await sync(device.token, {
@@ -1535,6 +1914,13 @@ describe.skipIf(!TEST_DB_URL)(
         lat: 21.10421,
         lng: -101.62184,
       });
+      await addCorralonExit(
+        pool,
+        corralonId,
+        unit,
+        trip,
+        new Date('2026-12-25T10:05:00.000Z'),
+      );
       const raceId = '01950000-0000-7000-8000-000000050021';
       const lockClient = await pool.connect();
       let response: Awaited<ReturnType<typeof sync>>;

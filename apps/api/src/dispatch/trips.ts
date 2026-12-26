@@ -2499,6 +2499,31 @@ export function crewCorrectionUnitError(
   );
 }
 
+/**
+ * ¿La corrección cambia operador o conjunto de ayudantes? Normaliza UUID a
+ * minúsculas y compara ayudantes como conjunto: el orden posicional no es un
+ * cambio real y `reason` no decide (AD-90).
+ */
+export function crewCorrectionHasChange(
+  current: { operatorId: string; assistantIds: readonly string[] },
+  requested: { operatorId: string; assistantIds: readonly string[] },
+): boolean {
+  if (requested.operatorId.toLowerCase() !== current.operatorId.toLowerCase()) {
+    return true;
+  }
+  const currentAssistants = new Set(
+    current.assistantIds.map((id) => id.toLowerCase()),
+  );
+  const requestedAssistants = new Set(
+    requested.assistantIds.map((id) => id.toLowerCase()),
+  );
+  if (currentAssistants.size !== requestedAssistants.size) return true;
+  for (const id of requestedAssistants) {
+    if (!currentAssistants.has(id)) return true;
+  }
+  return false;
+}
+
 export function buildCrewCorrectionPayload(options: {
   tripNumber: number;
   unitCode: string;
@@ -2532,6 +2557,10 @@ export async function updateTripCrew(
   pool: Pool,
   options: UpdateTripCrewOptions,
 ): Promise<TripDetail> {
+  const operatorId = options.operatorId.toLowerCase();
+  const assistantIds = options.assistantIds.map((id) => id.toLowerCase());
+  const reason = options.reason?.trim() || null;
+
   await withTransaction(pool, async (client) => {
     const trip = await loadTripRow(client, options.tripId, true);
     const unitError = crewCorrectionUnitError(trip.unit_id, options.unitId);
@@ -2553,9 +2582,32 @@ export async function updateTripCrew(
       throw new AppError(stateError.statusCode, stateError.code, stateError.message);
     }
 
+    const previousRes = await client.query<{ assistant_id: string; full_name: string }>(
+      `SELECT ta.assistant_id, a.full_name, ta.position
+       FROM trip_assistants ta
+       JOIN assistants a ON a.id = ta.assistant_id
+       WHERE ta.trip_id = $1
+       ORDER BY ta.position ASC`,
+      [trip.id],
+    );
+    const hasChange = crewCorrectionHasChange(
+      {
+        operatorId: trip.operator_id,
+        assistantIds: previousRes.rows.map((row) => row.assistant_id),
+      },
+      { operatorId, assistantIds },
+    );
+    if (!hasChange) {
+      throw new AppError(
+        409,
+        ERROR_CODES.TRIP_CREW_NO_CHANGE,
+        'La tripulación solicitada es la misma que la vigente; no hay cambio que corregir.',
+      );
+    }
+
     const operatorRes = await client.query<{ id: string; full_name: string }>(
       `SELECT id, full_name FROM operators WHERE id = $1 AND is_active = true`,
-      [options.operatorId],
+      [operatorId],
     );
     const operator = operatorRes.rows[0];
     if (!operator) {
@@ -2572,8 +2624,8 @@ export async function updateTripCrew(
       const operatorBusy = await findOpenTrip(
         client,
         'operator_id',
-        options.operatorId,
-        options.tripId,
+        operatorId,
+        trip.id,
       );
       if (operatorBusy) {
         throw new AppError(
@@ -2588,23 +2640,14 @@ export async function updateTripCrew(
       }
     }
 
-    const assistants = await loadAssistantsForSave(client, options.assistantIds);
-    const previousRes = await client.query<{ assistant_id: string; full_name: string }>(
-      `SELECT ta.assistant_id, a.full_name, ta.position
-       FROM trip_assistants ta
-       JOIN assistants a ON a.id = ta.assistant_id
-       WHERE ta.trip_id = $1
-       ORDER BY ta.position ASC`,
-      [options.tripId],
-    );
-    const reason = options.reason?.trim() || null;
+    const assistants = await loadAssistantsForSave(client, assistantIds);
 
-    await client.query('DELETE FROM trip_assistants WHERE trip_id = $1', [options.tripId]);
+    await client.query('DELETE FROM trip_assistants WHERE trip_id = $1', [trip.id]);
     for (const [index, assistant] of assistants.entries()) {
       await client.query(
         `INSERT INTO trip_assistants (trip_id, assistant_id, position)
          VALUES ($1, $2, $3)`,
-        [options.tripId, assistant.id, index + 1],
+        [trip.id, assistant.id, index + 1],
       );
     }
 
@@ -2614,11 +2657,11 @@ export async function updateTripCrew(
            updated_by = $3,
            updated_at = now()
        WHERE id = $1`,
-      [options.tripId, options.operatorId, options.actorId],
+      [trip.id, operatorId, options.actorId],
     );
 
     await insertDispatchEvent(client, {
-      tripId: options.tripId,
+      tripId: trip.id,
       eventType: 'crew_corrected',
       payload: buildCrewCorrectionPayload({
         tripNumber: Number(trip.trip_number),

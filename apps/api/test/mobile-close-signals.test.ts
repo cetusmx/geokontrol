@@ -9,6 +9,7 @@ import {
 } from '../src/mobile/close-signals.js';
 import {
   buildCrewCorrectionPayload,
+  crewCorrectionHasChange,
   crewCorrectionStateError,
   crewCorrectionUnitError,
 } from '../src/dispatch/trips.js';
@@ -19,6 +20,7 @@ const UUID4 = '550e8400-e29b-41d4-a716-446655440000';
 const TRIP_ID = '01950000-0000-7000-8000-000000000010';
 const UNIT_ID = '01950000-0000-7000-8000-000000000020';
 const POINT_ID = '01950000-0000-7000-8000-000000000030';
+const EXIT_ID = '01950000-0000-7000-8000-000000000040';
 
 const CENTER = { lat: 21.1219, lng: -101.6824 };
 const CORRALON = { lat: CENTER.lat, lng: CENTER.lng, radiusM: 100 };
@@ -43,6 +45,8 @@ function evaluationInput(
     isPublishedTrip: true,
     capturedAt: new Date('2026-12-25T12:00:00.000Z'),
     serverNow: new Date('2026-12-25T12:05:00.000Z'),
+    startedAt: '2026-12-25T10:00:00.000Z',
+    exitEvidence: { id: EXIT_ID, originTime: new Date('2026-12-25T10:05:00.000Z') },
     corralon: CORRALON,
     telemetryPoints: [point()],
     plannedDepartureAt: '2026-12-25T10:00:00.000Z',
@@ -99,10 +103,82 @@ describe('E03-S5 API unit - close signal evaluation and crew correction helpers'
       outcome: 'aceptada',
       reasonCode: 'corralon_probado_antes_de_compuerta',
       evidencePointId: 'closest',
+      exitEvidenceId: EXIT_ID,
     });
     if (result.outcome === 'aceptada') {
       expect(result.gateAt?.toISOString()).toBe('2026-12-25T12:30:00.000Z');
+      expect(result.startedAt.toISOString()).toBe('2026-12-25T10:00:00.000Z');
+      expect(result.exitEvidenceAt.toISOString()).toBe('2026-12-25T10:05:00.000Z');
     }
+  });
+
+  it('requires started_at, exit evidence and proof anchored to the trip strictly before the gate', () => {
+    // REQ-01: sin started_at no hay anclaje de salida ni prueba.
+    expect(
+      evaluateCloseSignal(evaluationInput({ startedAt: null, exitEvidence: null })),
+    ).toMatchObject({ outcome: 'no_procede', reasonCode: 'sin_prueba_corralon' });
+
+    // REQ-02: sin salida del corralón no hay regreso que juzgar.
+    expect(evaluateCloseSignal(evaluationInput({ exitEvidence: null }))).toMatchObject({
+      outcome: 'no_procede',
+      reasonCode: 'sin_prueba_corralon',
+    });
+
+    // REQ-03: prueba dentro de la ventana de captura pero anterior a started_at - 1 s.
+    expect(
+      evaluateCloseSignal(
+        evaluationInput({
+          startedAt: new Date('2026-12-25T11:55:30.000Z'),
+          exitEvidence: { id: EXIT_ID, originTime: new Date('2026-12-25T11:55:00.000Z') },
+          telemetryPoints: [point({ originTime: new Date('2026-12-25T11:55:00.000Z') })],
+        }),
+      ),
+    ).toMatchObject({ outcome: 'no_procede', reasonCode: 'sin_prueba_corralon' });
+
+    // Borde inferior inclusivo: started_at - 1 s sí es prueba anclada.
+    expect(
+      evaluateCloseSignal(
+        evaluationInput({
+          startedAt: new Date('2026-12-25T11:55:30.000Z'),
+          exitEvidence: { id: EXIT_ID, originTime: new Date('2026-12-25T11:55:00.000Z') },
+          telemetryPoints: [point({ originTime: new Date('2026-12-25T11:55:29.000Z') })],
+        }),
+      ),
+    ).toMatchObject({ outcome: 'aceptada' });
+
+    // REQ-03: fuera de la ventana [+2 min] de captura.
+    expect(
+      evaluateCloseSignal(
+        evaluationInput({
+          telemetryPoints: [point({ originTime: new Date('2026-12-25T12:02:00.001Z') })],
+        }),
+      ),
+    ).toMatchObject({ outcome: 'no_procede', reasonCode: 'sin_prueba_corralon' });
+
+    // REQ-03: prueba justo en la compuerta no cuenta (estrictamente antes).
+    const gateInput = {
+      plannedReturnAt: '2026-12-25T12:26:00.000Z', // compuerta 11:56
+    };
+    expect(
+      evaluateCloseSignal(
+        evaluationInput({
+          ...gateInput,
+          capturedAt: new Date('2026-12-25T11:55:00.000Z'),
+          telemetryPoints: [point({ originTime: new Date('2026-12-25T11:56:00.000Z') })],
+        }),
+      ),
+    ).toMatchObject({ outcome: 'no_procede', reasonCode: 'sin_prueba_corralon' });
+
+    // REQ-03: captura en o después de la compuerta con prueba previa válida.
+    expect(
+      evaluateCloseSignal(
+        evaluationInput({
+          ...gateInput,
+          capturedAt: new Date('2026-12-25T11:56:00.000Z'),
+          telemetryPoints: [point({ originTime: new Date('2026-12-25T11:55:30.000Z') })],
+        }),
+      ),
+    ).toMatchObject({ outcome: 'no_procede', reasonCode: 'en_o_despues_de_compuerta' });
   });
 
   it('uses classifyPreferred over preference neighbors and then filters the proof window', () => {
@@ -153,6 +229,10 @@ describe('E03-S5 API unit - close signal evaluation and crew correction helpers'
       reasonCode: 'trip_no_en_curso',
     });
     expect(evaluateCloseSignal(evaluationInput({ tripStatus: 'cancelado' }))).toMatchObject({
+      outcome: 'no_procede',
+      reasonCode: 'trip_no_en_curso',
+    });
+    expect(evaluateCloseSignal(evaluationInput({ tripStatus: 'asignado' }))).toMatchObject({
       outcome: 'no_procede',
       reasonCode: 'trip_no_en_curso',
     });
@@ -255,5 +335,39 @@ describe('E03-S5 API unit - close signal evaluation and crew correction helpers'
       },
       reason: 'Error de captura',
     });
+  });
+
+  it('normalizes crew ids as lowercase operator and assistant set for real-change detection', () => {
+    const current = { operatorId: UUID7, assistantIds: [UUID7_B] };
+    expect(
+      crewCorrectionHasChange(current, {
+        operatorId: UUID7.toUpperCase(),
+        assistantIds: [UUID7_B.toUpperCase()],
+      }),
+    ).toBe(false);
+    expect(
+      crewCorrectionHasChange(
+        { operatorId: UUID7, assistantIds: [UUID7_B, UUID7] },
+        { operatorId: UUID7, assistantIds: [UUID7.toUpperCase(), UUID7_B] },
+      ),
+    ).toBe(false);
+    expect(
+      crewCorrectionHasChange(current, {
+        operatorId: UUID7_B,
+        assistantIds: [UUID7_B],
+      }),
+    ).toBe(true);
+    expect(
+      crewCorrectionHasChange(current, {
+        operatorId: UUID7,
+        assistantIds: [],
+      }),
+    ).toBe(true);
+    expect(
+      crewCorrectionHasChange(current, {
+        operatorId: UUID7,
+        assistantIds: [UUID7_B, UUID7],
+      }),
+    ).toBe(true);
   });
 });

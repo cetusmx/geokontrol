@@ -1761,6 +1761,7 @@ describe.skipIf(!TEST_DB_URL)('PostgreSQL 18 integration & concurrency suite —
     const unitCrew = await seedUnit('LIFE-02');
     const operatorCrew = await seedOperator('Operador Vida Dos');
     const replacementOperator = await seedOperator('Operador Vida Tres');
+    const inactiveProbeOperator = await seedOperator('Operador Vida Cuatro');
     const assistant = (
       await pool.query<{ id: string }>(
         `INSERT INTO assistants (full_name) VALUES ('Ayudante Vida') RETURNING id`,
@@ -1816,11 +1817,14 @@ describe.skipIf(!TEST_DB_URL)('PostgreSQL 18 integration & concurrency suite —
       { assistantId: assistant, fullName: 'Ayudante Vida', position: 1, isActive: false },
     ]);
 
+    // Un cambio real que conserva al ayudante inactivo en el payload sí pasa
+    // por la validación de activos y se rechaza (BUG-05). La misma tripulación
+    // exacta sería no-op TRIP_CREW_NO_CHANGE antes de validar (AD-90).
     const rejectedInactive = await app.inject({
       method: 'PATCH',
       url: `/api/v1/dispatch/trips/${crewTrip.trip.id}/crew`,
       cookies: auth,
-      payload: { operatorId: replacementOperator, assistantIds: [assistant] },
+      payload: { operatorId: inactiveProbeOperator, assistantIds: [assistant] },
     });
     expect(rejectedInactive.statusCode).toBe(400);
     expect(rejectedInactive.json().code).toBe('VALIDATION_ERROR');

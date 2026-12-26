@@ -14,6 +14,8 @@ import type { PoolClient } from 'pg';
 import {
   classifyPreferred,
   closeGateAt,
+  CORRALON_EXIT_TOLERANCE_MS,
+  hasCorralonExit,
   haversineMeters,
   openAlert,
 } from '@geokontrol/telemetry';
@@ -123,11 +125,18 @@ export interface CloseSignalTelemetryPoint {
   valid: boolean;
 }
 
+export interface CloseSignalExitEvidence {
+  id: string;
+  originTime: Date | string;
+}
+
 export interface EvaluateCloseSignalInput {
   tripStatus: string;
   isPublishedTrip: boolean;
   capturedAt: Date;
   serverNow: Date;
+  startedAt: Date | string | null;
+  exitEvidence: CloseSignalExitEvidence | null;
   corralon: CloseSignalCorralon | null;
   telemetryPoints: readonly CloseSignalTelemetryPoint[];
   plannedDepartureAt: Date | string | null;
@@ -151,7 +160,16 @@ export type CloseSignalEvaluation =
       message: string;
       gateAt: Date | null;
       evidencePointId: string;
+      startedAt: Date;
+      exitEvidenceId: string;
+      exitEvidenceAt: Date;
     };
+
+function toDateOrNull(value: Date | string | null): Date | null {
+  if (value === null) return null;
+  const parsed = value instanceof Date ? value : new Date(value);
+  return Number.isNaN(parsed.getTime()) ? null : parsed;
+}
 
 /**
  * Evaluación pura de la señal de cierre sugerido. No escribe nada: resume las
@@ -188,6 +206,18 @@ export function evaluateCloseSignal(input: EvaluateCloseSignalInput): CloseSigna
     };
   }
 
+  const startedAt = toDateOrNull(input.startedAt);
+  const exitEvidenceAt =
+    input.exitEvidence === null ? null : toDateOrNull(input.exitEvidence.originTime);
+  if (startedAt === null || input.exitEvidence === null || exitEvidenceAt === null) {
+    const reasonCode = 'sin_prueba_corralon' as const;
+    return {
+      outcome: 'no_procede',
+      reasonCode,
+      message: closeSignalMessage('no_procede', reasonCode),
+    };
+  }
+
   if (input.corralon === null) {
     const reasonCode = 'sin_prueba_corralon' as const;
     return {
@@ -206,8 +236,12 @@ export function evaluateCloseSignal(input: EvaluateCloseSignalInput): CloseSigna
       valid: point.valid,
     })),
   );
-  const windowStart =
-    input.capturedAt.getTime() - CLOSE_SIGNAL_WINDOW_BEFORE_MINUTES * 60_000;
+  const gateAt = closeGateAt(input.plannedDepartureAt, input.plannedReturnAt);
+  const gateMs = gateAt === null ? null : gateAt.getTime();
+  const windowStart = Math.max(
+    input.capturedAt.getTime() - CLOSE_SIGNAL_WINDOW_BEFORE_MINUTES * 60_000,
+    startedAt.getTime() - CORRALON_EXIT_TOLERANCE_MS,
+  );
   const windowEnd = input.capturedAt.getTime() + CLOSE_SIGNAL_WINDOW_AFTER_MINUTES * 60_000;
   const center = { lat: input.corralon.lat, lng: input.corralon.lng };
   const proofPoints: CloseSignalTelemetryPoint[] = [];
@@ -216,6 +250,7 @@ export function evaluateCloseSignal(input: EvaluateCloseSignalInput): CloseSigna
     if (!preferred[index] || !point.valid) continue;
     const time = point.originTime.getTime();
     if (time < windowStart || time > windowEnd) continue;
+    if (gateMs !== null && time >= gateMs) continue;
     if (haversineMeters(point, center) > input.corralon.radiusM) continue;
     proofPoints.push(point);
   }
@@ -228,8 +263,7 @@ export function evaluateCloseSignal(input: EvaluateCloseSignalInput): CloseSigna
     };
   }
 
-  const gateAt = closeGateAt(input.plannedDepartureAt, input.plannedReturnAt);
-  if (gateAt !== null && input.capturedAt.getTime() >= gateAt.getTime()) {
+  if (gateMs !== null && input.capturedAt.getTime() >= gateMs) {
     const reasonCode = 'en_o_despues_de_compuerta' as const;
     return {
       outcome: 'no_procede',
@@ -252,6 +286,9 @@ export function evaluateCloseSignal(input: EvaluateCloseSignalInput): CloseSigna
     message: closeSignalMessage('aceptada', 'corralon_probado_antes_de_compuerta'),
     gateAt,
     evidencePointId,
+    startedAt,
+    exitEvidenceId: input.exitEvidence.id,
+    exitEvidenceAt,
   };
 }
 
@@ -306,6 +343,7 @@ interface TripRow {
   id: string;
   unit_id: string;
   status: string;
+  started_at: Date | string | null;
   planned_departure_at: Date | string | null;
   planned_return_at: Date | string | null;
 }
@@ -370,7 +408,7 @@ export async function processCloseSignal(
   );
 
   const tripResult = await client.query<TripRow>(
-    `SELECT id, unit_id, status, planned_departure_at, planned_return_at
+    `SELECT id, unit_id, status, started_at, planned_departure_at, planned_return_at
        FROM trips
       WHERE id = $1
       FOR SHARE`,
@@ -398,6 +436,19 @@ export async function processCloseSignal(
   const deviceAlias = currentDevice?.alias ?? '';
   const isPublishedTrip = currentDevice?.published_trip_id === trip.id;
   const shouldLoadProof = trip.status === 'en_curso' && isPublishedTrip;
+
+  const startedAt = toDateOrNull(trip.started_at);
+  let exitEvidence: CloseSignalExitEvidence | null = null;
+  if (shouldLoadProof && startedAt !== null) {
+    const exit = await hasCorralonExit(client, {
+      unitId: trip.unit_id,
+      startedAt,
+      notAfter: capturedAt,
+    });
+    if (exit !== null) {
+      exitEvidence = { id: exit.id, originTime: exit.originTime };
+    }
+  }
 
   let corralon: CloseSignalCorralon | null = null;
   let telemetryPoints: CloseSignalTelemetryPoint[] = [];
@@ -453,6 +504,8 @@ export async function processCloseSignal(
     isPublishedTrip,
     capturedAt,
     serverNow: clock.serverNow,
+    startedAt: trip.started_at,
+    exitEvidence,
     corralon,
     telemetryPoints,
     plannedDepartureAt: trip.planned_departure_at,
@@ -484,7 +537,12 @@ export async function processCloseSignal(
 
   if (evaluation.outcome === 'aceptada') {
     const dedupeKey = `cierre_sugerido:${trip.id}`;
-    const detail = detailBase(evaluation.gateAt, evaluation.evidencePointId);
+    const detail = {
+      ...detailBase(evaluation.gateAt, evaluation.evidencePointId),
+      startedAt: evaluation.startedAt.toISOString(),
+      exitEvidenceId: evaluation.exitEvidenceId,
+      exitEvidenceAt: evaluation.exitEvidenceAt.toISOString(),
+    };
     const opened = await openAlert(client, {
       type: 'cierre_sugerido',
       unitId: trip.unit_id,
