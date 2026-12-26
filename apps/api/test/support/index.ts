@@ -59,6 +59,10 @@ export const MIGRATION_FILES = [
     version: '202612260005',
     file: '202612260005_mobile_single_phone_and_clock_audit.sql',
   },
+  {
+    version: '202612260006',
+    file: '202612260006_counter_hardening.sql',
+  },
 ] as const;
 
 function extractMigrationSection(sql: string, section: 'up' | 'down'): string {

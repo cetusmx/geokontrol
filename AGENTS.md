@@ -3,7 +3,7 @@
 ## Current state
 
 - This is a working pnpm monorepo, not a greenfield workspace. `pnpm-workspace.yaml` covers `apps/*` and `packages/*`: `apps/api` (Fastify + PostgreSQL), `apps/web` (React + Vite), `apps/worker` (telemetry sweep, partitions and hourly jobs, same image as the API), `apps/mobile` (React Native + Expo for Android, offline queue and delivery signatures), `packages/core` (Zod schemas, error codes), `packages/telemetry` (normalizer, geofences, alerts, closing and verdict), `packages/fuel` (fuel attribution and reference calculations) and `packages/analysis` (planned-vs-actual trip summary). It is a git repository on `main`.
-- PostgreSQL 18, OSRM, a Caddy proxy and Traccar live in `infra/docker-compose.yml`; migrations are dbmate-style files in `infra/migrations/` (38 so far, up to `202612260005`). Never edit an applied migration: add a new one. The application timezone is `America/Mexico_City`.
+- PostgreSQL 18, OSRM, a Caddy proxy and Traccar live in `infra/docker-compose.yml`; migrations are dbmate-style files in `infra/migrations/` (39 so far, up to `202612260006`). Never edit an applied migration: add a new one. The application timezone is `America/Mexico_City`.
 - The only original project inputs are `logistica.pdf` and `Documento de Lineamientos Arquitectónicos.docx` (identical copies of the same Spanish brief). The source brief is in Spanish; write artifacts and code comments in the user's language.
 
 ## Working in this repo

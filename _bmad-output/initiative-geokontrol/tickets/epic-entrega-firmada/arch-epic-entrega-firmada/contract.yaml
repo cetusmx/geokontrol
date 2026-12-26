@@ -1,10 +1,16 @@
 contract: geokontrol-e03-entrega-firmada
-version: 1.1.0
+version: 1.2.0
 epic: epic-entrega-firmada
 status: final
 design: arch-epic-entrega-firmada.md
-decisions: [AD-83, AD-84, AD-85, AD-86, AD-87, AD-88, AD-89, AD-90, AD-91, AD-92, AD-93]
-delta: "v1.1.0 (2026-12-25): aplica las decisiones del dueño sobre las preguntas abiertas de arquitectura E03-OQ-1..5 (un solo teléfono activo por viaje, descarte hasta quantity, corrección de reloj para todo tiempo del teléfono con auditoría, versión mínima por entorno y despublicación automática de hoja al cerrar/cancelar sin revocar credencial)."
+decisions: [AD-83, AD-84, AD-85, AD-86, AD-87, AD-88, AD-89, AD-90, AD-91, AD-92, AD-93, AD-94, AD-95]
+delta: "v1.1.0 (2026-12-25): decisiones del dueño E03-OQ-1..5 (un solo teléfono activo por viaje, descarte hasta quantity, corrección de reloj para todo tiempo del teléfono con auditoría, versión mínima por entorno y despublicación automática de hoja al cerrar/cancelar sin revocar credencial). v1.2.0 (2026-12-26): endurecimiento de mostrador y elegibles (AD-94, AD-95): fotos pendiente/referenciada/expirada con purga controlada, huella SHA-256 única, validación estructural de imagen, idempotencia de POST /counter por requestId, serialización total con veredicto/cancelación, lecturas por lote, elegibles paginados con cliente/parada/secuencia y pulido de red/UI; migración 202612260006_counter_hardening.sql."
+hardening:
+  ticket: "_bmad-output/backlog/story-endurecer-mostrador-y-elegibles-de-e03.md"
+  requirements: "REQ-01..REQ-12"
+  migration: infra/migrations/202612260006_counter_hardening.sql
+  decisions: [AD-94, AD-95]
+  findings_closed: "H-16 (fotos huérfanas), H-17 (SHA-256/idempotencia, elegibles, serialización total, validación estructural y pulido web) y hallazgos de la revisión del ticket 1 sobre idempotencia de captura tras respuesta perdida, SHA-256 y anclaje de GAP-E03-UX-01."
 owner_decisions_2026_12_25:
   E03-OQ-1: "Un solo teléfono activo por viaje publicado: un único vinculado con published_trip_id = tripId; un pendiente_canje reserva el viaje por código activo vigente y un revocado no lo ocupa. Índice parcial único en mobile_devices(published_trip_id) WHERE status='vinculado'; conflicto 409 MOBILE_TRIP_ALREADY_PAIRED al publicar/emparejar/canjear; para cambiar de teléfono se revoca el actual y se re-vincula o se publica otro viaje."
   E03-OQ-2: "El descarte instruido se aplica como hasta quantity: al re-vincular se descartan los pendientes elegibles existentes empezando por los más antiguos, nunca más de lo instruido; se registra y devuelve appliedCount real y remainingCount; si hay menos, se descartan los disponibles y se reporta."
@@ -94,6 +100,10 @@ enums:
   delivery_evidence_type:
     - firma
     - foto_documento
+  delivery_photo_status:
+    - pendiente
+    - referenciada
+    - expirada
   sheet_state:
     - activa
     - cerrada_solo_lectura
@@ -166,6 +176,16 @@ constants:
   signature_max_bytes: 65536
   delivery_photo_max_bytes: 10485760
   delivery_photo_media_types: [image/jpeg, image/png, image/webp]
+  counter_photo_pending_ttl_seconds: 86400
+  counter_photo_purge_batch_limit: 100
+  counter_photo_max_dimension_px: 12000
+  counter_photo_max_pixels: 100000000
+  counter_eligible_default_window_days: 7
+  counter_eligible_max_window_days: 31
+  counter_eligible_default_limit: 50
+  counter_eligible_max_limit: 200
+  counter_photo_upload_timeout_ms: 60000
+  counter_capture_timeout_ms: 30000
   recipient_name_max: 120
   recipient_role_max: 80
   recipient_note_max: 300
@@ -194,6 +214,7 @@ dtos:
     code: string
     message: string
     fields: "Record<string, string[]> (opcional)"
+    existingPhotoId: "uuid (opcional; solo en 409 DELIVERY_PHOTO_ALREADY_USED)"
     minVersion: "string (solo en 426 APP_UPDATE_REQUIRED)"
     minBuild: "integer (solo en 426 APP_UPDATE_REQUIRED)"
   UnitRef:
@@ -506,11 +527,17 @@ dtos:
     mediaType: "image/jpeg | image/png | image/webp"
     byteSize: integer
     sha256Hex: string
+    status: delivery_photo_status
+    expiresAt: "utc_iso8601 (uploadedAt + 24 h)"
+    referencedAt: "utc_iso8601 | null (primera referencia por un evento guardado)"
     uploadedBy:
       id: uuid
       fullName: string
     uploadedAt: utc_iso8601
     imageUrl: "string (ruta relativa autenticada GET /api/v1/deliveries/photos/:id/content)"
+  CounterPhotoUploadResponse:
+    extends: DeliveryPhotoMeta
+    reused: "boolean (true cuando la misma huella SHA-256 ya era una foto pendiente y se devolvió su photoId con 200)"
   EvidenceOrder:
     orderId: uuid
     erpFolio: string
@@ -583,17 +610,30 @@ dtos:
   CounterEligibleOrder:
     orderId: uuid
     erpFolio: string
+    customerName: "string (orders.customer_name_snapshot)"
     orderStatus: order_status
+    tripStopId: uuid
+    stopSequence: "integer >= 1"
+    stopLabel: "string | null"
     hasEvent: boolean
     eligible: boolean
     reason: "cancelado | ya_tiene_evento | null"
   CounterEligibleTrip:
     trip: EvidenceTripSummary
     orders: CounterEligibleOrder[]
+  CounterEligibleTripsQuery:
+    from: "YYYY-MM-DD (opcional; default to - 6 días en America/Mexico_City)"
+    to: "YYYY-MM-DD (opcional; default hoy en America/Mexico_City)"
+    limit: "integer 1..200 (opcional; default 50)"
+    cursor: "uuid (opcional; id del último viaje de la página anterior)"
   CounterEligibleTripsResponse:
     items: CounterEligibleTrip[]
+    counts:
+      total: "integer >= 0 (viajes elegibles en la ventana antes de paginar)"
+    nextCursor: "uuid | null"
     serverTime: utc_iso8601
   CreateCounterCaptureRequest:
+    requestId: "uuid (clave de idempotencia; recomendado UUIDv7, mismo valor en cada reintento)"
     tripId: uuid
     orderIds: "uuid[] (1..N, sin duplicados)"
     photoId: uuid
@@ -601,6 +641,7 @@ dtos:
   CounterCaptureResponse:
     events: DeliveryEventEvidence[]
     photo: DeliveryPhotoMeta
+    duplicate: "boolean (false en 201 nuevo; true en 200 cuando se devuelve la respuesta previa)"
   UpdateTripCrewRequest:
     operatorId: uuid
     assistantIds: "uuid[] (0..5)"
@@ -741,28 +782,35 @@ endpoints:
       response_200: "binario image/jpeg | image/png | image/webp desde delivery_document_photos.content"
       errors: [404 DELIVERY_PHOTO_NOT_FOUND]
       headers: "Cache-Control: private, no-store; X-Content-Type-Options: nosniff; Content-Disposition: inline"
-      notes: "Patrón de E04/E07; nunca URL pública."
+      notes: "Patrón de E04/E07; nunca URL pública. Solo hay contenido para fotos pendiente/referenciada; una expirada (content NULL) responde 404 DELIVERY_PHOTO_NOT_FOUND."
   deliveries_counter:
     - method: GET
       path: /api/v1/deliveries/counter/eligible-trips
       roles: [supervisor]
+      query: CounterEligibleTripsQuery
       response_200: CounterEligibleTripsResponse
-      errors: []
-      notes: "Devuelve viajes en_curso o cerrado con trip_verdicts ausente o frozen_at IS NULL, ordenados por operational_date DESC, planned_departure_at DESC. Por cada pedido de parada entrega indica hasEvent, eligible y reason (cancelado|ya_tiene_evento). Lista vacía si no hay viajes elegibles."
+      errors: [400 VALIDATION_ERROR]
+      notes: "Devuelve viajes en_curso o cerrado con trip_verdicts ausente o frozen_at IS NULL y operational_date dentro de [from, to] (default últimos 7 días hasta hoy en America/Mexico_City, máximo 31 días), ordenados por operational_date DESC, planned_departure_at DESC, trip_number DESC, id DESC. Pagina con limit (default 50, max 200) y cursor UUID del último viaje; la respuesta incluye counts.total y nextCursor. Un cursor inexistente o fechas inválidas/invertidas/ventana >31 días -> 400 VALIDATION_ERROR. Por cada pedido de parada entrega indica customerName, orderId, erpFolio, orderStatus, tripStopId, stopSequence, stopLabel, hasEvent, eligible y reason (cancelado|ya_tiene_evento), ordenados por secuencia de parada, folio ERP e id. La UI agrupa por parada. Lista vacía si no hay viajes elegibles; la API invoca delivery_document_photos_purge_expired(100) de forma oportunista."
     - method: POST
       path: /api/v1/deliveries/counter/photos
       roles: [supervisor]
       headers: "Content-Type: image/jpeg | image/png | image/webp; cuerpo binario crudo"
       request: "Buffer de imagen (máximo 10 MiB)"
-      response_201: DeliveryPhotoMeta
-      errors: [400 DELIVERY_PHOTO_INVALID, 413 DELIVERY_PHOTO_TOO_LARGE, 415 DELIVERY_PHOTO_UNSUPPORTED_TYPE]
+      response_201: CounterPhotoUploadResponse
+      response_200: CounterPhotoUploadResponse
+      errors:
+        - 400 DELIVERY_PHOTO_INVALID
+        - 409 DELIVERY_PHOTO_ALREADY_USED
+        - 413 DELIVERY_PHOTO_TOO_LARGE
+        - 415 DELIVERY_PHOTO_UNSUPPORTED_TYPE
       transactional: true
-      notes: "Valida tipo declarado, firma mágica JPEG/PNG/WebP, tamaño máximo y sha256; inserta delivery_document_photos con uploaded_by de la sesión. La foto no se puede editar ni borrar; si el guardado de eventos falla, el mismo photoId puede reintentarse."
+      notes: "Valida tipo declarado, firma mágica y estructura JPEG/PNG/WebP (segmentos/chunks acotados, dimensiones y fin de archivo), tamaño máximo 10 MiB, dimensiones <=12000 px/lado y <=100000000 px totales, y calcula sha256 antes de crear. Invoca oportunistamente delivery_document_photos_purge_expired(100). Busca una foto activa (pendiente|referenciada) con la misma huella: si es pendiente devuelve 200 con la misma photoId y reused=true sin crear otra; si es referenciada responde 409 DELIVERY_PHOTO_ALREADY_USED con existingPhotoId; una expirada se ignora y permite crear una nueva. Inserta delivery_document_photos (status=pendiente, expires_at=uploaded_at+24h por trigger, uploaded_by de la sesión) y responde 201 reused=false. Los índices/triggers de la migración 202612260006 respaldan unicidad y carreras. La foto no se edita ni se borra; si el guardado de eventos falla, el mismo photoId puede reintentarse mientras siga pendiente."
     - method: POST
       path: /api/v1/deliveries/counter
       roles: [supervisor]
       request: CreateCounterCaptureRequest
       response_201: CounterCaptureResponse
+      response_200: CounterCaptureResponse
       errors:
         - 400 VALIDATION_ERROR
         - 404 TRIP_NOT_FOUND
@@ -773,8 +821,11 @@ endpoints:
         - 409 DELIVERY_ORDER_CANCELLED
         - 409 DELIVERY_EVENT_ALREADY_EXISTS
         - 409 DELIVERY_PHOTO_ALREADY_USED
+        - 409 DELIVERY_PHOTO_EXPIRED
+        - 409 COUNTER_CAPTURE_ID_CONFLICT
       transactional: true
-      notes: "Sin campo de fecha: occurred_at = received_at = now() del servidor. Solo viaje en_curso o cerrado con veredicto no congelado; asignado o cancelado -> COUNTER_TRIP_NOT_ELIGIBLE; congelado -> TRIP_VERDICT_FROZEN. Todos los pedidos deben pertenecer a paradas entrega del viaje, estar distintos de cancelado y no tener evento; la foto no debe estar referenciada por otro evento. Crea un evento por pedido con channel=mostrador, evidence_type=foto_documento, recorded_by_user_id de la sesión, mobile_device_id null, recipient_name/role/note/missing_items_note null y counter_observation replicada. La misma foto respalda todos los eventos de la captura. No acepta occurredAt ni fecha retroactiva."
+      idempotent: true
+      notes: "Sin campo de fecha: occurred_at = received_at = now() del servidor. requestId UUID es la clave de idempotencia: si delivery_counter_capture_requests ya tiene ese requestId con el mismo actor y hash canónico del request, devuelve 200 con la respuesta almacenada y duplicate=true sin revalidar el estado actual del viaje ni duplicar eventos; si difiere actor o parámetros -> 409 COUNTER_CAPTURE_ID_CONFLICT. Para un request nuevo: locks en orden fijo (delivery_request, delivery_trip, delivery_photo_sha/foto, pedidos ordenados) en una sola consulta; bloquea trips FOR SHARE; solo viaje en_curso o cerrado con veredicto no congelado (asignado/cancelado -> COUNTER_TRIP_NOT_ELIGIBLE; congelado -> TRIP_VERDICT_FROZEN); valida foto activa (expirada -> DELIVERY_PHOTO_EXPIRED; referenciada por eventos -> DELIVERY_PHOTO_ALREADY_USED); valida membresía/estado de todos los pedidos en lote con FOR SHARE OF o, s, tso (fuera -> DELIVERY_ORDER_NOT_IN_TRIP; cancelado -> DELIVERY_ORDER_CANCELLED), eventos existentes en lote (-> DELIVERY_EVENT_ALREADY_EXISTS) e inserta los eventos en lote, marcando la foto como referenciada con referenced_at. Guarda en delivery_counter_capture_requests el request_hash y la respuesta JSONB antes del commit; una foto solo pertenece a una captura. La misma foto respalda todos los eventos de la captura. No acepta occurredAt ni fecha retroactiva. El trigger trip_verdicts_serialize_counter serializa cualquier escritura/exclusión/congelamiento de trip_verdicts con la captura; la cancelación de viaje de E02 bloquea trips FOR UPDATE y la de pedido orders FOR UPDATE, ambas incompatibles con los FOR SHARE de la captura."
   dispatch_crew_extension:
     - method: PATCH
       path: /api/v1/dispatch/trips/:id/crew
@@ -1040,7 +1091,7 @@ counter_capture:
       cancelado: COUNTER_TRIP_NOT_ELIGIBLE
       veredicto_congelado: TRIP_VERDICT_FROZEN
   fields:
-    required: [tripId, orderIds, photoId]
+    required: [requestId, tripId, orderIds, photoId]
     optional: [observation]
     not_accepted: [occurredAt, recipientName, recipientRole, recipientNote, missingItemsNote, date, retroactiveDate]
   time_and_author:
@@ -1053,8 +1104,89 @@ counter_capture:
     max_bytes: 10485760
     media_types: [image/jpeg, image/png, image/webp]
     magic_validation: "JPEG/PNG/WebP por firma mágica; contenido y byte_size deben coincidir con octet_length(content)."
-    shared: "Una misma photoId puede respaldar varios eventos creados en la misma solicitud; si ya está referenciada por cualquier evento, se rechaza con DELIVERY_PHOTO_ALREADY_USED."
-    immutable: "No hay endpoint de edición ni borrado."
+    structural_validation: "Además de la firma mágica, parser estructural JPEG/PNG/WebP; ver counter_capture.structural_validation."
+    shared: "Una misma photoId puede respaldar varios eventos creados en la misma solicitud de captura (mismo requestId); si ya está referenciada por cualquier evento, se rechaza con DELIVERY_PHOTO_ALREADY_USED."
+    immutable: "No hay endpoint de edición ni borrado. Una vez referenciada por un evento, la foto es inmutable para siempre (INV-16); solo una foto pendiente vencida y sin eventos puede purgarse por la limpieza controlada."
+  photo_lifecycle:
+    states: [pendiente, referenciada, expirada]
+    initial: "Toda foto subida nace pendiente; expires_at = uploaded_at + 24 h (counter_photo_pending_ttl_seconds), fijado por trigger BEFORE INSERT delivery_document_photos_set_expiry y por CHECK delivery_document_photos_lifecycle_ck."
+    transition_referenced: "Al insertar el primer delivery_event con photo_id, el trigger AFTER INSERT delivery_events_mark_photo_referenced pasa pendiente -> referenciada y fija referenced_at=now(); los eventos siguientes de la misma captura conservan referenced_at. El trigger BEFORE INSERT delivery_events_photo_reference_guard bloquea referenciar una foto expirada (ERRCODE 23514; la API responde 409 DELIVERY_PHOTO_EXPIRED) y toma FOR SHARE para serializarse con la purga."
+    transition_expired: "Solo pendiente con expires_at <= now() y sin ningún delivery_event puede pasar a expirada: content=NULL, referenced_at=NULL, purged_at=now(); conserva id, media_type, byte_size, sha256, uploaded_by, uploaded_at, expires_at. La regla vive en delivery_document_photos_guard; las transiciones a referenciada/expirada y el resto de columnas son inmutables."
+    cleanup: "Función SQL delivery_document_photos_purge_expired(p_limit INTEGER DEFAULT 100) RETURNS INTEGER: selecciona pendientes vencidas sin eventos con FOR UPDATE SKIP LOCKED ordenadas por expires_at ASC, id ASC, las marca expirada y devuelve filas purgadas (0 si no hay). La API la invoca de forma oportunista antes de POST /counter/photos y al inicio de GET /counter/eligible-trips (best-effort en su propia consulta; no falla la petición si no purga). No hay job de worker ni endpoint de borrado; una limpieza administrativa puede ejecutar la misma función por SQL."
+    immutability: "El trigger delivery_document_photos_immutable usa delivery_document_photos_guard: rechaza DELETE y TRUNCATE (delivery_document_photos_no_truncate con delivery_reject_mutation) y cualquier UPDATE que no sea pendiente->referenciada o pendiente->expirada, y cualquier cambio de contenido/metadatos. Las fotos referenciadas nunca se purgan ni se modifican; sus eventos y delivery_event_analysis_v siguen iguales (INV-16)."
+    migration_backfill: "La migración 202612260006 marca referenciadas las fotos ya usadas por eventos (referenced_at=min(received_at)), deja pendientes las demás con expires_at=uploaded_at+24h, purga duplicados huérfanos preexistentes (pendientes duplicadas o con misma huella que una referenciada) sin tocar referenciadas y crea índices/constraints. Down elimina triggers/funciones/columnas, retira filas expiradas y restaura content NOT NULL, delivery_document_photos_size_matches y el trigger append-only original."
+  photo_uniqueness:
+    rule: "Antes de crear otra fotografía, la API calcula SHA-256 del cuerpo y busca una foto activa (status IN ('pendiente','referenciada')) con la misma huella, bajo lock advisory delivery_photo_sha:<hex> y en la misma transacción."
+    active_pending: "Si la huella pertenece a una foto pendiente, no crea otra: responde 200 con DeliveryPhotoMeta de esa photoId y reused=true (CounterPhotoUploadResponse)."
+    active_referenced: "Si la huella pertenece a una foto referenciada, rechaza la subida con 409 DELIVERY_PHOTO_ALREADY_USED, fields.photo y existingPhotoId de la foto ya usada; no crea otra foto."
+    expired: "Una foto expirada (contenido purgado) no cuenta como activa: la misma imagen puede subirse de nuevo y crea una foto nueva 201 reused=false (la huella coexiste en metadatos históricos)."
+    concurrency: "El índice parcial único delivery_document_photos_pending_sha_uidx (sha256) WHERE status='pendiente', el índice delivery_document_photos_active_sha_idx y un trigger BEFORE INSERT sobre delivery_document_photos que rechaza si existe otra foto activa con la misma huella cierran carreras; la API traduce la violación a reutilización pendiente (200) o 409 DELIVERY_PHOTO_ALREADY_USED. La regla permite la misma foto para varios pedidos de la misma captura (un photo_id, un request_id) y prohíbe reutilizarla en otra captura."
+    scope: "La huella es sobre los bytes crudos del archivo; no incluye media_type ni metadatos EXIF. Cambiar el tipo declarado no evade la detección."
+  capture_idempotency:
+    key: "requestId UUID obligatorio en CreateCounterCaptureRequest; el cliente genera uno por intento y reutiliza exactamente el mismo valor al reintentar tras timeout o pérdida de respuesta."
+    storage: "Tabla delivery_counter_capture_requests (append-only con delivery_reject_mutation): request_id UUID PK, actor_user_id, trip_id, photo_id UNIQUE, request_hash BYTEA SHA-256 del request canónico (actor, tripId, sorted orderIds, photoId, observation normalizada), response JSONB con CounterCaptureResponse completo, created_at. La respuesta se guarda en la misma transacción que los eventos; si la captura falla, no queda fila."
+    canonical_hash: "SHA-256 de JSON canónico con claves ordenadas: { actorUserId, tripId, orderIds: sorted(unique orderIds), photoId, observation }. El orden de orderIds no cambia el hash pero la respuesta almacenada conserva el orden de la primera captura."
+    replay: "Si request_id existe con el mismo actor y request_hash, devuelve 200 con la respuesta almacenada y duplicate=true, sin revalidar ahora el viaje/veredicto/foto ni insertar eventos de nuevo. El replay funciona aunque el veredicto se haya congelado, el viaje se haya cancelado o la foto ya esté referenciada después; el resultado previo es autoritativo."
+    conflict: "Si request_id existe con distinto request_hash o distinto actor -> 409 COUNTER_CAPTURE_ID_CONFLICT (sin revelar la respuesta ajena)."
+    atomicity: "La transacción toma pg_advisory_xact_lock(hashtextextended('delivery_request:'||requestId,0)) antes de buscar o insertar; los eventos, el paso de la foto a referenciada y la fila de delivery_counter_capture_requests se confirman juntos o se revierten juntos. UNIQUE(photo_id) impide que dos requestId distintos usen la misma foto; el segundo recibe DELIVERY_PHOTO_ALREADY_USED."
+    response_codes: "201 con duplicate=false en captura nueva; 200 con duplicate=true en replay compatible."
+  structural_validation:
+    goal: "Validar que el binario es una imagen estructuralmente coherente JPEG/PNG/WebP, no solo su firma mágica, sin dependencias de decode externas ni límites nuevos de tamaño."
+    max_bytes: 10485760
+    max_dimension_px: 12000
+    max_pixels: 100000000
+    jpeg: "Debe iniciar SOI FF D8; recorre marcadores con longitud acotada hasta SOS y exige un SOF (SOF0..SOF3, SOF5..SOF7, SOF9..SOF11, SOF13..SOF15) con width,height >= 1 y <= 12000, width*height <= 100000000; exige SOS y EOI FF D9 como marcador final sin segmentos truncados ni bytes sobrantes después de EOI."
+    png: "Firma 8 bytes; recorre chunks desde offset 8 con longitud acotada al archivo y CRC32 válido (type+data); exige IHDR primera, longitud 13, width/height >=1 <=12000, profundidad/color/compresión/filtro/interlace válidos; al menos un IDAT; IEND longitud 0 como último chunk sin bytes sobrantes; width*height <= 100000000."
+    webp: "RIFF con tamaño little-endian igual a buffer.length-8 y marca WEBP; recorre chunks con padding a par; exige primer chunk VP8 | VP8L | VP8X con longitudes válidas; VP8 (keyframe) y VP8L deben exponer dimensiones válidas; VP8X debe exponer canvas width/height+1 y contener al menos un chunk de imagen (VP8 | VP8L | ANIM con frames); dimensiones >=1 <=12000 y width*height <= 100000000."
+    errors: "Tipo declarado no admitido -> 415 DELIVERY_PHOTO_UNSUPPORTED_TYPE; tamaño >10 MiB -> 413 DELIVERY_PHOTO_TOO_LARGE; firma, estructura, dimensiones o tipo declarado incoherente con el contenido -> 400 DELIVERY_PHOTO_INVALID con fields.photo; nunca se persiste en delivery_document_photos."
+  serialization:
+    lock_order:
+      - "1. pg_advisory_xact_lock(hashtextextended('delivery_request:'||requestId,0)) (idempotencia)."
+      - "2. pg_advisory_xact_lock(hashtextextended('delivery_trip:'||tripId,0)) (captura por viaje; los locks posteriores se toman en una sola consulta)."
+      - "3. pg_advisory_xact_lock(hashtextextended('delivery_photo:'||photoId,0)) y pg_advisory_xact_lock(hashtextextended('delivery_photo_sha:'||hex,0)) si la huella se conoce."
+      - "4. pg_advisory_xact_lock(hashtextextended('delivery_order:'||orderId,0)) para cada orderId en orden ascendente, ejecutados en una sola sentencia SQL con unnest y ORDER BY."
+    trip_row_lock: "La captura y el replay consultan el viaje con SELECT ... FROM trips WHERE id=$1 FOR SHARE OF t en la misma transacción; la fila de trips queda bloqueada hasta el commit."
+    verdict_serialization: "Trigger trip_verdicts_serialize_counter BEFORE INSERT OR UPDATE OR DELETE en trip_verdicts ejecuta SELECT 1 FROM trips WHERE id=<trip_id> FOR NO KEY UPDATE; FOR NO KEY UPDATE es incompatible con FOR SHARE. Así toda inserción (evaluateTripVerdict/excludeTripVerdict), actualización (congelamiento o recálculo) o borrado de veredicto se serializa con la captura: si el veredicto/congelamiento gana primero, la captura espera y ve frozen_at y responde TRIP_VERDICT_FROZEN; si la captura gana primero, el veredicto espera al commit. No cambia reglas ni contrato de E05."
+    cancellation_serialization: "Las cancelaciones de viaje de E02 (cancelTrip, concludeCancellation) bloquean trips FOR UPDATE en su transacción, incompatible con FOR SHARE de la captura; cancelar un pedido actualiza orders y la captura bloquea las filas de orders FOR SHARE en lote, por lo que va antes o después, nunca cruza. trip_stops/trip_stop_orders se bloquean también FOR SHARE en la misma lectura de membresía."
+    batch_queries: "Número constante de consultas respecto a N pedidos dentro de la transacción: (1) locks advisory en lote; (2) viaje+operador FOR SHARE; (3) veredicto FOR SHARE (o ausencia); (4) foto por id con status; (5) foto ya referenciada por eventos; (6) membresía/estado de todos los pedidos con WHERE s.trip_id=$1 AND s.stop_type='entrega' AND tso.order_id=ANY($2::uuid[]) FOR SHARE OF o, s, tso; (7) eventos existentes para ANY(orderIds); (8) inserción de todos los eventos en un INSERT ... SELECT/unnest; (9) inserción de delivery_counter_capture_requests. Sin bucle 2N+1."
+    error_precedence: "Replay compatible se resuelve antes de cualquier validación de estado. Luego: viaje (404/409) -> veredicto (409) -> foto (404/409 EXPIRED/ALREADY_USED) -> pedidos (orden), con validación de membresía/estado y eventos en lote; cualquier rechazo revierte la transacción completa."
+  eligible_trips:
+    window:
+      from: "YYYY-MM-DD opcional; default to - 6 días (ventana de 7 días) en APP_TIMEZONE (America/Mexico_City)"
+      to: "YYYY-MM-DD opcional; default hoy en APP_TIMEZONE"
+      max_days: 31
+      validation: "Fechas de calendario válidas, from <= to y (to - from + 1) días <= 31; si no -> 400 VALIDATION_ERROR con fields.from/to."
+    pagination:
+      limit: "integer 1..200, default 50"
+      cursor: "uuid opcional del último viaje de la página anterior; cursor inexistente -> 400 VALIDATION_ERROR fields.cursor"
+      order: "operational_date DESC, planned_departure_at DESC, trip_number DESC, id DESC (mismo orden que GET /evidence/trips; reutiliza trips_evidence_list_idx)"
+      next_cursor: "id del último viaje devuelto cuando hay más filas; null en la última página; se consulta limit+1 y counts.total cuenta todos los elegibles en la ventana."
+    order_fields:
+      - "CounterEligibleOrder incluye orderId, erpFolio, customerName (orders.customer_name_snapshot), orderStatus, tripStopId, stopSequence, stopLabel, hasEvent, eligible y reason."
+      - "Los pedidos se ordenan por s.sequence ASC, o.erp_folio ASC, o.id ASC y se agrupan por parada en la UI; el endpoint mantiene una lista plana con los campos de parada."
+  web_network:
+    timeouts:
+      upload_ms: 60000
+      capture_ms: 30000
+      mechanism: "AbortController con temporizador en api.uploadDeliveryPhoto y api.createCounterCapture; al vencer se aborta la petición y se muestra error con Reintentar. Se conserva uploadedPhotoId/photoFile y requestId para reintentar; un reintento de subida con los mismos bytes devuelve 200 reused=true si la primera llegó a guardarse, y un reintento de captura con el mismo requestId devuelve 200 duplicate=true si la primera llegó a guardarse."
+    photo_serving: "EvidenceCard/api obtienen el binario por GET /photos/:id/content y crean un blob URL con URL.createObjectURL, cacheados por photoId y revocados con URL.revokeObjectURL al desmontar, al limpiar caché (clearDeliveryPhotoCache) o al cerrar sesión; si URL.createObjectURL no existe (jsdom), se usa data URL como reserva. La vista previa local de la foto elegida usa blob URL (FileReader/data URL solo como reserva). No se mantienen data URLs base64 grandes en producción."
+    refresh_after_409: "Ante cualquier 409 de POST /counter (COUNTER_TRIP_NOT_ELIGIBLE, TRIP_VERDICT_FROZEN, DELIVERY_ORDER_NOT_IN_TRIP, DELIVERY_ORDER_CANCELLED, DELIVERY_EVENT_ALREADY_EXISTS, DELIVERY_PHOTO_ALREADY_USED, DELIVERY_PHOTO_EXPIRED, COUNTER_CAPTURE_ID_CONFLICT) la UI relee GET /counter/eligible-trips y el detalle del viaje si sigue seleccionado, limpia la selección de viaje/pedidos que ya no son elegibles y muestra la franja de error. En DELIVERY_PHOTO_ALREADY_USED limpia la foto rechazada (previewUrl/uploadedPhotoId/photoFile) conservando viaje, pedidos y observación; no reintenta el mismo photoId. En DELIVERY_EVENT_ALREADY_EXISTS refresca y desmarca los pedidos con evento. En COUNTER_CAPTURE_ID_CONFLICT no reintenta automáticamente; el supervisor inicia una captura nueva con nuevo requestId."
+    grouping: "CounterCapturePanel muestra las casillas agrupadas por parada (stopSequence, stopLabel si existe) y conserva la selección entre paradas; la lista de folios del éxito agrupa por parada."
+  tests_plan:
+    api_unit:
+      - "Parser estructural JPEG/PNG/WebP: válidos mínimos y rechazo de firma con segmento/chunk truncado, sin SOF/IHDR/VP8, dimensiones 0/sobre límite, CRC inválido, RIFF size incorrecto, bytes tras EOI/IEND."
+      - "SHA-256: misma huella pendiente -> 200 reused=true; referenciada -> 409 DELIVERY_PHOTO_ALREADY_USED con existingPhotoId; expirada -> 201 nueva; carreras de subida concurrente."
+      - "Idempotencia: hash canónico estable con orderIds desordenados; replay 200 duplicate=true incluso tras congelar/cancelar; conflicto de requestId -> 409 COUNTER_CAPTURE_ID_CONFLICT; foto expirada -> 409 DELIVERY_PHOTO_EXPIRED."
+      - "Elegibles: validación de from/to/ventana máxima/cursor inválido; orden y paginación con nextCursor; campos de cliente/parada/secuencia."
+    integration_postgres:
+      - "Ciclo reversible de la migración 202612260006 arriba/abajo/arriba en PostgreSQL 18; triggers de foto (pendiente->referenciada al insertar evento, UPDATE/DELETE rechazados en referenciada, purga solo pendientes vencidas sin eventos, purga vs inserción concurrente)."
+      - "Concurrencia real: captura concurrente con INSERT de trip_verdicts (incluido frozen_at) y con exclusión; captura concurrente con cancelación de viaje (concludeCancellation/cancelTrip) y de pedido; ninguna captura cruza el congelamiento/cancelación y nunca hay dos eventos para un pedido."
+      - "Conteo de consultas de captura con N=1 y N=5 pedidos constante (sin 2N+1) y replay idempotente sin nuevos eventos."
+      - "Inmutabilidad de foto referenciada tras purga y de eventos existentes; evidencia web sigue sirviendo la foto referenciada y una expirada responde 404."
+    web_component:
+      - "Agrupación por parada y conservación de selección; ventana from/to, limit/cursor y Cargar más."
+      - "Timeout/abort de subida y captura con reintento que conserva photoId/requestId; blob URL creada/revocada y fallback data URL; refresco de elegibles/detalle tras 409 y limpieza de foto en DELIVERY_PHOTO_ALREADY_USED conservando observación."
+    commands: "pnpm -r typecheck; suites focalizadas web/api; integración API contra PostgreSQL 18 desechable (TEST_DATABASE_URL)."
   event_shape:
     channel: mostrador
     evidence_type: foto_documento
@@ -1196,10 +1328,38 @@ tables_created_by_this_epic:
       functions: [mobile_point_clock_audit_reject_mutation]
       reversible: true
       notes: "down elimina tabla/función de auditoría de puntos, constraints y columnas de reloj en orden inverso y el índice único de teléfono activo. No toca telemetry_points (E05): la auditoría de puntos vive en mobile_point_clock_audit. No edita migraciones aplicadas."
+    - file: infra/migrations/202612260006_counter_hardening.sql
+      creates: [delivery_counter_capture_requests]
+      alters:
+        - "delivery_document_photos + status TEXT ('pendiente|referenciada|expirada'), expires_at TIMESTAMPTZ, referenced_at TIMESTAMPTZ, purged_at TIMESTAMPTZ; content nullable solo en expirada; backfill de referenciadas (referenced_at=min(received_at)) y pendientes (expires_at=uploaded_at+24h); purga de duplicados huérfanos preexistentes sin tocar referenciadas"
+        - "delivery_document_photos: trigger BEFORE INSERT delivery_document_photos_set_expiry fija expires_at=uploaded_at+24h; trigger BEFORE UPDATE OR DELETE delivery_document_photos_immutable pasa a usar delivery_document_photos_guard; trigger no_truncate se conserva"
+        - "delivery_events: triggers BEFORE INSERT delivery_events_photo_reference_guard (bloquea fotos expiradas y toma FOR SHARE) y AFTER INSERT delivery_events_mark_photo_referenced (pendiente->referenciada)"
+        - "trip_verdicts: trigger BEFORE INSERT OR UPDATE OR DELETE trip_verdicts_serialize_counter toma trips FOR NO KEY UPDATE; aditivo, no cambia columnas ni reglas de E05"
+      indexes:
+        - "delivery_document_photos_pending_sha_uidx UNIQUE (sha256) WHERE status = 'pendiente'"
+        - "delivery_document_photos_active_sha_idx (sha256) WHERE status IN ('pendiente','referenciada')"
+        - "delivery_document_photos_purge_idx (expires_at) WHERE status = 'pendiente'"
+        - "delivery_counter_capture_requests_photo_uidx UNIQUE (photo_id)"
+        - "delivery_counter_capture_requests_trip_idx (trip_id, created_at DESC)"
+      triggers:
+        - "delivery_document_photos_immutable / no_truncate (guardián de transiciones e inmutabilidad)"
+        - "delivery_document_photos_set_expiry"
+        - "delivery_events_photo_reference_guard"
+        - "delivery_events_mark_photo_referenced"
+        - "delivery_counter_capture_requests_immutable / no_truncate"
+        - "trip_verdicts_serialize_counter"
+      constraints:
+        - "delivery_document_photos_status_ck: status IN (pendiente, referenciada, expirada)"
+        - "delivery_document_photos_lifecycle_ck: pendiente exige content no nulo, referenced_at y purged_at nulos y octet_length(content)=byte_size; referenciada exige content no nulo, referenced_at no nulo y purged_at nulo; expirada exige content NULL, referenced_at NULL y purged_at no nulo; expires_at > uploaded_at"
+        - "delivery_counter_capture_requests.request_hash: octet_length = 32"
+      functions: [delivery_document_photos_set_expiry, delivery_document_photos_guard, delivery_document_photos_purge_expired, delivery_events_photo_reference_guard, delivery_events_mark_photo_referenced, trip_verdicts_serialize_with_counter]
+      reversible: true
+      notes: "down elimina triggers/funciones/índices/tabla y constraints/columnas en orden inverso, retira filas expirada (sin contenido), restaura content NOT NULL, delivery_document_photos_size_matches y el trigger append-only original delivery_document_photos_immutable; no toca telemetry_points (E05) ni E02/E04/E07/E08. Probada en PostgreSQL 18 desechable con el ciclo completo de 39 migraciones arriba/abajo/arriba/abajo/arriba y humo SQL de purga/referencia/inmutabilidad."
   writers:
     mobile_tables: "apps/api (módulos mobile y deliveries) escribe mobile_devices, mobile_device_credentials, mobile_pairing_codes, mobile_publications, mobile_discard_instructions y mobile_point_clock_audit. apps/mobile no escribe en PostgreSQL directamente."
-    delivery_tables: "apps/api escribe delivery_signatures, delivery_document_photos, delivery_events y mobile_close_signals; solo inserción en evidencia, señales y auditoría de reloj."
+    delivery_tables: "apps/api escribe delivery_signatures, delivery_document_photos (inserción, transiciones pendiente->referenciada/expirada y purga controlada), delivery_events, delivery_counter_capture_requests y mobile_close_signals; solo inserción en evidencia, señales, idempotencia y auditoría de reloj."
     dispatch_events: "E02 inserta crew_corrected; el trigger de 202612260004 impide UPDATE/DELETE/TRUNCATE."
+    other_epic_triggers: "E05 escribe trip_verdicts con sus reglas; el trigger aditivo trip_verdicts_serialize_counter de 202612260006 solo toma la fila de trips FOR NO KEY UPDATE para serializar con la captura en mostrador."
   invariants_enforced_in_schema:
     - "mobile_devices_active_trip_uidx -> un solo teléfono vinculado (activo) por viaje publicado; pendientes y revocados se controlan por código/estado (E03-OQ-1, E03-REQ-06..08)"
     - "mobile_pairing_codes_active_uidx -> un solo código activo no usado por teléfono (E03-REQ-06..09)"
@@ -1210,6 +1370,11 @@ tables_created_by_this_epic:
     - "delivery_events_mostrador_server_time_ck -> mostrador sin fecha retroactiva (E03-REQ-84)"
     - "delivery_events_clock_audit_ck, delivery_signatures_clock_audit_ck, mobile_close_signals_clock_audit_ck y mobile_point_clock_audit_formula_ck -> tiempo crudo + offset aplicado = tiempo corregido (INV-2, E03-OQ-3, E03-REQ-38, E03-REQ-62)"
     - "delivery_events/immutable triggers -> evidencia append-only (INV-16, E03-REQ-30..31, E03-REQ-85)"
+    - "delivery_document_photos_guard + lifecycle_ck + pending_sha_uidx + eventos -> foto pendiente/referenciada/expirada, huella única activa, referenciadas inmutables y purga controlada de huérfanas vencidas (REQ-01..03, REQ-10, INV-16)"
+    - "delivery_counter_capture_requests + photo_uidx + append-only -> idempotencia de captura por requestId, respuesta previa sin duplicar eventos y una captura por foto (REQ-04)"
+    - "trip_verdicts_serialize_counter + FOR SHARE en captura -> serialización total de veredicto/cancelación con captura de mostrador (REQ-08, INV-15)"
+    - "delivery_events_one_per_order + FOR SHARE por lote -> un evento por pedido sin bucle 2N+1 (REQ-09, E03-REQ-32..36)"
+    - "delivery_document_photos_pending_sha_uidx y delivery_document_photos_active_sha_idx -> detección de reutilización de imagen por SHA-256 (REQ-03)"
     - "mobile_close_signals_immutable + reason check -> señal trazable sin cierre (E03-REQ-67..74)"
     - "mobile_discard_instructions_* -> instrucción con autor, hora, cantidad y aplicación acotada; applied_count <= quantity (E03-REQ-16, E03-OQ-2)"
     - "dispatch_events append-only -> historial de correcciones no se edita ni borra (E03-REQ-102)"
@@ -1235,26 +1400,32 @@ tables_created_by_this_epic:
       company_settings: [id, dist_center_lat, dist_center_lng]
       fuel: "GET /api/v1/fuel/units vía HTTP (AD-55), sin leer tablas fuel_*."
     written_by_e03:
-      e03_tables: "mobile_devices, mobile_device_credentials, mobile_pairing_codes, mobile_publications, mobile_discard_instructions, mobile_point_clock_audit, delivery_signatures, delivery_document_photos, delivery_events, mobile_close_signals"
-      shared_tables: "solo E05 escribe telemetry_points/geofence_events/alerts vía normalizador y openAlert; E02 escribe dispatch_events:crew_corrected; E03 nunca hace UPDATE/DELETE sobre tablas de otras épicas."
+      e03_tables: "mobile_devices, mobile_device_credentials, mobile_pairing_codes, mobile_publications, mobile_discard_instructions, mobile_point_clock_audit, delivery_signatures, delivery_document_photos, delivery_events, delivery_counter_capture_requests, mobile_close_signals"
+      shared_tables: "solo E05 escribe telemetry_points/geofence_events/alerts vía normalizador y openAlert; E02 escribe dispatch_events:crew_corrected; E03 nunca hace UPDATE/DELETE sobre tablas de otras épicas. Sobre trip_verdicts (E05) solo agrega el trigger aditivo trip_verdicts_serialize_counter que bloquea la fila de trips; no modifica filas ni reglas de veredicto."
   migrations_tested:
     environment: "PostgreSQL 18 desechable (docker gktest-pg, puerto 55432, base gktest)"
-    cycle: "abajo -> arriba -> abajo -> arriba mediante apps/api/test/support/index.ts con las 38 migraciones; suite e02-despacho pasó; además la migración 202612260005 se ejecutó abajo -> arriba dos veces con psql"
-    date: "2026-12-25"
+    cycle: "2026-12-25: abajo -> arriba -> abajo -> arriba mediante apps/api/test/support/index.ts con las 38 migraciones; suite e02-despacho pasó; migración 202612260005 abajo -> arriba dos veces con psql. 2026-12-26: ciclo completo de 39 migraciones (arriba -> abajo -> arriba -> abajo -> arriba) con 202612260006 incluida y humo SQL de purga/referencia/inmutabilidad; MIGRATION_FILES e infra.test actualizados."
+    date: "2026-12-26"
 changes_required:
   e02:
     - "PATCH /api/v1/dispatch/trips/:id/crew: aceptar status='cerrado' solo si trip_verdicts no existe o frozen_at IS NULL; no aplicar TRIP_OPERATOR_BUSY en cerrado; agregar reason? 1..500 al request y al payload de dispatch_events:crew_corrected; mantener asignado|en_curso sin cambios; cancelado -> 409 TRIP_NOT_EDITABLE_IN_STATUS; cerrado congelado -> 409 TRIP_VERDICT_FROZEN; unitId distinto -> 409 TRIP_UNIT_IMMUTABLE."
     - "No cambiar TripDetail ni los DTOs de despacho; el historial se lee de dispatch_events:crew_corrected (previous/next/reason/author_id/created_at)."
     - "No modificar paradas, pedidos, ruta, horas ni veredicto al corregir tripulación. La unidad sigue inmutable (INV-19)."
     - "El contrato de E02 puede anotar de forma aditiva el nuevo estado permitido y reason; no se requiere migración de E02 (la de dispatch_events append-only es 202612260004 de E03)."
+    - "Sin cambio de contrato por el endurecimiento v1.2.0: las cancelaciones de viaje (cancelTrip, concludeCancellation) mantienen trips FOR UPDATE y las de pedido orders FOR UPDATE, compatibles con la serialización de la captura en mostrador (trips FOR SHARE y orders FOR SHARE por lote) definida en counter_capture.serialization."
   e05:
     - "Sin cambios de contrato ni de reglas. Extraer el helper post-commit del push interno para invocarlo también desde POST /api/v1/mobile/sync con el mismo orden y comportamiento (startTripAndWarn, closeTrip automático, recalculateVerdictsForPoint, enqueueFuelRecalcForPoint)."
     - "Confirmar que closeGateAt, classifyPreferred, openAlert y normalizeAndStore se consumen sin cambios y que el cliente OSRM no se usa en E03."
     - "Mantener que telemetry_points sigue siendo append-only y que el cierre automático de E05 por telemetría (incluidos puntos del teléfono) no es la señal del operador."
+    - "La migración 202612260006 de E03 agrega de forma aditiva el trigger trip_verdicts_serialize_counter sobre trip_verdicts: antes de INSERT/UPDATE/DELETE bloquea la fila de trips FOR NO KEY UPDATE para serializarse con la captura en mostrador (trips FOR SHARE). No cambia columnas, datos, reglas, cálculo ni contrato de E05; no requiere cambio de código de E05."
   e08:
     - "Sin cambio de código en E03: builder.ts sigue con deliveryEvent=null. La vista delivery_event_analysis_v y el mapeo { occurredAt, channel, evidence: evidenceType } quedan listos para la ruta positiva futura de E08-REQ-26; occurredAt es el delivery_events.occurred_at ya corregido."
     - "Cuando E08 adopte la lectura, debe leer occurredAt corregido, no debe marcar incompleto por ausencia ni agregar motivos y debe respetar el congelamiento por componentes existente."
-    - "No tocar la compuerta FMC130/E08 ni la captura de fixture de E07."
+    - "No tocar la compuerta FMC130/E08 ni la captura de fixture de E07. Las fotos expirada conservan metadatos y sha256 sin contenido; la vista y la evidencia solo referencian fotos referenciada por eventos guardados."
+  e03_web_api:
+    - "apps/api y packages/core: ampliar DeliveryPhotoMeta (status, expiresAt, referencedAt), añadir CounterPhotoUploadResponse, CounterEligibleTripsQuery, fields en CounterEligibleOrder, counts/nextCursor en CounterEligibleTripsResponse, requestId en CreateCounterCaptureRequest, duplicate en CounterCaptureResponse y códigos DELIVERY_PHOTO_EXPIRED/COUNTER_CAPTURE_ID_CONFLICT; implementar validación estructural, SHA-256, idempotencia, locks por lote, purga oportunista y ventana/paginación en photo.ts/counter.ts/routes.ts."
+    - "apps/web: agrupar pedidos por parada, usar requestId estable por intento, ventana/paginación de elegibles, timeout/abort 60s/30s, blob URL cacheada y revocada para fotos, refresco tras 409 y limpieza de foto rechazada en DELIVERY_PHOTO_ALREADY_USED conservando viaje/pedidos/observación. No cambia la compuerta de roles ni la UI de dueño en solo lectura."
+    - "apps/mobile sin cambios. GAP-E03-UX-01 sigue resuelto por publication.single_active_phone, mobile_pairing, mobile_devices_admin, auth_modes.device, DTOs de emparejamiento/hoja, MOBILE_TRIP_ALREADY_PAIRED, mobile_devices_active_trip_uidx y AD-83/AD-84/AD-93; el endurecimiento no reabre ese hueco."
   e01_auth_web:
     - "Agregar guard y rutas web /entregas, /entregas/mostrador, /entregas/telefonos; supervisor y dueño en /entregas (dueño solo lectura), supervisor en las rutas hijas; dueño en ruta hija redirige a /entregas; vendedor y administrador no ven Entregas y redirigen a /mostrador y /admin/cuentas."
     - "Agregar la entrada Entregas en RoleShell para supervisor y dueño; no crear roles ni tocar sesiones/cookies."
@@ -1262,7 +1433,7 @@ changes_required:
   mobile:
     - "Crear apps/mobile con el stack fijado, el esquema SQLite local, SecureStore, servicio de ubicación Android en primer plano, versión mínima y las pantallas de EXPERIENCE.md; la app no usa cookie ni SSE. Guardar en la cola el tiempo crudo de captura de cada elemento y aplicar la fórmula de reloj del servidor al mostrar/auditar; mostrar el conflicto MOBILE_TRIP_ALREADY_PAIRED y el flujo de revocar/re-vincular; aplicar descarte hasta quantity por captured_at ASC."
   worker:
-    - "Sin trabajos nuevos ni cambios en apps/worker. La despublicación automática al cerrar/cancelar se evalúa en la lectura de la API (route-sheet/sync/queue-status) y no necesita job; los códigos vencidos se resuelven de forma perezosa y las particiones/veredicto siguen en E05."
+    - "Sin trabajos nuevos ni cambios en apps/worker. La despublicación automática al cerrar/cancelar se evalúa en la lectura de la API (route-sheet/sync/queue-status) y no necesita job; los códigos vencidos se resuelven de forma perezosa y las particiones/veredicto siguen en E05. La limpieza de fotos huérfanas es oportunista en la API mediante delivery_document_photos_purge_expired(100); no hay job de worker."
   ops_env:
     - "Añadidas MOBILE_MIN_APP_VERSION=1.0.0 y MOBILE_MIN_BUILD=1 a .env.example e infra/docker-compose.yml (servicio api) para que el builder cablee la compuerta 426 APP_UPDATE_REQUIRED. No requieren pantalla de administrador ni tabla nueva."
     - "El build de apps/mobile registra versionName/versionCode y envía X-GK-App-Version/X-GK-App-Build; el servidor lee las variables de entorno."
@@ -1277,8 +1448,14 @@ web:
     - "?phone=<id> en /entregas/telefonos abre la ficha del teléfono."
     - "?trip=<id> en /entregas/telefonos abre el panel de publicación preseleccionando el viaje."
   owner_readonly: "Mismo contenido e imágenes que supervisor, sin botones de captura, corrección, emparejamiento, revocación, descarte ni publicación."
-  no_delete_ui: "No existe botón de editar ni borrar en la evidencia para ningún rol."
+  no_delete_ui: "No existe botón de editar ni borrar en la evidencia para ningún rol; la limpieza de fotos huérfanas es del sistema y no se expone como acción."
   qr: "El QR se renderiza en web desde pairingUri con la dependencia qrcode; siempre acompaña el código en texto monoespaciado. El QR no contiene el viaje ni datos del operador."
+  counter_hardening:
+    grouping: "CounterCapturePanel agrupa las casillas de pedidos por parada en orden de stopSequence, muestra stopLabel y customerName, conserva la selección entre paradas y enumera los folios de la captura agrupados por parada; usa from/to/limit/cursor de GET /counter/eligible-trips con Cargar más viajes."
+    request_id: "La UI genera un requestId UUID por captura y lo reutiliza en reintentos del mismo intento (timeout, error de red, 5xx); lo descarta al tener éxito o un rechazo de dominio definitivo que requiera nuevo intento."
+    timeout_abort: "Subida 60 s y captura 30 s con AbortController; al vencer o desmontar se aborta, se muestra error con Reintentar y se conserva photoId/requestId."
+    photo_serving: "EvidenceCard usa blob URL creado con URL.createObjectURL y revocado al desmontar/limpiar caché/cerrar sesión; fallback data URL solo si URL.createObjectURL no existe; nunca data URL base64 en producción cuando hay blob URL."
+    refresh_after_409: "Todo 409 de POST /counter relee GET /counter/eligible-trips y el detalle del viaje si sigue seleccionado; limpia viaje/pedidos ya no elegibles. DELIVERY_PHOTO_ALREADY_USED limpia la foto rechazada (previewUrl, photoFile, uploadedPhotoId) conservando viaje, pedidos y observación; DELIVERY_EVENT_ALREADY_EXISTS desmarca pedidos con evento tras refrescar; COUNTER_CAPTURE_ID_CONFLICT no reintenta automáticamente."
 e08_ui_note: "La UI existente de E08 ya renderiza deliveryEvent.occurredAt y deliveryEvent.channel cuando no es null; E03 no cambia esa vista. El valor evidence no se usa hoy en la UI y queda disponible para la ruta positiva futura."
 error_codes_added:
   - PAIRING_CODE_INVALID
@@ -1303,6 +1480,7 @@ error_codes_added:
   - DELIVERY_SIGNATURE_NOT_FOUND
   - DELIVERY_PHOTO_NOT_FOUND
   - DELIVERY_PHOTO_ALREADY_USED
+  - DELIVERY_PHOTO_EXPIRED
   - DELIVERY_PHOTO_INVALID
   - DELIVERY_PHOTO_TOO_LARGE
   - DELIVERY_PHOTO_UNSUPPORTED_TYPE
@@ -1310,6 +1488,7 @@ error_codes_added:
   - SIGNATURE_ID_CONFLICT
   - TELEMETRY_QUARANTINED
   - COUNTER_TRIP_NOT_ELIGIBLE
+  - COUNTER_CAPTURE_ID_CONFLICT
   - TRIP_VERDICT_FROZEN
   - CLOSE_SIGNAL_TIME_IN_FUTURE
   - SYNC_ITEM_OUTSIDE_AUTHORIZED_UNIT
@@ -1346,20 +1525,37 @@ requirements_anchor_map:
   - requirements: E03-S5, E03-REQ-67..74
     anchors: "dtos CloseSignalInput/CloseSignalSyncResult (capturedAt corregido, deviceCapturedAt, clockOffsetMs), sync.clock_correction, sync.close_signal_processing, close_signal, publication.sheet_lifecycle, mobile_close_signals, mobile_close_signals_clock_audit_ck, AD-89"
   - requirements: E03-S4, E03-REQ-75..85
-    anchors: "endpoints.deliveries_counter GET /eligible-trips, POST /photos, POST /api/v1/deliveries/counter, counter_capture, delivery_document_photos, delivery_events_mostrador_server_time_ck, delivery_events_channel_evidence_ck, AD-88, AD-87"
+    anchors: "endpoints.deliveries_counter GET /eligible-trips (query/limit/cursor/counts/nextCursor), POST /photos (200 reused/201/409 ALREADY_USED, lifecycle pendiente/referenciada/expirada, SHA-256, estructura), POST /api/v1/deliveries/counter (requestId, 200 replay/201, locks/batch, serialización), counter_capture, delivery_document_photos, delivery_counter_capture_requests, delivery_events_mostrador_server_time_ck, delivery_events_channel_evidence_ck, AD-88, AD-87, AD-94, AD-95"
   - requirements: E03-S4, E03-REQ-86..93
     anchors: "endpoints.deliveries_evidence, permissions_enforcement, roles, web.routes, web.owner_readonly, evidence.operator_resolution, evidence.web_only_synced, e08_read_contract, AD-91, AD-87, AD-92"
   - requirements: E03-S5, E03-REQ-94..104
     anchors: "e02_extension, endpoints.dispatch_crew_extension PATCH /api/v1/dispatch/trips/:id/crew, dtos CrewCorrectionEntry/UpdateTripCrewRequest, dispatch_events append-only (202612260004), TRIP_VERDICT_FROZEN/TRIP_UNIT_IMMUTABLE, AD-90"
   - requirements: "INV-1, INV-2, INV-6, INV-8, INV-10, INV-11, INV-13, INV-14, INV-15, INV-16, INV-17, INV-19"
-    anchors: "conventions.no_telemetry_writes/no_osrm/no_close/no_order_status_change/append_only_evidence/isolation/clock_correction/closed_trip_sheet, queue, publication, sync.clock_correction, sync.point_processing, delivery_events checks/triggers, delivery_events_clock_audit_ck, delivery_signatures_clock_audit_ck, mobile_close_signals_clock_audit_ck, mobile_point_clock_audit, e02_extension.no_side_effects, tables_created_by_this_epic.invariants_enforced_in_schema, AD-83..AD-93"
+    anchors: "conventions.no_telemetry_writes/no_osrm/no_close/no_order_status_change/append_only_evidence/isolation/clock_correction/closed_trip_sheet, queue, publication, sync.clock_correction, sync.point_processing, delivery_events checks/triggers, delivery_events_clock_audit_ck, delivery_signatures_clock_audit_ck, mobile_close_signals_clock_audit_ck, mobile_point_clock_audit, delivery_document_photos_guard/lifecycle_ck/pending_sha_uidx, delivery_counter_capture_requests, trip_verdicts_serialize_counter, e02_extension.no_side_effects, tables_created_by_this_epic.invariants_enforced_in_schema, AD-83..AD-95"
   - requirements: OKR-1/KR-1.2
-    anchors: "contexto de la épica y cobertura 104/104: E03 aporta eventos y puntos de respaldo sin cambiar trip_verdicts, cobertura, umbral ni congelamiento de E05/E08"
+    anchors: "contexto de la épica y cobertura 104/104: E03 aporta eventos y puntos de respaldo sin cambiar trip_verdicts, cobertura, umbral ni congelamiento de E05/E08; el endurecimiento v1.2.0 solo serializa escritura de trip_verdicts con la captura"
+hardening_requirements_anchor_map:
+  - requirements: REQ-01, REQ-02
+    anchors: "counter_capture.photo_lifecycle (states, initial, transition_referenced, transition_expired, cleanup, immutability, migration_backfill), delivery_document_photos, delivery_document_photos_guard, delivery_document_photos_purge_expired, delivery_document_photos_lifecycle_ck, delivery_events_photo_reference_guard, delivery_events_mark_photo_referenced, AD-94, INV-16"
+  - requirements: REQ-03
+    anchors: "counter_capture.photo_uniqueness (rule, active_pending, active_referenced, expired, concurrency, scope), endpoints.deliveries_counter POST /photos (200/201/409), dtos CounterPhotoUploadResponse/DeliveryPhotoMeta, DELIVERY_PHOTO_ALREADY_USED con existingPhotoId, delivery_document_photos_pending_sha_uidx, delivery_document_photos_active_sha_idx, AD-94"
+  - requirements: REQ-04
+    anchors: "counter_capture.capture_idempotency (key, storage, canonical_hash, replay, conflict, atomicity, response_codes), endpoints.deliveries_counter POST /counter (200/201/409), dtos CreateCounterCaptureRequest/CounterCaptureResponse (requestId, duplicate), delivery_counter_capture_requests, COUNTER_CAPTURE_ID_CONFLICT, DELIVERY_PHOTO_EXPIRED, AD-94"
+  - requirements: REQ-05, REQ-06, REQ-07
+    anchors: "counter_capture.eligible_trips (window, pagination, order_fields), endpoints.deliveries_counter GET /counter/eligible-trips, dtos CounterEligibleTripsQuery/CounterEligibleOrder/CounterEligibleTripsResponse, web.counter_hardening.grouping, AD-95"
+  - requirements: REQ-08, REQ-09
+    anchors: "counter_capture.serialization (lock_order, trip_row_lock, verdict_serialization, cancellation_serialization, batch_queries, error_precedence), trip_verdicts_serialize_counter, delivery_counter_capture_requests, AD-95, INV-15"
+  - requirements: REQ-10
+    anchors: "counter_capture.structural_validation (jpeg, png, webp, errors, max_bytes, max_dimension_px, max_pixels), constants counter_photo_max_dimension_px/counter_photo_max_pixels, endpoints.deliveries_counter POST /photos, DELIVERY_PHOTO_INVALID/DELIVERY_PHOTO_UNSUPPORTED_TYPE, AD-94"
+  - requirements: REQ-11
+    anchors: "counter_capture.web_network (timeouts, photo_serving, refresh_after_409, grouping), web.counter_hardening, constants counter_photo_upload_timeout_ms/counter_capture_timeout_ms, AD-95"
+  - requirements: REQ-12
+    anchors: "counter_capture.tests_plan (api_unit, integration_postgres, web_component, commands), hardening_requirements_anchor_map, migrations_tested, arch-epic-entrega-firmada.md seccion Endurecimiento de mostrador y elegibles, AD-94, AD-95"
 ux_gap_resolution:
-  GAP-E03-UX-01: "publication.single_active_phone, mobile_pairing, mobile_devices_admin, auth_modes.device, dtos MobileDeviceSummary/MobileRouteSheet (sheetState), MOBILE_TRIP_ALREADY_PAIRED, mobile_devices_active_trip_uidx, AD-83, AD-84, AD-93"
+  GAP-E03-UX-01: "Verificado sin cambio en v1.2.0: publication.single_active_phone, mobile_pairing, mobile_devices_admin, auth_modes.device, dtos MobileDeviceSummary/MobileRouteSheet (sheetState), MOBILE_TRIP_ALREADY_PAIRED, mobile_devices_active_trip_uidx (202612260005), AD-83, AD-84, AD-93; el endurecimiento de mostrador no reabre emparejamiento ni credencial."
   GAP-E03-UX-02: "endpoints.mobile_device_endpoints POST /sync, sync, sync.clock_correction, queue.local_schema, mobile_point_clock_audit, AD-85, AD-86"
   GAP-E03-UX-03: "endpoints.deliveries_evidence, dtos DeliveryEventEvidence/EvidenceTripDetail, delivery_events/delivery_signatures/delivery_document_photos, e08_read_contract (occurredAt corregido), AD-87, AD-91, AD-92"
-  GAP-E03-UX-04: "endpoints.deliveries_counter, counter_capture, dtos CreateCounterCaptureRequest/CounterCaptureResponse, AD-88, AD-87"
+  GAP-E03-UX-04: "endpoints.deliveries_counter, counter_capture, dtos CounterPhotoUploadResponse/CreateCounterCaptureRequest/CounterCaptureResponse/CounterEligibleOrder/CounterEligibleTripsQuery, delivery_document_photos lifecycle, delivery_counter_capture_requests, AD-88, AD-87, AD-94, AD-95"
   GAP-E03-UX-05: "queue.discard_application (hasta quantity, captured_at ASC, acceptance_tests), queue.last_known_count, endpoints.mobile_devices_admin POST /:id/discard-instructions, mobile_discard_instructions, AD-85"
   GAP-E03-UX-06: "queue.authorization_filter, publication.sheet_lifecycle, endpoints.mobile_devices_admin POST /:id/pairing-codes, mobile_publications, mobile_devices.published_trip_id, AD-84, AD-85, AD-86"
   GAP-E03-UX-07: "e02_extension, endpoints.dispatch_crew_extension, dtos UpdateTripCrewRequest/CrewCorrectionEntry, 202612260004, AD-90"
@@ -1399,3 +1595,13 @@ notas_v1_1_0:
   - "No cambia el esquema de telemetry_points; la auditoría de reloj de puntos vive en mobile_point_clock_audit."
   - "La migración 202612260005 es reversible y se probó abajo/arriba dos veces en PostgreSQL 18 desechable, además del ciclo completo de 38 migraciones en la suite e02-despacho."
   - "Quedan 0 preguntas abiertas de arquitectura; las decisiones del dueño se registran en owner_decisions_2026_12_25 y resolved_architecture_questions."
+notas_v1_2_0:
+  - "Delta aditivo de endurecimiento de mostrador y elegibles: no cambia los 104 requisitos E03 ni la cobertura de KR-1.2; no toca E04, E07, E08 ni la compuerta FMC130/E08 y no agrega trabajos de worker."
+  - "La migración 202612260006_counter_hardening.sql es reversible y se probó en PostgreSQL 18 desechable con el ciclo completo de 39 migraciones (arriba/abajo/arriba/abajo/arriba), más humo SQL de purga/referencia/inmutabilidad. MIGRATION_FILES e infra.test se actualizaron; no se editó ninguna migración aplicada."
+  - "El trigger trip_verdicts_serialize_counter sobre trip_verdicts es aditivo y solo bloquea la fila de trips FOR NO KEY UPDATE para serializarse con trips FOR SHARE de la captura; no cambia columnas, datos, reglas ni contrato de E05."
+  - "Hallazgos de la revisión del ticket 1 cubiertos: idempotencia de captura tras respuesta perdida (REQ-04/capture_idempotency), SHA-256 (REQ-03/photo_uniqueness) y verificación de anclas de GAP-E03-UX-01 sin reabrir el hueco de emparejamiento."
+  - "Quedan 0 preguntas abiertas; las decisiones de endurecimiento se registran en hardening y en AD-94/AD-95."
+ticket_1_review_followup:
+  idempotencia_respuesta_perdida: "REQ-04 -> counter_capture.capture_idempotency, delivery_counter_capture_requests, CreateCounterCaptureRequest.requestId, CounterCaptureResponse.duplicate, COUNTER_CAPTURE_ID_CONFLICT, AD-94"
+  sha256: "REQ-03 -> counter_capture.photo_uniqueness, CounterPhotoUploadResponse.reused, DELIVERY_PHOTO_ALREADY_USED con existingPhotoId, delivery_document_photos_pending_sha_uidx, AD-94"
+  gap_e03_ux_01: "Verificado y anclado sin cambio en ux_gap_resolution.GAP-E03-UX-01; no hay nueva decisión ni DTO de emparejamiento en v1.2.0."
