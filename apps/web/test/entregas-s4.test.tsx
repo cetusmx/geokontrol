@@ -1150,6 +1150,35 @@ describe('Entregas · red, caché de fotos y tiempo límite (E03 hardening web)'
     }
   });
 
+  it('aborts a cached photo fetch on caller abort and when its last reference is released', async () => {
+    const signals: AbortSignal[] = [];
+    vi.spyOn(globalThis, 'fetch').mockImplementation(
+      (_input, init) =>
+        new Promise((_resolve, reject) => {
+          const signal = init?.signal;
+          if (!signal) return;
+          signals.push(signal);
+          signal.addEventListener('abort', () => {
+            reject(new DOMException('Aborted', 'AbortError'));
+          });
+        }),
+    );
+    const controller = new AbortController();
+    const first = api.getDeliveryPhotoResource(PHOTO_ID, { signal: controller.signal });
+    const firstAssertion = expect(first).rejects.toMatchObject({ name: 'AbortError' });
+    controller.abort();
+    await firstAssertion;
+    expect(signals[0]?.aborted).toBe(true);
+
+    clearDeliveryPhotoCache();
+    const second = api.getDeliveryPhotoResource(PHOTO_ID);
+    const secondAssertion = expect(second).rejects.toMatchObject({ name: 'AbortError' });
+    await Promise.resolve();
+    api.releaseDeliveryPhoto(PHOTO_ID);
+    await secondAssertion;
+    expect(signals[1]?.aborted).toBe(true);
+  });
+
   it('aborts photo upload and capture after their configured timeouts', async () => {
     vi.useFakeTimers();
     const signals: AbortSignal[] = [];

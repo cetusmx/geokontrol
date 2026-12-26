@@ -92,6 +92,8 @@ export function CounterCapturePanel() {
   const fileReadTokenRef = useRef(0);
   const saveInFlightRef = useRef(false);
   const captureRequestIdRef = useRef<string | null>(null);
+  const selectedTripIdRef = useRef(selectedTripId);
+  selectedTripIdRef.current = selectedTripId;
 
   const loadEligible = useCallback(
     async (signal?: AbortSignal, options?: { append?: boolean; cursor?: string }) => {
@@ -126,6 +128,22 @@ export function CounterCapturePanel() {
           );
         } else {
           setEligible(response);
+          const currentTripId = selectedTripIdRef.current;
+          if (currentTripId) {
+            const currentTrip = response.items.find(
+              (item) => item.trip.tripId === currentTripId,
+            );
+            if (currentTrip) {
+              const eligibleIds = new Set(
+                currentTrip.orders.filter((order) => order.eligible).map((order) => order.orderId),
+              );
+              setSelectedOrderIds((previous) =>
+                previous.filter((orderId) => eligibleIds.has(orderId)),
+              );
+            } else {
+              setSelectedOrderIds([]);
+            }
+          }
           setSelectedTripId((current) =>
             current && response.items.some((item) => item.trip.tripId === current) ? current : '',
           );

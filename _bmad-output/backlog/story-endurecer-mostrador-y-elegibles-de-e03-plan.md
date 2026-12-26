@@ -95,6 +95,7 @@ context:
 - Pruebas: actualizados fixtures de imagen a bytes estructuralmente válidos y únicos; añadidas coberturas de parser, purga vs referenciada, SHA-256, idempotencia/replay/conflicto, concurrencia real de veredicto insertado/cancelación de viaje/pedido, conteo constante de consultas, elegibles con ventana/cursor/parada, agrupación web, 409/reintento, blob URL y timeout.
 - Verificación 2026-12-26 01:35–01:43 (America/Mexico_City): `pnpm -r typecheck` OK; `pnpm build` OK; `pnpm test` completo OK (core 65, telemetry 205, analysis 18, fuel 18, API 540 + 1 omitida condicional E08, worker 117, web 340, mobile 51) contra PostgreSQL 18 desechable en puerto 55432.
 - Diferidos de E03 en `deferred-work.md` marcados con `resolved: 2026-12-26` para los seis bloques cubiertos por este ticket.
+- Revisión `bmad-review` (adversarial, edge-case, verification-gap) y parches críticos aplicados el 2026-12-26: la carga de foto ahora respeta `AbortSignal` y aborta la petición al liberar la última referencia de caché; el panel de mostrador poda pedidos ya no elegibles tras refrescar sin pérdida de los vigentes; el parser JPEG rechaza SOF duplicado; se añadieron pruebas de abort de foto y captura con foto pendiente vencida sin purgar. Re-verificado: `pnpm -r typecheck`, `pnpm build`, core 65, delivery-core 10, integración E03-S4 18, web 341, con hora 01:50–01:53 (America/Mexico_City).
 
 ## Plan Change Log
 

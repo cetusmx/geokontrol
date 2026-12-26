@@ -313,6 +313,8 @@ interface DeliveryPhotoCacheEntry {
   promise: Promise<DeliveryPhotoResource>;
   url: string | null;
   refs: number;
+  abort: AbortController;
+  settled: boolean;
 }
 
 const deliveryPhotoCache = new Map<string, DeliveryPhotoCacheEntry>();
@@ -333,8 +335,9 @@ export function clearDeliveryPhotoCache(): void {
 export function releaseDeliveryPhoto(photoId: string): void {
   const entry = deliveryPhotoCache.get(photoId);
   if (!entry) return;
-  entry.refs -= 1;
+  entry.refs = Math.max(0, entry.refs - 1);
   if (entry.refs <= 0) {
+    if (!entry.settled) entry.abort.abort();
     revokeObjectUrl(entry.url);
     deliveryPhotoCache.delete(photoId);
   }
@@ -344,17 +347,22 @@ export async function getDeliveryPhotoResource(
   photoId: string,
   options: { signal?: AbortSignal; timeoutMs?: number } = {},
 ): Promise<DeliveryPhotoResource> {
+  if (options.signal?.aborted) {
+    throw new DOMException('Aborted', 'AbortError');
+  }
   let entry = deliveryPhotoCache.get(photoId);
   if (!entry) {
     const created: DeliveryPhotoCacheEntry = {
       promise: Promise.resolve({ mediaType: 'image/jpeg', url: '', kind: 'data' }),
       url: null,
       refs: 0,
+      abort: new AbortController(),
+      settled: false,
     };
     const promise = (async (): Promise<DeliveryPhotoResource> => {
       const response = await fetchWithTimeout(
         apiUrl(`/deliveries/photos/${photoId}/content`),
-        { method: 'GET', credentials: 'include' },
+        { method: 'GET', credentials: 'include', signal: created.abort.signal },
         {
           timeoutMs: options.timeoutMs ?? PHOTO_LOAD_TIMEOUT_MS,
           timeoutMessage: 'La carga de la fotografía excedió el tiempo límite.',
@@ -398,25 +406,54 @@ export async function getDeliveryPhotoResource(
         kind: 'data',
       };
     })();
-    created.promise = promise.catch((error) => {
-      if (deliveryPhotoCache.get(photoId) === created) {
-        deliveryPhotoCache.delete(photoId);
-      }
-      throw error;
-    });
+    created.promise = promise.then(
+      (value) => {
+        created.settled = true;
+        return value;
+      },
+      (error) => {
+        created.settled = true;
+        if (deliveryPhotoCache.get(photoId) === created) {
+          deliveryPhotoCache.delete(photoId);
+        }
+        throw error;
+      },
+    );
     deliveryPhotoCache.set(photoId, created);
     entry = created;
   }
   entry.refs += 1;
+  let onAbort: (() => void) | undefined;
+  let abortPromise: Promise<never> | undefined;
+  if (options.signal) {
+    abortPromise = new Promise<never>((_resolve, reject) => {
+      const listener = () => {
+        if (entry.refs <= 1 && !entry.settled) entry.abort.abort();
+        reject(new DOMException('Aborted', 'AbortError'));
+      };
+      onAbort = listener;
+      if (options.signal!.aborted) listener();
+      else options.signal!.addEventListener('abort', listener, { once: true });
+    });
+  }
   try {
-    return await entry.promise;
+    return abortPromise
+      ? await Promise.race([entry.promise, abortPromise])
+      : await entry.promise;
   } catch (error) {
-    entry.refs -= 1;
+    entry.refs = Math.max(0, entry.refs - 1);
     if (entry.refs <= 0) {
+      if (!entry.settled) entry.abort.abort();
       revokeObjectUrl(entry.url);
-      deliveryPhotoCache.delete(photoId);
+      if (deliveryPhotoCache.get(photoId) === entry) {
+        deliveryPhotoCache.delete(photoId);
+      }
     }
     throw error;
+  } finally {
+    if (options.signal && onAbort) {
+      options.signal.removeEventListener('abort', onAbort);
+    }
   }
 }
 

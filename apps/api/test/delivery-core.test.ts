@@ -272,6 +272,16 @@ describe('E03-S4 API delivery photo and counter core', () => {
     expectInvalid('image/jpeg', makeJpeg({ width: 1000, height: 12001 }));
     expectInvalid('image/jpeg', makeJpeg({ width: 12000, height: 10000 }));
     expectInvalid('image/jpeg', makeJpeg({ width: 0, height: 10 }));
+    const baseJpeg = makeJpeg();
+    const sofStart = baseJpeg.indexOf(Buffer.from([0xff, 0xc0]));
+    const sofLength = baseJpeg.readUInt16BE(sofStart + 2);
+    const sofEnd = sofStart + 2 + sofLength;
+    const duplicateSof = Buffer.concat([
+      baseJpeg.subarray(0, sofEnd),
+      baseJpeg.subarray(sofStart, sofEnd),
+      baseJpeg.subarray(sofEnd),
+    ]);
+    expectInvalid('image/jpeg', duplicateSof);
 
     const badCrc = Buffer.from(makePng());
     badCrc[badCrc.length - 1] = badCrc[badCrc.length - 1]! ^ 0xff;

@@ -79,6 +79,7 @@ function parseJpegStructure(buffer: Buffer): DeliveryPhotoStructure {
       throw new Error('Longitud de segmento JPEG inválida.');
     }
     if (JPEG_SOF_MARKERS.has(marker)) {
+      if (sawSof) throw new Error('SOF JPEG duplicado.');
       if (segmentLength < 8) throw new Error('Cabecera SOF inválida.');
       const precision = buffer[pointer + 2]!;
       const candidateHeight = (buffer[pointer + 3]! << 8) | buffer[pointer + 4]!;

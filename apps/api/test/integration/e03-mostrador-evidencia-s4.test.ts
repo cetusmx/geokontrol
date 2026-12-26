@@ -1430,6 +1430,19 @@ describe.skipIf(!TEST_DB_URL)(
       expect(expiredCapture.statusCode).toBe(409);
       expect(expiredCapture.json().code).toBe(ERROR_CODES.DELIVERY_PHOTO_EXPIRED);
 
+      currentNow = pastNow;
+      const unpurgedRes = await uploadPhoto(makeJpeg({ variant: 16 }), 'image/jpeg');
+      expect(unpurgedRes.statusCode).toBe(201);
+      const unpurged = unpurgedRes.json() as CounterPhotoUploadResponse;
+      currentNow = new Date('2026-12-25T18:30:00.000Z');
+      const unpurgedExpiredCapture = await capture({
+        tripId: trip,
+        orderIds: [orderExpired],
+        photoId: unpurged.id,
+      });
+      expect(unpurgedExpiredCapture.statusCode).toBe(409);
+      expect(unpurgedExpiredCapture.json().code).toBe(ERROR_CODES.DELIVERY_PHOTO_EXPIRED);
+
       const renewedRes = await uploadPhoto(expiredBytes, 'image/jpeg');
       expect(renewedRes.statusCode).toBe(201);
       const renewed = renewedRes.json() as CounterPhotoUploadResponse;
