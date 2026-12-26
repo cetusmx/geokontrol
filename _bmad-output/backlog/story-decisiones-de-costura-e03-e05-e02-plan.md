@@ -96,6 +96,7 @@ context:
 - 2026-12-26: `updateTripCrew` normaliza `operatorId` y `assistantIds` a minúsculas, compara ayudantes como conjunto (`crewCorrectionHasChange`) y decide el no-op tras unidad/estado y antes de validar activos/ocupación; devuelve `409 TRIP_CREW_NO_CHANGE` sin escrituras ni `dispatch_events:crew_corrected`. `reason` solo se registra con cambio real.
 - 2026-12-26: `202612260003` cubre los cuatro motivos y `202612260007` ya cubría la estructura necesaria; no se añadió migración nueva. Se actualizó la lista de migraciones de `infra.test.ts` con `202612260007` y el caso de ayudante inactivo de `e02-despacho.test.ts` para probar rechazo con cambio real.
 - Verificación 2026-12-26 (America/Mexico_City): `pnpm -r typecheck` (14:47 y 15:12) OK; `pnpm build` 14:49-14:51 OK; suites core 65/65, telemetry 205/205, analysis 18/18, fuel 18/18, worker 117/117, mobile 51/51 (14:49-14:50), web 341/341 (15:12-15:14); suite completa de API 544/544 + 1 suite condicional omitida (545) contra PostgreSQL 18 desechable NUEVO en puerto 55432 con ciclo de migraciones (15:02:01-15:12:17). Diferidos de E03-S5 en `deferred-work.md` marcados como resueltos.
+- Revisión `bmad-review` (adversarial, edge-case-hunter, verification-gap), 2026-12-26: parches críticos aplicados. `evaluateCloseSignal` rechaza evidencia de salida o arranque posterior a `capturedAt`; `updateTripCrew` valida duplicados/tope de ayudantes antes del no-op; mensaje de `sin_prueba_corralon` neutralizado en API y móvil; pruebas añadidas para `notAfter=capturedAtCorregido` (salida entre crudo y corregido, salida posterior, ausencia vigente de arranque tardío, entrada intermedia), precedencia del no-op con operador inactivo y viaje `en_curso` con mismo `unitId`; UI web mapea `TRIP_CREW_NO_CHANGE`. Re-verificado 2026-12-26 con `pnpm -r typecheck` (15:35) y `pnpm build` (15:38-15:40); suites focalizadas API 48/48 (15:36), móvil 51/51 (15:37) y web 57/57 (15:38); suite completa de API 545/545 + 1 omitida (546) contra PostgreSQL 18 desechable NUEVO en 55432 (15:42:17-15:53:50) y web 341/341 (15:53:56-15:55:16).
 
 ## Plan Change Log
 
@@ -110,7 +111,7 @@ context:
 ## Verification
 
 **Commands:**
-- `pnpm -r typecheck` -- expected: SUCCESS - OK 2026-12-26 14:47 y 15:12
-- `pnpm build` -- expected: SUCCESS - OK 2026-12-26 14:49-14:51
-- Suites afectadas (`core` 65, `telemetry` 205, `analysis` 18, `fuel` 18, `api`, `worker` 117, `web` 341, `mobile` 51) -- expected: SUCCESS - OK 2026-12-26 14:49-15:14
-- Suite completa de API con `TEST_DATABASE_URL` contra PostgreSQL 18 desechable NUEVO en puerto 55432 (ciclo de migraciones incluido) -- expected: SUCCESS sin pruebas fallidas - OK 2026-12-26 15:02:01-15:12:17, 544 passed | 1 skipped (545)
+- `pnpm -r typecheck` -- expected: SUCCESS - OK 2026-12-26 14:47, 15:12 y 15:35
+- `pnpm build` -- expected: SUCCESS - OK 2026-12-26 14:49-14:51 y 15:38-15:40
+- Suites afectadas (`core` 65, `telemetry` 205, `analysis` 18, `fuel` 18, `api`, `worker` 117, `web` 341, `mobile` 51) -- expected: SUCCESS - OK 2026-12-26 14:49-15:55
+- Suite completa de API con `TEST_DATABASE_URL` contra PostgreSQL 18 desechable NUEVO en puerto 55432 (ciclo de migraciones incluido) -- expected: SUCCESS sin pruebas fallidas - OK 2026-12-26 15:02:01-15:12:17 (544+1 omitida 545) y tras revisión 15:42:17-15:53:50 (545 passed | 1 skipped, 546)

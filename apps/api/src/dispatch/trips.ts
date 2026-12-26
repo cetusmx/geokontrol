@@ -2561,6 +2561,23 @@ export async function updateTripCrew(
   const assistantIds = options.assistantIds.map((id) => id.toLowerCase());
   const reason = options.reason?.trim() || null;
 
+  if (assistantIds.length > MAX_TRIP_ASSISTANTS) {
+    throw new AppError(
+      400,
+      ERROR_CODES.VALIDATION_ERROR,
+      `Un viaje lleva como máximo ${MAX_TRIP_ASSISTANTS} ayudantes.`,
+      { assistantIds: [`Máximo ${MAX_TRIP_ASSISTANTS} ayudantes.`] },
+    );
+  }
+  if (new Set(assistantIds).size !== assistantIds.length) {
+    throw new AppError(
+      400,
+      ERROR_CODES.VALIDATION_ERROR,
+      'Un ayudante no puede ir dos veces en el mismo viaje.',
+      { assistantIds: ['Quita los ayudantes repetidos.'] },
+    );
+  }
+
   await withTransaction(pool, async (client) => {
     const trip = await loadTripRow(client, options.tripId, true);
     const unitError = crewCorrectionUnitError(trip.unit_id, options.unitId);

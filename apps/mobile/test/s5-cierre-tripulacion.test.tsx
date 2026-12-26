@@ -532,7 +532,7 @@ describe('E03-S5 mobile cierre sugerido', () => {
       ['trip_no_publicado', 'Viaje no publicado en este teléfono.'],
       [
         'sin_prueba_corralon',
-        'Sin prueba de corralón/telemetría: la telemetría preferida de E05 no prueba que la unidad esté en el corralón a esa hora.',
+        'Sin prueba de regreso al corralón: falta arranque, salida o telemetría preferida en el corralón antes de la compuerta.',
       ],
       [
         'en_o_despues_de_compuerta',

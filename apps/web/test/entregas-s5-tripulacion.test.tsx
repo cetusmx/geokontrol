@@ -411,6 +411,10 @@ describe('Entregas S5 - corrección de tripulación', () => {
           409,
         ),
         jsonResponse(
+          { code: 'TRIP_CREW_NO_CHANGE', message: 'Sin cambio' },
+          409,
+        ),
+        jsonResponse(
           { code: 'VALIDATION_ERROR', message: 'Motivo inválido' },
           400,
         ),
@@ -427,6 +431,7 @@ describe('Entregas S5 - corrección de tripulación', () => {
       'El veredicto ya está congelado; la corrección de tripulación no está disponible.',
       'Un viaje cancelado no admite corrección de tripulación.',
       'La unidad no cambia: solo se corrige la persona (INV-19).',
+      'La tripulación no cambió; no hay nada que corregir.',
       'No se guardó la corrección: Motivo inválido.',
     ];
     for (const message of expected) {
@@ -437,7 +442,7 @@ describe('Entregas S5 - corrección de tripulación', () => {
       expect(within(form).getByLabelText('Operador *')).toHaveValue(OPERATOR_CARLOS);
       expect(within(form).getByLabelText('Motivo (opcional)')).toHaveValue('Motivo conservado');
     }
-    expect(mock.patchBodies).toHaveLength(4);
+    expect(mock.patchBodies).toHaveLength(5);
   });
 
   it('requires an operator before saving and handles catalogs loading/error with Retry', async () => {

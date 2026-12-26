@@ -13,6 +13,9 @@ function correctionErrorMessage(error: unknown): string {
     if (error.code === 'TRIP_NOT_EDITABLE_IN_STATUS') {
       return 'Un viaje cancelado no admite corrección de tripulación.';
     }
+    if (error.code === 'TRIP_CREW_NO_CHANGE') {
+      return 'La tripulación no cambió; no hay nada que corregir.';
+    }
     return `No se guardó la corrección: ${error.message}.`;
   }
   return `No se guardó la corrección: ${formatApiError(error, 'error de conexión')}.`;

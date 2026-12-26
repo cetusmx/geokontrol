@@ -124,6 +124,23 @@ describe('E03-S5 API unit - close signal evaluation and crew correction helpers'
       reasonCode: 'sin_prueba_corralon',
     });
 
+    // Evidencia o arranque posteriores a la captura no son prueba válida.
+    expect(
+      evaluateCloseSignal(
+        evaluationInput({
+          exitEvidence: { id: EXIT_ID, originTime: new Date('2026-12-25T12:00:00.001Z') },
+        }),
+      ),
+    ).toMatchObject({ outcome: 'no_procede', reasonCode: 'sin_prueba_corralon' });
+    expect(
+      evaluateCloseSignal(
+        evaluationInput({
+          startedAt: new Date('2026-12-25T12:00:00.001Z'),
+          exitEvidence: { id: EXIT_ID, originTime: new Date('2026-12-25T11:59:00.000Z') },
+        }),
+      ),
+    ).toMatchObject({ outcome: 'no_procede', reasonCode: 'sin_prueba_corralon' });
+
     // REQ-03: prueba dentro de la ventana de captura pero anterior a started_at - 1 s.
     expect(
       evaluateCloseSignal(

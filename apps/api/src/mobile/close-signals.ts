@@ -102,7 +102,7 @@ export function closeSignalMessage(
     case 'trip_no_publicado':
       return 'Viaje no publicado en este teléfono.';
     case 'sin_prueba_corralon':
-      return 'Sin prueba de corralón/telemetría: la telemetría preferida de E05 no prueba que la unidad esté en el corralón a esa hora.';
+      return 'Sin prueba de regreso al corralón: falta arranque, salida o telemetría preferida en el corralón antes de la compuerta.';
     case 'en_o_despues_de_compuerta':
       return 'La señal ocurrió en o después de la compuerta: no se abre cierre_sugerido y el cierre sigue el camino de E05.';
     case 'corralon_probado_antes_de_compuerta':
@@ -209,7 +209,13 @@ export function evaluateCloseSignal(input: EvaluateCloseSignalInput): CloseSigna
   const startedAt = toDateOrNull(input.startedAt);
   const exitEvidenceAt =
     input.exitEvidence === null ? null : toDateOrNull(input.exitEvidence.originTime);
-  if (startedAt === null || input.exitEvidence === null || exitEvidenceAt === null) {
+  if (
+    startedAt === null ||
+    input.exitEvidence === null ||
+    exitEvidenceAt === null ||
+    startedAt.getTime() > input.capturedAt.getTime() ||
+    exitEvidenceAt.getTime() > input.capturedAt.getTime()
+  ) {
     const reasonCode = 'sin_prueba_corralon' as const;
     return {
       outcome: 'no_procede',

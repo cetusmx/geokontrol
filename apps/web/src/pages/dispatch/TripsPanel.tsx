@@ -8,7 +8,7 @@ import {
   type TripListResponse,
   type TripSummary,
 } from '@geokontrol/core';
-import { api, formatApiError } from '../../lib/api.js';
+import { ApiError, api, formatApiError } from '../../lib/api.js';
 
 export interface TripsPanelProps {
   trips: TripListResponse | null;
@@ -187,7 +187,11 @@ export function TripsPanel(props: TripsPanelProps) {
       setConcludeOrderId(null);
       props.onChanged(res);
     } catch (err) {
-      setActionError(formatApiError(err, 'No se pudo completar la acción.'));
+      setActionError(
+        err instanceof ApiError && err.code === 'TRIP_CREW_NO_CHANGE'
+          ? 'La tripulación no cambió; no hay nada que corregir.'
+          : formatApiError(err, 'No se pudo completar la acción.'),
+      );
       // Un rechazo por arranque o por estado deja el drawer leyendo la verdad.
       if (props.selectedTripId) void loadDetail(props.selectedTripId);
     } finally {

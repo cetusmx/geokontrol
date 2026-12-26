@@ -149,7 +149,7 @@ export function closeSignalReasonMessage(
     case 'trip_no_publicado':
       return 'Viaje no publicado en este teléfono.';
     case 'sin_prueba_corralon':
-      return 'Sin prueba de corralón/telemetría: la telemetría preferida de E05 no prueba que la unidad esté en el corralón a esa hora.';
+      return 'Sin prueba de regreso al corralón: falta arranque, salida o telemetría preferida en el corralón antes de la compuerta.';
     case 'en_o_despues_de_compuerta':
       return 'La señal ocurrió en o después de la compuerta: no se abre cierre_sugerido y el cierre sigue el camino de E05.';
     default:
