@@ -24,12 +24,16 @@ import {
   SyncRequestEnvelopeSchema,
   SyncResponseSchema,
   UpdateMobileDeviceRequestSchema,
-  type DeliveredDiscardInstruction,
   type TripState,
 } from '@geokontrol/core';
 import { computeClockOffsetMs, normalizeDeviceTime } from '../deliveries/events.js';
 import { processSyncRequest } from './sync.js';
-import { withTransaction, type DbClient } from '../db.js';
+import { withTransaction } from '../db.js';
+import {
+  loadDeliveredDiscardInstructions,
+  markPendingDiscardInstructionsDelivered,
+  recordQueueReport,
+} from './discards.js';
 import {
   createDiscardInstruction,
   createMobileDevice,
@@ -50,34 +54,6 @@ export interface MobileRoutesOptions {
   minBuild: number;
   appTimezone?: string;
   now?: () => Date;
-}
-
-function toIso(value: Date | string): string {
-  return value instanceof Date ? value.toISOString() : new Date(value).toISOString();
-}
-
-async function loadPendingDeliveredDiscards(
-  db: DbClient,
-  deviceId: string,
-): Promise<DeliveredDiscardInstruction[]> {
-  const result = await db.query<{
-    id: string;
-    quantity: number;
-    requested_at: Date | string;
-  }>(
-    `SELECT id, quantity, requested_at
-       FROM mobile_discard_instructions
-      WHERE mobile_device_id = $1
-        AND delivered_at IS NOT NULL
-        AND applied_at IS NULL
-      ORDER BY requested_at ASC, id ASC`,
-    [deviceId],
-  );
-  return result.rows.map((row) => ({
-    id: row.id,
-    quantity: Number(row.quantity),
-    requestedAt: toIso(row.requested_at),
-  }));
 }
 
 export async function mobileRoutes(
@@ -225,7 +201,7 @@ export async function mobileRoutes(
       const actor = request.authUser!;
       const instruction = await createDiscardInstruction(options.pool, {
         deviceId: request.params.id.toLowerCase(),
-        quantity: request.body.quantity,
+        request: request.body,
         actorId: actor.id,
         actorFullName: actor.fullName,
         now: nowFn(),
@@ -317,7 +293,13 @@ export async function mobileRoutes(
           client,
           current.published_trip_id,
         );
-        const pendingDiscardInstructions = await loadPendingDeliveredDiscards(
+        await markPendingDiscardInstructionsDelivered(client, {
+          deviceId,
+          credentialId: request.mobileDevice!.credentialId,
+          now,
+          via: 'route_sheet',
+        });
+        const pendingDiscardInstructions = await loadDeliveredDiscardInstructions(
           client,
           deviceId,
         );
@@ -414,6 +396,11 @@ export async function mobileRoutes(
             'El teléfono fue revocado por el supervisor.',
           );
         }
+        const queueReport = await recordQueueReport(client, {
+          deviceId,
+          items: queue.items,
+          now,
+        });
         let tripState: TripState | null = null;
         let sheetRevision: string | null = null;
         if (current.published_trip_id) {
@@ -425,6 +412,7 @@ export async function mobileRoutes(
           serverTime: now.toISOString(),
           tripState,
           sheetRevision,
+          queueReport,
         };
       });
     },

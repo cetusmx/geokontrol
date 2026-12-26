@@ -18,7 +18,13 @@ import type {
 } from '@geokontrol/core';
 import { MobileApiClient, currentMobileAppInfo } from '../api/client';
 import { createExpoSqliteAdapter } from '../storage/expoSqliteAdapter';
-import { LocalQueueDb, type QueueCounts, type QueueItemRow, type StorageUsage } from '../storage/localDb';
+import {
+  LocalQueueDb,
+  type DiscardAuditRow,
+  type QueueCounts,
+  type QueueItemRow,
+  type StorageUsage,
+} from '../storage/localDb';
 import { createMobileSecureStore, type MobileSecureStore } from '../storage/secureStore';
 import {
   markDeviceRevoked,
@@ -127,6 +133,7 @@ export function MobileApp({
   const [counts, setCounts] = useState<QueueCounts>(EMPTY_COUNTS);
   const [storage, setStorage] = useState<StorageUsage>(EMPTY_STORAGE);
   const [items, setItems] = useState<QueueItemRow[]>([]);
+  const [discardAudit, setDiscardAudit] = useState<DiscardAuditRow[]>([]);
   const [bootError, setBootError] = useState<string | null>(null);
   const [orderEvents, setOrderEvents] = useState<Record<string, LocalOrderEventState>>({});
   const [closeSignalResults, setCloseSignalResults] = useState<
@@ -173,15 +180,17 @@ export function MobileApp({
 
   const refreshLocal = useCallback(
     async (database: LocalQueueDb, tripIdOverride?: string | null) => {
-      const [nextCounts, nextStorage, nextItems, nextSignatures] = await Promise.all([
+      const [nextCounts, nextStorage, nextItems, nextSignatures, nextAudit] = await Promise.all([
         database.getQueueCounts(),
         database.getStorageUsage(),
         database.listQueueItems(),
         database.listLocalSignatures(),
+        database.listDiscardAudit(),
       ]);
       setCounts(nextCounts);
       setStorage(nextStorage);
       setItems(nextItems);
+      setDiscardAudit(nextAudit);
       const resultTripId = tripIdOverride ?? routeSheetRef.current?.trip.id ?? null;
       if (resultTripId) {
         const signalResult = await loadCloseSignalResult(database, resultTripId);
@@ -606,6 +615,14 @@ export function MobileApp({
         }
         return next;
       });
+      const replacementAt = now ? now() : new Date();
+      for (const event of bundle.events) {
+        await db.linkReplacementForDiscard({
+          replacementItemId: event.id,
+          kind: 'delivery_event',
+          now: replacementAt,
+        });
+      }
       setEventOrderIds(bundle.events.map((event) => event.orderId));
       setCaptureTarget(null);
       setScreen('event');
@@ -613,7 +630,7 @@ export function MobileApp({
       if (online) await runSync(db);
       return { saved: true };
     },
-    [captureTarget, db, online, outcome, refreshLocal, runSync],
+    [captureTarget, db, now, online, outcome, refreshLocal, runSync],
   );
 
   const handleSignalClose = useCallback(async (): Promise<{
@@ -781,6 +798,7 @@ export function MobileApp({
         counts={counts}
         storage={storage}
         items={items}
+        discardAudit={discardAudit}
         onBack={() => setScreen(outcome?.routeSheet ? 'sheet' : 'offline-empty')}
         onRetryAll={() => void handleRetryAll()}
         onRetryItem={(id) => void handleRetryItem(id)}

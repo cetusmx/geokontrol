@@ -110,6 +110,11 @@ export async function enqueueCloseSignalLocally(
       return { saved: false, reason: result.reason, id: null, duplicate: false };
     }
     await db.deleteMeta(closeSignalResultKey(input.tripId));
+    await db.linkReplacementForDiscard({
+      replacementItemId: id,
+      kind: 'close_signal',
+      now: input.now,
+    });
     return { saved: true, id, duplicate: false };
   });
 }

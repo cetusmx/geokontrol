@@ -834,7 +834,7 @@ describe('E03-S2 mobile local queue and sync', () => {
     expect(api.sync).not.toHaveBeenCalled();
     expect(await db.getQueueItem('01950000-0000-7000-8000-000000009001')).toMatchObject({
       status: 'error',
-      errorCode: 'VALIDATION_ERROR',
+      errorCode: 'SYNC_ITEM_INVALID_PAYLOAD',
     });
   });
 

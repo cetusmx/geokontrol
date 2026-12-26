@@ -10,12 +10,12 @@ import {
 import type { Pool } from 'pg';
 import { withTransaction } from '../db.js';
 import { generateMobileCredential, hashPairingCode } from './crypto.js';
+import {
+  loadDeliveredDiscardInstructions,
+  markPendingDiscardInstructionsDelivered,
+} from './discards.js';
 import { buildRouteSheet, loadMobileTripRef } from './sheet.js';
 import type { MobileAppHeaders } from './version.js';
-
-function toIso(value: Date | string): string {
-  return value instanceof Date ? value.toISOString() : new Date(value).toISOString();
-}
 
 export async function redeemPairingCode(
   pool: Pool,
@@ -220,38 +220,14 @@ export async function redeemPairingCode(
         [deviceId, trip.id, input.now, credential.id],
       );
 
-      const deliveredRes = await client.query<{
-        id: string;
-        quantity: number;
-        requested_at: Date | string;
-      }>(
-        `WITH pending AS (
-           SELECT id
-             FROM mobile_discard_instructions
-            WHERE mobile_device_id = $1
-              AND delivered_at IS NULL
-            ORDER BY requested_at ASC, id ASC
-            FOR UPDATE
-         )
-         UPDATE mobile_discard_instructions d
-            SET delivered_at = $2,
-                delivered_credential_id = $3
-           FROM pending
-          WHERE d.id = pending.id
-         RETURNING d.id, d.quantity, d.requested_at`,
-        [deviceId, input.now, credential.id],
-      );
-      const discardInstructions: DeliveredDiscardInstruction[] = deliveredRes.rows
-        .map((row) => ({
-          id: row.id,
-          quantity: Number(row.quantity),
-          requestedAt: toIso(row.requested_at),
-        }))
-        .sort(
-          (a, b) =>
-            new Date(a.requestedAt).getTime() - new Date(b.requestedAt).getTime() ||
-            a.id.localeCompare(b.id),
-        );
+      const deliveredIds = await markPendingDiscardInstructionsDelivered(client, {
+        deviceId,
+        credentialId: credential.id,
+        now: input.now,
+        via: 'canje',
+      });
+      const discardInstructions: DeliveredDiscardInstruction[] =
+        await loadDeliveredDiscardInstructions(client, deviceId, deliveredIds);
 
       const { routeSheet, sheetRevision } = await buildRouteSheet(client, trip.id);
       const publishedTrip = await loadMobileTripRef(client, trip.id);

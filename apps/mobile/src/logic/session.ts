@@ -6,7 +6,7 @@ import type {
 } from '../storage/localDb';
 import type { MobileSecureStore } from '../storage/secureStore';
 import type { MobileApiClient } from '../api/client';
-import type { QueueSnapshotInput, RouteSheetResponse } from '@geokontrol/core';
+import type { QueueItemReport, QueueSnapshotInput, RouteSheetResponse } from '@geokontrol/core';
 import { MobileApiError, MobileNetworkError } from '../api/client';
 import { updateRequiredFromError } from './version';
 
@@ -91,7 +91,10 @@ export async function markDeviceRevoked(
   await deps.secureStore.deleteCredential();
 }
 
-export function buildQueueSnapshot(counts: QueueCounts): QueueSnapshotInput {
+export function buildQueueSnapshot(
+  counts: QueueCounts,
+  items?: QueueItemReport[],
+): QueueSnapshotInput {
   return {
     total: counts.total,
     pending: counts.pending,
@@ -102,6 +105,7 @@ export function buildQueueSnapshot(counts: QueueCounts): QueueSnapshotInput {
       closeSignals: counts.byType.closeSignals,
     },
     oldestAt: counts.oldestAt,
+    ...(items !== undefined ? { items } : {}),
   };
 }
 
@@ -110,8 +114,10 @@ export async function reportQueueIfPossible(
   token: string,
 ): Promise<void> {
   const counts = await deps.db.getQueueCounts();
+  const report = await deps.db.buildQueueItemReports();
   try {
-    await deps.api.reportQueueStatus(token, buildQueueSnapshot(counts));
+    await deps.api.reportQueueStatus(token, buildQueueSnapshot(counts, report.items));
+    await deps.db.markQueueItemReplacementsReported(report.replacementsToMark);
   } catch {
     // El reporte es de cortesía; no debe tumbar la pantalla sin conexión.
   }

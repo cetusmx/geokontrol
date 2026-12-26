@@ -111,6 +111,7 @@ function makeDetail(overrides: Partial<MobileDeviceDetail> = {}): MobileDeviceDe
   const summary = makeDevice(overrides);
   return {
     ...summary,
+    queueItems: [],
     discardInstructions: [],
     ...overrides,
   };
@@ -150,7 +151,7 @@ function installBaseFetch(
     onCreate?: (body: { alias?: string; tripId: string }) => Response;
     onReissue?: (id: string, body: { tripId?: string }) => Response;
     onRevoke?: (id: string) => Response;
-    onDiscard?: (id: string, body: { quantity: number }) => Response;
+    onDiscard?: (id: string, body: Record<string, unknown>) => Response;
     listError?: Response;
   } = {},
 ) {
@@ -190,20 +191,31 @@ function installBaseFetch(
     }
     if (url.includes('/mobile-devices/') && url.endsWith('/discard-instructions') && method === 'POST') {
       const id = url.split('/mobile-devices/')[1]!.split('/')[0]!;
-      const body = JSON.parse(String(init?.body ?? '{}')) as { quantity: number };
+      const body = JSON.parse(String(init?.body ?? '{}')) as Record<string, unknown>;
       if (options.onDiscard) return options.onDiscard(id, body);
+      const isElement = typeof body.itemId === 'string';
       return jsonResponse(
         {
           id: '01950000-0000-7000-8000-000000009001',
-          quantity: body.quantity,
+          scope: isElement ? 'elemento' : 'cantidad',
+          quantity: isElement ? 1 : Number(body.quantity ?? 1),
           knownQueueCount: 3,
+          itemId: isElement ? body.itemId : null,
+          itemKind: isElement ? body.itemKind : null,
+          itemErrorCode: isElement ? (body.itemErrorCode ?? 'CLOSE_SIGNAL_TIME_IN_FUTURE') : null,
+          reason: isElement ? body.reason : null,
           requestedBy: { id: USER_ID, fullName: 'Usuario de Prueba' },
           requestedAt: ISO,
           status: 'pendiente',
           deliveredAt: null,
+          deliveredVia: null,
           appliedAt: null,
+          appliedVia: null,
           appliedCount: null,
           appliedRemainingCount: null,
+          ackItemId: null,
+          ackItemKind: null,
+          replacement: null,
         },
         201,
       );
@@ -439,7 +451,7 @@ describe('Entregas · Teléfonos (E03-S1 web)', () => {
       lastRevokedBy: { id: USER_ID, fullName: 'Supervisor' },
     });
     let revokeBodyCalled = false;
-    let discardBody: { quantity: number } | null = null;
+    let discardBody: Record<string, unknown> | null = null;
     installBaseFetch('supervisor', {
       items: [makeDevice(), revoked],
       details: {
@@ -522,5 +534,237 @@ describe('Entregas · Teléfonos (E03-S1 web)', () => {
     expect(await screen.findByText(/Publicar o re-vincular/)).toBeInTheDocument();
     await user.click(screen.getByRole('button', { name: 'Generar código de emparejamiento' }));
     expect(await screen.findByText('GK-7F3K-92AB')).toBeInTheDocument();
+  });
+
+  it('shows reported queue items, issues an element discard with mandatory reason and renders delivery/ack/replacement history', async () => {
+    const user = userEvent.setup();
+    const permanentId = '01950000-0000-7000-8000-000000008001';
+    const pendingId = '01950000-0000-7000-8000-000000008002';
+    const transientId = '01950000-0000-7000-8000-000000008003';
+    const elementInstructionId = '01950000-0000-7000-8000-000000008101';
+    const quantityInstructionId = '01950000-0000-7000-8000-000000008102';
+    const originalDiscarded = '01950000-0000-7000-8000-000000008201';
+    let elementBody: Record<string, unknown> | null = null;
+    const detailWithData = makeDetail({
+      queueItems: [
+        {
+          id: permanentId,
+          kind: 'close_signal',
+          status: 'error',
+          errorCode: 'CLOSE_SIGNAL_TIME_IN_FUTURE',
+          errorMessage: 'La señal está en el futuro.',
+          tripId: TRIP_1,
+          unitId: '01950000-0000-7000-8000-000000003001',
+          capturedAt: ISO,
+          replacesItemId: null,
+          reportedAt: ISO,
+        },
+        {
+          id: pendingId,
+          kind: 'gps_point',
+          status: 'pendiente',
+          errorCode: null,
+          errorMessage: null,
+          tripId: TRIP_1,
+          unitId: '01950000-0000-7000-8000-000000003001',
+          capturedAt: ISO,
+          replacesItemId: null,
+          reportedAt: ISO,
+        },
+        {
+          id: transientId,
+          kind: 'gps_point',
+          status: 'error',
+          errorCode: 'RATE_LIMITED',
+          errorMessage: 'Intenta más tarde.',
+          tripId: TRIP_1,
+          unitId: '01950000-0000-7000-8000-000000003001',
+          capturedAt: ISO,
+          replacesItemId: null,
+          reportedAt: ISO,
+        },
+      ],
+      discardInstructions: [
+        {
+          id: elementInstructionId,
+          scope: 'elemento',
+          quantity: 1,
+          knownQueueCount: 3,
+          itemId: originalDiscarded,
+          itemKind: 'close_signal',
+          itemErrorCode: 'CLOSE_SIGNAL_TIME_IN_FUTURE',
+          reason: 'Reloj adelantado',
+          requestedBy: { id: USER_ID, fullName: 'Usuario de Prueba' },
+          requestedAt: ISO,
+          status: 'aplicada',
+          deliveredAt: ISO,
+          deliveredVia: 'route_sheet',
+          appliedAt: ISO,
+          appliedVia: 'sync',
+          appliedCount: 1,
+          appliedRemainingCount: 2,
+          ackItemId: originalDiscarded,
+          ackItemKind: 'close_signal',
+          replacement: {
+            id: '01950000-0000-7000-8000-000000008301',
+            instructionId: elementInstructionId,
+            originalItemId: originalDiscarded,
+            originalItemKind: 'close_signal',
+            replacementItemId: '01950000-0000-7000-8000-000000008202',
+            replacementItemKind: 'close_signal',
+            reportedAt: ISO,
+          },
+        },
+        {
+          id: quantityInstructionId,
+          scope: 'cantidad',
+          quantity: 1,
+          knownQueueCount: 2,
+          itemId: null,
+          itemKind: null,
+          itemErrorCode: null,
+          reason: null,
+          requestedBy: { id: USER_ID, fullName: 'Usuario de Prueba' },
+          requestedAt: ISO,
+          status: 'entregada',
+          deliveredAt: ISO,
+          deliveredVia: 'sync',
+          appliedAt: null,
+          appliedVia: null,
+          appliedCount: null,
+          appliedRemainingCount: null,
+          ackItemId: null,
+          ackItemKind: null,
+          replacement: null,
+        },
+      ],
+    });
+    installBaseFetch('supervisor', {
+      items: [makeDevice()],
+      details: { [DEVICE_1]: detailWithData },
+      onDiscard: (_id, body) => {
+        elementBody = body;
+        return jsonResponse(
+          {
+            id: '01950000-0000-7000-8000-000000008103',
+            scope: 'elemento',
+            quantity: 1,
+            knownQueueCount: 3,
+            itemId: permanentId,
+            itemKind: 'close_signal',
+            itemErrorCode: 'CLOSE_SIGNAL_TIME_IN_FUTURE',
+            reason: body.reason,
+            requestedBy: { id: USER_ID, fullName: 'Usuario de Prueba' },
+            requestedAt: ISO,
+            status: 'pendiente',
+            deliveredAt: null,
+            deliveredVia: null,
+            appliedAt: null,
+            appliedVia: null,
+            appliedCount: null,
+            appliedRemainingCount: null,
+            ackItemId: null,
+            ackItemKind: null,
+            replacement: null,
+          },
+          201,
+        );
+      },
+    });
+    renderAt('/entregas/telefonos');
+    const table = await screen.findByRole('table', { name: 'Teléfonos de campo emparejados' });
+    const row = within(table).getByText('Teléfono 01').closest('tr')!;
+    await user.click(within(row).getByRole('button', { name: 'Ver detalle' }));
+    const drawer = await screen.findByRole('region', { name: 'Ficha del teléfono' });
+    expect(await within(drawer).findByText('Inventario reportado por el teléfono')).toBeInTheDocument();
+    expect(within(drawer).getByText(new RegExp(permanentId))).toBeInTheDocument();
+    expect(within(drawer).getAllByText('error permanente').length).toBeGreaterThan(0);
+    expect(within(drawer).getAllByText('error transitorio').length).toBeGreaterThan(0);
+    expect(within(drawer).getAllByText(/No elegible para descarte por elemento/).length).toBeGreaterThan(0);
+    expect(within(drawer).getByText(/Entregada .* vía hoja de ruta/)).toBeInTheDocument();
+    expect(within(drawer).getByText(/Aplicada .* vía sync/)).toBeInTheDocument();
+    expect(within(drawer).getByText(new RegExp(`Acuse: close_signal ${originalDiscarded}`))).toBeInTheDocument();
+    expect(
+      within(drawer).getByText(/Reemplazo auditado UUIDv7: close_signal 01950000-0000-7000-8000-000000008202/),
+    ).toBeInTheDocument();
+
+    await user.click(
+      within(drawer).getByRole('button', { name: 'Instruir descarte por elemento…' }),
+    );
+    const confirm = within(drawer).getByRole('button', {
+      name: 'Confirmar descarte por elemento',
+    });
+    expect(confirm).toBeDisabled();
+    const reason = within(drawer).getByLabelText('Motivo del descarte por elemento');
+    await user.type(reason, '  Reloj adelantado del teléfono  ');
+    expect(confirm).toBeEnabled();
+    await user.click(confirm);
+    await waitFor(() =>
+      expect(elementBody).toEqual({
+        itemId: permanentId,
+        itemKind: 'close_signal',
+        itemErrorCode: 'CLOSE_SIGNAL_TIME_IN_FUTURE',
+        reason: 'Reloj adelantado del teléfono',
+      }),
+    );
+    expect(await screen.findByText(/Instrucción por elemento registrada/)).toBeInTheDocument();
+  });
+
+  it('shows the empty reported inventory state and surfaces element instruction errors', async () => {
+    const user = userEvent.setup();
+    const permanentId = '01950000-0000-7000-8000-000000008011';
+    const detailWithItem = makeDetail({
+      queueItems: [
+        {
+          id: permanentId,
+          kind: 'delivery_event',
+          status: 'error',
+          errorCode: 'SYNC_ITEM_ID_CONFLICT',
+          errorMessage: 'UUIDv7 repetido.',
+          tripId: TRIP_1,
+          unitId: '01950000-0000-7000-8000-000000003001',
+          capturedAt: ISO,
+          replacesItemId: null,
+          reportedAt: ISO,
+        },
+      ],
+    });
+    installBaseFetch('supervisor', {
+      details: { [DEVICE_1]: detailWithItem },
+      onDiscard: () =>
+        jsonResponse(
+          {
+            code: 'DISCARD_ITEM_ALREADY_INSTRUCTED',
+            message: 'Ya existe una instrucción activa para este elemento.',
+          },
+          409,
+        ),
+    });
+    const first = renderAt('/entregas/telefonos?phone=' + DEVICE_1);
+    const drawer = await screen.findByRole('region', { name: 'Ficha del teléfono' });
+    await within(drawer).findByText('Inventario reportado por el teléfono');
+    await user.click(
+      within(drawer).getByRole('button', { name: 'Instruir descarte por elemento…' }),
+    );
+    await user.type(
+      within(drawer).getByLabelText('Motivo del descarte por elemento'),
+      'Conflicto de UUID',
+    );
+    await user.click(
+      within(drawer).getByRole('button', { name: 'Confirmar descarte por elemento' }),
+    );
+    expect(await screen.findByRole('alert')).toHaveTextContent(
+      'Ya existe una instrucción activa para este elemento.',
+    );
+    first.unmount();
+    vi.restoreAllMocks();
+    installBaseFetch('supervisor', {
+      details: { [DEVICE_1]: makeDetail() },
+    });
+    renderAt('/entregas/telefonos?phone=' + DEVICE_1);
+    const drawerEmpty = await screen.findByRole('region', { name: 'Ficha del teléfono' });
+    expect(
+      await within(drawerEmpty).findByText('Sin elementos reportados por el teléfono.'),
+    ).toBeInTheDocument();
   });
 });

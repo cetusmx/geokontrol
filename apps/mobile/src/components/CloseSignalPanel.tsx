@@ -88,13 +88,21 @@ export function CloseSignalPanel({
           ]}
         >
           <Text style={styles.statusTitle}>
-            {pending.status === 'error' ? 'error, reintentar' : 'en cola'}
+            {pending.status === 'error' ? 'error permanente · error, reintentar' : 'en cola'}
           </Text>
           {pending.status === 'error' ? (
             <>
               <Text style={styles.bodyText}>
                 {pending.errorMessage ?? 'No se pudo enviar la señal de cierre sugerido.'}
               </Text>
+              <Text style={styles.note}>
+                Error permanente: se conserva hasta la instrucción explícita del supervisor en
+                Geokontrol; el reintento manual con el mismo id/hora no lo resuelve y la app no
+                ofrece descarte.
+              </Text>
+              {pending.errorCode ? (
+                <Text style={styles.metaText}>{`Motivo: ${pending.errorCode}`}</Text>
+              ) : null}
               <Text style={styles.monoLine}>{pending.id}</Text>
               <Pressable
                 accessibilityRole="button"

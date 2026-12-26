@@ -60,6 +60,7 @@ describe('E03 mobile local SQLite queue and secure storage', () => {
     );
     expect(tables.map((row) => row.name)).toEqual(
       expect.arrayContaining([
+        'discard_audit',
         'local_meta',
         'local_signatures',
         'pending_discard_instructions',

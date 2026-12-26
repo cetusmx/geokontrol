@@ -1,7 +1,17 @@
 import { useState } from 'react';
 import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
-import { PHONE_MAX_ACCURACY_M, type CloseSignalSyncResult } from '@geokontrol/core';
-import type { QueueCounts, QueueItemRow, StorageUsage } from '../storage/localDb';
+import {
+  isPermanentQueueErrorCode,
+  isTransientQueueErrorCode,
+  PHONE_MAX_ACCURACY_M,
+  type CloseSignalSyncResult,
+} from '@geokontrol/core';
+import type {
+  DiscardAuditRow,
+  QueueCounts,
+  QueueItemRow,
+  StorageUsage,
+} from '../storage/localDb';
 import type { SyncAckView } from '../logic/sync';
 import { closeSignalReasonMessage } from '../logic/closeSignal';
 import { colors, mono } from '../ui/theme';
@@ -94,6 +104,7 @@ export function QueueScreen({
   acks = [],
   orderFolios = {},
   closeSignalResult = null,
+  discardAudit = [],
 }: {
   online: boolean;
   counts: QueueCounts;
@@ -106,6 +117,7 @@ export function QueueScreen({
   acks?: SyncAckView[];
   orderFolios?: Record<string, string>;
   closeSignalResult?: CloseSignalSyncResult | null;
+  discardAudit?: DiscardAuditRow[];
 }) {
   const [filter, setFilter] = useState<QueueFilter>('todo');
   const visibleItems =
@@ -241,12 +253,21 @@ export function QueueScreen({
       ) : (
         visibleItems.map((item) => {
           const description = describeQueueItem(item, orderFolios);
+          const permanent =
+            item.status === 'error' &&
+            (isPermanentQueueErrorCode(item.errorCode) || !isTransientQueueErrorCode(item.errorCode));
+          const transient =
+            item.status === 'pendiente' || isTransientQueueErrorCode(item.errorCode);
           return (
             <View key={item.id} style={styles.itemCard}>
               <View style={styles.itemTop}>
                 <Text style={styles.itemKind}>{description.title}</Text>
                 <Text style={item.status === 'error' ? styles.pillDanger : styles.pillWarn}>
-                  {item.status === 'error' ? 'error' : 'pendiente'}
+                  {item.status !== 'error'
+                    ? 'pendiente'
+                    : permanent
+                      ? 'error permanente'
+                      : 'error transitorio'}
                 </Text>
               </View>
               <Text style={styles.monoLine}>{shortUuid(item.id)}</Text>
@@ -257,11 +278,19 @@ export function QueueScreen({
               )}
               {item.status === 'error' && item.errorMessage ? (
                 <Text style={styles.errorText}>{item.errorMessage}</Text>
-              ) : (
-                <Text style={styles.note}>En cola · se reintenta al recuperar conexión.</Text>
-              )}
+              ) : transient ? (
+                <Text style={styles.note}>
+                  En cola · fallo transitorio; se reintenta automáticamente al recuperar conexión.
+                </Text>
+              ) : null}
               {item.status === 'error' && item.errorCode ? (
                 <Text style={styles.note}>{`Motivo: ${item.errorCode}`}</Text>
+              ) : null}
+              {permanent ? (
+                <Text style={styles.note}>
+                  Error permanente: se conserva en cola hasta la instrucción explícita del supervisor
+                  en Geokontrol. No se descarta automáticamente ni ofrece descarte en la app.
+                </Text>
               ) : null}
               {item.status === 'error' && onRetryItem ? (
                 <Pressable
@@ -277,10 +306,41 @@ export function QueueScreen({
         })
       )}
 
+      {discardAudit.length > 0 && (
+        <View style={styles.itemCard}>
+          <Text style={styles.itemKind}>Descartes explícitos del supervisor</Text>
+          {discardAudit.map((entry) => (
+            <View key={entry.instructionId} style={styles.auditRow}>
+              <Text style={styles.monoLine}>{shortUuid(entry.instructionId)}</Text>
+              <Text style={styles.note}>
+                {`${entry.scope === 'elemento' ? 'Por elemento' : 'Por cantidad'} · ${
+                  entry.scope === 'elemento' && entry.itemId
+                    ? `${entry.itemKind ?? 'elemento'} ${shortUuid(entry.itemId)}`
+                    : `${entry.appliedCount} aplicados`
+                } · motivo: ${entry.reason ?? 'según instrucción del supervisor'}`}
+              </Text>
+              <Text style={styles.note}>
+                {`Autor: ${entry.requestedByName ?? 'supervisor'} · ${entry.appliedAt}${
+                  entry.appliedCount === 0 && entry.scope === 'elemento'
+                    ? ' · aviso: el elemento identificado ya no estaba; no se borró otro'
+                    : ''
+                }`}
+              </Text>
+              {entry.replacementItemId ? (
+                <Text style={styles.note}>
+                  {`Reemplazo auditado con UUIDv7 nuevo: ${entry.replacementKind ?? entry.itemKind ?? 'elemento'} ${entry.replacementItemId}`}
+                </Text>
+              ) : null}
+            </View>
+          ))}
+        </View>
+      )}
+
       <Text style={styles.note}>
-        Nada se descarta automáticamente. Los pendientes se conservan hasta sincronizar o hasta el
-        descarte explícito del supervisor en Geokontrol, que se registra como instrucción y se
-        aplica al re-vincular.
+        Nada se descarta automáticamente. Los elementos pendientes o en error se conservan hasta
+        sincronizar o hasta una instrucción explícita del supervisor en Geokontrol; el descarte por
+        elemento solo retira el id y tipo exactos. Tras un descarte puede capturarse un reemplazo
+        nuevo con UUIDv7 nuevo auditado.
       </Text>
     </ScrollView>
   );
@@ -417,4 +477,11 @@ const styles = StyleSheet.create({
     marginTop: 4,
   },
   itemRetryText: { fontSize: 12.5, fontWeight: '700', color: colors.ink },
+  auditRow: {
+    marginTop: 6,
+    paddingTop: 6,
+    borderTopWidth: 1,
+    borderTopColor: colors.border,
+    gap: 2,
+  },
 });

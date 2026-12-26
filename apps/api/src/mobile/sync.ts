@@ -23,7 +23,13 @@ import {
 } from '../deliveries/events.js';
 import { buildRouteSheet, tripStateFromSheet } from './sheet.js';
 import { parsePointSlots, processPhonePoint } from './points.js';
-import { parseDiscardAckSlots, processDiscardAck } from './discards.js';
+import {
+  loadDeliveredDiscardInstructions,
+  markPendingDiscardInstructionsDelivered,
+  parseDiscardAckSlots,
+  processDiscardAck,
+  recordQueueReport,
+} from './discards.js';
 import {
   parseCloseSignalSlots,
   processCloseSignal,
@@ -62,37 +68,45 @@ export async function processSyncRequest(params: ProcessSyncParams): Promise<Syn
   const closeSignalSlots = parseCloseSignalSlots(body.closeSignals);
   const discardAckSlots = parseDiscardAckSlots(body.discardAcks);
 
-  // El contacto y el último conteo conocido se registran al recibir el lote;
-  // `last_sync_at` solo se mueve cuando el lote termina de procesarse.
-  await pool.query(
-    `UPDATE mobile_devices
-        SET last_queue_count = $2,
-            last_queue_pending = $3,
-            last_queue_error = $4,
-            last_queue_deliveries = $5,
-            last_queue_points = $6,
-            last_queue_close_signals = $7,
-            last_queue_oldest_at = $8,
-            last_queue_reported_at = $9,
-            last_contact_at = $9,
-            app_version = COALESCE($10, app_version),
-            app_build = COALESCE($11, app_build),
-            updated_at = $9
-      WHERE id = $1`,
-    [
-      device.id,
-      body.queue.total,
-      body.queue.pending,
-      body.queue.error,
-      body.queue.byType.deliveries,
-      body.queue.byType.points,
-      body.queue.byType.closeSignals,
-      body.queue.oldestAt ? new Date(body.queue.oldestAt) : null,
-      clock.serverNow,
-      app.appVersion,
-      app.appBuild,
-    ],
-  );
+  // El contacto, el último conteo conocido y el inventario reportado se
+  // registran en una sola transacción al recibir el lote; `last_sync_at` solo
+  // se mueve cuando el lote termina de procesarse.
+  const queueReport = await withTransaction(pool, async (client) => {
+    await client.query(
+      `UPDATE mobile_devices
+          SET last_queue_count = $2,
+              last_queue_pending = $3,
+              last_queue_error = $4,
+              last_queue_deliveries = $5,
+              last_queue_points = $6,
+              last_queue_close_signals = $7,
+              last_queue_oldest_at = $8,
+              last_queue_reported_at = $9,
+              last_contact_at = $9,
+              app_version = COALESCE($10, app_version),
+              app_build = COALESCE($11, app_build),
+              updated_at = $9
+        WHERE id = $1`,
+      [
+        device.id,
+        body.queue.total,
+        body.queue.pending,
+        body.queue.error,
+        body.queue.byType.deliveries,
+        body.queue.byType.points,
+        body.queue.byType.closeSignals,
+        body.queue.oldestAt ? new Date(body.queue.oldestAt) : null,
+        clock.serverNow,
+        app.appVersion,
+        app.appBuild,
+      ],
+    );
+    return recordQueueReport(client, {
+      deviceId: device.id,
+      items: body.queue.items,
+      now: clock.serverNow,
+    });
+  });
 
   const eventResults: EventSyncResult[] = [];
   for (const slot of eventSlots) {
@@ -217,6 +231,8 @@ export async function processSyncRequest(params: ProcessSyncParams): Promise<Syn
       if (pgError.code === '23514' || pgError.code === '22003' || pgError.code === '22007') {
         discardAckResults.push({
           instructionId: input.instructionId,
+          itemId: input.itemId ?? null,
+          itemKind: input.itemKind ?? null,
           applied: false,
           duplicate: false,
           appliedCount: null,
@@ -257,11 +273,23 @@ export async function processSyncRequest(params: ProcessSyncParams): Promise<Syn
     }
   }
 
+  await withTransaction(pool, (client) =>
+    markPendingDiscardInstructionsDelivered(client, {
+      deviceId: device.id,
+      credentialId: device.credentialId,
+      now: clock.serverNow,
+      via: 'sync',
+    }),
+  );
+  const pendingDiscardInstructions = await loadDeliveredDiscardInstructions(pool, device.id);
+
   return {
     serverTime: clock.serverNow.toISOString(),
     clockOffsetMs: clock.clockOffsetMs,
     tripState,
     sheetRevision,
+    queueReport,
+    pendingDiscardInstructions,
     results: {
       events: eventResults,
       points: pointResults,

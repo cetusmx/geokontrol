@@ -1273,6 +1273,8 @@ describe.skipIf(!TEST_DB_URL)(
       expect((applied.json() as SyncResponse).results.discardAcks).toEqual([
         {
           instructionId: instruction1,
+          itemId: null,
+          itemKind: null,
           applied: true,
           duplicate: false,
           appliedCount: 3,
@@ -1308,6 +1310,8 @@ describe.skipIf(!TEST_DB_URL)(
       });
       expect((duplicate.json() as SyncResponse).results.discardAcks[0]).toEqual({
         instructionId: instruction1,
+        itemId: null,
+        itemKind: null,
         applied: true,
         duplicate: true,
         appliedCount: 3,

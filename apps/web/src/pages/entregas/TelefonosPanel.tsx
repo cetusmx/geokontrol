@@ -4,12 +4,15 @@ import {
   ERROR_CODES,
   formatTripFolio,
   getTodayInTimezone,
+  isPermanentQueueErrorCode,
   type CreateMobileDeviceResponse,
   type DiscardInstruction,
   type MobileDeviceDetail,
   type MobileDeviceListResponse,
   type MobileDeviceStatus,
   type MobileDeviceSummary,
+  type QueueItemKind,
+  type ReportedQueueItem,
   type TripSummary,
 } from '@geokontrol/core';
 import { ApiError, api, formatApiError } from '../../lib/api.js';
@@ -43,10 +46,22 @@ function tripOptionLabel(trip: TripSummary): string {
   return `${formatTripFolio(trip.tripNumber)} · ${trip.unit.code} · ${trip.status} · ${stops} · ${deliveries}`;
 }
 
-function discardStatusLabel(status: DiscardInstruction['status']): string {
-  if (status === 'aplicada') return 'aplicada';
-  if (status === 'entregada') return 'entregada';
-  return 'instrucción pendiente de aplicar al re-vincular';
+const QUEUE_KIND_LABELS: Record<QueueItemKind, string> = {
+  delivery_event: 'entrega',
+  gps_point: 'punto GPS',
+  close_signal: 'señal de cierre',
+};
+
+const DELIVERY_VIA_LABELS: Record<string, string> = {
+  canje: 'canje',
+  route_sheet: 'hoja de ruta',
+  sync: 'sincronización',
+};
+
+function discardStatusLabel(instruction: DiscardInstruction): string {
+  if (instruction.status === 'aplicada') return 'aplicada';
+  if (instruction.status === 'entregada') return 'entregada, pendiente de acuse';
+  return 'instrucción pendiente de entrega al sincronizar o re-vincular';
 }
 
 export function TelefonosPanel() {
@@ -89,6 +104,9 @@ export function TelefonosPanel() {
   const [confirmRevoke, setConfirmRevoke] = useState(false);
   const [confirmDiscard, setConfirmDiscard] = useState(false);
   const [discardQuantity, setDiscardQuantity] = useState('');
+  const [elementTarget, setElementTarget] = useState<ReportedQueueItem | null>(null);
+  const [elementReason, setElementReason] = useState('');
+  const [elementError, setElementError] = useState<string | null>(null);
   const [publishOtherOpen, setPublishOtherOpen] = useState(false);
   const [publishTripId, setPublishTripId] = useState('');
 
@@ -195,6 +213,9 @@ export function TelefonosPanel() {
     setConfirmDiscard(false);
     setPublishOtherOpen(false);
     setDiscardQuantity('');
+    setElementTarget(null);
+    setElementReason('');
+    setElementError(null);
     setDetailError(null);
     const next = new URLSearchParams(searchParams);
     if (id) next.set('phone', id);
@@ -379,6 +400,44 @@ export function TelefonosPanel() {
     }
   };
 
+  const handleElementDiscard = async () => {
+    if (!detail || !elementTarget) return;
+    const reason = elementReason.trim();
+    if (!reason) {
+      setElementError('El motivo es obligatorio para instruir el descarte por elemento.');
+      return;
+    }
+    if (reason.length > 500) {
+      setElementError('El motivo no puede exceder 500 caracteres.');
+      return;
+    }
+    setElementError(null);
+    setBusy(true);
+    setResult(null);
+    try {
+      const instruction = await api.createMobileDiscardInstruction(detail.id, {
+        itemId: elementTarget.id,
+        itemKind: elementTarget.kind,
+        ...(elementTarget.errorCode ? { itemErrorCode: elementTarget.errorCode } : {}),
+        reason,
+      });
+      setElementTarget(null);
+      setElementReason('');
+      setResult({
+        tone: 'ok',
+        message: `Instrucción por elemento registrada: ${QUEUE_KIND_LABELS[instruction.itemKind ?? elementTarget.kind]} ${elementTarget.id.slice(0, 8)}… con motivo obligatorio, autor y hora del servidor. Se entregará al sincronizar, abrir la hoja o re-vincular.`,
+      });
+      setRefreshKey((key) => key + 1);
+    } catch (err) {
+      setResult({
+        tone: 'danger',
+        message: formatApiError(err, 'No se pudo registrar la instrucción de descarte por elemento.'),
+      });
+    } finally {
+      setBusy(false);
+    }
+  };
+
   const handlePublishOther = async (event: FormEvent) => {
     event.preventDefault();
     if (!detail) return;
@@ -421,6 +480,17 @@ export function TelefonosPanel() {
       .filter((instruction) => instruction.status !== 'aplicada')
       .reduce((sum, instruction) => sum + instruction.quantity, 0) ?? 0;
   const discardBalance = Math.max(0, knownQueue - alreadyInstructed);
+  const reportedQueueItems = detail?.queueItems ?? [];
+  const activeElementIds = new Set(
+    (detail?.discardInstructions ?? [])
+      .filter(
+        (instruction) =>
+          instruction.scope === 'elemento' &&
+          instruction.status !== 'aplicada' &&
+          instruction.itemId,
+      )
+      .map((instruction) => instruction.itemId!),
+  );
 
   if (forbidden) {
     return (
@@ -1161,6 +1231,153 @@ export function TelefonosPanel() {
                   </p>
                 )}
 
+                <div className="mt-4">
+                  <h4 className="m-0 text-[11px] font-bold uppercase tracking-wide text-[var(--ink-muted)]">
+                    Inventario reportado por el teléfono
+                  </h4>
+                  <p className="mt-1 text-[11.5px] text-[var(--ink-muted)]">
+                    Último inventario reportado en queue-status/sync. Es una caché de lectura: sin
+                    conexión no se conoce el estado actual del teléfono y el servidor no borra la
+                    cola local.
+                  </p>
+                  {reportedQueueItems.length === 0 ? (
+                    <p className="mt-2 text-[12px] text-[var(--ink-muted)]">
+                      Sin elementos reportados por el teléfono.
+                    </p>
+                  ) : (
+                    <ul className="mt-2 flex list-none flex-col gap-1.5 p-0">
+                      {reportedQueueItems.map((item) => {
+                        const permanent =
+                          item.status === 'error' &&
+                          Boolean(item.errorCode) &&
+                          isPermanentQueueErrorCode(item.errorCode);
+                        const selecting = elementTarget?.id === item.id;
+                        return (
+                          <li
+                            key={item.id}
+                            className="rounded-[8px] border border-[var(--border)] bg-[var(--surface)] px-2.5 py-2 text-[12px]"
+                          >
+                            <div className="flex flex-wrap items-center justify-between gap-2">
+                              <span className="font-semibold">
+                                {QUEUE_KIND_LABELS[item.kind]} · {item.id}
+                              </span>
+                              <span
+                                className={`rounded-full px-2 py-0.5 text-[10.5px] font-bold ${
+                                  item.status === 'error'
+                                    ? 'bg-[var(--danger-bg)] text-[var(--danger-fg)]'
+                                    : 'bg-[var(--warn-bg)] text-[var(--warn-fg)]'
+                                }`}
+                              >
+                                {item.status === 'error'
+                                  ? permanent
+                                    ? 'error permanente'
+                                    : 'error transitorio'
+                                  : 'pendiente'}
+                              </span>
+                            </div>
+                            <div className="mt-1 text-[11.5px] text-[var(--ink-muted)]">
+                              {item.errorCode
+                                ? `Error: ${item.errorCode}${item.errorMessage ? ` · ${item.errorMessage}` : ''}`
+                                : 'Sin error reportado'}
+                            </div>
+                            <div className="mt-0.5 text-[11px] text-[var(--ink-muted)]">
+                              Viaje {item.tripId ?? 'sin dato'} · unidad {item.unitId ?? 'sin dato'} ·
+                              capturado {formatDateTime(item.capturedAt)} · reportado{' '}
+                              {formatDateTime(item.reportedAt)}
+                            </div>
+                            {permanent && !activeElementIds.has(item.id) && (
+                              <div className="mt-2">
+                                {!selecting ? (
+                                  <button
+                                    type="button"
+                                    disabled={busy}
+                                    onClick={() => {
+                                      setElementTarget(item);
+                                      setElementReason('');
+                                      setElementError(null);
+                                    }}
+                                    className="gk-focus h-9 rounded-[8px] border border-[var(--danger-fg)] bg-[var(--danger-bg)] px-3 text-[12px] font-semibold text-[var(--danger-fg)] disabled:opacity-55"
+                                  >
+                                    Instruir descarte por elemento…
+                                  </button>
+                                ) : (
+                                  <div className="rounded-[10px] border border-[var(--danger-fg)] bg-[var(--danger-bg)] p-3 text-[var(--danger-fg)]">
+                                    <div className="text-[12.5px] font-bold">
+                                      Instrucción explícita por elemento
+                                    </div>
+                                    <p className="mt-1 text-[11.5px]">
+                                      Se registrará autor, hora del servidor, id, tipo, error y motivo
+                                      obligatorio. La app solo retirará este elemento exacto al
+                                      recibir la instrucción; no hay descarte silencioso.
+                                    </p>
+                                    <label className="mt-2 flex flex-col gap-1 text-[12px]">
+                                      <span className="font-bold">
+                                        Motivo obligatorio (1..500)
+                                      </span>
+                                      <textarea
+                                        aria-label="Motivo del descarte por elemento"
+                                        value={elementReason}
+                                        maxLength={500}
+                                        onChange={(event) => {
+                                          setElementReason(event.target.value);
+                                          if (elementError) setElementError(null);
+                                        }}
+                                        rows={2}
+                                        className="rounded-[8px] border border-[var(--border)] bg-[var(--card)] px-2.5 py-1.5 text-[13px] text-[var(--ink)]"
+                                      />
+                                    </label>
+                                    {elementError && (
+                                      <div
+                                        role="alert"
+                                        className="mt-1 text-[11.5px] font-bold text-[var(--danger-fg)]"
+                                      >
+                                        {elementError}
+                                      </div>
+                                    )}
+                                    <div className="mt-2 flex flex-wrap gap-2">
+                                      <button
+                                        type="button"
+                                        disabled={busy}
+                                        onClick={() => {
+                                          setElementTarget(null);
+                                          setElementReason('');
+                                          setElementError(null);
+                                        }}
+                                        className="gk-focus h-9 rounded-[8px] border border-[var(--border)] bg-[var(--card)] px-3 text-[12px] font-semibold text-[var(--ink)]"
+                                      >
+                                        Cancelar
+                                      </button>
+                                      <button
+                                        type="button"
+                                        disabled={busy || elementReason.trim().length === 0}
+                                        onClick={() => void handleElementDiscard()}
+                                        className="gk-focus h-9 rounded-[8px] border border-[var(--danger-fg)] bg-[var(--danger-fg)] px-3 text-[12px] font-semibold text-[var(--card)] disabled:opacity-55"
+                                      >
+                                        {busy ? 'Registrando…' : 'Confirmar descarte por elemento'}
+                                      </button>
+                                    </div>
+                                  </div>
+                                )}
+                              </div>
+                            )}
+                            {permanent && activeElementIds.has(item.id) && (
+                              <div className="mt-1.5 text-[11.5px] font-semibold text-[var(--ink-muted)]">
+                                Ya existe una instrucción activa para este elemento.
+                              </div>
+                            )}
+                            {!permanent && (
+                              <div className="mt-1.5 text-[11.5px] text-[var(--ink-muted)]">
+                                No elegible para descarte por elemento: está pendiente o su error
+                                es transitorio y mantiene el reintento.
+                              </div>
+                            )}
+                          </li>
+                        );
+                      })}
+                    </ul>
+                  )}
+                </div>
+
                 {detail.lastQueue && detail.lastQueue.total > 0 && (
                   <div className="mt-3">
                     {!confirmDiscard ? (
@@ -1237,19 +1454,53 @@ export function TelefonosPanel() {
                     {detail.discardInstructions.map((instruction) => (
                       <li
                         key={instruction.id}
-                        className="flex flex-wrap justify-between gap-2 rounded-[8px] border border-[var(--border)] bg-[var(--surface)] px-2.5 py-2 text-[12px]"
+                        className="flex flex-col gap-1 rounded-[8px] border border-[var(--border)] bg-[var(--surface)] px-2.5 py-2 text-[12px]"
                       >
-                        <span>
-                          <strong>{formatDateTime(instruction.requestedAt)}</strong> ·{' '}
-                          {instruction.quantity} elemento{instruction.quantity === 1 ? '' : 's'} ·
-                          autor {instruction.requestedBy.fullName}
-                          {instruction.status === 'aplicada' &&
-                          instruction.appliedCount !== null &&
-                          instruction.appliedRemainingCount !== null
-                            ? ` · aplicó ${instruction.appliedCount}, quedaron ${instruction.appliedRemainingCount}`
-                            : ''}
-                        </span>
-                        <span>{discardStatusLabel(instruction.status)}</span>
+                        <div className="flex flex-wrap justify-between gap-2">
+                          <span>
+                            <strong>{formatDateTime(instruction.requestedAt)}</strong> ·{' '}
+                            {instruction.scope === 'elemento'
+                              ? `elemento ${instruction.itemKind ?? 'sin tipo'} ${instruction.itemId ?? 'sin id'} · error ${instruction.itemErrorCode ?? 'sin código'}`
+                              : `${instruction.quantity} elemento${instruction.quantity === 1 ? '' : 's'} (cantidad)`}{' '}
+                            · autor {instruction.requestedBy.fullName}
+                          </span>
+                          <span>{discardStatusLabel(instruction)}</span>
+                        </div>
+                        {instruction.reason && (
+                          <span className="text-[11.5px] text-[var(--ink-muted)]">
+                            Motivo: {instruction.reason}
+                          </span>
+                        )}
+                        {instruction.deliveredAt && (
+                          <span className="text-[11.5px] text-[var(--ink-muted)]">
+                            Entregada {formatDateTime(instruction.deliveredAt)}
+                            {instruction.deliveredVia
+                              ? ` vía ${DELIVERY_VIA_LABELS[instruction.deliveredVia] ?? instruction.deliveredVia}`
+                              : ''}
+                          </span>
+                        )}
+                        {instruction.appliedAt && (
+                          <span className="text-[11.5px] text-[var(--ink-muted)]">
+                            Aplicada {formatDateTime(instruction.appliedAt)}
+                            {instruction.appliedVia ? ` vía ${instruction.appliedVia}` : ''} · aplicó{' '}
+                            {instruction.appliedCount ?? 0}, quedaron{' '}
+                            {instruction.appliedRemainingCount ?? 0}
+                          </span>
+                        )}
+                        {instruction.ackItemId && (
+                          <span className="text-[11.5px] text-[var(--ink-muted)]">
+                            Acuse: {instruction.ackItemKind ?? 'elemento'} {instruction.ackItemId}
+                          </span>
+                        )}
+                        {instruction.replacement && (
+                          <span className="text-[11.5px] text-[var(--ink-muted)]">
+                            Reemplazo auditado UUIDv7: {instruction.replacement.replacementItemKind}{' '}
+                            {instruction.replacement.replacementItemId} · original{' '}
+                            {instruction.replacement.originalItemKind}{' '}
+                            {instruction.replacement.originalItemId} · reportado{' '}
+                            {formatDateTime(instruction.replacement.reportedAt)}
+                          </span>
+                        )}
                       </li>
                     ))}
                   </ul>

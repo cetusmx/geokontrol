@@ -2,7 +2,14 @@ import { describe, expect, it } from 'vitest';
 import {
   DiscardAckInputSchema,
   DiscardAckResultSchema,
+  DiscardInstructionRequestSchema,
+  DiscardInstructionSchema,
+  DeliveredDiscardInstructionSchema,
   ERROR_CODES,
+  isPermanentQueueErrorCode,
+  isTransientQueueErrorCode,
+  MobileDeviceDetailSchema,
+  PERMANENT_QUEUE_ERROR_CODES,
   PHONE_GPS_BACKGROUND_SERVICE,
   PHONE_GPS_INTERVAL_MOVING_SECONDS,
   PHONE_GPS_INTERVAL_STOPPED_SECONDS,
@@ -15,6 +22,8 @@ import {
   QUEUE_WARNING_THRESHOLD_PCT,
   SYNC_BATCH_LIMITS,
   SYNC_BODY_MAX_BYTES,
+  QueueItemReportSchema,
+  QueueStatusResponseSchema,
   SyncRequestSchema,
   SyncResponseSchema,
 } from '../src/index.js';
@@ -146,6 +155,8 @@ describe('E03-S3 core queue, GPS and sync contracts', () => {
     expect(
       DiscardAckResultSchema.safeParse({
         instructionId: UUID7,
+        itemId: null,
+        itemKind: null,
         applied: true,
         duplicate: false,
         appliedCount: 3,
@@ -155,6 +166,8 @@ describe('E03-S3 core queue, GPS and sync contracts', () => {
     expect(
       DiscardAckResultSchema.safeParse({
         instructionId: UUID7,
+        itemId: null,
+        itemKind: null,
         applied: false,
         duplicate: false,
         appliedCount: null,
@@ -218,6 +231,8 @@ describe('E03-S3 core queue, GPS and sync contracts', () => {
       clockOffsetMs: 900_000,
       tripState: null,
       sheetRevision: null,
+      queueReport: { accepted: 1, rejected: [] },
+      pendingDiscardInstructions: [],
       results: {
         events: [],
         points: [
@@ -232,6 +247,8 @@ describe('E03-S3 core queue, GPS and sync contracts', () => {
         discardAcks: [
           {
             instructionId: UUID7,
+            itemId: null,
+            itemKind: null,
             applied: true,
             duplicate: false,
             appliedCount: 2,
@@ -242,5 +259,155 @@ describe('E03-S3 core queue, GPS and sync contracts', () => {
     });
     expect(response.results.points[0]!.pointId).toBe(UUID7_B);
     expect(response.results.discardAcks[0]!.applied).toBe(true);
+  });
+
+  it('validates permanent-error inventory, element discard DTOs, requests and web detail', () => {
+    expect(PERMANENT_QUEUE_ERROR_CODES).toEqual(
+      expect.arrayContaining([
+        'CLOSE_SIGNAL_TIME_IN_FUTURE',
+        'SYNC_ITEM_ID_CONFLICT',
+        'SYNC_ITEM_INVALID_PAYLOAD',
+        'DELIVERY_EVENT_ALREADY_EXISTS',
+      ]),
+    );
+    expect(isPermanentQueueErrorCode('CLOSE_SIGNAL_TIME_IN_FUTURE')).toBe(true);
+    expect(isPermanentQueueErrorCode('RATE_LIMITED')).toBe(false);
+    expect(isTransientQueueErrorCode('RATE_LIMITED')).toBe(true);
+    expect(isTransientQueueErrorCode('APP_UPDATE_REQUIRED')).toBe(true);
+    expect(isTransientQueueErrorCode('CLOSE_SIGNAL_TIME_IN_FUTURE')).toBe(false);
+
+    const queueItem = {
+      id: UUID7,
+      kind: 'close_signal',
+      status: 'error',
+      errorCode: 'CLOSE_SIGNAL_TIME_IN_FUTURE',
+      errorMessage: 'Hora futura.',
+      tripId: TRIP_ID,
+      unitId: UUID7_B,
+      capturedAt: '2026-12-25T11:30:00.000Z',
+    };
+    expect(QueueItemReportSchema.safeParse(queueItem).success).toBe(true);
+    expect(
+      QueueItemReportSchema.safeParse({ ...queueItem, status: 'pendiente' }).success,
+    ).toBe(false);
+    expect(
+      QueueItemReportSchema.safeParse({ ...queueItem, status: 'error', errorCode: null }).success,
+    ).toBe(false);
+    expect(
+      QueueItemReportSchema.safeParse({
+        ...queueItem,
+        replacesItemId: UUID7_B,
+      }).success,
+    ).toBe(true);
+
+    expect(
+      DiscardInstructionRequestSchema.safeParse({ quantity: 2 }).success,
+    ).toBe(true);
+    expect(
+      DiscardInstructionRequestSchema.safeParse({
+        itemId: UUID7,
+        itemKind: 'close_signal',
+        reason: '  Reloj adelantado del teléfono  ',
+      }),
+    ).toMatchObject({ success: true, data: { reason: 'Reloj adelantado del teléfono' } });
+    expect(
+      DiscardInstructionRequestSchema.safeParse({
+        itemId: UUID7,
+        itemKind: 'close_signal',
+        reason: '   ',
+      }).success,
+    ).toBe(false);
+    expect(
+      DiscardInstructionRequestSchema.safeParse({
+        itemId: UUID7,
+        itemKind: 'close_signal',
+        reason: 'Motivo',
+        quantity: 1,
+      }).success,
+    ).toBe(false);
+
+    const instruction = {
+      id: UUID7,
+      scope: 'elemento',
+      quantity: 1,
+      knownQueueCount: 3,
+      itemId: UUID7_B,
+      itemKind: 'close_signal',
+      itemErrorCode: 'CLOSE_SIGNAL_TIME_IN_FUTURE',
+      reason: 'Reloj adelantado',
+      requestedBy: { id: UUID7, fullName: 'Supervisora' },
+      requestedAt: '2026-12-25T12:00:00.000Z',
+      status: 'aplicada',
+      deliveredAt: '2026-12-25T12:01:00.000Z',
+      deliveredVia: 'sync',
+      appliedAt: '2026-12-25T12:02:00.000Z',
+      appliedVia: 'sync',
+      appliedCount: 1,
+      appliedRemainingCount: 2,
+      ackItemId: UUID7_B,
+      ackItemKind: 'close_signal',
+      replacement: {
+        id: UUID7,
+        instructionId: UUID7,
+        originalItemId: UUID7_B,
+        originalItemKind: 'close_signal',
+        replacementItemId: '01950000-0000-7000-8000-000000000099',
+        replacementItemKind: 'close_signal',
+        reportedAt: '2026-12-25T12:03:00.000Z',
+      },
+    };
+    expect(DiscardInstructionSchema.safeParse(instruction).success).toBe(true);
+    expect(
+      DeliveredDiscardInstructionSchema.safeParse({
+        id: UUID7,
+        scope: 'elemento',
+        quantity: 1,
+        itemId: UUID7_B,
+        itemKind: 'close_signal',
+        itemErrorCode: 'CLOSE_SIGNAL_TIME_IN_FUTURE',
+        reason: 'Reloj adelantado',
+        requestedBy: { id: UUID7, fullName: 'Supervisora' },
+        requestedAt: '2026-12-25T12:00:00.000Z',
+      }).success,
+    ).toBe(true);
+
+    expect(
+      QueueStatusResponseSchema.safeParse({
+        serverTime: '2026-12-25T12:00:00.000Z',
+        tripState: null,
+        sheetRevision: null,
+        queueReport: { accepted: 1, rejected: [{ itemId: UUID7, code: 'DISCARD_REPLACEMENT_INVALID', message: 'Inválido.' }] },
+      }).success,
+    ).toBe(true);
+
+    const detail = MobileDeviceDetailSchema.safeParse({
+      id: UUID7,
+      alias: 'Teléfono 01',
+      status: 'vinculado',
+      appVersion: '1.0.0',
+      appBuild: 1,
+      updateRequired: false,
+      deviceModel: 'Android',
+      osVersion: '14',
+      publishedTrip: null,
+      activeCode: null,
+      credentialIssuedAt: null,
+      lastContactAt: null,
+      lastSyncAt: null,
+      lastQueue: null,
+      lastRevokedAt: null,
+      lastRevokedBy: null,
+      createdAt: '2026-12-25T12:00:00.000Z',
+      updatedAt: '2026-12-25T12:00:00.000Z',
+      queueItems: [{ ...queueItem, reportedAt: '2026-12-25T12:00:00.000Z' }],
+      discardInstructions: [instruction],
+    });
+    expect(detail.success).toBe(true);
+    if (detail.success) {
+      expect(detail.data.queueItems[0]!.reportedAt).toBe('2026-12-25T12:00:00.000Z');
+      expect(detail.data.discardInstructions[0]!.replacement?.replacementItemId).toBe(
+        '01950000-0000-7000-8000-000000000099',
+      );
+    }
   });
 });

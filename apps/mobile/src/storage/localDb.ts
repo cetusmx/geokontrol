@@ -2,10 +2,15 @@ import {
   QUEUE_BLOCK_THRESHOLD_PCT,
   QUEUE_STORAGE_BUDGET_BYTES,
   QUEUE_WARNING_THRESHOLD_PCT,
+  QueueItemReportSchema,
   type DeliveredDiscardInstruction,
+  type DiscardInstructionScope,
   type MobileRouteSheet,
+  type QueueItemReport,
 } from '@geokontrol/core';
 import type { SqliteAdapter } from './sqliteAdapter';
+
+export const LOCAL_SCHEMA_VERSION = 2;
 
 export const LOCAL_SCHEMA_SQL = `
 CREATE TABLE IF NOT EXISTS queue_items (
@@ -43,8 +48,32 @@ CREATE TABLE IF NOT EXISTS route_sheet_cache (
 
 CREATE TABLE IF NOT EXISTS pending_discard_instructions (
   id TEXT PRIMARY KEY,
+  scope TEXT NOT NULL DEFAULT 'cantidad' CHECK (scope IN ('cantidad','elemento')),
   quantity INTEGER NOT NULL CHECK (quantity >= 1),
+  item_id TEXT,
+  item_kind TEXT CHECK (item_kind IN ('delivery_event','gps_point','close_signal')),
+  item_error_code TEXT,
+  reason TEXT,
+  requested_by_id TEXT,
+  requested_by_name TEXT,
   requested_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS discard_audit (
+  instruction_id TEXT PRIMARY KEY,
+  scope TEXT NOT NULL,
+  item_id TEXT,
+  item_kind TEXT,
+  reason TEXT,
+  requested_by_id TEXT,
+  requested_by_name TEXT,
+  requested_at TEXT NOT NULL,
+  applied_at TEXT NOT NULL,
+  applied_count INTEGER NOT NULL,
+  remaining_count INTEGER NOT NULL,
+  replacement_item_id TEXT,
+  replacement_kind TEXT,
+  replacement_at TEXT
 );
 
 CREATE TABLE IF NOT EXISTS local_meta (
@@ -55,6 +84,45 @@ CREATE TABLE IF NOT EXISTS local_meta (
 
 export type QueueItemKind = 'delivery_event' | 'gps_point' | 'close_signal';
 export type QueueItemStatus = 'pendiente' | 'error';
+
+export interface DiscardInstructionInput {
+  id: string;
+  scope?: DiscardInstructionScope;
+  quantity: number;
+  itemId?: string | null;
+  itemKind?: QueueItemKind | null;
+  itemErrorCode?: string | null;
+  reason?: string | null;
+  requestedBy?: { id: string; fullName: string };
+  requestedAt: string;
+}
+
+export interface DiscardAuditRow {
+  instructionId: string;
+  scope: DiscardInstructionScope;
+  itemId: string | null;
+  itemKind: QueueItemKind | null;
+  reason: string | null;
+  requestedById: string | null;
+  requestedByName: string | null;
+  requestedAt: string;
+  appliedAt: string;
+  appliedCount: number;
+  remainingCount: number;
+  replacementItemId: string | null;
+  replacementKind: QueueItemKind | null;
+  replacementAt: string | null;
+}
+
+export interface PendingDiscardAckEntry {
+  instructionId?: unknown;
+  itemId?: unknown;
+  itemKind?: unknown;
+  appliedCount?: unknown;
+  remainingCount?: unknown;
+  appliedAt?: unknown;
+  [key: string]: unknown;
+}
 
 export interface QueueItemRow {
   id: string;
@@ -102,6 +170,7 @@ export interface DiscardApplyResult {
   instructionId: string;
   appliedCount: number;
   remainingCount: number;
+  warning?: string;
 }
 
 export interface SaveQueueResult {
@@ -151,6 +220,32 @@ export class LocalQueueDb {
   async initialize(): Promise<void> {
     if (this.initialized) return;
     await this.adapter.execAsync(LOCAL_SCHEMA_SQL);
+    const columns = await this.adapter.getAllAsync<{ name: string }>(
+      `PRAGMA table_info(pending_discard_instructions)`,
+    );
+    const present = new Set(columns.map((column) => column.name));
+    const additions: Array<[string, string]> = [
+      ['scope', "TEXT NOT NULL DEFAULT 'cantidad'"],
+      ['item_id', 'TEXT'],
+      ['item_kind', 'TEXT'],
+      ['item_error_code', 'TEXT'],
+      ['reason', 'TEXT'],
+      ['requested_by_id', 'TEXT'],
+      ['requested_by_name', 'TEXT'],
+    ];
+    for (const [name, definition] of additions) {
+      if (!present.has(name)) {
+        await this.adapter.execAsync(
+          `ALTER TABLE pending_discard_instructions ADD COLUMN ${name} ${definition}`,
+        );
+      }
+    }
+    const versionRow = await this.adapter.getFirstAsync<{ user_version: number }>(
+      `PRAGMA user_version`,
+    );
+    if (Number(versionRow?.user_version ?? 0) < LOCAL_SCHEMA_VERSION) {
+      await this.adapter.execAsync(`PRAGMA user_version = ${LOCAL_SCHEMA_VERSION}`);
+    }
     this.initialized = true;
   }
 
@@ -474,33 +569,98 @@ export class LocalQueueDb {
   }
 
   async savePendingDiscardInstructions(
-    instructions: DeliveredDiscardInstruction[],
+    instructions: DiscardInstructionInput[],
   ): Promise<void> {
     await this.ensureInitialized();
     for (const instruction of instructions) {
+      const scope = instruction.scope ?? 'cantidad';
+      const itemId = scope === 'elemento' ? (instruction.itemId ?? null) : null;
+      const itemKind = scope === 'elemento' ? (instruction.itemKind ?? null) : null;
+      const itemErrorCode =
+        scope === 'elemento' ? (instruction.itemErrorCode ?? null) : null;
+      const reason = scope === 'elemento' ? (instruction.reason ?? null) : null;
       await this.adapter.runAsync(
-        `INSERT INTO pending_discard_instructions (id, quantity, requested_at)
-         VALUES (?, ?, ?)
+        `INSERT INTO pending_discard_instructions (
+           id, scope, quantity, item_id, item_kind, item_error_code, reason,
+           requested_by_id, requested_by_name, requested_at
+         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
          ON CONFLICT(id) DO NOTHING`,
-        [instruction.id, instruction.quantity, instruction.requestedAt],
+        [
+          instruction.id,
+          scope,
+          instruction.quantity,
+          itemId,
+          itemKind,
+          itemErrorCode,
+          reason,
+          instruction.requestedBy?.id ?? null,
+          instruction.requestedBy?.fullName ?? null,
+          instruction.requestedAt,
+        ],
       );
     }
   }
 
-  async listPendingDiscardInstructions(): Promise<DeliveredDiscardInstruction[]> {
+  private async loadPendingDiscardRows(): Promise<
+    Array<{
+      id: string;
+      scope: DiscardInstructionScope;
+      quantity: number;
+      item_id: string | null;
+      item_kind: QueueItemKind | null;
+      item_error_code: string | null;
+      reason: string | null;
+      requested_by_id: string | null;
+      requested_by_name: string | null;
+      requested_at: string;
+    }>
+  > {
     await this.ensureInitialized();
     const rows = await this.adapter.getAllAsync<{
       id: string;
+      scope: string;
       quantity: number;
+      item_id: string | null;
+      item_kind: string | null;
+      item_error_code: string | null;
+      reason: string | null;
+      requested_by_id: string | null;
+      requested_by_name: string | null;
       requested_at: string;
     }>(
-      `SELECT id, quantity, requested_at
+      `SELECT id, scope, quantity, item_id, item_kind, item_error_code, reason,
+              requested_by_id, requested_by_name, requested_at
          FROM pending_discard_instructions
         ORDER BY requested_at ASC, id ASC`,
     );
     return rows.map((row) => ({
       id: row.id,
+      scope: row.scope === 'elemento' ? 'elemento' : 'cantidad',
       quantity: Number(row.quantity),
+      item_id: row.item_id,
+      item_kind: row.item_kind as QueueItemKind | null,
+      item_error_code: row.item_error_code,
+      reason: row.reason,
+      requested_by_id: row.requested_by_id,
+      requested_by_name: row.requested_by_name,
+      requested_at: row.requested_at,
+    }));
+  }
+
+  async listPendingDiscardInstructions(): Promise<DeliveredDiscardInstruction[]> {
+    const rows = await this.loadPendingDiscardRows();
+    return rows.map((row) => ({
+      id: row.id,
+      scope: row.scope,
+      quantity: row.quantity,
+      itemId: row.item_id,
+      itemKind: row.item_kind,
+      itemErrorCode: row.item_error_code,
+      reason: row.reason,
+      requestedBy: {
+        id: row.requested_by_id ?? '',
+        fullName: row.requested_by_name ?? 'Supervisor',
+      },
       requestedAt: row.requested_at,
     }));
   }
@@ -523,44 +683,70 @@ export class LocalQueueDb {
     }
   }
 
+  async getPendingDiscardAckEntries(): Promise<unknown[]> {
+    await this.ensureInitialized();
+    const raw = await this.getMeta('pending_discard_acks');
+    if (!raw) return [];
+    try {
+      const parsed = JSON.parse(raw) as unknown;
+      return Array.isArray(parsed) ? parsed : [];
+    } catch {
+      return [];
+    }
+  }
+
   async getPendingDiscardAcks(): Promise<
     Array<{
       instructionId: string;
+      itemId?: string;
+      itemKind?: QueueItemKind;
       appliedCount: number;
       remainingCount: number;
       appliedAt: string | null;
     }>
   > {
-    await this.ensureInitialized();
-    const raw = await this.getMeta('pending_discard_acks');
-    if (!raw) return [];
-    try {
-      const parsed = JSON.parse(raw) as Array<Record<string, unknown>>;
-      if (!Array.isArray(parsed)) return [];
-      return parsed
-        .filter(
-          (entry) =>
-            typeof entry.instructionId === 'string' &&
-            Number.isInteger(Number(entry.appliedCount)) &&
-            Number.isInteger(Number(entry.remainingCount)),
-        )
-        .map((entry) => ({
+    const parsed = (await this.getPendingDiscardAckEntries()) as PendingDiscardAckEntry[];
+    return parsed
+      .filter(
+        (entry) =>
+          entry &&
+          typeof entry === 'object' &&
+          !Array.isArray(entry) &&
+          typeof entry.instructionId === 'string' &&
+          Number.isInteger(Number(entry.appliedCount)) &&
+          Number.isInteger(Number(entry.remainingCount)),
+      )
+      .map((entry) => {
+        const mapped: {
+          instructionId: string;
+          itemId?: string;
+          itemKind?: QueueItemKind;
+          appliedCount: number;
+          remainingCount: number;
+          appliedAt: string | null;
+        } = {
           instructionId: String(entry.instructionId),
           appliedCount: Number(entry.appliedCount),
           remainingCount: Number(entry.remainingCount),
           appliedAt: typeof entry.appliedAt === 'string' ? entry.appliedAt : null,
-        }));
-    } catch {
-      return [];
-    }
+        };
+        if (typeof entry.itemId === 'string') mapped.itemId = entry.itemId;
+        if (typeof entry.itemKind === 'string') {
+          mapped.itemKind = entry.itemKind as QueueItemKind;
+        }
+        return mapped;
+      });
   }
 
   async removePendingDiscardAcks(instructionIds: string[]): Promise<void> {
     if (instructionIds.length === 0) return;
     await this.ensureInitialized();
     const remove = new Set(instructionIds);
-    const pending = await this.getPendingDiscardAcks();
-    const remaining = pending.filter((entry) => !remove.has(entry.instructionId));
+    const entries = (await this.getPendingDiscardAckEntries()) as PendingDiscardAckEntry[];
+    const remaining = entries.filter((entry) => {
+      if (!entry || typeof entry !== 'object' || Array.isArray(entry)) return true;
+      return !(typeof entry.instructionId === 'string' && remove.has(entry.instructionId));
+    });
     if (remaining.length === 0) {
       await this.deleteMeta('pending_discard_acks');
     } else {
@@ -569,13 +755,13 @@ export class LocalQueueDb {
   }
 
   /**
-   * Aplica instrucciones entregadas en el canje en orden `requested_at ASC, id ASC`:
-   * por cada una elimina hasta `quantity` elementos restantes ordenados por
-   * `captured_at ASC, id ASC`. Nunca elimina más de lo instruido ni fuera de
-   * la instrucción; reporta `appliedCount` y `remainingCount` reales.
+   * Aplica instrucciones entregadas en orden `requested_at ASC, id ASC`:
+   * `cantidad` elimina hasta `quantity` de los más antiguos; `elemento` solo
+   * elimina el `queue_items` con `id` y `kind` exactos y deja `appliedCount=0`
+   * con aviso si ya no existe o no coincide. Nunca descarta otro elemento.
    */
   async applyDiscardInstructions(
-    instructions: DeliveredDiscardInstruction[],
+    instructions: DiscardInstructionInput[],
     now: Date = new Date(),
   ): Promise<DiscardApplyResult[]> {
     await this.ensureInitialized();
@@ -583,28 +769,58 @@ export class LocalQueueDb {
     const appliedIds = new Set<string>(
       appliedRaw ? (JSON.parse(appliedRaw) as string[]) : [],
     );
+    const audited = await this.adapter.getAllAsync<{ instruction_id: string }>(
+      `SELECT instruction_id FROM discard_audit`,
+    );
+    for (const row of audited) appliedIds.add(row.instruction_id);
     const fresh = instructions.filter((instruction) => !appliedIds.has(instruction.id));
     if (fresh.length > 0) {
       await this.savePendingDiscardInstructions(fresh);
     }
-    const pending = (await this.listPendingDiscardInstructions()).filter(
+    const pending = (await this.loadPendingDiscardRows()).filter(
       (instruction) => !appliedIds.has(instruction.id),
     );
     if (pending.length === 0) return [];
 
     const results: DiscardApplyResult[] = [];
+    const newAcks: Array<Record<string, unknown>> = [];
     await this.adapter.execAsync('BEGIN IMMEDIATE');
     try {
+      const appliedAt = now.toISOString();
       for (const instruction of pending) {
-        const rows = await this.adapter.getAllAsync<{ id: string }>(
-          `SELECT id
-             FROM queue_items
-            ORDER BY captured_at ASC, id ASC
-            LIMIT ?`,
-          [Math.max(0, Math.floor(instruction.quantity))],
-        );
-        for (const row of rows) {
-          await this.adapter.runAsync(`DELETE FROM queue_items WHERE id = ?`, [row.id]);
+        let appliedCount = 0;
+        let warning: string | undefined;
+        if (instruction.scope === 'elemento') {
+          const target =
+            instruction.item_id && instruction.item_kind
+              ? await this.adapter.getFirstAsync<{ id: string }>(
+                  `SELECT id FROM queue_items WHERE id = ? AND kind = ?`,
+                  [instruction.item_id, instruction.item_kind],
+                )
+              : null;
+          if (target) {
+            await this.adapter.runAsync(
+              `DELETE FROM queue_items WHERE id = ? AND kind = ?`,
+              [instruction.item_id, instruction.item_kind],
+            );
+            appliedCount = 1;
+          } else {
+            appliedCount = 0;
+            warning =
+              'La instrucción por elemento no encontró el elemento con el id y tipo indicados; no se descartó otro elemento.';
+          }
+        } else {
+          const rows = await this.adapter.getAllAsync<{ id: string }>(
+            `SELECT id
+               FROM queue_items
+              ORDER BY captured_at ASC, id ASC
+              LIMIT ?`,
+            [Math.max(0, Math.floor(instruction.quantity))],
+          );
+          for (const row of rows) {
+            await this.adapter.runAsync(`DELETE FROM queue_items WHERE id = ?`, [row.id]);
+          }
+          appliedCount = rows.length;
         }
         await this.adapter.runAsync(
           `DELETE FROM pending_discard_instructions WHERE id = ?`,
@@ -614,39 +830,223 @@ export class LocalQueueDb {
         const remaining = await this.adapter.getFirstAsync<{ total: string }>(
           `SELECT CAST(count(*) AS TEXT) AS total FROM queue_items`,
         );
+        const remainingCount = Number(remaining?.total ?? 0);
+        await this.adapter.runAsync(
+          `INSERT INTO discard_audit (
+             instruction_id, scope, item_id, item_kind, reason,
+             requested_by_id, requested_by_name, requested_at,
+             applied_at, applied_count, remaining_count
+           ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+           ON CONFLICT(instruction_id) DO NOTHING`,
+          [
+            instruction.id,
+            instruction.scope,
+            instruction.item_id,
+            instruction.item_kind,
+            instruction.reason,
+            instruction.requested_by_id,
+            instruction.requested_by_name,
+            instruction.requested_at,
+            appliedAt,
+            appliedCount,
+            remainingCount,
+          ],
+        );
         appliedIds.add(instruction.id);
-        results.push({
+        const result: DiscardApplyResult = {
           instructionId: instruction.id,
-          appliedCount: rows.length,
-          remainingCount: Number(remaining?.total ?? 0),
-        });
-      }
-      const existingRaw = await this.getMeta('pending_discard_acks');
-      const existing = existingRaw
-        ? (JSON.parse(existingRaw) as Array<Record<string, unknown>>)
-        : [];
-      const knownAckIds = new Set(
-        existing.map((entry) => String(entry.instructionId ?? '')),
-      );
-      const appliedAt = now.toISOString();
-      const newAcks = results
-        .filter((result) => !knownAckIds.has(result.instructionId))
-        .map((result) => ({
-          instructionId: result.instructionId,
-          appliedCount: result.appliedCount,
-          remainingCount: result.remainingCount,
+          appliedCount,
+          remainingCount,
+        };
+        if (warning) result.warning = warning;
+        results.push(result);
+        const ack: Record<string, unknown> = {
+          instructionId: instruction.id,
+          appliedCount,
+          remainingCount,
           appliedAt,
-        }));
-      await this.setMeta(
-        'pending_discard_acks',
-        JSON.stringify([...existing, ...newAcks]),
+        };
+        if (instruction.scope === 'elemento') {
+          ack.itemId = instruction.item_id;
+          ack.itemKind = instruction.item_kind;
+        }
+        newAcks.push(ack);
+      }
+      const existing = (await this.getPendingDiscardAckEntries()) as Array<
+        Record<string, unknown>
+      >;
+      const knownAckIds = new Set(
+        existing.map((entry) =>
+          entry && typeof entry === 'object' ? String(entry.instructionId ?? '') : '',
+        ),
       );
+      const merged = [
+        ...existing,
+        ...newAcks.filter((ack) => !knownAckIds.has(String(ack.instructionId))),
+      ];
+      await this.setMeta('pending_discard_acks', JSON.stringify(merged));
       await this.setMeta('applied_discard_ids', JSON.stringify([...appliedIds]));
       await this.adapter.execAsync('COMMIT');
       return results;
     } catch (error) {
       await this.adapter.execAsync('ROLLBACK').catch(() => undefined);
       throw error;
+    }
+  }
+
+  async listDiscardAudit(): Promise<DiscardAuditRow[]> {
+    await this.ensureInitialized();
+    const rows = await this.adapter.getAllAsync<{
+      instruction_id: string;
+      scope: string;
+      item_id: string | null;
+      item_kind: string | null;
+      reason: string | null;
+      requested_by_id: string | null;
+      requested_by_name: string | null;
+      requested_at: string;
+      applied_at: string;
+      applied_count: number;
+      remaining_count: number;
+      replacement_item_id: string | null;
+      replacement_kind: string | null;
+      replacement_at: string | null;
+    }>(
+      `SELECT instruction_id, scope, item_id, item_kind, reason,
+              requested_by_id, requested_by_name, requested_at,
+              applied_at, applied_count, remaining_count,
+              replacement_item_id, replacement_kind, replacement_at
+         FROM discard_audit
+        ORDER BY applied_at DESC, instruction_id ASC`,
+    );
+    return rows.map((row) => ({
+      instructionId: row.instruction_id,
+      scope: row.scope === 'elemento' ? 'elemento' : 'cantidad',
+      itemId: row.item_id,
+      itemKind: row.item_kind as QueueItemKind | null,
+      reason: row.reason,
+      requestedById: row.requested_by_id,
+      requestedByName: row.requested_by_name,
+      requestedAt: row.requested_at,
+      appliedAt: row.applied_at,
+      appliedCount: Number(row.applied_count),
+      remainingCount: Number(row.remaining_count),
+      replacementItemId: row.replacement_item_id,
+      replacementKind: row.replacement_kind as QueueItemKind | null,
+      replacementAt: row.replacement_at,
+    }));
+  }
+
+  async linkReplacementForDiscard(input: {
+    replacementItemId: string;
+    kind: QueueItemKind;
+    now: Date;
+    instructionId?: string;
+  }): Promise<string | null> {
+    await this.ensureInitialized();
+    const candidate = await this.adapter.getFirstAsync<{
+      instruction_id: string;
+      item_id: string | null;
+    }>(
+      `SELECT instruction_id, item_id
+         FROM discard_audit
+        WHERE scope = 'elemento'
+          AND replacement_item_id IS NULL
+          AND item_kind = ?
+          AND (? IS NULL OR instruction_id = ?)
+        ORDER BY applied_at DESC, instruction_id DESC
+        LIMIT 1`,
+      [input.kind, input.instructionId ?? null, input.instructionId ?? null],
+    );
+    if (!candidate || !candidate.item_id) return null;
+    if (candidate.item_id === input.replacementItemId) return null;
+    await this.adapter.runAsync(
+      `UPDATE discard_audit
+          SET replacement_item_id = ?,
+              replacement_kind = ?,
+              replacement_at = ?
+        WHERE instruction_id = ?
+          AND replacement_item_id IS NULL`,
+      [
+        input.replacementItemId,
+        input.kind,
+        input.now.toISOString(),
+        candidate.instruction_id,
+      ],
+    );
+    return candidate.instruction_id;
+  }
+
+  async buildQueueItemReports(): Promise<{
+    items: QueueItemReport[];
+    replacementsToMark: string[];
+  }> {
+    await this.ensureInitialized();
+    const items = await this.listQueueItems();
+    const reportedRaw = await this.getMeta('reported_replacement_ids');
+    const reportedIds = new Set<string>(
+      reportedRaw ? (JSON.parse(reportedRaw) as string[]) : [],
+    );
+    const linkRows = await this.adapter.getAllAsync<{
+      item_id: string | null;
+      replacement_item_id: string;
+    }>(
+      `SELECT item_id, replacement_item_id
+         FROM discard_audit
+        WHERE replacement_item_id IS NOT NULL
+        ORDER BY applied_at DESC, instruction_id ASC`,
+    );
+    const links = new Map<string, string>();
+    for (const row of linkRows) {
+      if (
+        row.item_id &&
+        !reportedIds.has(row.replacement_item_id) &&
+        !links.has(row.replacement_item_id)
+      ) {
+        links.set(row.replacement_item_id, row.item_id);
+      }
+    }
+    const reports: QueueItemReport[] = [];
+    const replacementsToMark: string[] = [];
+    for (const item of items) {
+      const replacesItemId = links.get(item.id);
+      const candidate: Record<string, unknown> = {
+        id: item.id,
+        kind: item.kind,
+        status: item.status,
+        errorCode: item.status === 'error' ? item.errorCode : null,
+        errorMessage: item.status === 'error' ? item.errorMessage : null,
+        tripId: item.tripId,
+        unitId: item.unitId,
+        capturedAt: item.capturedAt,
+      };
+      if (replacesItemId) candidate.replacesItemId = replacesItemId;
+      const parsed = QueueItemReportSchema.safeParse(candidate);
+      if (!parsed.success) continue;
+      const report = parsed.data;
+      if (replacesItemId) {
+        report.replacesItemId = replacesItemId;
+        replacementsToMark.push(item.id);
+      }
+      reports.push(report);
+    }
+    return { items: reports, replacementsToMark };
+  }
+
+  async markQueueItemReplacementsReported(itemIds: string[]): Promise<void> {
+    if (itemIds.length === 0) return;
+    await this.ensureInitialized();
+    const raw = await this.getMeta('reported_replacement_ids');
+    const existing = new Set<string>(raw ? (JSON.parse(raw) as string[]) : []);
+    let changed = false;
+    for (const id of itemIds) {
+      if (!existing.has(id)) {
+        existing.add(id);
+        changed = true;
+      }
+    }
+    if (changed) {
+      await this.setMeta('reported_replacement_ids', JSON.stringify([...existing]));
     }
   }
 }

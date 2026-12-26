@@ -144,6 +144,8 @@ describe('E03-S5 core close signal and crew correction contracts', () => {
         clockOffsetMs: 0,
         tripState: null,
         sheetRevision: null,
+        queueReport: { accepted: 0, rejected: [] },
+        pendingDiscardInstructions: [],
         results: { events: [], points: [], closeSignals: [], discardAcks: [] },
       }).success,
     ).toBe(true);

@@ -12,6 +12,7 @@ import {
   SYNC_MAX_SIGNATURES,
   type CloseSignalInput,
   type CloseSignalSyncResult,
+  type DeliveredDiscardInstruction,
   type DiscardAckInput,
   type DiscardAckResult,
   type EventSyncResult,
@@ -23,8 +24,14 @@ import {
   type SyncResponse,
 } from '@geokontrol/core';
 import { MobileApiError, MobileNetworkError, type MobileApiClient } from '../api/client';
-import type { QueueCounts, QueueItemKind, QueueItemRow, StorageUsage } from '../storage/localDb';
-import type { LocalQueueDb } from '../storage/localDb';
+import type {
+  DiscardApplyResult,
+  LocalQueueDb,
+  PendingDiscardAckEntry,
+  QueueItemKind,
+  QueueItemRow,
+  StorageUsage,
+} from '../storage/localDb';
 import type { MobileSecureStore } from '../storage/secureStore';
 import { updateRequiredFromError } from './version';
 import type {
@@ -222,6 +229,7 @@ export interface DeliverySyncOutcome {
   pointResultsById: Record<string, PointSyncResult>;
   closeSignalResultsById: Record<string, CloseSignalSyncResult>;
   discardAckResults: DiscardAckResult[];
+  discardResults: DiscardApplyResult[];
   acks: SyncAckView[];
 }
 
@@ -259,11 +267,14 @@ function isEmptyOutcome(outcome: DeliverySyncOutcome): boolean {
 async function reportQueueStatusSafely(
   api: MobileApiClient,
   token: string,
-  counts: QueueCounts,
+  db: LocalQueueDb,
 ): Promise<void> {
   if (typeof api.reportQueueStatus !== 'function') return;
   try {
-    await api.reportQueueStatus(token, buildQueueSnapshot(counts));
+    const counts = await db.getQueueCounts();
+    const report = await db.buildQueueItemReports();
+    await api.reportQueueStatus(token, buildQueueSnapshot(counts, report.items));
+    await db.markQueueItemReplacementsReported(report.replacementsToMark);
   } catch {
     // El reporte es de cortesía; un fallo de red no revierte lo sincronizado.
   }
@@ -292,6 +303,7 @@ export async function syncDeliveryQueue(
     pointResultsById: {},
     closeSignalResultsById: {},
     discardAckResults: [],
+    discardResults: [],
     acks: [],
   };
   if (!token) {
@@ -310,6 +322,17 @@ export async function syncDeliveryQueue(
       (item) =>
         item.status === 'pendiente' && (!allowedUnitId || item.unitId === allowedUnitId),
     ).length;
+  };
+  const buildQueueSnapshotNow = async (): Promise<{
+    queue: SyncRequest['queue'];
+    replacementsToMark: string[];
+  }> => {
+    const counts = await deps.db.getQueueCounts();
+    const report = await deps.db.buildQueueItemReports();
+    return {
+      queue: buildQueueSnapshot(counts, report.items),
+      replacementsToMark: report.replacementsToMark,
+    };
   };
 
   const signatureCache = new Map<string, SignatureInput | 'invalid' | null>();
@@ -343,6 +366,7 @@ export async function syncDeliveryQueue(
 
   const outcome = { ...empty };
   let pendingAcksRemoved = 0;
+  const deliveredInstructions: DeliveredDiscardInstruction[] = [];
 
   while (true) {
     const deviceNowIso = nowFn().toISOString();
@@ -368,7 +392,7 @@ export async function syncDeliveryQueue(
       const parsedEvent = payload ? FieldDeliveryEventInputSchema.safeParse(payload) : null;
       if (!payload || !parsedEvent || !parsedEvent.success) {
         await deps.db.markQueueItemError(item.id, {
-          code: 'VALIDATION_ERROR',
+          code: 'SYNC_ITEM_INVALID_PAYLOAD',
           message: 'El evento guardado localmente no es válido.',
           attemptedAt: deviceNowIso,
         });
@@ -405,7 +429,7 @@ export async function syncDeliveryQueue(
       const payload = parsePhonePointPayload(item);
       if (!payload) {
         await deps.db.markQueueItemError(item.id, {
-          code: 'VALIDATION_ERROR',
+          code: 'SYNC_ITEM_INVALID_PAYLOAD',
           message: 'El punto GPS guardado localmente no es válido.',
           attemptedAt: deviceNowIso,
         });
@@ -421,7 +445,7 @@ export async function syncDeliveryQueue(
       const parsedSignal = payload ? CloseSignalInputSchema.safeParse(payload) : null;
       if (!payload || !parsedSignal || !parsedSignal.success) {
         await deps.db.markQueueItemError(item.id, {
-          code: 'VALIDATION_ERROR',
+          code: 'SYNC_ITEM_INVALID_PAYLOAD',
           message: 'La señal de cierre guardada localmente no es válida.',
           attemptedAt: deviceNowIso,
         });
@@ -431,15 +455,23 @@ export async function syncDeliveryQueue(
     }
 
     const selectedAcks: SelectedAck[] = [];
-    const rawAcks = await deps.db.getPendingDiscardAcks();
+    const rawAcks = (await deps.db.getPendingDiscardAckEntries()) as PendingDiscardAckEntry[];
     for (const rawAck of rawAcks) {
       if (selectedAcks.length >= SYNC_MAX_DISCARD_ACKS) break;
-      const candidate = {
+      if (!rawAck || typeof rawAck !== 'object' || Array.isArray(rawAck)) {
+        outcome.errorMessage =
+          outcome.errorMessage ??
+          'Hay un acuse de descarte local malformado; no se descartó ni olvidó.';
+        continue;
+      }
+      const candidate: Record<string, unknown> = {
         instructionId: rawAck.instructionId,
         appliedCount: rawAck.appliedCount,
         remainingCount: rawAck.remainingCount,
         appliedAt: rawAck.appliedAt ?? deviceNowIso,
       };
+      if (rawAck.itemId !== undefined) candidate.itemId = rawAck.itemId;
+      if (rawAck.itemKind !== undefined) candidate.itemKind = rawAck.itemKind;
       const parsedAck = DiscardAckInputSchema.safeParse(candidate);
       if (!parsedAck.success) {
         // Un acuse malformado no se borra en silencio; se conserva local para
@@ -488,9 +520,13 @@ export async function syncDeliveryQueue(
     // El conteo se toma en el momento de armar el lote (incluye los ítems que
     // viajan en este cuerpo). Si el lote excede 2 MiB se recorta por el final
     // y los elementos recortados permanecen pendientes para el siguiente lote.
-    const countsAtSend = await deps.db.getQueueCounts();
+    let replacementsToMark: string[] = [];
     let body = buildBody();
-    body.queue = buildQueueSnapshot(countsAtSend);
+    {
+      const snapshot = await buildQueueSnapshotNow();
+      body.queue = snapshot.queue;
+      replacementsToMark = snapshot.replacementsToMark;
+    }
     let bodyBytes = utf8Length(JSON.stringify(body));
     let batchBlocked = false;
     while (bodyBytes > SYNC_BODY_MAX_BYTES) {
@@ -524,7 +560,11 @@ export async function syncDeliveryQueue(
             'El acuse de descarte supera el máximo de 2 MiB del lote y se conserva local.';
         }
         body = buildBody();
-        body.queue = buildQueueSnapshot(await deps.db.getQueueCounts());
+        {
+          const snapshot = await buildQueueSnapshotNow();
+          body.queue = snapshot.queue;
+          replacementsToMark = snapshot.replacementsToMark;
+        }
         bodyBytes = utf8Length(JSON.stringify(body));
         if (total <= 1 && bodyBytes > SYNC_BODY_MAX_BYTES) {
           selectedEvents.length = 0;
@@ -555,7 +595,11 @@ export async function syncDeliveryQueue(
         selectedAcks.pop();
       }
       body = buildBody();
-      body.queue = buildQueueSnapshot(await deps.db.getQueueCounts());
+      {
+        const snapshot = await buildQueueSnapshotNow();
+        body.queue = snapshot.queue;
+        replacementsToMark = snapshot.replacementsToMark;
+      }
       bodyBytes = utf8Length(JSON.stringify(body));
     }
     if (
@@ -568,7 +612,11 @@ export async function syncDeliveryQueue(
       continue;
     }
     // Recalcular el snapshot con el cuerpo final y los conteos actuales.
-    body.queue = buildQueueSnapshot(await deps.db.getQueueCounts());
+    {
+      const snapshot = await buildQueueSnapshotNow();
+      body.queue = snapshot.queue;
+      replacementsToMark = snapshot.replacementsToMark;
+    }
 
     const selectedTotal =
       selectedEvents.length +
@@ -608,7 +656,11 @@ export async function syncDeliveryQueue(
           outcome.errorMessage = error.message;
           return outcome;
         }
-        if (error.status >= 500) {
+        if (
+          error.status >= 500 ||
+          error.status === 429 ||
+          error.code === 'RATE_LIMITED'
+        ) {
           for (const entry of [...selectedEvents, ...selectedPoints, ...selectedSignals]) {
             await deps.db.recordQueueItemAttempt(entry.item.id, deviceNowIso);
           }
@@ -659,6 +711,12 @@ export async function syncDeliveryQueue(
     outcome.batches += 1;
     outcome.attempted += selectedTotal;
     outcome.response = response;
+    if (replacementsToMark.length > 0) {
+      await deps.db.markQueueItemReplacementsReported(replacementsToMark);
+    }
+    for (const instruction of response.pendingDiscardInstructions ?? []) {
+      deliveredInstructions.push(instruction);
+    }
     const syncedAt = response.serverTime ?? deviceNowIso;
     let progressed = 0;
 
@@ -783,14 +841,20 @@ export async function syncDeliveryQueue(
     if (progressed === 0) break;
   }
 
+  if (deliveredInstructions.length > 0) {
+    const applied = await deps.db.applyDiscardInstructions(deliveredInstructions, nowFn());
+    outcome.discardResults.push(...applied);
+    for (const result of applied) {
+      if (result.warning) {
+        outcome.errorMessage = outcome.errorMessage ?? result.warning;
+      }
+    }
+  }
+
   outcome.pending = (await deps.db.getQueueCounts()).total;
   outcome.remainingEligible = await countRemainingEligible();
-  if (outcome.batches > 0 || pendingAcksRemoved > 0) {
-    await reportQueueStatusSafely(
-      deps.api,
-      token,
-      await deps.db.getQueueCounts(),
-    );
+  if (outcome.batches > 0 || pendingAcksRemoved > 0 || outcome.discardResults.length > 0) {
+    await reportQueueStatusSafely(deps.api, token, deps.db);
   }
   if (isEmptyOutcome(outcome)) {
     outcome.pending = (await deps.db.getQueueCounts()).total;

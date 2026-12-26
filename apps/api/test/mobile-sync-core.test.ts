@@ -279,6 +279,8 @@ describe('E03-S3 API mobile sync core', () => {
         }),
       ).toEqual({
         instructionId: UUID7,
+        itemId: null,
+        itemKind: null,
         applied: true,
         duplicate: true,
         appliedCount: 3,
@@ -316,6 +318,8 @@ describe('E03-S3 API mobile sync core', () => {
         }),
       ).toEqual({
         instructionId: UUID7,
+        itemId: null,
+        itemKind: null,
         applied: true,
         duplicate: false,
         appliedCount: 3,
@@ -325,6 +329,158 @@ describe('E03-S3 API mobile sync core', () => {
       expect(updates[0]![1]).toBe(CLOCK.serverNow);
       expect(updates[0]![2]).toBe(3);
       expect(updates[0]![3]).toBe(2);
+    }
+  });
+
+  it('validates element discard acks with itemId/itemKind matching, mismatch, 0/1 count and idempotency', async () => {
+    type ElementRow = {
+      id: string;
+      mobile_device_id: string;
+      quantity: number;
+      scope: 'elemento';
+      item_id: string;
+      item_kind: 'close_signal';
+      delivered_at: Date | null;
+      applied_at: Date | null;
+      applied_count: number | null;
+      applied_remaining_count: number | null;
+      ack_item_id: string | null;
+      ack_item_kind: string | null;
+    };
+    const makeClient = (row: ElementRow) => {
+      const updates: unknown[][] = [];
+      const client = {
+        query: async (sql: string, params: unknown[] = []) => {
+          if (sql.includes('FROM mobile_discard_instructions')) {
+            return { rows: [row], rowCount: 1 };
+          }
+          if (sql.includes('UPDATE mobile_discard_instructions')) {
+            updates.push(params);
+            return { rows: [], rowCount: 1 };
+          }
+          throw new Error(`SQL inesperada: ${sql}`);
+        },
+      } as unknown as PoolClient;
+      return { client, updates };
+    };
+    const baseRow: ElementRow = {
+      id: UUID7,
+      mobile_device_id: DEVICE_ID,
+      quantity: 1,
+      scope: 'elemento',
+      item_id: UUID7_B,
+      item_kind: 'close_signal',
+      delivered_at: new Date('2026-12-25T11:00:00.000Z'),
+      applied_at: null,
+      applied_count: null,
+      applied_remaining_count: null,
+      ack_item_id: null,
+      ack_item_kind: null,
+    };
+    const elementAck = (overrides: Record<string, unknown> = {}) =>
+      parseDiscardAckSlots([
+        ack({
+          itemId: UUID7_B.toUpperCase(),
+          itemKind: 'close_signal',
+          appliedCount: 1,
+          remainingCount: 1,
+          ...overrides,
+        }),
+      ])[0]!;
+
+    {
+      const { client, updates } = makeClient(baseRow);
+      expect(
+        await processDiscardAck(client, {
+          device: DEVICE,
+          clock: CLOCK,
+          input: parseDiscardAckSlots([
+            ack({ appliedCount: 1, remainingCount: 1 }),
+          ])[0]!,
+        }),
+      ).toMatchObject({
+        applied: false,
+        code: ERROR_CODES.DISCARD_ITEM_MISMATCH,
+      });
+      expect(
+        await processDiscardAck(client, {
+          device: DEVICE,
+          clock: CLOCK,
+          input: elementAck({ itemKind: 'gps_point' }),
+        }),
+      ).toMatchObject({
+        applied: false,
+        code: ERROR_CODES.DISCARD_ITEM_MISMATCH,
+      });
+      expect(updates).toHaveLength(0);
+    }
+    {
+      const { client, updates } = makeClient(baseRow);
+      expect(
+        await processDiscardAck(client, {
+          device: DEVICE,
+          clock: CLOCK,
+          input: elementAck({ appliedCount: 2 }),
+        }),
+      ).toMatchObject({ applied: false, code: ERROR_CODES.VALIDATION_ERROR });
+      expect(updates).toHaveLength(0);
+    }
+    {
+      const { client, updates } = makeClient(baseRow);
+      expect(
+        await processDiscardAck(client, {
+          device: DEVICE,
+          clock: CLOCK,
+          input: elementAck(),
+        }),
+      ).toEqual({
+        instructionId: UUID7,
+        itemId: UUID7_B,
+        itemKind: 'close_signal',
+        applied: true,
+        duplicate: false,
+        appliedCount: 1,
+        remainingCount: 1,
+      });
+      expect(updates).toHaveLength(1);
+      expect(updates[0]![4]).toBe(UUID7_B);
+      expect(updates[0]![5]).toBe('close_signal');
+    }
+    {
+      const appliedRow: ElementRow = {
+        ...baseRow,
+        applied_at: new Date('2026-12-25T11:55:00.000Z'),
+        applied_count: 1,
+        applied_remaining_count: 1,
+        ack_item_id: UUID7_B,
+        ack_item_kind: 'close_signal',
+      };
+      const { client } = makeClient(appliedRow);
+      expect(
+        await processDiscardAck(client, {
+          device: DEVICE,
+          clock: CLOCK,
+          input: elementAck(),
+        }),
+      ).toEqual({
+        instructionId: UUID7,
+        itemId: UUID7_B,
+        itemKind: 'close_signal',
+        applied: true,
+        duplicate: true,
+        appliedCount: 1,
+        remainingCount: 1,
+      });
+      expect(
+        await processDiscardAck(client, {
+          device: DEVICE,
+          clock: CLOCK,
+          input: elementAck({ appliedCount: 0 }),
+        }),
+      ).toMatchObject({
+        applied: false,
+        code: ERROR_CODES.DISCARD_ALREADY_APPLIED,
+      });
     }
   });
 

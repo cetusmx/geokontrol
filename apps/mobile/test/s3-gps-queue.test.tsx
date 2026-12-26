@@ -725,6 +725,8 @@ describe('E03-S3 mobile sync iterativo, reintentos, acuses y backoff', () => {
     expect(bodies[0]!.discardAcks).toEqual([
       {
         instructionId,
+        itemId: null,
+        itemKind: null,
         appliedCount: 2,
         remainingCount: 1,
         appliedAt: '2026-12-25T12:00:00.000Z',

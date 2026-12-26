@@ -6,7 +6,10 @@ import {
   pairingUriForCode,
   type CreateMobileDeviceRequest,
   type CreatePairingCodeRequest,
+  isPermanentQueueErrorCode,
   type DiscardInstruction,
+  type DiscardInstructionRequest,
+  type DiscardReplacement,
   type MobileDeviceDetail,
   type MobileDeviceListQuery,
   type MobileDeviceListResponse,
@@ -14,12 +17,14 @@ import {
   type MobileDeviceSummary,
   type PairingCodeIssued,
   type PairingCodeSummary,
+  type QueueItemKind,
   type QueueSnapshotReport,
   type TripStatus,
 } from '@geokontrol/core';
 import type { Pool, PoolClient } from 'pg';
 import { withTransaction, type DbClient } from '../db.js';
 import { generatePairingCode, pairingCodeExpiry } from './crypto.js';
+import { loadReportedQueueItems } from './discards.js';
 import type { MobileVersionGate } from './version.js';
 
 function toIso(value: Date | string | null | undefined): string | null {
@@ -187,44 +192,98 @@ async function loadDiscardInstructions(
 ): Promise<DiscardInstruction[]> {
   const result = await db.query<{
     id: string;
+    scope: 'cantidad' | 'elemento';
     quantity: number;
     known_queue_count: number;
+    item_id: string | null;
+    item_kind: QueueItemKind | null;
+    item_error_code: string | null;
+    reason: string | null;
     requested_by: string;
     requested_by_name: string;
     requested_at: Date | string;
     delivered_at: Date | string | null;
+    delivered_via: 'canje' | 'route_sheet' | 'sync' | null;
     applied_at: Date | string | null;
+    applied_via: 'sync' | null;
     applied_count: number | null;
     applied_remaining_count: number | null;
+    ack_item_id: string | null;
+    ack_item_kind: QueueItemKind | null;
+    replacement_id: string | null;
+    replacement_original_item_id: string | null;
+    replacement_original_item_kind: QueueItemKind | null;
+    replacement_item_id: string | null;
+    replacement_item_kind: QueueItemKind | null;
+    replacement_reported_at: Date | string | null;
   }>(
-    `SELECT i.id, i.quantity, i.known_queue_count,
+    `SELECT i.id, i.scope, i.quantity, i.known_queue_count,
+            i.item_id, i.item_kind, i.item_error_code, i.reason,
             i.requested_by, u.full_name AS requested_by_name,
-            i.requested_at, i.delivered_at, i.applied_at,
-            i.applied_count, i.applied_remaining_count
+            i.requested_at, i.delivered_at, i.delivered_via,
+            i.applied_at, i.applied_via,
+            i.applied_count, i.applied_remaining_count,
+            i.ack_item_id, i.ack_item_kind,
+            r.id AS replacement_id,
+            r.original_item_id AS replacement_original_item_id,
+            r.original_item_kind AS replacement_original_item_kind,
+            r.replacement_item_id AS replacement_item_id,
+            r.replacement_item_kind AS replacement_item_kind,
+            r.reported_at AS replacement_reported_at
        FROM mobile_discard_instructions i
        JOIN users u ON u.id = i.requested_by
+       LEFT JOIN mobile_discard_replacements r ON r.instruction_id = i.id
       WHERE i.mobile_device_id = $1
       ORDER BY i.requested_at DESC, i.id DESC`,
     [deviceId],
   );
-  return result.rows.map((row) => ({
-    id: row.id,
-    quantity: Number(row.quantity),
-    knownQueueCount: Number(row.known_queue_count),
-    requestedBy: { id: row.requested_by, fullName: row.requested_by_name },
-    requestedAt: requireIso(row.requested_at),
-    status:
-      row.applied_at !== null
-        ? 'aplicada'
-        : row.delivered_at !== null
-          ? 'entregada'
-          : 'pendiente',
-    deliveredAt: toIso(row.delivered_at),
-    appliedAt: toIso(row.applied_at),
-    appliedCount: row.applied_count === null ? null : Number(row.applied_count),
-    appliedRemainingCount:
-      row.applied_remaining_count === null ? null : Number(row.applied_remaining_count),
-  }));
+  return result.rows.map((row) => {
+    const replacement: DiscardReplacement | null =
+      row.replacement_id !== null &&
+      row.replacement_original_item_id !== null &&
+      row.replacement_original_item_kind !== null &&
+      row.replacement_item_id !== null &&
+      row.replacement_item_kind !== null &&
+      row.replacement_reported_at !== null
+        ? {
+            id: row.replacement_id,
+            instructionId: row.id,
+            originalItemId: row.replacement_original_item_id,
+            originalItemKind: row.replacement_original_item_kind,
+            replacementItemId: row.replacement_item_id,
+            replacementItemKind: row.replacement_item_kind,
+            reportedAt: requireIso(row.replacement_reported_at),
+          }
+        : null;
+    return {
+      id: row.id,
+      scope: row.scope,
+      quantity: Number(row.quantity),
+      knownQueueCount: Number(row.known_queue_count),
+      itemId: row.item_id,
+      itemKind: row.item_kind,
+      itemErrorCode: row.item_error_code,
+      reason: row.reason,
+      requestedBy: { id: row.requested_by, fullName: row.requested_by_name },
+      requestedAt: requireIso(row.requested_at),
+      status:
+        row.applied_at !== null
+          ? 'aplicada'
+          : row.delivered_at !== null
+            ? 'entregada'
+            : 'pendiente',
+      deliveredAt: toIso(row.delivered_at),
+      deliveredVia: row.delivered_via,
+      appliedAt: toIso(row.applied_at),
+      appliedVia: row.applied_via,
+      appliedCount: row.applied_count === null ? null : Number(row.applied_count),
+      appliedRemainingCount:
+        row.applied_remaining_count === null ? null : Number(row.applied_remaining_count),
+      ackItemId: row.ack_item_id,
+      ackItemKind: row.ack_item_kind,
+      replacement,
+    };
+  });
 }
 
 export async function loadDeviceDetail(
@@ -240,6 +299,7 @@ export async function loadDeviceDetail(
   }
   return {
     ...mapSummary(row, gate, now),
+    queueItems: await loadReportedQueueItems(db, deviceId),
     discardInstructions: await loadDiscardInstructions(db, deviceId),
   };
 }
@@ -593,7 +653,7 @@ export async function createDiscardInstruction(
   pool: Pool,
   input: {
     deviceId: string;
-    quantity: number;
+    request: DiscardInstructionRequest;
     actorId: string;
     actorFullName: string;
     now: Date;
@@ -638,7 +698,130 @@ export async function createDiscardInstruction(
     );
     const alreadyInstructed = Number(pendingRes.rows[0]?.total ?? 0);
     const remaining = knownCount - alreadyInstructed;
-    if (input.quantity > remaining) {
+    const request = input.request;
+    if ('itemId' in request) {
+      const itemId = request.itemId.toLowerCase();
+      const reportedRes = await client.query<{
+        item_id: string;
+        kind: QueueItemKind;
+        status: 'pendiente' | 'error';
+        error_code: string | null;
+      }>(
+        `SELECT item_id, kind, status, error_code
+           FROM mobile_queue_reported_items
+          WHERE mobile_device_id = $1 AND item_id = $2`,
+        [device.id, itemId],
+      );
+      const reported = reportedRes.rows[0];
+      if (!reported || reported.kind !== request.itemKind) {
+        throw new AppError(
+          409,
+          ERROR_CODES.DISCARD_ITEM_NOT_REPORTED,
+          'El elemento no existe en el último inventario reportado por el teléfono.',
+          { itemId: ['El elemento identificado no coincide con el inventario reportado.'] },
+        );
+      }
+      if (
+        reported.status !== 'error' ||
+        !reported.error_code ||
+        !isPermanentQueueErrorCode(reported.error_code)
+      ) {
+        throw new AppError(
+          409,
+          ERROR_CODES.DISCARD_ITEM_INELIGIBLE,
+          'Solo se puede instruir el descarte de elementos en error permanente.',
+          {
+            itemId: [
+              'El elemento está pendiente o su error es transitorio y no admite descarte.',
+            ],
+          },
+        );
+      }
+      const activeRes = await client.query(
+        `SELECT 1
+           FROM mobile_discard_instructions
+          WHERE mobile_device_id = $1
+            AND scope = 'elemento'
+            AND item_id = $2
+            AND applied_at IS NULL
+          LIMIT 1`,
+        [device.id, itemId],
+      );
+      if ((activeRes.rowCount ?? 0) > 0) {
+        throw new AppError(
+          409,
+          ERROR_CODES.DISCARD_ITEM_ALREADY_INSTRUCTED,
+          'Ya existe una instrucción activa para este elemento.',
+        );
+      }
+      if (1 > remaining) {
+        throw new AppError(
+          409,
+          ERROR_CODES.DISCARD_QUANTITY_EXCEEDS_KNOWN,
+          `La cantidad excede el saldo no instruido (${Math.max(0, remaining)}).`,
+          { quantity: [`Solo hay ${Math.max(0, remaining)} elementos disponibles para instruir.`] },
+        );
+      }
+      try {
+        const inserted = await client.query<{ id: string; requested_at: Date | string }>(
+          `INSERT INTO mobile_discard_instructions (
+             mobile_device_id, scope, quantity, known_queue_count,
+             item_id, item_kind, item_error_code, reason,
+             requested_by, requested_at
+           ) VALUES ($1, 'elemento', 1, $2, $3, $4, $5, $6, $7, $8)
+           RETURNING id, requested_at`,
+          [
+            device.id,
+            knownCount,
+            itemId,
+            reported.kind,
+            reported.error_code,
+            request.reason.trim(),
+            input.actorId,
+            input.now,
+          ],
+        );
+        const row = inserted.rows[0]!;
+        return {
+          id: row.id,
+          scope: 'elemento',
+          quantity: 1,
+          knownQueueCount: knownCount,
+          itemId,
+          itemKind: reported.kind,
+          itemErrorCode: reported.error_code,
+          reason: request.reason.trim(),
+          requestedBy: { id: input.actorId, fullName: input.actorFullName },
+          requestedAt: requireIso(row.requested_at),
+          status: 'pendiente',
+          deliveredAt: null,
+          deliveredVia: null,
+          appliedAt: null,
+          appliedVia: null,
+          appliedCount: null,
+          appliedRemainingCount: null,
+          ackItemId: null,
+          ackItemKind: null,
+          replacement: null,
+        };
+      } catch (error) {
+        const pgError = error as { code?: string; constraint?: string };
+        if (
+          pgError.code === '23505' &&
+          pgError.constraint === 'mobile_discard_instructions_active_item_uidx'
+        ) {
+          throw new AppError(
+            409,
+            ERROR_CODES.DISCARD_ITEM_ALREADY_INSTRUCTED,
+            'Ya existe una instrucción activa para este elemento.',
+          );
+        }
+        throw error;
+      }
+    }
+
+    const quantity = request.quantity;
+    if (quantity > remaining) {
       throw new AppError(
         409,
         ERROR_CODES.DISCARD_QUANTITY_EXCEEDS_KNOWN,
@@ -648,23 +831,33 @@ export async function createDiscardInstruction(
     }
     const inserted = await client.query<{ id: string; requested_at: Date | string }>(
       `INSERT INTO mobile_discard_instructions (
-         mobile_device_id, quantity, known_queue_count, requested_by, requested_at
-       ) VALUES ($1, $2, $3, $4, $5)
+         mobile_device_id, scope, quantity, known_queue_count, requested_by, requested_at
+       ) VALUES ($1, 'cantidad', $2, $3, $4, $5)
        RETURNING id, requested_at`,
-      [device.id, input.quantity, knownCount, input.actorId, input.now],
+      [device.id, quantity, knownCount, input.actorId, input.now],
     );
     const row = inserted.rows[0]!;
     return {
       id: row.id,
-      quantity: input.quantity,
+      scope: 'cantidad',
+      quantity,
       knownQueueCount: knownCount,
+      itemId: null,
+      itemKind: null,
+      itemErrorCode: null,
+      reason: null,
       requestedBy: { id: input.actorId, fullName: input.actorFullName },
       requestedAt: requireIso(row.requested_at),
       status: 'pendiente',
       deliveredAt: null,
+      deliveredVia: null,
       appliedAt: null,
+      appliedVia: null,
       appliedCount: null,
       appliedRemainingCount: null,
+      ackItemId: null,
+      ackItemKind: null,
+      replacement: null,
     };
   });
 }

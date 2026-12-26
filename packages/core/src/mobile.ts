@@ -34,9 +34,59 @@ export const DISCARD_INSTRUCTION_STATUSES = ['pendiente', 'entregada', 'aplicada
 export type DiscardInstructionStatus = (typeof DISCARD_INSTRUCTION_STATUSES)[number];
 export const DiscardInstructionStatusSchema = z.enum(DISCARD_INSTRUCTION_STATUSES);
 
+export const DISCARD_INSTRUCTION_SCOPES = ['cantidad', 'elemento'] as const;
+export type DiscardInstructionScope = (typeof DISCARD_INSTRUCTION_SCOPES)[number];
+export const DiscardInstructionScopeSchema = z.enum(DISCARD_INSTRUCTION_SCOPES);
+
+export const DISCARD_DELIVERY_VIAS = ['canje', 'route_sheet', 'sync'] as const;
+export type DiscardDeliveryVia = (typeof DISCARD_DELIVERY_VIAS)[number];
+export const DiscardDeliveryViaSchema = z.enum(DISCARD_DELIVERY_VIAS);
+
 export const QUEUE_ITEM_KINDS = ['delivery_event', 'gps_point', 'close_signal'] as const;
 export type QueueItemKind = (typeof QUEUE_ITEM_KINDS)[number];
 export const QueueItemKindSchema = z.enum(QUEUE_ITEM_KINDS);
+
+export const QUEUE_ITEM_STATUSES = ['pendiente', 'error'] as const;
+export type QueueItemStatus = (typeof QUEUE_ITEM_STATUSES)[number];
+export const QueueItemStatusSchema = z.enum(QUEUE_ITEM_STATUSES);
+
+export const QUEUE_REPORT_MAX_ITEMS = 500;
+
+/** Códigos de error permanente de cola (`sync.permanent_error_codes`, E03 v1.3.0). */
+export const PERMANENT_QUEUE_ERROR_CODES = [
+  'SYNC_ITEM_OUTSIDE_AUTHORIZED_UNIT',
+  'SYNC_ITEM_ID_CONFLICT',
+  'SYNC_ITEM_INVALID_PAYLOAD',
+  'DELIVERY_TRIP_NOT_STARTED',
+  'DELIVERY_TRIP_CANCELLED',
+  'DELIVERY_ORDER_NOT_IN_TRIP',
+  'DELIVERY_ORDER_CANCELLED',
+  'DELIVERY_EVENT_ALREADY_EXISTS',
+  'DELIVERY_SIGNATURE_NOT_FOUND',
+  'SIGNATURE_INVALID',
+  'SIGNATURE_ID_CONFLICT',
+  'TELEMETRY_QUARANTINED',
+  'CLOSE_SIGNAL_TIME_IN_FUTURE',
+  'PAYLOAD_TOO_LARGE',
+  'DISCARD_INSTRUCTION_NOT_FOUND',
+  'DISCARD_ALREADY_APPLIED',
+  'DISCARD_ITEM_MISMATCH',
+] as const;
+export type PermanentQueueErrorCode = (typeof PERMANENT_QUEUE_ERROR_CODES)[number];
+const PERMANENT_QUEUE_ERROR_CODE_SET = new Set<string>(PERMANENT_QUEUE_ERROR_CODES);
+
+/** Errores de entorno/transitorios: reintentan con backoff y no ofrecen descarte. */
+export const TRANSIENT_QUEUE_ERROR_CODES = ['RATE_LIMITED', 'APP_UPDATE_REQUIRED'] as const;
+
+export function isPermanentQueueErrorCode(code: string | null | undefined): boolean {
+  return code ? PERMANENT_QUEUE_ERROR_CODE_SET.has(code) : false;
+}
+
+export function isTransientQueueErrorCode(code: string | null | undefined): boolean {
+  return code
+    ? (TRANSIENT_QUEUE_ERROR_CODES as readonly string[]).includes(code)
+    : false;
+}
 
 export const QUEUE_ITEM_STATES_UI = [
   'pendiente',
@@ -197,6 +247,59 @@ export const PairingCodeSummarySchema = z.object({
 });
 export type PairingCodeSummary = z.infer<typeof PairingCodeSummarySchema>;
 
+export const QueueItemReportBaseSchema = z.object({
+  id: z.string().uuid('id de elemento inválido.'),
+  kind: QueueItemKindSchema,
+  status: QueueItemStatusSchema,
+  errorCode: z.string().min(1).max(100).nullable().optional().default(null),
+  errorMessage: z.string().nullable().optional().default(null),
+  tripId: z.string().uuid('tripId inválido.').nullable().optional().default(null),
+  unitId: z.string().uuid('unitId inválido.').nullable().optional().default(null),
+  capturedAt: IsoDateTimeSchema.nullable().optional().default(null),
+  replacesItemId: z
+    .string()
+    .uuid('replacesItemId inválido.')
+    .nullable()
+    .optional(),
+});
+
+export const QueueItemReportSchema = QueueItemReportBaseSchema.superRefine((value, ctx) => {
+  if (value.status === 'error') {
+    if (!value.errorCode) {
+      ctx.addIssue({
+        code: 'custom',
+        path: ['errorCode'],
+        message: 'Un elemento en error requiere errorCode.',
+      });
+    }
+  } else if (value.errorCode) {
+    ctx.addIssue({
+      code: 'custom',
+      path: ['errorCode'],
+      message: 'Un elemento pendiente no debe llevar errorCode.',
+    });
+  }
+});
+export type QueueItemReport = z.infer<typeof QueueItemReportSchema>;
+
+export const QueueReportRejectionSchema = z.object({
+  itemId: z.string(),
+  code: z.string(),
+  message: z.string(),
+});
+export type QueueReportRejection = z.infer<typeof QueueReportRejectionSchema>;
+
+export const QueueReportResultSchema = z.object({
+  accepted: z.number().int().nonnegative(),
+  rejected: z.array(QueueReportRejectionSchema),
+});
+export type QueueReportResult = z.infer<typeof QueueReportResultSchema>;
+
+export const ReportedQueueItemSchema = QueueItemReportBaseSchema.extend({
+  reportedAt: IsoDateTimeSchema,
+});
+export type ReportedQueueItem = z.infer<typeof ReportedQueueItemSchema>;
+
 export const QueueSnapshotInputSchema = z
   .object({
     total: z.number().int().nonnegative(),
@@ -208,6 +311,10 @@ export const QueueSnapshotInputSchema = z
       closeSignals: z.number().int().nonnegative(),
     }),
     oldestAt: IsoDateTimeSchema.nullable(),
+    items: z
+      .array(QueueItemReportSchema)
+      .max(QUEUE_REPORT_MAX_ITEMS, `El inventario admite como máximo ${QUEUE_REPORT_MAX_ITEMS} elementos.`)
+      .optional(),
   })
   .superRefine((value, ctx) => {
     if (value.total !== value.pending + value.error) {
@@ -243,10 +350,26 @@ export const QueueSnapshotReportSchema = z.object({
 });
 export type QueueSnapshotReport = z.infer<typeof QueueSnapshotReportSchema>;
 
+export const DiscardReplacementSchema = z.object({
+  id: z.string().uuid(),
+  instructionId: z.string().uuid(),
+  originalItemId: z.string().uuid(),
+  originalItemKind: QueueItemKindSchema,
+  replacementItemId: z.string().uuid(),
+  replacementItemKind: QueueItemKindSchema,
+  reportedAt: IsoDateTimeSchema,
+});
+export type DiscardReplacement = z.infer<typeof DiscardReplacementSchema>;
+
 export const DiscardInstructionSchema = z.object({
   id: z.string().uuid(),
+  scope: DiscardInstructionScopeSchema,
   quantity: z.number().int().min(1),
   knownQueueCount: z.number().int().min(1),
+  itemId: z.string().uuid().nullable(),
+  itemKind: QueueItemKindSchema.nullable(),
+  itemErrorCode: z.string().nullable(),
+  reason: z.string().nullable(),
   requestedBy: z.object({
     id: z.string().uuid(),
     fullName: z.string(),
@@ -254,15 +377,29 @@ export const DiscardInstructionSchema = z.object({
   requestedAt: IsoDateTimeSchema,
   status: DiscardInstructionStatusSchema,
   deliveredAt: IsoDateTimeSchema.nullable(),
+  deliveredVia: DiscardDeliveryViaSchema.nullable(),
   appliedAt: IsoDateTimeSchema.nullable(),
+  appliedVia: z.literal('sync').nullable(),
   appliedCount: z.number().int().min(0).nullable(),
   appliedRemainingCount: z.number().int().min(0).nullable(),
+  ackItemId: z.string().uuid().nullable(),
+  ackItemKind: QueueItemKindSchema.nullable(),
+  replacement: DiscardReplacementSchema.nullable(),
 });
 export type DiscardInstruction = z.infer<typeof DiscardInstructionSchema>;
 
 export const DeliveredDiscardInstructionSchema = z.object({
   id: z.string().uuid(),
+  scope: DiscardInstructionScopeSchema,
   quantity: z.number().int().min(1),
+  itemId: z.string().uuid().nullable(),
+  itemKind: QueueItemKindSchema.nullable(),
+  itemErrorCode: z.string().nullable(),
+  reason: z.string().nullable(),
+  requestedBy: z.object({
+    id: z.string().uuid(),
+    fullName: z.string(),
+  }),
   requestedAt: IsoDateTimeSchema,
 });
 export type DeliveredDiscardInstruction = z.infer<typeof DeliveredDiscardInstructionSchema>;
@@ -295,6 +432,7 @@ export const MobileDeviceSummarySchema = z.object({
 export type MobileDeviceSummary = z.infer<typeof MobileDeviceSummarySchema>;
 
 export const MobileDeviceDetailSchema = MobileDeviceSummarySchema.extend({
+  queueItems: z.array(ReportedQueueItemSchema),
   discardInstructions: z.array(DiscardInstructionSchema),
 });
 export type MobileDeviceDetail = z.infer<typeof MobileDeviceDetailSchema>;
@@ -424,6 +562,7 @@ export const QueueStatusResponseSchema = z.object({
   serverTime: IsoDateTimeSchema,
   tripState: TripStateSchema.nullable(),
   sheetRevision: z.string().nullable(),
+  queueReport: QueueReportResultSchema,
 });
 export type QueueStatusResponse = z.infer<typeof QueueStatusResponseSchema>;
 
@@ -455,13 +594,41 @@ export const CreatePairingCodeRequestSchema = z
   .strict();
 export type CreatePairingCodeRequest = z.infer<typeof CreatePairingCodeRequestSchema>;
 
-export const DiscardInstructionRequestSchema = z.object({
-  quantity: z
-    .number({ error: 'La cantidad debe ser un número entero mayor o igual a 1.' })
-    .int('La cantidad debe ser un número entero.')
-    .min(1, 'La cantidad debe ser al menos 1.'),
-});
+export const DiscardQuantityInstructionRequestSchema = z
+  .object({
+    quantity: z
+      .number({ error: 'La cantidad debe ser un número entero mayor o igual a 1.' })
+      .int('La cantidad debe ser un número entero.')
+      .min(1, 'La cantidad debe ser al menos 1.'),
+  })
+  .strict();
+
+export const DiscardElementInstructionRequestSchema = z
+  .object({
+    itemId: z.string().uuid('itemId inválido.'),
+    itemKind: QueueItemKindSchema,
+    itemErrorCode: z
+      .string()
+      .trim()
+      .min(1, 'El código de error debe tener al menos 1 carácter.')
+      .max(100, 'El código de error no puede exceder 100 caracteres.')
+      .optional(),
+    reason: z
+      .string()
+      .trim()
+      .min(1, 'El motivo es obligatorio.')
+      .max(500, 'El motivo no puede exceder 500 caracteres.'),
+  })
+  .strict();
+
+export const DiscardInstructionRequestSchema = z.union([
+  DiscardQuantityInstructionRequestSchema,
+  DiscardElementInstructionRequestSchema,
+]);
 export type DiscardInstructionRequest = z.infer<typeof DiscardInstructionRequestSchema>;
+export type DiscardElementInstructionRequest = z.infer<
+  typeof DiscardElementInstructionRequestSchema
+>;
 
 export const MobileDeviceListQuerySchema = z.object({
   status: MobileDeviceStatusSchema.optional(),
@@ -697,6 +864,15 @@ export type PointSyncResult = z.infer<typeof PointSyncResultSchema>;
 
 export const DiscardAckInputSchema = z.object({
   instructionId: z.string().uuid('instructionId inválido.'),
+  itemId: z
+    .string()
+    .uuid('itemId inválido.')
+    .nullable()
+    .optional()
+    .transform((value) => (value ? value.toLowerCase() : null)),
+  itemKind: QueueItemKindSchema.nullable()
+    .optional()
+    .transform((value) => value ?? null),
   appliedCount: z.number().int().nonnegative(),
   remainingCount: z.number().int().nonnegative(),
   appliedAt: IsoDateTimeSchema,
@@ -741,6 +917,8 @@ export type CloseSignalSyncResult = z.infer<typeof CloseSignalSyncResultSchema>;
 
 export const DiscardAckResultSchema = z.object({
   instructionId: z.string().uuid(),
+  itemId: z.string().uuid().nullable(),
+  itemKind: QueueItemKindSchema.nullable(),
   applied: z.boolean(),
   duplicate: z.boolean(),
   appliedCount: z.number().int().nullable(),
@@ -881,6 +1059,8 @@ export const SyncResponseSchema = z.object({
   clockOffsetMs: z.number().int(),
   tripState: TripStateSchema.nullable(),
   sheetRevision: z.string().nullable(),
+  queueReport: QueueReportResultSchema,
+  pendingDiscardInstructions: z.array(DeliveredDiscardInstructionSchema),
   results: z.object({
     events: z.array(EventSyncResultSchema),
     points: z.array(PointSyncResultSchema),
