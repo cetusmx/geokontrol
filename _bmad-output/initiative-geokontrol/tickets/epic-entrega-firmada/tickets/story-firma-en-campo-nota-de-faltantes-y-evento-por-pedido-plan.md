@@ -3,7 +3,7 @@ title: 'Firma en campo, nota de faltantes y evento por pedido'
 type: feature
 ticket: story-firma-en-campo-nota-de-faltantes-y-evento-por-pedido
 created: '2026-12-25'
-status: built
+status: done
 baseline_revision: 'd2fea59'
 route: full
 route_source: auto
