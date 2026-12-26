@@ -216,6 +216,7 @@ interface FetchOptions {
   catalogsErrorFirst?: boolean;
   catalogsDeferred?: Promise<void>;
   detailForbidden?: boolean;
+  detailReloadFailure?: boolean;
 }
 
 function installFetch(options: FetchOptions = {}) {
@@ -223,6 +224,7 @@ function installFetch(options: FetchOptions = {}) {
   let intended = options.detailState ?? (() => makeDetail());
   let patchIndex = 0;
   let catalogsCalls = 0;
+  let detailReloadFails = false;
   const patchBodies: unknown[] = [];
   const fetchSpy = vi
     .spyOn(globalThis, 'fetch')
@@ -251,6 +253,12 @@ function installFetch(options: FetchOptions = {}) {
         if (options.detailForbidden) {
           return jsonResponse({ code: 'FORBIDDEN', message: 'Sin permiso.' }, 403);
         }
+        if (detailReloadFails) {
+          return jsonResponse(
+            { code: 'INTERNAL_ERROR', message: 'No se pudo recargar la evidencia' },
+            500,
+          );
+        }
         return jsonResponse(intended());
       }
       if (url.includes('/deliveries/evidence/trips')) {
@@ -276,7 +284,12 @@ function installFetch(options: FetchOptions = {}) {
         const next = options.patchResponses?.[patchIndex];
         patchIndex += 1;
         if (next instanceof Response) return next;
-        intended = () => correctedDetail();
+        if (options.detailReloadFailure) {
+          detailReloadFails = true;
+          intended = () => correctedDetail();
+        } else {
+          intended = () => correctedDetail();
+        }
         return jsonResponse({ ok: true }, 200);
       }
       return jsonResponse({}, 404);
@@ -511,6 +524,23 @@ describe('Entregas S5 - corrección de tripulación', () => {
     expect(screen.getByTestId('crew-history-list')).toBeInTheDocument();
     expect(screen.getByText(/Corrección · María López/)).toBeInTheDocument();
     expect(screen.getByText(/Motivo: El operador real fue Carlos/)).toBeInTheDocument();
+  });
+
+  it('shows a danger strip instead of false success when evidence reload fails after PATCH', async () => {
+    installFetch({ detailReloadFailure: true });
+    renderAt('/entregas');
+    const user = await openTrip();
+    await user.click(screen.getByRole('button', { name: 'Corregir tripulación' }));
+    const form = await screen.findByTestId('crew-correction-form');
+    await user.selectOptions(within(form).getByLabelText('Operador *'), OPERATOR_CARLOS);
+    await user.click(within(form).getByRole('button', { name: 'Guardar corrección' }));
+    await waitFor(() => {
+      expect(
+        screen.getByText(/Corrección guardada, pero no se pudo recargar la evidencia/),
+      ).toBeInTheDocument();
+    });
+    expect(screen.queryByText(/Corrección registrada por/)).not.toBeInTheDocument();
+    expect(screen.queryByTestId('crew-correction-form')).not.toBeInTheDocument();
   });
 
   it('shows Sin permiso when evidence API rejects with 403', async () => {

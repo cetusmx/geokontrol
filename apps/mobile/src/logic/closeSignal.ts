@@ -50,10 +50,35 @@ export interface EnqueueCloseSignalResult {
   duplicate: boolean;
 }
 
+const enqueueLocks = new WeakMap<LocalQueueDb, Map<string, Promise<unknown>>>();
+
+async function withTripEnqueueLock<T>(
+  db: LocalQueueDb,
+  tripId: string,
+  task: () => Promise<T>,
+): Promise<T> {
+  let locks = enqueueLocks.get(db);
+  if (!locks) {
+    locks = new Map();
+    enqueueLocks.set(db, locks);
+  }
+  const previous = locks.get(tripId) ?? Promise.resolve();
+  const next = previous.catch(() => undefined).then(task);
+  locks.set(tripId, next);
+  try {
+    return await next;
+  } finally {
+    if (locks.get(tripId) === next) {
+      locks.delete(tripId);
+    }
+  }
+}
+
 /**
  * Encola una única señal de cierre sugerido por viaje mientras exista una
  * pendiente o en error. Genera UUIDv7 y usa la hora cruda del teléfono; borra el
- * último resultado terminal para mostrar el nuevo estado "en cola".
+ * último resultado terminal para mostrar el nuevo estado "en cola". Las
+ * llamadas concurrentes del mismo viaje se serializan para no duplicar.
  */
 export async function enqueueCloseSignalLocally(
   db: LocalQueueDb,
@@ -64,27 +89,29 @@ export async function enqueueCloseSignalLocally(
     generateId?: (now: Date) => Promise<string>;
   },
 ): Promise<EnqueueCloseSignalResult> {
-  const existing = (await db.listQueueItems()).find(
-    (item) =>
-      item.kind === 'close_signal' &&
-      item.tripId === input.tripId &&
-      (item.status === 'pendiente' || item.status === 'error'),
-  );
-  if (existing) {
-    return { saved: true, id: existing.id, duplicate: true };
-  }
-  const id = await (input.generateId ?? generateUuidV7)(input.now);
-  const capturedAt = input.now.toISOString();
-  const result = await saveCloseSignalLocally(db, {
-    tripId: input.tripId,
-    unitId: input.unitId,
-    payload: { id, tripId: input.tripId, capturedAt },
+  return withTripEnqueueLock(db, input.tripId, async () => {
+    const existing = (await db.listQueueItems()).find(
+      (item) =>
+        item.kind === 'close_signal' &&
+        item.tripId === input.tripId &&
+        (item.status === 'pendiente' || item.status === 'error'),
+    );
+    if (existing) {
+      return { saved: true, id: existing.id, duplicate: true };
+    }
+    const id = await (input.generateId ?? generateUuidV7)(input.now);
+    const capturedAt = input.now.toISOString();
+    const result = await saveCloseSignalLocally(db, {
+      tripId: input.tripId,
+      unitId: input.unitId,
+      payload: { id, tripId: input.tripId, capturedAt },
+    });
+    if (!result.saved) {
+      return { saved: false, reason: result.reason, id: null, duplicate: false };
+    }
+    await db.deleteMeta(closeSignalResultKey(input.tripId));
+    return { saved: true, id, duplicate: false };
   });
-  if (!result.saved) {
-    return { saved: false, reason: result.reason, id: null, duplicate: false };
-  }
-  await db.deleteMeta(closeSignalResultKey(input.tripId));
-  return { saved: true, id, duplicate: false };
 }
 
 export async function saveCloseSignalResult(

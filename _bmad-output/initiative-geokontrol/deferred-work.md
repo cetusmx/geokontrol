@@ -533,3 +533,15 @@
 - source_plan: `_bmad-output/initiative-geokontrol/tickets/epic-entrega-firmada/tickets/story-cierre-sugerido-del-operador-y-correccion-de-tripulacion-ya-ocurrida-plan.md`
   summary: Añadir una prueba de montaje de `MobileApp` que ejercite el flujo completo de cierre sugerido (guardar en cola, refrescar contadores, sincronizar y mostrar el resultado terminal desde `local_meta` en hoja y cola).
   evidence: Hoy se prueban por separado `enqueueCloseSignalLocally`, `syncDeliveryQueue`, `CloseSignalPanel` y `RouteSheetScreen`; el cableado de estado de `MobileApp` con `refreshLocal`/`runSync` no tiene montaje interactivo, igual que el montaje general ya diferido para E03-S3.
+
+- source_plan: `_bmad-output/initiative-geokontrol/tickets/epic-entrega-firmada/tickets/story-cierre-sugerido-del-operador-y-correccion-de-tripulacion-ya-ocurrida-plan.md`
+  summary: Definir con producto una salida para una señal de cierre sugerido con error permanente (`CLOSE_SIGNAL_TIME_IN_FUTURE`, `SYNC_ITEM_ID_CONFLICT` o payload local inválido) que hoy se conserva en cola y solo ofrece `Reintentar` con el mismo id/hora, sin forma contractual de reemplazarla sin descarte del supervisor.
+  evidence: Revisión E03-S5 2026-12-25; el contrato prohíbe descarte silencioso en la app y solo modela `Reintentar`, pero un error permanente de reloj no se resuelve reintentando el mismo `capturedAt`.
+
+- source_plan: `_bmad-output/initiative-geokontrol/tickets/epic-entrega-firmada/tickets/story-cierre-sugerido-del-operador-y-correccion-de-tripulacion-ya-ocurrida-plan.md`
+  summary: Si arquitectura endurece el contrato v1.1.0 de la señal, alinear la prueba de corralón con la compuerta completa de regreso de E05 (salida posterior a `started_at` y anclaje temporal del viaje); la implementación actual sigue literalmente las validaciones listadas en `contract.yaml` (ventana, radio, `classifyPreferred` y `closeGateAt`).
+  evidence: Revisión adversarial E03-S5 2026-12-25; `close_signal_processing.validations` no exige salida del corralón ni cota inferior distinta de la ventana, y el mandato de la historia prohíbe tocar reglas de E05.
+
+- source_plan: `_bmad-output/initiative-geokontrol/tickets/epic-entrega-firmada/tickets/story-cierre-sugerido-del-operador-y-correccion-de-tripulacion-ya-ocurrida-plan.md`
+  summary: Evaluar si la corrección de tripulación debe ser no-op cuando operador, ayudantes y motivo no cambian; hoy cada `PATCH /crew` válido inserta un `crew_corrected` append-only con `previous` y `next` idénticos.
+  evidence: Revisión adversarial E03-S5 2026-12-25; el contrato pide registrar cada corrección con autor/hora/valores, pero no define un rechazo o no-op explícito para envíos sin cambio real.

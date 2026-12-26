@@ -731,15 +731,15 @@ export async function syncDeliveryQueue(
       }
       outcome.closeSignalResultsById[entry.item.id] = result;
       if (result.status === 'aceptada') {
-        await deps.db.deleteQueueItem(entry.item.id);
         await saveCloseSignalResult(deps.db, entry.payload.tripId, result);
+        await deps.db.deleteQueueItem(entry.item.id);
         progressed += 1;
         if (result.duplicate) outcome.duplicates.push(entry.item.id);
         else outcome.synced.push(entry.item.id);
         outcome.acks.push({ id: entry.item.id, kind: 'close_signal', syncedAt });
       } else if (result.status === 'no_procede') {
-        await deps.db.deleteQueueItem(entry.item.id);
         await saveCloseSignalResult(deps.db, entry.payload.tripId, result);
+        await deps.db.deleteQueueItem(entry.item.id);
         progressed += 1;
       } else {
         const code = result.code ?? 'SYNC_ERROR';

@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 import type { CloseSignalSyncResult, TripStatus } from '@geokontrol/core';
 import { closeSignalReasonMessage } from '../logic/closeSignal';
@@ -32,9 +32,11 @@ export function CloseSignalPanel({
   const [confirming, setConfirming] = useState(false);
   const [saving, setSaving] = useState(false);
   const [saveError, setSaveError] = useState<string | null>(null);
+  const savingRef = useRef(false);
 
   const handleConfirm = async () => {
-    if (saving) return;
+    if (savingRef.current) return;
+    savingRef.current = true;
     setSaving(true);
     setSaveError(null);
     try {
@@ -54,6 +56,7 @@ export function CloseSignalPanel({
           : 'No se pudo guardar la señal de cierre sugerido.',
       );
     } finally {
+      savingRef.current = false;
       setSaving(false);
     }
   };

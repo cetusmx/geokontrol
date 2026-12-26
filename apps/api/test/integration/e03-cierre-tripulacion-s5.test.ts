@@ -1467,5 +1467,113 @@ describe.skipIf(!TEST_DB_URL)(
       expect(assignedOk.statusCode, JSON.stringify(assignedOk.json())).toBe(200);
       expect((assignedOk.json() as TripDetail).crew.operator.id).toBe(operatorD);
     });
+
+    it('isolates close signal items in a batch and maps an unknown trip to SYNC_ITEM_OUTSIDE_AUTHORIZED_UNIT', async () => {
+      currentNow = new Date('2026-12-25T12:00:00.000Z');
+      const unit = await insertUnit('US5-19');
+      const trip = await insertTrip({ unitId: unit, status: 'en_curso' });
+      const device = await pairDevice(trip, 'Teléfono S5 Lote Mixto');
+      await insertPoint(pool, {
+        unitId: unit,
+        at: new Date('2026-12-25T11:55:00.000Z'),
+        lat: 21.10421,
+        lng: -101.62184,
+      });
+      const goodId = '01950000-0000-7000-8000-000000050020';
+      const unknownTripId = '01950000-0000-7000-8000-000000050099';
+      const response = await sync(device.token, {
+        deviceNow: '2026-12-25T11:45:00.000Z',
+        queue: queue({ total: 2, pending: 2, byType: { deliveries: 0, points: 0, closeSignals: 2 } }),
+        closeSignals: [
+          closeSignal(goodId, trip, '2026-12-25T11:40:00.000Z'),
+          closeSignal(UUID7.conflict, unknownTripId, '2026-12-25T11:40:00.000Z'),
+        ],
+      });
+      expect(response.statusCode, JSON.stringify(response.json())).toBe(200);
+      const good = resultFor(response, goodId);
+      const bad = resultFor(response, UUID7.conflict);
+      expect(good).toMatchObject({
+        status: 'aceptada',
+        duplicate: false,
+        alertOpened: true,
+        reasonCode: 'corralon_probado_antes_de_compuerta',
+      });
+      expect(bad).toMatchObject({
+        status: 'error',
+        duplicate: false,
+        code: ERROR_CODES.SYNC_ITEM_OUTSIDE_AUTHORIZED_UNIT,
+        reasonCode: null,
+        alertId: null,
+        alertOpened: null,
+      });
+      expect(
+        (
+          await pool.query(
+            `SELECT id FROM mobile_close_signals WHERE id = ANY($1::uuid[]) ORDER BY id`,
+            [[goodId, UUID7.conflict]],
+          )
+        ).rows.map((row: { id: string }) => row.id),
+      ).toEqual([goodId]);
+      expect(
+        (
+          await pool.query(
+            `SELECT id FROM alerts WHERE type = 'cierre_sugerido' AND trip_id = $1 AND status = 'activa'`,
+            [trip],
+          )
+        ).rows,
+      ).toHaveLength(1);
+    });
+
+    it('serializes a concurrent trip close against an in-flight close signal', async () => {
+      currentNow = new Date('2026-12-25T12:00:00.000Z');
+      const unit = await insertUnit('US5-20');
+      const trip = await insertTrip({ unitId: unit, status: 'en_curso' });
+      const device = await pairDevice(trip, 'Teléfono S5 Carrera Cierre');
+      await insertPoint(pool, {
+        unitId: unit,
+        at: new Date('2026-12-25T11:55:00.000Z'),
+        lat: 21.10421,
+        lng: -101.62184,
+      });
+      const raceId = '01950000-0000-7000-8000-000000050021';
+      const lockClient = await pool.connect();
+      let response: Awaited<ReturnType<typeof sync>>;
+      try {
+        await lockClient.query('BEGIN');
+        await lockClient.query(`SELECT id FROM trips WHERE id = $1 FOR UPDATE`, [trip]);
+        const pendingResponse = sync(device.token, {
+          deviceNow: '2026-12-25T11:45:00.000Z',
+          queue: queue(),
+          closeSignals: [closeSignal(raceId, trip, '2026-12-25T11:40:00.000Z')],
+        });
+        await new Promise((resolve) => setTimeout(resolve, 150));
+        await lockClient.query(
+          `UPDATE trips
+              SET status = 'cerrado',
+                  closed_at = '2026-12-25T11:50:00.000Z',
+                  closed_by = $2,
+                  close_source = 'manual'
+            WHERE id = $1`,
+          [trip, supervisor.userId],
+        );
+        await lockClient.query('COMMIT');
+        response = await pendingResponse;
+      } catch (error) {
+        await lockClient.query('ROLLBACK').catch(() => undefined);
+        throw error;
+      } finally {
+        lockClient.release();
+      }
+      expect(response.statusCode, JSON.stringify(response.json())).toBe(200);
+      expect(resultFor(response, raceId)).toMatchObject({
+        status: 'no_procede',
+        reasonCode: 'trip_no_en_curso',
+        alertId: null,
+        alertOpened: false,
+      });
+      expect(
+        (await pool.query(`SELECT 1 FROM alerts WHERE trip_id = $1`, [trip])).rows,
+      ).toHaveLength(0);
+    });
   },
 );

@@ -145,6 +145,7 @@ export function MobileApp({
   const [gpsSnapshot, setGpsSnapshot] =
     useState<GpsCaptureSnapshot>(EMPTY_GPS_SNAPSHOT);
   const syncPromiseRef = useRef<Promise<void> | null>(null);
+  const syncRequestedAgainRef = useRef(false);
   const previousOnlineRef = useRef(onlineProp ?? true);
   const routeSheetRef = useRef<RefreshOutcome['routeSheet']>(null);
   const credentialRef = useRef(false);
@@ -243,7 +244,10 @@ export function MobileApp({
 
   const runSync = useCallback(
     async (databaseArg?: LocalQueueDb, options: { manual?: boolean } = {}) => {
-      if (syncPromiseRef.current) return syncPromiseRef.current;
+      if (syncPromiseRef.current) {
+        syncRequestedAgainRef.current = true;
+        return syncPromiseRef.current;
+      }
       const database = databaseArg ?? db;
       if (!database) return;
       if (options.manual) {
@@ -354,6 +358,10 @@ export function MobileApp({
       })();
       const guarded = task.finally(() => {
         syncPromiseRef.current = null;
+        if (syncRequestedAgainRef.current) {
+          syncRequestedAgainRef.current = false;
+          void runSyncRef.current?.(databaseArg, options);
+        }
       });
       syncPromiseRef.current = guarded;
       return guarded;
@@ -639,7 +647,7 @@ export function MobileApp({
     }
     setStorageErrorMessage(null);
     await refreshLocal(db, routeSheet.trip.id);
-    if (online) await runSync(db);
+    if (online) void runSync(db);
     return { saved: true };
   }, [db, now, online, outcome, refreshLocal, runSync]);
 

@@ -343,25 +343,6 @@ export async function processCloseSignal(
   params: ProcessCloseSignalParams,
 ): Promise<CloseSignalSyncResult> {
   const { device, clock, input } = params;
-  const { deviceCapturedAt, capturedAt } = correctedCloseSignalTimes(
-    input.capturedAt,
-    clock.clockOffsetMs,
-  );
-
-  const tripResult = await client.query<TripRow>(
-    `SELECT id, unit_id, status, planned_departure_at, planned_return_at
-       FROM trips
-      WHERE id = $1`,
-    [input.tripId],
-  );
-  const trip = tripResult.rows[0];
-  if (!trip) {
-    throw new SyncItemError(
-      ERROR_CODES.SYNC_ITEM_OUTSIDE_AUTHORIZED_UNIT,
-      'El viaje de la señal no existe o no está autorizado para este teléfono.',
-    );
-  }
-
   await client.query(`SELECT pg_advisory_xact_lock(hashtextextended($1, 0))`, [
     `mobile_close_signal:${input.id}`,
   ]);
@@ -383,13 +364,39 @@ export async function processCloseSignal(
     return storedResult(existing);
   }
 
-  const aliasResult = await client.query<{ alias: string }>(
-    `SELECT alias FROM mobile_devices WHERE id = $1`,
+  const { deviceCapturedAt, capturedAt } = correctedCloseSignalTimes(
+    input.capturedAt,
+    clock.clockOffsetMs,
+  );
+
+  const tripResult = await client.query<TripRow>(
+    `SELECT id, unit_id, status, planned_departure_at, planned_return_at
+       FROM trips
+      WHERE id = $1
+      FOR SHARE`,
+    [input.tripId],
+  );
+  const trip = tripResult.rows[0];
+  if (!trip) {
+    throw new SyncItemError(
+      ERROR_CODES.SYNC_ITEM_OUTSIDE_AUTHORIZED_UNIT,
+      'El viaje de la señal no existe o no está autorizado para este teléfono.',
+    );
+  }
+
+  const deviceResult = await client.query<{
+    alias: string;
+    published_trip_id: string | null;
+  }>(
+    `SELECT alias, published_trip_id
+       FROM mobile_devices
+      WHERE id = $1
+      FOR SHARE`,
     [device.id],
   );
-  const deviceAlias = aliasResult.rows[0]?.alias ?? '';
-
-  const isPublishedTrip = device.publishedTripId === trip.id;
+  const currentDevice = deviceResult.rows[0];
+  const deviceAlias = currentDevice?.alias ?? '';
+  const isPublishedTrip = currentDevice?.published_trip_id === trip.id;
   const shouldLoadProof = trip.status === 'en_curso' && isPublishedTrip;
 
   let corralon: CloseSignalCorralon | null = null;

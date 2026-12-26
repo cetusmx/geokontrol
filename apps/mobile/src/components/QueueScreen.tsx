@@ -225,7 +225,9 @@ export function QueueScreen({
         </View>
       ))}
 
-      {visibleItems.length === 0 && visibleAcks.length === 0 ? (
+      {visibleItems.length === 0 &&
+      visibleAcks.length === 0 &&
+      !(closeSignalResult && (filter === 'todo' || filter === 'close_signal')) ? (
         <View style={styles.emptyCard}>
           <Text style={styles.emptyTitle}>
             {counts.total === 0 ? 'Sin elementos en la cola.' : 'Sin elementos en este filtro.'}

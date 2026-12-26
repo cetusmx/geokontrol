@@ -100,6 +100,8 @@ export function EvidencePanel({ readOnly = false }: { readOnly?: boolean }) {
   }>({ date: getTodayInTimezone(APP_TIMEZONE) });
 
   const [selectedTripId, setSelectedTripId] = useState<string | null>(initialTrip);
+  const selectedTripIdRef = useRef(selectedTripId);
+  selectedTripIdRef.current = selectedTripId;
   const [detail, setDetail] = useState<EvidenceTripDetail | null>(null);
   const [detailLoading, setDetailLoading] = useState(false);
   const [detailError, setDetailError] = useState<string | null>(null);
@@ -274,16 +276,26 @@ export function EvidencePanel({ readOnly = false }: { readOnly?: boolean }) {
     previousOperatorName: string,
     nextOperatorName: string,
   ) => {
+    if (selectedTripIdRef.current !== tripId) return;
     let refreshed: EvidenceTripDetail | null = null;
     try {
       refreshed = await loadDetail(tripId);
     } catch {
       refreshed = null;
     }
-    const lastEntry = refreshed?.crewHistory[refreshed.crewHistory.length - 1];
+    if (selectedTripIdRef.current !== tripId) return;
+    if (!refreshed) {
+      setCrewFormOpen(false);
+      setCrewStrip({
+        tone: 'danger',
+        text: 'Corrección guardada, pero no se pudo recargar la evidencia. Reintenta para ver la tripulación vigente y el historial actualizados.',
+      });
+      return;
+    }
+    const lastEntry = refreshed.crewHistory[refreshed.crewHistory.length - 1];
     const author = user?.username ?? lastEntry?.author.fullName ?? 'supervisor';
     const when = formatDateTime(lastEntry?.correctedAt ?? new Date().toISOString());
-    const after = refreshed?.crew.operator.fullName ?? nextOperatorName;
+    const after = refreshed.crew.operator.fullName ?? nextOperatorName;
     setCrewFormOpen(false);
     setCrewStrip({
       tone: 'ok',

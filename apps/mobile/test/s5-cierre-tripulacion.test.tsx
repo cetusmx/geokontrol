@@ -174,6 +174,36 @@ describe('E03-S5 mobile cierre sugerido', () => {
       capturedAt: '2026-12-25T10:00:00.000Z',
     });
     expect((await db.getQueueCounts()).byType.closeSignals).toBe(1);
+
+    const concurrentDb = new LocalQueueDb(createNodeSqliteAdapter());
+    await concurrentDb.initialize();
+    let generated = 0;
+    const [firstConcurrent, secondConcurrent] = await Promise.all([
+      enqueueCloseSignalLocally(concurrentDb, {
+        tripId: TRIP_ID,
+        unitId: UNIT_ID,
+        now: new Date('2026-12-25T10:00:00.000Z'),
+        generateId: async () => {
+          generated += 1;
+          return generated === 1 ? SIGNAL_ID : '01950000-0000-7000-8000-000000000998';
+        },
+      }),
+      enqueueCloseSignalLocally(concurrentDb, {
+        tripId: TRIP_ID,
+        unitId: UNIT_ID,
+        now: new Date('2026-12-25T10:00:01.000Z'),
+        generateId: async () => {
+          generated += 1;
+          return generated === 1 ? SIGNAL_ID : '01950000-0000-7000-8000-000000000999';
+        },
+      }),
+    ]);
+    expect([firstConcurrent.duplicate, secondConcurrent.duplicate].sort()).toEqual([
+      false,
+      true,
+    ]);
+    expect(firstConcurrent.id).toBe(secondConcurrent.id);
+    expect(await concurrentDb.listQueueItems()).toHaveLength(1);
   });
 
   it('sends closeSignals in sync, stores accepted and no_procede results, and keeps errors for retry', async () => {
@@ -226,6 +256,8 @@ describe('E03-S5 mobile cierre sugerido', () => {
       now: new Date('2026-12-25T10:10:00.000Z'),
       generateId: async () => SIGNAL_ID,
     });
+    expect(await loadCloseSignalResult(db, TRIP_ID)).toBeNull();
+    expect(await db.getQueueItem(SIGNAL_ID)).toMatchObject({ status: 'pendiente' });
     const noProceed: CloseSignalSyncResult = closeSignalResult({
       status: 'no_procede',
       reasonCode: 'trip_no_en_curso',
@@ -388,6 +420,48 @@ describe('E03-S5 mobile cierre sugerido', () => {
     });
     expect(onSignal).toHaveBeenCalledTimes(1);
 
+    const failedSave = render(
+      <CloseSignalPanel
+        tripStatus="en_curso"
+        canSignalClose
+        pending={null}
+        result={null}
+        onSignal={async () => ({
+          saved: false,
+          errorMessage: 'Sin espacio local para guardar la señal.',
+        })}
+        onRetry={() => {}}
+      />,
+    );
+    act(() => {
+      pressableByText(failedSave, 'Señalar regreso al corralón').props.onPress();
+    });
+    await act(async () => {
+      await pressableByText(failedSave, 'Señalar regreso').props.onPress();
+    });
+    expect(allText(failedSave)).toContain('Sin espacio local para guardar la señal.');
+    expect(allText(failedSave)).toContain('No cierra el viaje;');
+
+    const rejectedSave = render(
+      <CloseSignalPanel
+        tripStatus="en_curso"
+        canSignalClose
+        pending={null}
+        result={null}
+        onSignal={async () => {
+          throw new Error('Fallo de almacenamiento');
+        }}
+        onRetry={() => {}}
+      />,
+    );
+    act(() => {
+      pressableByText(rejectedSave, 'Señalar regreso al corralón').props.onPress();
+    });
+    await act(async () => {
+      await pressableByText(rejectedSave, 'Señalar regreso').props.onPress();
+    });
+    expect(allText(rejectedSave)).toContain('Fallo de almacenamiento');
+
     const assigned = render(
       <CloseSignalPanel
         tripStatus="asignado"
@@ -549,6 +623,7 @@ describe('E03-S5 mobile cierre sugerido', () => {
     );
     expect(allText(queue)).toContain('no procede');
     expect(allText(queue)).toContain('Viaje ya no está en curso.');
+    expect(allText(queue)).not.toContain('Sin elementos en la cola.');
     expect(allText(queue).toLowerCase()).not.toContain('viaje cerrado');
   });
 });
