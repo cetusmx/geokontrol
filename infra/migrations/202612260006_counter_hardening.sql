@@ -346,19 +346,37 @@ RESET lock_timeout;
 -- migrate:down
 SET lock_timeout = '5s';
 
-DROP TRIGGER IF EXISTS trip_verdicts_serialize_counter ON trip_verdicts;
+-- El down debe poder ejecutarse en una base vacía o ya bajada (prepareDatabase
+-- hace down de todas las migraciones antes de su primer up). Se toleran
+-- relaciones ausentes sin perder la reversibilidad cuando sí existen.
+DO $$
+BEGIN
+  IF to_regclass('trip_verdicts') IS NOT NULL THEN
+    DROP TRIGGER IF EXISTS trip_verdicts_serialize_counter ON trip_verdicts;
+  END IF;
+END $$;
 DROP FUNCTION IF EXISTS trip_verdicts_serialize_with_counter();
 
-DROP TRIGGER IF EXISTS delivery_counter_capture_requests_no_truncate
-  ON delivery_counter_capture_requests;
-DROP TRIGGER IF EXISTS delivery_counter_capture_requests_immutable
-  ON delivery_counter_capture_requests;
+DO $$
+BEGIN
+  IF to_regclass('delivery_counter_capture_requests') IS NOT NULL THEN
+    DROP TRIGGER IF EXISTS delivery_counter_capture_requests_no_truncate
+      ON delivery_counter_capture_requests;
+    DROP TRIGGER IF EXISTS delivery_counter_capture_requests_immutable
+      ON delivery_counter_capture_requests;
+  END IF;
+END $$;
 DROP INDEX IF EXISTS delivery_counter_capture_requests_trip_idx;
 DROP INDEX IF EXISTS delivery_counter_capture_requests_photo_uidx;
 DROP TABLE IF EXISTS delivery_counter_capture_requests;
 
-DROP TRIGGER IF EXISTS delivery_events_mark_photo_referenced ON delivery_events;
-DROP TRIGGER IF EXISTS delivery_events_photo_reference_guard ON delivery_events;
+DO $$
+BEGIN
+  IF to_regclass('delivery_events') IS NOT NULL THEN
+    DROP TRIGGER IF EXISTS delivery_events_mark_photo_referenced ON delivery_events;
+    DROP TRIGGER IF EXISTS delivery_events_photo_reference_guard ON delivery_events;
+  END IF;
+END $$;
 DROP FUNCTION IF EXISTS delivery_events_mark_photo_referenced();
 DROP FUNCTION IF EXISTS delivery_events_photo_reference_guard();
 
@@ -368,35 +386,71 @@ DROP INDEX IF EXISTS delivery_document_photos_purge_idx;
 DROP INDEX IF EXISTS delivery_document_photos_active_sha_idx;
 DROP INDEX IF EXISTS delivery_document_photos_pending_sha_uidx;
 
-DROP TRIGGER IF EXISTS delivery_document_photos_set_expiry ON delivery_document_photos;
+DO $$
+BEGIN
+  IF to_regclass('delivery_document_photos') IS NOT NULL THEN
+    DROP TRIGGER IF EXISTS delivery_document_photos_set_expiry ON delivery_document_photos;
+    DROP TRIGGER IF EXISTS delivery_document_photos_immutable ON delivery_document_photos;
+  END IF;
+END $$;
 DROP FUNCTION IF EXISTS delivery_document_photos_set_expiry();
-
-DROP TRIGGER IF EXISTS delivery_document_photos_immutable ON delivery_document_photos;
 DROP FUNCTION IF EXISTS delivery_document_photos_guard();
 
--- Las filas expiradas ya no tienen contenido; se retiran para poder restaurar
--- content NOT NULL y el CHECK original. Las referenciadas nunca se tocan.
-DELETE FROM delivery_document_photos WHERE status = 'expirada';
+DO $$
+BEGIN
+  IF to_regclass('delivery_document_photos') IS NOT NULL THEN
+    -- Las filas expiradas ya no tienen contenido; se retiran para poder
+    -- restaurar content NOT NULL y el CHECK original. Las referenciadas nunca
+    -- se tocan. Si la columna status ya no existe (down repetido), no hay nada
+    -- que retirar.
+    IF EXISTS (
+      SELECT 1
+        FROM pg_attribute
+       WHERE attrelid = to_regclass('delivery_document_photos')
+         AND attname = 'status'
+         AND NOT attisdropped
+    ) THEN
+      DELETE FROM delivery_document_photos WHERE status = 'expirada';
+    END IF;
 
-ALTER TABLE delivery_document_photos
-  DROP CONSTRAINT IF EXISTS delivery_document_photos_lifecycle_ck,
-  DROP CONSTRAINT IF EXISTS delivery_document_photos_status_ck;
+    ALTER TABLE delivery_document_photos
+      DROP CONSTRAINT IF EXISTS delivery_document_photos_lifecycle_ck,
+      DROP CONSTRAINT IF EXISTS delivery_document_photos_status_ck;
 
-ALTER TABLE delivery_document_photos
-  DROP COLUMN IF EXISTS purged_at,
-  DROP COLUMN IF EXISTS referenced_at,
-  DROP COLUMN IF EXISTS expires_at,
-  DROP COLUMN IF EXISTS status;
+    ALTER TABLE delivery_document_photos
+      DROP COLUMN IF EXISTS purged_at,
+      DROP COLUMN IF EXISTS referenced_at,
+      DROP COLUMN IF EXISTS expires_at,
+      DROP COLUMN IF EXISTS status;
 
-ALTER TABLE delivery_document_photos
-  ALTER COLUMN content SET NOT NULL;
+    ALTER TABLE delivery_document_photos
+      ALTER COLUMN content SET NOT NULL;
 
-ALTER TABLE delivery_document_photos
-  ADD CONSTRAINT delivery_document_photos_size_matches
-    CHECK (octet_length(content) = byte_size);
+    IF NOT EXISTS (
+      SELECT 1
+        FROM pg_constraint
+       WHERE conrelid = to_regclass('delivery_document_photos')
+         AND conname = 'delivery_document_photos_size_matches'
+    ) THEN
+      ALTER TABLE delivery_document_photos
+        ADD CONSTRAINT delivery_document_photos_size_matches
+          CHECK (octet_length(content) = byte_size);
+    END IF;
 
-CREATE TRIGGER delivery_document_photos_immutable
-  BEFORE UPDATE OR DELETE ON delivery_document_photos
-  FOR EACH ROW EXECUTE FUNCTION delivery_reject_mutation();
+    IF to_regprocedure('delivery_reject_mutation()') IS NOT NULL
+       AND NOT EXISTS (
+         SELECT 1
+           FROM pg_trigger
+          WHERE tgrelid = to_regclass('delivery_document_photos')
+            AND tgname = 'delivery_document_photos_immutable'
+            AND NOT tgisinternal
+       )
+    THEN
+      CREATE TRIGGER delivery_document_photos_immutable
+        BEFORE UPDATE OR DELETE ON delivery_document_photos
+        FOR EACH ROW EXECUTE FUNCTION delivery_reject_mutation();
+    END IF;
+  END IF;
+END $$;
 
 RESET lock_timeout;
