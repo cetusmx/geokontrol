@@ -24,6 +24,7 @@ export class SyncItemError extends Error {
 export interface SyncDeviceContext {
   id: string;
   credentialId: string;
+  clientId: string;
   publishedTripId: string | null;
 }
 

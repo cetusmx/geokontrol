@@ -1,5 +1,8 @@
+import { useState } from 'react';
 import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { PHONE_MAX_ACCURACY_M } from '@geokontrol/core';
 import type { QueueCounts, QueueItemRow, StorageUsage } from '../storage/localDb';
+import type { SyncAckView } from '../logic/sync';
 import { colors, mono } from '../ui/theme';
 import { ConnectivityBar } from './ConnectivityBar';
 
@@ -8,6 +11,72 @@ const KIND_LABELS: Record<QueueItemRow['kind'], string> = {
   gps_point: 'Punto GPS',
   close_signal: 'Cierre sugerido',
 };
+
+type QueueFilter = 'todo' | 'delivery_event' | 'gps_point' | 'close_signal';
+
+function shortUuid(id: string): string {
+  return `${id.slice(0, 8)}…${id.slice(-4)}`;
+}
+
+function timeOf(iso: string): string {
+  const match = /T(\d{2}:\d{2})/.exec(iso);
+  return match ? match[1]! : iso;
+}
+
+interface QueueDescription {
+  title: string;
+  detail: string | null;
+  warning: string | null;
+}
+
+function describeQueueItem(
+  item: QueueItemRow,
+  orderFolios: Record<string, string>,
+): QueueDescription {
+  if (item.kind === 'delivery_event') {
+    let orderId = '';
+    let folio = '';
+    try {
+      const parsed = JSON.parse(item.payloadJson) as Record<string, unknown>;
+      if (typeof parsed.orderId === 'string') orderId = parsed.orderId;
+      if (typeof parsed.erpFolio === 'string') folio = parsed.erpFolio;
+    } catch {
+      // Un payload corrupto se muestra igual y el servidor/local lo marcarán error.
+    }
+    const label = folio || orderFolios[orderId] || (orderId ? `Pedido ${orderId.slice(0, 8)}` : 'sin referencia');
+    return { title: `Entrega · ${label}`, detail: null, warning: null };
+  }
+  if (item.kind === 'gps_point') {
+    let accuracyM: number | null = null;
+    let hasFix: boolean | null = null;
+    try {
+      const parsed = JSON.parse(item.payloadJson) as Record<string, unknown>;
+      if (typeof parsed.accuracyM === 'number') accuracyM = parsed.accuracyM;
+      if (typeof parsed.hasFix === 'boolean') hasFix = parsed.hasFix;
+    } catch {
+      // Se conserva el elemento; el error de validación aparece al sincronizar.
+    }
+    const title = `Punto GPS ${timeOf(item.capturedAt)}`;
+    const detail =
+      accuracyM === null
+        ? 'Precisión sin dato'
+        : `Precisión ${accuracyM} m · ${hasFix === false ? 'sin fix' : 'fix válido'}`;
+    const warning =
+      accuracyM !== null && accuracyM > PHONE_MAX_ACCURACY_M
+        ? `Precisión ${accuracyM} m · se marcará no válida (> ${PHONE_MAX_ACCURACY_M} m)`
+        : null;
+    return {
+      title,
+      detail: `${detail} · Se envía con fuente teléfono`,
+      warning,
+    };
+  }
+  return {
+    title: 'Cierre sugerido',
+    detail: 'Se evaluará contra la telemetría de E05 al sincronizar.',
+    warning: null,
+  };
+}
 
 export function QueueScreen({
   online,
@@ -18,6 +87,8 @@ export function QueueScreen({
   onRetryAll,
   onRetryItem,
   syncing = false,
+  acks = [],
+  orderFolios = {},
 }: {
   online: boolean;
   counts: QueueCounts;
@@ -27,7 +98,21 @@ export function QueueScreen({
   onRetryAll?: () => void;
   onRetryItem?: (id: string) => void;
   syncing?: boolean;
+  acks?: SyncAckView[];
+  orderFolios?: Record<string, string>;
 }) {
+  const [filter, setFilter] = useState<QueueFilter>('todo');
+  const visibleItems =
+    filter === 'todo' ? items : items.filter((item) => item.kind === filter);
+  const visibleAcks =
+    filter === 'todo' ? acks : acks.filter((ack) => ack.kind === filter);
+  const filters: Array<{ id: QueueFilter; label: string }> = [
+    { id: 'todo', label: `Todo (${counts.total})` },
+    { id: 'delivery_event', label: `Entregas (${counts.byType.deliveries})` },
+    { id: 'gps_point', label: `GPS (${counts.byType.points})` },
+    { id: 'close_signal', label: `Cierre sugerido (${counts.byType.closeSignals})` },
+  ];
+
   return (
     <ScrollView style={styles.screen} contentContainerStyle={styles.content}>
       <View style={styles.headerRow}>
@@ -37,7 +122,7 @@ export function QueueScreen({
         <Text style={styles.title}>Cola y sincronización</Text>
       </View>
 
-      <ConnectivityBar online={online} counts={counts} />
+      <ConnectivityBar online={online} counts={counts} syncing={syncing} />
 
       <View style={styles.storageCard}>
         <Text style={styles.storageLabel}>
@@ -64,60 +149,94 @@ export function QueueScreen({
       </View>
 
       <View style={styles.countsRow}>
-        <Text style={styles.countChip}>{`Todo (${counts.total})`}</Text>
-        <Text style={styles.countChip}>{`Entregas (${counts.byType.deliveries})`}</Text>
-        <Text style={styles.countChip}>{`GPS (${counts.byType.points})`}</Text>
-        <Text style={styles.countChip}>{`Cierre sugerido (${counts.byType.closeSignals})`}</Text>
+        {filters.map((entry) => (
+          <Pressable
+            key={entry.id}
+            accessibilityRole="button"
+            accessibilityState={{ selected: filter === entry.id }}
+            onPress={() => setFilter(entry.id)}
+            style={[styles.countChip, filter === entry.id ? styles.countChipActive : null]}
+          >
+            <Text style={styles.countChipText}>{entry.label}</Text>
+          </Pressable>
+        ))}
       </View>
 
-      {onRetryAll && counts.total > 0 && (
-        <Pressable
-          accessibilityRole="button"
-          style={[styles.retryAllButton, syncing ? styles.disabled : null]}
-          disabled={syncing}
-          onPress={onRetryAll}
-        >
-          <Text style={styles.retryAllText}>
-            {syncing ? 'Sincronizando…' : 'Reintentar sincronización'}
-          </Text>
-        </Pressable>
+      <Pressable
+        accessibilityRole="button"
+        style={[styles.retryAllButton, syncing || counts.total === 0 ? styles.disabled : null]}
+        disabled={syncing || counts.total === 0}
+        onPress={onRetryAll}
+      >
+        <Text style={styles.retryAllText}>
+          {syncing ? 'Sincronizando…' : 'Reintentar sincronización'}
+        </Text>
+      </Pressable>
+      {!online && (
+        <Text style={styles.note}>
+          Sin conexión: se reintentará automáticamente al recuperarla.
+        </Text>
       )}
 
-      {items.length === 0 ? (
+      {visibleAcks.map((ack) => (
+        <View key={`ack-${ack.id}`} style={styles.itemCard}>
+          <View style={styles.itemTop}>
+            <Text style={styles.itemKind}>{KIND_LABELS[ack.kind]}</Text>
+            <Text style={styles.pillOk}>sincronizado</Text>
+          </View>
+          <Text style={styles.monoLine}>{shortUuid(ack.id)}</Text>
+          <Text style={styles.note}>{`Sincronizado ${timeOf(ack.syncedAt)}`}</Text>
+        </View>
+      ))}
+
+      {visibleItems.length === 0 && visibleAcks.length === 0 ? (
         <View style={styles.emptyCard}>
-          <Text style={styles.emptyTitle}>Sin elementos en la cola.</Text>
+          <Text style={styles.emptyTitle}>
+            {counts.total === 0 ? 'Sin elementos en la cola.' : 'Sin elementos en este filtro.'}
+          </Text>
           <Text style={styles.note}>
-            Las entregas, puntos GPS y la señal de cierre sugerido aparecerán aquí cuando no haya
-            conexión.
+            {counts.total === 0
+              ? 'Cola al día · sin pendientes. Las entregas, puntos GPS y la señal de cierre sugerido aparecerán aquí cuando no haya conexión.'
+              : 'Cambia el filtro para ver los demás elementos de la cola.'}
           </Text>
         </View>
       ) : (
-        items.map((item) => (
-          <View key={item.id} style={styles.itemCard}>
-            <View style={styles.itemTop}>
-              <Text style={styles.itemKind}>{KIND_LABELS[item.kind]}</Text>
-              <Text style={item.status === 'error' ? styles.pillDanger : styles.pillWarn}>
-                {item.status}
-              </Text>
+        visibleItems.map((item) => {
+          const description = describeQueueItem(item, orderFolios);
+          return (
+            <View key={item.id} style={styles.itemCard}>
+              <View style={styles.itemTop}>
+                <Text style={styles.itemKind}>{description.title}</Text>
+                <Text style={item.status === 'error' ? styles.pillDanger : styles.pillWarn}>
+                  {item.status === 'error' ? 'error' : 'pendiente'}
+                </Text>
+              </View>
+              <Text style={styles.monoLine}>{shortUuid(item.id)}</Text>
+              <Text style={styles.note}>{`Capturado: ${item.capturedAt}`}</Text>
+              {description.detail && <Text style={styles.note}>{description.detail}</Text>}
+              {description.warning && (
+                <Text style={styles.warningText}>{description.warning}</Text>
+              )}
+              {item.status === 'error' && item.errorMessage ? (
+                <Text style={styles.errorText}>{item.errorMessage}</Text>
+              ) : (
+                <Text style={styles.note}>En cola · se reintenta al recuperar conexión.</Text>
+              )}
+              {item.status === 'error' && item.errorCode ? (
+                <Text style={styles.note}>{`Motivo: ${item.errorCode}`}</Text>
+              ) : null}
+              {item.status === 'error' && onRetryItem ? (
+                <Pressable
+                  accessibilityRole="button"
+                  style={styles.itemRetryButton}
+                  onPress={() => onRetryItem(item.id)}
+                >
+                  <Text style={styles.itemRetryText}>Reintentar</Text>
+                </Pressable>
+              ) : null}
             </View>
-            <Text style={styles.monoLine}>{`${item.id.slice(0, 8)}…${item.id.slice(-4)}`}</Text>
-            <Text style={styles.note}>{`Capturado: ${item.capturedAt}`}</Text>
-            {item.status === 'error' && item.errorMessage ? (
-              <Text style={styles.errorText}>{item.errorMessage}</Text>
-            ) : (
-              <Text style={styles.note}>En cola · se reintenta al recuperar conexión.</Text>
-            )}
-            {item.status === 'error' && onRetryItem ? (
-              <Pressable
-                accessibilityRole="button"
-                style={styles.itemRetryButton}
-                onPress={() => onRetryItem(item.id)}
-              >
-                <Text style={styles.itemRetryText}>Reintentar</Text>
-              </Pressable>
-            ) : null}
-          </View>
-        ))
+          );
+        })
       )}
 
       <Text style={styles.note}>
@@ -163,17 +282,19 @@ const styles = StyleSheet.create({
   progressDanger: { backgroundColor: colors.dangerFg },
   countsRow: { flexDirection: 'row', flexWrap: 'wrap', gap: 6 },
   countChip: {
-    minHeight: 36,
+    minHeight: 44,
     paddingHorizontal: 10,
-    paddingVertical: 8,
+    justifyContent: 'center',
     borderWidth: 1,
     borderColor: colors.border,
     borderRadius: 999,
     backgroundColor: colors.card,
+  },
+  countChipActive: { borderColor: colors.primary, backgroundColor: colors.muted },
+  countChipText: {
     fontSize: 12,
     fontWeight: '700',
     color: colors.ink,
-    overflow: 'hidden',
   },
   emptyCard: {
     backgroundColor: colors.card,
@@ -198,11 +319,21 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     gap: 8,
   },
-  itemKind: { fontSize: 13, fontWeight: '700', color: colors.ink },
+  itemKind: { flex: 1, fontSize: 13, fontWeight: '700', color: colors.ink },
   monoLine: { fontFamily: mono, fontSize: 11.5, color: colors.inkMuted },
   pillWarn: {
     backgroundColor: colors.warnBg,
     color: colors.warnFg,
+    borderRadius: 999,
+    paddingHorizontal: 9,
+    paddingVertical: 2,
+    fontSize: 11,
+    fontWeight: '700',
+    overflow: 'hidden',
+  },
+  pillOk: {
+    backgroundColor: colors.okBg,
+    color: colors.okFg,
     borderRadius: 999,
     paddingHorizontal: 9,
     paddingVertical: 2,
@@ -221,6 +352,7 @@ const styles = StyleSheet.create({
     overflow: 'hidden',
   },
   note: { fontSize: 11.5, color: colors.inkMuted, lineHeight: 16 },
+  warningText: { fontSize: 11.5, color: colors.warnFg, fontWeight: '600', lineHeight: 16 },
   errorText: { fontSize: 12, color: colors.dangerFg, fontWeight: '600' },
   strip: { borderWidth: 1, borderRadius: 8, padding: 8 },
   warn: { backgroundColor: colors.warnBg, borderColor: colors.warnFg },

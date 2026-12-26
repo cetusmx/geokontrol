@@ -6,8 +6,10 @@ import {
   type MobileStopOrder,
 } from '@geokontrol/core';
 import type { QueueCounts, StorageUsage } from '../storage/localDb';
+import type { GpsUiState } from '../logic/gps';
 import { colors, mono } from '../ui/theme';
 import { ConnectivityBar } from './ConnectivityBar';
+import { GpsStatusBlock } from './GpsStatus';
 import { UpdateRequiredBanner } from './SessionBanners';
 
 const STOP_TYPE_LABELS: Record<MobileStop['stopType'], string> = {
@@ -51,11 +53,17 @@ export interface RouteSheetScreenProps {
   updateRequired: { minVersion: string; minBuild: number } | null;
   errorMessage?: string | null;
   syncErrorMessage?: string | null;
+  storageErrorMessage?: string | null;
   onRetry?: () => void;
   onOpenQueue: () => void;
   deliveryEventsByOrder?: Record<string, OrderDeliveryEventStatus>;
   onCaptureOrder?: (stop: MobileStop, order: MobileStopOrder) => void;
   onViewEvent?: (orderId: string) => void;
+  gpsState?: GpsUiState;
+  gpsLastAccuracyM?: number | null;
+  gpsLastHasFix?: boolean | null;
+  gpsStorageBlocked?: boolean;
+  onOpenGpsSettings?: () => void;
 }
 
 export function RouteSheetScreen({
@@ -67,11 +75,17 @@ export function RouteSheetScreen({
   updateRequired,
   errorMessage,
   syncErrorMessage,
+  storageErrorMessage,
   onRetry,
   onOpenQueue,
   deliveryEventsByOrder = {},
   onCaptureOrder,
   onViewEvent,
+  gpsState = 'en_pausa',
+  gpsLastAccuracyM = null,
+  gpsLastHasFix = null,
+  gpsStorageBlocked = false,
+  onOpenGpsSettings,
 }: RouteSheetScreenProps) {
   const trip = routeSheet.trip;
   const notice = tripNotice(routeSheet);
@@ -116,6 +130,12 @@ export function RouteSheetScreen({
               <Text style={styles.queueButtonText}>Reintentar</Text>
             </Pressable>
           )}
+        </View>
+      )}
+
+      {storageErrorMessage && (
+        <View style={[styles.strip, styles.danger]}>
+          <Text style={styles.stripText}>{storageErrorMessage}</Text>
         </View>
       )}
 
@@ -169,6 +189,15 @@ export function RouteSheetScreen({
       )}
 
       <ConnectivityBar online={online} counts={counts} />
+
+      <GpsStatusBlock
+        state={gpsState}
+        queuedPoints={counts.byType.points}
+        lastAccuracyM={gpsLastAccuracyM}
+        lastHasFix={gpsLastHasFix}
+        storageBlocked={gpsStorageBlocked}
+        onOpenSettings={onOpenGpsSettings}
+      />
 
       {storage.percentage >= 80 && (
         <View style={[styles.strip, storage.blocked ? styles.danger : styles.warn]}>

@@ -523,6 +523,51 @@ export class LocalQueueDb {
     }
   }
 
+  async getPendingDiscardAcks(): Promise<
+    Array<{
+      instructionId: string;
+      appliedCount: number;
+      remainingCount: number;
+      appliedAt: string | null;
+    }>
+  > {
+    await this.ensureInitialized();
+    const raw = await this.getMeta('pending_discard_acks');
+    if (!raw) return [];
+    try {
+      const parsed = JSON.parse(raw) as Array<Record<string, unknown>>;
+      if (!Array.isArray(parsed)) return [];
+      return parsed
+        .filter(
+          (entry) =>
+            typeof entry.instructionId === 'string' &&
+            Number.isInteger(Number(entry.appliedCount)) &&
+            Number.isInteger(Number(entry.remainingCount)),
+        )
+        .map((entry) => ({
+          instructionId: String(entry.instructionId),
+          appliedCount: Number(entry.appliedCount),
+          remainingCount: Number(entry.remainingCount),
+          appliedAt: typeof entry.appliedAt === 'string' ? entry.appliedAt : null,
+        }));
+    } catch {
+      return [];
+    }
+  }
+
+  async removePendingDiscardAcks(instructionIds: string[]): Promise<void> {
+    if (instructionIds.length === 0) return;
+    await this.ensureInitialized();
+    const remove = new Set(instructionIds);
+    const pending = await this.getPendingDiscardAcks();
+    const remaining = pending.filter((entry) => !remove.has(entry.instructionId));
+    if (remaining.length === 0) {
+      await this.deleteMeta('pending_discard_acks');
+    } else {
+      await this.setMeta('pending_discard_acks', JSON.stringify(remaining));
+    }
+  }
+
   /**
    * Aplica instrucciones entregadas en el canje en orden `requested_at ASC, id ASC`:
    * por cada una elimina hasta `quantity` elementos restantes ordenados por
@@ -531,6 +576,7 @@ export class LocalQueueDb {
    */
   async applyDiscardInstructions(
     instructions: DeliveredDiscardInstruction[],
+    now: Date = new Date(),
   ): Promise<DiscardApplyResult[]> {
     await this.ensureInitialized();
     const appliedRaw = await this.getMeta('applied_discard_ids');
@@ -582,12 +628,14 @@ export class LocalQueueDb {
       const knownAckIds = new Set(
         existing.map((entry) => String(entry.instructionId ?? '')),
       );
+      const appliedAt = now.toISOString();
       const newAcks = results
         .filter((result) => !knownAckIds.has(result.instructionId))
         .map((result) => ({
           instructionId: result.instructionId,
           appliedCount: result.appliedCount,
           remainingCount: result.remainingCount,
+          appliedAt,
         }));
       await this.setMeta(
         'pending_discard_acks',

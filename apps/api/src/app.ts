@@ -313,6 +313,7 @@ export async function buildApp(options: BuildAppOptions): Promise<FastifyInstanc
 
   await app.register(mobileRoutes, {
     pool: options.pool,
+    appTimezone: options.appTimezone || process.env.APP_TIMEZONE || 'America/Mexico_City',
     minAppVersion: resolveMinAppVersion(
       options.mobile?.minAppVersion ?? process.env.MOBILE_MIN_APP_VERSION,
       '1.0.0',

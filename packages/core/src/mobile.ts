@@ -72,6 +72,12 @@ export const MOBILE_REDEEM_RATE_WINDOW_MS = 60_000;
 export const QUEUE_STORAGE_BUDGET_BYTES = 20_971_520;
 export const QUEUE_WARNING_THRESHOLD_PCT = 80;
 export const QUEUE_BLOCK_THRESHOLD_PCT = 95;
+export const PHONE_MAX_ACCURACY_M = 100;
+export const PHONE_GPS_INTERVAL_MOVING_SECONDS = 60;
+export const PHONE_GPS_INTERVAL_STOPPED_SECONDS = 300;
+export const PHONE_MOVING_SPEED_THRESHOLD_KMH = 5;
+export const PHONE_GPS_BACKGROUND_SERVICE =
+  'Servicio de ubicación en primer plano de Android mientras el viaje publicado esté en_curso y la credencial sea válida; se detiene al cerrar/cancelar el viaje o revocar el teléfono.';
 
 export function formatPairingCode(rawSymbols: string): string {
   const symbols = rawSymbols.toUpperCase();
@@ -504,6 +510,13 @@ export const SYNC_MAX_POINTS = 300;
 export const SYNC_MAX_CLOSE_SIGNALS = 5;
 export const SYNC_MAX_DISCARD_ACKS = 25;
 export const SYNC_BODY_MAX_BYTES = 2_097_152;
+export const SYNC_BATCH_LIMITS = {
+  events: SYNC_MAX_EVENTS,
+  signatures: SYNC_MAX_SIGNATURES,
+  points: SYNC_MAX_POINTS,
+  closeSignals: SYNC_MAX_CLOSE_SIGNALS,
+  discardAcks: SYNC_MAX_DISCARD_ACKS,
+} as const;
 
 export const UUID_V7_PATTERN =
   /^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
@@ -636,6 +649,57 @@ export const EventSyncResultSchema = z.object({
 });
 export type EventSyncResult = z.infer<typeof EventSyncResultSchema>;
 
+export const PhonePointInputSchema = z.object({
+  id: UuidV7Schema,
+  tripId: z.string().uuid('tripId inválido.'),
+  capturedAt: IsoDateTimeSchema,
+  lat: z.number().finite().min(-90, 'lat fuera de rango.').max(90, 'lat fuera de rango.'),
+  lng: z
+    .number()
+    .finite()
+    .min(-180, 'lng fuera de rango.')
+    .max(180, 'lng fuera de rango.'),
+  accuracyM: z.number().int().min(0, 'accuracyM inválido.').nullable(),
+  speedKmh: z.number().finite().min(0, 'speedKmh inválido.').nullable(),
+  headingDeg: z
+    .number()
+    .int('headingDeg inválido.')
+    .min(0, 'headingDeg inválido.')
+    .max(359, 'headingDeg inválido.')
+    .nullable(),
+  hasFix: z.boolean(),
+});
+export type PhonePointInput = z.infer<typeof PhonePointInputSchema>;
+
+export const PointSyncResultSchema = z.object({
+  id: z.string().uuid(),
+  status: z.enum(['sincronizado', 'error']),
+  duplicate: z.boolean(),
+  pointId: z.string().uuid().nullable(),
+  code: z.string().optional(),
+  message: z.string().optional(),
+});
+export type PointSyncResult = z.infer<typeof PointSyncResultSchema>;
+
+export const DiscardAckInputSchema = z.object({
+  instructionId: z.string().uuid('instructionId inválido.'),
+  appliedCount: z.number().int().nonnegative(),
+  remainingCount: z.number().int().nonnegative(),
+  appliedAt: IsoDateTimeSchema,
+});
+export type DiscardAckInput = z.infer<typeof DiscardAckInputSchema>;
+
+export const DiscardAckResultSchema = z.object({
+  instructionId: z.string().uuid(),
+  applied: z.boolean(),
+  duplicate: z.boolean(),
+  appliedCount: z.number().int().nullable(),
+  remainingCount: z.number().int().nullable(),
+  code: z.string().optional(),
+  message: z.string().optional(),
+});
+export type DiscardAckResult = z.infer<typeof DiscardAckResultSchema>;
+
 export const SignatureEvidenceRefSchema = z.object({
   type: z.literal('firma'),
   signatureId: z.string().uuid(),
@@ -736,17 +800,18 @@ export function evidenceReferenceForEvent(
 }
 
 /**
- * Sincronización de E03. En S2 el procesamiento de puntos, señales de cierre
- * y acuses pertenece a E03-S3/S5 (llegan como arreglos vacíos en este lote).
+ * Sincronización de E03. Puntos y acuses de descarte se procesan en S3; las
+ * señales de cierre pertenecen a E03-S5 y el endpoint las rechaza explícitamente
+ * hasta esa historia.
  */
 export const SyncRequestSchema = z.object({
   deviceNow: IsoDateTimeSchema,
   queue: QueueSnapshotInputSchema,
   signatures: z.array(SignatureInputSchema).max(SYNC_MAX_SIGNATURES).default([]),
   events: z.array(FieldDeliveryEventInputSchema).max(SYNC_MAX_EVENTS).default([]),
-  points: z.array(z.unknown()).max(SYNC_MAX_POINTS).default([]),
+  points: z.array(PhonePointInputSchema).max(SYNC_MAX_POINTS).default([]),
   closeSignals: z.array(z.unknown()).max(SYNC_MAX_CLOSE_SIGNALS).default([]),
-  discardAcks: z.array(z.unknown()).max(SYNC_MAX_DISCARD_ACKS).default([]),
+  discardAcks: z.array(DiscardAckInputSchema).max(SYNC_MAX_DISCARD_ACKS).default([]),
 });
 export type SyncRequest = z.infer<typeof SyncRequestSchema>;
 
@@ -769,9 +834,9 @@ export const SyncResponseSchema = z.object({
   sheetRevision: z.string().nullable(),
   results: z.object({
     events: z.array(EventSyncResultSchema),
-    points: z.array(z.unknown()),
+    points: z.array(PointSyncResultSchema),
     closeSignals: z.array(z.unknown()),
-    discardAcks: z.array(z.unknown()),
+    discardAcks: z.array(DiscardAckResultSchema),
   }),
 });
 export type SyncResponse = z.infer<typeof SyncResponseSchema>;

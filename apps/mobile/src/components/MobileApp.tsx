@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   ActivityIndicator,
+  Linking,
   Pressable,
   ScrollView,
   StyleSheet,
@@ -27,9 +28,17 @@ import type {
 } from '../logic/capture';
 import {
   localEventFromQueueItem,
+  nextSyncBackoffDelayMs,
   saveCapturedDeliveryLocally,
   syncDeliveryQueue,
+  type SyncAckView,
 } from '../logic/sync';
+import {
+  GpsCaptureController,
+  type GpsCaptureSnapshot,
+  type GpsProvider,
+} from '../logic/gps';
+import { createExpoGpsProvider } from '../location/expoGpsProvider';
 import { colors } from '../ui/theme';
 import { PairingScreen } from './PairingScreen';
 import { RouteSheetScreen, type OrderDeliveryEventStatus } from './RouteSheetScreen';
@@ -60,6 +69,15 @@ const EMPTY_STORAGE: StorageUsage = {
   blocked: false,
 };
 
+const EMPTY_GPS_SNAPSHOT: GpsCaptureSnapshot = {
+  state: 'en_pausa',
+  activeTripId: null,
+  lastAccuracyM: null,
+  lastHasFix: null,
+  lastCapturedAt: null,
+  storageBlocked: false,
+};
+
 export interface MobileAppProps {
   api?: MobileApiClient;
   secureStore?: MobileSecureStore;
@@ -67,6 +85,7 @@ export interface MobileAppProps {
   online?: boolean;
   now?: () => Date;
   onOpenSettings?: () => void;
+  gpsProvider?: GpsProvider;
 }
 
 export function MobileApp({
@@ -76,6 +95,7 @@ export function MobileApp({
   online: onlineProp,
   now,
   onOpenSettings,
+  gpsProvider: gpsProviderProp,
 }: MobileAppProps) {
   const [api] = useState(() => apiProp ?? new MobileApiClient());
   const [secureStore] = useState(() => secureProp ?? createMobileSecureStore());
@@ -106,8 +126,20 @@ export function MobileApp({
   const [eventOrderIds, setEventOrderIds] = useState<string[]>([]);
   const [syncing, setSyncing] = useState(false);
   const [syncErrorMessage, setSyncErrorMessage] = useState<string | null>(null);
+  const [storageErrorMessage, setStorageErrorMessage] = useState<string | null>(null);
+  const [syncAcks, setSyncAcks] = useState<SyncAckView[]>([]);
+  const [hasCredential, setHasCredential] = useState(false);
+  const [gpsSnapshot, setGpsSnapshot] =
+    useState<GpsCaptureSnapshot>(EMPTY_GPS_SNAPSHOT);
   const syncPromiseRef = useRef<Promise<void> | null>(null);
   const previousOnlineRef = useRef(onlineProp ?? true);
+  const routeSheetRef = useRef<RefreshOutcome['routeSheet']>(null);
+  const credentialRef = useRef(false);
+  const gpsControllerRef = useRef<GpsCaptureController | null>(null);
+  const backoffAttemptsRef = useRef(0);
+  const backoffTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  routeSheetRef.current = outcome?.routeSheet ?? null;
+  credentialRef.current = hasCredential;
 
   useEffect(() => {
     if (onlineProp !== undefined) {
@@ -173,11 +205,24 @@ export function MobileApp({
     [],
   );
 
+  const clearBackoffTimer = useCallback(() => {
+    if (backoffTimerRef.current !== null) {
+      clearTimeout(backoffTimerRef.current);
+      backoffTimerRef.current = null;
+    }
+  }, []);
+
+  useEffect(() => () => clearBackoffTimer(), [clearBackoffTimer]);
+
   const runSync = useCallback(
-    async (databaseArg?: LocalQueueDb) => {
+    async (databaseArg?: LocalQueueDb, options: { manual?: boolean } = {}) => {
       if (syncPromiseRef.current) return syncPromiseRef.current;
       const database = databaseArg ?? db;
       if (!database) return;
+      if (options.manual) {
+        clearBackoffTimer();
+        backoffAttemptsRef.current = 0;
+      }
       const task = (async () => {
         setSyncing(true);
         try {
@@ -189,10 +234,20 @@ export function MobileApp({
             online,
           });
           setSyncErrorMessage(result.errorMessage);
+          if (result.attempted > 0) {
+            setSyncAcks(result.acks);
+          }
+          if (result.acks.length > 0) {
+            setStorageErrorMessage(null);
+          }
           if (result.revoked) {
             await markDeviceRevoked({ db: database, secureStore });
+            setHasCredential(false);
+            void gpsControllerRef.current?.stop();
+            clearBackoffTimer();
             setScreen('revoked');
           } else if (result.updateRequired) {
+            clearBackoffTimer();
             setOutcome((prev) =>
               prev ? { ...prev, updateRequired: result.updateRequired } : prev,
             );
@@ -241,6 +296,32 @@ export function MobileApp({
             });
           }
           await refreshLocal(database);
+          if (!result.revoked && !result.updateRequired) {
+            if (result.transientFailure || result.offline) {
+              backoffAttemptsRef.current += 1;
+              const delay = nextSyncBackoffDelayMs(backoffAttemptsRef.current);
+              clearBackoffTimer();
+              backoffTimerRef.current = setTimeout(() => {
+                backoffTimerRef.current = null;
+                void runSync(database);
+              }, delay);
+            } else {
+              const countsNow = await database.getQueueCounts();
+              const pendingAcks = await database.getPendingDiscardAcks();
+              if (countsNow.pending > 0 || pendingAcks.length > 0) {
+                backoffAttemptsRef.current += 1;
+                const delay = nextSyncBackoffDelayMs(backoffAttemptsRef.current);
+                clearBackoffTimer();
+                backoffTimerRef.current = setTimeout(() => {
+                  backoffTimerRef.current = null;
+                  void runSync(database);
+                }, delay);
+              } else {
+                backoffAttemptsRef.current = 0;
+                clearBackoffTimer();
+              }
+            }
+          }
         } finally {
           setSyncing(false);
         }
@@ -251,7 +332,7 @@ export function MobileApp({
       syncPromiseRef.current = guarded;
       return guarded;
     },
-    [api, db, now, online, refreshLocal, secureStore],
+    [api, clearBackoffTimer, db, now, online, refreshLocal, secureStore],
   );
 
   const refreshFromServer = useCallback(
@@ -272,17 +353,72 @@ export function MobileApp({
         { online: isOnline },
       );
       setOutcome(result);
+      const credentialAvailable = Boolean(await store.getCredential());
+      setHasCredential(credentialAvailable);
       await refreshLocal(database);
-      if (result.revoked) setScreen('revoked');
-      else if (result.noTrip) setScreen('no-trip');
+      if (result.revoked) {
+        setHasCredential(false);
+        setScreen('revoked');
+      } else if (result.noTrip) setScreen('no-trip');
       else if (result.routeSheet) setScreen('sheet');
       else if (!isOnline) setScreen('offline-empty');
-      else if (await store.getCredential()) setScreen('offline-empty');
+      else if (credentialAvailable) setScreen('offline-empty');
       else setScreen('pairing');
       return result;
     },
     [api, now, refreshLocal],
   );
+
+  useEffect(() => {
+    if (!db) return;
+    const provider = gpsProviderProp ?? createExpoGpsProvider();
+    const controller = new GpsCaptureController({
+      db,
+      provider,
+      now,
+      getTripContext: () => {
+        const sheet = routeSheetRef.current;
+        if (!sheet) return null;
+        return {
+          tripId: sheet.trip.id,
+          unitId: sheet.trip.unit.id,
+          tripStatus: sheet.trip.status,
+          credentialValid: credentialRef.current,
+        };
+      },
+      onSnapshot: (snapshot) => setGpsSnapshot(snapshot),
+      onQueueChanged: () => {
+        setStorageErrorMessage(null);
+        return refreshLocal(db);
+      },
+      onSaveBlocked: (reason) => {
+        setStorageErrorMessage(
+          reason === 'sqlite_full'
+            ? 'Sin espacio en este teléfono para guardar el punto GPS. Conserva la evidencia; sincroniza o libera espacio antes de guardar. No se descartó nada.'
+            : 'Sin espacio local para guardar el punto GPS. Sincroniza o libera espacio antes de guardar. No se descartó nada.',
+        );
+      },
+    });
+    gpsControllerRef.current = controller;
+    return () => {
+      if (gpsControllerRef.current === controller) {
+        gpsControllerRef.current = null;
+      }
+      void controller.stop();
+    };
+  }, [db, gpsProviderProp, now, refreshLocal]);
+
+  useEffect(() => {
+    const controller = gpsControllerRef.current;
+    if (!controller) return;
+    void controller.syncState();
+  }, [
+    hasCredential,
+    outcome?.routeSheet?.trip.id,
+    outcome?.routeSheet?.trip.status,
+    ready,
+    screen,
+  ]);
 
   useEffect(() => {
     const wasOnline = previousOnlineRef.current;
@@ -305,6 +441,7 @@ export function MobileApp({
         await refreshLocal(database);
         const credential = await secureStore.getCredential();
         const revokedFlag = (await database.getMeta('device_revoked')) === '1';
+        setHasCredential(Boolean(credential));
         if (!credential && revokedFlag) {
           setScreen('revoked');
           setOutcome(null);
@@ -350,9 +487,13 @@ export function MobileApp({
           now,
           deviceModel: currentMobileAppInfo().deviceModel,
           osVersion: currentMobileAppInfo().osVersion,
+          attemptSyncEligible: async () => {
+            await runSync(db);
+          },
         },
         code,
       );
+      setHasCredential(true);
       await refreshLocal(db);
       setOutcome({
         routeSheet: result.routeSheet,
@@ -365,8 +506,9 @@ export function MobileApp({
         errorMessage: null,
       });
       setScreen('sheet');
+      if (online) await runSync(db);
     },
-    [api, db, now, refreshLocal, secureStore],
+    [api, db, now, online, refreshLocal, runSync, secureStore],
   );
 
   const handleSaveCapture = useCallback(
@@ -426,23 +568,35 @@ export function MobileApp({
 
   const handleRetryAll = useCallback(async () => {
     if (!db) return;
+    clearBackoffTimer();
+    backoffAttemptsRef.current = 0;
     const list = await db.listQueueItems();
     for (const item of list) {
-      if (item.status === 'error' && item.kind === 'delivery_event') {
+      if (item.status === 'error') {
         await db.markQueueItemPending(item.id);
       }
     }
-    await runSync(db);
-  }, [db, runSync]);
+    await refreshLocal(db);
+    await runSync(db, { manual: true });
+  }, [clearBackoffTimer, db, refreshLocal, runSync]);
 
   const handleRetryItem = useCallback(
     async (itemId: string) => {
       if (!db) return;
+      clearBackoffTimer();
+      backoffAttemptsRef.current = 0;
       await db.markQueueItemPending(itemId);
-      await runSync(db);
+      await refreshLocal(db);
+      await runSync(db, { manual: true });
     },
-    [db, runSync],
+    [clearBackoffTimer, db, refreshLocal, runSync],
   );
+
+  const openGpsSettings = useCallback(() => {
+    if (onOpenSettings) onOpenSettings();
+    else void Linking.openSettings();
+    void gpsControllerRef.current?.retryPermission();
+  }, [onOpenSettings]);
 
   if (!ready || (screen === 'boot' && !bootError)) {
     return (
@@ -531,6 +685,10 @@ export function MobileApp({
   }
 
   if (screen === 'queue') {
+    const orderFolios: Record<string, string> = {};
+    for (const stop of outcome?.routeSheet?.stops ?? []) {
+      for (const order of stop.orders) orderFolios[order.id] = order.erpFolio;
+    }
     return (
       <QueueScreen
         online={online}
@@ -541,6 +699,8 @@ export function MobileApp({
         onRetryAll={() => void handleRetryAll()}
         onRetryItem={(id) => void handleRetryItem(id)}
         syncing={syncing}
+        acks={syncAcks}
+        orderFolios={orderFolios}
       />
     );
   }
@@ -639,8 +799,18 @@ export function MobileApp({
           updateRequired={outcome.updateRequired}
           errorMessage={outcome.errorMessage}
           syncErrorMessage={syncErrorMessage}
+          storageErrorMessage={storageErrorMessage}
+          gpsState={gpsSnapshot.state}
+          gpsLastAccuracyM={gpsSnapshot.lastAccuracyM}
+          gpsLastHasFix={gpsSnapshot.lastHasFix}
+          gpsStorageBlocked={gpsSnapshot.storageBlocked}
+          onOpenGpsSettings={openGpsSettings}
           onRetry={() => {
-            if (db) void refreshFromServer(db, secureStore, online);
+            if (!db) return;
+            void (async () => {
+              const result = await refreshFromServer(db, secureStore, online);
+              if (result.routeSheet && online) await runSync(db, { manual: true });
+            })();
           }}
           onOpenQueue={() => setScreen('queue')}
           deliveryEventsByOrder={Object.fromEntries(

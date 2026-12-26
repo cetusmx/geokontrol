@@ -16,6 +16,8 @@ export default defineConfig({
       'expo-sqlite': mock('expo-sqlite'),
       'react-native-svg': mock('react-native-svg'),
       '@react-native-community/netinfo': mock('netinfo'),
+      'expo-location': mock('expo-location'),
+      'expo-task-manager': mock('expo-task-manager'),
     },
   },
   test: {

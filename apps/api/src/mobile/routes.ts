@@ -48,6 +48,7 @@ export interface MobileRoutesOptions {
   pool: Pool;
   minAppVersion: string;
   minBuild: number;
+  appTimezone?: string;
   now?: () => Date;
 }
 
@@ -351,6 +352,8 @@ export async function mobileRoutes(
         body: request.body,
         clock: { serverNow, clockOffsetMs },
         app: appHeaders,
+        appTimezone: options.appTimezone,
+        log: request.log,
       });
     },
   );

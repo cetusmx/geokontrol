@@ -33,19 +33,16 @@ import {
   type StreamSessionReason,
 } from '@geokontrol/core';
 import {
-  closeTrip,
   mapTraccarEnvelope,
   normalizeAndStore,
-  recalculateVerdictsForPoint,
   resolveAlertManually,
   storeQuarantine,
 } from '@geokontrol/telemetry';
 import { withTransaction } from '../db.js';
-import { enqueueFuelRecalcForPoint } from '@geokontrol/fuel';
 import { peekSession } from '../auth/session.js';
-import { startTripAndWarn } from '../dispatch/start-trip.js';
 import type { OsrmClient } from '../routing/osrm-client.js';
 import { loadUnitJourney } from './journey.js';
+import { runTelemetryPostCommitEffects } from './post-commit.js';
 import {
   deriveDeviceStatus,
   loadAlertById,
@@ -459,83 +456,13 @@ export async function telemetryRoutes(
         else if (stored.outcome === 'duplicated') summary.duplicated += 1;
         else summary.quarantined += 1;
 
-        // El arranque se dispara **después** del commit: el punto ya está
-        // guardado y la transición del viaje abre la suya. Un fallo al
-        // arrancar no puede deshacer un punto confirmado; queda en el log y el
-        // siguiente punto de la unidad vuelve a intentarlo (`INV-3`).
-        if (stored.startTrip !== null) {
-          try {
-            await startTripAndWarn(options.pool, {
-              unitId: stored.startTrip.unitId,
-              occurredAt: stored.startTrip.occurredAt,
-              appTimezone: options.appTimezone,
-              // Un fallo del aviso no convierte en error el punto confirmado ni
-              // el arranque: solo queda registrado (E05-REQ-32, INV-3).
-              onWarnError: (error) =>
-                request.log.error(
-                  { err: error, unitId: stored.startTrip!.unitId },
-                  'telemetry start trip warning failed',
-                ),
-            });
-          } catch (error) {
-            request.log.error(
-              { err: error, unitId: stored.startTrip.unitId },
-              'telemetry start trip failed',
-            );
-          }
-        }
-
-        // El cierre automático también va después del commit y en su propia
-        // transacción: el punto que lo probó está confirmado y un fallo del
-        // cierre no puede perderlo. La recuperación horaria del worker vuelve a
-        // intentarlo con la misma evidencia (`E05-REQ-51`, `INV-5`).
-        if (stored.closeTrip !== null) {
-          const signal = stored.closeTrip;
-          try {
-            const closed = await withTransaction(options.pool, (client) =>
-              closeTrip(client, {
-                tripId: signal.tripId,
-                closedAt: signal.closedAt,
-                closeSource: 'automatico',
-              }),
-            );
-            if (!closed.closed) {
-              request.log.info(
-                { tripId: signal.tripId, reason: closed.skippedReason },
-                'telemetry automatic close skipped',
-              );
-            }
-          } catch (error) {
-            request.log.error(
-              { err: error, tripId: signal.tripId, unitId: signal.unitId },
-              'telemetry automatic close failed',
-            );
-          }
-        }
-
-        // Historia atrasada (`E05-REQ-58`, `INV-6`): un punto aceptado que cae
-        // dentro de un viaje cerrado y todavía no congelado recalcula su
-        // veredicto, sin reabrir el viaje y sin cortar la ingesta. Su fallo se
-        // registra y no cambia la respuesta del push.
-        if (stored.outcome === 'accepted' && stored.unitId !== null && mapped.kind === 'event') {
-          try {
-            await withTransaction(options.pool, async (client) => {
-              await recalculateVerdictsForPoint(client, {
-                unitId: stored.unitId!,
-                originTime: mapped.event.originTime,
-              });
-              await enqueueFuelRecalcForPoint(client, {
-                unitId: stored.unitId!,
-                originTime: mapped.event.originTime,
-              });
-            });
-          } catch (error) {
-            request.log.warn(
-              { err: error, unitId: stored.unitId },
-              'telemetry verdict recalculation failed',
-            );
-          }
-        }
+        // Mismo helper post-commit que usa la sincronización móvil (`AD-86`).
+        await runTelemetryPostCommitEffects(options.pool, {
+          stored,
+          originTime: mapped.kind === 'event' ? mapped.event.originTime : null,
+          appTimezone: options.appTimezone,
+          log: request.log,
+        });
       }
 
       return summary;
