@@ -27,6 +27,11 @@ context:
   - docs/decisions/adr-cola-offline-movil-y-descarte-por-instruccion.md
   - docs/decisions/adr-stack-movil-expo-distribucion-interna-y-version-minima.md
   - infra/migrations/202612260001_mobile_devices.sql
+  - _bmad-output/initiative-geokontrol/tickets/epic-entrega-firmada/epic-entrega-firmada.md
+  - _bmad-output/initiative-geokontrol/ux-system-geokontrol/ux-system-geokontrol.md
+  - _bmad-output/initiative-geokontrol/tickets/epic-agrupacion-y-asignacion/arch-epic-agrupacion-y-asignacion/contract.yaml
+  - _bmad-output/initiative-geokontrol/tickets/epic-seguimiento-en-vivo/arch-epic-seguimiento-en-vivo/contract.yaml
+  - _bmad-output/initiative-geokontrol/tickets/epic-pedido-con-pin-verificado/arch-epic-pedido-con-pin-verificado/contract.yaml
   - infra/migrations/202612260005_mobile_single_phone_and_clock_audit.sql
 ---
 
@@ -34,7 +39,7 @@ context:
 
 ## Intent
 
-**Traces:** E03-REQ-01..E03-REQ-21, E03-REQ-92, INV-10, INV-14, INV-15, OKR-1
+**Traces:** E03-REQ-01, E03-REQ-02, E03-REQ-03, E03-REQ-04, E03-REQ-05, E03-REQ-06, E03-REQ-07, E03-REQ-08, E03-REQ-09, E03-REQ-10, E03-REQ-11, E03-REQ-12, E03-REQ-13, E03-REQ-14, E03-REQ-15, E03-REQ-16, E03-REQ-17, E03-REQ-18, E03-REQ-19, E03-REQ-20, E03-REQ-21, E03-REQ-92, INV-10, INV-14, INV-15, OKR-1
 
 **Problem:** No existe emparejamiento de teléfonos, credencial de dispositivo, hoja de ruta sin conexión ni la app móvil; sin esto el operador no puede recibir su viaje publicado ni conservar trabajo local al revocarse.
 

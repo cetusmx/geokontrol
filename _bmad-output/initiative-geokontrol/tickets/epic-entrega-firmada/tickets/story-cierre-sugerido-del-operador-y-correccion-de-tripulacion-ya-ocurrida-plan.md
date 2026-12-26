@@ -31,6 +31,10 @@ context:
   - infra/migrations/202612260001_mobile_devices.sql
   - infra/migrations/202612260003_close_signals.sql
   - infra/migrations/202612260004_crew_correction_audit.sql
+  - _bmad-output/initiative-geokontrol/tickets/epic-agrupacion-y-asignacion/arch-epic-agrupacion-y-asignacion/contract.yaml
+  - _bmad-output/initiative-geokontrol/tickets/epic-seguimiento-en-vivo/arch-epic-seguimiento-en-vivo/contract.yaml
+  - _bmad-output/initiative-geokontrol/tickets/epic-pedido-con-pin-verificado/arch-epic-pedido-con-pin-verificado/contract.yaml
+  - docs/decisions/adr-evento-de-entrega-append-only-y-evidencia-en-postgresql.md
   - infra/migrations/202612260005_mobile_single_phone_and_clock_audit.sql
 ---
 

@@ -28,6 +28,13 @@ context:
   - docs/decisions/adr-e03-sincronizacion-normalizador-e05-y-cierre-sugerido.md
   - infra/migrations/202612260002_delivery_evidence.sql
   - infra/migrations/202612260004_crew_correction_audit.sql
+  - _bmad-output/initiative-geokontrol/tickets/epic-entrega-firmada/epic-entrega-firmada.md
+  - _bmad-output/initiative-geokontrol/tickets/epic-entrega-firmada/ux-epic-entrega-firmada/mockups/entrega-movil.html
+  - _bmad-output/initiative-geokontrol/tickets/epic-agrupacion-y-asignacion/arch-epic-agrupacion-y-asignacion/contract.yaml
+  - _bmad-output/initiative-geokontrol/tickets/epic-seguimiento-en-vivo/arch-epic-seguimiento-en-vivo/contract.yaml
+  - _bmad-output/initiative-geokontrol/tickets/epic-pedido-con-pin-verificado/arch-epic-pedido-con-pin-verificado/contract.yaml
+  - _bmad-output/initiative-geokontrol/tickets/epic-combustible/arch-epic-combustible/contract.yaml
+  - _bmad-output/initiative-geokontrol/tickets/epic-planeado-contra-real/arch-epic-planeado-contra-real/contract.yaml
   - infra/migrations/202612260005_mobile_single_phone_and_clock_audit.sql
 ---
 
@@ -35,7 +42,7 @@ context:
 
 ## Intent
 
-**Traces:** E03-REQ-44, E03-REQ-75..E03-REQ-93, INV-8, INV-15, INV-16, OKR-1
+**Traces:** E03-REQ-44, E03-REQ-75, E03-REQ-76, E03-REQ-77, E03-REQ-78, E03-REQ-79, E03-REQ-80, E03-REQ-81, E03-REQ-82, E03-REQ-83, E03-REQ-84, E03-REQ-85, E03-REQ-86, E03-REQ-87, E03-REQ-88, E03-REQ-89, E03-REQ-90, E03-REQ-91, E03-REQ-92, E03-REQ-93, INV-8, INV-15, INV-16, OKR-1
 
 **Problem:** El supervisor aún no puede capturar en mostrador la entrega con fotografía obligatoria del documento firmado, y la evidencia web solo cubre campo: faltan foto autenticada, filtros por unidad, identidad de mostrador y la pantalla `/entregas/mostrador`.
 

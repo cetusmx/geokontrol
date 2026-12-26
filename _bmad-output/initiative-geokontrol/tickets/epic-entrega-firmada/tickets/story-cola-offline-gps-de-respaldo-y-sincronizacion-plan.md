@@ -26,6 +26,14 @@ context:
   - docs/decisions/adr-e03-sincronizacion-normalizador-e05-y-cierre-sugerido.md
   - infra/migrations/202612260001_mobile_devices.sql
   - infra/migrations/202612260002_delivery_evidence.sql
+  - _bmad-output/initiative-geokontrol/tickets/epic-entrega-firmada/epic-entrega-firmada.md
+  - _bmad-output/initiative-geokontrol/tickets/epic-entrega-firmada/ux-epic-entrega-firmada/mockups/telefonos-web.html
+  - _bmad-output/initiative-geokontrol/tickets/epic-agrupacion-y-asignacion/arch-epic-agrupacion-y-asignacion/contract.yaml
+  - _bmad-output/initiative-geokontrol/tickets/epic-seguimiento-en-vivo/arch-epic-seguimiento-en-vivo/contract.yaml
+  - _bmad-output/initiative-geokontrol/tickets/epic-combustible/arch-epic-combustible/contract.yaml
+  - _bmad-output/initiative-geokontrol/tickets/epic-planeado-contra-real/arch-epic-planeado-contra-real/contract.yaml
+  - docs/decisions/adr-evento-de-entrega-append-only-y-evidencia-en-postgresql.md
+  - docs/decisions/adr-stack-movil-expo-distribucion-interna-y-version-minima.md
   - infra/migrations/202612260005_mobile_single_phone_and_clock_audit.sql
 ---
 
@@ -33,7 +41,7 @@ context:
 
 ## Intent
 
-**Traces:** E03-REQ-46..66, E03-REQ-92, INV-1, INV-2, INV-6, INV-11, INV-13, INV-14, INV-15, INV-17, OKR-1
+**Traces:** E03-REQ-46, E03-REQ-47, E03-REQ-48, E03-REQ-49, E03-REQ-50, E03-REQ-51, E03-REQ-52, E03-REQ-53, E03-REQ-54, E03-REQ-55, E03-REQ-56, E03-REQ-57, E03-REQ-58, E03-REQ-59, E03-REQ-60, E03-REQ-61, E03-REQ-62, E03-REQ-63, E03-REQ-64, E03-REQ-65, E03-REQ-66, E03-REQ-92, INV-1, INV-2, INV-6, INV-11, INV-13, INV-14, INV-15, INV-17, OKR-1
 
 **Problem:** La sincronización móvil de E03-S2 solo cubre firmas y eventos; faltan los puntos GPS de respaldo con normalizador E05 y auditoría de reloj, los acuses de descarte, el reporte de cola y la cola offline completa con GPS, lotes, reintentos y avisos de almacenamiento en la app.
 

@@ -27,6 +27,11 @@ context:
   - docs/decisions/adr-e03-sincronizacion-normalizador-e05-y-cierre-sugerido.md
   - docs/decisions/adr-cola-offline-movil-y-descarte-por-instruccion.md
   - infra/migrations/202612260002_delivery_evidence.sql
+  - _bmad-output/initiative-geokontrol/tickets/epic-entrega-firmada/epic-entrega-firmada.md
+  - _bmad-output/initiative-geokontrol/tickets/epic-agrupacion-y-asignacion/arch-epic-agrupacion-y-asignacion/contract.yaml
+  - _bmad-output/initiative-geokontrol/tickets/epic-seguimiento-en-vivo/arch-epic-seguimiento-en-vivo/contract.yaml
+  - _bmad-output/initiative-geokontrol/tickets/epic-planeado-contra-real/arch-epic-planeado-contra-real/contract.yaml
+  - _bmad-output/initiative-geokontrol/tickets/epic-pedido-con-pin-verificado/arch-epic-pedido-con-pin-verificado/contract.yaml
   - infra/migrations/202612260005_mobile_single_phone_and_clock_audit.sql
 ---
 
@@ -34,7 +39,7 @@ context:
 
 ## Intent
 
-**Traces:** E03-REQ-22..E03-REQ-45, E03-REQ-92, INV-8, INV-15, INV-16, OKR-1
+**Traces:** E03-REQ-22, E03-REQ-23, E03-REQ-24, E03-REQ-25, E03-REQ-26, E03-REQ-27, E03-REQ-28, E03-REQ-29, E03-REQ-30, E03-REQ-31, E03-REQ-32, E03-REQ-33, E03-REQ-34, E03-REQ-35, E03-REQ-36, E03-REQ-37, E03-REQ-38, E03-REQ-39, E03-REQ-40, E03-REQ-41, E03-REQ-42, E03-REQ-43, E03-REQ-44, E03-REQ-45, E03-REQ-92, INV-8, INV-15, INV-16, OKR-1
 
 **Problem:** No existe captura de firma de campo, evento de entrega por pedido ni su sincronización idempotente; las entregas no dejan evidencia inmutable ni quedan disponibles como dato opcional para E08.
 

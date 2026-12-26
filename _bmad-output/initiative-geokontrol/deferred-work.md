@@ -461,87 +461,109 @@
 - source_plan: _bmad-output/initiative-geokontrol/tickets/epic-entrega-firmada/tickets/story-dispositivo-emparejado-y-hoja-de-ruta-sin-conexion-plan.md
   summary: E03-S1 deja para E03-S3 el envío de discardAcks y la sincronización completa por POST /api/v1/mobile/sync (eventos, puntos y GPS); la app ya aplica el descarte local hasta quantity y guarda los acuses en local_meta.pending_discard_acks.
   evidence: Fuera de alcance de E03-S1 según la historia y el contrato v1.1.0; la API de S1 expone emparejamiento, hoja de ruta, queue-status y administración de teléfonos, sin endpoint /mobile/sync, y la app deja la cola SQLite y el descarte listos para S3.
+  resolved: 2026-12-25 — entregado por E03-S3: `POST /api/v1/mobile/sync` procesa `discardAcks[]`, puntos y eventos, y la app sincroniza la cola completa con acuses; cubierto por `e03-cola-gps-s3.test.ts` y las pruebas móviles de S3.
 
 - source_plan: _bmad-output/initiative-geokontrol/tickets/epic-entrega-firmada/tickets/story-dispositivo-emparejado-y-hoja-de-ruta-sin-conexion-plan.md
   summary: Las rutas web /entregas (Evidencia) y /entregas/mostrador quedan como shell y guard por rol en E03-S1; su contenido operativo, imágenes autenticadas y captura en mostrador pertenecen a E03-S4.
   evidence: La historia E03-S1 solo exige dejar el shell, el guard y Teléfonos operativo; el contrato asigna Evidencia y Mostrador a E03-S4.
+  resolved: 2026-12-25 — entregado por E03-S4: `/entregas` (Evidencia) y `/entregas/mostrador` operativos con imágenes autenticadas, captura en mostrador y consulta por rol; cubierto por `e03-mostrador-evidencia-s4.test.ts` y pruebas web de S4.
 
 - source_plan: _bmad-output/initiative-geokontrol/tickets/epic-entrega-firmada/tickets/story-dispositivo-emparejado-y-hoja-de-ruta-sin-conexion-plan.md
   summary: La captura de firma/eventos de campo, la señal de cierre sugerido y la corrección de tripulación permanecen en E03-S2, E03-S5 y E03-S5 respectivamente; la app de S1 no captura entregas, GPS ni señal de cierre.
   evidence: Requisitos E03-REQ-22..45, 56..74 y 94..104 asignados por la historia a otras historias; en S1 solo se muestran hoja de ruta, estados de solo lectura, cola local y avisos de revocación/actualización.
+  resolved: 2026-12-25 — obsoleto como diferido: E03-S2 entregó captura de firma/eventos, E03-S3 el GPS de respaldo y la sincronización, y E03-S5 la señal de cierre sugerido y la corrección de tripulación; cada historia conserva su alcance declarado.
 
 - source_plan: `_bmad-output/initiative-geokontrol/tickets/epic-entrega-firmada/tickets/story-firma-en-campo-nota-de-faltantes-y-evento-por-pedido-plan.md`
   summary: E03-S2 implementa solo eventos/firmas de campo en `POST /api/v1/mobile/sync`; el procesamiento de `points[]`, `closeSignals[]` y `discardAcks[]`, el GPS de respaldo, la sincronización de cola completa, el temporizador de reintento con backoff y el reporte posterior de cola pertenecen a E03-S3. La app reintenta automáticamente al guardar con señal, al recuperar conectividad y al abrir con conexión, además del reintento manual.
   evidence: La historia E03-S2 delimita el endpoint a firmas/eventos y deja la cola offline operativa, puntos GPS y cierre sugerido para S3; el endpoint acepta los arreglos vacíos de S3/S5 y responde resultados vacíos para ellos sin procesarlos.
+  resolved: 2026-12-25 — entregado por E03-S3: `points[]`, `closeSignals[]`, `discardAcks[]`, GPS de respaldo, sincronización completa, temporizador con backoff y reporte de cola; la app reintenta al guardar, al recuperar conectividad, al abrir con conexión y de forma manual; cubierto por `e03-cola-gps-s3.test.ts` y `s3-gps-queue.test.tsx`.
 
 - source_plan: `_bmad-output/initiative-geokontrol/tickets/epic-entrega-firmada/tickets/story-firma-en-campo-nota-de-faltantes-y-evento-por-pedido-plan.md`
   summary: La evidencia web de campo de E03-S2 cubre tabla y detalle de solo lectura (incluida la ruta autenticada de imagen de firma y la lectura de `delivery_event_analysis_v`); la captura en mostrador, la subida/servicio de fotografía del documento, la UI completa de mostrador, el historial de correcciones de tripulación y la corrección de tripulación quedan para E03-S4/E03-S5.
   evidence: La historia asigna mostrador/foto/consulta completa a E03-S4 y corrección de tripulación a E03-S5; se adelantó la lectura y la imagen de firma porque la petición de la historia exige la evidencia de viaje/evento de campo para supervisor y dueño, sin implementar mostrador ni foto.
+  resolved: 2026-12-25 — entregado por E03-S4 (mostrador, foto y UI completa) y E03-S5 (historial y corrección de tripulación); la vista de campo de S2 se conserva y amplió en `/entregas`.
 
 - source_plan: `_bmad-output/initiative-geokontrol/tickets/epic-entrega-firmada/tickets/story-firma-en-campo-nota-de-faltantes-y-evento-por-pedido-plan.md`
   summary: Las migraciones `202612260002_delivery_evidence.sql` y `202612260005_mobile_single_phone_and_clock_audit.sql` ya cubren tablas, CHECK, triggers append-only, vista `delivery_event_analysis_v` y auditoría de reloj de E03-S2; no se añadió migración nueva ni se editó una aplicada. La compuerta FMC130/E08 y `builder.ts` de E08 permanecen sin cambios (`deliveryEvent: null`).
   evidence: Revisión de las migraciones existentes y ciclo abajo/arriba/abajo/arriba ejercitado por `prepareDatabase` en la suite de integración; la ruta positiva de E08-REQ-26 sigue diferida para adopción aditiva futura.
+  resolved: 2026-12-25 — las migraciones `202612260002`..`202612260005` cubren E03 sin editar aplicadas; la ruta positiva de `E08-REQ-26` sigue vigente en el ticket de backlog `story-adoptar-evidencia-de-e03-en-e08.md`, sin tocar la compuerta FMC130/E08.
 
 - source_plan: `_bmad-output/initiative-geokontrol/tickets/epic-entrega-firmada/tickets/story-firma-en-campo-nota-de-faltantes-y-evento-por-pedido-plan.md`
   summary: Diferidos no críticos de la revisión `bmad-review` de E03-S2: tras reiniciar la app, los pedidos ya sincronizados vuelven a mostrarse `Sin evento de entrega` porque el contrato no conserva historial completo en el teléfono (requiere proyección local o bandera en la hoja); el batch de más de 25 eventos o 10 firmas no se divide automáticamente y falta backoff temporal (E03-S3); los errores permanentes siguen sin flujo de resolución/descarte (E03-S3/S1); `SignaturePad` re-renderiza por cada movimiento táctil (optimización); y falta una prueba de montaje de `MobileApp` para el auto-sync en reconexión/arranque.
   evidence: `bmad-review` del 2026-12-25 sobre `2075925`; los parches críticos se aplicaron y verificaron, y estos puntos quedan documentados para las historias de cola offline/descarte o para endurecimiento posterior sin cambiar el contrato de E03-S2.
+  follow_up: 2026-12-25 — el procesamiento por lotes y el backoff quedaron entregados en E03-S3; la persistencia local de eventos sincronizados y `SignaturePad` pasan a `story-deuda-menor-de-e03-refactor-y-s2.md`; el montaje de `MobileApp` a `story-humo-android-real-y-montaje-movil-de-e03.md`; los errores permanentes a `story-salida-contractual-para-errores-permanentes-de-cola.md`.
 
 - source_plan: `_bmad-output/initiative-geokontrol/tickets/epic-entrega-firmada/tickets/story-cola-offline-gps-de-respaldo-y-sincronizacion-plan.md`
   summary: La prueba de humo en dispositivo Android real del servicio de ubicación en primer plano (notificación visible, cadencia 60/300 s con pantalla bloqueada, permisos denegados/revocados, detención al cerrar/cancelar el viaje y encolado sin red) queda como verificación operativa pendiente del builder; la suite local simula `expo-location`/`TaskManager` y SQLite con `node:sqlite`.
   evidence: Supuesto de la historia E03-S3 y `AD-93`; `apps/mobile` usa `expo-location` ~58.0.24 y `expo-task-manager` ~58.0.17 con plugin Android de servicio en primer plano, pero las pruebas unitarias no pueden validar la notificación ni la ejecución en segundo plano reales.
+  follow_up: 2026-12-25 — pendiente operativo en `story-humo-android-real-y-montaje-movil-de-e03.md`; incluye GPS en primer plano, backoff, cierre sugerido, cola sin red y conservación tras `426`.
 
 - source_plan: `_bmad-output/initiative-geokontrol/tickets/epic-entrega-firmada/tickets/story-cola-offline-gps-de-respaldo-y-sincronizacion-plan.md`
   summary: Añadir en una iteración posterior una prueba de montaje de `MobileApp` que ejercite con temporizador simulado el reintento automático con backoff y la activación/detención del controlador GPS al cambiar `tripState`; hoy se cubren por lógica pura/controlador y pruebas de `syncDeliveryQueue`, sin montar la pantalla completa.
   evidence: La lógica de backoff (`nextSyncBackoffDelayMs`), el controlador `GpsCaptureController` y la sincronización iterativa están cubiertos por pruebas unitarias y de componentes; el cableado de efectos de `MobileApp` con proveedor GPS inyectado no tiene aún prueba de montaje interactiva.
+  follow_up: 2026-12-25 — pendiente en `story-humo-android-real-y-montaje-movil-de-e03.md`.
 
 - source_plan: `_bmad-output/initiative-geokontrol/tickets/epic-entrega-firmada/tickets/story-cola-offline-gps-de-respaldo-y-sincronizacion-plan.md`
   summary: Persistir de forma autónoma los fixes GPS en la tarea headless de TaskManager (`geokontrol-gps-backup`) cuando Android recrea el proceso y el listener en memoria aún no está registrado; hoy el controlador detiene servicios huérfanos y reporta errores de tarea, pero un fix recibido antes de montar la app se ignora.
   evidence: Hallazgo adversarial de la revisión E03-S3 2026-12-25 (`apps/mobile/src/location/gpsTask.ts`); resolverlo exige abrir SQLite/SecureStore dentro del ejecutor de la tarea o persistir un buffer durable de fixes, lo que conviene validar con la prueba de humo en dispositivo Android real ya diferida.
+  follow_up: 2026-12-25 — pendiente en `story-humo-android-real-y-montaje-movil-de-e03.md`.
 
 - source_plan: `_bmad-output/initiative-geokontrol/tickets/epic-entrega-firmada/tickets/story-mostrador-uj-1a-y-consulta-de-evidencia-plan.md`
   summary: Agrupar «Pedidos cubiertos» por parada en /entregas/mostrador; el contrato v1.1.0 de CounterEligibleTrip.orders no incluye parada ni secuencia, por lo que la UI lista los pedidos con folio y estado actual.
   evidence: La historia pide casillas agrupadas por parada (E03-UJ-2 paso 2), pero `CounterEligibleOrder` solo expone orderId, erpFolio, orderStatus, hasEvent, eligible y reason; agrupar requiere ampliar el DTO/contrato o añadir stops al endpoint de elegibilidad. No bloquea la captura ni la asignación de eventos.
+  follow_up: 2026-12-25 — pendiente en `story-endurecer-mostrador-y-elegibles-de-e03.md`.
 
 - source_plan: `_bmad-output/initiative-geokontrol/tickets/epic-entrega-firmada/tickets/story-mostrador-uj-1a-y-consulta-de-evidencia-plan.md`
   summary: Adoptar de forma aditiva en E08 la referencia de evidencia de E03 (`evidenceReference` / `DeliveryEventForAnalysis`) y dejar de escribir `deliveryEvent=null` en `apps/api/src/analysis/builder.ts`.
   evidence: E03-S4 expone el evento de mostrador y campo en `delivery_event_analysis_v` y en `DeliveryEventForAnalysis` con `occurredAt`, canal, tipo y referencia `firma:<id>|foto:<id>`, pero la historia prohíbe tocar E08 y `builder.ts` sigue con `deliveryEvent=null`; la adopción es un cambio posterior de E08 sin tocar la compuerta FMC130.
+  follow_up: 2026-12-25 — pendiente en `story-adoptar-evidencia-de-e03-en-e08.md`, cuando se aborde el endurecimiento de E08 y sin tocar la compuerta FMC130/E08.
 
 - source_plan: `_bmad-output/initiative-geokontrol/tickets/epic-entrega-firmada/tickets/story-mostrador-uj-1a-y-consulta-de-evidencia-plan.md`
   summary: Limpieza/retención de fotografías de mostrador huérfanas: `POST /counter/photos` inserta en una tabla inmutable antes de `POST /counter` y una captura fallida o abandonada deja un BYTEA sin borrado posible.
   evidence: El contrato mantiene la foto separada de la captura, sin endpoint de borrado, y los triggers impiden DELETE; se difiere una política de estado pendiente/expiración o limpieza controlada sin cambiar la inmutabilidad de la evidencia referenciada.
+  follow_up: 2026-12-25 — pendiente en `story-endurecer-mostrador-y-elegibles-de-e03.md`.
 
 - source_plan: `_bmad-output/initiative-geokontrol/tickets/epic-entrega-firmada/tickets/story-mostrador-uj-1a-y-consulta-de-evidencia-plan.md`
   summary: Endurecer la política de reutilización de la misma imagen por SHA-256 y la idempotencia de `POST /counter` ante respuesta perdida.
   evidence: El contrato v1.1.0 prohíbe reutilizar una `photoId` ya referenciada y permite reintentar el mismo `photoId` si la captura falló, pero no define unicidad por huella ni clave de idempotencia; el cliente puede subir los mismos bytes como nueva foto tras un fallo de respuesta y la UI ya obliga a elegir otro archivo tras `DELIVERY_PHOTO_ALREADY_USED`.
+  follow_up: 2026-12-25 — pendiente en `story-endurecer-mostrador-y-elegibles-de-e03.md`.
 
 - source_plan: `_bmad-output/initiative-geokontrol/tickets/epic-entrega-firmada/tickets/story-mostrador-uj-1a-y-consulta-de-evidencia-plan.md`
   summary: Acotar y paginar `GET /api/v1/deliveries/counter/eligible-trips` y añadir cliente/referencia por pedido a `CounterEligibleOrder`.
   evidence: El contrato v1.1.0 no define ventana de fechas, límite ni cursor para elegibles, y `CounterEligibleOrder` solo trae folio, estado, `hasEvent`, `eligible` y motivo; la selectora y la agrupación por parada quedan limitadas por el contrato actual.
+  follow_up: 2026-12-25 — pendiente en `story-endurecer-mostrador-y-elegibles-de-e03.md`.
 
 - source_plan: `_bmad-output/initiative-geokontrol/tickets/epic-entrega-firmada/tickets/story-mostrador-uj-1a-y-consulta-de-evidencia-plan.md`
   summary: Serializar de forma total un veredicto insertado o una cancelación concurrente con la captura en mostrador y optimizar las lecturas/inserciones por lote.
   evidence: Los `FOR SHARE` sobre `trips`, `trip_verdicts` y `orders` serializan filas existentes y la prueba de congelamiento concurrente pasa, pero una inserción concurrente de `trip_verdicts` o de cancelación de parada sin bloqueo de la fila del viaje requeriría constraint trigger o acuerdo con E05/E02; el bucle por pedido mantiene 2N+1 viajes a BD dentro de la transacción.
+  follow_up: 2026-12-25 — pendiente en `story-endurecer-mostrador-y-elegibles-de-e03.md`.
 
 - source_plan: `_bmad-output/initiative-geokontrol/tickets/epic-entrega-firmada/tickets/story-mostrador-uj-1a-y-consulta-de-evidencia-plan.md`
   summary: Endurecer validación estructural de imágenes (más allá de la firma mágica), añadir timeout/abort a subida y captura, servir fotos con blob URL/thumbnails y refrescar elegibles tras rechazos 409.
   evidence: El contrato exige firma mágica JPEG/PNG/WebP, que la implementación ya valida, pero no decode de dimensiones/chunks ni límites de espera; la caché por `photoId` evita descargas repetidas y el resto son endurecimientos de UX/rendimiento no bloqueantes.
+  follow_up: 2026-12-25 — pendiente en `story-endurecer-mostrador-y-elegibles-de-e03.md`.
 
 - source_plan: `_bmad-output/initiative-geokontrol/tickets/epic-entrega-firmada/tickets/story-cierre-sugerido-del-operador-y-correccion-de-tripulacion-ya-ocurrida-plan.md`
   summary: Prueba de humo en dispositivo Android real de la acción de cierre sugerido (confirmación en línea, encolado sin red, sincronización y resultado) y de la conservación de cola/hoja tras `426 APP_UPDATE_REQUIRED`; la suite local cubre el componente, la lógica de cola y `syncDeliveryQueue` con SQLite encapsulado.
   evidence: El contrato exige operación real sin señal y confirmación explícita que no cierra el viaje; las pruebas de `apps/mobile` no pueden validar el binario Android, la red física ni el evento de actualización en tienda.
+  follow_up: 2026-12-25 — pendiente en `story-humo-android-real-y-montaje-movil-de-e03.md`.
 
 - source_plan: `_bmad-output/initiative-geokontrol/tickets/epic-entrega-firmada/tickets/story-cierre-sugerido-del-operador-y-correccion-de-tripulacion-ya-ocurrida-plan.md`
   summary: Añadir una prueba de montaje de `MobileApp` que ejercite el flujo completo de cierre sugerido (guardar en cola, refrescar contadores, sincronizar y mostrar el resultado terminal desde `local_meta` en hoja y cola).
   evidence: Hoy se prueban por separado `enqueueCloseSignalLocally`, `syncDeliveryQueue`, `CloseSignalPanel` y `RouteSheetScreen`; el cableado de estado de `MobileApp` con `refreshLocal`/`runSync` no tiene montaje interactivo, igual que el montaje general ya diferido para E03-S3.
+  follow_up: 2026-12-25 — pendiente en `story-humo-android-real-y-montaje-movil-de-e03.md`.
 
 - source_plan: `_bmad-output/initiative-geokontrol/tickets/epic-entrega-firmada/tickets/story-cierre-sugerido-del-operador-y-correccion-de-tripulacion-ya-ocurrida-plan.md`
   summary: Definir con producto una salida para una señal de cierre sugerido con error permanente (`CLOSE_SIGNAL_TIME_IN_FUTURE`, `SYNC_ITEM_ID_CONFLICT` o payload local inválido) que hoy se conserva en cola y solo ofrece `Reintentar` con el mismo id/hora, sin forma contractual de reemplazarla sin descarte del supervisor.
   evidence: Revisión E03-S5 2026-12-25; el contrato prohíbe descarte silencioso en la app y solo modela `Reintentar`, pero un error permanente de reloj no se resuelve reintentando el mismo `capturedAt`.
+  follow_up: 2026-12-25 — pendiente en `story-salida-contractual-para-errores-permanentes-de-cola.md`.
 
 - source_plan: `_bmad-output/initiative-geokontrol/tickets/epic-entrega-firmada/tickets/story-cierre-sugerido-del-operador-y-correccion-de-tripulacion-ya-ocurrida-plan.md`
   summary: Si arquitectura endurece el contrato v1.1.0 de la señal, alinear la prueba de corralón con la compuerta completa de regreso de E05 (salida posterior a `started_at` y anclaje temporal del viaje); la implementación actual sigue literalmente las validaciones listadas en `contract.yaml` (ventana, radio, `classifyPreferred` y `closeGateAt`).
   evidence: Revisión adversarial E03-S5 2026-12-25; `close_signal_processing.validations` no exige salida del corralón ni cota inferior distinta de la ventana, y el mandato de la historia prohíbe tocar reglas de E05.
+  follow_up: 2026-12-25 — pendiente en `story-decisiones-de-costura-e03-e05-e02.md`.
 
 - source_plan: `_bmad-output/initiative-geokontrol/tickets/epic-entrega-firmada/tickets/story-cierre-sugerido-del-operador-y-correccion-de-tripulacion-ya-ocurrida-plan.md`
   summary: Evaluar si la corrección de tripulación debe ser no-op cuando operador, ayudantes y motivo no cambian; hoy cada `PATCH /crew` válido inserta un `crew_corrected` append-only con `previous` y `next` idénticos.
   evidence: Revisión adversarial E03-S5 2026-12-25; el contrato pide registrar cada corrección con autor/hora/valores, pero no define un rechazo o no-op explícito para envíos sin cambio real.
+  follow_up: 2026-12-25 — pendiente en `story-decisiones-de-costura-e03-e05-e02.md`.
