@@ -3,7 +3,7 @@ title: 'Decisiones de costura E03/E05/E02: cierre sugerido y corrección de trip
 type: feature
 ticket: 'story-decisiones-de-costura-e03-e05-e02'
 created: '2026-12-26'
-status: built
+status: done
 baseline_revision: '9246f51a904c9d2a15c1f7db2229b26c64659dd6'
 route: full
 route_source: auto
