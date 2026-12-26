@@ -20,9 +20,11 @@ import {
   deliveryPhotoTooLargeError,
   deliveryPhotoUnsupportedTypeError,
   deliveryPhotoInvalidError,
+  inspectDeliveryPhotoStructure,
   isDeliveryPhotoMediaType,
   validateDeliveryPhoto,
 } from '../src/deliveries/photo.js';
+import { makeJpeg, makePng, makeWebp } from './support/delivery-photos.js';
 
 const UUID7 = '01950000-0000-7000-8000-000000000001';
 const UUID4 = '550e8400-e29b-41d4-a716-446655440000';
@@ -189,14 +191,19 @@ describe('E03-S2 API delivery core', () => {
 });
 
 describe('E03-S4 API delivery photo and counter core', () => {
-  const jpeg = Buffer.from([0xff, 0xd8, 0xff, 0xe0, 0x00, 0x10]);
-  const png = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00]);
-  const webp = Buffer.concat([
-    Buffer.from('RIFF', 'ascii'),
-    Buffer.from([0x24, 0x00, 0x00, 0x00]),
-    Buffer.from('WEBP', 'ascii'),
-    Buffer.from([0x56, 0x50, 0x38, 0x20]),
-  ]);
+  const jpeg = makeJpeg({ width: 32, height: 24 });
+  const png = makePng({ width: 32, height: 24 });
+  const webp = makeWebp({ width: 32, height: 24 });
+
+  function expectInvalid(type: string, content: Buffer) {
+    let caught: unknown;
+    try {
+      validateDeliveryPhoto(type, Buffer.from(content));
+    } catch (err) {
+      caught = err;
+    }
+    expect(caught).toMatchObject({ statusCode: 400, code: ERROR_CODES.DELIVERY_PHOTO_INVALID });
+  }
 
   it('validates magic bytes, declared type, limit and sha256', () => {
     expect(isDeliveryPhotoMediaType('image/jpeg')).toBe(true);
@@ -210,13 +217,7 @@ describe('E03-S4 API delivery photo and counter core', () => {
       ['image/webp', jpeg],
       ['image/jpeg', Buffer.alloc(0)],
     ] as const) {
-      let caught: unknown;
-      try {
-        validateDeliveryPhoto(type, Buffer.from(content));
-      } catch (err) {
-        caught = err;
-      }
-      expect(caught).toMatchObject({ statusCode: 400, code: ERROR_CODES.DELIVERY_PHOTO_INVALID });
+      expectInvalid(type, content);
     }
     expect(deliveryPhotoInvalidError().code).toBe(ERROR_CODES.DELIVERY_PHOTO_INVALID);
     expect(deliveryPhotoTooLargeError()).toMatchObject({
@@ -229,10 +230,10 @@ describe('E03-S4 API delivery photo and counter core', () => {
     });
     expect(() => validateDeliveryPhoto('image/gif', jpeg)).toThrow();
     expect(() => validateDeliveryPhoto('image/jpeg', jpeg, 5)).toThrow();
-    const atLimit = Buffer.alloc(DELIVERY_PHOTO_MAX_BYTES, 0x00);
-    atLimit[0] = 0xff;
-    atLimit[1] = 0xd8;
-    atLimit[2] = 0xff;
+    const atLimit = Buffer.concat([
+      jpeg,
+      Buffer.alloc(DELIVERY_PHOTO_MAX_BYTES - jpeg.length, 0x00),
+    ]);
     expect(() => validateDeliveryPhoto('image/jpeg', atLimit)).not.toThrow();
     const overLimit = Buffer.concat([atLimit, Buffer.from([0x00])]);
     expect(() => validateDeliveryPhoto('image/jpeg', overLimit)).toThrow();
@@ -240,6 +241,70 @@ describe('E03-S4 API delivery photo and counter core', () => {
     expect(digest).toMatch(/^[0-9a-f]{64}$/);
     expect(deliveryPhotoSha256Hex(jpeg)).toBe(digest);
     expect(digest.length).toBe(64);
+  });
+
+  it('parses structural dimensions and boundaries for JPEG, PNG and WebP', () => {
+    expect(inspectDeliveryPhotoStructure('image/jpeg', jpeg)).toEqual({ width: 32, height: 24 });
+    expect(inspectDeliveryPhotoStructure('image/png', png)).toEqual({ width: 32, height: 24 });
+    expect(inspectDeliveryPhotoStructure('image/webp', webp)).toEqual({ width: 32, height: 24 });
+    expect(
+      inspectDeliveryPhotoStructure('image/webp', makeWebp({ width: 40, height: 30, format: 'VP8L' })),
+    ).toEqual({ width: 40, height: 30 });
+    expect(
+      inspectDeliveryPhotoStructure('image/webp', makeWebp({ width: 50, height: 20, format: 'VP8X' })),
+    ).toEqual({ width: 50, height: 20 });
+    expect(
+      inspectDeliveryPhotoStructure('image/jpeg', makeJpeg({ width: 12000, height: 8333 })),
+    ).toEqual({ width: 12000, height: 8333 });
+    expect(
+      inspectDeliveryPhotoStructure('image/png', makePng({ width: 12000, height: 1 })),
+    ).toEqual({ width: 12000, height: 1 });
+  });
+
+  it('rejects structurally invalid JPEG, PNG and WebP images beyond magic bytes', () => {
+    const missingEoi = makeJpeg();
+    expectInvalid('image/jpeg', missingEoi.subarray(0, missingEoi.length - 2));
+    expectInvalid(
+      'image/jpeg',
+      Buffer.from([0xff, 0xd8, 0xff, 0xc0, 0x00, 0x20, 0x08]),
+    );
+    expectInvalid('image/jpeg', makeJpeg({ width: 12001, height: 10 }));
+    expectInvalid('image/jpeg', makeJpeg({ width: 1000, height: 12001 }));
+    expectInvalid('image/jpeg', makeJpeg({ width: 12000, height: 10000 }));
+    expectInvalid('image/jpeg', makeJpeg({ width: 0, height: 10 }));
+
+    const badCrc = Buffer.from(makePng());
+    badCrc[badCrc.length - 1] = badCrc[badCrc.length - 1]! ^ 0xff;
+    expectInvalid('image/png', badCrc);
+    expectInvalid('image/png', makePng().subarray(0, makePng().length - 12));
+    expectInvalid('image/png', Buffer.concat([makePng(), Buffer.from([0x00])]));
+    expectInvalid('image/png', makePng({ width: 12001, height: 10 }));
+    expectInvalid('image/png', makePng({ width: 10000, height: 10001 }));
+
+    const riffMismatch = Buffer.from(makeWebp());
+    riffMismatch.writeUInt32LE(riffMismatch.readUInt32LE(4) + 1, 4);
+    expectInvalid('image/webp', riffMismatch);
+    expectInvalid('image/webp', makeWebp().subarray(0, makeWebp().length - 2));
+    const badVp8 = Buffer.from(makeWebp());
+    badVp8[12 + 8 + 3] = 0x00;
+    expectInvalid('image/webp', badVp8);
+    expectInvalid('image/webp', makeWebp({ width: 0, height: 10 }));
+    expectInvalid('image/webp', makeWebp({ width: 12000, height: 10000 }));
+    const noDimsBody = Buffer.concat([
+      Buffer.from('WEBP', 'latin1'),
+      Buffer.from('JUNK', 'latin1'),
+      Buffer.from([0x02, 0x00, 0x00, 0x00, 0x01, 0x02]),
+    ]);
+    const noDimsHeader = Buffer.alloc(8);
+    noDimsHeader.write('RIFF', 0, 4, 'latin1');
+    noDimsHeader.writeUInt32LE(noDimsBody.length, 4);
+    expectInvalid('image/webp', Buffer.concat([noDimsHeader, noDimsBody]));
+    const badVp8l = Buffer.from(makeWebp({ format: 'VP8L' }));
+    badVp8l[12 + 8] = 0x00;
+    expectInvalid('image/webp', badVp8l);
+    const badVp8x = makeWebp({ format: 'VP8X', width: 10, height: 10 });
+    const truncatedVp8x = badVp8x.subarray(0, badVp8x.length - 4);
+    expectInvalid('image/webp', truncatedVp8x);
   });
 
   it('generates server UUIDv7 values for counter events', () => {

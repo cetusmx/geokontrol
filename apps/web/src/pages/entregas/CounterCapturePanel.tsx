@@ -14,6 +14,26 @@ import { formatDateTime } from '../../lib/datetime.js';
 
 const ACCEPTED_PHOTO_TYPES = 'image/jpeg,image/png,image/webp';
 
+function newRequestId(): string {
+  if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
+    return crypto.randomUUID();
+  }
+  return 'xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx'.replace(/[xy]/g, (char) => {
+    const random = Math.floor(Math.random() * 16);
+    const value = char === 'x' ? random : (random & 0x3) | 0x8;
+    return value.toString(16);
+  });
+}
+
+function isTimeoutError(err: unknown): boolean {
+  return (
+    typeof err === 'object' &&
+    err !== null &&
+    'name' in err &&
+    (err as { name?: unknown }).name === 'TimeoutError'
+  );
+}
+
 function tripOptionLabel(item: CounterEligibleTrip): string {
   const { trip } = item;
   const verdictText =
@@ -44,10 +64,14 @@ export function CounterCapturePanel() {
 
   const [eligible, setEligible] = useState<CounterEligibleTripsResponse | null>(null);
   const [loading, setLoading] = useState(true);
+  const [loadingMore, setLoadingMore] = useState(false);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [forbidden, setForbidden] = useState(false);
   const [refreshKey, setRefreshKey] = useState(0);
   const [ineligibleReason, setIneligibleReason] = useState<string | null>(null);
+  const [fromDate, setFromDate] = useState('');
+  const [toDate, setToDate] = useState('');
+  const [appliedWindow, setAppliedWindow] = useState<{ from?: string; to?: string }>({});
 
   const [selectedTripId, setSelectedTripId] = useState('');
   const [selectedOrderIds, setSelectedOrderIds] = useState<string[]>([]);
@@ -67,33 +91,68 @@ export function CounterCapturePanel() {
   const checkedRequestedRef = useRef<string | null>(null);
   const fileReadTokenRef = useRef(0);
   const saveInFlightRef = useRef(false);
+  const captureRequestIdRef = useRef<string | null>(null);
 
-  const loadEligible = useCallback(async (signal?: AbortSignal) => {
-    const requestId = ++eligibleRequestIdRef.current;
-    setLoading(true);
-    setLoadError(null);
-    setForbidden(false);
-    try {
-      const response = await api.listCounterEligibleTrips({ signal });
-      if (requestId !== eligibleRequestIdRef.current) return;
-      setEligible(response);
-      setSelectedTripId((current) =>
-        current && response.items.some((item) => item.trip.tripId === current) ? current : '',
-      );
-    } catch (err) {
-      if (requestId !== eligibleRequestIdRef.current) return;
-      if (err instanceof DOMException && err.name === 'AbortError') return;
-      if (err instanceof ApiError && (err.status === 403 || err.code === ERROR_CODES.FORBIDDEN)) {
-        setForbidden(true);
+  const loadEligible = useCallback(
+    async (signal?: AbortSignal, options?: { append?: boolean; cursor?: string }) => {
+      const requestId = ++eligibleRequestIdRef.current;
+      if (options?.append) {
+        setLoadingMore(true);
       } else {
-        setLoadError(
-          formatApiError(err, 'No se pudieron cargar los viajes elegibles para mostrador.'),
-        );
+        setLoading(true);
+        setLoadError(null);
+        setForbidden(false);
       }
-    } finally {
-      if (requestId === eligibleRequestIdRef.current) setLoading(false);
-    }
-  }, []);
+      try {
+        const response = await api.listCounterEligibleTrips(
+          {
+            from: appliedWindow.from,
+            to: appliedWindow.to,
+            cursor: options?.cursor,
+          },
+          { signal },
+        );
+        if (requestId !== eligibleRequestIdRef.current) return;
+        if (options?.append) {
+          setEligible((previous) =>
+            previous
+              ? {
+                  items: [...previous.items, ...response.items],
+                  counts: response.counts,
+                  nextCursor: response.nextCursor,
+                  serverTime: response.serverTime,
+                }
+              : response,
+          );
+        } else {
+          setEligible(response);
+          setSelectedTripId((current) =>
+            current && response.items.some((item) => item.trip.tripId === current) ? current : '',
+          );
+        }
+      } catch (err) {
+        if (requestId !== eligibleRequestIdRef.current) return;
+        if (err instanceof DOMException && err.name === 'AbortError') return;
+        if (isTimeoutError(err)) {
+          setLoadError('La carga de viajes elegibles excedió el tiempo límite.');
+          return;
+        }
+        if (err instanceof ApiError && (err.status === 403 || err.code === ERROR_CODES.FORBIDDEN)) {
+          setForbidden(true);
+        } else {
+          setLoadError(
+            formatApiError(err, 'No se pudieron cargar los viajes elegibles para mostrador.'),
+          );
+        }
+      } finally {
+        if (requestId === eligibleRequestIdRef.current) {
+          setLoading(false);
+          setLoadingMore(false);
+        }
+      }
+    },
+    [appliedWindow],
+  );
 
   useEffect(() => {
     const controller = new AbortController();
@@ -152,6 +211,43 @@ export function CounterCapturePanel() {
     (item) => item.trip.tripId === selectedTripId,
   ) ?? null;
 
+  const groupedOrders = (() => {
+    if (!selectedTrip) return [];
+    const groups = new Map<
+      string,
+      {
+        tripStopId: string;
+        sequence: number;
+        label: string | null;
+        orders: CounterEligibleOrder[];
+      }
+    >();
+    for (const order of selectedTrip.orders) {
+      let group = groups.get(order.tripStopId);
+      if (!group) {
+        group = {
+          tripStopId: order.tripStopId,
+          sequence: order.stopSequence,
+          label: order.stopLabel,
+          orders: [],
+        };
+        groups.set(order.tripStopId, group);
+      }
+      group.orders.push(order);
+    }
+    return [...groups.values()].sort(
+      (left, right) =>
+        left.sequence - right.sequence || left.tripStopId.localeCompare(right.tripStopId),
+    );
+  })();
+
+  const applyWindow = () => {
+    setAppliedWindow({
+      from: fromDate.trim() || undefined,
+      to: toDate.trim() || undefined,
+    });
+  };
+
   const clearTripParam = () => {
     setSelectedTripId('');
     setIneligibleReason(null);
@@ -162,6 +258,7 @@ export function CounterCapturePanel() {
   };
 
   const handleTripChange = (nextTripId: string) => {
+    captureRequestIdRef.current = null;
     setSelectedTripId(nextTripId);
     setIneligibleReason(null);
     const next = new URLSearchParams(searchParams);
@@ -182,6 +279,7 @@ export function CounterCapturePanel() {
   const handleFileChange = (event: ChangeEvent<HTMLInputElement>) => {
     const file = event.target.files?.[0] ?? null;
     if (!file) return;
+    captureRequestIdRef.current = null;
     fileReadTokenRef.current += 1;
     const token = fileReadTokenRef.current;
     setPhotoFile(file);
@@ -207,6 +305,7 @@ export function CounterCapturePanel() {
   };
 
   const toggleOrder = (orderId: string) => {
+    captureRequestIdRef.current = null;
     setSelectedOrderIds((current) =>
       current.includes(orderId)
         ? current.filter((id) => id !== orderId)
@@ -242,9 +341,10 @@ export function CounterCapturePanel() {
             setForbidden(true);
             return;
           }
-          setPhotoError(
-            `No se subió la foto: ${formatApiError(err, 'no se pudo subir la fotografía.')}`,
-          );
+          const detail = isTimeoutError(err)
+            ? 'el tiempo de espera se agotó; revisa la conexión y reintenta.'
+            : formatApiError(err, 'no se pudo subir la fotografía.');
+          setPhotoError(`No se subió la foto: ${detail}`);
           return;
         } finally {
           setUploading(false);
@@ -252,7 +352,9 @@ export function CounterCapturePanel() {
       }
       setBusy(true);
       try {
+        if (!captureRequestIdRef.current) captureRequestIdRef.current = newRequestId();
         const response: CounterCaptureResponse = await api.createCounterCapture({
+          requestId: captureRequestIdRef.current,
           tripId: selectedTripId,
           orderIds: selectedOrderIds,
           photoId,
@@ -268,6 +370,7 @@ export function CounterCapturePanel() {
         setOkMessage(
           `Entrega en mostrador registrada para ${response.events.length} pedidos: ${folios} · canal mostrador · tipo foto_documento · autor ${user?.username ?? 'supervisor'} · ${formatDateTime(occurredAt)}. El evento quedó inmutable y no cambió el estado de los pedidos ni la ruta.`,
         );
+        captureRequestIdRef.current = null;
         setSelectedOrderIds([]);
         setPhotoFile(null);
         setPreviewUrl(null);
@@ -281,11 +384,33 @@ export function CounterCapturePanel() {
           setForbidden(true);
           return;
         }
-        if (err instanceof ApiError && err.code === ERROR_CODES.DELIVERY_PHOTO_NOT_FOUND) {
+        const photoAlreadyUsed =
+          err instanceof ApiError && err.code === ERROR_CODES.DELIVERY_PHOTO_ALREADY_USED;
+        if (
+          err instanceof ApiError &&
+          (err.code === ERROR_CODES.DELIVERY_PHOTO_NOT_FOUND ||
+            err.code === ERROR_CODES.DELIVERY_PHOTO_EXPIRED)
+        ) {
           setUploadedPhotoId(null);
         }
+        if (photoAlreadyUsed) {
+          captureRequestIdRef.current = null;
+          setUploadedPhotoId(null);
+          setPhotoFile(null);
+          setPreviewUrl(null);
+          setPhotoError(null);
+          setPhotoInputKey((value) => value + 1);
+        }
+        if (err instanceof ApiError && err.status === 409) {
+          setRefreshKey((value) => value + 1);
+        }
+        const detail = isTimeoutError(err)
+          ? 'el tiempo de espera se agotó; revisa la conexión y reintenta.'
+          : formatApiError(err, 'intenta de nuevo.');
         setSaveError(
-          `No se guardó la entrega en mostrador: ${formatApiError(err, 'intenta de nuevo.')}`,
+          photoAlreadyUsed
+            ? `No se guardó la entrega en mostrador: ${detail} Elige otra fotografía.`
+            : `No se guardó la entrega en mostrador: ${detail}`,
         );
       } finally {
         setBusy(false);
@@ -325,9 +450,52 @@ export function CounterCapturePanel() {
         <div className="mt-3 rounded-[8px] border border-[var(--border)] bg-[var(--surface)] p-3 text-[12.5px] text-[var(--ink)]">
           La evidencia queda con canal mostrador y tipo foto_documento, con tu usuario de sesión y
           la hora del servidor. Un evento por pedido cubierto; la misma foto puede respaldar varios
-          pedidos del viaje. No se piden por separado nombre, rol/nota ni nota de faltantes: ya
+          pedidos de la captura. No se piden por separado nombre, rol/nota ni nota de faltantes: ya
           están en el documento firmado. No se acepta fecha retroactiva y el evento guardado es
           inmutable.
+        </div>
+        <div className="mt-3 flex flex-wrap items-end gap-2 rounded-[8px] border border-[var(--border)] bg-[var(--surface)] p-3">
+          <label
+            htmlFor="counter-window-from"
+            className="flex flex-col gap-1 text-[12px] font-semibold text-[var(--ink)]"
+          >
+            Ventana desde
+            <input
+              id="counter-window-from"
+              type="date"
+              value={fromDate}
+              disabled={loading}
+              onChange={(event) => setFromDate(event.target.value)}
+              className="gk-focus h-8 rounded-[8px] border border-[var(--border)] bg-[var(--card)] px-2 text-[12.5px] font-normal tabular-nums"
+            />
+          </label>
+          <label
+            htmlFor="counter-window-to"
+            className="flex flex-col gap-1 text-[12px] font-semibold text-[var(--ink)]"
+          >
+            Ventana hasta
+            <input
+              id="counter-window-to"
+              type="date"
+              value={toDate}
+              disabled={loading}
+              onChange={(event) => setToDate(event.target.value)}
+              className="gk-focus h-8 rounded-[8px] border border-[var(--border)] bg-[var(--card)] px-2 text-[12.5px] font-normal tabular-nums"
+            />
+          </label>
+          <button
+            type="button"
+            disabled={loading}
+            onClick={applyWindow}
+            className="gk-focus h-8 rounded-[8px] border border-[var(--border)] bg-[var(--card)] px-3 text-[12px] font-semibold text-[var(--ink)] disabled:opacity-50"
+          >
+            Aplicar ventana
+          </button>
+          <span className="text-[11.5px] text-[var(--ink-muted)]">
+            {eligible
+              ? `${eligible.counts.total} viajes elegibles en la ventana`
+              : 'Últimos 7 días si dejas la ventana vacía; máximo 31 días.'}
+          </span>
         </div>
       </section>
 
@@ -439,6 +607,21 @@ export function CounterCapturePanel() {
                     veredicto se congela o el viaje se cancela, la captura se rechaza con error
                     explícito.
                   </span>
+                  {eligible.nextCursor && (
+                    <button
+                      type="button"
+                      disabled={loadingMore}
+                      onClick={() =>
+                        void loadEligible(undefined, {
+                          append: true,
+                          cursor: eligible.nextCursor ?? undefined,
+                        })
+                      }
+                      className="gk-focus h-8 self-start rounded-[8px] border border-[var(--border)] bg-[var(--card)] px-2.5 text-[12px] font-semibold text-[var(--ink)] disabled:opacity-50"
+                    >
+                      {loadingMore ? 'Cargando más viajes…' : 'Cargar más viajes'}
+                    </button>
+                  )}
                 </div>
 
                 {selectedTrip && (
@@ -463,39 +646,51 @@ export function CounterCapturePanel() {
                       Este viaje no tiene pedidos en paradas de entrega.
                     </div>
                   ) : (
-                    <div className="flex flex-col gap-1.5">
-                      {selectedTrip.orders.map((order) => {
-                        const reason = orderReasonText(order);
-                        const disabled = !order.eligible || busy || uploading;
-                        return (
-                          <label
-                            key={order.orderId}
-                            data-testid={`counter-order-${order.orderId}`}
-                            className={`flex items-start gap-2 rounded-[6px] border border-[var(--border)] p-2 ${
-                              disabled ? 'opacity-70' : ''
-                            }`}
-                          >
-                            <input
-                              type="checkbox"
-                              checked={selectedOrderIds.includes(order.orderId)}
-                              disabled={disabled}
-                              onChange={() => toggleOrder(order.orderId)}
-                              className="gk-focus mt-0.5"
-                            />
-                            <span className="flex flex-col text-[12.5px]">
-                              <span>
-                                <span className="font-mono font-semibold">{order.erpFolio}</span>
-                                {` · estado actual: ${order.orderStatus}`}
-                              </span>
-                              {reason && (
-                                <span className="text-[11.5px] text-[var(--danger-fg)]">
-                                  {reason}
+                    <div className="flex flex-col gap-2">
+                      {groupedOrders.map((group) => (
+                        <div
+                          key={group.tripStopId}
+                          data-testid={`counter-stop-${group.tripStopId}`}
+                          className="flex flex-col gap-1.5 rounded-[8px] border border-[var(--border)] bg-[var(--surface)] p-2"
+                        >
+                          <div className="text-[12px] font-bold text-[var(--ink)]">
+                            {`Parada ${group.sequence}${group.label ? ` · ${group.label}` : ''}`}
+                          </div>
+                          {group.orders.map((order) => {
+                            const reason = orderReasonText(order);
+                            const disabled = !order.eligible || busy || uploading;
+                            return (
+                              <label
+                                key={order.orderId}
+                                data-testid={`counter-order-${order.orderId}`}
+                                className={`flex items-start gap-2 rounded-[6px] border border-[var(--border)] bg-[var(--card)] p-2 ${
+                                  disabled ? 'opacity-70' : ''
+                                }`}
+                              >
+                                <input
+                                  type="checkbox"
+                                  checked={selectedOrderIds.includes(order.orderId)}
+                                  disabled={disabled}
+                                  onChange={() => toggleOrder(order.orderId)}
+                                  className="gk-focus mt-0.5"
+                                />
+                                <span className="flex flex-col text-[12.5px]">
+                                  <span>
+                                    {`${order.customerName} · `}
+                                    <span className="font-mono font-semibold">{order.erpFolio}</span>
+                                    {` · estado actual: ${order.orderStatus}`}
+                                  </span>
+                                  {reason && (
+                                    <span className="text-[11.5px] text-[var(--danger-fg)]">
+                                      {reason}
+                                    </span>
+                                  )}
                                 </span>
-                              )}
-                            </span>
-                          </label>
-                        );
-                      })}
+                              </label>
+                            );
+                          })}
+                        </div>
+                      ))}
                     </div>
                   )}
                   <span className="text-[11.5px] text-[var(--ink-muted)]">
@@ -566,7 +761,7 @@ export function CounterCapturePanel() {
                         onChange={handleFileChange}
                         className="sr-only"
                       />
-                      {photoError && (
+                      {photoError && (photoFile || uploadedPhotoId) && (
                         <button
                           type="button"
                           onClick={() => {
@@ -604,7 +799,10 @@ export function CounterCapturePanel() {
                     value={observation}
                     disabled={busy || uploading}
                     maxLength={500}
-                    onChange={(event) => setObservation(event.target.value)}
+                    onChange={(event) => {
+                      captureRequestIdRef.current = null;
+                      setObservation(event.target.value);
+                    }}
                     className="gk-focus min-h-[72px] rounded-[8px] border border-[var(--border)] bg-[var(--surface)] px-2 py-1.5 text-[13px] font-normal"
                   />
                   <span className="text-[11.5px] font-normal text-[var(--ink-muted)]">

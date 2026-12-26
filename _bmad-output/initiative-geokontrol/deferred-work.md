@@ -511,7 +511,8 @@
 - source_plan: `_bmad-output/initiative-geokontrol/tickets/epic-entrega-firmada/tickets/story-mostrador-uj-1a-y-consulta-de-evidencia-plan.md`
   summary: Agrupar «Pedidos cubiertos» por parada en /entregas/mostrador; el contrato v1.1.0 de CounterEligibleTrip.orders no incluye parada ni secuencia, por lo que la UI lista los pedidos con folio y estado actual.
   evidence: La historia pide casillas agrupadas por parada (E03-UJ-2 paso 2), pero `CounterEligibleOrder` solo expone orderId, erpFolio, orderStatus, hasEvent, eligible y reason; agrupar requiere ampliar el DTO/contrato o añadir stops al endpoint de elegibilidad. No bloquea la captura ni la asignación de eventos.
-  follow_up: 2026-12-25 — pendiente en `story-endurecer-mostrador-y-elegibles-de-e03.md`.
+  follow_up: 2026-12-25 - pendiente en `story-endurecer-mostrador-y-elegibles-de-e03.md`.
+  resolved: 2026-12-26 - `CounterEligibleOrder` expone `customerName`, `tripStopId`, `stopSequence` y `stopLabel`; `CounterCapturePanel` agrupa por parada en orden de secuencia y el contrato v1.2.0 (`AD-94`, `AD-95`) y las pruebas web/API lo cubren.
 
 - source_plan: `_bmad-output/initiative-geokontrol/tickets/epic-entrega-firmada/tickets/story-mostrador-uj-1a-y-consulta-de-evidencia-plan.md`
   summary: Adoptar de forma aditiva en E08 la referencia de evidencia de E03 (`evidenceReference` / `DeliveryEventForAnalysis`) y dejar de escribir `deliveryEvent=null` en `apps/api/src/analysis/builder.ts`.
@@ -521,27 +522,32 @@
 - source_plan: `_bmad-output/initiative-geokontrol/tickets/epic-entrega-firmada/tickets/story-mostrador-uj-1a-y-consulta-de-evidencia-plan.md`
   summary: Limpieza/retención de fotografías de mostrador huérfanas: `POST /counter/photos` inserta en una tabla inmutable antes de `POST /counter` y una captura fallida o abandonada deja un BYTEA sin borrado posible.
   evidence: El contrato mantiene la foto separada de la captura, sin endpoint de borrado, y los triggers impiden DELETE; se difiere una política de estado pendiente/expiración o limpieza controlada sin cambiar la inmutabilidad de la evidencia referenciada.
-  follow_up: 2026-12-25 — pendiente en `story-endurecer-mostrador-y-elegibles-de-e03.md`.
+  follow_up: 2026-12-25 - pendiente en `story-endurecer-mostrador-y-elegibles-de-e03.md`.
+  resolved: 2026-12-26 - migración `202612260006_counter_hardening.sql` y API implementan estados `pendiente`/`referenciada`/`expirada`, vencimiento 24 h, purga lógica oportunista `delivery_document_photos_purge_expired(100)` con metadatos/SHA conservados y bloqueo total de cambios en fotos referenciadas; probado contra PostgreSQL.
 
 - source_plan: `_bmad-output/initiative-geokontrol/tickets/epic-entrega-firmada/tickets/story-mostrador-uj-1a-y-consulta-de-evidencia-plan.md`
   summary: Endurecer la política de reutilización de la misma imagen por SHA-256 y la idempotencia de `POST /counter` ante respuesta perdida.
   evidence: El contrato v1.1.0 prohíbe reutilizar una `photoId` ya referenciada y permite reintentar el mismo `photoId` si la captura falló, pero no define unicidad por huella ni clave de idempotencia; el cliente puede subir los mismos bytes como nueva foto tras un fallo de respuesta y la UI ya obliga a elegir otro archivo tras `DELIVERY_PHOTO_ALREADY_USED`.
-  follow_up: 2026-12-25 — pendiente en `story-endurecer-mostrador-y-elegibles-de-e03.md`.
+  follow_up: 2026-12-25 - pendiente en `story-endurecer-mostrador-y-elegibles-de-e03.md`.
+  resolved: 2026-12-26 - `POST /counter/photos` reutiliza la foto pendiente por SHA-256 (`200 reused:true`) y rechaza la referenciada (`409 DELIVERY_PHOTO_ALREADY_USED` con `existingPhotoId`); `POST /counter` es idempotente por `requestId` (`200 duplicate:true` / `409 COUNTER_CAPTURE_ID_CONFLICT`) con respuesta previa almacenada y prueba de replay tras congelar el viaje.
 
 - source_plan: `_bmad-output/initiative-geokontrol/tickets/epic-entrega-firmada/tickets/story-mostrador-uj-1a-y-consulta-de-evidencia-plan.md`
   summary: Acotar y paginar `GET /api/v1/deliveries/counter/eligible-trips` y añadir cliente/referencia por pedido a `CounterEligibleOrder`.
   evidence: El contrato v1.1.0 no define ventana de fechas, límite ni cursor para elegibles, y `CounterEligibleOrder` solo trae folio, estado, `hasEvent`, `eligible` y motivo; la selectora y la agrupación por parada quedan limitadas por el contrato actual.
-  follow_up: 2026-12-25 — pendiente en `story-endurecer-mostrador-y-elegibles-de-e03.md`.
+  follow_up: 2026-12-25 - pendiente en `story-endurecer-mostrador-y-elegibles-de-e03.md`.
+  resolved: 2026-12-26 - `GET /counter/eligible-trips` acepta `from`/`to` (últimos 7 días por defecto, máximo 31), `limit` 1..200, cursor UUID, orden de evidencia, `counts.total`, `nextCursor` y campos de cliente/parada/secuencia; UI con ventana, paginación y pruebas de validación/paginación.
 
 - source_plan: `_bmad-output/initiative-geokontrol/tickets/epic-entrega-firmada/tickets/story-mostrador-uj-1a-y-consulta-de-evidencia-plan.md`
   summary: Serializar de forma total un veredicto insertado o una cancelación concurrente con la captura en mostrador y optimizar las lecturas/inserciones por lote.
   evidence: Los `FOR SHARE` sobre `trips`, `trip_verdicts` y `orders` serializan filas existentes y la prueba de congelamiento concurrente pasa, pero una inserción concurrente de `trip_verdicts` o de cancelación de parada sin bloqueo de la fila del viaje requeriría constraint trigger o acuerdo con E05/E02; el bucle por pedido mantiene 2N+1 viajes a BD dentro de la transacción.
-  follow_up: 2026-12-25 — pendiente en `story-endurecer-mostrador-y-elegibles-de-e03.md`.
+  follow_up: 2026-12-25 - pendiente en `story-endurecer-mostrador-y-elegibles-de-e03.md`.
+  resolved: 2026-12-26 - `trip_verdicts_serialize_counter` bloquea la fila de `trips` y la captura mantiene locks fijos con `trips FOR SHARE`, validación por lote `FOR SHARE OF o,s,tso`, inserción de eventos en una sola consulta y advisory locks agrupados; pruebas reales de concurrencia con veredicto insertado, cancelación de viaje/pedido y conteo constante de consultas respecto a N.
 
 - source_plan: `_bmad-output/initiative-geokontrol/tickets/epic-entrega-firmada/tickets/story-mostrador-uj-1a-y-consulta-de-evidencia-plan.md`
   summary: Endurecer validación estructural de imágenes (más allá de la firma mágica), añadir timeout/abort a subida y captura, servir fotos con blob URL/thumbnails y refrescar elegibles tras rechazos 409.
   evidence: El contrato exige firma mágica JPEG/PNG/WebP, que la implementación ya valida, pero no decode de dimensiones/chunks ni límites de espera; la caché por `photoId` evita descargas repetidas y el resto son endurecimientos de UX/rendimiento no bloqueantes.
-  follow_up: 2026-12-25 — pendiente en `story-endurecer-mostrador-y-elegibles-de-e03.md`.
+  follow_up: 2026-12-25 - pendiente en `story-endurecer-mostrador-y-elegibles-de-e03.md`.
+  resolved: 2026-12-26 - parser estructural puro JPEG/PNG/WebP con límites 10 MiB/12 000 px/100 000 000 px y `400 DELIVERY_PHOTO_INVALID`; web con timeout/abort 60 s/30 s, requestId estable, refresco tras 409, limpieza de foto rechazada conservando selección y blob URL cacheada/revocada con fallback data URL.
 
 - source_plan: `_bmad-output/initiative-geokontrol/tickets/epic-entrega-firmada/tickets/story-cierre-sugerido-del-operador-y-correccion-de-tripulacion-ya-ocurrida-plan.md`
   summary: Prueba de humo en dispositivo Android real de la acción de cierre sugerido (confirmación en línea, encolado sin red, sincronización y resultado) y de la conservación de cola/hoja tras `426 APP_UPDATE_REQUIRED`; la suite local cubre el componente, la lógica de cola y `syncDeliveryQueue` con SQLite encapsulado.

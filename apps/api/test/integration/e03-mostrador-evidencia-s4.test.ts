@@ -8,17 +8,20 @@ import {
   toAnalysisDeliveryEvent,
   type CounterCaptureResponse,
   type CounterEligibleTripsResponse,
+  type CounterPhotoUploadResponse,
   type DeliveryPhotoMeta,
   type EvidenceTripDetail,
   type EvidenceTripListResponse,
 } from '@geokontrol/core';
 import { SESSION_COOKIE_NAME } from '../../src/auth/session.js';
+import { createCounterCapture } from '../../src/deliveries/counter.js';
 import {
   TEST_DB_URL,
   createIntegrationEnvironment,
   createSessionUser,
   type IntegrationEnvironment,
 } from '../support/index.js';
+import { makeJpeg, makePng, makeWebp } from '../support/delivery-photos.js';
 
 const MOBILE_HEADERS = {
   'x-gk-app-version': '1.0.0',
@@ -28,18 +31,9 @@ const MOBILE_HEADERS = {
 const FIELD_SIGNATURE_ID = '01950000-0000-7000-8000-000000030001';
 const FIELD_EVENT_ID = '01950000-0000-7000-8000-000000030002';
 
-const JPEG_BYTES = Buffer.from([
-  0xff, 0xd8, 0xff, 0xe0, 0x00, 0x10, 0x4a, 0x46, 0x49, 0x46, 0x00, 0x01,
-]);
-const PNG_BYTES = Buffer.from([
-  0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x00, 0x00, 0x0d,
-]);
-const WEBP_BYTES = Buffer.concat([
-  Buffer.from('RIFF', 'ascii'),
-  Buffer.from([0x24, 0x00, 0x00, 0x00]),
-  Buffer.from('WEBP', 'ascii'),
-  Buffer.from([0x56, 0x50, 0x38, 0x20]),
-]);
+const JPEG_BYTES = makeJpeg({ width: 32, height: 24, variant: 1 });
+const PNG_BYTES = makePng({ width: 32, height: 24, variant: 1 });
+const WEBP_BYTES = makeWebp({ width: 32, height: 24, variant: 1 });
 
 function sha256HexOf(content: Buffer): string {
   return crypto.createHash('sha256').update(content).digest('hex');
@@ -54,6 +48,7 @@ describe.skipIf(!TEST_DB_URL)(
     let currentNow = new Date('2026-12-25T18:00:00.000Z');
 
     let supervisor: { userId: string; cookie: string };
+    let supervisor2: { userId: string; cookie: string };
     let dueno: { userId: string; cookie: string };
     let vendedor: { userId: string; cookie: string };
     let administrador: { userId: string; cookie: string };
@@ -89,6 +84,7 @@ describe.skipIf(!TEST_DB_URL)(
     let orderField: string;
     let orderNoEvent: string;
     let orderSpecial: string;
+    let activeStop: string;
 
     let deviceActive: { id: string; token: string };
     let auditCountBefore = 0;
@@ -146,6 +142,7 @@ describe.skipIf(!TEST_DB_URL)(
       unitId: string,
       status: string,
       plannedDepartureAt: string,
+      operationalDate = '2026-12-25',
     ): Promise<string> {
       const result = await pool.query<{ id: string }>(
         `INSERT INTO trips (
@@ -153,7 +150,7 @@ describe.skipIf(!TEST_DB_URL)(
            planned_departure_at, planned_return_at, started_at, closed_at, closed_by,
            close_source, cancelled_at, created_by
          ) VALUES (
-           DATE '2026-12-25', $1, $2, $3, $4,
+           $7::date, $1, $2, $3, $4,
            $5, $5::timestamptz + interval '4 hours',
            CASE WHEN $4 IN ('en_curso', 'cerrado', 'cancelado') THEN $5::timestamptz END,
            CASE WHEN $4 = 'cerrado' THEN $5::timestamptz + interval '3 hours' END,
@@ -162,7 +159,15 @@ describe.skipIf(!TEST_DB_URL)(
            CASE WHEN $4 = 'cancelado' THEN $5::timestamptz END,
            $6::uuid
          ) RETURNING id`,
-        [tripNumber, unitId, operatorId, status, plannedDepartureAt, supervisor.userId],
+        [
+          tripNumber,
+          unitId,
+          operatorId,
+          status,
+          plannedDepartureAt,
+          supervisor.userId,
+          operationalDate,
+        ],
       );
       return result.rows[0]!.id;
     }
@@ -171,21 +176,22 @@ describe.skipIf(!TEST_DB_URL)(
       tripId: string,
       sequence: number,
       stopType: 'entrega' | 'comida',
+      label?: string | null,
     ): Promise<string> {
       const result =
         stopType === 'entrega'
           ? await pool.query<{ id: string }>(
               `INSERT INTO trip_stops (
                  trip_id, sequence, stop_type, delivery_point_id, label, lat, lng
-               ) VALUES ($1, $2, 'entrega', $3, 'Ferretería del Norte', 21.11, -101.63)
+               ) VALUES ($1, $2, 'entrega', $3, $4, 21.11, -101.63)
                RETURNING id`,
-              [tripId, sequence, deliveryPointId],
+              [tripId, sequence, deliveryPointId, label ?? 'Ferretería del Norte'],
             )
           : await pool.query<{ id: string }>(
               `INSERT INTO trip_stops (trip_id, sequence, stop_type, label)
-               VALUES ($1, $2, 'comida', 'Comida en ruta')
+               VALUES ($1, $2, 'comida', $3)
                RETURNING id`,
-              [tripId, sequence],
+              [tripId, sequence, label ?? 'Comida en ruta'],
             );
       return result.rows[0]!.id;
     }
@@ -243,11 +249,12 @@ describe.skipIf(!TEST_DB_URL)(
       payload: Record<string, unknown>,
       cookies = supervisorCookies(),
     ) {
+      const body = 'requestId' in payload ? payload : { requestId: crypto.randomUUID(), ...payload };
       return app.inject({
         method: 'POST',
         url: '/api/v1/deliveries/counter',
         cookies,
-        payload,
+        payload: body,
       });
     }
 
@@ -259,6 +266,12 @@ describe.skipIf(!TEST_DB_URL)(
       supervisor = await createSessionUser(pool, {
         username: 'm.lopez',
         fullName: 'María López',
+        role: 'supervisor',
+        password: 'DeliveryPassword123!',
+      });
+      supervisor2 = await createSessionUser(pool, {
+        username: 'j.perez',
+        fullName: 'Jorge Pérez',
         role: 'supervisor',
         password: 'DeliveryPassword123!',
       });
@@ -340,7 +353,7 @@ describe.skipIf(!TEST_DB_URL)(
       orderNoEvent = await insertOrder('ERP-30480', 'asignado');
       orderSpecial = await insertOrder('ERP-30481', 'asignado');
 
-      const activeStop = await insertStop(tripActive, 1, 'entrega');
+      activeStop = await insertStop(tripActive, 1, 'entrega');
       const activeSpecial = await insertStop(tripActive, 2, 'comida');
       await attachOrder(activeStop, orderA);
       await attachOrder(activeStop, orderB);
@@ -462,6 +475,8 @@ describe.skipIf(!TEST_DB_URL)(
       expect(response.statusCode).toBe(200);
       const body = response.json() as CounterEligibleTripsResponse;
       expect(body.serverTime).toBe(currentNow.toISOString());
+      expect(body.counts.total).toBe(3);
+      expect(body.nextCursor).toBeNull();
       expect(body.items.map((item) => item.trip.tripId)).toEqual([
         tripActive,
         tripClosedOpen,
@@ -475,7 +490,11 @@ describe.skipIf(!TEST_DB_URL)(
       const byOrder = new Map(active.orders.map((order) => [order.orderId, order]));
       expect(byOrder.get(orderA)).toMatchObject({
         erpFolio: 'ERP-30470',
+        customerName: 'Ferretería del Norte',
         orderStatus: 'asignado',
+        tripStopId: activeStop,
+        stopSequence: 1,
+        stopLabel: 'Ferretería del Norte',
         hasEvent: false,
         eligible: true,
         reason: null,
@@ -529,25 +548,50 @@ describe.skipIf(!TEST_DB_URL)(
       currentNow = new Date('2026-12-25T18:00:00.000Z');
       const jpegRes = await uploadPhoto(JPEG_BYTES, 'image/jpeg');
       expect(jpegRes.statusCode).toBe(201);
-      photoJpeg = jpegRes.json() as DeliveryPhotoMeta;
+      photoJpeg = jpegRes.json() as CounterPhotoUploadResponse;
       expect(photoJpeg).toMatchObject({
         mediaType: 'image/jpeg',
         byteSize: JPEG_BYTES.length,
         sha256Hex: sha256HexOf(JPEG_BYTES),
+        status: 'pendiente',
+        expiresAt: '2026-12-26T18:00:00.000Z',
+        referencedAt: null,
         uploadedBy: { id: supervisor.userId, fullName: 'María López' },
         uploadedAt: '2026-12-25T18:00:00.000Z',
         imageUrl: `/api/v1/deliveries/photos/${photoJpeg.id}/content`,
+        reused: false,
       });
 
       const pngRes = await uploadPhoto(PNG_BYTES, 'image/png');
       expect(pngRes.statusCode).toBe(201);
-      photoPng = pngRes.json() as DeliveryPhotoMeta;
-      expect(photoPng.mediaType).toBe('image/png');
+      photoPng = pngRes.json() as CounterPhotoUploadResponse;
+      expect(photoPng).toMatchObject({
+        mediaType: 'image/png',
+        status: 'pendiente',
+        reused: false,
+      });
 
       const webpRes = await uploadPhoto(WEBP_BYTES, 'image/webp');
       expect(webpRes.statusCode).toBe(201);
-      photoWebp = webpRes.json() as DeliveryPhotoMeta;
-      expect(photoWebp.mediaType).toBe('image/webp');
+      photoWebp = webpRes.json() as CounterPhotoUploadResponse;
+      expect(photoWebp).toMatchObject({
+        mediaType: 'image/webp',
+        status: 'pendiente',
+        reused: false,
+      });
+
+      const pendingReuse = await uploadPhoto(JPEG_BYTES, 'image/jpeg');
+      expect(pendingReuse.statusCode).toBe(200);
+      expect(pendingReuse.json()).toMatchObject({
+        id: photoJpeg.id,
+        status: 'pendiente',
+        reused: true,
+      });
+      const onePending = await pool.query<{ count: string }>(
+        `SELECT count(*) AS count FROM delivery_document_photos WHERE sha256 = $1`,
+        [crypto.createHash('sha256').update(JPEG_BYTES).digest()],
+      );
+      expect(Number(onePending.rows[0]?.count ?? 0)).toBe(1);
 
       const stored = await pool.query<{
         media_type: string;
@@ -614,7 +658,17 @@ describe.skipIf(!TEST_DB_URL)(
       });
       expect(response.statusCode).toBe(201);
       const body = response.json() as CounterCaptureResponse;
-      expect(body.photo).toEqual(photoJpeg);
+      expect(body.duplicate).toBe(false);
+      expect(body.photo).toMatchObject({
+        id: photoJpeg.id,
+        mediaType: 'image/jpeg',
+        byteSize: JPEG_BYTES.length,
+        sha256Hex: sha256HexOf(JPEG_BYTES),
+        status: 'referenciada',
+        expiresAt: photoJpeg.expiresAt,
+        uploadedAt: photoJpeg.uploadedAt,
+      });
+      expect(body.photo.referencedAt).toBeTruthy();
       expect(body.events).toHaveLength(2);
       expect(body.events.map((event) => event.orderId).sort()).toEqual([orderA, orderB].sort());
       for (const event of body.events) {
@@ -709,6 +763,19 @@ describe.skipIf(!TEST_DB_URL)(
       );
       expect(orders.rows.find((row) => row.id === orderA)?.status).toBe('asignado');
       expect(orders.rows.find((row) => row.id === orderB)?.status).toBe('capturado');
+      const referencedPhoto = await pool.query<{
+        status: string;
+        referenced_at: Date | null;
+        content: Buffer | null;
+      }>(
+        `SELECT status, referenced_at, content FROM delivery_document_photos WHERE id = $1`,
+        [photoJpeg.id],
+      );
+      expect(referencedPhoto.rows[0]).toMatchObject({
+        status: 'referenciada',
+        referenced_at: expect.any(Date),
+      });
+      expect(Buffer.from(referencedPhoto.rows[0]!.content!).equals(JPEG_BYTES)).toBe(true);
       const audit = await pool.query<{ count: string }>(
         `SELECT count(*) AS count FROM order_audit_events WHERE order_id = $1`,
         [orderA],
@@ -724,7 +791,10 @@ describe.skipIf(!TEST_DB_URL)(
         photoId: photoJpeg.id,
       });
       expect(reused.statusCode).toBe(409);
-      expect(reused.json().code).toBe(ERROR_CODES.DELIVERY_PHOTO_ALREADY_USED);
+      expect(reused.json()).toMatchObject({
+        code: ERROR_CODES.DELIVERY_PHOTO_ALREADY_USED,
+        existingPhotoId: photoJpeg.id,
+      });
 
       // La captura falla entera por un pedido ajeno: no debe crear el evento del pedido válido.
       const failed = await capture({
@@ -771,7 +841,7 @@ describe.skipIf(!TEST_DB_URL)(
       expect(closedBody.photo.id).toBe(photoWebp.id);
 
       // Viaje cerrado con veredicto presente y frozen_at IS NULL admite mostrador; observación vacía → null.
-      const fourth = await uploadPhoto(JPEG_BYTES, 'image/jpeg');
+      const fourth = await uploadPhoto(makeJpeg({ variant: 4 }), 'image/jpeg');
       expect(fourth.statusCode).toBe(201);
       photoFourth = fourth.json() as DeliveryPhotoMeta;
       const closedVerdict = await capture({
@@ -786,7 +856,7 @@ describe.skipIf(!TEST_DB_URL)(
 
     it('rejects out-of-window trips, frozen verdicts, cancelled/foreign/existing orders and bad payloads', async () => {
       currentNow = new Date('2026-12-25T18:15:00.000Z');
-      const rejectPhotoRes = await uploadPhoto(JPEG_BYTES, 'image/jpeg');
+      const rejectPhotoRes = await uploadPhoto(makeJpeg({ variant: 5 }), 'image/jpeg');
       expect(rejectPhotoRes.statusCode).toBe(201);
       photoReject = rejectPhotoRes.json() as DeliveryPhotoMeta;
 
@@ -907,7 +977,12 @@ describe.skipIf(!TEST_DB_URL)(
         method: 'POST',
         url: '/api/v1/deliveries/counter',
         headers: { authorization: `Bearer ${deviceActive.token}`, ...MOBILE_HEADERS },
-        payload: { tripId: tripActive, orderIds: [orderNoEvent], photoId: photoReject.id },
+        payload: {
+          requestId: crypto.randomUUID(),
+          tripId: tripActive,
+          orderIds: [orderNoEvent],
+          photoId: photoReject.id,
+        },
       });
       expect(mobileDenied.statusCode).toBe(401);
 
@@ -951,7 +1026,7 @@ describe.skipIf(!TEST_DB_URL)(
       await attachOrder(stopA, orderA);
       await attachOrder(stopB, orderB);
 
-      const photoRes = await uploadPhoto(JPEG_BYTES, 'image/jpeg');
+      const photoRes = await uploadPhoto(makeJpeg({ variant: 6 }), 'image/jpeg');
       expect(photoRes.statusCode).toBe(201);
       const photo = photoRes.json() as DeliveryPhotoMeta;
       const [first, second] = await Promise.all([
@@ -980,7 +1055,7 @@ describe.skipIf(!TEST_DB_URL)(
          ) VALUES ($1, 'completo', 0.9500, 0.8000, 1, NULL)`,
         [trip],
       );
-      const photoRes = await uploadPhoto(JPEG_BYTES, 'image/jpeg');
+      const photoRes = await uploadPhoto(makeJpeg({ variant: 7 }), 'image/jpeg');
       expect(photoRes.statusCode).toBe(201);
       const photo = photoRes.json() as DeliveryPhotoMeta;
 
@@ -1276,6 +1351,477 @@ describe.skipIf(!TEST_DB_URL)(
         isActive: false,
       });
       expect(unitItems.find((unit) => unit.id === unitA)).toMatchObject({ isActive: true });
+    });
+
+    it('enforces photo lifecycle by SHA-256, purges expired orphans and preserves referenced photos', async () => {
+      currentNow = new Date('2026-12-25T18:30:00.000Z');
+      const duplicate = await uploadPhoto(JPEG_BYTES, 'image/jpeg');
+      expect(duplicate.statusCode).toBe(409);
+      expect(duplicate.json()).toMatchObject({
+        code: ERROR_CODES.DELIVERY_PHOTO_ALREADY_USED,
+        existingPhotoId: photoJpeg.id,
+      });
+
+      const pastNow = new Date('2026-12-24T18:00:00.000Z');
+      currentNow = pastNow;
+      const expiredBytes = makeJpeg({ variant: 8 });
+      const expiredRes = await uploadPhoto(expiredBytes, 'image/jpeg');
+      expect(expiredRes.statusCode).toBe(201);
+      const expired = expiredRes.json() as CounterPhotoUploadResponse;
+      expect(expired).toMatchObject({
+        status: 'pendiente',
+        expiresAt: '2026-12-25T18:00:00.000Z',
+        referencedAt: null,
+        reused: false,
+      });
+      currentNow = new Date('2026-12-25T18:30:00.000Z');
+
+      const eligiblePurge = await app.inject({
+        method: 'GET',
+        url: '/api/v1/deliveries/counter/eligible-trips',
+        cookies: supervisorCookies(),
+      });
+      expect(eligiblePurge.statusCode).toBe(200);
+      const expiredRow = await pool.query<{
+        status: string;
+        content: Buffer | null;
+        purged_at: Date | null;
+        byte_size: number;
+        uploaded_by: string;
+        uploaded_at: Date;
+        sha256: Buffer;
+      }>(
+        `SELECT status, content, purged_at, byte_size, uploaded_by, uploaded_at, sha256
+           FROM delivery_document_photos WHERE id = $1`,
+        [expired.id],
+      );
+      expect(expiredRow.rows[0]).toMatchObject({
+        status: 'expirada',
+        content: null,
+        byte_size: expiredBytes.length,
+        uploaded_by: supervisor.userId,
+      });
+      expect(expiredRow.rows[0]!.purged_at).toBeInstanceOf(Date);
+      expect(expiredRow.rows[0]!.uploaded_at.getTime()).toBe(pastNow.getTime());
+      expect(Buffer.from(expiredRow.rows[0]!.sha256).toString('hex')).toBe(
+        sha256HexOf(expiredBytes),
+      );
+      const expiredContent = await app.inject({
+        method: 'GET',
+        url: `/api/v1/deliveries/photos/${expired.id}/content`,
+        cookies: supervisorCookies(),
+      });
+      expect(expiredContent.statusCode).toBe(404);
+      expect(expiredContent.json().code).toBe(ERROR_CODES.DELIVERY_PHOTO_NOT_FOUND);
+
+      const unit = await insertUnit('U-101');
+      const trip = await insertTrip(101, unit, 'en_curso', '2026-12-25T18:00:00.000Z');
+      const stop = await insertStop(trip, 1, 'entrega');
+      const orderExpired = await insertOrder('ERP-40101', 'asignado');
+      const orderReferenced = await insertOrder('ERP-40102', 'asignado');
+      await attachOrder(stop, orderExpired);
+      await attachOrder(stop, orderReferenced);
+
+      const expiredCapture = await capture({
+        tripId: trip,
+        orderIds: [orderExpired],
+        photoId: expired.id,
+      });
+      expect(expiredCapture.statusCode).toBe(409);
+      expect(expiredCapture.json().code).toBe(ERROR_CODES.DELIVERY_PHOTO_EXPIRED);
+
+      const renewedRes = await uploadPhoto(expiredBytes, 'image/jpeg');
+      expect(renewedRes.statusCode).toBe(201);
+      const renewed = renewedRes.json() as CounterPhotoUploadResponse;
+      expect(renewed.id).not.toBe(expired.id);
+      expect(renewed).toMatchObject({ status: 'pendiente', reused: false });
+
+      const refBytes = makeJpeg({ variant: 9 });
+      const refDigest = crypto.createHash('sha256').update(refBytes).digest();
+      const refId = crypto.randomUUID();
+      await pool.query(
+        `INSERT INTO delivery_document_photos (
+           id, media_type, byte_size, sha256, content, uploaded_by, uploaded_at, status
+         ) VALUES ($1, 'image/jpeg', $2, $3, $4, $5, $6, 'pendiente')`,
+        [refId, refBytes.length, refDigest, refBytes, supervisor.userId, pastNow],
+      );
+      const refEventId = crypto.randomUUID();
+      await pool.query(
+        `INSERT INTO delivery_events (
+           id, order_id, trip_id, trip_stop_id, channel, evidence_type,
+           occurred_at, received_at, recipient_name, recipient_role, recipient_note,
+           missing_items_note, counter_observation, signature_id, photo_id,
+           mobile_device_id, recorded_by_user_id
+         ) VALUES (
+           $1, $2, $3, $4, 'mostrador', 'foto_documento',
+           $5, $5, NULL, NULL, NULL, NULL, NULL, NULL, $6, NULL, $7
+         )`,
+        [
+          refEventId,
+          orderReferenced,
+          trip,
+          stop,
+          new Date('2026-12-25T18:31:00.000Z'),
+          refId,
+          supervisor.userId,
+        ],
+      );
+      await pool.query(`SELECT delivery_document_photos_purge_expired(100)`);
+      const refRow = await pool.query<{
+        status: string;
+        content: Buffer | null;
+        purged_at: Date | null;
+        referenced_at: Date | null;
+        sha256: Buffer;
+      }>(
+        `SELECT status, content, purged_at, referenced_at, sha256
+           FROM delivery_document_photos WHERE id = $1`,
+        [refId],
+      );
+      expect(refRow.rows[0]).toMatchObject({
+        status: 'referenciada',
+        purged_at: null,
+      });
+      expect(refRow.rows[0]!.referenced_at).toBeInstanceOf(Date);
+      expect(Buffer.from(refRow.rows[0]!.content!).equals(refBytes)).toBe(true);
+      expect(Buffer.from(refRow.rows[0]!.sha256).equals(refDigest)).toBe(true);
+    });
+
+    it('replays idempotent counter captures by requestId and rejects conflicts', async () => {
+      currentNow = new Date('2026-12-25T18:35:00.000Z');
+      const unit = await insertUnit('U-102');
+      const trip = await insertTrip(102, unit, 'en_curso', '2026-12-25T18:05:00.000Z');
+      const stop = await insertStop(trip, 1, 'entrega');
+      const order1 = await insertOrder('ERP-40201', 'asignado');
+      const order2 = await insertOrder('ERP-40202', 'asignado');
+      await attachOrder(stop, order1);
+      await attachOrder(stop, order2);
+      const photoRes = await uploadPhoto(makeJpeg({ variant: 10 }), 'image/jpeg');
+      expect(photoRes.statusCode).toBe(201);
+      const photo = photoRes.json() as DeliveryPhotoMeta;
+      const requestId = crypto.randomUUID();
+      const payload = {
+        requestId,
+        tripId: trip,
+        orderIds: [order1],
+        photoId: photo.id,
+        observation: 'Reintento',
+      };
+      const first = await capture(payload);
+      expect(first.statusCode).toBe(201);
+      const firstBody = first.json() as CounterCaptureResponse;
+      expect(firstBody.duplicate).toBe(false);
+      expect(firstBody.events).toHaveLength(1);
+
+      const replay = await capture(payload);
+      expect(replay.statusCode).toBe(200);
+      const replayBody = replay.json() as CounterCaptureResponse;
+      expect(replayBody.duplicate).toBe(true);
+      expect(replayBody.events[0]!.id).toBe(firstBody.events[0]!.id);
+      expect(replayBody.photo.id).toBe(photo.id);
+      const eventCount = await pool.query<{ count: string }>(
+        `SELECT count(*) AS count FROM delivery_events WHERE order_id = $1`,
+        [order1],
+      );
+      expect(Number(eventCount.rows[0]?.count ?? 0)).toBe(1);
+      const requestCount = await pool.query<{ count: string }>(
+        `SELECT count(*) AS count FROM delivery_counter_capture_requests WHERE request_id = $1`,
+        [requestId],
+      );
+      expect(Number(requestCount.rows[0]?.count ?? 0)).toBe(1);
+
+      await pool.query(
+        `INSERT INTO trip_verdicts (
+           trip_id, verdict, coverage_ratio, threshold, rule_version, frozen_at
+         ) VALUES ($1, 'completo', 0.9500, 0.8000, 1, now())`,
+        [trip],
+      );
+      const replayFrozen = await capture(payload);
+      expect(replayFrozen.statusCode).toBe(200);
+      expect((replayFrozen.json() as CounterCaptureResponse).duplicate).toBe(true);
+
+      const conflictParams = await capture({ ...payload, observation: 'Otro' });
+      expect(conflictParams.statusCode).toBe(409);
+      expect(conflictParams.json().code).toBe(ERROR_CODES.COUNTER_CAPTURE_ID_CONFLICT);
+      const conflictOrders = await capture({ ...payload, orderIds: [order2] });
+      expect(conflictOrders.statusCode).toBe(409);
+      expect(conflictOrders.json().code).toBe(ERROR_CODES.COUNTER_CAPTURE_ID_CONFLICT);
+      const conflictActor = await capture(payload, {
+        [SESSION_COOKIE_NAME]: supervisor2.cookie,
+      });
+      expect(conflictActor.statusCode).toBe(409);
+      expect(conflictActor.json().code).toBe(ERROR_CODES.COUNTER_CAPTURE_ID_CONFLICT);
+    });
+
+    it('lists eligible trips by window, cursor, counts and order stop fields', async () => {
+      currentNow = new Date('2026-12-25T18:40:00.000Z');
+      const unit1 = await insertUnit('U-103');
+      const unit2 = await insertUnit('U-104');
+      const tripDec10 = await insertTrip(
+        103,
+        unit1,
+        'en_curso',
+        '2026-12-10T14:00:00.000Z',
+        '2026-12-10',
+      );
+      const stop2 = await insertStop(tripDec10, 2, 'entrega', 'Parada Dos');
+      const stop1 = await insertStop(tripDec10, 1, 'entrega', 'Parada Uno');
+      const orderA = await insertOrder('ERP-40301', 'asignado');
+      const orderB = await insertOrder('ERP-40302', 'asignado');
+      const orderC = await insertOrder('ERP-40303', 'asignado');
+      await attachOrder(stop1, orderA);
+      await attachOrder(stop1, orderB);
+      await attachOrder(stop2, orderC);
+      const tripDec11 = await insertTrip(
+        104,
+        unit2,
+        'cerrado',
+        '2026-12-11T14:00:00.000Z',
+        '2026-12-11',
+      );
+      const stopD = await insertStop(tripDec11, 1, 'entrega', 'Parada Once');
+      const orderD = await insertOrder('ERP-40304', 'asignado');
+      await attachOrder(stopD, orderD);
+
+      const page1Res = await app.inject({
+        method: 'GET',
+        url: '/api/v1/deliveries/counter/eligible-trips?from=2026-12-10&to=2026-12-11&limit=1',
+        cookies: supervisorCookies(),
+      });
+      expect(page1Res.statusCode).toBe(200);
+      const page1 = page1Res.json() as CounterEligibleTripsResponse;
+      expect(page1.counts.total).toBe(2);
+      expect(page1.items.map((item) => item.trip.tripId)).toEqual([tripDec11]);
+      expect(page1.nextCursor).toBe(tripDec11);
+
+      const page2Res = await app.inject({
+        method: 'GET',
+        url: `/api/v1/deliveries/counter/eligible-trips?from=2026-12-10&to=2026-12-11&limit=1&cursor=${page1.nextCursor}`,
+        cookies: supervisorCookies(),
+      });
+      expect(page2Res.statusCode).toBe(200);
+      const page2 = page2Res.json() as CounterEligibleTripsResponse;
+      expect(page2.counts.total).toBe(2);
+      expect(page2.items.map((item) => item.trip.tripId)).toEqual([tripDec10]);
+      expect(page2.nextCursor).toBeNull();
+      const orders = page2.items[0]!.orders;
+      expect(orders.map((order) => order.orderId)).toEqual([orderA, orderB, orderC]);
+      expect(orders.map((order) => order.stopSequence)).toEqual([1, 1, 2]);
+      expect(orders[0]).toMatchObject({
+        customerName: 'Ferretería del Norte',
+        tripStopId: stop1,
+        stopSequence: 1,
+        stopLabel: 'Parada Uno',
+        eligible: true,
+      });
+      expect(orders[2]).toMatchObject({
+        tripStopId: stop2,
+        stopSequence: 2,
+        stopLabel: 'Parada Dos',
+      });
+
+      for (const url of [
+        '/api/v1/deliveries/counter/eligible-trips?from=2026-12-11&to=2026-12-10',
+        '/api/v1/deliveries/counter/eligible-trips?from=2026-11-01&to=2026-12-11',
+        '/api/v1/deliveries/counter/eligible-trips?from=2026-02-31&to=2026-12-11',
+        '/api/v1/deliveries/counter/eligible-trips?limit=201',
+        '/api/v1/deliveries/counter/eligible-trips?cursor=01950000-0000-7000-8000-000000099996',
+      ]) {
+        const bad = await app.inject({
+          method: 'GET',
+          url,
+          cookies: supervisorCookies(),
+        });
+        expect(bad.statusCode).toBe(400);
+        expect(bad.json().code).toBe(ERROR_CODES.VALIDATION_ERROR);
+      }
+    });
+
+    it('serializes a concurrent verdict insertion with counter capture', async () => {
+      currentNow = new Date('2026-12-25T18:45:00.000Z');
+      const unit = await insertUnit('U-105');
+      const trip = await insertTrip(105, unit, 'cerrado', '2026-12-25T18:15:00.000Z');
+      const stop = await insertStop(trip, 1, 'entrega');
+      const order = await insertOrder('ERP-40401', 'asignado');
+      await attachOrder(stop, order);
+      const photoRes = await uploadPhoto(makeJpeg({ variant: 11 }), 'image/jpeg');
+      expect(photoRes.statusCode).toBe(201);
+      const photo = photoRes.json() as DeliveryPhotoMeta;
+      const locker = await pool.connect();
+      try {
+        await locker.query('BEGIN');
+        await locker.query(
+          `INSERT INTO trip_verdicts (
+             trip_id, verdict, coverage_ratio, threshold, rule_version, frozen_at
+           ) VALUES ($1, 'completo', 0.9500, 0.8000, 1, now())`,
+          [trip],
+        );
+        const pending = capture({ tripId: trip, orderIds: [order], photoId: photo.id });
+        await new Promise((resolve) => setTimeout(resolve, 150));
+        await locker.query('COMMIT');
+        const response = await pending;
+        expect(response.statusCode).toBe(409);
+        expect(response.json().code).toBe(ERROR_CODES.TRIP_VERDICT_FROZEN);
+      } finally {
+        await locker.query('ROLLBACK').catch(() => undefined);
+        locker.release();
+      }
+      const events = await pool.query(`SELECT 1 FROM delivery_events WHERE order_id = $1`, [order]);
+      expect(events.rows).toEqual([]);
+    });
+
+    it('serializes a concurrent trip cancellation with counter capture', async () => {
+      currentNow = new Date('2026-12-25T18:50:00.000Z');
+      const unit = await insertUnit('U-106');
+      const trip = await insertTrip(106, unit, 'en_curso', '2026-12-25T18:20:00.000Z');
+      const stop = await insertStop(trip, 1, 'entrega');
+      const order = await insertOrder('ERP-40501', 'asignado');
+      await attachOrder(stop, order);
+      const photoRes = await uploadPhoto(makeJpeg({ variant: 12 }), 'image/jpeg');
+      expect(photoRes.statusCode).toBe(201);
+      const photo = photoRes.json() as DeliveryPhotoMeta;
+      const locker = await pool.connect();
+      try {
+        await locker.query('BEGIN');
+        await locker.query(
+          `UPDATE trips
+              SET status = 'cancelado',
+                  cancelled_at = now(),
+                  cancel_reason = 'Cancelación concurrente'
+            WHERE id = $1`,
+          [trip],
+        );
+        const pending = capture({ tripId: trip, orderIds: [order], photoId: photo.id });
+        await new Promise((resolve) => setTimeout(resolve, 150));
+        await locker.query('COMMIT');
+        const response = await pending;
+        expect(response.statusCode).toBe(409);
+        expect(response.json().code).toBe(ERROR_CODES.COUNTER_TRIP_NOT_ELIGIBLE);
+      } finally {
+        await locker.query('ROLLBACK').catch(() => undefined);
+        locker.release();
+      }
+      const events = await pool.query(`SELECT 1 FROM delivery_events WHERE order_id = $1`, [order]);
+      expect(events.rows).toEqual([]);
+    });
+
+    it('serializes a concurrent order cancellation with counter capture', async () => {
+      currentNow = new Date('2026-12-25T18:55:00.000Z');
+      const unit = await insertUnit('U-107');
+      const trip = await insertTrip(107, unit, 'en_curso', '2026-12-25T18:25:00.000Z');
+      const stop = await insertStop(trip, 1, 'entrega');
+      const order = await insertOrder('ERP-40601', 'asignado');
+      await attachOrder(stop, order);
+      const photoRes = await uploadPhoto(makeJpeg({ variant: 13 }), 'image/jpeg');
+      expect(photoRes.statusCode).toBe(201);
+      const photo = photoRes.json() as DeliveryPhotoMeta;
+      const locker = await pool.connect();
+      try {
+        await locker.query('BEGIN');
+        await locker.query(
+          `UPDATE orders
+              SET status = 'cancelado',
+                  cancelled_at = now(),
+                  cancelled_by = $2
+            WHERE id = $1`,
+          [order, supervisor.userId],
+        );
+        const pending = capture({ tripId: trip, orderIds: [order], photoId: photo.id });
+        await new Promise((resolve) => setTimeout(resolve, 150));
+        await locker.query('COMMIT');
+        const response = await pending;
+        expect(response.statusCode).toBe(409);
+        expect(response.json().code).toBe(ERROR_CODES.DELIVERY_ORDER_CANCELLED);
+      } finally {
+        await locker.query('ROLLBACK').catch(() => undefined);
+        locker.release();
+      }
+      const events = await pool.query(`SELECT 1 FROM delivery_events WHERE order_id = $1`, [order]);
+      expect(events.rows).toEqual([]);
+    });
+
+    it('uses constant queries and a batch insert regardless of the number of orders', async () => {
+      currentNow = new Date('2026-12-25T19:00:00.000Z');
+      const unitOne = await insertUnit('U-108');
+      const tripOne = await insertTrip(108, unitOne, 'en_curso', '2026-12-25T18:30:00.000Z');
+      const stopOne = await insertStop(tripOne, 1, 'entrega');
+      const singleOrder = await insertOrder('ERP-40701', 'asignado');
+      await attachOrder(stopOne, singleOrder);
+      const photoOneRes = await uploadPhoto(makeJpeg({ variant: 14 }), 'image/jpeg');
+      expect(photoOneRes.statusCode).toBe(201);
+      const photoOne = photoOneRes.json() as DeliveryPhotoMeta;
+
+      const unitMany = await insertUnit('U-109');
+      const tripMany = await insertTrip(109, unitMany, 'en_curso', '2026-12-25T18:31:00.000Z');
+      const stopMany = await insertStop(tripMany, 1, 'entrega');
+      const manyOrders: string[] = [];
+      for (let index = 0; index < 5; index += 1) {
+        const order = await insertOrder(`ERP-4071${index}`, 'asignado');
+        manyOrders.push(order);
+        await attachOrder(stopMany, order);
+      }
+      const photoManyRes = await uploadPhoto(makeJpeg({ variant: 15 }), 'image/jpeg');
+      expect(photoManyRes.statusCode).toBe(201);
+      const photoMany = photoManyRes.json() as DeliveryPhotoMeta;
+
+      const runCounting = async (
+        requestId: string,
+        tripId: string,
+        orderIds: string[],
+        photoId: string,
+      ) => {
+        const counter = { queries: 0 };
+        const countingPool = {
+          connect: async () => {
+            const client = await pool.connect();
+            return new Proxy(client, {
+              get(target, property) {
+                if (property === 'query') {
+                  return (...args: unknown[]) => {
+                    counter.queries += 1;
+                    return (target.query as (...queryArgs: unknown[]) => Promise<unknown>)(...args);
+                  };
+                }
+                const value = Reflect.get(target, property);
+                return typeof value === 'function' ? value.bind(target) : value;
+              },
+            });
+          },
+        } as unknown as Pool;
+        const response = await createCounterCapture(countingPool, {
+          actor: {
+            id: supervisor.userId,
+            username: 'm.lopez',
+            fullName: 'María López',
+            role: 'supervisor',
+          },
+          request: {
+            requestId,
+            tripId,
+            orderIds,
+            photoId,
+            observation: null,
+          },
+          now: () => currentNow,
+        });
+        return { queries: counter.queries, response };
+      };
+
+      const one = await runCounting(
+        crypto.randomUUID(),
+        tripOne,
+        [singleOrder],
+        photoOne.id,
+      );
+      const many = await runCounting(
+        crypto.randomUUID(),
+        tripMany,
+        manyOrders,
+        photoMany.id,
+      );
+      expect(one.response.events).toHaveLength(1);
+      expect(many.response.events).toHaveLength(5);
+      expect(many.queries).toBe(one.queries);
     });
 
     it('enforces append-only triggers on events and document photos', async () => {

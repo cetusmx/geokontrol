@@ -5,11 +5,12 @@ import type { Pool } from 'pg';
 import {
   AppError,
   CounterCaptureResponseSchema,
+  CounterEligibleTripsQuerySchema,
   CounterEligibleTripsResponseSchema,
+  CounterPhotoUploadResponseSchema,
   CreateCounterCaptureRequestSchema,
   DELIVERY_PHOTO_MAX_BYTES,
   DELIVERY_PHOTO_MEDIA_TYPES,
-  DeliveryPhotoMetaSchema,
   DeliveryPhotoParamsSchema,
   DeliverySignatureParamsSchema,
   ERROR_CODES,
@@ -174,10 +175,16 @@ export async function deliveriesRoutes(
     {
       config: { roles: ['supervisor'] },
       schema: {
+        querystring: CounterEligibleTripsQuerySchema,
         response: { 200: CounterEligibleTripsResponseSchema },
       },
     },
-    async () => listCounterEligibleTrips(options.pool, { now: nowFn() }),
+    async (request) =>
+      listCounterEligibleTrips(options.pool, {
+        now: nowFn(),
+        appTimezone: options.appTimezone,
+        query: request.query,
+      }),
   );
 
   app.post(
@@ -186,7 +193,10 @@ export async function deliveriesRoutes(
       config: { roles: ['supervisor'] },
       bodyLimit: DELIVERY_PHOTO_MAX_BYTES,
       schema: {
-        response: { 201: DeliveryPhotoMetaSchema },
+        response: {
+          200: CounterPhotoUploadResponseSchema,
+          201: CounterPhotoUploadResponseSchema,
+        },
       },
     },
     async (request, reply) => {
@@ -206,7 +216,7 @@ export async function deliveriesRoutes(
         content: body,
         now: nowFn(),
       });
-      return reply.status(201).send(meta);
+      return reply.status(meta.reused ? 200 : 201).send(meta);
     },
   );
 
@@ -216,7 +226,10 @@ export async function deliveriesRoutes(
       config: { roles: ['supervisor'] },
       schema: {
         body: CreateCounterCaptureRequestSchema,
-        response: { 201: CounterCaptureResponseSchema },
+        response: {
+          200: CounterCaptureResponseSchema,
+          201: CounterCaptureResponseSchema,
+        },
       },
     },
     async (request, reply) => {
@@ -231,7 +244,7 @@ export async function deliveriesRoutes(
         request: request.body,
         now: nowFn,
       });
-      return reply.status(201).send(result);
+      return reply.status(result.duplicate ? 200 : 201).send(result);
     },
   );
 }

@@ -25,6 +25,9 @@ import {
   type CreateCatalogOperatorRequest,
   type CreateCatalogUnitRequest,
   type CreateCatalogWarehouseRequest,
+  COUNTER_CAPTURE_TIMEOUT_MS,
+  COUNTER_PHOTO_UPLOAD_TIMEOUT_MS,
+  type CounterPhotoUploadResponse,
   type CreateCounterCaptureRequest,
   type CreateOrderRequest,
   type CreateOrderResponse,
@@ -83,7 +86,6 @@ import {
   type CreateMobileDeviceRequest,
   type CreateMobileDeviceResponse,
   type CreatePairingCodeRequest,
-  type DeliveryPhotoMeta,
   type DiscardInstruction,
   type DiscardInstructionRequest,
   type EvidenceTripDetail,
@@ -204,21 +206,66 @@ export function apiUrl(path: string): string {
   return `${API_BASE}${path}`;
 }
 
+const EVIDENCE_REQUEST_TIMEOUT_MS = 30_000;
+const PHOTO_LOAD_TIMEOUT_MS = 30_000;
+
+async function fetchWithTimeout(
+  input: RequestInfo | URL,
+  init: RequestInit,
+  options: { timeoutMs?: number; timeoutMessage?: string } = {},
+): Promise<Response> {
+  if (!options.timeoutMs) return fetch(input, init);
+  const externalSignal = init.signal ?? undefined;
+  const controller = new AbortController();
+  let timedOut = false;
+  const onExternalAbort = () => controller.abort();
+  if (externalSignal) {
+    if (externalSignal.aborted) controller.abort();
+    else externalSignal.addEventListener('abort', onExternalAbort, { once: true });
+  }
+  const timer = setTimeout(() => {
+    timedOut = true;
+    controller.abort();
+  }, options.timeoutMs);
+  try {
+    return await fetch(input, { ...init, signal: controller.signal });
+  } catch (error) {
+    if (timedOut) {
+      throw new DOMException(
+        options.timeoutMessage ?? 'La solicitud excedió el tiempo límite.',
+        'TimeoutError',
+      );
+    }
+    throw error;
+  } finally {
+    clearTimeout(timer);
+    externalSignal?.removeEventListener('abort', onExternalAbort);
+  }
+}
+
 async function requestJson<T>(
   path: string,
   init: RequestInit = {},
-  options: { handleAuthErrors?: boolean } = { handleAuthErrors: true },
+  options: {
+    handleAuthErrors?: boolean;
+    timeoutMs?: number;
+    timeoutMessage?: string;
+  } = { handleAuthErrors: true },
 ): Promise<T> {
   const headers = new Headers(init.headers);
   if (init.body !== undefined && !headers.has('Content-Type')) {
     headers.set('Content-Type', 'application/json');
   }
 
-  const response = await fetch(apiUrl(path), {
-    ...init,
-    headers,
-    credentials: 'include',
-  });
+  const response = await fetchWithTimeout(
+    apiUrl(path),
+    {
+      ...init,
+      headers,
+      credentials: 'include',
+    },
+    options,
+  );
 
   if (response.status === 204) {
     return undefined as T;
@@ -256,10 +303,121 @@ async function requestJson<T>(
   return payload as T;
 }
 
-const deliveryPhotoCache = new Map<string, Promise<{ mediaType: string; dataUrl: string }>>();
+export interface DeliveryPhotoResource {
+  mediaType: string;
+  url: string;
+  kind: 'blob' | 'data';
+}
+
+interface DeliveryPhotoCacheEntry {
+  promise: Promise<DeliveryPhotoResource>;
+  url: string | null;
+  refs: number;
+}
+
+const deliveryPhotoCache = new Map<string, DeliveryPhotoCacheEntry>();
+
+function revokeObjectUrl(url: string | null): void {
+  if (url && typeof URL !== 'undefined' && typeof URL.revokeObjectURL === 'function') {
+    URL.revokeObjectURL(url);
+  }
+}
 
 export function clearDeliveryPhotoCache(): void {
+  for (const entry of deliveryPhotoCache.values()) {
+    revokeObjectUrl(entry.url);
+  }
   deliveryPhotoCache.clear();
+}
+
+export function releaseDeliveryPhoto(photoId: string): void {
+  const entry = deliveryPhotoCache.get(photoId);
+  if (!entry) return;
+  entry.refs -= 1;
+  if (entry.refs <= 0) {
+    revokeObjectUrl(entry.url);
+    deliveryPhotoCache.delete(photoId);
+  }
+}
+
+export async function getDeliveryPhotoResource(
+  photoId: string,
+  options: { signal?: AbortSignal; timeoutMs?: number } = {},
+): Promise<DeliveryPhotoResource> {
+  let entry = deliveryPhotoCache.get(photoId);
+  if (!entry) {
+    const created: DeliveryPhotoCacheEntry = {
+      promise: Promise.resolve({ mediaType: 'image/jpeg', url: '', kind: 'data' }),
+      url: null,
+      refs: 0,
+    };
+    const promise = (async (): Promise<DeliveryPhotoResource> => {
+      const response = await fetchWithTimeout(
+        apiUrl(`/deliveries/photos/${photoId}/content`),
+        { method: 'GET', credentials: 'include' },
+        {
+          timeoutMs: options.timeoutMs ?? PHOTO_LOAD_TIMEOUT_MS,
+          timeoutMessage: 'La carga de la fotografía excedió el tiempo límite.',
+        },
+      );
+      if (!response.ok) {
+        const contentType = response.headers.get('content-type') ?? '';
+        const payload = contentType.includes('application/json')
+          ? await response.json()
+          : null;
+        const envelope: ErrorEnvelope =
+          payload && typeof payload.code === 'string' && typeof payload.message === 'string'
+            ? (payload as ErrorEnvelope)
+            : {
+                code: ERROR_CODES.INTERNAL_ERROR,
+                message: 'No se pudo cargar la fotografía.',
+              };
+        if (response.status === 401) hooks.onUnauthorized?.();
+        throw new ApiError(response.status, envelope);
+      }
+      const mediaType = (response.headers.get('content-type') ?? 'image/jpeg')
+        .split(';')[0]!
+        .trim();
+      const bytes = new Uint8Array(await response.arrayBuffer());
+      if (typeof URL !== 'undefined' && typeof URL.createObjectURL === 'function') {
+        const url = URL.createObjectURL(new Blob([bytes], { type: mediaType }));
+        created.url = url;
+        if (deliveryPhotoCache.get(photoId) !== created) {
+          revokeObjectUrl(url);
+          created.url = null;
+        }
+        return { mediaType, url, kind: 'blob' };
+      }
+      let binary = '';
+      for (let index = 0; index < bytes.length; index += 1) {
+        binary += String.fromCharCode(bytes[index]!);
+      }
+      return {
+        mediaType,
+        url: `data:${mediaType};base64,${btoa(binary)}`,
+        kind: 'data',
+      };
+    })();
+    created.promise = promise.catch((error) => {
+      if (deliveryPhotoCache.get(photoId) === created) {
+        deliveryPhotoCache.delete(photoId);
+      }
+      throw error;
+    });
+    deliveryPhotoCache.set(photoId, created);
+    entry = created;
+  }
+  entry.refs += 1;
+  try {
+    return await entry.promise;
+  } catch (error) {
+    entry.refs -= 1;
+    if (entry.refs <= 0) {
+      revokeObjectUrl(entry.url);
+      deliveryPhotoCache.delete(photoId);
+    }
+    throw error;
+  }
 }
 
 function inferDeliveryPhotoMediaType(file: Blob, declared?: string): string {
@@ -1356,6 +1514,10 @@ export const api = {
     return requestJson<EvidenceTripListResponse>(
       `/deliveries/evidence/trips${qs ? `?${qs}` : ''}`,
       { method: 'GET', signal: options?.signal },
+      {
+        timeoutMs: EVIDENCE_REQUEST_TIMEOUT_MS,
+        timeoutMessage: 'La carga de la evidencia excedió el tiempo límite.',
+      },
     );
   },
 
@@ -1363,10 +1525,17 @@ export const api = {
     tripId: string,
     options?: { signal?: AbortSignal },
   ): Promise<EvidenceTripDetail> {
-    return requestJson<EvidenceTripDetail>(`/deliveries/evidence/trips/${tripId}`, {
-      method: 'GET',
-      signal: options?.signal,
-    });
+    return requestJson<EvidenceTripDetail>(
+      `/deliveries/evidence/trips/${tripId}`,
+      {
+        method: 'GET',
+        signal: options?.signal,
+      },
+      {
+        timeoutMs: EVIDENCE_REQUEST_TIMEOUT_MS,
+        timeoutMessage: 'La carga de la evidencia excedió el tiempo límite.',
+      },
+    );
   },
 
   async getDeliverySignatureImage(signatureId: string): Promise<string> {
@@ -1390,74 +1559,77 @@ export const api = {
     return response.text();
   },
 
-  async getDeliveryPhotoDataUrl(
+  getDeliveryPhotoResource(
     photoId: string,
-  ): Promise<{ mediaType: string; dataUrl: string }> {
-    const cached = deliveryPhotoCache.get(photoId);
-    if (cached) return cached;
-    const pending = (async () => {
-      const response = await fetch(apiUrl(`/deliveries/photos/${photoId}/content`), {
-        method: 'GET',
-        credentials: 'include',
-      });
-      if (!response.ok) {
-        const contentType = response.headers.get('content-type') ?? '';
-        const payload = contentType.includes('application/json') ? await response.json() : null;
-        const envelope: ErrorEnvelope =
-          payload && typeof payload.code === 'string' && typeof payload.message === 'string'
-            ? (payload as ErrorEnvelope)
-            : {
-                code: ERROR_CODES.INTERNAL_ERROR,
-                message: 'No se pudo cargar la fotografía.',
-              };
-        if (response.status === 401) hooks.onUnauthorized?.();
-        throw new ApiError(response.status, envelope);
-      }
-      const mediaType = (response.headers.get('content-type') ?? 'image/jpeg')
-        .split(';')[0]!
-        .trim();
-      const bytes = new Uint8Array(await response.arrayBuffer());
-      let binary = '';
-      for (let index = 0; index < bytes.length; index += 1) {
-        binary += String.fromCharCode(bytes[index]!);
-      }
-      return { mediaType, dataUrl: `data:${mediaType};base64,${btoa(binary)}` };
-    })();
-    deliveryPhotoCache.set(photoId, pending);
-    try {
-      return await pending;
-    } catch (error) {
-      deliveryPhotoCache.delete(photoId);
-      throw error;
-    }
+    options?: { signal?: AbortSignal; timeoutMs?: number },
+  ): Promise<DeliveryPhotoResource> {
+    return getDeliveryPhotoResource(photoId, options);
   },
 
-  listCounterEligibleTrips(options?: {
-    signal?: AbortSignal;
-  }): Promise<CounterEligibleTripsResponse> {
-    return requestJson<CounterEligibleTripsResponse>('/deliveries/counter/eligible-trips', {
-      method: 'GET',
-      signal: options?.signal,
-    });
+  releaseDeliveryPhoto(photoId: string): void {
+    releaseDeliveryPhoto(photoId);
+  },
+
+  listCounterEligibleTrips(
+    params: {
+      from?: string;
+      to?: string;
+      limit?: number;
+      cursor?: string;
+    } = {},
+    options?: { signal?: AbortSignal },
+  ): Promise<CounterEligibleTripsResponse> {
+    const search = new URLSearchParams();
+    if (params.from) search.set('from', params.from);
+    if (params.to) search.set('to', params.to);
+    if (params.limit !== undefined) search.set('limit', String(params.limit));
+    if (params.cursor) search.set('cursor', params.cursor);
+    const qs = search.toString();
+    return requestJson<CounterEligibleTripsResponse>(
+      `/deliveries/counter/eligible-trips${qs ? `?${qs}` : ''}`,
+      { method: 'GET', signal: options?.signal },
+      {
+        timeoutMs: EVIDENCE_REQUEST_TIMEOUT_MS,
+        timeoutMessage: 'La carga de viajes elegibles excedió el tiempo límite.',
+      },
+    );
   },
 
   uploadDeliveryPhoto(
     file: Blob,
-    options?: { mediaType?: string; signal?: AbortSignal },
-  ): Promise<DeliveryPhotoMeta> {
+    options?: { mediaType?: string; signal?: AbortSignal; timeoutMs?: number },
+  ): Promise<CounterPhotoUploadResponse> {
     const mediaType = inferDeliveryPhotoMediaType(file, options?.mediaType);
-    return requestJson<DeliveryPhotoMeta>('/deliveries/counter/photos', {
-      method: 'POST',
-      body: file,
-      headers: { 'Content-Type': mediaType },
-      signal: options?.signal,
-    });
+    return requestJson<CounterPhotoUploadResponse>(
+      '/deliveries/counter/photos',
+      {
+        method: 'POST',
+        body: file,
+        headers: { 'Content-Type': mediaType },
+        signal: options?.signal,
+      },
+      {
+        timeoutMs: options?.timeoutMs ?? COUNTER_PHOTO_UPLOAD_TIMEOUT_MS,
+        timeoutMessage: 'La subida de la fotografía excedió el tiempo límite.',
+      },
+    );
   },
 
-  createCounterCapture(body: CreateCounterCaptureRequest): Promise<CounterCaptureResponse> {
-    return requestJson<CounterCaptureResponse>('/deliveries/counter', {
-      method: 'POST',
-      body: JSON.stringify(body),
-    });
+  createCounterCapture(
+    body: CreateCounterCaptureRequest,
+    options?: { signal?: AbortSignal; timeoutMs?: number },
+  ): Promise<CounterCaptureResponse> {
+    return requestJson<CounterCaptureResponse>(
+      '/deliveries/counter',
+      {
+        method: 'POST',
+        body: JSON.stringify(body),
+        signal: options?.signal,
+      },
+      {
+        timeoutMs: options?.timeoutMs ?? COUNTER_CAPTURE_TIMEOUT_MS,
+        timeoutMessage: 'La captura en mostrador excedió el tiempo límite.',
+      },
+    );
   },
 };

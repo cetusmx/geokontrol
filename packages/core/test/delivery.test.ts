@@ -1,9 +1,20 @@
 import { describe, expect, it } from 'vitest';
 import {
   AnalysisDeliveryEventSchema,
+  COUNTER_CAPTURE_TIMEOUT_MS,
+  COUNTER_ELIGIBLE_DEFAULT_LIMIT,
+  COUNTER_ELIGIBLE_MAX_LIMIT,
+  COUNTER_ELIGIBLE_MAX_WINDOW_DAYS,
+  COUNTER_PHOTO_MAX_DIMENSION_PX,
+  COUNTER_PHOTO_MAX_PIXELS,
+  COUNTER_PHOTO_PENDING_TTL_SECONDS,
+  COUNTER_PHOTO_UPLOAD_TIMEOUT_MS,
   CounterCaptureResponseSchema,
+  CounterEligibleTripsQuerySchema,
   CounterEligibleTripsResponseSchema,
+  CounterPhotoUploadResponseSchema,
   CreateCounterCaptureRequestSchema,
+  DELIVERY_PHOTO_STATUSES,
   DeliveryEventEvidenceSchema,
   DeliveryPhotoMetaSchema,
   DeliveryPhotoParamsSchema,
@@ -257,6 +268,8 @@ describe('E03-S4 core counter and evidence photo contracts', () => {
       'COUNTER_TRIP_NOT_ELIGIBLE',
       'TRIP_VERDICT_FROZEN',
       'DELIVERY_PHOTO_ALREADY_USED',
+      'DELIVERY_PHOTO_EXPIRED',
+      'COUNTER_CAPTURE_ID_CONFLICT',
       'DELIVERY_PHOTO_INVALID',
       'DELIVERY_PHOTO_TOO_LARGE',
       'DELIVERY_PHOTO_UNSUPPORTED_TYPE',
@@ -264,16 +277,37 @@ describe('E03-S4 core counter and evidence photo contracts', () => {
     ]) {
       expect(ERROR_CODES).toHaveProperty(code);
     }
+    expect(DELIVERY_PHOTO_STATUSES).toEqual(['pendiente', 'referenciada', 'expirada']);
+    expect(COUNTER_PHOTO_PENDING_TTL_SECONDS).toBe(86400);
+    expect(COUNTER_PHOTO_MAX_DIMENSION_PX).toBe(12000);
+    expect(COUNTER_PHOTO_MAX_PIXELS).toBe(100000000);
+    expect(COUNTER_ELIGIBLE_MAX_WINDOW_DAYS).toBe(31);
+    expect(COUNTER_ELIGIBLE_DEFAULT_LIMIT).toBe(50);
+    expect(COUNTER_ELIGIBLE_MAX_LIMIT).toBe(200);
+    expect(COUNTER_PHOTO_UPLOAD_TIMEOUT_MS).toBe(60000);
+    expect(COUNTER_CAPTURE_TIMEOUT_MS).toBe(30000);
   });
 
   it('validates CreateCounterCaptureRequest strictly with deduped orders and optional observation', () => {
+    const REQUEST_ID = '01950000-0000-7000-8000-000000000040';
     const base = {
+      requestId: REQUEST_ID,
       tripId: TRIP_ID,
       orderIds: [ORDER_ID, ORDER_B],
       photoId: PHOTO_ID,
     };
     const parsed = CreateCounterCaptureRequestSchema.parse(base);
     expect(parsed.observation).toBeNull();
+    expect(
+      CreateCounterCaptureRequestSchema.safeParse({
+        tripId: TRIP_ID,
+        orderIds: [ORDER_ID, ORDER_B],
+        photoId: PHOTO_ID,
+      }).success,
+    ).toBe(false);
+    expect(
+      CreateCounterCaptureRequestSchema.safeParse({ ...base, requestId: 'no-uuid' }).success,
+    ).toBe(false);
     const withObservation = CreateCounterCaptureRequestSchema.parse({
       ...base,
       observation: '  El teléfono se quedó sin batería  ',
@@ -327,6 +361,9 @@ describe('E03-S4 core counter and evidence photo contracts', () => {
       mediaType: 'image/jpeg',
       byteSize: 3,
       sha256Hex: 'a'.repeat(64),
+      status: 'pendiente',
+      expiresAt: '2026-12-26T12:00:00.000Z',
+      referencedAt: null,
       uploadedBy: { id: ORDER_ID, fullName: 'Supervisor' },
       uploadedAt: '2026-12-25T12:00:00.000Z',
       imageUrl: `/api/v1/deliveries/photos/${PHOTO_ID}/content`,
@@ -337,11 +374,37 @@ describe('E03-S4 core counter and evidence photo contracts', () => {
     );
     expect(DeliveryPhotoMetaSchema.safeParse({ ...meta, byteSize: 0 }).success).toBe(false);
     expect(DeliveryPhotoMetaSchema.safeParse({ ...meta, sha256Hex: 'abc' }).success).toBe(false);
+    expect(DeliveryPhotoMetaSchema.safeParse({ ...meta, status: 'otro' }).success).toBe(false);
+    const upload = CounterPhotoUploadResponseSchema.parse({ ...meta, reused: true });
+    expect(upload.reused).toBe(true);
+    expect(CounterPhotoUploadResponseSchema.safeParse({ ...meta }).success).toBe(false);
   });
 
-  it('validates eligible trips and counter capture responses', () => {
-    expect(CounterEligibleTripsResponseSchema.parse({ items: [], serverTime: '2026-12-25T12:00:00.000Z' })).toEqual({
+  it('validates eligible trips query, counts, order stop fields and counter capture duplicate', () => {
+    expect(CounterEligibleTripsQuerySchema.parse({})).toEqual({ limit: 50 });
+    expect(
+      CounterEligibleTripsQuerySchema.parse({
+        from: '2026-12-20',
+        to: '2026-12-25',
+        limit: '10',
+        cursor: PHOTO_ID,
+      }),
+    ).toEqual({ from: '2026-12-20', to: '2026-12-25', limit: 10, cursor: PHOTO_ID });
+    expect(CounterEligibleTripsQuerySchema.safeParse({ limit: 0 }).success).toBe(false);
+    expect(CounterEligibleTripsQuerySchema.safeParse({ limit: 201 }).success).toBe(false);
+    expect(CounterEligibleTripsQuerySchema.safeParse({ from: '2026-02-31' }).success).toBe(false);
+    expect(CounterEligibleTripsQuerySchema.safeParse({ cursor: 'bad' }).success).toBe(false);
+    expect(
+      CounterEligibleTripsResponseSchema.parse({
+        items: [],
+        counts: { total: 0 },
+        nextCursor: null,
+        serverTime: '2026-12-25T12:00:00.000Z',
+      }),
+    ).toEqual({
       items: [],
+      counts: { total: 0 },
+      nextCursor: null,
       serverTime: '2026-12-25T12:00:00.000Z',
     });
     const eligible = CounterEligibleTripsResponseSchema.parse({
@@ -367,7 +430,11 @@ describe('E03-S4 core counter and evidence photo contracts', () => {
             {
               orderId: ORDER_ID,
               erpFolio: 'ERP-1',
+              customerName: 'Ferretería del Norte',
               orderStatus: 'asignado',
+              tripStopId: TRIP_ID,
+              stopSequence: 1,
+              stopLabel: 'Ferretería del Norte',
               hasEvent: false,
               eligible: true,
               reason: null,
@@ -375,7 +442,11 @@ describe('E03-S4 core counter and evidence photo contracts', () => {
             {
               orderId: ORDER_B,
               erpFolio: 'ERP-2',
+              customerName: 'Ferretería del Norte',
               orderStatus: 'cancelado',
+              tripStopId: TRIP_ID,
+              stopSequence: 2,
+              stopLabel: null,
               hasEvent: false,
               eligible: false,
               reason: 'cancelado',
@@ -383,9 +454,20 @@ describe('E03-S4 core counter and evidence photo contracts', () => {
           ],
         },
       ],
+      counts: { total: 1 },
+      nextCursor: null,
       serverTime: '2026-12-25T12:00:00.000Z',
     });
     expect(eligible.items[0]!.orders[1]!.eligible).toBe(false);
+    expect(
+      CounterEligibleTripsResponseSchema.safeParse({
+        items: [],
+        serverTime: '2026-12-25T12:00:00.000Z',
+      }).success,
+    ).toBe(false);
+    expect(
+      CounterEligibleTripsQuerySchema.safeParse({ from: '2026-12-20' }).success,
+    ).toBe(true);
 
     const event = {
       id: PHOTO_ID,
@@ -427,12 +509,20 @@ describe('E03-S4 core counter and evidence photo contracts', () => {
         mediaType: 'image/jpeg',
         byteSize: 3,
         sha256Hex: 'a'.repeat(64),
+        status: 'referenciada',
+        expiresAt: '2026-12-26T12:00:00.000Z',
+        referencedAt: '2026-12-25T12:00:00.000Z',
         uploadedBy: { id: ORDER_B, fullName: 'María López' },
         uploadedAt: '2026-12-25T12:00:00.000Z',
         imageUrl: `/api/v1/deliveries/photos/${PHOTO_ID}/content`,
       },
+      duplicate: false,
     });
     expect(response.events[0]!.evidence.type).toBe('foto_documento');
+    expect(response.duplicate).toBe(false);
+    expect(
+      CounterCaptureResponseSchema.safeParse({ events: [event], photo: response.photo }).success,
+    ).toBe(false);
     expect(CounterCaptureResponseSchema.safeParse({ events: [event] }).success).toBe(false);
   });
 });

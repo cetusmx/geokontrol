@@ -503,6 +503,16 @@ export const RECIPIENT_NOTE_MAX = 300;
 export const MISSING_ITEMS_NOTE_MAX = 500;
 export const DELIVERY_PHOTO_MAX_BYTES = 10_485_760;
 export const DELIVERY_PHOTO_MEDIA_TYPES = ['image/jpeg', 'image/png', 'image/webp'] as const;
+export const COUNTER_PHOTO_PENDING_TTL_SECONDS = 86_400;
+export const COUNTER_PHOTO_PURGE_BATCH_LIMIT = 100;
+export const COUNTER_PHOTO_MAX_DIMENSION_PX = 12_000;
+export const COUNTER_PHOTO_MAX_PIXELS = 100_000_000;
+export const COUNTER_ELIGIBLE_DEFAULT_WINDOW_DAYS = 7;
+export const COUNTER_ELIGIBLE_MAX_WINDOW_DAYS = 31;
+export const COUNTER_ELIGIBLE_DEFAULT_LIMIT = 50;
+export const COUNTER_ELIGIBLE_MAX_LIMIT = 200;
+export const COUNTER_PHOTO_UPLOAD_TIMEOUT_MS = 60_000;
+export const COUNTER_CAPTURE_TIMEOUT_MS = 30_000;
 export const COUNTER_OBSERVATION_MAX = 500;
 export const SYNC_MAX_EVENTS = 25;
 export const SYNC_MAX_SIGNATURES = 10;
@@ -1006,11 +1016,18 @@ export const DeliveryPhotoParamsSchema = z.object({
 export const DeliveryPhotoMediaTypeSchema = z.enum(DELIVERY_PHOTO_MEDIA_TYPES);
 export type DeliveryPhotoMediaType = z.infer<typeof DeliveryPhotoMediaTypeSchema>;
 
+export const DELIVERY_PHOTO_STATUSES = ['pendiente', 'referenciada', 'expirada'] as const;
+export type DeliveryPhotoStatus = (typeof DELIVERY_PHOTO_STATUSES)[number];
+export const DeliveryPhotoStatusSchema = z.enum(DELIVERY_PHOTO_STATUSES);
+
 export const DeliveryPhotoMetaSchema = z.object({
   id: z.string().uuid(),
   mediaType: DeliveryPhotoMediaTypeSchema,
   byteSize: z.number().int().positive(),
   sha256Hex: z.string().regex(/^[0-9a-f]{64}$/),
+  status: DeliveryPhotoStatusSchema,
+  expiresAt: IsoDateTimeSchema,
+  referencedAt: IsoDateTimeSchema.nullable(),
   uploadedBy: z.object({
     id: z.string().uuid(),
     fullName: z.string(),
@@ -1020,10 +1037,19 @@ export const DeliveryPhotoMetaSchema = z.object({
 });
 export type DeliveryPhotoMeta = z.infer<typeof DeliveryPhotoMetaSchema>;
 
+export const CounterPhotoUploadResponseSchema = DeliveryPhotoMetaSchema.extend({
+  reused: z.boolean(),
+});
+export type CounterPhotoUploadResponse = z.infer<typeof CounterPhotoUploadResponseSchema>;
+
 export const CounterEligibleOrderSchema = z.object({
   orderId: z.string().uuid(),
   erpFolio: z.string(),
+  customerName: z.string(),
   orderStatus: OrderStatusSchema,
+  tripStopId: z.string().uuid(),
+  stopSequence: z.number().int().min(1),
+  stopLabel: z.string().nullable(),
   hasEvent: z.boolean(),
   eligible: z.boolean(),
   reason: z.enum(['cancelado', 'ya_tiene_evento']).nullable(),
@@ -1036,8 +1062,32 @@ export const CounterEligibleTripSchema = z.object({
 });
 export type CounterEligibleTrip = z.infer<typeof CounterEligibleTripSchema>;
 
+export const CounterEligibleTripsQuerySchema = z.object({
+  from: z
+    .string()
+    .regex(/^\d{4}-\d{2}-\d{2}$/, 'Indica una fecha inicial válida.')
+    .refine(isValidCalendarDate, 'Indica una fecha inicial válida.')
+    .optional(),
+  to: z
+    .string()
+    .regex(/^\d{4}-\d{2}-\d{2}$/, 'Indica una fecha final válida.')
+    .refine(isValidCalendarDate, 'Indica una fecha final válida.')
+    .optional(),
+  limit: z.coerce
+    .number()
+    .int()
+    .min(1)
+    .max(COUNTER_ELIGIBLE_MAX_LIMIT)
+    .optional()
+    .default(COUNTER_ELIGIBLE_DEFAULT_LIMIT),
+  cursor: z.string().uuid('cursor inválido.').optional(),
+});
+export type CounterEligibleTripsQuery = z.infer<typeof CounterEligibleTripsQuerySchema>;
+
 export const CounterEligibleTripsResponseSchema = z.object({
   items: z.array(CounterEligibleTripSchema),
+  counts: z.object({ total: z.number().int().nonnegative() }),
+  nextCursor: z.string().uuid().nullable(),
   serverTime: IsoDateTimeSchema,
 });
 export type CounterEligibleTripsResponse = z.infer<typeof CounterEligibleTripsResponseSchema>;
@@ -1056,6 +1106,7 @@ export const CounterObservationSchema = z
 
 export const CreateCounterCaptureRequestSchema = z
   .object({
+    requestId: z.string().uuid('requestId inválido.'),
     tripId: z.string().uuid('tripId inválido.'),
     orderIds: z
       .array(z.string().uuid('orderId inválido.'))
@@ -1083,5 +1134,6 @@ export type CreateCounterCaptureRequest = z.infer<typeof CreateCounterCaptureReq
 export const CounterCaptureResponseSchema = z.object({
   events: z.array(DeliveryEventEvidenceSchema),
   photo: DeliveryPhotoMetaSchema,
+  duplicate: z.boolean(),
 });
 export type CounterCaptureResponse = z.infer<typeof CounterCaptureResponseSchema>;

@@ -83,7 +83,7 @@ function SignatureImage({
 }
 
 function PhotoImage({ photoId, erpFolio }: { photoId: string; erpFolio: string }) {
-  const [dataUrl, setDataUrl] = useState<string | null>(null);
+  const [url, setUrl] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
   const [failed, setFailed] = useState(false);
   const [expanded, setExpanded] = useState(false);
@@ -91,14 +91,17 @@ function PhotoImage({ photoId, erpFolio }: { photoId: string; erpFolio: string }
 
   useEffect(() => {
     let cancelled = false;
+    const controller = new AbortController();
     setLoading(true);
     setFailed(false);
-    setDataUrl(null);
+    setUrl(null);
     void (async () => {
       try {
-        const image = await api.getDeliveryPhotoDataUrl(photoId);
+        const image = await api.getDeliveryPhotoResource(photoId, {
+          signal: controller.signal,
+        });
         if (cancelled) return;
-        setDataUrl(image.dataUrl);
+        setUrl(image.url);
         setLoading(false);
       } catch {
         if (cancelled) return;
@@ -108,6 +111,8 @@ function PhotoImage({ photoId, erpFolio }: { photoId: string; erpFolio: string }
     })();
     return () => {
       cancelled = true;
+      controller.abort();
+      api.releaseDeliveryPhoto(photoId);
     };
   }, [photoId, seq]);
 
@@ -133,10 +138,10 @@ function PhotoImage({ photoId, erpFolio }: { photoId: string; erpFolio: string }
           </button>
         </div>
       )}
-      {dataUrl && !loading && !failed && (
+      {url && !loading && !failed && (
         <>
           <img
-            src={dataUrl}
+            src={url}
             alt={`Fotografía del documento firmado de ${erpFolio}`}
             className={`rounded-[6px] border border-[var(--border)] bg-white object-contain ${
               expanded ? 'max-h-[320px] w-full' : 'h-[120px] w-full'
