@@ -45,7 +45,7 @@ describe.skipIf(!TEST_DB_URL)(
     let env!: IntegrationEnvironment;
     let pool: Pool;
     let app: FastifyInstance;
-    let currentNow = new Date('2026-12-25T18:00:00.000Z');
+    let currentNow = new Date('2099-12-25T18:00:00.000Z');
 
     let supervisor: { userId: string; cookie: string };
     let supervisor2: { userId: string; cookie: string };
@@ -117,7 +117,7 @@ describe.skipIf(!TEST_DB_URL)(
            dist_center_lat, dist_center_lng, initial_eta_seconds, initial_distance_meters,
            osrm_snap_distance_meters, osrm_validation_id, status, created_by
          ) VALUES (
-           $1, DATE '2026-12-25', $2, 'Ferretería del Norte',
+           $1, DATE '2099-12-25', $2, 'Ferretería del Norte',
            $3, 'Av. Industria 120', 'Portón azul',
            21.11, -101.63, '477 222 3344', '09:00 a 14:00',
            21.10, -101.62, 1200, 15000,
@@ -142,7 +142,7 @@ describe.skipIf(!TEST_DB_URL)(
       unitId: string,
       status: string,
       plannedDepartureAt: string,
-      operationalDate = '2026-12-25',
+      operationalDate = '2099-12-25',
     ): Promise<string> {
       const result = await pool.query<{ id: string }>(
         `INSERT INTO trips (
@@ -323,22 +323,22 @@ describe.skipIf(!TEST_DB_URL)(
       unitF = await insertUnit('U-06');
       unitInactive = await insertUnit('U-07', false);
 
-      tripActive = await insertTrip(42, unitA, 'en_curso', '2026-12-25T14:00:00.000Z');
-      tripClosedOpen = await insertTrip(40, unitB, 'cerrado', '2026-12-25T13:00:00.000Z');
+      tripActive = await insertTrip(42, unitA, 'en_curso', '2099-12-25T14:00:00.000Z');
+      tripClosedOpen = await insertTrip(40, unitB, 'cerrado', '2099-12-25T13:00:00.000Z');
       tripClosedVerdictOpen = await insertTrip(
         41,
         unitC,
         'cerrado',
-        '2026-12-25T12:30:00.000Z',
+        '2099-12-25T12:30:00.000Z',
       );
       tripClosedFrozen = await insertTrip(
         39,
         unitD,
         'cerrado',
-        '2026-12-25T12:00:00.000Z',
+        '2099-12-25T12:00:00.000Z',
       );
-      tripAssigned = await insertTrip(43, unitE, 'asignado', '2026-12-25T15:00:00.000Z');
-      tripCancelled = await insertTrip(44, unitF, 'cancelado', '2026-12-25T15:30:00.000Z');
+      tripAssigned = await insertTrip(43, unitE, 'asignado', '2099-12-25T15:00:00.000Z');
+      tripCancelled = await insertTrip(44, unitF, 'cancelado', '2099-12-25T15:30:00.000Z');
 
       orderA = await insertOrder('ERP-30470', 'asignado');
       orderB = await insertOrder('ERP-30471', 'capturado');
@@ -399,9 +399,9 @@ describe.skipIf(!TEST_DB_URL)(
           deviceActive.id,
           JSON.stringify([[[10, 20], [30, 40]]]),
           signatureDigest,
-          new Date('2026-12-25T17:36:00.000Z'),
-          new Date('2026-12-25T17:00:00.000Z'),
-          new Date('2026-12-25T17:30:00.000Z'),
+          new Date('2099-12-25T17:36:00.000Z'),
+          new Date('2099-12-25T17:00:00.000Z'),
+          new Date('2099-12-25T17:30:00.000Z'),
         ],
       );
       await pool.query(
@@ -421,9 +421,9 @@ describe.skipIf(!TEST_DB_URL)(
           orderField,
           tripActive,
           activeStop,
-          new Date('2026-12-25T17:35:00.000Z'),
-          new Date('2026-12-25T17:05:00.000Z'),
-          new Date('2026-12-25T17:36:00.000Z'),
+          new Date('2099-12-25T17:35:00.000Z'),
+          new Date('2099-12-25T17:05:00.000Z'),
+          new Date('2099-12-25T17:36:00.000Z'),
           FIELD_SIGNATURE_ID,
           deviceActive.id,
         ],
@@ -545,7 +545,7 @@ describe.skipIf(!TEST_DB_URL)(
     });
 
     it('uploads JPEG/PNG/WebP counter photos into PostgreSQL and rejects invalid types or sizes', async () => {
-      currentNow = new Date('2026-12-25T18:00:00.000Z');
+      currentNow = new Date('2099-12-25T18:00:00.000Z');
       const jpegRes = await uploadPhoto(JPEG_BYTES, 'image/jpeg');
       expect(jpegRes.statusCode).toBe(201);
       photoJpeg = jpegRes.json() as CounterPhotoUploadResponse;
@@ -554,10 +554,10 @@ describe.skipIf(!TEST_DB_URL)(
         byteSize: JPEG_BYTES.length,
         sha256Hex: sha256HexOf(JPEG_BYTES),
         status: 'pendiente',
-        expiresAt: '2026-12-26T18:00:00.000Z',
+        expiresAt: '2099-12-26T18:00:00.000Z',
         referencedAt: null,
         uploadedBy: { id: supervisor.userId, fullName: 'María López' },
-        uploadedAt: '2026-12-25T18:00:00.000Z',
+        uploadedAt: '2099-12-25T18:00:00.000Z',
         imageUrl: `/api/v1/deliveries/photos/${photoJpeg.id}/content`,
         reused: false,
       });
@@ -649,7 +649,7 @@ describe.skipIf(!TEST_DB_URL)(
     });
 
     it('captures counter events for covered orders sharing one immutable photo', async () => {
-      currentNow = new Date('2026-12-25T18:06:00.000Z');
+      currentNow = new Date('2099-12-25T18:06:00.000Z');
       const response = await capture({
         tripId: tripActive,
         orderIds: [orderA, orderB],
@@ -675,10 +675,10 @@ describe.skipIf(!TEST_DB_URL)(
         expect(isUuidV7(event.id)).toBe(true);
         expect(event).toMatchObject({
           tripId: tripActive,
-          occurredAt: '2026-12-25T18:06:00.000Z',
+          occurredAt: '2099-12-25T18:06:00.000Z',
           deviceOccurredAt: null,
           clockOffsetMs: null,
-          receivedAt: '2026-12-25T18:06:00.000Z',
+          receivedAt: '2099-12-25T18:06:00.000Z',
           channel: 'mostrador',
           evidenceType: 'foto_documento',
           recipientName: null,
@@ -742,8 +742,8 @@ describe.skipIf(!TEST_DB_URL)(
       for (const row of rows.rows) {
         expect(row.channel).toBe('mostrador');
         expect(row.evidence_type).toBe('foto_documento');
-        expect(row.occurred_at.toISOString()).toBe('2026-12-25T18:06:00.000Z');
-        expect(row.received_at.toISOString()).toBe('2026-12-25T18:06:00.000Z');
+        expect(row.occurred_at.toISOString()).toBe('2099-12-25T18:06:00.000Z');
+        expect(row.received_at.toISOString()).toBe('2099-12-25T18:06:00.000Z');
         expect(row.device_occurred_at).toBeNull();
         expect(row.clock_offset_ms).toBeNull();
         expect(row.recipient_name).toBeNull();
@@ -784,7 +784,7 @@ describe.skipIf(!TEST_DB_URL)(
     });
 
     it('rejects photo reuse, rolls back failed captures and reuses an unreferenced photoId', async () => {
-      currentNow = new Date('2026-12-25T18:10:00.000Z');
+      currentNow = new Date('2099-12-25T18:10:00.000Z');
       const reused = await capture({
         tripId: tripActive,
         orderIds: [orderNoEvent],
@@ -835,8 +835,8 @@ describe.skipIf(!TEST_DB_URL)(
         channel: 'mostrador',
         evidenceType: 'foto_documento',
         counterObservation: null,
-        occurredAt: '2026-12-25T18:10:00.000Z',
-        receivedAt: '2026-12-25T18:10:00.000Z',
+        occurredAt: '2099-12-25T18:10:00.000Z',
+        receivedAt: '2099-12-25T18:10:00.000Z',
       });
       expect(closedBody.photo.id).toBe(photoWebp.id);
 
@@ -855,7 +855,7 @@ describe.skipIf(!TEST_DB_URL)(
     });
 
     it('rejects out-of-window trips, frozen verdicts, cancelled/foreign/existing orders and bad payloads', async () => {
-      currentNow = new Date('2026-12-25T18:15:00.000Z');
+      currentNow = new Date('2099-12-25T18:15:00.000Z');
       const rejectPhotoRes = await uploadPhoto(makeJpeg({ variant: 5 }), 'image/jpeg');
       expect(rejectPhotoRes.statusCode).toBe(201);
       photoReject = rejectPhotoRes.json() as DeliveryPhotoMeta;
@@ -921,9 +921,9 @@ describe.skipIf(!TEST_DB_URL)(
 
       // Campos no aceptados por contrato: fecha retroactiva, receptor o campos extra.
       for (const extra of [
-        { occurredAt: '2026-12-25T10:00:00.000Z' },
-        { date: '2026-12-25' },
-        { retroactiveDate: '2026-12-25' },
+        { occurredAt: '2099-12-25T10:00:00.000Z' },
+        { date: '2099-12-25' },
+        { retroactiveDate: '2099-12-25' },
         { recipientName: 'Ana Torres' },
         { recipientRole: 'Encargada' },
         { recipientNote: 'Nota' },
@@ -999,7 +999,7 @@ describe.skipIf(!TEST_DB_URL)(
 
     it('excludes trips without delivery stops from counter eligibility', async () => {
       const unit = await insertUnit('U-90');
-      const trip = await insertTrip(90, unit, 'en_curso', '2026-12-25T16:00:00.000Z');
+      const trip = await insertTrip(90, unit, 'en_curso', '2099-12-25T16:00:00.000Z');
       await insertStop(trip, 1, 'comida');
       const response = await app.inject({
         method: 'GET',
@@ -1017,8 +1017,8 @@ describe.skipIf(!TEST_DB_URL)(
     it('serializes concurrent captures sharing a photo and rejects one with ALREADY_USED', async () => {
       const unitA = await insertUnit('U-91');
       const unitB = await insertUnit('U-92');
-      const tripA = await insertTrip(91, unitA, 'en_curso', '2026-12-25T16:10:00.000Z');
-      const tripB = await insertTrip(92, unitB, 'cerrado', '2026-12-25T16:20:00.000Z');
+      const tripA = await insertTrip(91, unitA, 'en_curso', '2099-12-25T16:10:00.000Z');
+      const tripB = await insertTrip(92, unitB, 'cerrado', '2099-12-25T16:20:00.000Z');
       const stopA = await insertStop(tripA, 1, 'entrega');
       const stopB = await insertStop(tripB, 1, 'entrega');
       const orderA = await insertOrder('ERP-30500', 'asignado');
@@ -1045,7 +1045,7 @@ describe.skipIf(!TEST_DB_URL)(
 
     it('locks rows so a concurrent verdict freeze rejects the pending counter capture', async () => {
       const unit = await insertUnit('U-93');
-      const trip = await insertTrip(93, unit, 'cerrado', '2026-12-25T16:30:00.000Z');
+      const trip = await insertTrip(93, unit, 'cerrado', '2099-12-25T16:30:00.000Z');
       const stop = await insertStop(trip, 1, 'entrega');
       const order = await insertOrder('ERP-30502', 'asignado');
       await attachOrder(stop, order);
@@ -1084,10 +1084,10 @@ describe.skipIf(!TEST_DB_URL)(
     });
 
     it('serves evidence list/detail for field and counter events with filters and authenticated photo/signature', async () => {
-      currentNow = new Date('2026-12-25T18:20:00.000Z');
+      currentNow = new Date('2099-12-25T18:20:00.000Z');
       const list = await app.inject({
         method: 'GET',
-        url: '/api/v1/deliveries/evidence/trips?date=2026-12-25',
+        url: '/api/v1/deliveries/evidence/trips?date=2099-12-25',
         cookies: supervisorCookies(),
       });
       expect(list.statusCode).toBe(200);
@@ -1096,11 +1096,11 @@ describe.skipIf(!TEST_DB_URL)(
       expect(summary.ordersWithEvidenceCount).toBe(4);
       expect(summary.deliveryOrderCount).toBe(6);
       expect(summary.channels).toEqual(['campo', 'mostrador']);
-      expect(listBody.serverTime).toBe('2026-12-25T18:20:00.000Z');
+      expect(listBody.serverTime).toBe('2099-12-25T18:20:00.000Z');
 
       const ownerList = await app.inject({
         method: 'GET',
-        url: '/api/v1/deliveries/evidence/trips?date=2026-12-25',
+        url: '/api/v1/deliveries/evidence/trips?date=2099-12-25',
         cookies: ownerCookies(),
       });
       expect(ownerList.statusCode).toBe(200);
@@ -1110,7 +1110,7 @@ describe.skipIf(!TEST_DB_URL)(
 
       const filteredChannel = await app.inject({
         method: 'GET',
-        url: '/api/v1/deliveries/evidence/trips?date=2026-12-25&channel=mostrador',
+        url: '/api/v1/deliveries/evidence/trips?date=2099-12-25&channel=mostrador',
         cookies: supervisorCookies(),
       });
       expect(filteredChannel.statusCode).toBe(200);
@@ -1122,7 +1122,7 @@ describe.skipIf(!TEST_DB_URL)(
 
       const filteredUnit = await app.inject({
         method: 'GET',
-        url: `/api/v1/deliveries/evidence/trips?date=2026-12-25&unitId=${unitB}`,
+        url: `/api/v1/deliveries/evidence/trips?date=2099-12-25&unitId=${unitB}`,
         cookies: supervisorCookies(),
       });
       expect(filteredUnit.statusCode).toBe(200);
@@ -1132,7 +1132,7 @@ describe.skipIf(!TEST_DB_URL)(
 
       const filteredStatus = await app.inject({
         method: 'GET',
-        url: '/api/v1/deliveries/evidence/trips?date=2026-12-25&status=cerrado',
+        url: '/api/v1/deliveries/evidence/trips?date=2099-12-25&status=cerrado',
         cookies: supervisorCookies(),
       });
       expect(filteredStatus.statusCode).toBe(200);
@@ -1142,7 +1142,7 @@ describe.skipIf(!TEST_DB_URL)(
 
       const filteredSearch = await app.inject({
         method: 'GET',
-        url: '/api/v1/deliveries/evidence/trips?date=2026-12-25&search=ERP-30473',
+        url: '/api/v1/deliveries/evidence/trips?date=2099-12-25&search=ERP-30473',
         cookies: supervisorCookies(),
       });
       expect(filteredSearch.statusCode).toBe(200);
@@ -1152,7 +1152,7 @@ describe.skipIf(!TEST_DB_URL)(
 
       const firstPage = await app.inject({
         method: 'GET',
-        url: '/api/v1/deliveries/evidence/trips?date=2026-12-25&limit=1',
+        url: '/api/v1/deliveries/evidence/trips?date=2099-12-25&limit=1',
         cookies: supervisorCookies(),
       });
       const firstBody = firstPage.json() as EvidenceTripListResponse;
@@ -1160,7 +1160,7 @@ describe.skipIf(!TEST_DB_URL)(
       expect(firstBody.nextCursor).toBeTruthy();
       const secondPage = await app.inject({
         method: 'GET',
-        url: `/api/v1/deliveries/evidence/trips?date=2026-12-25&limit=1&cursor=${firstBody.nextCursor}`,
+        url: `/api/v1/deliveries/evidence/trips?date=2099-12-25&limit=1&cursor=${firstBody.nextCursor}`,
         cookies: supervisorCookies(),
       });
       expect(secondPage.statusCode).toBe(200);
@@ -1190,10 +1190,10 @@ describe.skipIf(!TEST_DB_URL)(
         id: FIELD_EVENT_ID,
         channel: 'campo',
         evidenceType: 'firma',
-        occurredAt: '2026-12-25T17:35:00.000Z',
-        deviceOccurredAt: '2026-12-25T17:05:00.000Z',
+        occurredAt: '2099-12-25T17:35:00.000Z',
+        deviceOccurredAt: '2099-12-25T17:05:00.000Z',
         clockOffsetMs: 1_800_000,
-        receivedAt: '2026-12-25T17:36:00.000Z',
+        receivedAt: '2099-12-25T17:36:00.000Z',
         recipientName: 'Ana Torres',
         recipientRole: 'Encargada de obra',
         missingItemsNote: 'Faltó 1 bulto de cemento',
@@ -1203,8 +1203,8 @@ describe.skipIf(!TEST_DB_URL)(
         evidence: {
           type: 'firma',
           signatureId: FIELD_SIGNATURE_ID,
-          capturedAt: '2026-12-25T17:30:00.000Z',
-          deviceCapturedAt: '2026-12-25T17:00:00.000Z',
+          capturedAt: '2099-12-25T17:30:00.000Z',
+          deviceCapturedAt: '2099-12-25T17:00:00.000Z',
           clockOffsetMs: 1_800_000,
           imageUrl: `/api/v1/deliveries/signatures/${FIELD_SIGNATURE_ID}/image`,
         },
@@ -1214,8 +1214,8 @@ describe.skipIf(!TEST_DB_URL)(
         id: counterEventOrderA,
         channel: 'mostrador',
         evidenceType: 'foto_documento',
-        occurredAt: '2026-12-25T18:06:00.000Z',
-        receivedAt: '2026-12-25T18:06:00.000Z',
+        occurredAt: '2099-12-25T18:06:00.000Z',
+        receivedAt: '2099-12-25T18:06:00.000Z',
         deviceOccurredAt: null,
         clockOffsetMs: null,
         recipientName: null,
@@ -1322,7 +1322,7 @@ describe.skipIf(!TEST_DB_URL)(
       for (const restricted of [vendedor, administrador]) {
         const cookies = { [SESSION_COOKIE_NAME]: restricted.cookie };
         for (const url of [
-          '/api/v1/deliveries/evidence/trips?date=2026-12-25',
+          '/api/v1/deliveries/evidence/trips?date=2099-12-25',
           `/api/v1/deliveries/evidence/trips/${tripActive}`,
           `/api/v1/deliveries/photos/${photoJpeg.id}/content`,
           `/api/v1/deliveries/signatures/${FIELD_SIGNATURE_ID}/image`,
@@ -1354,7 +1354,7 @@ describe.skipIf(!TEST_DB_URL)(
     });
 
     it('enforces photo lifecycle by SHA-256, purges expired orphans and preserves referenced photos', async () => {
-      currentNow = new Date('2026-12-25T18:30:00.000Z');
+      currentNow = new Date('2099-12-25T18:30:00.000Z');
       const duplicate = await uploadPhoto(JPEG_BYTES, 'image/jpeg');
       expect(duplicate.statusCode).toBe(409);
       expect(duplicate.json()).toMatchObject({
@@ -1362,7 +1362,7 @@ describe.skipIf(!TEST_DB_URL)(
         existingPhotoId: photoJpeg.id,
       });
 
-      const pastNow = new Date('2026-12-24T18:00:00.000Z');
+      const pastNow = new Date(Date.now() - 48 * 60 * 60 * 1000);
       currentNow = pastNow;
       const expiredBytes = makeJpeg({ variant: 8 });
       const expiredRes = await uploadPhoto(expiredBytes, 'image/jpeg');
@@ -1370,11 +1370,11 @@ describe.skipIf(!TEST_DB_URL)(
       const expired = expiredRes.json() as CounterPhotoUploadResponse;
       expect(expired).toMatchObject({
         status: 'pendiente',
-        expiresAt: '2026-12-25T18:00:00.000Z',
+        expiresAt: new Date(pastNow.getTime() + 24 * 60 * 60 * 1000).toISOString(),
         referencedAt: null,
         reused: false,
       });
-      currentNow = new Date('2026-12-25T18:30:00.000Z');
+      currentNow = new Date('2099-12-25T18:30:00.000Z');
 
       const eligiblePurge = await app.inject({
         method: 'GET',
@@ -1415,7 +1415,7 @@ describe.skipIf(!TEST_DB_URL)(
       expect(expiredContent.json().code).toBe(ERROR_CODES.DELIVERY_PHOTO_NOT_FOUND);
 
       const unit = await insertUnit('U-101');
-      const trip = await insertTrip(101, unit, 'en_curso', '2026-12-25T18:00:00.000Z');
+      const trip = await insertTrip(101, unit, 'en_curso', '2099-12-25T18:00:00.000Z');
       const stop = await insertStop(trip, 1, 'entrega');
       const orderExpired = await insertOrder('ERP-40101', 'asignado');
       const orderReferenced = await insertOrder('ERP-40102', 'asignado');
@@ -1434,7 +1434,7 @@ describe.skipIf(!TEST_DB_URL)(
       const unpurgedRes = await uploadPhoto(makeJpeg({ variant: 16 }), 'image/jpeg');
       expect(unpurgedRes.statusCode).toBe(201);
       const unpurged = unpurgedRes.json() as CounterPhotoUploadResponse;
-      currentNow = new Date('2026-12-25T18:30:00.000Z');
+      currentNow = new Date('2099-12-25T18:30:00.000Z');
       const unpurgedExpiredCapture = await capture({
         tripId: trip,
         orderIds: [orderExpired],
@@ -1474,7 +1474,7 @@ describe.skipIf(!TEST_DB_URL)(
           orderReferenced,
           trip,
           stop,
-          new Date('2026-12-25T18:31:00.000Z'),
+          new Date('2099-12-25T18:31:00.000Z'),
           refId,
           supervisor.userId,
         ],
@@ -1501,9 +1501,9 @@ describe.skipIf(!TEST_DB_URL)(
     });
 
     it('replays idempotent counter captures by requestId and rejects conflicts', async () => {
-      currentNow = new Date('2026-12-25T18:35:00.000Z');
+      currentNow = new Date('2099-12-25T18:35:00.000Z');
       const unit = await insertUnit('U-102');
-      const trip = await insertTrip(102, unit, 'en_curso', '2026-12-25T18:05:00.000Z');
+      const trip = await insertTrip(102, unit, 'en_curso', '2099-12-25T18:05:00.000Z');
       const stop = await insertStop(trip, 1, 'entrega');
       const order1 = await insertOrder('ERP-40201', 'asignado');
       const order2 = await insertOrder('ERP-40202', 'asignado');
@@ -1567,7 +1567,7 @@ describe.skipIf(!TEST_DB_URL)(
     });
 
     it('lists eligible trips by window, cursor, counts and order stop fields', async () => {
-      currentNow = new Date('2026-12-25T18:40:00.000Z');
+      currentNow = new Date('2099-12-25T18:40:00.000Z');
       const unit1 = await insertUnit('U-103');
       const unit2 = await insertUnit('U-104');
       const tripDec10 = await insertTrip(
@@ -1651,9 +1651,9 @@ describe.skipIf(!TEST_DB_URL)(
     });
 
     it('serializes a concurrent verdict insertion with counter capture', async () => {
-      currentNow = new Date('2026-12-25T18:45:00.000Z');
+      currentNow = new Date('2099-12-25T18:45:00.000Z');
       const unit = await insertUnit('U-105');
-      const trip = await insertTrip(105, unit, 'cerrado', '2026-12-25T18:15:00.000Z');
+      const trip = await insertTrip(105, unit, 'cerrado', '2099-12-25T18:15:00.000Z');
       const stop = await insertStop(trip, 1, 'entrega');
       const order = await insertOrder('ERP-40401', 'asignado');
       await attachOrder(stop, order);
@@ -1684,9 +1684,9 @@ describe.skipIf(!TEST_DB_URL)(
     });
 
     it('serializes a concurrent trip cancellation with counter capture', async () => {
-      currentNow = new Date('2026-12-25T18:50:00.000Z');
+      currentNow = new Date('2099-12-25T18:50:00.000Z');
       const unit = await insertUnit('U-106');
-      const trip = await insertTrip(106, unit, 'en_curso', '2026-12-25T18:20:00.000Z');
+      const trip = await insertTrip(106, unit, 'en_curso', '2099-12-25T18:20:00.000Z');
       const stop = await insertStop(trip, 1, 'entrega');
       const order = await insertOrder('ERP-40501', 'asignado');
       await attachOrder(stop, order);
@@ -1719,9 +1719,9 @@ describe.skipIf(!TEST_DB_URL)(
     });
 
     it('serializes a concurrent order cancellation with counter capture', async () => {
-      currentNow = new Date('2026-12-25T18:55:00.000Z');
+      currentNow = new Date('2099-12-25T18:55:00.000Z');
       const unit = await insertUnit('U-107');
-      const trip = await insertTrip(107, unit, 'en_curso', '2026-12-25T18:25:00.000Z');
+      const trip = await insertTrip(107, unit, 'en_curso', '2099-12-25T18:25:00.000Z');
       const stop = await insertStop(trip, 1, 'entrega');
       const order = await insertOrder('ERP-40601', 'asignado');
       await attachOrder(stop, order);
@@ -1754,9 +1754,9 @@ describe.skipIf(!TEST_DB_URL)(
     });
 
     it('uses constant queries and a batch insert regardless of the number of orders', async () => {
-      currentNow = new Date('2026-12-25T19:00:00.000Z');
+      currentNow = new Date('2099-12-25T19:00:00.000Z');
       const unitOne = await insertUnit('U-108');
-      const tripOne = await insertTrip(108, unitOne, 'en_curso', '2026-12-25T18:30:00.000Z');
+      const tripOne = await insertTrip(108, unitOne, 'en_curso', '2099-12-25T18:30:00.000Z');
       const stopOne = await insertStop(tripOne, 1, 'entrega');
       const singleOrder = await insertOrder('ERP-40701', 'asignado');
       await attachOrder(stopOne, singleOrder);
@@ -1765,7 +1765,7 @@ describe.skipIf(!TEST_DB_URL)(
       const photoOne = photoOneRes.json() as DeliveryPhotoMeta;
 
       const unitMany = await insertUnit('U-109');
-      const tripMany = await insertTrip(109, unitMany, 'en_curso', '2026-12-25T18:31:00.000Z');
+      const tripMany = await insertTrip(109, unitMany, 'en_curso', '2099-12-25T18:31:00.000Z');
       const stopMany = await insertStop(tripMany, 1, 'entrega');
       const manyOrders: string[] = [];
       for (let index = 0; index < 5; index += 1) {
@@ -1901,7 +1901,7 @@ describe.skipIf(!TEST_DB_URL)(
       const viewA = viewRows.rows.find((row) => row.order_id === orderA)!;
       expect(viewA).toMatchObject({
         delivery_event_id: counterEventOrderA,
-        occurred_at: new Date('2026-12-25T18:06:00.000Z'),
+        occurred_at: new Date('2099-12-25T18:06:00.000Z'),
         channel: 'mostrador',
         evidence: 'foto_documento',
         signature_id: null,
@@ -1923,14 +1923,14 @@ describe.skipIf(!TEST_DB_URL)(
       expect(analysisA).toEqual({
         orderId: orderA,
         eventId: counterEventOrderA,
-        occurredAt: '2026-12-25T18:06:00.000Z',
+        occurredAt: '2099-12-25T18:06:00.000Z',
         channel: 'mostrador',
         evidenceType: 'foto_documento',
         evidenceReference: `foto:${photoJpeg.id}`,
-        receivedAt: '2026-12-25T18:06:00.000Z',
+        receivedAt: '2099-12-25T18:06:00.000Z',
       });
       expect(toAnalysisDeliveryEvent(analysisA)).toEqual({
-        occurredAt: '2026-12-25T18:06:00.000Z',
+        occurredAt: '2099-12-25T18:06:00.000Z',
         channel: 'mostrador',
         evidence: 'foto_documento',
       });
