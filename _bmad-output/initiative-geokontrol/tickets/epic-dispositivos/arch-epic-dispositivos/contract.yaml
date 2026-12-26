@@ -20,8 +20,8 @@ inherits:
       version: 1.1.0
       notes: "Reutiliza el sobre de errores, cookie gk_session, roles web, X-Internal-Token y el plugin de auth. No agrega roles ni sesiones."
     - contract: geokontrol-e02-despacho
-      version: 1.0.0
-      notes: "Lee units, trips, trip_stops, trip_stop_orders, orders y trip_planned_routes sin modificarlos (INV-10). No cambia el contrato de despacho."
+      version: 1.1.0
+      notes: "Lee units, trips, trip_stops, trip_stop_orders, orders y trip_planned_routes sin modificarlos (INV-10). No cambia el contrato de despacho; la extensión aditiva de tripulación v1.1.0 (E03, AD-90) no altera lo que consume E07."
     - contract: geokontrol-e04-combustible
       version: 1.2.0
       notes: "Reutiliza el patrón de foto en PostgreSQL por API autenticada (AD-51) con límite y tipos propios de E07. Reutiliza GET /api/v1/fuel/units para el selector de unidades (AD-55)."

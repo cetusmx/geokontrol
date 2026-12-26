@@ -292,7 +292,7 @@
     </p>
     <div class="metabar">
       <span class="pill solid">final</span>
-      <span class="pill">2026-12-09</span>
+      <span class="pill">2026-12-25 &middot; v1.2.0 / contract v1.1.0</span>
       <span class="pill">CAP-2 · habilita OKR-1</span>
       <span class="pill ok">spec_lint sin hallazgos</span>
       <span class="pill ok">4 decisiones cerradas</span>
@@ -585,8 +585,8 @@
         <span class="m PATCH">PATCH</span>
         <span><span class="path">/api/v1/dispatch/trips/:id/crew</span></span>
         <div class="roles"><span class="chip">supervisor</span><span class="chip tagged">REQ-26 · REQ-27 · INV-19</span></div>
-        <p class="desc">Corrige operador y ayudantes con autor, hora y valores anteriores y nuevos.</p>
-        <p class="notes">La unidad es <b>inmutable</b>: si llega <code>unitId</code> distinto responde <code>409 TRIP_UNIT_IMMUTABLE</code>. Permitido con <code>asignado</code> o <code>en_curso</code>.</p>
+        <p class="desc">Corrige operador y ayudantes con motivo opcional, autor, hora y valores anteriores y nuevos.</p>
+        <p class="notes">La unidad es <b>inmutable</b>: si llega <code>unitId</code> distinto responde <code>409 TRIP_UNIT_IMMUTABLE</code> en cualquier estado (<code>AD-28</code>, <code>INV-19</code>). Con <code>asignado</code> o <code>en_curso</code> rige la regla E02; extensi&oacute;n aditiva de E03 (<code>AD-90</code>): <code>cerrado</code> se acepta solo si el veredicto de E05 no est&aacute; congelado (sin <code>TRIP_OPERATOR_BUSY</code>), congelado responde <code>409 TRIP_VERDICT_FROZEN</code> y <code>cancelado</code> responde <code>409 TRIP_NOT_EDITABLE_IN_STATUS</code>. <code>reason?</code> (1..500) viaja en <code>dispatch_events:crew_corrected</code>; la migraci&oacute;n <code>202612260004</code> vuelve <code>dispatch_events</code> append-only y la evidencia de entrega queda intacta.</p>
       </div>
 
       <div class="ep">
@@ -705,7 +705,7 @@
       <div class="head"><b>dispatch_events</b><span class="tag">nueva</span></div>
       <ul><li><b>id</b> uuid pk</li><li><b>entity_type</b> trip | shipment</li><li><b>entity_id</b> uuid</li><li><b>event_type</b> text</li><li><b>payload</b> jsonb</li><li><b>author_id</b> uuid not null</li><li><b>created_at</b></li></ul>
       <div class="fks"><span class="fk">→ users</span></div>
-      <span class="rule">append-only · mismo patrón que order_audit_events</span>
+      <span class="rule">append-only · triggers en 202612260004 (E03) · crew_corrected guarda previous/next/reason</span>
     </div>
   </div>
 
@@ -789,11 +789,15 @@
       <b>202612090003_dispatch_trips.sql</b>
       <span>Crea <code>trips</code>, <code>trip_assistants</code>, <code>trip_stops</code>, <code>trip_stop_orders</code> y <code>trip_planned_routes</code> con sus índices parciales.</span>
     </div>
+    <div class="step">
+      <b>202612260004_crew_correction_audit.sql <span style="font-weight:400">(E03)</span></b>
+      <span>Vuelve <code>dispatch_events</code> append-only con triggers que rechazan <code>UPDATE</code>, <code>DELETE</code> y <code>TRUNCATE</code>; no cambia columnas de despacho y <code>reason</code> viaja en el <code>payload</code> JSONB.</span>
+    </div>
   </div>
   <p class="sub" style="margin-top:12px">
     La 002 no referencia <code>trips</code>: las reservas se identifican por <code>draft_id</code>. Por eso la secuencia
-    aplica en orden y revierte en orden inverso sin dependencias cruzadas. Los tres nombres deben sumarse a
-    <code>MIGRATION_FILES</code> en <code>api.integration.test.ts</code>.
+    aplica en orden y revierte en orden inverso sin dependencias cruzadas. Los nombres de las migraciones de E02 deben sumarse a
+    <code>MIGRATION_FILES</code> en <code>api.integration.test.ts</code>; la 202612260004 es de E03 y solo añade los triggers de inmutabilidad.
   </p>
 </section>
 
@@ -924,7 +928,7 @@
       <dl class="kv">
         <dt>asignado</dt><dd>Paradas, orden, hora de salida y tripulación editables. Anulación disponible.</dd>
         <dt>en_curso</dt><dd>Paradas y orden bloqueados. Solo corrección de tripulación sin cambiar la unidad.</dd>
-        <dt>cerrado</dt><dd>Solo lectura. Se rechaza anular y corregir tripulación.</dd>
+        <dt>cerrado</dt><dd>Solo lectura para paradas y anulación. La corrección de tripulación (extensión aditiva de E03, <code>AD-90</code>) se acepta mientras el veredicto de E05 no esté congelado; congelado responde <code>409 TRIP_VERDICT_FROZEN</code>.</dd>
         <dt>cancelado</dt><dd>Terminal. Pedidos devueltos a <code>capturado</code>; unidad y operador libres.</dd>
       </dl>
     </div>
@@ -1153,9 +1157,9 @@
       <div class="id">AD-28</div>
       <h4>La unidad de un viaje es inmutable; la tripulación se corrige con bitácora</h4>
       <dl>
-        <dt>Binds</dt><dd>S5, E05</dd>
-        <dt>Prevents</dt><dd>Que «corregir tripulación» se convierta en reasignar el vehículo y se pierda la continuidad de la unidad como sujeto del dato operativo.</dd>
-        <dt>Rule</dt><dd><code>PATCH /trips/:id/crew</code> acepta operador y ayudantes y rechaza <code>unitId</code> con <code>409 TRIP_UNIT_IMMUTABLE</code>. Cada corrección inserta <code>crew_corrected</code> con valores anteriores y nuevos, autor y hora. Permitido con <code>asignado</code> o <code>en_curso</code>; rechazado con <code>cerrado</code> o <code>cancelado</code>.</dd>
+        <dt>Binds</dt><dd>S5, E03-S5, E05</dd>
+        <dt>Prevents</dt><dd>Que «corregir tripulación» se convierta en reasignar el vehículo y se pierda la continuidad de la unidad como sujeto del dato operativo; además, que una corrección tardía reescriba evidencia firmada o se aplique con el veredicto ya congelado.</dd>
+        <dt>Rule</dt><dd><code>PATCH /trips/:id/crew</code> acepta <code>operatorId</code>, <code>assistantIds</code> y <code>reason?</code> opcional (1..500) y rechaza <code>unitId</code> distinto con <code>409 TRIP_UNIT_IMMUTABLE</code> en cualquier estado. <code>asignado</code> y <code>en_curso</code> conservan la regla E02. Extensión aditiva de E03 (<code>AD-90</code>): <code>cerrado</code> se acepta solo si <code>trip_verdicts</code> no existe o <code>frozen_at IS NULL</code>, sin <code>TRIP_OPERATOR_BUSY</code>; congelado responde <code>409 TRIP_VERDICT_FROZEN</code> y <code>cancelado</code> responde <code>409 TRIP_NOT_EDITABLE_IN_STATUS</code>. Cada corrección inserta <code>crew_corrected</code> con <code>previous</code>, <code>next</code>, <code>reason</code>, autor y hora; la migración <code>202612260004</code> vuelve <code>dispatch_events</code> append-only. No toca evidencia, paradas, pedidos, ruta ni horas: el operador se lee de la tripulación vigente.</dd>
         <dt>Why</dt><dd class="why"><code>AD-2</code> hace de la unidad el sujeto; cambiar el vehículo partiría en dos la historia que E05 y E08 necesitan continua.</dd>
       </dl>
     </div>
@@ -1277,7 +1281,7 @@
 <footer>
   <p style="margin:0 0 6px">
     <b style="color:var(--ink)">E02 · Agrupación y asignación — Diseño Técnico de Épica</b> ·
-    <code>arch-epic-agrupacion-y-asignacion.md</code> + <code>contract.yaml</code> · estado <b>final</b>, 2026-12-09.
+    <code>arch-epic-agrupacion-y-asignacion.md</code> v1.2.0 + <code>contract.yaml</code> v1.1.0 · estado <b>final</b>, actualizado 2026-12-25.
   </p>
   <p style="margin:0">
     El documento markdown es el registro canónico. Esta vista es su proyección de lectura: si hay divergencia,

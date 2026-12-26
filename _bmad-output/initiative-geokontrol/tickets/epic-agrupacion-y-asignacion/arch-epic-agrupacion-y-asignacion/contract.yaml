@@ -1,8 +1,9 @@
 contract: geokontrol-e02-despacho
-version: 1.0.0
+version: 1.1.0
 epic: epic-agrupacion-y-asignacion
 status: final
 design: arch-epic-agrupacion-y-asignacion.md
+delta: "v1.1.0 (2026-12-25): extensión aditiva de E03 (AD-90) sobre PATCH /api/v1/dispatch/trips/:id/crew: acepta status cerrado mientras trip_verdicts.frozen_at IS NULL, agrega reason? opcional en el request y en dispatch_events:crew_corrected, añade 409 TRIP_VERDICT_FROZEN, omite TRIP_OPERATOR_BUSY en cerrado; unitId sigue inmutable (TRIP_UNIT_IMMUTABLE), cancelado responde TRIP_NOT_EDITABLE_IN_STATUS, asignado|en_curso sin cambios, la evidencia de entrega queda intacta y el operador se lee de la tripulación vigente; la migración 202612260004 vuelve dispatch_events append-only. No cambia ningún DTO de despacho."
 decisions: [AD-20, AD-21, AD-22, AD-23, AD-24, AD-25, AD-26, AD-27, AD-28]
 owners:
   producer: E02 (apps/api • módulo dispatch)
@@ -217,6 +218,11 @@ dtos:
     unit: CatalogUnit
     operator: CatalogOperator
     assistants: TripAssistant[]
+  UpdateTripCrewRequest:
+    operatorId: uuid
+    assistantIds: "uuid[] (0..5)"
+    unitId: "uuid | null (si viene y difiere de trips.unit_id -> 409 TRIP_UNIT_IMMUTABLE)"
+    reason: "string 1..500 | null (opcional; se recorta y se guarda en dispatch_events:crew_corrected.payload.reason)"
   TripStop:
     id: uuid
     sequence: number
@@ -399,11 +405,12 @@ endpoints:
     - method: PATCH
       path: /api/v1/dispatch/trips/:id/crew
       roles: [supervisor]
-      request: "{ operatorId: uuid, assistantIds: uuid[], unitId?: uuid }"
+      request: UpdateTripCrewRequest
       response_200: TripDetail
-      errors: [404 TRIP_NOT_FOUND, 409 TRIP_UNIT_IMMUTABLE, 409 TRIP_NOT_EDITABLE_IN_STATUS]
-      effects: "inserta dispatch_events:crew_corrected con valores anteriores y nuevos, autor y hora"
-      notes: "unitId presente y distinto responde 409 TRIP_UNIT_IMMUTABLE (AD-28, INV-19). Permitido con status asignado|en_curso."
+      errors: [404 TRIP_NOT_FOUND, 409 TRIP_UNIT_IMMUTABLE, 409 TRIP_NOT_EDITABLE_IN_STATUS, 409 TRIP_VERDICT_FROZEN]
+      transactional: true
+      effects: "inserta dispatch_events:crew_corrected con previous/next de operador y ayudantes, reason opcional, author_id de la sesión y created_at; dispatch_events es append-only por la migración 202612260004"
+      notes: "Extensión aditiva de E03 (AD-90, E03-REQ-94..104). unitId presente y distinto responde 409 TRIP_UNIT_IMMUTABLE en cualquier estado (AD-28, INV-19). asignado|en_curso conservan la regla E02 actual (incluidos TRIP_OPERATOR_BUSY, ayudantes activos y tope de cinco). cerrado se acepta solo si trip_verdicts no existe o frozen_at IS NULL; cerrado congelado responde 409 TRIP_VERDICT_FROZEN; cancelado responde 409 TRIP_NOT_EDITABLE_IN_STATUS. En cerrado no se evalúa TRIP_OPERATOR_BUSY. No modifica trip_verdicts, delivery_events, paradas, pedidos, ruta ni horas: la evidencia de entrega queda intacta y el operador de cada evento se lee de la tripulación vigente."
     - method: POST
       path: /api/v1/dispatch/trips/:id/depart
       roles: [supervisor]
@@ -465,6 +472,11 @@ tables_created_by_this_epic:
       alters: ["orders + shipment_id uuid REFERENCES dispatch_shipments(id)"]
     - file: infra/migrations/202612090003_dispatch_trips.sql
       tables: [trips, trip_assistants, trip_stops, trip_stop_orders, trip_planned_routes]
+  related_migrations:
+    - file: infra/migrations/202612260004_crew_correction_audit.sql
+      owner: E03
+      alters: ["dispatch_events: triggers append-only que rechazan UPDATE, DELETE y TRUNCATE"]
+      notes: "Soporte de E03 para dispatch_events:crew_corrected (E03-REQ-102, AD-90). No cambia columnas del esquema de despacho; reason viaja en payload JSONB y E02 solo inserta eventos nuevos."
   invariants_enforced_in_schema:
     - "UNIQUE INDEX (lat, lng) ON dispatch_shipments -> AD-20 (identidad del envío, materialización idempotente)"
     - "UNIQUE INDEX (unit_id) ON trips WHERE status IN ('asignado','en_curso')  -> E02-REQ-38"
@@ -494,6 +506,7 @@ error_codes_added:
   - TRIP_UNIT_BUSY
   - TRIP_OPERATOR_BUSY
   - TRIP_NOT_EDITABLE_IN_STATUS
+  - TRIP_VERDICT_FROZEN
   - TRIP_NOT_STARTABLE
   - TRIP_NOT_CANCELLABLE
   - TRIP_EMPTY
@@ -509,7 +522,7 @@ reused_error_codes:
   - DISTRIBUTION_CENTER_NOT_CONFIGURED
 reserved_for_other_epics:
   - epic: E03
-    item: "GET del viaje publicado con autenticación por dispositivo y cola sin conexión (INV-14, AD-5)."
+    item: "GET del viaje publicado con autenticación por dispositivo y cola sin conexión (INV-14, AD-5). Entregado el 2026-12-25 (E03 en done); su extensión aditiva de PATCH /crew quedó incorporada en este contrato v1.1.0 (AD-90, migración 202612260004)."
   - epic: E04
     item: "Combustible: la salida a cargar es el viaje sin entregas con una única parada gasolinera (E04-OQ-01); la captura de litros, costo MXN y marca de lleno es independiente del viaje (E04-OQ-04), sin odómetro ni kilometraje capturado a mano (E04-OQ-02). La parada de gasolinera no captura litros ni odómetro."
   - epic: E05

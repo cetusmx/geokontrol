@@ -25,7 +25,7 @@ sources:
   - "apps/worker/src (jobs/verdict-freeze.ts y trabajos existentes sin cambios para E03)"
   - "apps/web/src (App.tsx, components/RoleShell.tsx, pages/MonitoreoPage.tsx, pages/monitoreo/AlertasPanel.tsx, pages/dispositivos/DispositivosPage.tsx)"
   - "packages/core/src (errors.ts, roles.ts, analysis.ts); packages/telemetry/src (normalize.ts, traccar.ts, live.ts, closing.ts, alerts.ts, geofences/corralon.ts, verdict.ts)"
-  - "infra/migrations/ (20 migraciones aplicadas hasta 202612250001 y las cinco nuevas 202612260001..0005)"
+  - "infra/migrations/ (38 migraciones aplicadas: 33 hasta 202612250001 y las cinco nuevas 202612260001..0005)"
   - "Versiones consultadas en npm registry el 2026-12-25 (expo 58.1.5, react-native 0.88.2, react 19.3.0 y módulos compatibles de Expo SDK 58)"
   - "ADR nuevos en docs/decisions/ (credencial y emparejamiento, cola offline, costura E03-E05, evidencia append-only, corrección de tripulación, stack móvil)"
   - "Decisiones del dueño 2026-12-25 sobre las preguntas abiertas de arquitectura E03-OQ-1..5 (un teléfono activo por viaje, descarte hasta quantity, corrección de reloj con auditoría, versión mínima por entorno, despublicación de hoja al cerrar/cancelar sin revocar credencial)"

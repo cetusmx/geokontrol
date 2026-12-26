@@ -20,8 +20,8 @@ inherits:
       version: 1.1.0
       notes: "Reutiliza el sobre de errores, la cookie gk_session, los roles y el plugin de auth con config.auth='internal'. Reutiliza la clave y la política de uso de Google Maps de AD-19."
     - contract: geokontrol-e02-despacho
-      version: 1.0.0
-      notes: "Consume trips, trip_stops, trip_planned_routes, dispatch_events y el contrato interno start-by-unit. No redefine tipos, enums ni constantes del despacho; delivery_alert_minutes = 20 sigue siendo de E02."
+      version: 1.1.0
+      notes: "Consume trips, trip_stops, trip_planned_routes, dispatch_events y el contrato interno start-by-unit. No redefine tipos, enums ni constantes del despacho; delivery_alert_minutes = 20 sigue siendo de E02. E03 (done 2026-12-25) consume normalizeAndStore/openAlert/closeGateAt y lee trip_verdicts.frozen_at para la corrección de tripulación de viaje cerrado (AD-90), sin cambio de reglas ni de contrato de E05."
 conventions:
   id_format: uuidv7
   timestamps: utc_iso8601

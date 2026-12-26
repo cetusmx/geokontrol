@@ -21,8 +21,8 @@ inherits:
       version: 1.1.0
       notes: "Reutiliza el sobre de errores, la cookie gk_session, los cuatro roles web, X-Internal-Token y el plugin de auth. No agrega roles."
     - contract: geokontrol-e02-despacho
-      version: 1.0.0
-      notes: "Consume POST /api/v1/dispatch/trips con una única parada gasolinera (ya soportado por assertTripShape, trips.ts:649-665), trips, trip_stops y fuel_stations. No redefine tipos, enums ni constantes del despacho; no toca el contrato interno start-by-unit."
+      version: 1.1.0
+      notes: "Consume POST /api/v1/dispatch/trips con una única parada gasolinera (ya soportado por assertTripShape, trips.ts:649-665), trips, trip_stops y fuel_stations. No redefine tipos, enums ni constantes del despacho; no toca el contrato interno start-by-unit. La extensión aditiva de tripulación v1.1.0 (E03, AD-90) no cambia nada de lo que consume E04."
     - contract: geokontrol-e05-telemetria
       version: 1.0.0
       notes: "Lee telemetry_points (índice unit_id, origin_time DESC), trip_verdicts (verdict, frozen_at), company_settings.verdict_reconciliation_hours y las funciones classifyPreferred/isPreferred/haversineMeters/loadTrackingSettings. No escribe telemetría ni veredictos; agrega un trigger de solo encolado en trip_verdicts y una costura interna propia de E04."

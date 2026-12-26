@@ -64,6 +64,7 @@ Verify: ambas decisiones quedan registradas con fecha y, si cambian contrato, la
 ## Notes
 
 - Owner: Dueño/arquitecto, con soporte de desarrollo API.
+- Aclaración 2026-12-25: la extensión aditiva de tripulación de viaje cerrado (`cerrado` con veredicto no congelado, `reason?`, `TRIP_VERDICT_FROZEN`, sin `TRIP_OPERATOR_BUSY` en `cerrado`) ya quedó reflejada en el contrato de E02 v1.1.0 y en su arquitectura v1.2.0; no está pendiente de este ticket.
 - Open question: ¿la señal de cierre sugerido debe exigir salida del corralón posterior a `started_at` y anclaje temporal completo del viaje, o se mantiene la validación literal actual de ventana, radio, `classifyPreferred` y `closeGateAt`?
 - Open question: ¿la corrección de tripulación sin cambio real debe ser no-op, rechazo o evento auditable?
 - No tocar el contrato ni `close-signals.ts`/`trips.ts` hasta que el dueño y el arquitecto registren la decisión.

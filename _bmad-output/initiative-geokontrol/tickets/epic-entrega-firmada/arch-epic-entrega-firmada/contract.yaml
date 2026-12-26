@@ -34,8 +34,8 @@ inherits:
       version: 1.1.0
       notes: "Reutiliza el sobre de errores, cookie gk_session, cuatro roles web, plugin de auth y patrón de foto autenticada. E03 agrega auth:'device' para la app y no agrega roles, cuentas ni sesión de operador."
     - contract: geokontrol-e02-despacho
-      version: 1.0.0
-      notes: "Lee trips, trip_stops, trip_stop_orders, orders, units, operators, assistants y trip_planned_routes sin modificar paradas, pedidos, ruta, horas ni veredicto. Extiende de forma aditiva PATCH /api/v1/dispatch/trips/:id/crew para viaje cerrado no congelado."
+      version: 1.1.0
+      notes: "Lee trips, trip_stops, trip_stop_orders, orders, units, operators, assistants y trip_planned_routes sin modificar paradas, pedidos, ruta, horas ni veredicto. Extiende de forma aditiva PATCH /api/v1/dispatch/trips/:id/crew para viaje cerrado no congelado; la extensión ya quedó incorporada en el contrato de E02 v1.1.0 (AD-90, 2026-12-25)."
     - contract: geokontrol-e05-telemetria
       version: 1.0.0
       notes: "Llama a normalizeAndStore con source='telefono', identity=credential.client_id, unitId del viaje y deviceId=null. Reutiliza openAlert, closeGateAt, classifyPreferred, la geocerca de corralón y los efectos post-commit del push. No escribe telemetry_points por su cuenta ni agrega un tercer disparador de cierre."

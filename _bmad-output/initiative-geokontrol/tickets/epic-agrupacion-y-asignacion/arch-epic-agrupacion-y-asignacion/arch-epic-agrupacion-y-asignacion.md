@@ -2,11 +2,11 @@
 title: "E02: Agrupación y asignación — Diseño Técnico de Épica"
 template: arch-epic
 label: "Epic Technical Design"
-version: 1.1.0
+version: 1.2.0
 category: delivery
 status: final
 created: "2026-12-09"
-updated: "2026-12-09"
+updated: "2026-12-25"
 sources:
   - "_bmad-output/initiative-geokontrol/tickets/epic-agrupacion-y-asignacion/epic-agrupacion-y-asignacion.md"
   - "_bmad-output/initiative-geokontrol/tickets/epic-agrupacion-y-asignacion/prd-epic-agrupacion-y-asignacion/prd-epic-agrupacion-y-asignacion.md"
@@ -18,6 +18,8 @@ sources:
   - "_bmad-output/initiative-geokontrol/tickets/epic-catalogos-operativos/epic-catalogos-operativos.md"
   - "apps/api/src (commercial, notices, routing, auth, admin) — código entregado por E01"
   - "apps/web/src (App.tsx, pages, lib/api.ts) — consola de mostrador entregada por E01"
+  - "_bmad-output/initiative-geokontrol/tickets/epic-entrega-firmada/arch-epic-entrega-firmada/arch-epic-entrega-firmada.md (AD-90, extensión aditiva de tripulación)"
+  - "_bmad-output/initiative-geokontrol/tickets/epic-entrega-firmada/arch-epic-entrega-firmada/contract.yaml (v1.1.0)"
   - "infra/migrations, infra/docker-compose.yml, infra/scripts/osrm-build-extract.sh"
 ---
 
@@ -39,7 +41,7 @@ sources:
 
 - **Documentos rectores:** [Ticket de E02](../epic-agrupacion-y-asignacion.md) · [PRD de E02](../prd-epic-agrupacion-y-asignacion/prd-epic-agrupacion-y-asignacion.md) · [UX de E02](../ux-epic-agrupacion-y-asignacion/ux-epic-agrupacion-y-asignacion.md) · [Contrato de experiencia](../ux-epic-agrupacion-y-asignacion/EXPERIENCE.md) · [Espina de arquitectura](../../../arch-spine-geokontrol/arch-spine-geokontrol.md).
 - **Capacidad y resultado:** cubre agrupación por punto y asignación de paradas (`CAP-2`) y es **habilitador** de [`OKR-1`](../../../prd-geokontrol/prd-geokontrol.md#okrs). No mide banda propia: deja guardado el plan para que `KR-1.1` (responder por un viaje, `Passable` ≤ 10 min, `Good` ≤ 2 min) y `KR-1.2` (viajes con telemetría completa, `Passable` 70 %, `Good` 90 %) se lean en `E05` y `E08`.
-- **Requisitos que gobiernan el diseño:** `E02-REQ-01`..`54` repartidos en las historias `E02-S1`..`E02-S5`.
+- **Requisitos que gobiernan el diseño:** `E02-REQ-01`..`54` repartidos en las historias `E02-S1`..`E02-S5`. **Estado:** `E02` en `done` con retrospectiva `accepted-with-open-items` (2026-12-10); la extensión aditiva de tripulación de `E03` (done, 2026-12-25) queda reflejada en este documento v1.2.0 y en [contract.yaml](contract.yaml) v1.1.0 (`AD-90`).
 - **Invariantes vinculantes:** aviso de arranque (`INV-3`), ruta planeada intacta (`INV-10`), ruteo solo por el backend (`INV-11`), pin capturado una vez (`INV-12`), ETA y alertas en el backend (`INV-13`), aislamiento por empresa (`INV-15`), se corrige la persona y no la unidad (`INV-19`).
 - **Decisiones heredadas de la espina (solo lectura):**
   - Una instalación por empresa (`AD-1`): ninguna tabla lleva columna de empresa; la fila única `company_settings` (`CHECK (id = 1)`) es la configuración.
@@ -129,7 +131,7 @@ El cliente **nunca** calcula orden, ruta ni tiempo estimado: solo muestra el res
 | Listar viajes | `GET /api/v1/dispatch/trips` | Viajes del día operativo con estado, tripulación, paradas y totales. |
 | Detalle | `GET /api/v1/dispatch/trips/:id` | Devuelve paradas, orden, ruta planeada vigente, hora estimada por parada y datos de entrega (`E02-REQ-42`). |
 | Editar paradas y orden | `PATCH /api/v1/dispatch/trips/:id/stops` | Exige `status = 'asignado'`; recalcula y añade una versión nueva de la ruta planeada (`E02-REQ-23`). |
-| Corregir tripulación | `PATCH /api/v1/dispatch/trips/:id/crew` | Exige `status IN ('asignado','en_curso')`; la unidad **es inmutable** y el intento de cambiarla se rechaza (`409 TRIP_UNIT_IMMUTABLE`), registrando autor, hora y valores anteriores y nuevos (`E02-REQ-26`, `E02-REQ-27`, `INV-19`). |
+| Corregir tripulación | `PATCH /api/v1/dispatch/trips/:id/crew` | Acepta `operatorId`, `assistantIds` y `reason?` opcional (1..500). `unitId` distinto se rechaza siempre con `409 TRIP_UNIT_IMMUTABLE`. Con `asignado` y `en_curso` conserva la regla E02 (incluido `TRIP_OPERATOR_BUSY`); con `cerrado` se acepta solo si `trip_verdicts` no existe o `frozen_at IS NULL`, sin evaluar `TRIP_OPERATOR_BUSY`, y con `cerrado` congelado responde `409 TRIP_VERDICT_FROZEN`; `cancelado` responde `409 TRIP_NOT_EDITABLE_IN_STATUS`. Registra `dispatch_events:crew_corrected` con valores anteriores y nuevos, `reason`, autor y hora; `dispatch_events` es append-only desde `202612260004`. No toca evidencia de entrega, veredicto, paradas, pedidos, ruta ni horas: el operador de cada evento se lee de la tripulación vigente (`E02-REQ-26`, `E02-REQ-27`, `INV-19`, `AD-28`, extensión E03 `AD-90`). |
 | Registrar salida | `POST /api/v1/dispatch/trips/:id/depart` | Marca `en_curso` con `start_source = 'manual'`, autor y hora (`E02-REQ-24`, `INV-3`). Bloquea paradas y orden (`E02-REQ-25`). |
 | Anular | `POST /api/v1/dispatch/trips/:id/cancel` | Solo antes del arranque: pedidos a `capturado`, viaje `cancelado`, unidad y operador liberados (`E02-REQ-29`, `E02-REQ-30`). |
 | Concluir cancelación | `POST /api/v1/dispatch/trips/:id/conclude-cancellation` | Retira el pedido, elimina la parada vacía, pasa el pedido a `cancelado` y resuelve el aviso del tablero (`E02-REQ-44`, `E02-REQ-45`). Acepta `asignado` **y `en_curso`**: es la única escritura de paradas permitida tras el arranque, porque dejar el pedido en `cancelacion_solicitada` para siempre rompería el flujo. **Con `asignado` recalcula desde el centro e inserta una versión nueva de ruta; con `en_curso` no recalcula**: retira y elimina la parada, pero el plan no se reescribe, porque una ruta recalculada desde el centro a mitad de viaje sería falsa y reordenaría paradas ya visitadas (`E02-REQ-46` se cumple completo solo antes del arranque, conforme a la regla del PRD «el plan no se reescribe: `E05` ajusta con el movimiento real»). |
@@ -145,6 +147,16 @@ El cliente **nunca** calcula orden, ruta ni tiempo estimado: solo muestra el res
 | Sin almacenes configurados | `POST /drafts/:draftId/plan` y `POST /trips` rechazan una parada `almacen` sin `warehouseId` con `409 WAREHOUSE_NOT_CONFIGURED`. El backend **nunca** acepta coordenadas escritas a mano para una parada de almacén; la UI deshabilita `＋ Almacén` (`E02-REQ-47`, `E02-REQ-48`). |
 | Almacén único | Con un solo almacén activo el cliente lo envía directo; el backend no adivina cuál es y exige siempre `warehouseId` explícito (`E02-REQ-47`). |
 
+### Costura aditiva con `E03` para la corrección de tripulación de viaje cerrado
+
+`E03` (done, 2026-12-25) extiende de forma aditiva `PATCH /api/v1/dispatch/trips/:id/crew` para corregir la tripulación de un viaje `cerrado` mientras el veredicto de `E05` no esté congelado (`trip_verdicts` ausente o `frozen_at IS NULL`). El contrato de `E02` pasa a `v1.1.0` sin cambiar `TripDetail`, `TripCrew`, `TripStop` ni `TripSummary`:
+
+- `asignado` y `en_curso` conservan la regla E02 sin cambios (ayudantes activos, tope de cinco y `409 TRIP_OPERATOR_BUSY` cuando el operador ya va en otro viaje abierto).
+- `cerrado` se acepta solo si el veredicto no está congelado; en `cerrado` no se evalúa `TRIP_OPERATOR_BUSY`. Con `frozen_at` no nulo responde `409 TRIP_VERDICT_FROZEN`; `cancelado` responde `409 TRIP_NOT_EDITABLE_IN_STATUS`.
+- `unitId` distinto responde `409 TRIP_UNIT_IMMUTABLE` en cualquier estado (`AD-28`, `INV-19`).
+- El request suma `reason?` (1..500, opcional, recortado) y el evento `dispatch_events:crew_corrected` guarda `previous`, `next`, `reason`, `author_id` y `created_at`. La migración `202612260004_crew_correction_audit.sql` de `E03` vuelve `dispatch_events` append-only con triggers que rechazan `UPDATE`, `DELETE` y `TRUNCATE`.
+- No se modifica `trip_verdicts`, `delivery_events`, paradas, pedidos, ruta ni horas. La evidencia de entrega queda intacta y el operador de cada evento se resuelve de la tripulación vigente (`AD-90`, `E03-REQ-94`..`104`).
+
 ### Costura con `E05` para el arranque por telemetría
 
 `E02-REQ-24` admite dos disparadores. El manual lo cubre `POST /dispatch/trips/:id/depart`. El de telemetría lo produce `E05` desde `apps/worker`, en otro proceso, así que se fija un contrato interno:
@@ -153,7 +165,7 @@ El cliente **nunca** calcula orden, ruta ni tiempo estimado: solo muestra el res
 
 ### Códigos de error nuevos
 
-`SHIPMENT_RESERVED`, `SHIPMENT_NOT_FOUND`, `SHIPMENT_MERGE_TOO_FAR`, `SHIPMENT_MERGE_DIFFERENT_TRIP`, `TRIP_NOT_FOUND`, `TRIP_UNIT_IMMUTABLE`, `TRIP_UNIT_BUSY`, `TRIP_OPERATOR_BUSY`, `TRIP_NOT_EDITABLE_IN_STATUS`, `TRIP_NOT_STARTABLE`, `TRIP_NOT_CANCELLABLE`, `TRIP_EMPTY`, `TRIP_CREW_INCOMPLETE`, `TRIP_TOO_MANY_ASSISTANTS`, `STOP_TYPE_INVALID_FOR_TRIP`, `STOP_SEQUENCE_CONFLICT`, `WAREHOUSE_NOT_CONFIGURED`, `ORDER_NOT_IN_TRIP`, `ROUTE_UNAVAILABLE`, `DRAFT_EXPIRED`.
+`SHIPMENT_RESERVED`, `SHIPMENT_NOT_FOUND`, `SHIPMENT_CHANGED`, `SHIPMENT_MERGE_TOO_FAR`, `SHIPMENT_MERGE_DIFFERENT_TRIP`, `TRIP_NOT_FOUND`, `TRIP_UNIT_IMMUTABLE`, `TRIP_UNIT_BUSY`, `TRIP_OPERATOR_BUSY`, `TRIP_NOT_EDITABLE_IN_STATUS`, `TRIP_VERDICT_FROZEN`, `TRIP_NOT_STARTABLE`, `TRIP_NOT_CANCELLABLE`, `TRIP_EMPTY`, `TRIP_CREW_INCOMPLETE`, `TRIP_TOO_MANY_ASSISTANTS`, `STOP_TYPE_INVALID_FOR_TRIP`, `STOP_SEQUENCE_CONFLICT`, `WAREHOUSE_NOT_CONFIGURED`, `ORDER_NOT_IN_TRIP`, `ROUTE_UNAVAILABLE`, `DRAFT_EXPIRED`. `TRIP_VERDICT_FROZEN` lo comparte con `E03` y aplica a la corrección de tripulación de un viaje `cerrado` con veredicto congelado.
 
 Los errores de ocupación no agregan campos al sobre: usan el `fields` que ya existe (`Record<string, string[]>`) para devolver `unitCode` y `conflictTripNumber`, o `operatorName`, de modo que la UI componga «La unidad 07 ya tiene un viaje sin cerrar» o «Luis Ramírez ya va en el viaje V-08» sin parsear el mensaje.
 
@@ -205,7 +217,7 @@ E02 crea estas tablas porque las necesita para construir `E02-S3` y `E02-S4`; `E
 | `dispatch_shipments` | `id UUID PK`, `delivery_point_id UUID REFERENCES delivery_points(id)`, `lat NUMERIC(9,6) NOT NULL`, `lng NUMERIC(9,6) NOT NULL`, `created_by UUID REFERENCES users(id)`, `created_at` | **`UNIQUE (lat, lng)`**: la coordenada es la identidad del envío y el índice hace idempotente su materialización. `delivery_point_id` es **nullable y no único**: al fusionar dos clientes en un pin, el envío conserva el punto del primero y el segundo queda sin punto de referencia. La identidad operativa del envío son sus coordenadas, no la llave del cliente. |
 | `orders` (alterada) | `+ shipment_id UUID REFERENCES dispatch_shipments(id)` | Índice `(shipment_id)`. Nulo solo para pedidos que nunca entraron al despacho (`cancelado` desde mostrador). |
 | `dispatch_reservations` | `id UUID PK`, `shipment_id UUID NOT NULL REFERENCES dispatch_shipments(id) ON DELETE CASCADE`, `draft_id UUID NOT NULL`, `supervisor_id UUID NOT NULL REFERENCES users(id)`, `expires_at TIMESTAMPTZ NOT NULL`, `last_action_at TIMESTAMPTZ NOT NULL`, `released_at TIMESTAMPTZ`, `created_at` | **Índice parcial único `(shipment_id) WHERE released_at IS NULL`**: un envío solo puede estar reservado una vez. Es la garantía que dos constructores implementarían distinto. Índice `(draft_id) WHERE released_at IS NULL`. No lleva `trip_id`: el armado se identifica por `draft_id` y, si el usuario lo descarta, la fila se libera sin depender de un viaje que quizá nunca exista. |
-| `dispatch_events` | `id UUID PK`, `entity_type TEXT NOT NULL CHECK IN ('trip','shipment')`, `entity_id UUID NOT NULL`, `event_type TEXT NOT NULL`, `payload JSONB NOT NULL`, `author_id UUID NOT NULL REFERENCES users(id)`, `created_at` | Append-only, mismo patrón que `order_audit_events`. Registra todos los actos manuales del despacho con autor y hora. Índice `(entity_type, entity_id, created_at ASC)`. |
+| `dispatch_events` | `id UUID PK`, `entity_type TEXT NOT NULL CHECK IN ('trip','shipment')`, `entity_id UUID NOT NULL`, `event_type TEXT NOT NULL`, `payload JSONB NOT NULL`, `author_id UUID NOT NULL REFERENCES users(id)`, `created_at` | Append-only, mismo patrón que `order_audit_events`; la migración `202612260004_crew_correction_audit.sql` de `E03` agrega triggers que rechazan `UPDATE`, `DELETE` y `TRUNCATE` (`E03-REQ-102`). Registra todos los actos manuales del despacho con autor y hora. `crew_corrected` guarda `previous`, `next` y `reason` en `payload`. Índice `(entity_type, entity_id, created_at ASC)`. |
 
 ### Viajes
 
@@ -233,8 +245,9 @@ Ningún cambio posterior de estado borra ni reescribe una versión: cada recálc
 1. `202612090001_dispatch_catalogs.sql`: crea `units`, `operators`, `assistants`, `fuel_stations`, `warehouses` y agrega las tres columnas de despacho a `company_settings`.
 2. `202612090002_dispatch_shipments.sql`: crea `dispatch_shipments` y `dispatch_reservations`, agrega `orders.shipment_id`, y crea `dispatch_events`.
 3. `202612090003_dispatch_trips.sql`: crea `trips`, `trip_assistants`, `trip_stops`, `trip_stop_orders` y `trip_planned_routes` con sus índices parciales.
+4. `202612260004_crew_correction_audit.sql` (de `E03`, no de `E02`): vuelve `dispatch_events` append-only con los triggers `dispatch_events_immutable` y `dispatch_events_no_truncate`, y soporta `reason` dentro del `payload` JSONB de `crew_corrected` sin cambiar columnas de despacho. Su `down` elimina triggers y función. `E02` solo inserta eventos nuevos; nunca actualiza ni borra la bitácora.
 
-Cada archivo lleva `-- migrate:up` y `-- migrate:down` reversibles. El `down` de la 002 restaura `orders` quitando `shipment_id`; el de la 003 cae antes que él por el orden inverso de `dbmate`. Las pruebas deben añadir los tres nombres a `MIGRATION_FILES` en `apps/api/test/api.integration.test.ts` y actualizar las aserciones estáticas de `apps/api/test/infra.test.ts`.
+Cada archivo lleva `-- migrate:up` y `-- migrate:down` reversibles. El `down` de la 002 restaura `orders` quitando `shipment_id`; el de la 003 cae antes que él por el orden inverso de `dbmate`. Las pruebas deben añadir los nombres de las migraciones de E02 a `MIGRATION_FILES` en `apps/api/test/api.integration.test.ts` y actualizar las aserciones estáticas de `apps/api/test/infra.test.ts`.
 
 ## Component and state flows
 
@@ -288,10 +301,11 @@ stateDiagram-v2
   cancelado --> [*]
   en_curso --> en_curso : PATCH /crew (la unidad no cambia)
   en_curso --> cerrado : cierre de E05
+  cerrado --> cerrado : PATCH /crew (solo si el veredicto E05 no está congelado)
   cerrado --> [*]
 ```
 
-- `cerrado` **no lo escribe E02**: el cierre es de `E05`. E02 solo lo lee para rechazar edición y corrección de tripulación (`E02-REQ-25`, `E02-REQ-27`, `E02-REQ-30`).
+- `cerrado` **no lo escribe E02**: el cierre es de `E05`. E02 lo lee para rechazar edición de paradas (`E02-REQ-25`, `E02-REQ-30`); la extensión aditiva de `E03` permite corregir la tripulación en `cerrado` mientras `trip_verdicts.frozen_at IS NULL` (`AD-90`). Con el veredicto congelado responde `409 TRIP_VERDICT_FROZEN`; `cancelado` responde `409 TRIP_NOT_EDITABLE_IN_STATUS`.
 - Con `status IN ('asignado','en_curso')` la unidad queda tomada por el índice parcial único, así que el siguiente viaje solo es posible después del cierre o de la anulación (`E02-REQ-39`). Ese es el mecanismo, no una validación de aplicación.
 
 ### El reloj del viaje se ancla en la salida del centro
@@ -402,15 +416,15 @@ El `dueño` puede leer el tablero, los viajes y el detalle; toda ruta de escritu
 
 ### AD-28 — La unidad de un viaje es inmutable; la tripulación se corrige con bitácora
 
-- **Binds:** E02-S5, E05
-- **Prevents:** que «corregir tripulación» se convierta en reasignar el vehículo y se pierda la continuidad de la unidad como sujeto del dato operativo.
-- **Rule:** `PATCH /dispatch/trips/:id/crew` acepta `operatorId` y `assistantIds` y rechaza `unitId` con `409 TRIP_UNIT_IMMUTABLE`. Cada corrección inserta en `dispatch_events` el tipo `crew_corrected` con los valores anteriores y nuevos, el autor y la hora. Se permite mientras `status IN ('asignado','en_curso')`; con `cerrado` o `cancelado` se rechaza.
-- **Why:** `AD-2` hace de la unidad el sujeto; permitir cambiar el vehículo partiría en dos la historia que `E05` y `E08` necesitan continua.
-- Cumple `E02-REQ-26`, `E02-REQ-27` e `INV-19`.
+- **Binds:** E02-S5, E03-S5, E05
+- **Prevents:** que «corregir tripulación» se convierta en reasignar el vehículo y se pierda la continuidad de la unidad como sujeto del dato operativo; además, que una corrección tardía reescriba evidencia ya firmada o se aplique cuando el veredicto de E05 ya está congelado.
+- **Rule:** `PATCH /dispatch/trips/:id/crew` acepta `operatorId`, `assistantIds` y `reason?` opcional (1..500, recortado) y rechaza `unitId` distinto con `409 TRIP_UNIT_IMMUTABLE` en cualquier estado. `asignado` y `en_curso` conservan la regla E02 (incluido `TRIP_OPERATOR_BUSY`). **Extensión aditiva de E03 (`AD-90`, 2026-12-25):** `cerrado` se acepta solo si `trip_verdicts` no existe o `frozen_at IS NULL`, sin evaluar `TRIP_OPERATOR_BUSY`; `cerrado` congelado responde `409 TRIP_VERDICT_FROZEN` y `cancelado` responde `409 TRIP_NOT_EDITABLE_IN_STATUS`. Cada corrección inserta en `dispatch_events` el tipo `crew_corrected` con `previous`, `next`, `reason`, autor y hora; la migración `202612260004` (E03) vuelve `dispatch_events` append-only (`UPDATE`, `DELETE` y `TRUNCATE` rechazados). No se modifican `delivery_events`, `trip_verdicts`, paradas, pedidos, ruta ni horas: la evidencia de entrega queda intacta y el operador de cada evento se resuelve de la tripulación vigente.
+- **Why:** `AD-2` hace de la unidad el sujeto; permitir cambiar el vehículo partiría en dos la historia que `E05` y `E08` necesitan continua. `OQ-6` y `E03-REQ-94`..`104` cierran la corrección de un viaje ya ocurrido mientras E05 aún puede recalcular el veredicto, sin partir la auditoría en dos caminos.
+- Cumple `E02-REQ-26`, `E02-REQ-27`, `INV-19` y `E03-REQ-94`..`104`.
 
 ### Trazabilidad de los actos manuales
 
-Todo acto del supervisor deja fila en `dispatch_events` con `author_id` de la sesión y hora UTC: `trip_created`, `stops_updated`, `reordered`, `shipment_added`, `shipment_removed`, `special_stop_added`, `crew_corrected`, `trip_started`, `trip_cancelled`, `trip_closed`, `cancellation_concluded`, `shipment_merged`. Los cambios de estado de pedido escriben además `order_audit_events` con los dos tipos nuevos `assigned` y `assignment_cancelled`, para que el mostrador los vea en el detalle del pedido que ya consume.
+Todo acto del supervisor deja fila en `dispatch_events` con `author_id` de la sesión y hora UTC: `trip_created`, `stops_updated`, `reordered`, `shipment_added`, `shipment_removed`, `special_stop_added`, `crew_corrected` (con `previous`, `next` y `reason` opcional), `trip_started`, `trip_cancelled`, `trip_closed`, `cancellation_concluded`, `shipment_merged`. Desde la migración `202612260004` de `E03`, `dispatch_events` es append-only por trigger: un acto nuevo inserta otro evento y nunca edita ni borra los anteriores. Los cambios de estado de pedido escriben además `order_audit_events` con los dos tipos nuevos `assigned` y `assignment_cancelled`, para que el mostrador los vea en el detalle del pedido que ya consume.
 
 ## Stack
 
@@ -460,10 +474,15 @@ Ninguna de las dos cambia el alcance de la épica ni el número de requisitos; a
 
 ### Diferido a otras épicas
 
-- **`E05`:** cerrar el viaje (`cerrado`), calcular posición viva, alertas de corredor y llamar al contrato de arranque por unidad. El ancho del corredor sigue abierto (`OQ-8` del padre).
-- **`E03`:** el consumo del viaje publicado (paradas, orden, ruta, horas y datos de entrega) con autenticación por dispositivo y cola sin conexión (`AD-5`, `INV-14`). El endpoint `GET /dispatch/trips/:id` de hoy es de supervisor; el de la app es de E03.
+- **`E05`:** cerrar el viaje (`cerrado`), calcular posición viva, alertas de corredor y llamar al contrato de arranque por unidad. El ancho del corredor sigue abierto (`OQ-8` del padre). `E03` depende de `E05` para el veredicto y su congelamiento (`trip_verdicts.frozen_at`); la corrección de tripulación en `cerrado` se rechaza con `TRIP_VERDICT_FROZEN` una vez congelado.
+- **`E03`:** entregada el 2026-12-25 con el consumo del viaje publicado (paradas, orden, ruta, horas y datos de entrega) con autenticación por dispositivo y cola sin conexión (`AD-5`, `INV-14`), y su extensión aditiva de `PATCH /dispatch/trips/:id/crew` ya reflejada aquí (`AD-28`, `AD-90`). El endpoint `GET /dispatch/trips/:id` de hoy sigue siendo de supervisor; el de la app es de E03.
 - **`E04`:** la captura de litros, costo MXN y marca de tanque lleno es independiente del viaje (`E04-OQ-04`) y los kilómetros salen de la telemetría (`E04-OQ-02`); la parada de tipo `gasolinera` no captura datos de combustible. E02 no añade tiempo de servicio a esa parada porque el PRD no lo pide.
-- **`E08`:** la comparación del plan contra la trayectoria real, leyendo las versiones de `trip_planned_routes`.
+- **`E08`:** la comparación del plan contra la trayectoria real, leyendo las versiones de `trip_planned_routes`. La evidencia de entrega de `E03` queda disponible como vista `delivery_event_analysis_v`; su adopción en `E08-REQ-26` sigue en el backlog (`story-adoptar-evidencia-de-e03-en-e08.md`) y no cambia el contrato de E08 en esta pasada.
+
+### Pendientes registrados (no resueltos en esta sincronización)
+
+- **Backlog E03/E02/E05/E08:** `_bmad-output/backlog/story-decisiones-de-costura-e03-e05-e02.md` sigue abierto para decidir si una corrección de tripulación sin cambio real es no-op, rechazo o evento auditable (hoy inserta `crew_corrected` idéntico) y si la señal de cierre sugerido exige la compuerta completa de `E05`; `_bmad-output/backlog/story-adoptar-evidencia-de-e03-en-e08.md` adopta la evidencia de `E03` en `E08-REQ-26` sin tocar `builder.ts` ahora. La extensión `cerrado`/`reason`/`TRIP_VERDICT_FROZEN` de `E02` ya quedó documentada en `contract.yaml` v1.1.0 y en este documento.
+- **Retrospectiva E02 (abiertos):** alinear `EXPERIENCE.md` de E02 con `Registrar salida` y sin `+ Nuevo viaje` (Sally), suite de integración ejecutable por historia, aviso ruidoso cuando se omita PostgreSQL en local, decisión de `E05` sobre el registro de `INV-3` en un viaje sin telemetría, mockups en `context` de los planes 2.3/2.4 y refactor de `trips.ts`/`DispatchPage.tsx` más mapa compartido. Se conservan en la retrospectiva de E02 y el backlog general; no se implementa código en esta pasada.
 
 ## Open questions
 

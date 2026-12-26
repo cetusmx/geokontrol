@@ -17,8 +17,8 @@ inherits:
       version: 1.1.0
       notes: "Reutiliza el sobre de errores, la cookie gk_session, los cuatro roles web, X-Internal-Token y el plugin de auth. No agrega roles."
     - contract: geokontrol-e02-despacho
-      version: 1.0.0
-      notes: "Lee trips, trip_stops, trip_stop_orders, orders y trip_planned_routes sin modificarlos (INV-10). No cambia el contrato de despacho ni el contrato interno start-by-unit."
+      version: 1.1.0
+      notes: "Lee trips, trip_stops, trip_stop_orders, orders y trip_planned_routes sin modificarlos (INV-10). No cambia el contrato de despacho ni el contrato interno start-by-unit. La extensión aditiva de tripulación v1.1.0 (E03, AD-90) y la evidencia de entrega de E03 no cambian el contrato de E08 en esta pasada; la adopción de delivery_event_analysis_v en E08-REQ-26 sigue en backlog (story-adoptar-evidencia-de-e03-en-e08.md)."
     - contract: geokontrol-e04-combustible
       version: 1.2.0
       notes: "Lee fuel_segment_trips, fuel_segments y fuel_segment_recalc_requests para copiar la atribución con completeness/incompleteReasons y estado de cálculo; no recalcula el reparto (INV-7). Consume GET /api/v1/fuel/units (AD-55) sin cambios."
@@ -590,7 +590,7 @@ reused_error_codes:
   - INTERNAL_ERROR
 reserved_for_other_epics:
   - epic: E03
-    item: "Evento de entrega por pedido (occurredAt, channel campo/mostrador y evidence) que E08 mostrará como evidencia adicional opcional en orders[].deliveryEvent; E03 no bloquea E08 y E08 no bloquea E03. La ruta positiva de E08-REQ-26 se verifica al existir el contrato E03."
+    item: "Evento de entrega por pedido (occurredAt, channel campo/mostrador y evidence) que E08 mostrará como evidencia adicional opcional en orders[].deliveryEvent; E03 no bloquea E08 y E08 no bloquea E03. E03 quedó en done el 2026-12-25 con contrato v1.1.0 y la vista delivery_event_analysis_v ya existe; E08 mantiene builder.ts con deliveryEvent=null y la ruta positiva de E08-REQ-26 queda en backlog (story-adoptar-evidencia-de-e03-en-e08.md), sin tocar la compuerta FMC130/E08."
   - epic: E06
     item: "Comparación histórica: leer GET /api/v1/analysis/summaries y/o analysis_trip_summaries y agregar periodos y unidades sin recalcular plan-vs-real; el informe mensual y las bandas KR-2.1/KR-2.2 no son de E08."
   - epic: E07

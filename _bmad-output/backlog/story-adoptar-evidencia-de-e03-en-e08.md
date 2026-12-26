@@ -58,6 +58,7 @@ Verify: un viaje con evidencia de E03 muestra el evento y su referencia en E08, 
 - contract - `_bmad-output/initiative-geokontrol/tickets/epic-entrega-firmada/arch-epic-entrega-firmada/contract.yaml`, `changes_required.e08`
 - prd - `_bmad-output/initiative-geokontrol/tickets/epic-planeado-contra-real/prd-epic-planeado-contra-real/prd-epic-planeado-contra-real.md`, `E08-REQ-26`
 - evidence - `_bmad-output/initiative-geokontrol/deferred-work.md`, entrada de E03-S4 sobre adopción aditiva en E08
+- status - 2026-12-25: E03 quedó en done con contrato v1.1.0 y la vista `delivery_event_analysis_v` existe; E02 actualizó su contrato a v1.1.0. Este ticket sigue siendo la ruta positiva de E08-REQ-26 y no cambia el contrato de E08 hasta que se decida.
 
 ## Notes
 
