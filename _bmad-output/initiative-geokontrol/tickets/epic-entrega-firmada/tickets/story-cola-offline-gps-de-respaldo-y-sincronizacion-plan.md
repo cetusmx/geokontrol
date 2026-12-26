@@ -3,7 +3,7 @@ title: 'Cola offline, GPS de respaldo y sincronización'
 type: feature
 ticket: story-cola-offline-gps-de-respaldo-y-sincronizacion
 created: '2026-12-25'
-status: built
+status: done
 baseline_revision: '51b9740'
 route: full
 route_source: auto
