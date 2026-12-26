@@ -8,8 +8,6 @@ import {
   type DeliveryPhotoMediaType,
   type DeliveryPhotoMeta,
 } from '@geokontrol/core';
-import type { DbClient } from '../db.js';
-
 function isJpeg(buffer: Buffer): boolean {
   return buffer.length >= 3 && buffer[0] === 0xff && buffer[1] === 0xd8 && buffer[2] === 0xff;
 }
@@ -119,39 +117,6 @@ export async function storeDeliveryPhoto(
     byteSize: input.content.length,
     sha256Hex: digest.toString('hex'),
     uploadedBy: { id: input.actor.id, fullName: input.actor.fullName },
-    uploadedAt: toIso(row.uploaded_at),
-    imageUrl: `/api/v1/deliveries/photos/${row.id}/content`,
-  };
-}
-
-export async function loadDeliveryPhotoMeta(
-  db: DbClient,
-  photoId: string,
-): Promise<DeliveryPhotoMeta | null> {
-  const result = await db.query<{
-    id: string;
-    media_type: DeliveryPhotoMediaType;
-    byte_size: number;
-    sha256: Buffer;
-    uploaded_by: string;
-    uploaded_at: Date | string;
-    full_name: string;
-  }>(
-    `SELECT ph.id, ph.media_type, ph.byte_size, ph.sha256, ph.uploaded_by,
-            ph.uploaded_at, u.full_name
-       FROM delivery_document_photos ph
-       JOIN users u ON u.id = ph.uploaded_by
-      WHERE ph.id = $1`,
-    [photoId],
-  );
-  const row = result.rows[0];
-  if (!row) return null;
-  return {
-    id: row.id,
-    mediaType: row.media_type,
-    byteSize: Number(row.byte_size),
-    sha256Hex: Buffer.from(row.sha256).toString('hex'),
-    uploadedBy: { id: row.uploaded_by, fullName: row.full_name },
     uploadedAt: toIso(row.uploaded_at),
     imageUrl: `/api/v1/deliveries/photos/${row.id}/content`,
   };

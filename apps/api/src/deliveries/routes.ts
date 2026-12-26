@@ -229,7 +229,7 @@ export async function deliveriesRoutes(
           role: actor.role,
         },
         request: request.body,
-        now: nowFn(),
+        now: nowFn,
       });
       return reply.status(201).send(result);
     },

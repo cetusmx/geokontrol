@@ -291,6 +291,12 @@ describe('E03-S4 core counter and evidence photo contracts', () => {
         .success,
     ).toBe(false);
     expect(
+      CreateCounterCaptureRequestSchema.safeParse({
+        ...base,
+        orderIds: [ORDER_ID.toUpperCase(), ORDER_ID],
+      }).success,
+    ).toBe(false);
+    expect(
       CreateCounterCaptureRequestSchema.safeParse({ ...base, orderIds: [] }).success,
     ).toBe(false);
     expect(

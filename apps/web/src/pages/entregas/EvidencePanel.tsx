@@ -275,8 +275,25 @@ export function EvidencePanel({ readOnly = false }: { readOnly?: boolean }) {
     );
   }
 
+  const today = getTodayInTimezone(APP_TIMEZONE);
+  const hasAppliedDateFilter = Boolean(applied.date && applied.date !== today);
   const hasActiveFilters = Boolean(
-    search.trim() || unitId || channel || status || (applied.search || applied.unitId || applied.channel || applied.status),
+    search.trim() ||
+      unitId ||
+      channel ||
+      status ||
+      hasAppliedDateFilter ||
+      applied.search ||
+      applied.unitId ||
+      applied.channel ||
+      applied.status,
+  );
+  const hasActiveAppliedFilters = Boolean(
+    applied.search ||
+      applied.channel ||
+      applied.status ||
+      applied.unitId ||
+      hasAppliedDateFilter,
   );
 
   return (
@@ -413,7 +430,7 @@ export function EvidencePanel({ readOnly = false }: { readOnly?: boolean }) {
         <section className="overflow-hidden rounded-[12px] border border-[var(--border)] bg-[var(--card)]">
           {list.items.length === 0 ? (
             <div className="p-4 text-[13px] text-[var(--ink-muted)]">
-              {applied.search || applied.channel || applied.status || applied.unitId ? (
+              {hasActiveAppliedFilters ? (
                 <>
                   <div className="font-semibold text-[var(--ink)]">Sin resultados con estos filtros.</div>
                   <div>Limpia los filtros o amplía la búsqueda.</div>
@@ -450,10 +467,11 @@ export function EvidencePanel({ readOnly = false }: { readOnly?: boolean }) {
                       <tr
                         key={trip.tripId}
                         data-testid={`evidence-trip-row-${trip.tripId}`}
-                        aria-selected={selected}
+                        data-selected={selected ? 'true' : undefined}
                         tabIndex={0}
                         onClick={() => openTrip(trip.tripId)}
                         onKeyDown={(event) => {
+                          if (event.target !== event.currentTarget) return;
                           if (event.key === 'Enter' || event.key === ' ') {
                             event.preventDefault();
                             openTrip(trip.tripId);

@@ -17,6 +17,7 @@ import type {
 } from '@geokontrol/core';
 import { AuthProvider } from '../src/auth/AuthContext.js';
 import { AppRoutes } from '../src/App.js';
+import { clearDeliveryPhotoCache } from '../src/lib/api.js';
 
 const USER_ID = '01950000-0000-7000-8000-000000000001';
 const TRIP_ID = '01950000-0000-7000-8000-000000002001';
@@ -224,6 +225,7 @@ function installEvidenceFetch(
     forbidden?: boolean;
     empty?: boolean;
     notFoundTrip?: boolean;
+    detail?: EvidenceTripDetail;
   } = {},
 ) {
   let photoCalls = 0;
@@ -253,7 +255,7 @@ function installEvidenceFetch(
       if (options.notFoundTrip) {
         return jsonResponse({ code: 'TRIP_NOT_FOUND', message: 'Viaje no encontrado.' }, 404);
       }
-      return jsonResponse(makeDetail());
+      return jsonResponse(options.detail ?? makeDetail());
     }
     if (url.includes('/deliveries/evidence/trips')) {
       if (options.forbidden) {
@@ -303,6 +305,7 @@ describe('Entregas · Evidencia y mostrador (E03-S4 web)', () => {
   beforeEach(() => {
     vi.restoreAllMocks();
     vi.unstubAllEnvs();
+    clearDeliveryPhotoCache();
   });
 
   it('filters evidence by unit and shows field+mostrador evidence, crew history and authenticated photo', async () => {
@@ -404,6 +407,66 @@ describe('Entregas · Evidencia y mostrador (E03-S4 web)', () => {
     expect(screen.getByRole('button', { name: 'V-42' })).toBeInTheDocument();
   });
 
+  it('shows frozen detail banner and disables Capturar en mostrador for supervisor', async () => {
+    const frozenDetail: EvidenceTripDetail = {
+      ...makeDetail(),
+      trip: makeSummary({
+        status: 'cerrado',
+        verdict: {
+          verdict: 'completo',
+          frozenAt: ISO,
+          evaluatedAt: ISO,
+          frozen: true,
+        },
+      }),
+      verdict: {
+        verdict: 'completo',
+        frozenAt: ISO,
+        evaluatedAt: ISO,
+        frozen: true,
+      },
+      eligibility: {
+        canCaptureCounter: false,
+        counterBlockReason: 'veredicto_congelado',
+        canCorrectCrew: false,
+        crewBlockReason: 'veredicto_congelado',
+      },
+    };
+    installEvidenceFetch('supervisor', { detail: frozenDetail });
+    renderAt(`/entregas?trip=${TRIP_ID}`);
+    await screen.findByText(/Veredicto congelado el/);
+    expect(screen.queryByRole('link', { name: 'Capturar en mostrador' })).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Capturar en mostrador' })).toBeDisabled();
+    expect(
+      screen.getByText('El veredicto ya está congelado; la captura en mostrador no está disponible.'),
+    ).toBeInTheDocument();
+  });
+
+  it('resets a past-only date filter with Limpiar filtros', async () => {
+    const fetchSpy = installEvidenceFetch('supervisor');
+    const user = userEvent.setup();
+    renderAt('/entregas');
+    await screen.findByText('V-42');
+    const dateInput = screen.getByLabelText('Fecha') as HTMLInputElement;
+    await user.clear(dateInput);
+    await user.type(dateInput, '2026-12-24');
+    fetchSpy.mockClear();
+    await user.click(screen.getByRole('button', { name: 'Aplicar filtros' }));
+    await waitFor(() => {
+      const filtered = fetchSpy.mock.calls.find(([url]) =>
+        String(url).includes('/deliveries/evidence/trips?'),
+      );
+      expect(filtered).toBeTruthy();
+      expect(new URL(String(filtered![0]), 'http://localhost').searchParams.get('date')).toBe(
+        '2026-12-24',
+      );
+    });
+    const clear = screen.getByRole('button', { name: 'Limpiar filtros' });
+    expect(clear).toBeEnabled();
+    await user.click(clear);
+    expect(dateInput.value).not.toBe('2026-12-24');
+  });
+
   it('keeps dueño read-only and redirects dueño away from child routes; vendedor/admin are redirected', async () => {
     installEvidenceFetch('dueno');
     let view = renderAt('/entregas');
@@ -445,6 +508,7 @@ type CounterMockOptions = {
   items?: CounterEligibleTrip[];
   frozenBlock?: 'veredicto_congelado' | 'cancelado' | 'asignado' | null;
   uploadResponses?: Response[];
+  captureResponses?: Array<Response | 'ok'>;
   captureResponse?: Response;
   forbidden?: boolean;
   unauthorized?: boolean;
@@ -570,7 +634,12 @@ function installCounterFetch(options: CounterMockOptions = {}) {
       return jsonResponse(meta, 201);
     }
     if (url.endsWith('/deliveries/counter') && method === 'POST') {
-      if (options.captureResponse) return options.captureResponse;
+      if (options.captureResponses && options.captureResponses.length > 0) {
+        const next = options.captureResponses.shift()!;
+        if (next !== 'ok') return next;
+      } else if (options.captureResponse) {
+        return options.captureResponse;
+      }
       const payload = body as { tripId: string; orderIds: string[]; photoId: string; observation: string | null };
       const events = payload.orderIds.map((orderId, index) =>
         makePhotoEvent({
@@ -606,12 +675,16 @@ function installCounterFetch(options: CounterMockOptions = {}) {
   return { spy, calls, uploadCalls: () => uploadCalls, eligibleCalls: () => eligibleCalls };
 }
 
-async function chooseFile(user: ReturnType<typeof userEvent.setup>, name = 'documento.jpg') {
+async function chooseFile(
+  user: ReturnType<typeof userEvent.setup>,
+  name = 'documento.jpg',
+  type = 'image/jpeg',
+) {
   const file = new File([new Uint8Array([0xff, 0xd8, 0xff, 0xe0])], name, {
-    type: 'image/jpeg',
+    type,
   });
   const input = screen.getByLabelText('Elegir archivo') as HTMLInputElement;
-  await user.upload(input, file);
+  fireEvent.change(input, { target: { files: [file] } });
   return file;
 }
 
@@ -619,6 +692,7 @@ describe('Entregas · Mostrador sin teléfono (E03-S4 web)', () => {
   beforeEach(() => {
     vi.restoreAllMocks();
     vi.unstubAllEnvs();
+    clearDeliveryPhotoCache();
   });
 
   it('selects eligible trip, disables excluded orders, requires photo, saves with observation and clears form', async () => {
@@ -749,7 +823,7 @@ describe('Entregas · Mostrador sin teléfono (E03-S4 web)', () => {
     await screen.findByText('Captura en mostrador');
     await user.selectOptions(screen.getByLabelText('Viaje *'), TRIP_ID);
     await user.click(within(screen.getByTestId(`counter-order-${ORDER_A}`)).getByRole('checkbox'));
-    await chooseFile(user, 'otra.jpg');
+    await chooseFile(user, 'otra.jpg', '');
     await waitFor(() => {
       expect(
         screen.getByAltText('Vista previa de la fotografía del documento firmado'),
@@ -761,8 +835,59 @@ describe('Entregas · Mostrador sin teléfono (E03-S4 web)', () => {
       within(screen.getByTestId(`counter-order-${ORDER_A}`)).getByRole('checkbox'),
     ).toBeChecked();
     expect(rejected.calls.some((call) => call.url.endsWith('/deliveries/counter'))).toBe(true);
+    expect(
+      rejected.calls.find((call) => call.url.endsWith('/deliveries/counter/photos'))
+        ?.contentType,
+    ).toBe('image/jpeg');
     view.unmount();
     void mock;
+  });
+
+  it('preselects an eligible trip from ?trip and accepts its orders', async () => {
+    installCounterFetch();
+    renderAt(`/entregas/mostrador?trip=${TRIP_ID}`);
+    await screen.findByText('Captura en mostrador');
+    await waitFor(() => {
+      expect(screen.getByLabelText('Viaje *')).toHaveValue(TRIP_ID);
+    });
+    expect(
+      within(screen.getByTestId(`counter-order-${ORDER_A}`)).getByRole('checkbox'),
+    ).toBeEnabled();
+  });
+
+  it('reuses the uploaded photoId when only the capture fails', async () => {
+    const mock = installCounterFetch({
+      captureResponses: [
+        jsonResponse(
+          {
+            code: 'TRIP_VERDICT_FROZEN',
+            message: 'El veredicto ya está congelado; la captura en mostrador no está disponible.',
+          },
+          409,
+        ),
+        'ok',
+      ],
+    });
+    const user = userEvent.setup();
+    renderAt('/entregas/mostrador');
+    await screen.findByText('Captura en mostrador');
+    await user.selectOptions(screen.getByLabelText('Viaje *'), TRIP_ID);
+    await user.click(within(screen.getByTestId(`counter-order-${ORDER_A}`)).getByRole('checkbox'));
+    await chooseFile(user);
+    await waitFor(() => {
+      expect(
+        screen.getByAltText('Vista previa de la fotografía del documento firmado'),
+      ).toBeInTheDocument();
+    });
+    await user.click(screen.getByRole('button', { name: 'Guardar entrega en mostrador' }));
+    await screen.findByText(/No se guardó la entrega en mostrador: El veredicto ya está congelado/);
+    expect(mock.uploadCalls()).toBe(1);
+    await user.click(screen.getByRole('button', { name: 'Guardar entrega en mostrador' }));
+    await screen.findByText(/Entrega en mostrador registrada para 1 pedidos/);
+    expect(mock.uploadCalls()).toBe(1);
+    const captures = mock.calls.filter((call) => call.url.endsWith('/deliveries/counter'));
+    expect(captures).toHaveLength(2);
+    expect((captures[1]?.body as Record<string, unknown>).photoId).toBe(PHOTO_ID);
   });
 
   it('shows explicit rejection for frozen/cancelled/assigned ?trip and empty eligible state', async () => {

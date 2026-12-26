@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { ERROR_CODES } from '@geokontrol/core';
+import { DELIVERY_PHOTO_MAX_BYTES, ERROR_CODES } from '@geokontrol/core';
 import {
   computeClockOffsetMs,
   correctedDeviceTime,
@@ -229,6 +229,13 @@ describe('E03-S4 API delivery photo and counter core', () => {
     });
     expect(() => validateDeliveryPhoto('image/gif', jpeg)).toThrow();
     expect(() => validateDeliveryPhoto('image/jpeg', jpeg, 5)).toThrow();
+    const atLimit = Buffer.alloc(DELIVERY_PHOTO_MAX_BYTES, 0x00);
+    atLimit[0] = 0xff;
+    atLimit[1] = 0xd8;
+    atLimit[2] = 0xff;
+    expect(() => validateDeliveryPhoto('image/jpeg', atLimit)).not.toThrow();
+    const overLimit = Buffer.concat([atLimit, Buffer.from([0x00])]);
+    expect(() => validateDeliveryPhoto('image/jpeg', overLimit)).toThrow();
     const digest = deliveryPhotoSha256Hex(jpeg);
     expect(digest).toMatch(/^[0-9a-f]{64}$/);
     expect(deliveryPhotoSha256Hex(jpeg)).toBe(digest);

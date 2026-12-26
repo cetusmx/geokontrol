@@ -256,6 +256,25 @@ async function requestJson<T>(
   return payload as T;
 }
 
+const deliveryPhotoCache = new Map<string, Promise<{ mediaType: string; dataUrl: string }>>();
+
+export function clearDeliveryPhotoCache(): void {
+  deliveryPhotoCache.clear();
+}
+
+function inferDeliveryPhotoMediaType(file: Blob, declared?: string): string {
+  const normalizedDeclared = (declared ?? file.type ?? '').trim().toLowerCase();
+  const allowed = ['image/jpeg', 'image/png', 'image/webp'] as const;
+  if ((allowed as readonly string[]).includes(normalizedDeclared)) return normalizedDeclared;
+  if (normalizedDeclared === 'image/jpg') return 'image/jpeg';
+  const rawName = (file as unknown as { name?: unknown }).name;
+  const name = typeof rawName === 'string' ? rawName.toLowerCase() : '';
+  if (name.endsWith('.jpg') || name.endsWith('.jpeg')) return 'image/jpeg';
+  if (name.endsWith('.png')) return 'image/png';
+  if (name.endsWith('.webp')) return 'image/webp';
+  return normalizedDeclared || 'application/octet-stream';
+}
+
 export const api = {
   login(body: LoginRequest): Promise<LoginResponse> {
     return requestJson<LoginResponse>(
@@ -1369,32 +1388,43 @@ export const api = {
   async getDeliveryPhotoDataUrl(
     photoId: string,
   ): Promise<{ mediaType: string; dataUrl: string }> {
-    const response = await fetch(apiUrl(`/deliveries/photos/${photoId}/content`), {
-      method: 'GET',
-      credentials: 'include',
-    });
-    if (!response.ok) {
-      const contentType = response.headers.get('content-type') ?? '';
-      const payload = contentType.includes('application/json') ? await response.json() : null;
-      const envelope: ErrorEnvelope =
-        payload && typeof payload.code === 'string' && typeof payload.message === 'string'
-          ? (payload as ErrorEnvelope)
-          : {
-              code: ERROR_CODES.INTERNAL_ERROR,
-              message: 'No se pudo cargar la fotografía.',
-            };
-      if (response.status === 401) hooks.onUnauthorized?.();
-      throw new ApiError(response.status, envelope);
+    const cached = deliveryPhotoCache.get(photoId);
+    if (cached) return cached;
+    const pending = (async () => {
+      const response = await fetch(apiUrl(`/deliveries/photos/${photoId}/content`), {
+        method: 'GET',
+        credentials: 'include',
+      });
+      if (!response.ok) {
+        const contentType = response.headers.get('content-type') ?? '';
+        const payload = contentType.includes('application/json') ? await response.json() : null;
+        const envelope: ErrorEnvelope =
+          payload && typeof payload.code === 'string' && typeof payload.message === 'string'
+            ? (payload as ErrorEnvelope)
+            : {
+                code: ERROR_CODES.INTERNAL_ERROR,
+                message: 'No se pudo cargar la fotografía.',
+              };
+        if (response.status === 401) hooks.onUnauthorized?.();
+        throw new ApiError(response.status, envelope);
+      }
+      const mediaType = (response.headers.get('content-type') ?? 'image/jpeg')
+        .split(';')[0]!
+        .trim();
+      const bytes = new Uint8Array(await response.arrayBuffer());
+      let binary = '';
+      for (let index = 0; index < bytes.length; index += 1) {
+        binary += String.fromCharCode(bytes[index]!);
+      }
+      return { mediaType, dataUrl: `data:${mediaType};base64,${btoa(binary)}` };
+    })();
+    deliveryPhotoCache.set(photoId, pending);
+    try {
+      return await pending;
+    } catch (error) {
+      deliveryPhotoCache.delete(photoId);
+      throw error;
     }
-    const mediaType = (response.headers.get('content-type') ?? 'image/jpeg')
-      .split(';')[0]!
-      .trim();
-    const bytes = new Uint8Array(await response.arrayBuffer());
-    let binary = '';
-    for (let index = 0; index < bytes.length; index += 1) {
-      binary += String.fromCharCode(bytes[index]!);
-    }
-    return { mediaType, dataUrl: `data:${mediaType};base64,${btoa(binary)}` };
   },
 
   listCounterEligibleTrips(options?: {
@@ -1410,7 +1440,7 @@ export const api = {
     file: Blob,
     options?: { mediaType?: string; signal?: AbortSignal },
   ): Promise<DeliveryPhotoMeta> {
-    const mediaType = options?.mediaType ?? (file.type || 'application/octet-stream');
+    const mediaType = inferDeliveryPhotoMediaType(file, options?.mediaType);
     return requestJson<DeliveryPhotoMeta>('/deliveries/counter/photos', {
       method: 'POST',
       body: file,

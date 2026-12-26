@@ -875,6 +875,13 @@ describe.skipIf(!TEST_DB_URL)(
       });
       expect(duplicates.statusCode).toBe(400);
       expect(duplicates.json().code).toBe(ERROR_CODES.VALIDATION_ERROR);
+      const caseDuplicates = await capture({
+        tripId: tripActive,
+        orderIds: [orderNoEvent.toUpperCase(), orderNoEvent],
+        photoId: photoReject.id,
+      });
+      expect(caseDuplicates.statusCode).toBe(400);
+      expect(caseDuplicates.json().code).toBe(ERROR_CODES.VALIDATION_ERROR);
       const emptyOrders = await capture({
         tripId: tripActive,
         orderIds: [],
@@ -913,6 +920,92 @@ describe.skipIf(!TEST_DB_URL)(
         [photoReject.id],
       );
       expect(rejectPhotoUnused.rows).toEqual([]);
+    });
+
+    it('excludes trips without delivery stops from counter eligibility', async () => {
+      const unit = await insertUnit('U-90');
+      const trip = await insertTrip(90, unit, 'en_curso', '2026-12-25T16:00:00.000Z');
+      await insertStop(trip, 1, 'comida');
+      const response = await app.inject({
+        method: 'GET',
+        url: '/api/v1/deliveries/counter/eligible-trips',
+        cookies: supervisorCookies(),
+      });
+      expect(response.statusCode).toBe(200);
+      expect(
+        (response.json() as CounterEligibleTripsResponse).items.map(
+          (item) => item.trip.tripId,
+        ),
+      ).not.toContain(trip);
+    });
+
+    it('serializes concurrent captures sharing a photo and rejects one with ALREADY_USED', async () => {
+      const unitA = await insertUnit('U-91');
+      const unitB = await insertUnit('U-92');
+      const tripA = await insertTrip(91, unitA, 'en_curso', '2026-12-25T16:10:00.000Z');
+      const tripB = await insertTrip(92, unitB, 'cerrado', '2026-12-25T16:20:00.000Z');
+      const stopA = await insertStop(tripA, 1, 'entrega');
+      const stopB = await insertStop(tripB, 1, 'entrega');
+      const orderA = await insertOrder('ERP-30500', 'asignado');
+      const orderB = await insertOrder('ERP-30501', 'asignado');
+      await attachOrder(stopA, orderA);
+      await attachOrder(stopB, orderB);
+
+      const photoRes = await uploadPhoto(JPEG_BYTES, 'image/jpeg');
+      expect(photoRes.statusCode).toBe(201);
+      const photo = photoRes.json() as DeliveryPhotoMeta;
+      const [first, second] = await Promise.all([
+        capture({ tripId: tripA, orderIds: [orderA], photoId: photo.id }),
+        capture({ tripId: tripB, orderIds: [orderB], photoId: photo.id }),
+      ]);
+      expect([first.statusCode, second.statusCode].sort()).toEqual([201, 409]);
+      const rejected = first.statusCode === 409 ? first : second;
+      expect(rejected.json().code).toBe(ERROR_CODES.DELIVERY_PHOTO_ALREADY_USED);
+      const events = await pool.query<{ count: string }>(
+        `SELECT count(*) AS count FROM delivery_events WHERE photo_id = $1`,
+        [photo.id],
+      );
+      expect(Number(events.rows[0]?.count ?? 0)).toBe(1);
+    });
+
+    it('locks rows so a concurrent verdict freeze rejects the pending counter capture', async () => {
+      const unit = await insertUnit('U-93');
+      const trip = await insertTrip(93, unit, 'cerrado', '2026-12-25T16:30:00.000Z');
+      const stop = await insertStop(trip, 1, 'entrega');
+      const order = await insertOrder('ERP-30502', 'asignado');
+      await attachOrder(stop, order);
+      await pool.query(
+        `INSERT INTO trip_verdicts (
+           trip_id, verdict, coverage_ratio, threshold, rule_version, frozen_at
+         ) VALUES ($1, 'completo', 0.9500, 0.8000, 1, NULL)`,
+        [trip],
+      );
+      const photoRes = await uploadPhoto(JPEG_BYTES, 'image/jpeg');
+      expect(photoRes.statusCode).toBe(201);
+      const photo = photoRes.json() as DeliveryPhotoMeta;
+
+      const locker = await pool.connect();
+      try {
+        await locker.query('BEGIN');
+        await locker.query(
+          `UPDATE trip_verdicts SET frozen_at = now() WHERE trip_id = $1`,
+          [trip],
+        );
+        const pending = capture({ tripId: trip, orderIds: [order], photoId: photo.id });
+        await new Promise((resolve) => setTimeout(resolve, 150));
+        await locker.query('COMMIT');
+        const response = await pending;
+        expect(response.statusCode).toBe(409);
+        expect(response.json().code).toBe(ERROR_CODES.TRIP_VERDICT_FROZEN);
+      } finally {
+        await locker.query('ROLLBACK').catch(() => undefined);
+        locker.release();
+      }
+      const events = await pool.query(
+        `SELECT 1 FROM delivery_events WHERE order_id = $1`,
+        [order],
+      );
+      expect(events.rows).toEqual([]);
     });
 
     it('serves evidence list/detail for field and counter events with filters and authenticated photo/signature', async () => {

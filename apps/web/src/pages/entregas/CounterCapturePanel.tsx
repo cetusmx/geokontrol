@@ -39,7 +39,7 @@ function specificRejection(reason: string | null | undefined): string {
 
 export function CounterCapturePanel() {
   const { user } = useAuth();
-  const [searchParams] = useSearchParams();
+  const [searchParams, setSearchParams] = useSearchParams();
   const requestedTripId = searchParams.get('trip')?.toLowerCase() ?? null;
 
   const [eligible, setEligible] = useState<CounterEligibleTripsResponse | null>(null);
@@ -63,40 +63,25 @@ export function CounterCapturePanel() {
   const [okMessage, setOkMessage] = useState<string | null>(null);
 
   const cameraInputRef = useRef<HTMLInputElement | null>(null);
+  const eligibleRequestIdRef = useRef(0);
+  const checkedRequestedRef = useRef<string | null>(null);
+  const fileReadTokenRef = useRef(0);
+  const saveInFlightRef = useRef(false);
 
   const loadEligible = useCallback(async (signal?: AbortSignal) => {
+    const requestId = ++eligibleRequestIdRef.current;
     setLoading(true);
     setLoadError(null);
     setForbidden(false);
     try {
       const response = await api.listCounterEligibleTrips({ signal });
+      if (requestId !== eligibleRequestIdRef.current) return;
       setEligible(response);
-      if (requestedTripId) {
-        const requested = response.items.find(
-          (item) => item.trip.tripId === requestedTripId,
-        );
-        if (requested) {
-          setSelectedTripId(requestedTripId);
-          setIneligibleReason(null);
-        } else {
-          setSelectedTripId('');
-          try {
-            const detail = await api.getEvidenceTripDetail(requestedTripId, { signal });
-            setIneligibleReason(
-              specificRejection(detail.eligibility.counterBlockReason),
-            );
-          } catch (err) {
-            if (err instanceof DOMException && err.name === 'AbortError') return;
-            setIneligibleReason(
-              'La captura en mostrador solo está disponible para viajes en curso o cerrados con el veredicto de E05 sin congelar.',
-            );
-          }
-        }
-      } else if (selectedTripId) {
-        const still = response.items.find((item) => item.trip.tripId === selectedTripId);
-        if (!still) setSelectedTripId('');
-      }
+      setSelectedTripId((current) =>
+        current && response.items.some((item) => item.trip.tripId === current) ? current : '',
+      );
     } catch (err) {
+      if (requestId !== eligibleRequestIdRef.current) return;
       if (err instanceof DOMException && err.name === 'AbortError') return;
       if (err instanceof ApiError && (err.status === 403 || err.code === ERROR_CODES.FORBIDDEN)) {
         setForbidden(true);
@@ -106,11 +91,9 @@ export function CounterCapturePanel() {
         );
       }
     } finally {
-      setLoading(false);
+      if (requestId === eligibleRequestIdRef.current) setLoading(false);
     }
-    // selectedTripId se lee solo para conservar la selección tras recargar.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [requestedTripId]);
+  }, []);
 
   useEffect(() => {
     const controller = new AbortController();
@@ -118,12 +101,73 @@ export function CounterCapturePanel() {
     return () => controller.abort();
   }, [loadEligible, refreshKey]);
 
+  useEffect(() => {
+    if (!eligible) return;
+    if (!requestedTripId) {
+      checkedRequestedRef.current = null;
+      setIneligibleReason(null);
+      return;
+    }
+    const requested = eligible.items.find((item) => item.trip.tripId === requestedTripId);
+    if (requested) {
+      checkedRequestedRef.current = requestedTripId;
+      setSelectedTripId(requestedTripId);
+      setIneligibleReason(null);
+      return;
+    }
+    if (checkedRequestedRef.current === requestedTripId) return;
+    checkedRequestedRef.current = requestedTripId;
+    setSelectedTripId('');
+    const controller = new AbortController();
+    void (async () => {
+      try {
+        const detail = await api.getEvidenceTripDetail(requestedTripId, {
+          signal: controller.signal,
+        });
+        if (controller.signal.aborted) return;
+        setIneligibleReason(specificRejection(detail.eligibility.counterBlockReason));
+      } catch (err) {
+        if (controller.signal.aborted) return;
+        if (err instanceof DOMException && err.name === 'AbortError') return;
+        if (err instanceof ApiError && err.status === 400) {
+          setIneligibleReason(
+            'La captura en mostrador solo está disponible para viajes en curso o cerrados con el veredicto de E05 sin congelar.',
+          );
+          return;
+        }
+        if (err instanceof ApiError && err.status === 404) {
+          setIneligibleReason(
+            'La captura en mostrador solo está disponible para viajes en curso o cerrados con el veredicto de E05 sin congelar.',
+          );
+          return;
+        }
+        checkedRequestedRef.current = null;
+        setLoadError(formatApiError(err, 'No se pudo cargar el viaje.'));
+      }
+    })();
+    return () => controller.abort();
+  }, [eligible, requestedTripId]);
+
   const selectedTrip = eligible?.items.find(
     (item) => item.trip.tripId === selectedTripId,
   ) ?? null;
 
+  const clearTripParam = () => {
+    setSelectedTripId('');
+    setIneligibleReason(null);
+    checkedRequestedRef.current = null;
+    const next = new URLSearchParams(searchParams);
+    next.delete('trip');
+    setSearchParams(next, { replace: true });
+  };
+
   const handleTripChange = (nextTripId: string) => {
     setSelectedTripId(nextTripId);
+    setIneligibleReason(null);
+    const next = new URLSearchParams(searchParams);
+    if (nextTripId) next.set('trip', nextTripId);
+    else next.delete('trip');
+    setSearchParams(next, { replace: true });
     setSelectedOrderIds([]);
     setPhotoFile(null);
     setPreviewUrl(null);
@@ -138,15 +182,23 @@ export function CounterCapturePanel() {
   const handleFileChange = (event: ChangeEvent<HTMLInputElement>) => {
     const file = event.target.files?.[0] ?? null;
     if (!file) return;
+    fileReadTokenRef.current += 1;
+    const token = fileReadTokenRef.current;
     setPhotoFile(file);
     setUploadedPhotoId(null);
     setPhotoError(null);
     setSaveError(null);
     setOkMessage(null);
+    setPreviewUrl(null);
     if (typeof FileReader !== 'undefined') {
       const reader = new FileReader();
       reader.onload = () => {
+        if (token !== fileReadTokenRef.current) return;
         if (typeof reader.result === 'string') setPreviewUrl(reader.result);
+      };
+      reader.onerror = () => {
+        if (token !== fileReadTokenRef.current) return;
+        setPhotoError('No se pudo leer la fotografía seleccionada.');
       };
       reader.readAsDataURL(file);
     } else if (typeof URL !== 'undefined' && typeof URL.createObjectURL === 'function') {
@@ -171,72 +223,75 @@ export function CounterCapturePanel() {
   const hasMissing = missingParts.length > 0;
 
   const handleSave = async () => {
-    if (busy || uploading || hasMissing || !selectedTripId) return;
-    setSaveError(null);
-    setOkMessage(null);
-    setPhotoError(null);
-    let photoId = uploadedPhotoId;
-    if (!photoId) {
-      if (!photoFile) return;
-      setUploading(true);
+    if (saveInFlightRef.current || busy || uploading || hasMissing || !selectedTripId) return;
+    saveInFlightRef.current = true;
+    try {
+      setSaveError(null);
+      setOkMessage(null);
+      setPhotoError(null);
+      let photoId = uploadedPhotoId;
+      if (!photoId) {
+        if (!photoFile) return;
+        setUploading(true);
+        try {
+          const meta = await api.uploadDeliveryPhoto(photoFile);
+          photoId = meta.id;
+          setUploadedPhotoId(meta.id);
+        } catch (err) {
+          if (err instanceof ApiError && err.status === 403) {
+            setForbidden(true);
+            return;
+          }
+          setPhotoError(
+            `No se subió la foto: ${formatApiError(err, 'no se pudo subir la fotografía.')}`,
+          );
+          return;
+        } finally {
+          setUploading(false);
+        }
+      }
+      setBusy(true);
       try {
-        const meta = await api.uploadDeliveryPhoto(photoFile);
-        photoId = meta.id;
-        setUploadedPhotoId(meta.id);
+        const response: CounterCaptureResponse = await api.createCounterCapture({
+          tripId: selectedTripId,
+          orderIds: selectedOrderIds,
+          photoId,
+          observation: observation.trim() ? observation.trim() : null,
+        });
+        const folios = response.events
+          .map((event) => {
+            const order = selectedTrip?.orders.find((item) => item.orderId === event.orderId);
+            return order?.erpFolio ?? event.orderId;
+          })
+          .join(', ');
+        const occurredAt = response.events[0]?.occurredAt ?? response.photo.uploadedAt;
+        setOkMessage(
+          `Entrega en mostrador registrada para ${response.events.length} pedidos: ${folios} · canal mostrador · tipo foto_documento · autor ${user?.username ?? 'supervisor'} · ${formatDateTime(occurredAt)}. El evento quedó inmutable y no cambió el estado de los pedidos ni la ruta.`,
+        );
+        setSelectedOrderIds([]);
+        setPhotoFile(null);
+        setPreviewUrl(null);
+        setUploadedPhotoId(null);
+        setPhotoError(null);
+        setObservation('');
+        setPhotoInputKey((value) => value + 1);
+        setRefreshKey((value) => value + 1);
       } catch (err) {
         if (err instanceof ApiError && err.status === 403) {
           setForbidden(true);
           return;
         }
-        setPhotoError(`No se subió la foto: ${formatApiError(err, 'no se pudo subir la fotografía.')}`);
-        return;
+        if (err instanceof ApiError && err.code === ERROR_CODES.DELIVERY_PHOTO_NOT_FOUND) {
+          setUploadedPhotoId(null);
+        }
+        setSaveError(
+          `No se guardó la entrega en mostrador: ${formatApiError(err, 'intenta de nuevo.')}`,
+        );
       } finally {
-        setUploading(false);
+        setBusy(false);
       }
-    }
-    setBusy(true);
-    try {
-      const response: CounterCaptureResponse = await api.createCounterCapture({
-        tripId: selectedTripId,
-        orderIds: selectedOrderIds,
-        photoId,
-        observation: observation.trim() ? observation.trim() : null,
-      });
-      const folios = response.events
-        .map((event) => {
-          const order = selectedTrip?.orders.find((item) => item.orderId === event.orderId);
-          return order?.erpFolio ?? event.orderId;
-        })
-        .join(', ');
-      const occurredAt = response.events[0]?.occurredAt ?? response.photo.uploadedAt;
-      setOkMessage(
-        `Entrega en mostrador registrada para ${response.events.length} pedidos: ${folios} · canal mostrador · tipo foto_documento · autor ${user?.username ?? 'supervisor'} · ${formatDateTime(occurredAt)}. El evento quedó inmutable y no cambió el estado de los pedidos ni la ruta.`,
-      );
-      setSelectedOrderIds([]);
-      setPhotoFile(null);
-      setPreviewUrl(null);
-      setUploadedPhotoId(null);
-      setPhotoError(null);
-      setObservation('');
-      setPhotoInputKey((value) => value + 1);
-      setRefreshKey((value) => value + 1);
-    } catch (err) {
-      if (err instanceof ApiError && err.status === 403) {
-        setForbidden(true);
-        return;
-      }
-      if (
-        err instanceof ApiError &&
-        (err.code === ERROR_CODES.DELIVERY_PHOTO_NOT_FOUND ||
-          err.code === ERROR_CODES.DELIVERY_PHOTO_ALREADY_USED)
-      ) {
-        setUploadedPhotoId(null);
-      }
-      setSaveError(
-        `No se guardó la entrega en mostrador: ${formatApiError(err, 'intenta de nuevo.')}`,
-      );
     } finally {
-      setBusy(false);
+      saveInFlightRef.current = false;
     }
   };
 
@@ -299,7 +354,14 @@ export function CounterCapturePanel() {
           role="alert"
           className="rounded-[10px] border border-[var(--danger-fg)] bg-[var(--danger-bg)] p-4 text-[13px] text-[var(--ink)]"
         >
-          {ineligibleReason}
+          <div>{ineligibleReason}</div>
+          <button
+            type="button"
+            onClick={clearTripParam}
+            className="gk-focus mt-2 h-8 rounded-[8px] border border-[var(--border)] bg-[var(--card)] px-2.5 text-[12px] font-semibold text-[var(--ink)]"
+          >
+            Ver viajes elegibles
+          </button>
         </div>
       )}
 
@@ -494,6 +556,7 @@ export function CounterCapturePanel() {
                         Tomar foto
                       </button>
                       <input
+                        key={`camera-${photoInputKey}`}
                         ref={cameraInputRef}
                         type="file"
                         accept={ACCEPTED_PHOTO_TYPES}

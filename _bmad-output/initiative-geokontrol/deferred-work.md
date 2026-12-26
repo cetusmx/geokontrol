@@ -505,3 +505,23 @@
 - source_plan: `_bmad-output/initiative-geokontrol/tickets/epic-entrega-firmada/tickets/story-mostrador-uj-1a-y-consulta-de-evidencia-plan.md`
   summary: Adoptar de forma aditiva en E08 la referencia de evidencia de E03 (`evidenceReference` / `DeliveryEventForAnalysis`) y dejar de escribir `deliveryEvent=null` en `apps/api/src/analysis/builder.ts`.
   evidence: E03-S4 expone el evento de mostrador y campo en `delivery_event_analysis_v` y en `DeliveryEventForAnalysis` con `occurredAt`, canal, tipo y referencia `firma:<id>|foto:<id>`, pero la historia prohíbe tocar E08 y `builder.ts` sigue con `deliveryEvent=null`; la adopción es un cambio posterior de E08 sin tocar la compuerta FMC130.
+
+- source_plan: `_bmad-output/initiative-geokontrol/tickets/epic-entrega-firmada/tickets/story-mostrador-uj-1a-y-consulta-de-evidencia-plan.md`
+  summary: Limpieza/retención de fotografías de mostrador huérfanas: `POST /counter/photos` inserta en una tabla inmutable antes de `POST /counter` y una captura fallida o abandonada deja un BYTEA sin borrado posible.
+  evidence: El contrato mantiene la foto separada de la captura, sin endpoint de borrado, y los triggers impiden DELETE; se difiere una política de estado pendiente/expiración o limpieza controlada sin cambiar la inmutabilidad de la evidencia referenciada.
+
+- source_plan: `_bmad-output/initiative-geokontrol/tickets/epic-entrega-firmada/tickets/story-mostrador-uj-1a-y-consulta-de-evidencia-plan.md`
+  summary: Endurecer la política de reutilización de la misma imagen por SHA-256 y la idempotencia de `POST /counter` ante respuesta perdida.
+  evidence: El contrato v1.1.0 prohíbe reutilizar una `photoId` ya referenciada y permite reintentar el mismo `photoId` si la captura falló, pero no define unicidad por huella ni clave de idempotencia; el cliente puede subir los mismos bytes como nueva foto tras un fallo de respuesta y la UI ya obliga a elegir otro archivo tras `DELIVERY_PHOTO_ALREADY_USED`.
+
+- source_plan: `_bmad-output/initiative-geokontrol/tickets/epic-entrega-firmada/tickets/story-mostrador-uj-1a-y-consulta-de-evidencia-plan.md`
+  summary: Acotar y paginar `GET /api/v1/deliveries/counter/eligible-trips` y añadir cliente/referencia por pedido a `CounterEligibleOrder`.
+  evidence: El contrato v1.1.0 no define ventana de fechas, límite ni cursor para elegibles, y `CounterEligibleOrder` solo trae folio, estado, `hasEvent`, `eligible` y motivo; la selectora y la agrupación por parada quedan limitadas por el contrato actual.
+
+- source_plan: `_bmad-output/initiative-geokontrol/tickets/epic-entrega-firmada/tickets/story-mostrador-uj-1a-y-consulta-de-evidencia-plan.md`
+  summary: Serializar de forma total un veredicto insertado o una cancelación concurrente con la captura en mostrador y optimizar las lecturas/inserciones por lote.
+  evidence: Los `FOR SHARE` sobre `trips`, `trip_verdicts` y `orders` serializan filas existentes y la prueba de congelamiento concurrente pasa, pero una inserción concurrente de `trip_verdicts` o de cancelación de parada sin bloqueo de la fila del viaje requeriría constraint trigger o acuerdo con E05/E02; el bucle por pedido mantiene 2N+1 viajes a BD dentro de la transacción.
+
+- source_plan: `_bmad-output/initiative-geokontrol/tickets/epic-entrega-firmada/tickets/story-mostrador-uj-1a-y-consulta-de-evidencia-plan.md`
+  summary: Endurecer validación estructural de imágenes (más allá de la firma mágica), añadir timeout/abort a subida y captura, servir fotos con blob URL/thumbnails y refrescar elegibles tras rechazos 409.
+  evidence: El contrato exige firma mágica JPEG/PNG/WebP, que la implementación ya valida, pero no decode de dimensiones/chunks ni límites de espera; la caché por `photoId` evita descargas repetidas y el resto son endurecimientos de UX/rendimiento no bloqueantes.

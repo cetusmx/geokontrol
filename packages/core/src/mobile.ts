@@ -1024,7 +1024,7 @@ export const CreateCounterCaptureRequestSchema = z
       .superRefine((value, ctx) => {
         const seen = new Set<string>();
         for (let index = 0; index < value.length; index += 1) {
-          const id = value[index]!;
+          const id = value[index]!.toLowerCase();
           if (seen.has(id)) {
             ctx.addIssue({
               code: 'custom',

@@ -130,7 +130,7 @@ export async function createCounterCapture(
   input: {
     actor: CounterActor;
     request: CreateCounterCaptureRequest;
-    now: Date;
+    now: () => Date;
   },
 ): Promise<CounterCaptureResponse> {
   const { actor, request, now } = input;
@@ -146,14 +146,15 @@ export async function createCounterCapture(
       ...orderIds.map((id) => `delivery_order:${id}`),
     ].sort();
     for (const key of lockKeys) {
-      await client.query(`SELECT pg_advisory_xact_lock(hashtext($1))`, [key]);
+      await client.query(`SELECT pg_advisory_xact_lock(hashtextextended($1, 0))`, [key]);
     }
 
     const tripResult = await client.query<TripCaptureRow>(
       `SELECT t.id, t.status, t.operator_id, op.full_name AS operator_full_name
          FROM trips t
          JOIN operators op ON op.id = t.operator_id
-        WHERE t.id = $1`,
+        WHERE t.id = $1
+        FOR SHARE OF t`,
       [tripId],
     );
     const trip = tripResult.rows[0];
@@ -175,7 +176,7 @@ export async function createCounterCapture(
       );
     }
     const verdictResult = await client.query<{ frozen_at: Date | string | null }>(
-      `SELECT frozen_at FROM trip_verdicts WHERE trip_id = $1`,
+      `SELECT frozen_at FROM trip_verdicts WHERE trip_id = $1 FOR SHARE`,
       [tripId],
     );
     if (verdictResult.rows[0]?.frozen_at != null) {
@@ -224,7 +225,8 @@ export async function createCounterCapture(
           WHERE s.trip_id = $1
             AND s.stop_type = 'entrega'
             AND tso.order_id = $2
-          LIMIT 1`,
+          LIMIT 1
+          FOR SHARE OF o`,
         [tripId, orderId],
       );
       const member = membership.rows[0];
@@ -256,6 +258,10 @@ export async function createCounterCapture(
       details.push({ orderId, tripStopId: member.trip_stop_id });
     }
 
+    // La hora se toma dentro de la transacción y después de las validaciones y
+    // locks, para que `occurred_at`, `received_at` y los UUIDv7 compartan el
+    // mismo instante del servidor al crear la evidencia.
+    const occurredAt = now();
     const photoMeta = {
       id: photo.id,
       mediaType: photo.media_type,
@@ -266,11 +272,11 @@ export async function createCounterCapture(
       imageUrl: `/api/v1/deliveries/photos/${photo.id}/content`,
     };
     const operator = { id: trip.operator_id, fullName: trip.operator_full_name };
-    const receivedAt = now.toISOString();
+    const receivedAt = occurredAt.toISOString();
     const events: DeliveryEventEvidence[] = [];
 
     for (const detail of details) {
-      const eventId = newUuidV7(now);
+      const eventId = newUuidV7(occurredAt);
       try {
         await client.query(
           `INSERT INTO delivery_events (
@@ -284,7 +290,7 @@ export async function createCounterCapture(
              NULL, NULL, $6,
              NULL, $7, NULL, $8
            )`,
-          [eventId, detail.orderId, tripId, detail.tripStopId, now, observation, photoId, actor.id],
+          [eventId, detail.orderId, tripId, detail.tripStopId, occurredAt, observation, photoId, actor.id],
         );
       } catch (error) {
         const pgError = error as { code?: string; constraint?: string };
