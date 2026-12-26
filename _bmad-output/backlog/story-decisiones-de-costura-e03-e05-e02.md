@@ -1,7 +1,7 @@
 ---
 type: story
 title: "Decisiones de costura E03/E05/E02: cierre sugerido y corrección de tripulación"
-refined: false
+refined: true
 hitl: false
 risk: medium
 okrs: []
@@ -16,6 +16,8 @@ context:
   - "docs/decisions/adr-correccion-de-tripulacion-de-viaje-cerrado.md"
   - "apps/api/src/mobile/close-signals.ts"
   - "apps/api/src/dispatch/trips.ts"
+  - "packages/core/src/errors.ts"
+  - "packages/telemetry/src/geofences/corralon.ts"
 after: []
 ---
 
@@ -23,35 +25,41 @@ after: []
 
 ## Description
 
-Settles two seam decisions left open by E03-S5: whether the suggested-close signal must enforce the full E05 close gate -exit from the yard after `started_at` and trip time anchoring- and whether a crew correction without a real change is a no-op, rejection or an auditable event. The owner and architect decide; if a contract changes, implementation and tests align with it.
+Cierra las dos decisiones de costura de E03-S5 que el dueño resolvió el 2026-12-26. La señal de cierre sugerido adopta la compuerta completa de E05 y reutiliza sus reglas sin crear un tercer camino de cierre; la corrección de tripulación sin cambio real se rechaza con `TRIP_CREW_NO_CHANGE` sin insertar `dispatch_events:crew_corrected`. El contrato de E03, `evaluateCloseSignal`, `updateTripCrew` y sus pruebas se alinean con ambas decisiones; la app nunca cierra el viaje ni escribe `close_source`, `closed_by` o `closed_at`.
 
 ## Requirements
 
-- **REQ-01 - Decisión de compuerta de cierre:** El dueño y el arquitecto shall decidir si la señal de cierre exige salida del corralón y anclaje a `started_at` como E05.
-- **REQ-02 - Alineación contractual del cierre:** IF se adopta la compuerta completa, THEN el contrato de E03 shall actualizarse y alinearse con las reglas de E05.
-- **REQ-03 - Implementación del cierre:** IF cambia el contrato de cierre sugerido, THEN `evaluateCloseSignal` y sus pruebas shall reflejar la compuerta completa.
-- **REQ-04 - Decisión de no-op de tripulación:** El dueño y el arquitecto shall decidir si una corrección de tripulación sin cambio real es no-op, rechazo o evento auditable.
-- **REQ-05 - Implementación de tripulación:** IF se elige no-op o rechazo, THEN el contrato de E02/E03 y `updateTripCrew` shall implementarlo con pruebas.
-- **REQ-06 - Sin tercer camino de cierre:** La decisión de cierre sugerido shall reutilizar la regla de E05 sin crear un tercer disparador de cierre.
-- **REQ-07 - Invariantes conservados:** Las decisiones shall conservar `INV-19` y la prohibición de que la app cierre el viaje.
-- **REQ-08 - Registro de decisiones:** Las decisiones shall quedar registradas con fecha en el ticket de épica y en el contrato correspondiente.
+- **REQ-01 - Viaje en curso iniciado:** La señal de cierre sugerido shall exigir viaje `en_curso` y `started_at` no nulo.
+- **REQ-02 - Salida del corralón:** La señal shall exigir evidencia de salida del corralón posterior a `started_at` según la regla de E05.
+- **REQ-03 - Prueba de corralón anclada:** La telemetría preferida de E05 shall probar corralón dentro del anclaje temporal del viaje y antes de la compuerta.
+- **REQ-04 - Sin tercer camino de cierre:** La evaluación shall reutilizar las reglas de E05 sin crear un tercer camino de cierre.
+- **REQ-05 - Contrato de cierre sugerido:** El contrato de E03 shall describir la compuerta completa de cierre sugerido.
+- **REQ-06 - Evaluación y pruebas alineadas:** `evaluateCloseSignal` y sus pruebas shall alinear la evaluación con la compuerta completa decidida.
+- **REQ-07 - Prohibición de cierre desde la app:** La app shall conservar la prohibición de cerrar el viaje y de escribir columnas de cierre.
+- **REQ-08 - Corrección sin cambio rechazada:** IF la corrección de tripulación no cambia operador, ayudantes ni motivo tras normalizar, THEN el sistema shall responder `TRIP_CREW_NO_CHANGE`.
+- **REQ-09 - Sin evento idéntico:** La corrección de tripulación rechazada shall omitir la inserción de `dispatch_events:crew_corrected`.
+- **REQ-10 - Motivo solo con cambio real:** El motivo opcional shall registrarse solo cuando exista un cambio real de tripulación.
+- **REQ-11 - Invariantes de tripulación:** La corrección de tripulación shall conservar `INV-19`, la unidad inmutable y la extensión aditiva de viaje cerrado no congelado.
+- **REQ-12 - Registro fechado:** Las decisiones shall quedar registradas con fecha en este ticket y en sus notas.
 
 ## Invariants & Boundaries
 
 - Binding invariants: `INV-19` (se corrige la persona, no la unidad) y las reglas de cierre de E05.
 - Must not change: la prohibición de cerrar el viaje desde la app ni la escritura de `close_source`, `closed_by` o `closed_at` por la señal.
 - Must not change: la captura real de FMC130/E08 ni las reglas de normalización de telemetría.
+- Must not change: la extensión aditiva de tripulación de viaje cerrado no congelado (`cerrado` con veredicto no congelado, `reason?`, `TRIP_VERDICT_FROZEN`, sin `TRIP_OPERATOR_BUSY` en `cerrado`) y la unidad inmutable.
 - Fuera de este ticket: la salida contractual para errores permanentes de cola y el endurecimiento de mostrador.
 
 ## Verification
 
 | Case / ID | Input / Condition | Expected Observable Output | Check Method |
 | --- | --- | --- | --- |
-| REQ-01, REQ-02, REQ-03 | Decisión registrada sobre la compuerta completa de cierre sugerido | El contrato y `evaluateCloseSignal` coinciden con la decisión; las pruebas de corralón y anclaje temporal pasan | Revisión de contrato + Test API |
-| REQ-04, REQ-05 | Decisión registrada sobre corrección de tripulación sin cambio real | El contrato y `updateTripCrew` aplican no-op, rechazo o evento según la decisión, con pruebas | Revisión de contrato + Test API |
-| REQ-06, REQ-07, REQ-08 | Revisión de reglas de cierre e invariantes | No existe tercer disparador de cierre, `INV-19` se conserva y las decisiones tienen fecha y fuente | Revisión documental + suite API |
+| REQ-01, REQ-02, REQ-03, REQ-04 | Señal con viaje asignado, `en_curso` sin `started_at`, sin salida del corralón, sin prueba preferida en ventana o después de la compuerta | La evaluación no acepta la señal, no abre `cierre_sugerido` y no cierra el viaje; con la compuerta completa cumple reutilizando las reglas de E05 | Revisión de contrato + Test API |
+| REQ-05, REQ-06, REQ-07 | Contrato de E03 y pruebas de `evaluateCloseSignal` | Contrato, evaluación y pruebas coinciden con la compuerta completa; la señal nunca escribe columnas de cierre | Revisión de contrato + Test API + suite API |
+| REQ-08, REQ-09, REQ-10 | `PATCH /crew` con operador, ayudantes y motivo iguales tras normalizar; después con cambio real | Sin cambio: `TRIP_CREW_NO_CHANGE` sin `crew_corrected`; con cambio real hay evento y motivo guardado | Test API + Integración PostgreSQL |
+| REQ-11, REQ-12 | Corrección de viaje cerrado no congelado, congelado o cancelado y revisión documental | `INV-19` y la extensión cerrada se conservan; decisiones fechadas en ticket y Notes | Test API + Integración + revisión documental |
 
-Verify: ambas decisiones quedan registradas con fecha y, si cambian contrato, la implementación y las pruebas coinciden con la regla decidida.
+Verify: la señal de cierre sugerido aplica la compuerta completa de E05 sin cierre ni tercer camino, la corrección de tripulación sin cambio real responde `TRIP_CREW_NO_CHANGE` sin evento, y `INV-19` y la extensión de viaje cerrado no congelado siguen vigentes.
 
 ## References
 
@@ -63,8 +71,9 @@ Verify: ambas decisiones quedan registradas con fecha y, si cambian contrato, la
 
 ## Notes
 
-- Owner: Dueño/arquitecto, con soporte de desarrollo API.
+- Owner: Dueño/arquitecto (Winston), con soporte de desarrollo API.
 - Aclaración 2026-12-25: la extensión aditiva de tripulación de viaje cerrado (`cerrado` con veredicto no congelado, `reason?`, `TRIP_VERDICT_FROZEN`, sin `TRIP_OPERATOR_BUSY` en `cerrado`) ya quedó reflejada en el contrato de E02 v1.1.0 y en su arquitectura v1.2.0; no está pendiente de este ticket.
-- Open question: ¿la señal de cierre sugerido debe exigir salida del corralón posterior a `started_at` y anclaje temporal completo del viaje, o se mantiene la validación literal actual de ventana, radio, `classifyPreferred` y `closeGateAt`?
-- Open question: ¿la corrección de tripulación sin cambio real debe ser no-op, rechazo o evento auditable?
-- No tocar el contrato ni `close-signals.ts`/`trips.ts` hasta que el dueño y el arquitecto registren la decisión.
+- Decision: 2026-12-26 — Cierre sugerido: SE ADOPTA la compuerta completa de E05 para evaluar la señal del operador. El viaje debe estar `en_curso`, iniciado (`started_at` no nulo), con salida del corralón posterior a `started_at` y con telemetría preferida de E05 que pruebe corralón dentro del anclaje temporal/ventana del viaje y antes de la compuerta. Se reutilizan las reglas de E05 sin crear un tercer camino de cierre. El contrato de E03, `evaluateCloseSignal` y sus pruebas deben alinearse; la app nunca cierra el viaje ni escribe `close_source`, `closed_by` o `closed_at`.
+- Decision: 2026-12-26 — Corrección de tripulación sin cambio real: SE RECHAZA explícitamente como no-op, con error dedicado `TRIP_CREW_NO_CHANGE`, sin insertar `dispatch_events:crew_corrected`, cuando operador, ayudantes y motivo (si aplica) no cambian tras normalizar. El motivo opcional solo se registra cuando hay un cambio real. Se conservan `INV-19`, la unidad inmutable y la extensión aditiva de viaje cerrado no congelado ya acordada.
+- Deltas para Winston (arquitecto) — cierre sugerido: actualizar el contrato de E03 (`close_signal_processing.validations`, `accepted`, `close_signal.source_of_truth`, `schema_ownership.read_by_e03` y `changes_required.e05`) para exigir viaje `en_curso` con `started_at` no nulo, la evidencia de salida del corralón con el predicado de E05 (`hasCorralonExit`: salida en `[started_at − 1 s, hecho juzgado]` o ausencia vigente) y la prueba preferida dentro del anclaje temporal/ventana del viaje y antes de la compuerta. El contrato debe fijar si `started_at` nulo o la ausencia de salida usa el `reasonCode` existente `sin_prueba_corralon` o uno nuevo; un motivo nuevo exige migración aditiva nueva porque `202612260003` (aplicada) tiene `mobile_close_signals_reason_ck` con los cuatro motivos actuales y no se edita. `evaluateCloseSignal` requiere recibir `startedAt` y la evidencia de salida (o consumir el predicado de E05) y E03 necesita leer `geofence_events` a través de esa regla; confirmar que `hasCorralonExit` de `@geokontrol/telemetry` se reutiliza sin cambiar E05. Enmendar `AD-89` si refleja la compuerta nueva, sin crear tercer camino de cierre.
+- Deltas para Winston (arquitecto) — corrección de tripulación: añadir `TRIP_CREW_NO_CHANGE` a `packages/core/src/errors.ts` y a los contratos de E02 (`dispatch_crew_extension`) y E03 (`e02_extension.errors`, `changes_required.e02`), fijando el código HTTP de rechazo (los errores de regla actuales usan 409). El contrato debe precisar la normalización de la comparación (identificador de operador, conjunto de ayudantes y `reason` recortado, vacío como nulo), la precedencia frente a `TRIP_UNIT_IMMUTABLE`, estado no editable y validación de miembros activos, y si un motivo distinto con tripulación idéntica también es no-op (la decisión dice que el motivo solo se registra cuando hay cambio real). No requiere migración: `reason` viaja en el payload JSONB de `dispatch_events`; actualizar `AD-90` si aplica.
