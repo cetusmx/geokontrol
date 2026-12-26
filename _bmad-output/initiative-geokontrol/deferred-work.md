@@ -493,3 +493,7 @@
 - source_plan: `_bmad-output/initiative-geokontrol/tickets/epic-entrega-firmada/tickets/story-cola-offline-gps-de-respaldo-y-sincronizacion-plan.md`
   summary: Añadir en una iteración posterior una prueba de montaje de `MobileApp` que ejercite con temporizador simulado el reintento automático con backoff y la activación/detención del controlador GPS al cambiar `tripState`; hoy se cubren por lógica pura/controlador y pruebas de `syncDeliveryQueue`, sin montar la pantalla completa.
   evidence: La lógica de backoff (`nextSyncBackoffDelayMs`), el controlador `GpsCaptureController` y la sincronización iterativa están cubiertos por pruebas unitarias y de componentes; el cableado de efectos de `MobileApp` con proveedor GPS inyectado no tiene aún prueba de montaje interactiva.
+
+- source_plan: `_bmad-output/initiative-geokontrol/tickets/epic-entrega-firmada/tickets/story-cola-offline-gps-de-respaldo-y-sincronizacion-plan.md`
+  summary: Persistir de forma autónoma los fixes GPS en la tarea headless de TaskManager (`geokontrol-gps-backup`) cuando Android recrea el proceso y el listener en memoria aún no está registrado; hoy el controlador detiene servicios huérfanos y reporta errores de tarea, pero un fix recibido antes de montar la app se ignora.
+  evidence: Hallazgo adversarial de la revisión E03-S3 2026-12-25 (`apps/mobile/src/location/gpsTask.ts`); resolverlo exige abrir SQLite/SecureStore dentro del ejecutor de la tarea o persistir un buffer durable de fixes, lo que conviene validar con la prueba de humo en dispositivo Android real ya diferida.

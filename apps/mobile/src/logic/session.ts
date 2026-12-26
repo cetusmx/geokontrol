@@ -161,6 +161,13 @@ export async function refreshMobileSession(
   try {
     const response = await loadRouteSheetAndCache(deps, token);
     if (response.pendingDiscardInstructions.length > 0) {
+      if (deps.attemptSyncEligible) {
+        try {
+          await deps.attemptSyncEligible();
+        } catch {
+          // Si la sincronización falla, la instrucción se aplica a lo restante.
+        }
+      }
       await deps.db.applyDiscardInstructions(response.pendingDiscardInstructions);
     }
     await reportQueueIfPossible(deps, token);

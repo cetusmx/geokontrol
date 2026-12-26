@@ -181,6 +181,20 @@ export async function processPhonePoint(
     );
   }
 
+  // E05 deduplica la cuarentena por `payload.position.fixTime|latitude|longitude`.
+  // El sobre crudo del teléfono no trae `position`; se añade una huella estable
+  // por dispositivo y captura para que dos puntos distintos no colisionen en
+  // cuarentena, conservando todos los campos originales del punto.
+  const quarantineFixTime = `${input.capturedAt}|${device.clientId}`;
+  const rawPayload = {
+    ...input,
+    position: {
+      fixTime: quarantineFixTime,
+      latitude: input.lat,
+      longitude: input.lng,
+    },
+  };
+
   const event: TelemetryEvent = {
     source: 'telefono',
     identity: device.clientId,
@@ -195,7 +209,7 @@ export async function processPhonePoint(
     ignition: null,
     valid: input.hasFix,
     accuracyM: input.accuracyM,
-    raw: input,
+    raw: rawPayload,
   };
 
   const stored = await normalizeAndStore(client, event, {
@@ -262,9 +276,10 @@ export async function processPhonePoint(
         WHERE source = 'telefono'
           AND imei IS NULL
           AND origin_time = $1
+          AND payload->'position'->>'fixTime' = $2
         ORDER BY received_at DESC
         LIMIT 1`,
-      [originTime],
+      [originTime, quarantineFixTime],
     );
     const reason = quarantine.rows[0]?.reason ?? 'fuera_de_ventana';
     return {

@@ -5,10 +5,16 @@ import type { RawGpsFix } from '../logic/gps';
 export const GPS_TASK_NAME = 'geokontrol-gps-backup';
 
 type GpsTaskListener = (fix: RawGpsFix) => void;
+type GpsTaskErrorListener = (error: unknown) => void;
 let listener: GpsTaskListener | null = null;
+let errorListener: GpsTaskErrorListener | null = null;
 
 export function setGpsTaskListener(next: GpsTaskListener | null): void {
   listener = next;
+}
+
+export function setGpsTaskErrorListener(next: GpsTaskErrorListener | null): void {
+  errorListener = next;
 }
 
 export function mapLocationObject(location: Location.LocationObject): RawGpsFix {
@@ -46,7 +52,10 @@ export function defineGpsTask(): void {
       return;
     }
     TaskManager.defineTask(GPS_TASK_NAME, async ({ data, error }) => {
-      if (error) return;
+      if (error) {
+        errorListener?.(error);
+        return;
+      }
       handleGpsTaskData(data);
     });
     defined = true;

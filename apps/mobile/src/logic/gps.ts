@@ -25,6 +25,7 @@ export interface GpsProvider {
   startForeground(
     onFix: (fix: RawGpsFix) => void,
     intervalSeconds: number,
+    onError?: (error: unknown) => void,
   ): Promise<void>;
   stopForeground(): Promise<void>;
   getCurrentFix(): Promise<RawGpsFix | null>;
@@ -144,6 +145,7 @@ export class GpsCaptureController {
   private lastCaptureMs: number | null = null;
   private lastSpeedKmh: number | null = null;
   private storageBlocked = false;
+  private ingestChain: Promise<unknown> = Promise.resolve();
 
   constructor(deps: GpsCaptureDeps) {
     this.deps = deps;
@@ -180,12 +182,10 @@ export class GpsCaptureController {
   async syncState(): Promise<void> {
     const ctx = this.deps.getTripContext();
     if (!this.isCurrentTripActive(ctx)) {
-      if (this.running || this.providerStarted || this.state !== 'en_pausa') {
-        await this.stop();
-      } else {
-        this.activeTripId = null;
-        this.emit();
-      }
+      // Siempre se detiene el proveedor nativo: tras morir el proceso el
+      // controlador arranca sin memoria de un servicio huérfano de la corrida
+      // anterior y debe apagarlo igualmente.
+      await this.stop(true);
       return;
     }
     if (this.running && this.activeTripId === ctx.tripId) return;
@@ -239,6 +239,7 @@ export class GpsCaptureController {
           void this.ingestFix(fix);
         },
         PHONE_GPS_INTERVAL_MOVING_SECONDS,
+        (error) => this.handleProviderError(error),
       );
     } catch (error) {
       if (session === this.generation) {
@@ -264,24 +265,41 @@ export class GpsCaptureController {
     }
   }
 
-  async stop(): Promise<void> {
+  private handleProviderError(error: unknown): void {
+    this.generation += 1;
+    this.running = false;
+    this.providerStarted = false;
+    this.state = 'sin_permiso';
+    this.deps.onError?.(error);
+    void this.deps.provider.stopForeground().catch(() => undefined);
+    this.emit();
+  }
+
+  async stop(forceProviderStop = false): Promise<void> {
     this.generation += 1;
     const wasStarted = this.providerStarted;
     this.running = false;
     this.providerStarted = false;
     this.activeTripId = null;
     this.state = 'en_pausa';
-    if (wasStarted) {
+    if (wasStarted || forceProviderStop) {
       await this.deps.provider.stopForeground().catch(() => undefined);
     }
     this.emit();
   }
 
   /**
-   * Recibe un fix del proveedor de ubicación (o de la prueba). Aplica la
-   * cadencia de E05 y guarda el punto como respaldo si el viaje sigue en curso.
+   * Recibe un fix del proveedor de ubicación (o de la prueba). Serializa las
+   * entregas, aplica la cadencia de E05 según la velocidad del fix actual y
+   * guarda el punto como respaldo si el viaje sigue en curso.
    */
-  async ingestFix(fix: RawGpsFix): Promise<boolean> {
+  ingestFix(fix: RawGpsFix): Promise<boolean> {
+    const next = this.ingestChain.then(() => this.ingestFixSerialized(fix));
+    this.ingestChain = next.catch(() => undefined);
+    return next;
+  }
+
+  private async ingestFixSerialized(fix: RawGpsFix): Promise<boolean> {
     if (!this.running || this.state !== 'activo') return false;
     const ctx = this.deps.getTripContext();
     if (!this.isCurrentTripActive(ctx)) {
@@ -289,16 +307,20 @@ export class GpsCaptureController {
       return false;
     }
     const now = this.now();
+    const capturedAt = fix.capturedAt ?? now;
+    const capturedMs = capturedAt.getTime();
+    if (!Number.isFinite(capturedMs)) return false;
+    const currentSpeedKmh = speedMpsToKmh(fix.speedMps);
     if (this.lastCaptureMs !== null) {
-      const requiredMs = gpsIntervalSecondsForSpeed(this.lastSpeedKmh) * 1000;
-      if (now.getTime() - this.lastCaptureMs < requiredMs) return false;
+      const requiredMs = gpsIntervalSecondsForSpeed(currentSpeedKmh) * 1000;
+      if (capturedMs - this.lastCaptureMs < requiredMs) return false;
     }
     const generateId = this.deps.generateId ?? generateUuidV7;
     const id = await generateId(now);
     const payload = buildPhonePointInput({
       id,
       tripId: ctx.tripId,
-      capturedAt: fix.capturedAt ?? now,
+      capturedAt,
       fix,
     });
     const result = await saveGpsPointLocally(this.deps.db, {
@@ -316,7 +338,7 @@ export class GpsCaptureController {
     this.lastAccuracyM = payload.accuracyM;
     this.lastHasFix = payload.hasFix;
     this.lastCapturedAt = payload.capturedAt;
-    this.lastCaptureMs = now.getTime();
+    this.lastCaptureMs = capturedMs;
     this.lastSpeedKmh = payload.speedKmh;
     this.emit();
     await this.deps.onQueueChanged?.();

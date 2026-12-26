@@ -15,3 +15,7 @@ export async function isTaskRegisteredAsync(name: string): Promise<boolean> {
 export async function isAvailableAsync(): Promise<boolean> {
   return true;
 }
+
+export function __getTaskExecutor(name: string): unknown {
+  return tasks.get(name) ?? null;
+}

@@ -38,3 +38,13 @@ export const Platform = {
 export const Linking = {
   async openSettings(): Promise<void> {},
 };
+
+export const AppState = {
+  currentState: 'active',
+  addEventListener(
+    _event: string,
+    _listener: (state: string) => void,
+  ): { remove(): void } {
+    return { remove() {} };
+  },
+};

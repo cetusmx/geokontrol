@@ -4,6 +4,7 @@ import {
   defineGpsTask,
   GPS_TASK_NAME,
   mapLocationObject,
+  setGpsTaskErrorListener,
   setGpsTaskListener,
 } from './gpsTask';
 
@@ -20,9 +21,14 @@ export function createExpoGpsProvider(): GpsProvider {
       return permission.status === 'granted' ? 'granted' : 'denied';
     },
 
-    async startForeground(onFix: (fix: RawGpsFix) => void, intervalSeconds: number) {
+    async startForeground(
+      onFix: (fix: RawGpsFix) => void,
+      intervalSeconds: number,
+      onError?: (error: unknown) => void,
+    ) {
       defineGpsTask();
       setGpsTaskListener(onFix);
+      setGpsTaskErrorListener(onError ?? null);
       try {
         const already = await Location.hasStartedLocationUpdatesAsync(GPS_TASK_NAME);
         if (already) await Location.stopLocationUpdatesAsync(GPS_TASK_NAME);
@@ -45,6 +51,7 @@ export function createExpoGpsProvider(): GpsProvider {
 
     async stopForeground() {
       setGpsTaskListener(null);
+      setGpsTaskErrorListener(null);
       try {
         const started = await Location.hasStartedLocationUpdatesAsync(GPS_TASK_NAME);
         if (started) await Location.stopLocationUpdatesAsync(GPS_TASK_NAME);

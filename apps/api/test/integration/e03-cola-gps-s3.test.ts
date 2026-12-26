@@ -40,6 +40,8 @@ const UUID7 = {
   effectClose: '01950000-0000-7000-8000-000000030061',
   recalc: '01950000-0000-7000-8000-000000030071',
   discard: '01950000-0000-7000-8000-000000030081',
+  noFix: '01950000-0000-7000-8000-000000030091',
+  quarantineOther: '01950000-0000-7000-8000-000000030092',
 };
 const UUID4 = '550e8400-e29b-41d4-a716-446655440000';
 
@@ -877,6 +879,31 @@ describe.skipIf(!TEST_DB_URL)(
         code: ERROR_CODES.TELEMETRY_QUARANTINED,
       });
 
+      // Otro teléfono con la misma hora de cuarentena no colisiona en crudo.
+      const quarantineOther = await sync(devicePref.token, {
+        deviceNow,
+        queue: queue({ total: 1, pending: 1, error: 0, byType: { deliveries: 0, points: 1, closeSignals: 0 } }),
+        points: [
+          point(UUID7.quarantineOther, tripPref, {
+            capturedAt: '2027-06-01T10:00:00.000Z',
+            lat: 21.3,
+            lng: -101.4,
+          }),
+        ],
+      });
+      expect((quarantineOther.json() as SyncResponse).results.points[0]).toMatchObject({
+        status: 'error',
+        code: ERROR_CODES.TELEMETRY_QUARANTINED,
+      });
+      const quarantineCount = await pool.query<{ count: string }>(
+        `SELECT count(*)::text AS count
+           FROM telemetry_quarantine
+          WHERE source = 'telefono'
+            AND imei IS NULL
+            AND origin_time = '2027-06-01T10:00:00.000Z'`,
+      );
+      expect(Number(quarantineCount.rows[0]!.count)).toBeGreaterThanOrEqual(2);
+
       const denied = await sync(deviceActive.token, {
         deviceNow,
         queue: queue({ total: 6, pending: 6, error: 0, byType: { deliveries: 0, points: 6, closeSignals: 0 } }),
@@ -930,6 +957,41 @@ describe.skipIf(!TEST_DB_URL)(
         [unitClosed],
       );
       expect(closedPoint.rows[0]).toEqual({ source: 'telefono', valid: true });
+
+      // hasFix=false queda inválido y no mueve la posición viva.
+      const liveBeforeNoFix = await pool.query<{ lat: string; lng: string }>(
+        `SELECT lat, lng FROM unit_live_position WHERE unit_id = $1`,
+        [unitActive],
+      );
+      const noFix = await sync(deviceActive.token, {
+        deviceNow,
+        queue: queue({ total: 1, pending: 1, error: 0, byType: { deliveries: 0, points: 1, closeSignals: 0 } }),
+        points: [
+          point(UUID7.noFix, tripActive, {
+            capturedAt: '2026-12-25T11:49:00.000Z',
+            lat: 21.13,
+            lng: -101.68,
+            accuracyM: 18,
+            hasFix: false,
+          }),
+        ],
+      });
+      expect((noFix.json() as SyncResponse).results.points[0]).toMatchObject({
+        status: 'sincronizado',
+        duplicate: false,
+      });
+      const noFixRow = await pool.query<{ valid: boolean; source: string }>(
+        `SELECT p.valid, p.source
+           FROM mobile_point_clock_audit a JOIN telemetry_points p ON p.id = a.point_id
+          WHERE a.unit_id = $1 AND a.origin_time = '2026-12-25T11:49:00.000Z'`,
+        [unitActive],
+      );
+      expect(noFixRow.rows[0]).toEqual({ valid: false, source: 'telefono' });
+      const liveAfterNoFix = await pool.query<{ lat: string; lng: string }>(
+        `SELECT lat, lng FROM unit_live_position WHERE unit_id = $1`,
+        [unitActive],
+      );
+      expect(liveAfterNoFix.rows[0]).toEqual(liveBeforeNoFix.rows[0]);
     });
 
     it('runs shared E05 post-commit effects once: automatic close, verdict recalculation and fuel enqueue', async () => {

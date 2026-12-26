@@ -110,8 +110,9 @@ describe('E03-S3 API point result mapping with E05 normalizer double', () => {
       device: DEVICE,
       clock: CLOCK,
       input: POINT,
-      appTimezone: 'America/Mexico_City',
+      appTimezone: 'UTC',
     });
+    expect(mocks.normalizeAndStore.mock.calls[0]![2]).toEqual({ appTimezone: 'UTC' });
     expect(processed.result).toEqual({
       id: UUID7,
       status: 'sincronizado',
@@ -143,6 +144,27 @@ describe('E03-S3 API point result mapping with E05 normalizer double', () => {
     expect((audit!.params[4] as Date).toISOString()).toBe('2026-12-25T11:31:00.000Z');
     expect(audit!.params[5]).toBe(900_000);
     expect((audit!.params[6] as Date).toISOString()).toBe('2026-12-25T11:46:00.000Z');
+  });
+
+  it('passes valid=false to E05 when the phone reports hasFix=false', async () => {
+    mocks.normalizeAndStore.mockResolvedValue({
+      outcome: 'accepted',
+      pointId: POINT_ID,
+      reason: null,
+      unitId: UNIT_ID,
+      startTrip: null,
+      closeTrip: null,
+    });
+    const { client } = fakeClient();
+    const processed = await processPhonePoint(client, {
+      device: DEVICE,
+      clock: CLOCK,
+      input: { ...POINT, hasFix: false },
+      appTimezone: 'America/Mexico_City',
+    });
+    expect(processed.result.status).toBe('sincronizado');
+    const event = mocks.normalizeAndStore.mock.calls[0]![1] as Record<string, unknown>;
+    expect(event.valid).toBe(false);
   });
 
   it('maps a duplicated accepted point to sincronizado duplicate without writing audit', async () => {

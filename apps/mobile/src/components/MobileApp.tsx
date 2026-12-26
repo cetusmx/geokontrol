@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   ActivityIndicator,
+  AppState,
   Linking,
   Pressable,
   ScrollView,
@@ -138,8 +139,13 @@ export function MobileApp({
   const gpsControllerRef = useRef<GpsCaptureController | null>(null);
   const backoffAttemptsRef = useRef(0);
   const backoffTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const runSyncRef = useRef<
+    ((databaseArg?: LocalQueueDb, options?: { manual?: boolean }) => Promise<void>) | null
+  >(null);
+  const onlineRef = useRef(online);
   routeSheetRef.current = outcome?.routeSheet ?? null;
   credentialRef.current = hasCredential;
+  onlineRef.current = online;
 
   useEffect(() => {
     if (onlineProp !== undefined) {
@@ -306,9 +312,8 @@ export function MobileApp({
                 void runSync(database);
               }, delay);
             } else {
-              const countsNow = await database.getQueueCounts();
               const pendingAcks = await database.getPendingDiscardAcks();
-              if (countsNow.pending > 0 || pendingAcks.length > 0) {
+              if (result.remainingEligible > 0 || pendingAcks.length > 0) {
                 backoffAttemptsRef.current += 1;
                 const delay = nextSyncBackoffDelayMs(backoffAttemptsRef.current);
                 clearBackoffTimer();
@@ -334,6 +339,7 @@ export function MobileApp({
     },
     [api, clearBackoffTimer, db, now, online, refreshLocal, secureStore],
   );
+  runSyncRef.current = runSync;
 
   const refreshFromServer = useCallback(
     async (
@@ -349,6 +355,9 @@ export function MobileApp({
           now,
           deviceModel: currentMobileAppInfo().deviceModel,
           osVersion: currentMobileAppInfo().osVersion,
+          attemptSyncEligible: async () => {
+            await runSync(database);
+          },
         },
         { online: isOnline },
       );
@@ -366,7 +375,7 @@ export function MobileApp({
       else setScreen('pairing');
       return result;
     },
-    [api, now, refreshLocal],
+    [api, now, refreshLocal, runSync],
   );
 
   useEffect(() => {
@@ -387,9 +396,12 @@ export function MobileApp({
         };
       },
       onSnapshot: (snapshot) => setGpsSnapshot(snapshot),
-      onQueueChanged: () => {
+      onQueueChanged: async () => {
         setStorageErrorMessage(null);
-        return refreshLocal(db);
+        await refreshLocal(db);
+        if (onlineRef.current) {
+          await runSyncRef.current?.(db);
+        }
       },
       onSaveBlocked: (reason) => {
         setStorageErrorMessage(
@@ -419,6 +431,15 @@ export function MobileApp({
     ready,
     screen,
   ]);
+
+  useEffect(() => {
+    const subscription = AppState.addEventListener('change', (state) => {
+      if (state === 'active') {
+        void gpsControllerRef.current?.retryPermission();
+      }
+    });
+    return () => subscription.remove();
+  }, []);
 
   useEffect(() => {
     const wasOnline = previousOnlineRef.current;

@@ -202,6 +202,8 @@ export interface DeliverySyncOutcome {
   duplicates: string[];
   errors: Array<{ id: string; code: string; message: string }>;
   pending: number;
+  /** Pendientes elegibles para la unidad publicada actual (para el reintento automático). */
+  remainingEligible: number;
   offline: boolean;
   revoked: boolean;
   updateRequired: { minVersion: string; minBuild: number } | null;
@@ -265,6 +267,7 @@ export async function syncDeliveryQueue(
     duplicates: [],
     errors: [],
     pending: 0,
+    remainingEligible: 0,
     offline: false,
     revoked: false,
     updateRequired: null,
@@ -286,6 +289,13 @@ export async function syncDeliveryQueue(
 
   const routeCache = await deps.db.getRouteSheetCache();
   const allowedUnitId = routeCache?.unitId ?? null;
+  const countRemainingEligible = async (): Promise<number> => {
+    const remaining = await deps.db.listQueueItems();
+    return remaining.filter(
+      (item) =>
+        item.status === 'pendiente' && (!allowedUnitId || item.unitId === allowedUnitId),
+    ).length;
+  };
 
   const signatureCache = new Map<string, SignatureInput | 'invalid' | null>();
   const loadSignature = async (id: string, capturedAtFallback: string) => {
@@ -398,8 +408,11 @@ export async function syncDeliveryQueue(
       };
       const parsedAck = DiscardAckInputSchema.safeParse(candidate);
       if (!parsedAck.success) {
-        await deps.db.removePendingDiscardAcks([rawAck.instructionId]);
-        pendingAcksRemoved += 1;
+        // Un acuse malformado no se borra en silencio; se conserva local para
+        // revisión/reintento y no se incluye en el lote hasta que sea válido.
+        outcome.errorMessage =
+          outcome.errorMessage ??
+          'Hay un acuse de descarte local malformado; no se descartó ni olvidó.';
         continue;
       }
       selectedAcks.push({ input: parsedAck.data });
@@ -444,6 +457,7 @@ export async function syncDeliveryQueue(
     let body = buildBody();
     body.queue = buildQueueSnapshot(countsAtSend);
     let bodyBytes = utf8Length(JSON.stringify(body));
+    let batchBlocked = false;
     while (bodyBytes > SYNC_BODY_MAX_BYTES) {
       const total = selectedEvents.length + selectedPoints.length + selectedAcks.length;
       if (total <= 1) {
@@ -458,9 +472,13 @@ export async function syncDeliveryQueue(
           if (selectedEvents.length > 0) selectedEvents.pop();
         }
         if (selectedAcks.length === 1) {
-          await deps.db.removePendingDiscardAcks([selectedAcks[0]!.input.instructionId]);
+          // Un acuse que solo no cabe en 2 MiB no se borra en silencio: se
+          // conserva en local y se detiene este ciclo para no entrar en bucle.
+          batchBlocked = true;
           selectedAcks.pop();
-          pendingAcksRemoved += 1;
+          outcome.errorMessage =
+            outcome.errorMessage ??
+            'El acuse de descarte supera el máximo de 2 MiB del lote y se conserva local.';
         }
         body = buildBody();
         body.queue = buildQueueSnapshot(await deps.db.getQueueCounts());
@@ -499,6 +517,7 @@ export async function syncDeliveryQueue(
       selectedPoints.length === 0 &&
       selectedAcks.length === 0
     ) {
+      if (batchBlocked) break;
       continue;
     }
     // Recalcular el snapshot con el cuerpo final y los conteos actuales.
@@ -519,12 +538,14 @@ export async function syncDeliveryQueue(
         outcome.offline = true;
         outcome.transientFailure = true;
         outcome.pending = (await deps.db.getQueueCounts()).total;
+        outcome.remainingEligible = await countRemainingEligible();
         return outcome;
       }
       if (error instanceof MobileApiError) {
         if (error.code === 'MOBILE_DEVICE_REVOKED') {
           outcome.attempted += selectedTotal;
           outcome.pending = (await deps.db.getQueueCounts()).total;
+          outcome.remainingEligible = await countRemainingEligible();
           outcome.revoked = true;
           outcome.errorMessage = error.message;
           return outcome;
@@ -532,6 +553,7 @@ export async function syncDeliveryQueue(
         if (error.code === 'APP_UPDATE_REQUIRED' || error.status === 426) {
           outcome.attempted += selectedTotal;
           outcome.pending = (await deps.db.getQueueCounts()).total;
+          outcome.remainingEligible = await countRemainingEligible();
           outcome.updateRequired = updateRequiredFromError(error);
           outcome.errorMessage = error.message;
           return outcome;
@@ -542,6 +564,7 @@ export async function syncDeliveryQueue(
           }
           outcome.attempted += selectedTotal;
           outcome.pending = (await deps.db.getQueueCounts()).total;
+          outcome.remainingEligible = await countRemainingEligible();
           outcome.errorMessage = error.message;
           outcome.transientFailure = true;
           return outcome;
@@ -567,6 +590,9 @@ export async function syncDeliveryQueue(
         outcome.attempted += selectedTotal;
         outcome.pending = (await deps.db.getQueueCounts()).total;
         outcome.errorMessage = error.message;
+        // Los acuses no tienen estado de error por elemento: se conservan y se
+        // corta el ciclo para no reenviar el mismo lote indefinidamente.
+        if (selectedAcks.length > 0) break;
         continue;
       }
       throw error;
@@ -647,8 +673,13 @@ export async function syncDeliveryQueue(
       const result = resultsByAck.get(entry.input.instructionId.toLowerCase());
       if (!result) continue;
       outcome.discardAckResults.push(result);
-      if (result.applied || result.code) {
+      if (result.applied) {
         resolvedAckIds.push(entry.input.instructionId);
+      } else if (result.code) {
+        outcome.errorMessage =
+          outcome.errorMessage ??
+          result.message ??
+          `No se pudo confirmar el descarte: ${result.code}`;
       }
     }
     if (resolvedAckIds.length > 0) {
@@ -661,6 +692,7 @@ export async function syncDeliveryQueue(
   }
 
   outcome.pending = (await deps.db.getQueueCounts()).total;
+  outcome.remainingEligible = await countRemainingEligible();
   if (outcome.batches > 0 || pendingAcksRemoved > 0) {
     await reportQueueStatusSafely(
       deps.api,

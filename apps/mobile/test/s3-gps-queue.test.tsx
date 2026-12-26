@@ -12,9 +12,12 @@ import {
   type SyncResponse,
 } from '@geokontrol/core';
 import { MobileApiClient, MobileApiError, MobileNetworkError } from '../src/api/client.js';
+import { ConnectivityBar } from '../src/components/ConnectivityBar.js';
 import { DeliveryCaptureSheet } from '../src/components/DeliveryCaptureSheet.js';
 import { GpsStatusBlock } from '../src/components/GpsStatus.js';
 import { QueueScreen } from '../src/components/QueueScreen.js';
+import { RouteSheetScreen } from '../src/components/RouteSheetScreen.js';
+import { refreshMobileSession } from '../src/logic/session.js';
 import {
   GpsCaptureController,
   buildPhonePointInput,
@@ -33,7 +36,7 @@ import {
 } from '../src/logic/sync.js';
 import { LocalQueueDb, type QueueCounts, type StorageUsage } from '../src/storage/localDb.js';
 import type { MobileSecureStore } from '../src/storage/secureStore.js';
-import { createNodeSqliteAdapter, makeRouteSheet, textOf } from './fixtures.js';
+import { createNodeSqliteAdapter, makeRouteSheet, makeRouteSheetResponse, textOf } from './fixtures.js';
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -219,14 +222,18 @@ describe('E03-S3 mobile GPS de respaldo y cola local', () => {
     now = new Date('2026-12-25T10:01:30.000Z');
     expect(await controller.ingestFix(fix({ speedMps: 1 }))).toBe(false);
     now = new Date('2026-12-25T10:02:00.000Z');
-    expect(await controller.ingestFix(fix({ speedMps: 1 }))).toBe(true);
-    now = new Date('2026-12-25T10:06:59.000Z');
     expect(await controller.ingestFix(fix({ speedMps: 1 }))).toBe(false);
-    now = new Date('2026-12-25T10:07:00.000Z');
+    now = new Date('2026-12-25T10:05:59.000Z');
+    expect(await controller.ingestFix(fix({ speedMps: 1 }))).toBe(false);
+    now = new Date('2026-12-25T10:06:00.000Z');
+    expect(await controller.ingestFix(fix({ speedMps: 1 }))).toBe(true);
+    now = new Date('2026-12-25T10:10:59.000Z');
+    expect(await controller.ingestFix(fix({ speedMps: null }))).toBe(false);
+    now = new Date('2026-12-25T10:11:00.000Z');
     expect(await controller.ingestFix(fix({ speedMps: null }))).toBe(true);
 
     // Precisión > 100 m y sin fix se encolan igual; el servidor los marcará no válidos.
-    now = new Date('2026-12-25T10:12:00.000Z');
+    now = new Date('2026-12-25T10:16:00.000Z');
     expect(
       await controller.ingestFix(
         fix({ accuracyM: 140, hasFix: false, speedMps: null, headingDeg: null }),
@@ -294,6 +301,47 @@ describe('E03-S3 mobile GPS de respaldo y cola local', () => {
     trip.tripStatus = 'asignado';
     await controller.syncState();
     expect(controller.snapshot().state).toBe('en_pausa');
+  });
+
+  it('surfaces blocked GPS saves from the controller without losing queued points', async () => {
+    const adapter = createNodeSqliteAdapter();
+    const db = new LocalQueueDb(adapter);
+    await db.initialize();
+    const provider = new FakeGpsProvider();
+    const trip: GpsTripContext = {
+      tripId: TRIP_ID,
+      unitId: UNIT_ID,
+      tripStatus: 'en_curso',
+      credentialValid: true,
+    };
+    const blocked: string[] = [];
+    const controller = new GpsCaptureController({
+      db,
+      provider,
+      now: () => new Date('2026-12-25T10:00:00.000Z'),
+      getTripContext: () => trip,
+      onSaveBlocked: (reason) => blocked.push(reason),
+    });
+    await controller.syncState();
+    await db.setMeta(
+      'storage_overhead_queue',
+      String(Math.floor(QUEUE_STORAGE_BUDGET_BYTES * 0.95)),
+    );
+    expect(await controller.ingestFix(fix())).toBe(false);
+    expect(blocked).toEqual(['storage_blocked']);
+    expect(controller.snapshot().storageBlocked).toBe(true);
+    expect((await db.getQueueCounts()).total).toBe(0);
+
+    await db.setMeta('storage_overhead_queue', '0');
+    adapter.setFailOnQueueInsert(true);
+    expect(await controller.ingestFix(fix())).toBe(false);
+    expect(blocked).toEqual(['storage_blocked', 'sqlite_full']);
+    expect((await db.getQueueCounts()).total).toBe(0);
+
+    adapter.setFailOnQueueInsert(false);
+    expect(await controller.ingestFix(fix())).toBe(true);
+    expect(controller.snapshot().storageBlocked).toBe(false);
+    expect((await db.getQueueCounts()).total).toBe(1);
   });
 
   it('blocks new GPS saves at 95 % or SQLITE_FULL without discarding existing items', async () => {
@@ -696,6 +744,141 @@ describe('E03-S3 mobile sync iterativo, reintentos, acuses y backoff', () => {
     expect(reported[0]).toMatchObject({ total: 1, error: 1 });
   });
 
+  it('stops instead of looping when a batch 4xx contains a pending discard ack and keeps the ack', async () => {
+    const db = new LocalQueueDb(createNodeSqliteAdapter());
+    await db.initialize();
+    const payload = pointPayload(20);
+    await db.saveQueueItem({
+      id: payload.id,
+      kind: 'gps_point',
+      tripId: TRIP_ID,
+      unitId: UNIT_ID,
+      payloadJson: JSON.stringify(payload),
+      capturedAt: payload.capturedAt,
+    });
+    const instructionId = uuid7(7100);
+    await db.applyDiscardInstructions(
+      [{ id: instructionId, quantity: 1, requestedAt: '2026-12-25T11:50:00.000Z' }],
+      new Date('2026-12-25T12:00:00.000Z'),
+    );
+    const sync = vi.fn(async () => {
+      throw new MobileApiError(400, {
+        code: 'VALIDATION_ERROR',
+        message: 'El reloj del dispositivo está fuera del rango permitido.',
+      });
+    });
+    const api = { sync } as unknown as MobileApiClient;
+    const outcome = await syncDeliveryQueue({
+      db,
+      api,
+      secureStore: memorySecureStore(),
+      now: () => new Date('2026-12-25T12:01:00.000Z'),
+      online: true,
+    });
+    expect(sync).toHaveBeenCalledTimes(1);
+    expect(outcome.errorMessage).toContain('reloj del dispositivo');
+    expect(await db.getPendingDiscardAcks()).toHaveLength(1);
+  });
+
+  it('keeps a discard ack when the server answers a permanent ack error', async () => {
+    const db = new LocalQueueDb(createNodeSqliteAdapter());
+    await db.initialize();
+    const payload = pointPayload(21);
+    await db.saveQueueItem({
+      id: payload.id,
+      kind: 'gps_point',
+      tripId: TRIP_ID,
+      unitId: UNIT_ID,
+      payloadJson: JSON.stringify(payload),
+      capturedAt: payload.capturedAt,
+    });
+    const instructionId = uuid7(7101);
+    await db.applyDiscardInstructions(
+      [{ id: instructionId, quantity: 1, requestedAt: '2026-12-25T11:50:00.000Z' }],
+      new Date('2026-12-25T12:00:00.000Z'),
+    );
+    const api = {
+      sync: vi.fn(async (_token: string, body: SyncRequest): Promise<SyncResponse> => ({
+        serverTime: '2026-12-25T12:00:00.000Z',
+        clockOffsetMs: 0,
+        tripState: null,
+        sheetRevision: null,
+        results: {
+          events: [],
+          points: [],
+          closeSignals: [],
+          discardAcks: body.discardAcks.map((ack) => ({
+            instructionId: ack.instructionId,
+            applied: false,
+            duplicate: false,
+            appliedCount: null,
+            remainingCount: null,
+            code: 'DISCARD_INSTRUCTION_NOT_FOUND',
+            message: 'La instrucción no existe.',
+          })),
+        },
+      })),
+    } as unknown as MobileApiClient;
+    const outcome = await syncDeliveryQueue({
+      db,
+      api,
+      secureStore: memorySecureStore(),
+      now: () => new Date('2026-12-25T12:01:00.000Z'),
+      online: true,
+    });
+    expect(outcome.discardAckResults[0]).toMatchObject({
+      code: 'DISCARD_INSTRUCTION_NOT_FOUND',
+    });
+    expect(outcome.errorMessage).toContain('La instrucción no existe.');
+    expect(await db.getPendingDiscardAcks()).toHaveLength(1);
+  });
+
+  it('syncs eligible items before applying delivered discard instructions on refresh', async () => {
+    const db = new LocalQueueDb(createNodeSqliteAdapter());
+    await db.initialize();
+    for (const seq of [1, 2, 3]) {
+      await db.saveQueueItem({
+        id: uuid7(7200 + seq),
+        kind: 'gps_point',
+        tripId: TRIP_ID,
+        unitId: UNIT_ID,
+        payloadJson: JSON.stringify(pointPayload(seq)),
+        capturedAt: `2026-12-25T11:0${seq}:00.000Z`,
+      });
+    }
+    let syncCalledBeforeDiscard = false;
+    const api = {
+      getRouteSheet: vi.fn(async () =>
+        makeRouteSheetResponse({
+          pendingDiscardInstructions: [
+            { id: uuid7(7300), quantity: 2, requestedAt: '2026-12-25T11:50:00.000Z' },
+          ],
+        }),
+      ),
+      reportQueueStatus: vi.fn(async () => ({
+        serverTime: '2026-12-25T12:00:00.000Z',
+        tripState: null,
+        sheetRevision: null,
+      })),
+    } as unknown as MobileApiClient;
+    await refreshMobileSession(
+      {
+        api,
+        secureStore: memorySecureStore(),
+        db,
+        now: () => new Date('2026-12-25T12:01:00.000Z'),
+        attemptSyncEligible: async () => {
+          syncCalledBeforeDiscard = true;
+          // Simula que la sincronización normal confirmó el elemento más antiguo.
+          await db.deleteQueueItem(uuid7(7201));
+        },
+      },
+      { online: true },
+    );
+    expect(syncCalledBeforeDiscard).toBe(true);
+    expect(await db.listQueueItems()).toEqual([]);
+  });
+
   it('marks permanent 400 response as error while keeping the item retryable', async () => {
     const db = new LocalQueueDb(createNodeSqliteAdapter());
     await db.initialize();
@@ -771,13 +954,20 @@ describe('E03-S3 mobile UI: GPS, cola y borrador bloqueado', () => {
     expect(expanded).toContain('nunca define presencia frente al localizador');
 
     const high = render(
-      <GpsStatusBlock state="activo" queuedPoints={1} lastAccuracyM={140} lastHasFix={false} />,
+      <GpsStatusBlock
+        state="activo"
+        queuedPoints={1}
+        lastAccuracyM={140}
+        lastHasFix={false}
+        storageBlocked
+      />,
     );
     act(() => {
       pressableByText(high, 'GPS activo').props.onPress();
     });
     expect(allText(high)).toContain('Precisión > 100 m: se guarda como no válida');
     expect(allText(high)).toContain('sin fix válido');
+    expect(allText(high)).toContain('Sin espacio local para guardar el punto');
 
     const paused = render(
       <GpsStatusBlock state="en_pausa" queuedPoints={0} lastAccuracyM={null} lastHasFix={null} />,
@@ -932,6 +1122,44 @@ describe('E03-S3 mobile UI: GPS, cola y borrador bloqueado', () => {
         (node) => node.type === 'TextInput' && node.props.testID === 'recipient-name-input',
       ).props.value,
     ).toBe('Ana Torres');
+  });
+
+  it('renders syncing state and new route-sheet storage/GPS props', () => {
+    const bar = render(
+      <ConnectivityBar
+        online
+        counts={COUNTS}
+        syncing
+        syncingCount={3}
+      />,
+    );
+    expect(allText(bar)).toContain('Sincronizando 3 elementos…');
+    expect(allText(bar)).not.toContain('Conectado · cola al día');
+
+    const onOpenGpsSettings = vi.fn();
+    const sheet = render(
+      <RouteSheetScreen
+        routeSheet={makeRouteSheet()}
+        sheetRevision="rev-1"
+        online
+        counts={COUNTS}
+        storage={STORAGE}
+        updateRequired={null}
+        storageErrorMessage="Sin espacio local para guardar el punto GPS."
+        gpsState="sin_permiso"
+        gpsStorageBlocked
+        onOpenGpsSettings={onOpenGpsSettings}
+        onOpenQueue={() => {}}
+      />,
+    );
+    const text = allText(sheet);
+    expect(text).toContain('Sin espacio local para guardar el punto GPS.');
+    expect(text).toContain('GPS sin permiso');
+    expect(text).toContain('Permiso de ubicación requerido');
+    act(() => {
+      pressableByText(sheet, 'Abrir ajustes').props.onPress();
+    });
+    expect(onOpenGpsSettings).toHaveBeenCalled();
   });
 
   it('does not depend on OSRM or telemetry ETA/alert clients in the mobile app', () => {
