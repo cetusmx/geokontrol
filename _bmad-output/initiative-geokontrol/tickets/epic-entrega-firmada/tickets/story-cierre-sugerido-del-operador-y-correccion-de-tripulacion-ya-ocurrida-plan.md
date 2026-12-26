@@ -3,7 +3,7 @@ title: 'Cierre sugerido del operador y corrección de tripulación ya ocurrida'
 type: feature
 ticket: story-cierre-sugerido-del-operador-y-correccion-de-tripulacion-ya-ocurrida
 created: '2026-12-25'
-status: built
+status: done
 baseline_revision: 'bd057f87601dd4bbbba72de0968c685449d399e5'
 route: full
 route_source: auto
