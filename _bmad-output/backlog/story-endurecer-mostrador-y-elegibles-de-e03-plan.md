@@ -3,7 +3,7 @@ title: 'Endurecer mostrador y elegibles de E03'
 type: feature
 ticket: 'story-endurecer-mostrador-y-elegibles-de-e03'
 created: '2026-12-26'
-status: built
+status: done
 baseline_revision: 'fab4ccb'
 route: full
 route_source: auto
