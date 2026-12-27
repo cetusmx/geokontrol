@@ -1,0 +1,356 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Geokontrol - Comparación histórica / Vista imprimible E06</title>
+<style>
+  :root{
+    --surface:#F4F7FA; --card:#FFFFFF; --muted:#E6ECF2;
+    --ink:#0F172A; --ink-muted:#475569;
+    --primary:#0B4F8A; --primary-fg:#FFFFFF;
+    --border:#CBD5E1; --focus:#0B4F8A;
+    --ok-bg:#D1FAE5; --ok-fg:#065F46;
+    --warn-bg:#FEF3C7; --warn-fg:#78350F;
+    --danger-bg:#FEE2E2; --danger-fg:#991B1B;
+  }
+  [data-theme="night"]{
+    --surface:#0B121B; --card:#121C29; --muted:#192638;
+    --ink:#E8EEF5; --ink-muted:#9FB0C4;
+    --primary:#5AA9F0; --primary-fg:#091624;
+    --border:#233246; --focus:#5AA9F0;
+    --ok-bg:#0E2E24; --ok-fg:#6EE7B7;
+    --warn-bg:#2B200B; --warn-fg:#FCD34D;
+    --danger-bg:#321318; --danger-fg:#FCA5A5;
+  }
+  *{box-sizing:border-box}
+  body{margin:0;background:var(--surface);color:var(--ink);font-family:Inter,system-ui,"Segoe UI",sans-serif;font-size:14px;line-height:1.45}
+  .tnum{font-variant-numeric:tabular-nums}
+  .mono{font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-weight:600;font-size:12px}
+  .muted{color:var(--ink-muted)}
+  button:focus-visible{outline:2px solid var(--focus);outline-offset:1px;border-radius:8px}
+
+  .review{background:#0B121B;color:#D7E2EE;padding:8px 12px;display:flex;flex-wrap:wrap;gap:6px;align-items:center;position:sticky;top:0;z-index:60}
+  .review b{font-size:10.5px;letter-spacing:.08em;text-transform:uppercase;opacity:.7;margin-right:4px}
+  .review button{font:inherit;font-size:12px;cursor:pointer;border:1px solid #2B3A4C;background:#16222F;color:#D7E2EE;border-radius:6px;padding:4px 9px}
+  .review button[aria-pressed="true"]{background:#E8EEF5;color:#0B121B;border-color:#E8EEF5;font-weight:700}
+  .review .spacer{flex:1}
+  .review .theme{border-color:#3B5A78;background:#12222F}
+
+  .wrap{max-width:1120px;margin:0 auto;padding:14px 12px 24px}
+  .toolbar{display:flex;justify-content:space-between;gap:12px;align-items:center;flex-wrap:wrap;margin-bottom:10px;font-size:12.5px;color:var(--ink-muted)}
+  .toolbar h1{margin:0;font-size:14px;color:var(--ink)}
+  .btn{display:inline-flex;align-items:center;justify-content:center;min-height:34px;padding:0 11px;border-radius:8px;border:1px solid var(--border);background:var(--card);color:var(--ink);font-size:12.5px;font-weight:600;cursor:pointer;font-family:inherit}
+  .btn.primary{background:var(--primary);border-color:var(--primary);color:var(--primary-fg)}
+
+  /* paper always light, independent of screen theme */
+  .paper{
+    --surface:#F4F7FA; --card:#FFFFFF; --muted:#E6ECF2; --ink:#0F172A; --ink-muted:#475569;
+    --primary:#0B4F8A; --primary-fg:#FFFFFF; --border:#CBD5E1;
+    --ok-bg:#D1FAE5; --ok-fg:#065F46; --warn-bg:#FEF3C7; --warn-fg:#78350F; --danger-bg:#FEE2E2; --danger-fg:#991B1B;
+    background:#FFFFFF; color:var(--ink); border:1px solid var(--border); border-radius:6px; padding:28px 34px; box-shadow:0 1px 0 rgba(15,23,42,.04);
+  }
+  .paper-head{display:flex;justify-content:space-between;align-items:flex-start;gap:16px;flex-wrap:wrap;border-bottom:2px solid var(--ink);padding-bottom:10px}
+  .brand{display:flex;align-items:center;gap:8px;font-weight:800;font-size:13px;letter-spacing:.02em;text-transform:uppercase}
+  .badge{width:24px;height:24px;border-radius:6px;background:var(--primary);color:var(--primary-fg);display:grid;place-items:center;font-weight:800;font-size:12px}
+  .paper-title{margin:10px 0 2px;font-size:22px;font-weight:800;letter-spacing:-.02em}
+  .paper-sub{font-size:12px;color:var(--ink-muted)}
+  .head-right{font-size:11.5px;color:var(--ink-muted);text-align:right;line-height:1.5}
+  .head-right b{color:var(--ink)}
+  .pill{display:inline-block;border-radius:999px;padding:1px 8px;font-size:10.5px;font-weight:700;white-space:nowrap}
+  .pill.ok{background:var(--ok-bg);color:var(--ok-fg)}
+  .pill.warn{background:var(--warn-bg);color:var(--warn-fg)}
+  .pill.neutral{background:var(--muted);color:var(--ink);border:1px dashed var(--border)}
+  .paper h2{font-size:13.5px;font-weight:800;margin:18px 0 6px;padding-bottom:4px;border-bottom:1px solid var(--border);letter-spacing:-.01em}
+  .paper h3{font-size:12px;font-weight:800;margin:12px 0 4px}
+  .paper p{margin:4px 0;font-size:11.5px;line-height:1.45}
+  .note{font-size:10.5px;color:var(--ink-muted);line-height:1.4}
+  .rule{border-top:1px solid var(--border);margin:12px 0}
+  .kpi-row{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:8px}
+  .kpi{border:1px solid var(--border);border-radius:8px;background:var(--surface);padding:8px 10px}
+  .kpi .k{font-size:9.5px;font-weight:700;text-transform:uppercase;letter-spacing:.04em;color:var(--ink-muted)}
+  .kpi .v{font-size:16px;font-weight:800;margin-top:2px;font-variant-numeric:tabular-nums}
+  .kpi .v.sm{font-size:12.5px}
+  .kpi .s{font-size:10px;color:var(--ink-muted);margin-top:2px;line-height:1.35}
+  .kpi .s.warn{color:var(--warn-fg);font-weight:700}
+  .kpi .s.ok{color:var(--ok-fg);font-weight:700}
+  .counts{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:6px;margin-top:6px}
+  .count{display:flex;justify-content:space-between;gap:6px;border:1px solid var(--border);border-radius:6px;padding:3px 7px;font-size:10.5px;background:var(--surface)}
+  .count b{font-variant-numeric:tabular-nums}
+  table{width:100%;border-collapse:collapse;margin-top:6px}
+  th{text-align:left;padding:4px 6px;border-bottom:1.5px solid var(--ink);font-size:8.6px;font-weight:800;text-transform:uppercase;letter-spacing:.03em;color:var(--ink-muted);vertical-align:bottom}
+  td{padding:4px 6px;border-bottom:1px solid var(--border);font-size:9.3px;vertical-align:top;line-height:1.35}
+  tr{break-inside:avoid}
+  td.r,th.r{text-align:right}
+  .sub{display:block;color:var(--ink-muted);font-size:8.4px;margin-top:1px}
+  .warn-t{color:var(--warn-fg);font-weight:700}
+  .ok-t{color:var(--ok-fg);font-weight:700}
+  .box{border:1px solid var(--border);border-radius:8px;padding:8px 10px;font-size:10.5px;line-height:1.45;background:var(--surface)}
+  .box.warn{background:var(--warn-bg);color:var(--warn-fg);border-color:var(--warn-fg)}
+  .box.ok{background:var(--ok-bg);color:var(--ok-fg);border-color:var(--ok-fg)}
+  .two-col{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+  .cmp-row{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px;margin-top:6px}
+  .print-foot{margin-top:18px;padding-top:8px;border-top:1.5px solid var(--ink);font-size:10px;color:var(--ink-muted);display:grid;gap:3px}
+  .print-foot b{color:var(--ink)}
+  .caption{max-width:1120px;margin:10px auto 0;font-size:12px;color:var(--ink-muted);line-height:1.5;padding:0 12px 14px}
+  .caption b{color:var(--ink)}
+  .caption .ids{font-family:ui-monospace,Consolas,monospace;font-size:11px}
+
+  @media print{
+    .review,.toolbar,.caption{display:none !important}
+    body{background:#FFFFFF}
+    .wrap{max-width:none;margin:0;padding:0}
+    .paper{border:0;border-radius:0;padding:0;box-shadow:none}
+    @page{size:A4 landscape;margin:12mm}
+  }
+</style>
+</head>
+<body>
+
+<div class="review" role="group" aria-label="Vistas imprimibles del mockup de Comparación histórica">
+  <b>Mockup E06 · Imprimible</b>
+  <button type="button" data-target="flota" aria-pressed="true">Imprimible · Flota</button>
+  <button type="button" data-target="unidad" aria-pressed="false">Imprimible · Unidad</button>
+  <span class="spacer"></span>
+  <button type="button" class="theme" id="theme-toggle" aria-pressed="false">Modo Noche (pantalla)</button>
+</div>
+
+<div id="root"></div>
+
+<script>
+function paperHead(alcance, sub){
+  return `
+    <div class="paper-head">
+      <div>
+        <div class="brand"><span class="badge">G</span> Geokontrol</div>
+        <div class="paper-title">Informe mensual · Noviembre 2026</div>
+        <div class="paper-sub">Periodo <b>cerrado</b> · Mes calendario en America/Mexico_City · pertenencia por operational_date</div>
+        <div class="paper-sub" style="margin-top:3px"><b>Alcance:</b> ${alcance}</div>
+      </div>
+      <div class="head-right">
+        <span class="pill ok">cerrado</span><br>
+        <b>Generado automáticamente</b><br>1 dic 2026 · 00:05<br>
+        Informe firme: cifras y referencias usadas conservadas; no se recalcularon (AD-6).
+      </div>
+    </div>
+    ${sub ? `<p class="note" style="margin-top:8px">${sub}</p>` : ''}`;
+}
+
+function flotaPaper(){
+  const units = [
+    { u:'U-01 JHM-2481-A', e:'comparable', v:'12 de 14 (86 %)', c:'7.85 km/L', r:'8.10 km/L<span class="sub">conservada</span>', vr:'<span class="warn-t">+3.18 % · consume más que la referencia</span>', mp:'−3.2 % · consume menos que oct 2026<span class="sub">oct 2026: 7.60 km/L</span>', yr:'+2.5 % · consume más que nov 2025<span class="sub">nov 2025: 8.05 km/L</span>', d:'Desvío sostenido<span class="sub">1 salida · 4.8 km · 12 min</span>', t:'+18 min por viaje<span class="sub">total +214 min</span>', a:'+7 min<span class="sub">48 paradas medidas</span>' },
+    { u:'U-02 GTO-7742-B', e:'comparable', v:'9 de 11 (82 %)', c:'7.42 km/L', r:'7.60 km/L<span class="sub">conservada</span>', vr:'<span class="warn-t">+2.37 % · consume más que la referencia</span>', mp:'−1.1 % · consume menos que oct 2026<span class="sub">oct 2026: 7.50 km/L</span>', yr:'+4.9 % · consume más que nov 2025<span class="sub">nov 2025: 7.80 km/L</span>', d:'Sin desvío sostenido<span class="sub">0 salidas · 0.0 km · 0 min</span>', t:'+12 min por viaje<span class="sub">total +108 min</span>', a:'+4 min<span class="sub">33 paradas medidas</span>' },
+    { u:'U-03 GTO-9031-C', e:'comparable', v:'10 de 10 (100 %)', c:'7.95 km/L', r:'8.20 km/L<span class="sub">conservada</span>', vr:'<span class="ok-t">−3.05 % · consume menos que la referencia</span>', mp:'−0.6 % · consume menos que oct 2026<span class="sub">oct 2026: 7.90 km/L</span>', yr:'+0.6 % · consume más que nov 2025<span class="sub">nov 2025: 8.00 km/L</span>', d:'Sin desvío sostenido<span class="sub">0 salidas · 0.0 km · 0 min</span>', t:'+9 min por viaje<span class="sub">total +90 min</span>', a:'+3 min<span class="sub">41 paradas medidas</span>' },
+    { u:'U-04 JHM-1120-F', e:'sin referencia', v:'8 de 10 (80 %)', c:'8.40 km/L', r:'sin referencia', vr:'No comparable<span class="sub">sin referencia</span>', mp:'+1.8 % · consume más que oct 2026<span class="sub">oct 2026: 8.25 km/L</span>', yr:'+1.2 % · consume más que nov 2025<span class="sub">nov 2025: 8.30 km/L</span>', d:'Sin desvío sostenido<span class="sub">0 salidas · 0.0 km · 0 min</span>', t:'+11 min por viaje<span class="sub">total +88 min</span>', a:'+5 min<span class="sub">36 paradas medidas</span>' },
+    { u:'U-05 JHM-3350-D (inactiva)', e:'comparable', v:'7 de 9 (78 %)', c:'7.30 km/L', r:'7.50 km/L<span class="sub">conservada</span>', vr:'<span class="ok-t">−2.67 % · consume menos que la referencia</span>', mp:'−0.7 % · consume menos que oct 2026<span class="sub">oct 2026: 7.35 km/L</span>', yr:'+1.4 % · consume más que nov 2025<span class="sub">nov 2025: 7.20 km/L</span>', d:'Desvío sostenido<span class="sub">1 salida · 2.4 km · 6 min</span>', t:'+21 min por viaje<span class="sub">total +147 min</span>', a:'+6 min<span class="sub">29 paradas medidas</span>' },
+    { u:'U-06 GTO-4480-E', e:'muestra insuficiente', v:'2 de 4 (50 %)', c:'8.60 km/L<span class="sub warn-t">dato crudo · no comparable</span>', r:'8.20 km/L<span class="sub">conservada</span>', vr:'No comparable<span class="sub">muestra insuficiente</span>', mp:'No comparable<span class="sub">muestra insuficiente en oct 2026</span>', yr:'No comparable<span class="sub">muestra insuficiente en nov 2025</span>', d:'<span class="warn-t">incompleto</span><span class="sub">dato crudo · no comparable</span>', t:'+14 min por viaje<span class="sub">dato crudo · no comparable</span>', a:'+8 min<span class="sub">dato crudo · no comparable</span>' },
+    { u:'U-07 JHM-6631-G', e:'sin datos suficientes', v:'0 de 3 (0 %)', c:'—', r:'8.00 km/L<span class="sub">conservada</span>', vr:'No comparable<span class="sub">sin datos suficientes</span>', mp:'—', yr:'—', d:'—', t:'—', a:'—' }
+  ];
+  const nonComp = [
+    ['V-47', 'U-05', 'cancelado', 'Motivo: «El pedido se canceló antes de salir» · Hora de cancelación: 15 dic 07:45', 'Sin métricas de comparación'],
+    ['V-52', 'U-02', 'cancelado', 'Motivo: «Cliente canceló antes del despacho» · Hora de cancelación: 14 dic 06:50', 'Sin métricas de comparación'],
+    ['V-46', 'U-02', 'excluido', 'Excluido por m.lopez el 16 dic 18:20. Motivo: «La unidad salió con carga ajena al viaje».', 'Datos disponibles marcados no comparable'],
+    ['V-51', 'U-03', 'excluido', 'Excluido por r.ortega el 13 dic 19:05. Motivo: «Viaje duplicado por error de despacho».', 'Datos disponibles marcados no comparable'],
+    ['V-45', 'U-01', 'incompleto', 'Cobertura de telemetría insuficiente: 62 % (mínimo 80 %).', 'Métrica incompleta: tiempo, arribo y desvío'],
+    ['V-50', 'U-04', 'incompleto', 'Veredicto incompleto de continuidad · Parada 2 sin arribo por geocerca de parada.', 'Métrica incompleta: arribo'],
+    ['V-53', 'U-06', 'incompleto', 'Cobertura de telemetría insuficiente: 58 % (mínimo 80 %).', 'Métrica incompleta: tiempo, arribo y desvío'],
+    ['V-48', 'U-02', 'sin ruta', 'Sin ruta planeada vigente: no se evalúa desvío ni tiempo.', 'Métrica afectada incompleta: desvío, tiempo'],
+    ['V-54', 'U-03', 'evidencia insuficiente', 'Sin puntos suficientes para evaluar el corredor.', 'Métrica afectada incompleta: desvío'],
+    ['V-55', 'U-01', 'sin veredicto', 'Sin veredicto (pendiente de evaluación).', 'Pendiente: no comparable'],
+    ['V-49', 'U-01', 'resumen pendiente', 'Resumen pendiente: no se calcula al abrir la vista.', 'Pendiente: no comparable'],
+    ['V-56', 'U-06', 'resumen pendiente', 'Resumen en cálculo: se está actualizando.', 'Pendiente: no comparable'],
+    ['V-57', 'U-04', 'fuera de periodo', 'Fecha operativa 1 dic 2026 fuera de noviembre 2026; queda fuera de totales y promedios.', 'Fuera de totales y promedios']
+  ];
+  const motives = [['Cancelados sin métricas',2],['Excluidos',2],['Incompletos',3],['Sin ruta o evidencia insuficiente',2],['Sin veredicto',1],['Resumen pendiente',2],['Fuera de periodo',1]];
+  return `
+  <div class="paper">
+    ${paperHead('Flota completa (todas las unidades)', 'Cada unidad se compara contra su propia referencia conservada; el promedio de flota es solo contexto y nunca la vara de comparación.')}
+
+    <h2>1. Cobertura de la muestra y cobertura de unidades</h2>
+    <div class="two-col">
+      <div>
+        <div class="box"><b>48 viajes comparables de 61 viajes del periodo · Cobertura: 79 %.</b> Ningún viaje no comparable suma en totales, promedios ni comparaciones (INV-9).
+          <div class="counts">${motives.map(m => `<span class="count"><span>${m[0]}</span><b>${m[1]}</b></span>`).join('')}</div>
+          <p class="note" style="margin-top:5px"><b>2 tramos</b> fuera del consumo comparable (abiertos o incompletos), listados aparte.</p>
+        </div>
+      </div>
+      <div>
+        <div class="box"><b>7 unidades en el informe:</b> 4 comparables · 1 sin referencia · 1 muestra insuficiente · 1 sin datos suficientes.<br>
+          <b>Cobertura de unidades con rastreador: pendiente de definición (E06-OQ-09).</b> Mientras no cierre, el informe lista todas las unidades con datos y KR-2.1 no se califica desde esta pantalla.</div>
+      </div>
+    </div>
+
+    <h2>2. Promedio de flota (contexto)</h2>
+    <div class="two-col">
+      <div class="box"><b>Promedio de flota (contexto): 7.12 km/L.</b> Consumo ponderado por km de los tramos cerrados completos del periodo.<br><span class="note">Es contexto del periodo: no es la vara de comparación ni se usa para calificar a una unidad.</span></div>
+      <div class="counts" style="grid-template-columns:repeat(2,minmax(0,1fr));margin-top:0">
+        <span class="count"><span>Litros atribuidos (reparto del tramo)</span><b>1,842.60 L</b></span>
+        <span class="count"><span>Km</span><b>25,877.4</b></span>
+        <span class="count"><span>Tramos cerrados completos</span><b>32</b></span>
+        <span class="count"><span>Tramos incompletos fuera</span><b>2</b></span>
+      </div>
+    </div>
+
+    <h2>3. Unidades del periodo</h2>
+    <table>
+      <thead><tr>
+        <th>Unidad</th><th>Estado de comparabilidad</th><th>Viajes / cobertura</th><th>Consumo (km/L)</th><th>Referencia usada</th><th>Vs. referencia</th>
+        <th>Consumo vs. mes anterior</th><th>Consumo vs. mismo mes año anterior</th><th>Desvío sostenido</th><th>Diferencia esperada (tiempo)</th><th>Arribo por parada o pedido</th>
+      </tr></thead>
+      <tbody>
+        ${units.map(u => `<tr>
+          <td><b>${u.u}</b></td><td>${u.e}</td><td class="tnum">${u.v}</td><td class="tnum">${u.c}</td><td class="tnum">${u.r}</td>
+          <td class="tnum">${u.vr}</td><td class="tnum">${u.mp}</td><td class="tnum">${u.yr}</td><td>${u.d}</td><td class="tnum">${u.t}</td><td class="tnum">${u.a}</td>
+        </tr>`).join('')}
+      </tbody>
+    </table>
+    <p class="note">Consumo y referencia se muestran en km/L con una sola conversión hecha por el backend. La desviación es sobre consumo (L/100 km): positivo = consume más que la referencia. Las comparaciones incompletas se muestran marcadas y no se presentan como comparables. La nota de método del informe está pendiente de definición (E06-OQ-10); esta vista no recalcula fórmulas.</p>
+
+    <h2>4. Anexo · Viajes no comparables (13 de 61)</h2>
+    <table>
+      <thead><tr><th>Viaje</th><th>Unidad</th><th>Etiqueta</th><th>Motivo y detalle</th><th>Métricas</th></tr></thead>
+      <tbody>
+        ${nonComp.map(r => `<tr><td class="mono">${r[0]}</td><td class="mono">${r[1]}</td><td>${r[2]} · no comparable</td><td>${r[3]}</td><td>${r[4]}</td></tr>`).join('')}
+      </tbody>
+    </table>
+    <h3>Tramos fuera del consumo comparable (2)</h3>
+    <table>
+      <thead><tr><th>Tramo</th><th>Unidad</th><th>Litros (reparto del tramo)</th><th>Motivo</th></tr></thead>
+      <tbody>
+        <tr><td class="tnum">14 nov 06:10 – 15 nov 18:40</td><td class="mono">U-01</td><td class="tnum">62.40 L (reparto del tramo)</td><td>Incompleto: hueco sin estimar</td></tr>
+        <tr><td class="tnum">21 nov 07:30 – abierto</td><td class="mono">U-06</td><td class="tnum">38.20 L (reparto del tramo)</td><td>Abierto: espera carga llena de cierre</td></tr>
+      </tbody>
+    </table>
+
+    <div class="print-foot">
+      <span><b>Informe generado automáticamente el 1 dic 2026 · 00:05.</b> Cifras y referencias usadas conservadas; no se recalcularon (AD-6).</span>
+      <span><b>Impresión solicitada por m.lopez · 27 dic 2026 · 10:45 · Alcance: Flota completa (mes nov 2026, unidad: todas).</b></span>
+      <span>Exportación registrada: impresión · m.lopez · 27 dic 2026 · 10:45 · filtros efectivos: mes=2026-11, unidad=todas (sujeto a UX-OQ-06).</span>
+      <span>Documento de solo lectura. Viajes no comparables y tramos fuera se listan aparte con su motivo (INV-9). El combustible atribuido es (reparto del tramo) (INV-7).</span>
+    </div>
+  </div>`;
+}
+
+function unidadPaper(){
+  const trips = [
+    ['V-42', '16 dic 2026', 'completo', '18.40 L (reparto del tramo) · $460.00 (reparto del tramo) · 32.40 %', '1 salida · 4.8 km · 12 min', '+23 min', '+9 min · 3 paradas'],
+    ['V-44', '15 dic 2026', 'completo · solo carga', '12.10 L (reparto del tramo) · $302.50 (reparto del tramo) · 21.80 %', 'Sin desvío sostenido', '+11 min', 'Sin paradas de entrega'],
+    ['V-43', '14 dic 2026', 'completo', 'Sin atribución (no se muestra como 0 L ni $0.00)', 'Sin desvío sostenido', '+15 min', '+4 min · 4 paradas'],
+    ['V-41', '12 dic 2026', 'completo', 'Atribución en cálculo (E04 está calculando el reparto)', 'Sin desvío sostenido', '+21 min', '+12 min · 2 paradas'],
+    ['V-40', '11 dic 2026', 'completo', 'Incompleto · no comparable (hueco sin estimar en el tramo)', 'Sin desvío sostenido', '+19 min', '+6 min · 3 paradas']
+  ];
+  return `
+  <div class="paper">
+    ${paperHead('U-01 · JHM-2481-A', 'Detalle de la unidad en noviembre 2026: consumo contra su referencia conservada, desvío sostenido, diferencia esperada de tiempo y arribo por parada o pedido. Leído del informe cerrado sin recalcular (AD-6).')}
+
+    <h2>1. Consumo de combustible (reparto del tramo) y comparaciones</h2>
+    <div class="kpi-row">
+      <div class="kpi"><div class="k">Consumo del periodo</div><div class="v">7.85 km/L</div><div class="s">12 viajes comparables de 14 · cobertura 86 %</div></div>
+      <div class="kpi"><div class="k">Referencia usada</div><div class="v">8.10 km/L</div><div class="s">Conservada en la comparación del periodo</div></div>
+      <div class="kpi"><div class="k">Desviación vs. referencia</div><div class="v sm warn-t">+3.18 %</div><div class="s warn">consume más que la referencia</div></div>
+      <div class="kpi"><div class="k">Promedio de flota (contexto)</div><div class="v">7.12 km/L</div><div class="s">No es la vara de comparación ni califica a la unidad</div></div>
+    </div>
+    <div class="cmp-row">
+      <div class="box"><b>Mes anterior (oct 2026)</b><br>Base: 7.60 km/L<br>Diferencia: <b>−3.2 % · consume menos que oct 2026</b></div>
+      <div class="box"><b>Mismo mes del año anterior (nov 2025)</b><br>Base: 8.05 km/L<br>Diferencia: <b>+2.5 % · consume más que nov 2025</b></div>
+      <div class="box"><b>Tramos fuera del consumo comparable (1)</b><br>14 nov 06:10 – 15 nov 18:40 · 62.40 L (reparto del tramo)<br>Motivo: incompleto: hueco sin estimar</div>
+    </div>
+    <p class="note">Consumo mensual en km/L con una sola conversión; Σ litros atribuidos / Σ km × 100 de los tramos cerrados se conserva en L/100 km en el informe. La vista no recalcula fórmulas (E06-OQ-10). No incluye tramos abiertos o incompletos.</p>
+
+    <h2>2. Desvío geométrico sostenido</h2>
+    <div class="kpi-row">
+      <div class="kpi"><div class="k">Salidas sostenidas</div><div class="v">1</div><div class="s">Desvío sostenido</div></div>
+      <div class="kpi"><div class="k">Distancia fuera del corredor</div><div class="v">4.8 km</div><div class="s">Promedio y total del periodo</div></div>
+      <div class="kpi"><div class="k">Tiempo fuera del corredor</div><div class="v">12 min</div><div class="s">Evaluado por E08 con la regla y ancho de E05 (AD-10)</div></div>
+      <div class="kpi"><div class="k">Regla</div><div class="v sm">Regla de E05</div><div class="s">Salida sostenida: dos puntos consecutivos o 5 min fuera; ancho 500 m</div></div>
+    </div>
+    <p class="note">Mes anterior (oct 2026): 0 salidas · 2.1 km · 5 min · Diferencia: +1 salida · +2.7 km · +7 min. Mismo mes año anterior (nov 2025): 0 salidas · 0.0 km · 0 min · Diferencia: +1 salida · +4.8 km · +12 min. La diferencia esperada de tiempo se muestra aparte y no es un desvío.</p>
+
+    <h2>3. Diferencia esperada de tiempo del viaje</h2>
+    <div class="kpi-row">
+      <div class="kpi"><div class="k">Promedio por viaje</div><div class="v">+18 min</div><div class="s">Total +214 min sobre 12 viajes comparables</div></div>
+      <div class="kpi"><div class="k">Mes anterior (oct 2026)</div><div class="v sm">+21 min por viaje</div><div class="s">Diferencia: −3 min por viaje</div></div>
+      <div class="kpi"><div class="k">Mismo mes año anterior (nov 2025)</div><div class="v sm">+15 min por viaje</div><div class="s">Diferencia: +3 min por viaje</div></div>
+      <div class="kpi"><div class="k">Nota</div><div class="v sm">No es desvío</div><div class="s">Compara real contra plan; no mide tráfico</div></div>
+    </div>
+
+    <h2>4. Arribo por parada o pedido</h2>
+    <div class="kpi-row">
+      <div class="kpi"><div class="k">Promedio</div><div class="v">+7 min</div><div class="s">48 paradas medidas de 52</div></div>
+      <div class="kpi"><div class="k">Mes anterior (oct 2026)</div><div class="v sm">+9 min</div><div class="s">Diferencia: −2 min · 44 paradas medidas</div></div>
+      <div class="kpi"><div class="k">Mismo mes año anterior (nov 2025)</div><div class="v sm">+6 min</div><div class="s">Diferencia: +1 min · 40 paradas medidas</div></div>
+      <div class="kpi"><div class="k">Fuera del agregado</div><div class="v sm">4 paradas</div><div class="s">Sin arribo o sin ETA planeado · marcadas no comparables</div></div>
+    </div>
+    <p class="note">Diferencia firmada de arribo (ETA contra arribo de geocerca de E05); positiva = arribo posterior al ETA. Viajes de solo carga no aportan arribo. Paradas sin arribo o sin ETA quedan fuera del agregado y marcadas no comparables.</p>
+
+    <h2>5. Viajes del periodo y reparto del tramo</h2>
+    <table>
+      <thead><tr><th>Viaje</th><th>Fecha operativa</th><th>Estado</th><th>Reparto del tramo</th><th>Desvío sostenido</th><th>Diferencia esperada</th><th>Arribo por parada o pedido</th></tr></thead>
+      <tbody>
+        ${trips.map(t => `<tr><td class="mono">${t[0]}</td><td class="tnum">${t[1]}</td><td>${t[2]}</td><td>${t[3]}</td><td>${t[4]}</td><td class="tnum">${t[5]}</td><td class="tnum">${t[6]}</td></tr>`).join('')}
+      </tbody>
+    </table>
+    <p class="note">El combustible se muestra como reparto del tramo por viaje (INV-7); el consumo mensual es la cifra comparable. Ningún viaje no comparable suma en totales ni promedios. Las filas enlazan en la vista digital a la ficha de E08 sin recalcular (KR-1.1).</p>
+
+    <h2>6. Anexo · Viajes no comparables de la unidad (2) y tramos fuera (1)</h2>
+    <table>
+      <thead><tr><th>Viaje</th><th>Etiqueta</th><th>Motivo y detalle</th><th>Métricas</th></tr></thead>
+      <tbody>
+        <tr><td class="mono">V-45</td><td>incompleto · no comparable</td><td>Cobertura de telemetría insuficiente: 62 % (mínimo 80 %).</td><td>Métrica incompleta: tiempo, arribo y desvío</td></tr>
+        <tr><td class="mono">V-49</td><td>resumen pendiente · no comparable</td><td>Resumen pendiente: no se calcula al abrir la vista.</td><td>Pendiente: no comparable</td></tr>
+      </tbody>
+    </table>
+    <table>
+      <thead><tr><th>Tramo fuera del consumo comparable</th><th>Litros (reparto del tramo)</th><th>Motivo</th></tr></thead>
+      <tbody><tr><td class="tnum">14 nov 06:10 – 15 nov 18:40</td><td class="tnum">62.40 L (reparto del tramo)</td><td>Incompleto: hueco sin estimar</td></tr></tbody>
+    </table>
+
+    <div class="print-foot">
+      <span><b>Informe generado automáticamente el 1 dic 2026 · 00:05.</b> Cifras y referencias usadas conservadas; no se recalcularon (AD-6).</span>
+      <span><b>Impresión solicitada por m.lopez · 27 dic 2026 · 10:45 · Alcance: U-01 · JHM-2481-A (mes nov 2026).</b></span>
+      <span>Exportación registrada: impresión · m.lopez · 27 dic 2026 · 10:45 · filtros efectivos: mes=2026-11, unidad=U-01 (sujeto a UX-OQ-06).</span>
+      <span>Documento de solo lectura. El promedio de flota es contexto ponderado por km y no es la vara de comparación de la unidad (E06-REQ-31).</span>
+    </div>
+  </div>`;
+}
+
+const VIEWS = {
+  flota: () => `
+    <div class="wrap">
+      <div class="toolbar">
+        <h1>Vista imprimible · Informe mensual · Noviembre 2026 · Flota completa</h1>
+        <div style="display:flex;gap:6px;flex-wrap:wrap"><button type="button" class="btn">← Volver al informe</button><button type="button" class="btn primary">Imprimir</button></div>
+      </div>
+      ${flotaPaper()}
+    </div>`,
+  unidad: () => `
+    <div class="wrap">
+      <div class="toolbar">
+        <h1>Vista imprimible · Informe mensual · Noviembre 2026 · U-01 · JHM-2481-A</h1>
+        <div style="display:flex;gap:6px;flex-wrap:wrap"><button type="button" class="btn">← Volver al informe</button><button type="button" class="btn primary">Imprimir</button></div>
+      </div>
+      ${unidadPaper()}
+    </div>`
+};
+
+const CAPTIONS = {
+  flota: '<b>C1.</b> <b>Vista imprimible · Flota</b> del informe mensual cerrado: encabezado con <b>Generado automáticamente el 1 dic 2026 · 00:05</b>, alcance flota, cobertura y conteo por motivo, cobertura de unidades con línea de <b>E06-OQ-09</b> pendiente, <b>Promedio de flota (contexto)</b> con leyenda de que no es la vara, tabla de unidades con mismas cifras que la vista (incluidos estados <b>sin referencia</b>, <b>muestra insuficiente</b>, <b>sin datos suficientes</b> e <b>inactiva</b>), anexo de 13 viajes no comparables y tramos fuera, y pie de auditoría con autor, hora, alcance y filtros efectivos. En impresión se ocultan barra de revisión y controles; <b>@page</b> A4 horizontal. <span class="ids">E06-REQ-10..12 · 18 · 25 · 30..31 · 48 · INV-7/9</span>',
+  unidad: '<b>C2.</b> <b>Vista imprimible · Unidad</b> (U-01 · JHM-2481-A) con las mismas cifras que el detalle: consumo 7.85 km/L, referencia usada 8.10 km/L conservada, desviación +3.18 %, comparaciones contra oct 2026 y nov 2025, <b>Desvío geométrico sostenido</b>, <b>Diferencia esperada de tiempo</b> (nunca desvío), <b>Arribo por parada o pedido</b>, <b>Promedio de flota (contexto)</b>, viajes con <b>(reparto del tramo)</b> y anexo de no comparables; pie de auditoría con alcance <b>mes=2026-11, unidad=U-01</b>. La impresión registrada como exportación queda sujeta a UX-OQ-06. <span class="ids">E06-REQ-10..12 · 18 · 22..31 · 36 · 47 · 71 · INV-7/9</span>'
+};
+
+function render(key){
+  document.getElementById('root').innerHTML = VIEWS[key]() + '<p class="caption">' + CAPTIONS[key] + '</p>';
+  document.querySelectorAll('.review button[data-target]').forEach(b => b.setAttribute('aria-pressed', String(b.dataset.target === key)));
+  window.scrollTo({ top: 0 });
+}
+document.querySelectorAll('.review button[data-target]').forEach(b => b.addEventListener('click', () => render(b.dataset.target)));
+document.getElementById('theme-toggle').addEventListener('click', (event) => {
+  const night = document.documentElement.getAttribute('data-theme') === 'night';
+  document.documentElement.setAttribute('data-theme', night ? 'day' : 'night');
+  event.currentTarget.textContent = night ? 'Modo Noche (pantalla)' : 'Modo Día (pantalla)';
+  event.currentTarget.setAttribute('aria-pressed', String(!night));
+});
+render('flota');
+</script>
+</body>
+</html>

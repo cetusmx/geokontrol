@@ -1,0 +1,61 @@
+# E06 Comparación histórica - historias chunky adoptadas del PRD de épica (v1.0.0).
+
+[[entry]]
+id = 1
+type = "story"
+title = "Informe mensual de consumo contra referencia y entre periodos"
+description = "Al cerrar cada mes calendario el sistema genera sin intervención manual el informe por unidad y flota con consumo, referencia conservada, comparación contra periodos anteriores y exportación/imprimisión auditadas. Dueño y supervisor lo consultan en solo lectura; vendedor y administrador quedan rechazados."
+verify = "Un mes cerrado en America/Mexico_City muestra informe generado con fecha/hora, consumo en km/L con una sola conversión, referencia conservada, mes anterior/mismo mes del año anterior, historial y CSV/impresión auditados; un mes en conciliación no emite informe definitivo."
+covers = ["E06-REQ-01", "E06-REQ-02", "E06-REQ-03", "E06-REQ-06", "E06-REQ-07", "E06-REQ-08", "E06-REQ-09", "E06-REQ-10", "E06-REQ-11", "E06-REQ-12", "E06-REQ-13", "E06-REQ-14", "E06-REQ-15", "E06-REQ-16", "E06-REQ-17", "E06-REQ-18", "E06-REQ-19", "E06-REQ-20", "E06-REQ-21", "E06-REQ-22", "E06-REQ-23", "E06-REQ-24", "E06-REQ-25", "E06-REQ-29", "E06-REQ-30", "E06-REQ-31", "E06-REQ-32", "E06-REQ-33", "E06-REQ-34", "E06-REQ-35", "E06-REQ-36", "E06-REQ-37", "E06-REQ-38", "E06-REQ-39", "E06-REQ-40", "E06-REQ-49", "E06-REQ-68", "E06-REQ-69", "E06-REQ-71"]
+okrs = ["OKR-2", "OKR-1"]
+invariants = ["INV-7", "INV-9", "INV-15"]
+context = ["_bmad-output/initiative-geokontrol/tickets/epic-comparacion-historica/epic-comparacion-historica.md", "_bmad-output/initiative-geokontrol/tickets/epic-comparacion-historica/prd-epic-comparacion-historica/prd-epic-comparacion-historica.md", "_bmad-output/initiative-geokontrol/tickets/epic-comparacion-historica/ux-epic-comparacion-historica/ux-epic-comparacion-historica.md", "_bmad-output/initiative-geokontrol/tickets/epic-comparacion-historica/ux-epic-comparacion-historica/EXPERIENCE.md", "_bmad-output/initiative-geokontrol/tickets/epic-comparacion-historica/arch-epic-comparacion-historica/arch-epic-comparacion-historica.md", "_bmad-output/initiative-geokontrol/tickets/epic-comparacion-historica/arch-epic-comparacion-historica/contract.yaml", "_bmad-output/initiative-geokontrol/ux-system-geokontrol/DESIGN.md", "_bmad-output/initiative-geokontrol/ux-system-geokontrol/EXPERIENCE.md", "_bmad-output/initiative-geokontrol/tickets/epic-comparacion-historica/ux-epic-comparacion-historica/mockups/comparacion-historica-1.html", "_bmad-output/initiative-geokontrol/tickets/epic-comparacion-historica/ux-epic-comparacion-historica/mockups/imprimible-1.html"]
+after = ["epic-combustible", "epic-seguimiento-en-vivo", "epic-planeado-contra-real"]
+hitl = false
+risk = "high"
+refine = true
+
+[[entry]]
+id = 2
+type = "story"
+title = "Desvío y tiempos de entrega en la comparación mensual"
+description = "La vista de unidad y flota del mes muestra desvío geométrico sostenido y diferencia esperada de tiempo por viaje y arribo por parada o pedido, leídos del resumen materializado de E08 sin recalcular, con enlace al viaje de origen."
+verify = "Un mes con viajes comparables muestra desvío sostenido por separado de la diferencia esperada de tiempo y arribo, cada bloque con completitud; el enlace abre la ficha de E08 sin recalcular y los bloques incompletos no se comparan."
+covers = ["E06-REQ-07", "E06-REQ-08", "E06-REQ-22", "E06-REQ-24", "E06-REQ-26", "E06-REQ-27", "E06-REQ-28", "E06-REQ-29", "E06-REQ-30", "E06-REQ-31", "E06-REQ-39", "E06-REQ-40", "E06-REQ-71"]
+okrs = ["OKR-1"]
+invariants = ["INV-7", "INV-9", "INV-15"]
+context = ["_bmad-output/initiative-geokontrol/tickets/epic-comparacion-historica/epic-comparacion-historica.md", "_bmad-output/initiative-geokontrol/tickets/epic-comparacion-historica/prd-epic-comparacion-historica/prd-epic-comparacion-historica.md", "_bmad-output/initiative-geokontrol/tickets/epic-comparacion-historica/ux-epic-comparacion-historica/ux-epic-comparacion-historica.md", "_bmad-output/initiative-geokontrol/tickets/epic-comparacion-historica/ux-epic-comparacion-historica/EXPERIENCE.md", "_bmad-output/initiative-geokontrol/tickets/epic-comparacion-historica/arch-epic-comparacion-historica/arch-epic-comparacion-historica.md", "_bmad-output/initiative-geokontrol/tickets/epic-comparacion-historica/arch-epic-comparacion-historica/contract.yaml", "_bmad-output/initiative-geokontrol/ux-system-geokontrol/DESIGN.md", "_bmad-output/initiative-geokontrol/ux-system-geokontrol/EXPERIENCE.md", "_bmad-output/initiative-geokontrol/tickets/epic-comparacion-historica/ux-epic-comparacion-historica/mockups/comparacion-historica-1.html"]
+after = [1]
+hitl = false
+risk = "medium"
+refine = true
+
+[[entry]]
+id = 3
+type = "story"
+title = "Viajes no comparables, muestra mínima y cobertura del periodo"
+description = "El informe muestra la cobertura de muestra, la lista aparte de viajes no comparables con su motivo y la muestra mínima configurable, sin incluir no comparables en totales, promedios ni comparaciones."
+verify = "El informe separa cancelados, excluidos, incompletos, sin ruta, sin veredicto, resumen pendiente y fuera de periodo con sus motivos; muestra insuficiente/sin datos no comparan; ningún no comparable suma en totales."
+covers = ["E06-REQ-07", "E06-REQ-17", "E06-REQ-19", "E06-REQ-25", "E06-REQ-37", "E06-REQ-41", "E06-REQ-42", "E06-REQ-43", "E06-REQ-44", "E06-REQ-45", "E06-REQ-46", "E06-REQ-47", "E06-REQ-48", "E06-REQ-49", "E06-REQ-50", "E06-REQ-51", "E06-REQ-52"]
+okrs = []
+invariants = ["INV-9", "INV-15"]
+context = ["_bmad-output/initiative-geokontrol/tickets/epic-comparacion-historica/epic-comparacion-historica.md", "_bmad-output/initiative-geokontrol/tickets/epic-comparacion-historica/prd-epic-comparacion-historica/prd-epic-comparacion-historica.md", "_bmad-output/initiative-geokontrol/tickets/epic-comparacion-historica/ux-epic-comparacion-historica/ux-epic-comparacion-historica.md", "_bmad-output/initiative-geokontrol/tickets/epic-comparacion-historica/ux-epic-comparacion-historica/EXPERIENCE.md", "_bmad-output/initiative-geokontrol/tickets/epic-comparacion-historica/arch-epic-comparacion-historica/arch-epic-comparacion-historica.md", "_bmad-output/initiative-geokontrol/tickets/epic-comparacion-historica/arch-epic-comparacion-historica/contract.yaml", "_bmad-output/initiative-geokontrol/ux-system-geokontrol/DESIGN.md", "_bmad-output/initiative-geokontrol/ux-system-geokontrol/EXPERIENCE.md", "_bmad-output/initiative-geokontrol/tickets/epic-comparacion-historica/ux-epic-comparacion-historica/mockups/comparacion-historica-1.html"]
+after = [1, 2]
+hitl = false
+risk = "medium"
+refine = true
+
+[[entry]]
+id = 4
+type = "story"
+title = "Decisiones de gerencia y medición trimestral (KR-2.2)"
+description = "Solo el dueño registra decisiones ligadas a una métrica nombrada, con valores antes/después automáticos, publicación inmutable, auditoría y vista trimestral que permite calificar KR-2.2; el supervisor lee en solo lectura."
+verify = "El dueño crea y publica una decisión con métrica, alcance y periodo de efecto; antes/después se calculan automáticamente; publicada no se edita y una corrección cita la anterior; supervisor no escribe; trimestral muestra métrica y efecto."
+covers = ["E06-REQ-04", "E06-REQ-05", "E06-REQ-07", "E06-REQ-12", "E06-REQ-53", "E06-REQ-54", "E06-REQ-55", "E06-REQ-56", "E06-REQ-57", "E06-REQ-58", "E06-REQ-59", "E06-REQ-60", "E06-REQ-61", "E06-REQ-62", "E06-REQ-63", "E06-REQ-64", "E06-REQ-65", "E06-REQ-66", "E06-REQ-67", "E06-REQ-70"]
+okrs = ["OKR-2"]
+invariants = ["INV-15"]
+context = ["_bmad-output/initiative-geokontrol/tickets/epic-comparacion-historica/epic-comparacion-historica.md", "_bmad-output/initiative-geokontrol/tickets/epic-comparacion-historica/prd-epic-comparacion-historica/prd-epic-comparacion-historica.md", "_bmad-output/initiative-geokontrol/tickets/epic-comparacion-historica/ux-epic-comparacion-historica/ux-epic-comparacion-historica.md", "_bmad-output/initiative-geokontrol/tickets/epic-comparacion-historica/ux-epic-comparacion-historica/EXPERIENCE.md", "_bmad-output/initiative-geokontrol/tickets/epic-comparacion-historica/arch-epic-comparacion-historica/arch-epic-comparacion-historica.md", "_bmad-output/initiative-geokontrol/tickets/epic-comparacion-historica/arch-epic-comparacion-historica/contract.yaml", "_bmad-output/initiative-geokontrol/ux-system-geokontrol/DESIGN.md", "_bmad-output/initiative-geokontrol/ux-system-geokontrol/EXPERIENCE.md", "_bmad-output/initiative-geokontrol/tickets/epic-comparacion-historica/ux-epic-comparacion-historica/mockups/decisiones-1.html", "_bmad-output/initiative-geokontrol/tickets/epic-comparacion-historica/ux-epic-comparacion-historica/mockups/comparacion-historica-1.html"]
+after = [1, 2, 3]
+hitl = false
+risk = "high"
+refine = true

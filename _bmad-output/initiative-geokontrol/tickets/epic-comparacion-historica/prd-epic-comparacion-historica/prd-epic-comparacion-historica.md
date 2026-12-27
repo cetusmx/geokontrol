@@ -452,7 +452,7 @@ Cobertura: 71/71 requisitos, 4/4 mediciones OKR (`E06-REQ-68`..`E06-REQ-71`) y 3
 
 ## Open questions
 
-Las ocho preguntas de producto de E06 quedaron cerradas con el dueño el 2026-12-27. Quedan dos definiciones abiertas (no bloquean construir, sí calificar `KR-2.1` y fijar fórmulas) y compuertas de proceso.
+Las ocho preguntas de producto y las dos definiciones abiertas quedaron cerradas con el dueño el 2026-12-27: E06-OQ-09 se resuelve con la definición de vínculo vigente en el mes con localizador activo al cierre (`A-E06-1`) y E06-OQ-10 con las fórmulas aprobadas de `A-E06-2`; las preguntas UX-OQ-01..08 también quedaron confirmadas. Quedan solo compuertas de implementación.
 
 | ID | Decisión cerrada (dueño, 2026-12-27) |
 |---|---|
@@ -465,14 +465,16 @@ Las ocho preguntas de producto de E06 quedaron cerradas con el dueño el 2026-12
 | `E06-OQ-07` | **Roles, superficies, exportación y auditoría:** `/analisis` sección Comparación histórica; dueño consulta y registra decisiones; supervisor solo lectura; vendedor y administrador sin acceso; informe exportable a CSV e imprimible; auditoría de decisiones y exportaciones. |
 | `E06-OQ-08` | **Aceptación `KR-2.1` y `KR-2.2`:** bandas del PRD; `KR-2.1` por informe mensual automático sin intervención manual con fecha/hora (Passable 1 unidad/1 mes; Good todas con rastreador; Excellent todas todos los meses con atribución por viaje); `KR-2.2` por registro trimestral (Passable ≥1 documentada; Good ≥3 con efecto medido; Excellent sostenido dos periodos). |
 
-| ID | Pregunta abierta | Dueño | Cuándo se necesita | Requisitos que afecta |
-|---|---|---|---|---|
-| `E06-OQ-09` | **«Unidad con rastreador» para `KR-2.1`:** propuesta del PM: Unidad con localizador activo y vínculo vigente a la Unidad en `E07` (`device_links` / `devices.unit_id`), incluidas unidades hoy inactivas con historia en el periodo. Confirmar definición y denominador del informe. | Dueño/arquitecto | Antes de calificar `KR-2.1` y de cerrar la historia `E06-S1` | `E06-REQ-68`, `E06-REQ-69` |
-| `E06-OQ-10` | **Fórmulas exactas de agregación mensual:** propuesta en la matriz de métricas: consumo = Σ litros atribuidos / Σ km × 100 de tramos cerrados completos ponderado por km; desvío = suma de distancia/tiempo fuera y conteo de salidas sobre viajes comparables; tiempo = promedio/suma de diferencia esperada; arribo = promedio y conteo de paradas medidas. Confirmar denominadores y tratamiento de ceros. | Arquitecto/PM | Antes de construir `E06-S1` y `E06-S2` | `E06-REQ-22`, `E06-REQ-26`, `E06-REQ-27`, `E06-REQ-28`, `E06-REQ-23` |
+| ID | Decisión cerrada por el dueño (2026-12-27) |
+|---|---|
+| `E06-OQ-09` | `A-E06-1`: una unidad cuenta con rastreador en el mes si tiene al menos un `device_links` vigente que se solapa con el mes y cuyo `device_id` pertenece a un `devices` activo al cierre; incluye unidades hoy inactivas con historia en el periodo. El informe expone `has_tracker` y `unitCoverage`, y KR-2.1 queda habilitado para calificación. |
+| `E06-OQ-10` | `A-E06-2` aprobado: fórmulas de agregación mensual (consumo Σ litros atribuidos / Σ km × 100 de piezas de tramos cerrados completos de viajes comparables; desvío sumas/promedios de salidas, distancia y tiempo fuera; tiempo suma de segundos redondeada a minutos firmados como diferencia esperada; arribo promedio firmado por parada medida con `measuredOrders` de contexto; muestra OR 3 viajes o 100 km; referencia conservada; delta negativo = mejora; sin ceros inventados); el informe conserva `calculator_version`. |
+| `UX-OQ-01`..`UX-OQ-08` | Confirmadas por el dueño el 2026-12-27 con las opciones recomendadas de Sally: tres rutas hijas, trimestre por periodo de efecto, cuatro métricas incluyendo arribo, sin borrado de borradores, presentación mixta con base, impresión auditada como `impresion`, cobertura con datos y aviso mientras E06-OQ-09, y nota de método desde backend mientras E06-OQ-10. |
 
-**Compuertas y dependencias pendientes (no son preguntas de producto abiertas):**
+**Compuertas y dependencias al 2026-12-27:**
 
-- **Diseño UX de la sección Comparación histórica** — dueño: Sally/UX; se necesita antes de construir la web de `E06` (informe mensual, vista flota/unidad, no comparables, muestra insuficiente, registro de decisiones y estados).
-- **Contrato y esquema de `E06` en el módulo `análisis`** — dueño: arquitecto; tablas y endpoints para periodos mensuales cerrados, informes, decisiones de gerencia y auditoría, leyendo `analysis_trip_summaries`, `fuel_segment_comparisons`, `fuel_segment_trips` y `trip_verdicts` sin modificarlos. Migración nueva y reversible.
-- **Sincronización del PRD padre y de la espina** — dueño: Sofía/arquitecto; se necesita al abrir el refinamiento de historias, con los deltas de [Changes to the parent](#changes-to-the-parent).
-- **Trabajo del worker para el cierre mensual** — dueño: arquitecto; el cierre automático del periodo y el cálculo del valor «después» de las decisiones deben correr sin intervención manual en el backend; no bloquea el diseño de producto.
+- **Diseño UX de la sección Comparación histórica** - entregado por Sally el 2026-12-27 en `ux-epic-comparacion-historica/` (UX y mockups); `UX-OQ-01`..`UX-OQ-08` confirmadas por el dueño.
+- **Contrato y esquema de `E06` en el módulo `análisis`** - entregado por Winston el 2026-12-27 en `arch-epic-comparacion-historica/` con contrato `v1.0.0`, AD-96..AD-105 y migración propuesta `202612270001_analysis_monthly_reports.sql` (no aplicada; la aplica el build de E06). `E06-OQ-09` y `E06-OQ-10` firmadas.
+- **Sincronización del PRD padre y de la espina** - aplicada el 2026-12-27 (entrada E06, UJ-2 paso 4, AD-14, Contract Index y mapa de capacidades).
+- **Trabajo del worker para el cierre mensual** - definido en contrato/arquitectura (`analysis-monthly`, locks 20261228/20261229, cola y backoff); se implementa en las historias `E06-S1`/`E06-S4` con sus pruebas.
+- **Supuestos de diseño `A-E06-3`..`A-E06-6`** - siguen como Assumption del contrato pendientes de confirmación expresa del dueño; no bloquean el corte pero deben respetarse tal como están documentados hasta nueva decisión.

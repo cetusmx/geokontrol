@@ -1,0 +1,984 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Geokontrol - Análisis / Comparación histórica E06</title>
+<style>
+  :root{
+    --surface:#F4F7FA; --card:#FFFFFF; --muted:#E6ECF2;
+    --ink:#0F172A; --ink-muted:#475569;
+    --primary:#0B4F8A; --primary-fg:#FFFFFF;
+    --accent:#0B6E6D; --accent-fg:#FFFFFF;
+    --route-deviation:#DC2626;
+    --border:#CBD5E1; --focus:#0B4F8A;
+    --ok-bg:#D1FAE5; --ok-fg:#065F46;
+    --warn-bg:#FEF3C7; --warn-fg:#78350F;
+    --danger-bg:#FEE2E2; --danger-fg:#991B1B;
+    --shadow:0 1px 0 rgba(15,23,42,.04);
+  }
+  [data-theme="night"]{
+    --surface:#0B121B; --card:#121C29; --muted:#192638;
+    --ink:#E8EEF5; --ink-muted:#9FB0C4;
+    --primary:#5AA9F0; --primary-fg:#091624;
+    --accent:#2EC4B6; --accent-fg:#081C1A;
+    --route-deviation:#F87171;
+    --border:#233246; --focus:#5AA9F0;
+    --ok-bg:#0E2E24; --ok-fg:#6EE7B7;
+    --warn-bg:#2B200B; --warn-fg:#FCD34D;
+    --danger-bg:#321318; --danger-fg:#FCA5A5;
+    --shadow:none;
+  }
+  *{box-sizing:border-box}
+  body{margin:0;background:var(--surface);color:var(--ink);font-family:Inter,system-ui,"Segoe UI",sans-serif;font-size:14px;line-height:1.45}
+  .tnum{font-variant-numeric:tabular-nums}
+  .mono{font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-weight:600;font-size:13px}
+  .muted{color:var(--ink-muted)}
+  button:focus-visible,.focusable:focus-visible,a:focus-visible{outline:2px solid var(--focus);outline-offset:1px;border-radius:8px}
+  .hidden{display:none !important}
+
+  /* review chrome */
+  .review{background:#0B121B;color:#D7E2EE;padding:8px 12px;display:flex;flex-wrap:wrap;gap:6px;align-items:center;position:sticky;top:0;z-index:60}
+  .review b{font-size:10.5px;letter-spacing:.08em;text-transform:uppercase;opacity:.7;margin-right:4px}
+  .review button{font:inherit;font-size:12px;cursor:pointer;border:1px solid #2B3A4C;background:#16222F;color:#D7E2EE;border-radius:6px;padding:4px 9px}
+  .review button[aria-pressed="true"]{background:#E8EEF5;color:#0B121B;border-color:#E8EEF5;font-weight:700}
+  .review .spacer{flex:1}
+  .review .theme{border-color:#3B5A78;background:#12222F}
+
+  /* shell */
+  .wrap{max-width:1480px;margin:0 auto}
+  .app{min-height:100vh;display:flex;flex-direction:column;background:var(--surface);border:1px solid var(--border);border-radius:0 0 12px 12px;overflow:hidden}
+  header.top{height:52px;flex:0 0 52px;display:flex;align-items:center;justify-content:space-between;gap:12px;background:var(--card);border-bottom:1px solid var(--border);padding:0 16px}
+  .top-left{display:flex;align-items:center;gap:10px;min-width:0}
+  .icon-btn{width:32px;height:32px;border:1px solid var(--border);background:var(--card);color:var(--ink);border-radius:8px;cursor:pointer;font-size:12px}
+  .badge{width:26px;height:26px;border-radius:8px;background:var(--primary);color:var(--primary-fg);display:grid;place-items:center;font-weight:800;font-size:13px}
+  .brand{font-weight:700;font-size:15px;letter-spacing:-.01em}
+  .crumb{font-size:12.5px;color:var(--ink-muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .role-chip{background:var(--muted);color:var(--ink);border-radius:999px;padding:2px 10px;font-size:11px;font-weight:700;text-transform:uppercase;letter-spacing:.04em;white-space:nowrap}
+  .top-right{display:flex;align-items:center;gap:12px;font-size:12.5px;color:var(--ink-muted);white-space:nowrap}
+  .top-right b{color:var(--ink);font-family:ui-monospace,Consolas,monospace;font-weight:600}
+
+  .layout{display:flex;flex:1;min-height:0}
+  aside.side{width:205px;flex:0 0 205px;background:var(--card);border-right:1px solid var(--border);padding:14px 10px;display:flex;flex-direction:column;gap:2px;transition:flex-basis .15s ease,width .15s ease,padding .15s ease}
+  .app.collapsed aside.side{width:0;flex-basis:0;padding:0;overflow:hidden;border-right:0}
+  .side h2{margin:8px 0 6px 10px;font-size:11px;text-transform:uppercase;letter-spacing:.04em;color:var(--ink-muted)}
+  .side h2:first-child{margin-top:0}
+  .nav{display:flex;align-items:center;gap:7px;padding:8px 10px;border-radius:8px;font-size:13.5px;font-weight:600;color:var(--ink)}
+  .nav.child{padding-left:20px;font-size:13px}
+  .nav.active{background:var(--muted);color:var(--primary);box-shadow:inset 3px 0 0 var(--primary)}
+  .side-note{margin-top:auto;border:1px solid var(--border);background:var(--surface);border-radius:8px;padding:10px;font-size:11.5px;color:var(--ink-muted);line-height:1.35}
+  main{flex:1;min-width:0;padding:16px 20px 24px}
+
+  .page-head{display:flex;align-items:flex-start;justify-content:space-between;gap:16px;flex-wrap:wrap}
+  .eyebrow{margin:0 0 2px;font-size:11px;font-weight:700;text-transform:uppercase;letter-spacing:.05em;color:var(--ink-muted)}
+  .page-head h1{margin:0;font-size:22px;font-weight:700;letter-spacing:-.02em}
+  .page-head p.sub{margin:3px 0 0;font-size:13px;color:var(--ink-muted);max-width:95ch}
+  .head-meta{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+  .stack{display:flex;flex-direction:column;gap:8px}
+  .gap12{display:flex;flex-direction:column;gap:12px}
+
+  .panel{background:var(--card);border:1px solid var(--border);border-radius:12px;overflow:hidden;box-shadow:var(--shadow)}
+  .panel-head{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:10px 14px;border-bottom:1px solid var(--border);flex-wrap:wrap}
+  .panel-head h3{margin:0;font-size:15px;font-weight:700}
+  .panel-tools{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+  .meta{font-size:12.5px;color:var(--ink-muted);font-variant-numeric:tabular-nums}
+  .panel-note{padding:9px 14px;border-bottom:1px solid var(--border);background:var(--surface);font-size:12px;color:var(--ink-muted)}
+  .panel-note.warn{background:var(--warn-bg);color:var(--warn-fg);border-bottom-color:var(--border)}
+  .pad{padding:12px 14px}
+
+  .strip{display:flex;gap:10px;align-items:flex-start;border:1px solid var(--border);border-radius:8px;padding:10px 12px;font-size:13px;background:var(--card)}
+  .strip.ok{background:var(--ok-bg);color:var(--ok-fg);border-color:var(--ok-fg)}
+  .strip.danger{background:var(--danger-bg);color:var(--danger-fg);border-color:var(--danger-fg)}
+  .strip.warn{background:var(--warn-bg);color:var(--warn-fg);border-color:var(--warn-fg)}
+  .strip .tag{font-size:10px;font-weight:800;letter-spacing:.06em;text-transform:uppercase;border:1px solid currentColor;border-radius:4px;padding:1px 6px;flex:0 0 auto;margin-top:1px}
+  .strip .grow{flex:1}
+
+  .tabs{display:flex;flex-wrap:wrap;gap:2px;border-bottom:1px solid var(--border);padding:10px 14px 0;background:var(--card)}
+  .tab{border:1px solid transparent;border-bottom:none;border-radius:8px 8px 0 0;padding:8px 13px;font-size:13px;font-weight:600;color:var(--ink-muted);background:transparent;cursor:pointer;margin-bottom:-1px;font-family:inherit}
+  .tab.active{background:var(--card);border-color:var(--border);color:var(--ink);font-weight:700}
+  .filters{display:flex;flex-wrap:wrap;gap:10px;align-items:flex-end;padding:12px 14px;border-bottom:1px solid var(--border);background:var(--card)}
+  .filter{display:flex;flex-direction:column;gap:4px;min-width:120px}
+  .filter label{font-size:11px;font-weight:700;text-transform:uppercase;letter-spacing:.04em;color:var(--ink-muted)}
+  .input,select.input{min-height:36px;display:flex;align-items:center;gap:6px;padding:0 10px;border:1px solid var(--border);border-radius:8px;background:var(--card);color:var(--ink);font-size:13.5px;font-family:inherit}
+  .input.mono{font-size:12.5px}
+  .input.invalid{border:2px solid var(--danger-fg);background:var(--danger-bg)}
+  .filters-foot{display:flex;justify-content:space-between;gap:8px;align-items:center;padding:0 0 12px;flex-wrap:wrap;width:100%}
+  .filter-hint{font-size:11.5px;color:var(--ink-muted);padding:8px 14px;border-bottom:1px solid var(--border);background:var(--surface)}
+  .filter-error{font-size:12px;font-weight:600;color:var(--danger-fg);padding:0 14px 10px;background:var(--card)}
+
+  .table-wrap{overflow-x:auto}
+  table{width:100%;border-collapse:collapse}
+  thead th{text-align:left;padding:8px 12px;border-bottom:1px solid var(--border);background:var(--surface);font-size:11px;font-weight:700;text-transform:uppercase;letter-spacing:.04em;color:var(--ink-muted);white-space:nowrap}
+  thead th.r, tbody td.r{text-align:right}
+  tbody td{padding:8px 12px;border-bottom:1px solid var(--border);font-size:12.5px;vertical-align:top}
+  tbody tr:last-child td{border-bottom:none}
+  tbody tr.sel{background:var(--muted);box-shadow:inset 3px 0 0 var(--primary)}
+  .cell-sub{display:block;font-size:11px;color:var(--ink-muted);margin-top:2px;font-weight:400}
+  .cell-sub.warn{color:var(--warn-fg);font-weight:600}
+  .cell-sub.ok{color:var(--ok-fg);font-weight:600}
+  .cell-sub.strong{color:var(--ink);font-weight:600}
+  .nowrap{white-space:nowrap}
+
+  .btn{display:inline-flex;align-items:center;justify-content:center;gap:6px;min-height:34px;padding:0 11px;border-radius:8px;border:1px solid var(--border);background:var(--card);color:var(--ink);font-size:12.5px;font-weight:600;cursor:pointer;font-family:inherit;white-space:nowrap}
+  .btn.sm{min-height:30px;font-size:12px;padding:0 9px}
+  .btn.primary{background:var(--primary);border-color:var(--primary);color:var(--primary-fg)}
+  .btn.ghost{background:var(--surface)}
+  .btn[disabled]{opacity:.55;cursor:not-allowed}
+
+  .pill{display:inline-block;border-radius:999px;padding:2px 9px;font-size:11px;font-weight:700;white-space:nowrap}
+  .pill.ok{background:var(--ok-bg);color:var(--ok-fg)}
+  .pill.warn{background:var(--warn-bg);color:var(--warn-fg)}
+  .pill.danger{background:var(--danger-bg);color:var(--danger-fg)}
+  .pill.neutral{background:var(--muted);color:var(--ink);border:1px dashed var(--border)}
+  .pills{display:flex;flex-wrap:wrap;gap:4px;align-items:center}
+
+  .drawer{border-left:4px solid var(--primary);background:var(--surface);padding:12px 14px}
+  .drawer-head{display:flex;align-items:flex-start;justify-content:space-between;gap:10px;margin-bottom:8px;flex-wrap:wrap}
+  .drawer-head h4{margin:0;font-size:15px;font-weight:700}
+  .drawer-head .who{font-size:12px;color:var(--ink-muted);margin-top:2px}
+  .drawer h5{margin:12px 0 6px;font-size:11.5px;font-weight:700;text-transform:uppercase;letter-spacing:.04em;color:var(--ink-muted);display:flex;gap:6px;align-items:center;flex-wrap:wrap}
+
+  .metric-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
+  .metric-grid.three{grid-template-columns:repeat(3,minmax(0,1fr))}
+  .metric-grid.four{grid-template-columns:repeat(4,minmax(0,1fr))}
+  @media (max-width:900px){.metric-grid.four{grid-template-columns:repeat(2,minmax(0,1fr))}}
+  @media (max-width:560px){.metric-grid,.metric-grid.three,.metric-grid.four{grid-template-columns:1fr}}
+  .metric{border:1px solid var(--border);border-radius:10px;background:var(--card);padding:9px 11px;min-width:0}
+  .metric .k{font-size:10.5px;font-weight:700;text-transform:uppercase;letter-spacing:.04em;color:var(--ink-muted)}
+  .metric .v{font-size:18px;font-weight:700;margin-top:2px;font-variant-numeric:tabular-nums;letter-spacing:-.01em}
+  .metric .v.sm{font-size:14px}
+  .metric .s{font-size:11.5px;color:var(--ink-muted);margin-top:2px;line-height:1.35}
+  .metric .s.warn{color:var(--warn-fg);font-weight:600}
+  .metric .s.ok{color:var(--ok-fg);font-weight:600}
+  .metric.highlight{border-color:var(--primary);box-shadow:inset 3px 0 0 var(--primary)}
+
+  .box{border:1px solid var(--border);border-radius:10px;background:var(--card);padding:9px 11px;font-size:12.5px}
+  .box.warn{background:var(--warn-bg);color:var(--warn-fg);border-color:var(--warn-fg)}
+  .box.ok{background:var(--ok-bg);color:var(--ok-fg);border-color:var(--ok-fg)}
+  .box.danger{background:var(--danger-bg);color:var(--danger-fg);border-color:var(--danger-fg)}
+  .box ul{margin:5px 0 0;padding-left:18px}
+  .box li{margin:2px 0}
+  .inline-note{font-size:11.5px;color:var(--ink-muted);line-height:1.4}
+  .rule{border-top:1px solid var(--border);margin:10px 0}
+
+  .kpis{display:grid;grid-template-columns:1.35fr 1fr 1fr;gap:12px;align-items:stretch}
+  @media (max-width:1100px){.kpis{grid-template-columns:1fr 1fr}}
+  @media (max-width:760px){.kpis{grid-template-columns:1fr}}
+  .card{background:var(--card);border:1px solid var(--border);border-radius:12px;box-shadow:var(--shadow);overflow:hidden;display:flex;flex-direction:column;min-width:0}
+  .card-head{padding:10px 13px;border-bottom:1px solid var(--border);display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap}
+  .card-head h3{margin:0;font-size:14px;font-weight:700}
+  .card-body{padding:11px 13px;display:flex;flex-direction:column;gap:8px;flex:1}
+  .big-num{font-size:20px;font-weight:700;letter-spacing:-.01em;font-variant-numeric:tabular-nums}
+  .coverage-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:6px}
+  @media (max-width:560px){.coverage-grid{grid-template-columns:1fr}}
+  .cov-item{display:flex;justify-content:space-between;gap:8px;border:1px solid var(--border);border-radius:8px;padding:5px 8px;font-size:12px;background:var(--surface);color:var(--ink)}
+  .cov-item b{font-variant-numeric:tabular-nums}
+  .mini-list{display:grid;gap:4px;font-size:12px;color:var(--ink-muted)}
+  .mini-list b{color:var(--ink);font-variant-numeric:tabular-nums}
+  .context-val{font-size:22px;font-weight:700;letter-spacing:-.01em;font-variant-numeric:tabular-nums}
+  .legend{font-size:11.5px;color:var(--ink-muted);line-height:1.4}
+  .disclosure{border-top:1px solid var(--border);padding-top:8px;font-size:12px;color:var(--ink-muted)}
+  .disclosure summary{cursor:pointer;font-weight:600;color:var(--ink)}
+
+  .report-bar{background:var(--card);border:1px solid var(--border);border-radius:12px;overflow:hidden;box-shadow:var(--shadow)}
+  .report-main{display:flex;justify-content:space-between;gap:12px;align-items:center;flex-wrap:wrap;padding:11px 14px}
+  .report-main h3{margin:0;font-size:15px;font-weight:700;display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+  .report-sub{font-size:12px;color:var(--ink-muted);margin-top:2px;font-variant-numeric:tabular-nums}
+
+  .split{display:grid;grid-template-columns:minmax(0,1fr) 310px;gap:12px;align-items:start}
+  @media (max-width:1040px){.split{grid-template-columns:1fr}}
+  .sidecol{display:flex;flex-direction:column;gap:12px;min-width:0}
+
+  .compare-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px}
+  @media (max-width:760px){.compare-grid{grid-template-columns:1fr}}
+  .cmp{border:1px solid var(--border);border-radius:10px;background:var(--surface);padding:9px 11px;min-width:0}
+  .cmp .lbl{font-size:10.5px;font-weight:700;text-transform:uppercase;letter-spacing:.04em;color:var(--ink-muted)}
+  .cmp .val{font-size:14px;font-weight:700;margin-top:3px;font-variant-numeric:tabular-nums}
+  .cmp .val.warn{color:var(--warn-fg)}
+  .cmp .val.ok{color:var(--ok-fg)}
+  .cmp .sub{font-size:11.5px;color:var(--ink-muted);margin-top:2px;line-height:1.35}
+  .cmp.plain{background:var(--card)}
+
+  .chip-row{display:flex;flex-wrap:wrap;gap:6px}
+  .chip{border:1px solid var(--border);background:var(--card);color:var(--ink);border-radius:999px;padding:4px 10px;font-size:12px;font-weight:600;cursor:pointer;font-family:inherit}
+  .chip.active{background:var(--primary);border-color:var(--primary);color:var(--primary-fg)}
+
+  .footer-meta{margin-top:12px;padding-top:10px;border-top:1px solid var(--border);display:grid;gap:4px;font-size:12px;color:var(--ink-muted)}
+  .footer-meta b{color:var(--ink)}
+
+  .empty{padding:30px 16px;text-align:center}
+  .empty .big{font-size:15px;font-weight:700}
+  .empty .small{font-size:12.5px;color:var(--ink-muted);margin-top:4px;max-width:68ch;margin-left:auto;margin-right:auto}
+  .empty .btn{margin-top:12px}
+  .skeleton{height:10px;border-radius:4px;background:var(--muted)}
+  .skeleton-card{border:1px solid var(--border);border-radius:10px;background:var(--card);padding:10px;display:grid;gap:7px}
+
+  .caption{max-width:1380px;margin:10px auto 0;font-size:12px;color:var(--ink-muted);line-height:1.5;padding:0 12px 14px}
+  .caption b{color:var(--ink)}
+  .caption .ids{font-family:ui-monospace,Consolas,monospace;font-size:11px}
+  .shell-pad{padding-top:10px}
+</style>
+</head>
+<body>
+
+<div class="review" role="group" aria-label="Estados del mockup de Comparación histórica">
+  <b>Mockup E06 · Informe</b>
+  <button type="button" data-target="flota" aria-pressed="true">Flota</button>
+  <button type="button" data-target="unidad" aria-pressed="false">Unidad</button>
+  <button type="button" data-target="sin-referencia" aria-pressed="false">Sin referencia</button>
+  <button type="button" data-target="muestra-insuficiente" aria-pressed="false">Muestra insuficiente</button>
+  <button type="button" data-target="sin-datos" aria-pressed="false">Sin datos</button>
+  <button type="button" data-target="sin-interanual" aria-pressed="false">Sin comparación interanual</button>
+  <button type="button" data-target="en-conciliacion" aria-pressed="false">En conciliación</button>
+  <button type="button" data-target="vacio" aria-pressed="false">Vacío</button>
+  <button type="button" data-target="mes-retencion" aria-pressed="false">Mes fuera de retención</button>
+  <button type="button" data-target="no-comparables" aria-pressed="false">No comparables</button>
+  <button type="button" data-target="exportacion" aria-pressed="false">Exportación CSV</button>
+  <button type="button" data-target="sin-permiso" aria-pressed="false">Sin permiso</button>
+  <span class="spacer"></span>
+  <button type="button" class="theme" id="theme-toggle" aria-pressed="false">Modo Noche</button>
+</div>
+
+<div id="root"></div>
+
+<script>
+const FLEET_ROWS = [
+  { id:'U-01', placa:'JHM-2481-A', inactive:false, estado:'<span class="pill ok">comparable</span>', viajes:'12 de 14', cobertura:'cobertura 86 %', noComp:'Ver 2 no comparables', consumo:'7.85 km/L', consumoSub:'', ref:'8.10 km/L', refSub:'conservada en la comparación', vsRef:'<span class="cell-sub warn">+3.18 % · consume más que la referencia</span>', vsRefPlain:'+3.18 %', vsPrev:'−3.2 % · consume menos que oct 2026', vsPrevSub:'oct 2026: 7.60 km/L', vsYear:'+2.5 % · consume más que nov 2025', vsYearSub:'nov 2025: 8.05 km/L', desvio:'<span class="pill danger">Desvío sostenido</span><span class="cell-sub strong">1 salida · 4.8 km · 12 min</span>', tiempo:'+18 min por viaje', tiempoSub:'total +214 min', arribo:'+7 min', arriboSub:'48 paradas medidas' },
+  { id:'U-02', placa:'GTO-7742-B', inactive:false, estado:'<span class="pill ok">comparable</span>', viajes:'9 de 11', cobertura:'cobertura 82 %', noComp:'Ver 2 no comparables', consumo:'7.42 km/L', consumoSub:'', ref:'7.60 km/L', refSub:'conservada en la comparación', vsRef:'<span class="cell-sub warn">+2.37 % · consume más que la referencia</span>', vsRefPlain:'+2.37 %', vsPrev:'−1.1 % · consume menos que oct 2026', vsPrevSub:'oct 2026: 7.50 km/L', vsYear:'+4.9 % · consume más que nov 2025', vsYearSub:'nov 2025: 7.80 km/L', desvio:'<span class="pill ok">Sin desvío sostenido</span><span class="cell-sub">0 salidas · 0.0 km · 0 min</span>', tiempo:'+12 min por viaje', tiempoSub:'total +108 min', arribo:'+4 min', arriboSub:'33 paradas medidas' },
+  { id:'U-03', placa:'GTO-9031-C', inactive:false, estado:'<span class="pill ok">comparable</span>', viajes:'10 de 10', cobertura:'cobertura 100 %', noComp:'', consumo:'7.95 km/L', consumoSub:'', ref:'8.20 km/L', refSub:'conservada en la comparación', vsRef:'<span class="cell-sub ok">−3.05 % · consume menos que la referencia</span>', vsRefPlain:'−3.05 %', vsPrev:'−0.6 % · consume menos que oct 2026', vsPrevSub:'oct 2026: 7.90 km/L', vsYear:'+0.6 % · consume más que nov 2025', vsYearSub:'nov 2025: 8.00 km/L', desvio:'<span class="pill ok">Sin desvío sostenido</span><span class="cell-sub">0 salidas · 0.0 km · 0 min</span>', tiempo:'+9 min por viaje', tiempoSub:'total +90 min', arribo:'+3 min', arriboSub:'41 paradas medidas' },
+  { id:'U-04', placa:'JHM-1120-F', inactive:false, estado:'<span class="pill warn">sin referencia</span>', viajes:'8 de 10', cobertura:'cobertura 80 %', noComp:'Ver 2 no comparables', consumo:'8.40 km/L', consumoSub:'', ref:'<span class="pill warn">sin referencia</span>', refSub:'', vsRef:'<span class="cell-sub strong">No comparable</span><span class="cell-sub">sin referencia</span>', vsRefPlain:'No comparable', vsPrev:'+1.8 % · consume más que oct 2026', vsPrevSub:'oct 2026: 8.25 km/L', vsYear:'+1.2 % · consume más que nov 2025', vsYearSub:'nov 2025: 8.30 km/L', desvio:'<span class="pill ok">Sin desvío sostenido</span><span class="cell-sub">0 salidas · 0.0 km · 0 min</span>', tiempo:'+11 min por viaje', tiempoSub:'total +88 min', arribo:'+5 min', arriboSub:'36 paradas medidas' },
+  { id:'U-05', placa:'JHM-3350-D', inactive:true, estado:'<span class="pill ok">comparable</span>', viajes:'7 de 9', cobertura:'cobertura 78 %', noComp:'Ver 2 no comparables', consumo:'7.30 km/L', consumoSub:'', ref:'7.50 km/L', refSub:'conservada en la comparación', vsRef:'<span class="cell-sub ok">−2.67 % · consume menos que la referencia</span>', vsRefPlain:'−2.67 %', vsPrev:'−0.7 % · consume menos que oct 2026', vsPrevSub:'oct 2026: 7.35 km/L', vsYear:'+1.4 % · consume más que nov 2025', vsYearSub:'nov 2025: 7.20 km/L', desvio:'<span class="pill danger">Desvío sostenido</span><span class="cell-sub strong">1 salida · 2.4 km · 6 min</span>', tiempo:'+21 min por viaje', tiempoSub:'total +147 min', arribo:'+6 min', arriboSub:'29 paradas medidas' },
+  { id:'U-06', placa:'GTO-4480-E', inactive:false, estado:'<span class="pill warn">muestra insuficiente</span>', viajes:'2 de 4', cobertura:'cobertura 50 %', noComp:'Ver 2 no comparables', consumo:'<span class="cell-sub strong">8.60 km/L</span><span class="cell-sub warn">dato crudo · no comparable</span>', consumoSub:'', ref:'8.20 km/L', refSub:'conservada en la comparación', vsRef:'<span class="cell-sub strong">No comparable</span><span class="cell-sub">muestra insuficiente</span>', vsRefPlain:'No comparable', vsPrev:'<span class="cell-sub strong">No comparable</span><span class="cell-sub">muestra insuficiente en oct 2026</span>', vsPrevSub:'', vsYear:'<span class="cell-sub strong">No comparable</span><span class="cell-sub">muestra insuficiente en nov 2025</span>', vsYearSub:'', desvio:'<span class="pill warn">incompleto</span><span class="cell-sub">dato crudo · no comparable</span>', tiempo:'<span class="cell-sub strong">+14 min por viaje</span><span class="cell-sub">dato crudo · no comparable</span>', tiempoSub:'', arribo:'<span class="cell-sub strong">+8 min</span><span class="cell-sub">dato crudo · no comparable</span>', arriboSub:'' },
+  { id:'U-07', placa:'JHM-6631-G', inactive:false, estado:'<span class="pill warn">sin datos suficientes</span>', viajes:'0 de 3', cobertura:'cobertura 0 %', noComp:'Ver 3 no comparables', consumo:'—', consumoSub:'', ref:'8.00 km/L', refSub:'conservada en la comparación', vsRef:'<span class="cell-sub strong">No comparable</span><span class="cell-sub">sin datos suficientes</span>', vsRefPlain:'No comparable', vsPrev:'—', vsPrevSub:'', vsYear:'—', vsYearSub:'', desvio:'—', tiempo:'—', tiempoSub:'', arribo:'—', arriboSub:'' }
+];
+
+function sideNav(roleKey){
+  if(roleKey === 'administrador'){
+    return `
+      <h2>Administración</h2>
+      <span class="nav">Cuentas y roles</span>
+      <span class="nav">Empresa y centro</span>
+      <span class="nav">Catálogos operativos</span>
+      <div class="side-note">Sin permisos operativos ni de auditoría de viajes (AD-14). Análisis no está disponible para este rol.</div>`;
+  }
+  return `
+    <h2>Operación</h2>
+    <span class="nav">Despacho</span>
+    <span class="nav">Mapa en vivo</span>
+    <span class="nav">Combustible</span>
+    <span class="nav">Mostrador sin teléfono</span>
+    <span class="nav">Dispositivos</span>
+    <h2>Análisis</h2>
+    <span class="nav child">Planeado contra real</span>
+    <span class="nav child active">Comparación histórica</span>
+    <div class="side-note">${roleKey === 'dueno'
+      ? 'Consulta en solo lectura el informe cerrado y registra decisiones de gerencia. No edita viajes, veredictos, telemetría ni combustible.'
+      : 'Misma vista que el dueño, en solo lectura. Exporta e imprime el informe cerrado; solo el dueño registra decisiones.'}</div>`;
+}
+
+function shell(opts){
+  const role = opts.role || 'Supervisor';
+  const roleKey = role === 'Supervisor' ? 'supervisor' : role === 'Dueño' ? 'dueno' : 'administrador';
+  const crumb = opts.crumb || (role + ' > Análisis > Comparación histórica > Informe mensual');
+  const user = opts.user || (roleKey === 'supervisor' ? 'm.lopez' : roleKey === 'dueno' ? 'd.ramirez' : 'r.ortega');
+  const clock = opts.clock || 'Dom 27 dic 2026 · 10:25';
+  return `
+  <div class="wrap shell-pad">
+    <div class="app" id="frame">
+      <header class="top">
+        <div class="top-left">
+          <button type="button" class="icon-btn focusable" id="toggle-side" aria-label="Ocultar o mostrar el menú lateral">≡</button>
+          <span class="badge">G</span>
+          <span class="brand">Geokontrol</span>
+          <span class="crumb">${crumb}</span>
+        </div>
+        <div class="top-right">
+          <span class="role-chip">${role}</span>
+          <span class="tnum">${clock}</span>
+          <span>${user.split('.').map(s => `<b>${s}</b>`).join('.')}</span>
+          <button type="button" class="btn sm ghost focusable">Cerrar sesión</button>
+        </div>
+      </header>
+      <div class="layout">
+        <aside class="side" aria-label="Menú del rol">${sideNav(roleKey)}</aside>
+        <main>${opts.body}</main>
+      </div>
+    </div>
+  </div>`;
+}
+
+function pageHead(opts){
+  return `
+    <div class="page-head">
+      <div>
+        <p class="eyebrow">${opts.eyebrow || 'Análisis / Comparación histórica'}</p>
+        <h1>${opts.title}</h1>
+        <p class="sub">${opts.sub}</p>
+      </div>
+      <div class="head-meta">${opts.meta || ''}</div>
+    </div>`;
+}
+
+function sectionTabs(active){
+  const tabs = ['Informe mensual','Decisiones de gerencia','Vista trimestral'];
+  return `<div class="tabs" role="tablist" aria-label="Secciones de Comparación histórica">
+    ${tabs.map(t => `<button type="button" class="tab${t === active ? ' active' : ''}" role="tab" aria-selected="${t === active}">${t}</button>`).join('')}
+  </div>`;
+}
+
+function filterPanel(opts){
+  const o = opts || {};
+  const invalid = o.invalid ? ' invalid' : '';
+  return `
+  <div class="panel">
+    ${sectionTabs('Informe mensual')}
+    <div class="filters" role="group" aria-label="Filtros del informe mensual">
+      <div class="filter"><label>Mes *</label><div class="input mono${invalid}">${o.mes || '2026-11'}</div></div>
+      <div class="filter" style="min-width:200px"><label>${o.unitRequired ? 'Unidad *' : 'Unidad'}</label><div class="input">${o.unidad || 'Todas'}</div></div>
+      <div class="filters-foot">
+        <span class="inline-note">Mes calendario en America/Mexico_City; cada viaje pertenece por su fecha operativa (operational_date). Retención mínima: 3 años.</span>
+        <span style="display:flex;gap:6px;flex-wrap:wrap"><button type="button" class="btn sm ghost focusable">Limpiar filtros</button><button type="button" class="btn sm primary focusable">Consultar mes</button></span>
+      </div>
+    </div>
+    ${o.error ? `<div class="filter-error" role="alert">${o.error}</div>` : ''}
+  </div>`;
+}
+
+function coverageCard(){
+  const motives = [
+    ['Cancelados sin métricas', 2], ['Excluidos', 2], ['Incompletos', 3],
+    ['Sin ruta o evidencia insuficiente', 2], ['Sin veredicto', 1], ['Resumen pendiente', 2], ['Fuera de periodo', 1]
+  ];
+  return `
+  <div class="card">
+    <div class="card-head"><h3>Cobertura de la muestra</h3><span class="pill ok">INV-9</span></div>
+    <div class="card-body">
+      <div><div class="big-num">48 viajes comparables <span class="muted" style="font-size:13px;font-weight:600">de 61 viajes del periodo</span></div>
+      <div class="inline-note">Cobertura: 79 % · Todos los motivos se listan aparte y ninguno suma en totales, promedios ni comparaciones.</div></div>
+      <div class="coverage-grid">
+        ${motives.map(m => `<span class="cov-item"><span>${m[0]}</span><b>${m[1]}</b></span>`).join('')}
+      </div>
+      <div class="inline-note"><b>2 tramos</b> fuera del consumo comparable (abiertos o incompletos) · <span style="color:var(--primary);font-weight:600">Ver viajes no comparables (13) →</span></div>
+    </div>
+  </div>`;
+}
+
+function unitCoverageCard(){
+  return `
+  <div class="card">
+    <div class="card-head"><h3>Cobertura de unidades</h3><span class="meta">KR-2.1</span></div>
+    <div class="card-body">
+      <div class="mini-list">
+        <span><b>7</b> unidades en el informe (<b>4</b> comparables)</span>
+        <span><b>1</b> sin referencia · <b>1</b> muestra insuficiente · <b>1</b> sin datos suficientes</span>
+      </div>
+      <div class="box warn" role="status"><b>Cobertura de unidades con rastreador: pendiente de definición (E06-OQ-09).</b><br>Mientras la definición no cierre, el informe lista todas las unidades con datos y KR-2.1 no se califica desde esta pantalla.</div>
+      <div class="inline-note">No se etiqueta ninguna unidad como «con rastreador» ni se inventa denominador.</div>
+    </div>
+  </div>`;
+}
+
+function fleetContextCard(){
+  return `
+  <div class="card">
+    <div class="card-head"><h3>Promedio de flota (contexto)</h3><span class="pill neutral">no es la vara</span></div>
+    <div class="card-body">
+      <div class="context-val">7.12 km/L</div>
+      <div class="inline-note">Consumo ponderado por km de los tramos cerrados completos del periodo.</div>
+      <div class="coverage-grid">
+        <span class="cov-item"><span>Litros atribuidos</span><b>1,842.60 L</b></span>
+        <span class="cov-item"><span>Km</span><b>25,877.4</b></span>
+        <span class="cov-item"><span>Tramos completos</span><b>32</b></span>
+        <span class="cov-item"><span>Tramos fuera</span><b>2</b></span>
+      </div>
+      <div class="legend"><b>Es contexto del periodo: no es la vara de comparación ni se usa para calificar a una unidad.</b> Cada unidad se compara contra su referencia conservada. Los litros son <b>(reparto del tramo)</b>.</div>
+    </div>
+  </div>`;
+}
+
+function reportBar(opts){
+  const o = opts || {};
+  return `
+  <div class="report-bar">
+    <div class="report-main">
+      <div>
+        <h3>${o.month || 'Noviembre 2026'} <span class="pill ok">cerrado</span></h3>
+        <div class="report-sub">Generado automáticamente el ${o.generated || '1 dic 2026 · 00:05'} · America/Mexico_City · pertenencia por operational_date</div>
+      </div>
+      <div class="pills">
+        <button type="button" class="btn sm focusable">Exportar CSV</button>
+        <button type="button" class="btn sm focusable">Imprimir</button>
+      </div>
+    </div>
+    <div class="panel-note">Informe firme: sus cifras y referencias usadas se conservan y no se recalculan. Cada unidad se compara contra su referencia conservada; el promedio de flota es solo contexto.</div>
+  </div>`;
+}
+
+function fleetTable(withDrawer){
+  const rows = FLEET_ROWS.map((r, i) => {
+    const row = `
+      <tr${i === 0 && withDrawer ? ' class="sel"' : ''}>
+        <td><span class="mono">${r.id}</span>${r.inactive ? ' <span class="pill neutral">inactiva</span>' : ''}<span class="cell-sub">${r.placa}</span></td>
+        <td><div class="pills">${r.estado}</div></td>
+        <td class="tnum">${r.viajes}<span class="cell-sub">${r.cobertura}</span>${r.noComp ? `<span class="cell-sub" style="color:var(--primary);font-weight:600">${r.noComp}</span>` : ''}</td>
+        <td class="tnum nowrap">${r.consumo}${r.consumoSub ? `<span class="cell-sub">${r.consumoSub}</span>` : ''}</td>
+        <td class="tnum nowrap">${r.ref}${r.refSub ? `<span class="cell-sub">${r.refSub}</span>` : ''}</td>
+        <td class="tnum">${r.vsRef}</td>
+        <td class="tnum">${r.vsPrev}${r.vsPrevSub ? `<span class="cell-sub">${r.vsPrevSub}</span>` : ''}</td>
+        <td class="tnum">${r.vsYear}${r.vsYearSub ? `<span class="cell-sub">${r.vsYearSub}</span>` : ''}</td>
+        <td>${r.desvio}</td>
+        <td class="tnum nowrap">${r.tiempo}${r.tiempoSub ? `<span class="cell-sub">${r.tiempoSub}</span>` : ''}</td>
+        <td class="tnum nowrap">${r.arribo}${r.arriboSub ? `<span class="cell-sub">${r.arriboSub}</span>` : ''}</td>
+        <td><button type="button" class="btn sm ghost focusable">Abrir unidad</button></td>
+      </tr>`;
+    if(i === 0 && withDrawer){
+      return row + `
+      <tr><td colspan="12" style="padding:0;border-bottom:1px solid var(--border)">
+        <div class="drawer">
+          <div class="drawer-head">
+            <div><h4>U-01 · JHM-2481-A <span class="pill ok" style="vertical-align:middle">comparable</span></h4>
+            <div class="who">Noviembre 2026 · 12 viajes comparables de 14 · cobertura 86 % · referencia usada 8.10 km/L (conservada)</div></div>
+            <button type="button" class="btn sm primary focusable">Abrir detalle de la unidad</button>
+          </div>
+          <div class="metric-grid four">
+            <div class="metric"><div class="k">Consumo del periodo</div><div class="v">7.85 km/L</div><div class="s warn">+3.18 % · consume más que la referencia</div></div>
+            <div class="metric"><div class="k">Desvío sostenido</div><div class="v sm">1 salida · 4.8 km</div><div class="s">12 min fuera del corredor · oct 2026: 0 salidas</div></div>
+            <div class="metric"><div class="k">Diferencia esperada (tiempo)</div><div class="v">+18 min <span class="muted" style="font-size:12px;font-weight:600">/ viaje</span></div><div class="s">Total +214 min · no es desvío</div></div>
+            <div class="metric"><div class="k">Arribo por parada o pedido</div><div class="v">+7 min</div><div class="s">48 paradas medidas de 52</div></div>
+          </div>
+          <div class="inline-note" style="margin-top:8px">El resumen de la fila usa las mismas cifras del informe cerrado; la comparación completa de las cuatro métricas contra mes anterior y año anterior vive en el detalle de la unidad.</div>
+        </div>
+      </td></tr>`;
+    }
+    return row;
+  }).join('');
+  return `
+  <div class="panel">
+    <div class="panel-head"><h3>Unidades del periodo</h3><div class="panel-tools"><span class="meta">7 unidades</span></div></div>
+    <div class="panel-note">Cada unidad se compara contra su propia referencia conservada; las comparaciones incompletas se muestran marcadas y no se presentan como comparables. Selecciona una fila (clic o Enter) para abrir el resumen debajo.</div>
+    <div class="table-wrap">
+      <table>
+        <thead><tr>
+          <th>Unidad</th><th>Estado de comparabilidad</th><th>Viajes</th><th>Consumo (km/L)</th><th>Referencia usada</th><th>Vs. referencia</th>
+          <th>Consumo vs. mes anterior</th><th>Consumo vs. mismo mes año anterior</th><th>Desvío sostenido</th><th>Diferencia esperada (tiempo)</th><th>Arribo por parada o pedido</th><th></th>
+        </tr></thead>
+        <tbody>${rows}</tbody>
+      </table>
+    </div>
+  </div>`;
+}
+
+function fleetView(opts){
+  const o = opts || {};
+  return `
+    ${pageHead({
+      title:'Informe mensual',
+      sub:'Compara el consumo, el desvío sostenido y los tiempos de cada unidad contra su referencia conservada y su historial. El informe se genera solo al cerrar el mes; esta vista lee el informe cerrado sin recalcular (AD-6).',
+      meta:`<span class="pill neutral">solo lectura</span><button type="button" class="btn focusable">Exportar CSV</button><button type="button" class="btn focusable">Imprimir</button>`
+    })}
+    <div class="gap12" style="margin-top:12px">
+      ${filterPanel({ mes:o.mes || '2026-11', invalid:o.invalid, error:o.invalid ? 'El mes está fuera de la retención de 3 años. Puedes consultar desde dic 2023.' : '' })}
+      ${o.invalid ? `<div class="panel-note warn" role="status" style="border:1px solid var(--border);border-radius:8px">Se conserva la última lectura cargada (Informe mensual · Noviembre 2026) mientras se corrige el mes marcado. El mensaje y el campo marcado provienen de la validación de UI y se repiten si la API responde 400 VALIDATION_ERROR.</div>` : ''}
+      ${o.exported ? `<div class="strip ok" role="status"><span class="tag">Exportación</span><span class="grow"><b>Exportación registrada:</b> Informe mensual nov 2026 · Flota completa · CSV · m.lopez · 27 dic 10:42. Se registraron autor, hora y filtros efectivos. El archivo usa el mismo informe cerrado.</span></div>` : ''}
+      ${reportBar({})}
+      <div class="kpis">
+        ${coverageCard()}
+        ${unitCoverageCard()}
+        ${fleetContextCard()}
+      </div>
+      <div class="panel" style="box-shadow:none">
+        <div class="pad" style="padding-bottom:0">
+          <details class="disclosure" style="border-top:0;padding-top:0">
+            <summary>Nota de método (E06-OQ-10)</summary>
+            <div style="margin-top:6px">La nota de método del informe está pendiente de definición (E06-OQ-10). La vista muestra solo los valores agregados del informe cerrado; no recalcula fórmulas ni denominadores.</div>
+          </details>
+        </div>
+      </div>
+      ${fleetTable(!o.invalid)}
+    </div>`;
+}
+
+const UNIT = {
+  'comparable': {
+    input:'2026-11', mes:'Noviembre 2026', generated:'1 dic 2026 · 00:05', unit:'U-01 · JHM-2481-A',
+    pills:'<span class="pill ok">cerrado</span><span class="pill ok">comparable</span>',
+    consumo:'7.85 km/L', ref:'8.10 km/L', refPill:'', dev:'+3.18 % · consume más que la referencia', devCls:'warn',
+    banner:'', prev:{ label:'Mes anterior (oct 2026)', base:'7.60 km/L', delta:'−3.2 % · consume menos que oct 2026', cls:'' },
+    year:{ label:'Mismo mes del año anterior (nov 2025)', base:'8.05 km/L', delta:'+2.5 % · consume más que nov 2025', cls:'warn' },
+    desvioMain:'1 salida · 4.8 km · 12 min', desvioPill:'<span class="pill danger">Desvío sostenido</span>', desvioRaw:false,
+    desvioCmp:[
+      {lbl:'Mes anterior (oct 2026)', val:'0 salidas · 2.1 km · 5 min', sub:'Diferencia: +1 salida · +2.7 km · +7 min', cls:''},
+      {lbl:'Mismo mes del año anterior (nov 2025)', val:'0 salidas · 0.0 km · 0 min', sub:'Diferencia: +1 salida · +4.8 km · +12 min', cls:''},
+      {lbl:'Regla y ancho', val:'Regla de E05', sub:'Salida sostenida con dos puntos consecutivos o 5 min fuera; ancho 500 m (AD-10).', cls:''}
+    ],
+    tiempoMain:'+18 min', tiempoSub:'Promedio por viaje · total +214 min sobre 12 viajes comparables',
+    tiempoCmp:[
+      {lbl:'Mes anterior (oct 2026)', val:'+21 min por viaje', sub:'Diferencia: −3 min por viaje', cls:''},
+      {lbl:'Mismo mes del año anterior (nov 2025)', val:'+15 min por viaje', sub:'Diferencia: +3 min por viaje', cls:'warn'},
+      {lbl:'Lectura', val:'Diferencia esperada', sub:'Compara real contra plan; no es desvío ni tráfico. Se lee de E08 sin recalcular.', cls:''}
+    ],
+    arriboMain:'+7 min', arriboSub:'Promedio · 48 paradas medidas de 52',
+    arriboCmp:[
+      {lbl:'Mes anterior (oct 2026)', val:'+9 min', sub:'Diferencia: −2 min · 44 paradas medidas', cls:''},
+      {lbl:'Mismo mes del año anterior (nov 2025)', val:'+6 min', sub:'Diferencia: +1 min · 40 paradas medidas', cls:'warn'},
+      {lbl:'Fuera del agregado', val:'4 paradas', sub:'Sin arribo o sin ETA planeado · marcadas no comparables', cls:''}
+    ],
+    trips:true, tramos:1
+  },
+  'sin-referencia': {
+    input:'2026-11', mes:'Noviembre 2026', generated:'1 dic 2026 · 00:05', unit:'U-04 · JHM-1120-F',
+    pills:'<span class="pill ok">cerrado</span><span class="pill warn">sin referencia</span>',
+    banner:'<div class="box warn" role="status"><b>Sin referencia: la comparación contra referencia queda incompleta (INV-9).</b><br>La unidad no tiene rendimiento de referencia conservado para este periodo. El consumo del periodo se muestra, pero no se calcula desviación contra referencia.</div>',
+    consumo:'8.40 km/L', ref:'<span class="pill warn">sin referencia</span>', refPill:'sin referencia', dev:'No comparable · sin referencia', devCls:'',
+    prev:{ label:'Mes anterior (oct 2026)', base:'8.25 km/L', delta:'+1.8 % · consume más que oct 2026', cls:'' },
+    year:{ label:'Mismo mes del año anterior (nov 2025)', base:'8.30 km/L', delta:'+1.2 % · consume más que nov 2025', cls:'warn' },
+    desvioMain:'0 salidas · 0.0 km · 0 min', desvioPill:'<span class="pill ok">Sin desvío sostenido</span>', desvioRaw:false,
+    desvioCmp:[
+      {lbl:'Mes anterior (oct 2026)', val:'0 salidas · 0.0 km · 0 min', sub:'Diferencia: 0', cls:''},
+      {lbl:'Mismo mes del año anterior (nov 2025)', val:'0 salidas · 0.0 km · 0 min', sub:'Diferencia: 0', cls:''},
+      {lbl:'Regla y ancho', val:'Regla de E05', sub:'Salida sostenida con dos puntos consecutivos o 5 min fuera; ancho 500 m (AD-10).', cls:''}
+    ],
+    tiempoMain:'+11 min', tiempoSub:'Promedio por viaje · total +88 min sobre 8 viajes comparables',
+    tiempoCmp:[
+      {lbl:'Mes anterior (oct 2026)', val:'+13 min por viaje', sub:'Diferencia: −2 min por viaje', cls:''},
+      {lbl:'Mismo mes del año anterior (nov 2025)', val:'+10 min por viaje', sub:'Diferencia: +1 min por viaje', cls:'warn'},
+      {lbl:'Lectura', val:'Diferencia esperada', sub:'Compara real contra plan; no es desvío ni tráfico.', cls:''}
+    ],
+    arriboMain:'+5 min', arriboSub:'Promedio · 36 paradas medidas de 38',
+    arriboCmp:[
+      {lbl:'Mes anterior (oct 2026)', val:'+6 min', sub:'Diferencia: −1 min · 33 paradas medidas', cls:''},
+      {lbl:'Mismo mes del año anterior (nov 2025)', val:'+5 min', sub:'Diferencia: 0', cls:''},
+      {lbl:'Fuera del agregado', val:'2 paradas', sub:'Sin arribo o sin ETA planeado', cls:''}
+    ],
+    trips:true, tramos:0
+  },
+  'muestra-insuficiente': {
+    input:'2026-11', mes:'Noviembre 2026', generated:'1 dic 2026 · 00:05', unit:'U-06 · GTO-4480-E',
+    pills:'<span class="pill ok">cerrado</span><span class="pill warn">muestra insuficiente</span>',
+    banner:'<div class="box warn" role="status"><b>Muestra insuficiente: 2 viajes comparables y 64 km en el periodo; umbral configurado: 3 viajes comparables o 100 km.</b><br>Los datos crudos se muestran solo como referencia: no se calcula desviación contra referencia ni promedio comparable y la unidad queda fuera de totales y promedios comparables (E06-REQ-50, E06-REQ-51).</div>',
+    consumo:'8.60 km/L <span class="pill warn" style="vertical-align:middle">dato crudo · no comparable</span>', ref:'8.20 km/L', refPill:'', dev:'No comparable · muestra insuficiente', devCls:'',
+    prev:{ label:'Mes anterior (oct 2026)', base:'—', delta:'No comparable · muestra insuficiente en oct 2026', cls:'' },
+    year:{ label:'Mismo mes del año anterior (nov 2025)', base:'—', delta:'No comparable · muestra insuficiente en nov 2025', cls:'' },
+    desvioMain:'1 salida · 0.6 km · 3 min', desvioPill:'<span class="pill warn">dato crudo · no comparable</span>', desvioRaw:true,
+    desvioCmp:[
+      {lbl:'Mes anterior (oct 2026)', val:'No comparable', sub:'muestra insuficiente en oct 2026', cls:''},
+      {lbl:'Mismo mes del año anterior (nov 2025)', val:'No comparable', sub:'muestra insuficiente en nov 2025', cls:''},
+      {lbl:'Muestra', val:'2 de 4 viajes', sub:'64 km · umbral 3 viajes comparables o 100 km', cls:''}
+    ],
+    tiempoMain:'+14 min', tiempoSub:'Dato crudo por viaje · 2 viajes comparables · no comparable',
+    tiempoCmp:[
+      {lbl:'Mes anterior (oct 2026)', val:'No comparable', sub:'muestra insuficiente en oct 2026', cls:''},
+      {lbl:'Mismo mes del año anterior (nov 2025)', val:'No comparable', sub:'muestra insuficiente en nov 2025', cls:''},
+      {lbl:'Lectura', val:'Diferencia esperada', sub:'Dato crudo; no se compara ni entra a promedios.', cls:''}
+    ],
+    arriboMain:'+8 min', arriboSub:'Dato crudo · 4 paradas medidas · no comparable',
+    arriboCmp:[
+      {lbl:'Mes anterior (oct 2026)', val:'No comparable', sub:'muestra insuficiente en oct 2026', cls:''},
+      {lbl:'Mismo mes del año anterior (nov 2025)', val:'No comparable', sub:'muestra insuficiente en nov 2025', cls:''},
+      {lbl:'Fuera del agregado', val:'1 parada', sub:'Sin arribo o sin ETA planeado', cls:''}
+    ],
+    trips:true, tramos:1
+  },
+  'sin-datos': {
+    input:'2026-11', mes:'Noviembre 2026', generated:'1 dic 2026 · 00:05', unit:'U-07 · JHM-6631-G',
+    pills:'<span class="pill ok">cerrado</span><span class="pill warn">sin datos suficientes</span>',
+    banner:'<div class="box warn" role="status"><b>Sin datos suficientes: la unidad no tiene viajes comparables en noviembre 2026.</b><br>Queda fuera de totales y promedios comparables (E06-REQ-52). Sus 3 viajes del periodo se listan en Viajes no comparables con su motivo.</div>',
+    consumo:'—', ref:'8.00 km/L', refPill:'', dev:'No comparable · sin datos suficientes', devCls:'',
+    prev:{ label:'Mes anterior (oct 2026)', base:'—', delta:'No comparable · sin datos suficientes en oct 2026', cls:'' },
+    year:{ label:'Mismo mes del año anterior (nov 2025)', base:'—', delta:'Sin comparación interanual', cls:'' },
+    desvioMain:'—', desvioPill:'<span class="pill neutral">—</span>', desvioRaw:false,
+    desvioCmp:[
+      {lbl:'Mes anterior (oct 2026)', val:'—', sub:'sin datos suficientes en oct 2026', cls:''},
+      {lbl:'Mismo mes del año anterior (nov 2025)', val:'—', sub:'Sin comparación interanual', cls:''},
+      {lbl:'Muestra', val:'0 viajes comparables', sub:'3 viajes no comparables en el periodo', cls:''}
+    ],
+    tiempoMain:'—', tiempoSub:'Sin viajes comparables en el periodo',
+    tiempoCmp:[
+      {lbl:'Mes anterior (oct 2026)', val:'—', sub:'sin datos suficientes en oct 2026', cls:''},
+      {lbl:'Mismo mes del año anterior (nov 2025)', val:'—', sub:'Sin comparación interanual', cls:''},
+      {lbl:'Lectura', val:'Diferencia esperada', sub:'No se inventan minutos ni ceros.', cls:''}
+    ],
+    arriboMain:'—', arriboSub:'Sin paradas medidas',
+    arriboCmp:[
+      {lbl:'Mes anterior (oct 2026)', val:'—', sub:'sin datos suficientes en oct 2026', cls:''},
+      {lbl:'Mismo mes del año anterior (nov 2025)', val:'—', sub:'Sin comparación interanual', cls:''},
+      {lbl:'Fuera del agregado', val:'—', sub:'Sin paradas medidas', cls:''}
+    ],
+    trips:false, tramos:0
+  },
+  'sin-interanual': {
+    input:'2024-03', mes:'Marzo 2024', generated:'1 abr 2024 · 00:05', unit:'U-01 · JHM-2481-A',
+    pills:'<span class="pill ok">cerrado</span><span class="pill ok">comparable</span>',
+    banner:'',
+    consumo:'7.90 km/L', ref:'8.10 km/L', refPill:'', dev:'+2.53 % · consume más que la referencia', devCls:'warn',
+    prev:{ label:'Mes anterior (feb 2024)', base:'7.70 km/L', delta:'−2.5 % · consume menos que feb 2024', cls:'' },
+    year:{ label:'Mismo mes del año anterior (mar 2023)', base:'—', delta:'Sin comparación interanual', cls:'', note:'El mismo mes del año anterior (mar 2023) está fuera de la retención de 3 años (consultable desde dic 2023).' },
+    desvioMain:'0 salidas · 0.0 km · 0 min', desvioPill:'<span class="pill ok">Sin desvío sostenido</span>', desvioRaw:false,
+    desvioCmp:[
+      {lbl:'Mes anterior (feb 2024)', val:'0 salidas · 0.0 km · 0 min', sub:'Diferencia: 0', cls:''},
+      {lbl:'Mismo mes del año anterior (mar 2023)', val:'Sin comparación interanual', sub:'mar 2023 está fuera de la retención de 3 años.', cls:''},
+      {lbl:'Regla y ancho', val:'Regla de E05', sub:'Salida sostenida con dos puntos consecutivos o 5 min fuera; ancho 500 m (AD-10).', cls:''}
+    ],
+    tiempoMain:'+17 min', tiempoSub:'Promedio por viaje · total +187 min sobre 11 viajes comparables',
+    tiempoCmp:[
+      {lbl:'Mes anterior (feb 2024)', val:'+19 min por viaje', sub:'Diferencia: −2 min por viaje', cls:''},
+      {lbl:'Mismo mes del año anterior (mar 2023)', val:'Sin comparación interanual', sub:'mar 2023 está fuera de la retención de 3 años.', cls:''},
+      {lbl:'Lectura', val:'Diferencia esperada', sub:'Compara real contra plan; no es desvío ni tráfico.', cls:''}
+    ],
+    arriboMain:'+6 min', arriboSub:'Promedio · 43 paradas medidas de 45',
+    arriboCmp:[
+      {lbl:'Mes anterior (feb 2024)', val:'+8 min', sub:'Diferencia: −2 min · 39 paradas medidas', cls:''},
+      {lbl:'Mismo mes del año anterior (mar 2023)', val:'Sin comparación interanual', sub:'mar 2023 está fuera de la retención de 3 años.', cls:''},
+      {lbl:'Fuera del agregado', val:'2 paradas', sub:'Sin arribo o sin ETA planeado', cls:''}
+    ],
+    trips:true, tramos:0
+  }
+};
+
+function tripsTable(kind){
+  if(kind === 'sin-datos'){
+    return `
+    <div class="panel">
+      <div class="panel-head"><h3>Viajes del periodo y reparto del tramo</h3><span class="meta">0 comparables · 3 no comparables</span></div>
+      <div class="empty">
+        <div class="big">Sin viajes comparables en noviembre 2026.</div>
+        <div class="small">La unidad tiene 3 viajes no comparables en el periodo. Ningún viaje no comparable suma en totales, promedios ni comparaciones.</div>
+        <button type="button" class="btn primary focusable">Ver 3 viajes no comparables de U-07</button>
+      </div>
+    </div>`;
+  }
+  const raw = kind === 'muestra-insuficiente';
+  const rawPill = raw ? ' <span class="pill warn">dato crudo · no comparable</span>' : '';
+  const rows = [
+    { v:'V-42', f:'16 dic 2026', pill:'<span class="pill ok">completo</span>', tipo:'', reparto:'18.40 L (reparto del tramo)', repartoSub:'$460.00 (reparto del tramo) · 32.40 %', desvio:'1 salida · 4.8 km · 12 min', tiempo:'+23 min'+rawPill, arribo:'+9 min · 3 paradas', accion:'Abrir viaje' },
+    { v:'V-44', f:'15 dic 2026', pill:'<span class="pill ok">completo</span>', tipo:'<span class="pill neutral">solo carga</span>', reparto:'12.10 L (reparto del tramo)', repartoSub:'$302.50 (reparto del tramo) · 21.80 %', desvio:'Sin desvío sostenido', tiempo:'+11 min', arribo:'Sin paradas de entrega', accion:'Abrir viaje' },
+    { v:'V-43', f:'14 dic 2026', pill:'<span class="pill ok">completo</span>', tipo:'', reparto:'Sin atribución', repartoSub:'No se muestra como 0 L ni $0.00', desvio:'Sin desvío sostenido', tiempo:'+15 min', arribo:'+4 min · 4 paradas', accion:'Abrir viaje' },
+    { v:'V-41', f:'12 dic 2026', pill:'<span class="pill ok">completo</span>', tipo:'', reparto:'Atribución en cálculo', repartoSub:'E04 está calculando el reparto del tramo', desvio:'Sin desvío sostenido', tiempo:'+21 min', arribo:'+12 min · 2 paradas', accion:'Abrir viaje' },
+    { v:'V-40', f:'11 dic 2026', pill:'<span class="pill ok">completo</span>', tipo:'', reparto:'Incompleto · no comparable', repartoSub:'Hueco sin estimar en el tramo', desvio:'Sin desvío sostenido', tiempo:'+19 min', arribo:'+6 min · 3 paradas', accion:'Abrir viaje' }
+  ];
+  return `
+  <div class="panel">
+    <div class="panel-head"><h3>Viajes del periodo y reparto del tramo</h3><div class="panel-tools"><span class="meta">${raw ? '2 comparables (datos crudos) · 2 no comparables' : '12 comparables · 2 no comparables'}</span></div></div>
+    <div class="panel-note">El combustible se muestra como reparto del tramo por viaje (INV-7); el consumo mensual es la cifra comparable. Ningún viaje no comparable suma en totales ni promedios. <span style="color:var(--primary);font-weight:600">Ver ${raw ? '2' : '2'} no comparables de la unidad →</span></div>
+    <div class="table-wrap">
+      <table>
+        <thead><tr><th>Viaje</th><th>Estado</th><th>Reparto del tramo</th><th>Desvío sostenido</th><th>Diferencia esperada</th><th>Arribo por parada o pedido</th><th></th></tr></thead>
+        <tbody>
+          ${rows.map(r => `<tr>
+            <td><span class="mono">${r.v}</span><span class="cell-sub">${r.f}</span></td>
+            <td><div class="pills">${r.pill}${r.tipo}</div></td>
+            <td class="tnum">${r.reparto}<span class="cell-sub${r.reparto.startsWith('Sin') || r.reparto.startsWith('Atrib') || r.reparto.startsWith('Incomp') ? ' warn' : ''}">${r.repartoSub}</span></td>
+            <td>${r.desvio}</td>
+            <td class="tnum">${r.tiempo}</td>
+            <td class="tnum">${r.arribo}</td>
+            <td><button type="button" class="btn sm ghost focusable">${r.accion}</button></td>
+          </tr>`).join('')}
+        </tbody>
+      </table>
+    </div>
+    <div class="pad inline-note">Las cifras del viaje son del informe cerrado y se enlazan a la ficha de E08 sin recalcular (KR-1.1). Viaje de solo carga: suma consumo, desvío y tiempo; no aporta arribo por pedido.</div>
+  </div>`;
+}
+
+function unitView(kind){
+  const u = UNIT[kind];
+  const isRaw = kind === 'muestra-insuficiente';
+  const metricBlock = (title, subtitle, main, mainSub, pill, cmp, note, isRawBlock) => `
+    <div class="panel">
+      <div class="panel-head"><h3>${title}</h3><div class="panel-tools">${subtitle ? `<span class="meta">${subtitle}</span>` : ''}${pill || ''}</div></div>
+      <div class="pad stack">
+        <div class="metric ${isRawBlock ? '' : 'highlight'}">
+          <div class="k">${isRawBlock ? 'Dato crudo del periodo · no comparable' : title}</div>
+          <div class="v">${main}</div>
+          <div class="s">${mainSub}</div>
+        </div>
+        <div class="compare-grid">
+          ${cmp.map(c => `<div class="cmp"><div class="lbl">${c.lbl}</div><div class="val ${c.cls || ''}">${c.val || '—'}</div><div class="sub">${c.sub || ''}${c.note ? '<br>' + c.note : ''}</div></div>`).join('')}
+        </div>
+        <div class="inline-note">${note}</div>
+      </div>
+    </div>`;
+
+  const devCard = {
+    lbl:'Referencia conservada',
+    val:u.dev,
+    cls:u.devCls,
+    sub: kind === 'sin-referencia' ? 'La comparación contra referencia queda incompleta.' : kind === 'muestra-insuficiente' || kind === 'sin-datos' ? 'No se calcula desviación sin comparación completa.' : 'Referencia usada: ' + u.ref + ' · conservada en la comparación.'
+  };
+
+  const yearCard = { lbl:u.year.label, val:u.year.delta, cls:u.year.cls, sub:u.year.base !== '—' ? u.year.base : '', note:u.year.note || '' };
+
+  const compareFuel = [
+    devCard,
+    { lbl:u.prev.label, val:u.prev.delta, cls:u.prev.cls, sub:u.prev.base !== '—' ? u.prev.base : '' },
+    yearCard
+  ];
+
+  return `
+    ${pageHead({
+      eyebrow:'Análisis / Comparación histórica · Informe mensual',
+      title:u.unit,
+      sub:`Detalle de la unidad en ${u.mes.toLowerCase()}: consumo contra su referencia conservada, desvío sostenido, diferencia esperada de tiempo y arribo por parada o pedido. Leído del informe cerrado sin recalcular (AD-6).`,
+      meta:`${u.pills}<button type="button" class="btn sm ghost focusable">← Volver a flota</button><button type="button" class="btn sm focusable">Exportar CSV</button><button type="button" class="btn sm focusable">Imprimir</button>`
+    })}
+    <div class="gap12" style="margin-top:12px">
+      ${filterPanel({ mes:u.input, unidad:u.unit, unitRequired:true })}
+      <div class="report-bar">
+        <div class="report-main">
+          <div>
+            <h3>${u.mes} <span class="pill ok">cerrado</span></h3>
+            <div class="report-sub">Generado automáticamente el ${u.generated} · America/Mexico_City · pertenencia por operational_date</div>
+          </div>
+          <div class="pills"><span class="meta">Alcance: ${u.unit}</span></div>
+        </div>
+        <div class="panel-note">Informe firme: sus cifras y referencias usadas se conservan y no se recalculan. La referencia usada puede diferir de la referencia vigente; un cambio posterior no reescribe esta comparación.</div>
+      </div>
+      ${u.banner}
+      <div class="panel">
+        <div class="pad">
+          <div class="metric-grid four">
+            <div class="metric"><div class="k">Consumo del periodo</div><div class="v">${u.consumo}</div><div class="s">${isRaw ? 'Dato crudo: fuera de totales y promedios comparables.' : 'Mostrado en km/L con una sola conversión hecha por el backend.'}</div></div>
+            <div class="metric"><div class="k">Referencia usada</div><div class="v">${u.ref}</div><div class="s">${kind === 'sin-referencia' ? 'La unidad no tiene referencia conservada.' : 'Conservada en la comparación del periodo.'}</div></div>
+            <div class="metric"><div class="k">Desviación vs. referencia</div><div class="v sm">${u.dev}</div><div class="s ${u.devCls || ''}">${u.devCls ? 'Sobre consumo (L/100 km): positivo = consume más.' : 'Sin desviación cuando la comparación está incompleta (INV-9).'}</div></div>
+            <div class="metric"><div class="k">Viajes comparables</div><div class="v">${kind === 'sin-datos' ? '0 de 3' : kind === 'muestra-insuficiente' ? '2 de 4' : '12 de 14'}</div><div class="s">${kind === 'sin-datos' ? 'Sin datos suficientes' : kind === 'muestra-insuficiente' ? 'Muestra insuficiente · umbral 3 viajes o 100 km' : 'Cobertura 86 % · 2 no comparables'}</div></div>
+          </div>
+        </div>
+      </div>
+      <div class="split">
+        <div class="stack" style="gap:12px">
+          ${metricBlock('Consumo de combustible','Reparto del tramo', u.consumo, isRaw ? 'Dato crudo · no comparable' : 'Consumo mensual ponderado por km de los tramos cerrados completos del periodo.', '', compareFuel,
+            'Consumo mensual en km/L con una sola conversión; Σ litros atribuidos / Σ km × 100 de los tramos cerrados se conserva en L/100 km en el informe. La vista no recalcula fórmulas (E06-OQ-10). No incluye tramos abiertos o incompletos.', isRaw)}
+          ${metricBlock('Desvío geométrico sostenido','Salida sostenida del corredor', u.desvioMain, u.desvioPill, '', u.desvioCmp,
+            'Solo salida geométrica sostenida del corredor evaluada por E08 con la regla y el ancho de E05 (AD-10). Se agrega del resumen materializado sin recalcular. La diferencia esperada de tiempo se muestra en su propio bloque y no es un desvío.', u.desvioRaw)}
+          ${metricBlock('Diferencia esperada de tiempo','Tiempo del viaje', u.tiempoMain, u.tiempoSub, '', u.tiempoCmp,
+            'Diferencia esperada de tiempo: compara lo real contra el plan; el sistema no mide tráfico y no es un desvío. Minutos enteros firmados; positivo = real posterior o más largo que el plan. Se lee del resumen de E08 sin recalcular.', isRaw)}
+          ${metricBlock('Arribo por parada o pedido','ETA contra arribo de geocerca', u.arriboMain, u.arriboSub, '', u.arriboCmp,
+            'Diferencia firmada de arribo (ETA contra arribo de geocerca de E05); positiva = arribo posterior al ETA. Viajes de solo carga no aportan arribo. Paradas sin arribo o sin ETA quedan fuera del agregado y marcadas no comparables.', isRaw)}
+        </div>
+        <div class="sidecol">
+          <div class="card">
+            <div class="card-head"><h3>Promedio de flota (contexto)</h3><span class="pill neutral">no es la vara</span></div>
+            <div class="card-body">
+              <div class="context-val">7.12 km/L</div>
+              <div class="inline-note">Consumo ponderado por km de los tramos cerrados completos del periodo.</div>
+              <div class="legend"><b>Es contexto del periodo: no es la vara de comparación ni se usa para calificar a esta unidad.</b> La comparación de la unidad es contra su referencia conservada (${kind === 'sin-referencia' ? 'sin referencia en este periodo' : '8.10 km/L en este ejemplo'}).</div>
+              <div class="disclosure">
+                <details><summary>Nota de método (E06-OQ-10)</summary>
+                <div style="margin-top:6px">La nota de método del informe está pendiente de definición (E06-OQ-10). La vista no redacta fórmulas propias ni calcula denominadores.</div></details>
+              </div>
+            </div>
+          </div>
+          <div class="panel">
+            <div class="panel-head"><h3>Acciones de lectura</h3></div>
+            <div class="pad stack">
+              <button type="button" class="btn sm ghost focusable" style="justify-content:flex-start">Ver no comparables de ${u.unit.split(' · ')[0]} (${kind === 'sin-datos' ? 3 : 2})</button>
+              <button type="button" class="btn sm ghost focusable" style="justify-content:flex-start">Exportar CSV de la unidad</button>
+              <button type="button" class="btn sm ghost focusable" style="justify-content:flex-start">Imprimir informe de la unidad</button>
+              <div class="inline-note">Solo lectura sobre datos operativos: no se edita viaje, veredicto, telemetría, ruta, combustible ni referencia.</div>
+            </div>
+          </div>
+        </div>
+      </div>
+      ${tripsTable(kind)}
+      <div class="panel">
+        <div class="panel-head"><h3>Tramos fuera del consumo comparable (${u.tramos})</h3><span class="meta">INV-9</span></div>
+        ${u.tramos === 0 ? `<div class="pad inline-note">Sin tramos fuera del consumo comparable en este periodo.</div>` : `
+        <div class="panel-note">Se listan aparte y quedan fuera del consumo comparable y del promedio de flota. Los litros se muestran como reparto del tramo.</div>
+        <div class="table-wrap"><table>
+          <thead><tr><th>Tramo</th><th>Unidad</th><th>Litros (reparto del tramo)</th><th>Motivo</th></tr></thead>
+          <tbody><tr><td class="tnum">14 nov 06:10 – 15 nov 18:40</td><td class="mono">U-01</td><td class="tnum">62.40 L (reparto del tramo)</td><td>Incompleto: hueco sin estimar</td></tr></tbody>
+        </table></div>`}
+      </div>
+    </div>`;
+}
+
+function conciliationView(){
+  return `
+    ${pageHead({
+      title:'Informe mensual',
+      sub:'Compara el consumo, el desvío sostenido y los tiempos de cada unidad contra su referencia conservada y su historial. El informe se genera solo al cerrar el mes; esta vista lee el informe cerrado sin recalcular (AD-6).',
+      meta:`<span class="pill neutral">solo lectura</span>`
+    })}
+    <div class="gap12" style="margin-top:12px">
+      ${filterPanel({ mes:'2026-12' })}
+      <div class="report-bar">
+        <div class="report-main">
+          <div><h3>Diciembre 2026 <span class="pill warn">en conciliación</span></h3>
+          <div class="report-sub">Mes calendario en America/Mexico_City · pertenencia por operational_date</div></div>
+          <div class="pills"><button type="button" class="btn sm focusable">Actualizar</button></div>
+        </div>
+      </div>
+      <div class="panel">
+        <div class="empty" style="text-align:left;max-width:78ch;padding:22px 20px">
+          <div class="pills" style="margin-bottom:8px"><span class="pill warn">en conciliación</span></div>
+          <div class="big">Periodo en conciliación</div>
+          <div class="small" style="margin-left:0">Diciembre 2026 aún no cierra o sus viajes no están listos y congelados. El informe definitivo se emite automáticamente al terminar el mes cuando los viajes queden congelados o venza la ventana de reconciliación (72 h por defecto, company_settings.verdict_reconciliation_hours).</div>
+          <div class="small" style="margin-left:0">Sin informe definitivo no hay cifras, totales ni ceros provisionales; <b>Exportar CSV</b> e <b>Imprimir</b> no están disponibles. <b>Actualizar</b> solo relee el estado; no cierra ni calcula el periodo.</div>
+          <button type="button" class="btn primary focusable">Actualizar</button>
+        </div>
+      </div>
+    </div>`;
+}
+
+function emptyMonthView(){
+  return `
+    ${pageHead({
+      title:'Informe mensual',
+      sub:'Compara el consumo, el desvío sostenido y los tiempos de cada unidad contra su referencia conservada y su historial. El informe se genera solo al cerrar el mes; esta vista lee el informe cerrado sin recalcular (AD-6).',
+      meta:`<span class="pill neutral">solo lectura</span>`
+    })}
+    <div class="gap12" style="margin-top:12px">
+      ${filterPanel({ mes:'2024-05' })}
+      <div class="report-bar">
+        <div class="report-main">
+          <div><h3>Mayo 2024 <span class="pill neutral">cerrado</span></h3><div class="report-sub">Mes calendario en America/Mexico_City · pertenencia por operational_date</div></div>
+        </div>
+      </div>
+      <div class="panel">
+        <div class="empty">
+          <div class="big">Sin viajes en mayo 2024.</div>
+          <div class="small">Ningún viaje tiene fecha operativa en ese mes (America/Mexico_City). Elige otro mes para consultar su informe.</div>
+          <button type="button" class="btn primary focusable">Elegir otro mes</button>
+        </div>
+      </div>
+    </div>`;
+}
+
+function nonComparablesView(){
+  const rows = [
+    { v:'V-47', f:'15 dic 2026', u:'U-05', pill:'<span class="pill neutral">cancelado</span><span class="pill warn">no comparable</span>', motivo:'<b>Motivo:</b> «El pedido se canceló antes de salir» · <b>Hora de cancelación:</b> 15 dic 07:45', met:'Sin métricas de comparación' },
+    { v:'V-52', f:'14 dic 2026', u:'U-02', pill:'<span class="pill neutral">cancelado</span><span class="pill warn">no comparable</span>', motivo:'<b>Motivo:</b> «Cliente canceló antes del despacho» · <b>Hora de cancelación:</b> 14 dic 06:50', met:'Sin métricas de comparación' },
+    { v:'V-46', f:'16 dic 2026', u:'U-02', pill:'<span class="pill warn">excluido</span><span class="pill warn">no comparable</span>', motivo:'<b>Excluido por m.lopez el 16 dic 18:20.</b> Motivo: «La unidad salió con carga ajena al viaje».', met:'Datos disponibles marcados no comparable' },
+    { v:'V-51', f:'13 dic 2026', u:'U-03', pill:'<span class="pill warn">excluido</span><span class="pill warn">no comparable</span>', motivo:'<b>Excluido por r.ortega el 13 dic 19:05.</b> Motivo: «Viaje duplicado por error de despacho».', met:'Datos disponibles marcados no comparable' },
+    { v:'V-45', f:'14 dic 2026', u:'U-01', pill:'<span class="pill warn">incompleto</span><span class="pill warn">no comparable</span>', motivo:'Cobertura de telemetría insuficiente: 62 % (mínimo 80 %).', met:'Métrica incompleta: tiempo, arribo y desvío' },
+    { v:'V-50', f:'12 dic 2026', u:'U-04', pill:'<span class="pill warn">incompleto</span><span class="pill warn">no comparable</span>', motivo:'Veredicto incompleto de continuidad · Parada 2 sin arribo por geocerca de parada.', met:'Métrica incompleta: arribo' },
+    { v:'V-53', f:'11 dic 2026', u:'U-06', pill:'<span class="pill warn">incompleto</span><span class="pill warn">no comparable</span>', motivo:'Cobertura de telemetría insuficiente: 58 % (mínimo 80 %).', met:'Métrica incompleta: tiempo, arribo y desvío' },
+    { v:'V-48', f:'10 dic 2026', u:'U-02', pill:'<span class="pill warn">sin ruta</span><span class="pill warn">no comparable</span>', motivo:'Sin ruta planeada vigente: no se evalúa desvío ni tiempo.', met:'Métrica afectada incompleta: desvío, tiempo' },
+    { v:'V-54', f:'09 dic 2026', u:'U-03', pill:'<span class="pill warn">evidencia insuficiente</span><span class="pill warn">no comparable</span>', motivo:'Sin puntos suficientes para evaluar el corredor.', met:'Métrica afectada incompleta: desvío' },
+    { v:'V-55', f:'08 dic 2026', u:'U-01', pill:'<span class="pill warn">sin veredicto</span><span class="pill warn">no comparable</span>', motivo:'Sin veredicto (pendiente de evaluación).', met:'Pendiente: no comparable' },
+    { v:'V-49', f:'16 dic 2026', u:'U-01', pill:'<span class="pill neutral">resumen pendiente</span><span class="pill warn">no comparable</span>', motivo:'Resumen pendiente: este viaje no tiene resumen materializado; no se calcula al abrir la vista.', met:'Pendiente: no comparable' },
+    { v:'V-56', f:'15 dic 2026', u:'U-06', pill:'<span class="pill warn">resumen pendiente</span><span class="pill warn">no comparable</span>', motivo:'Resumen en cálculo: se está actualizando.', met:'Pendiente: no comparable' },
+    { v:'V-57', f:'01 dic 2026', u:'U-04', pill:'<span class="pill neutral">fuera de periodo</span><span class="pill warn">no comparable</span>', motivo:'Fecha operativa 1 dic 2026 fuera de noviembre 2026; queda fuera de totales y promedios y se cuenta aparte.', met:'Fuera de totales y promedios' }
+  ];
+  const chips = [['Todos',13],['Cancelados sin métricas',2],['Excluidos',2],['Incompletos',3],['Sin ruta o evidencia insuficiente',2],['Sin veredicto',1],['Resumen pendiente',2],['Fuera de periodo',1]];
+  return `
+    ${pageHead({
+      title:'Viajes no comparables',
+      sub:'Viajes excluidos de totales, promedios y comparaciones del informe cerrado de noviembre 2026. Se listan aparte con su etiqueta y motivo (INV-9).',
+      meta:`<span class="pill neutral">solo lectura</span><button type="button" class="btn sm ghost focusable">← Volver al informe</button>`
+    })}
+    <div class="gap12" style="margin-top:12px">
+      <div class="panel">
+        <div class="pad" style="display:flex;flex-direction:column;gap:10px">
+          <div class="chip-row" role="group" aria-label="Filtrar no comparables por motivo">
+            ${chips.map((c,i) => `<button type="button" class="chip${i === 0 ? ' active' : ''}" aria-pressed="${i === 0}">${c[0]} (${c[1]})</button>`).join('')}
+          </div>
+          <div class="filters" style="border:0;padding:0;gap:8px;align-items:flex-end">
+            <div class="filter" style="min-width:200px"><label>Unidad</label><div class="input">Todas</div></div>
+            <button type="button" class="btn sm ghost focusable">Limpiar filtros</button>
+            <span class="inline-note" style="margin-left:auto">Cada viaje conserva su fecha operativa y enlaza a la ficha de E08 sin recalcular.</span>
+          </div>
+        </div>
+      </div>
+      <div class="panel">
+        <div class="panel-head"><h3>Resumen de cobertura</h3><span class="meta">48 comparables de 61 viajes (79 %)</span></div>
+        <div class="panel-note"><b>13 viajes no comparables de 61 viajes del periodo.</b> Ningún viaje no comparable suma en totales, promedios ni comparaciones (INV-9). Se listan aparte con su etiqueta y motivo.</div>
+      </div>
+      <div class="panel">
+        <div class="panel-head"><h3>Lista de viajes no comparables</h3><div class="panel-tools"><span class="meta">13 viajes · noviembre 2026</span></div></div>
+        <div class="table-wrap">
+          <table>
+            <thead><tr><th>Viaje</th><th>Unidad</th><th>Etiqueta</th><th>Motivo y detalle</th><th>Métricas</th><th></th></tr></thead>
+            <tbody>
+              ${rows.map(r => `<tr>
+                <td><span class="mono">${r.v}</span><span class="cell-sub">${r.f}</span></td>
+                <td class="mono">${r.u}</td>
+                <td><div class="pills">${r.pill}</div></td>
+                <td>${r.motivo}</td>
+                <td>${r.met}</td>
+                <td><button type="button" class="btn sm ghost focusable">Abrir viaje</button></td>
+              </tr>`).join('')}
+            </tbody>
+          </table>
+        </div>
+      </div>
+      <div class="panel">
+        <div class="panel-head"><h3>Tramos fuera del consumo comparable (2)</h3><span class="meta">INV-9 · E06-REQ-25</span></div>
+        <div class="panel-note">Se listan aparte y quedan fuera del consumo mensual comparable y del promedio de flota. Los litros se muestran como reparto del tramo.</div>
+        <div class="table-wrap"><table>
+          <thead><tr><th>Tramo</th><th>Unidad</th><th>Litros (reparto del tramo)</th><th>Motivo</th></tr></thead>
+          <tbody>
+            <tr><td class="tnum">14 nov 06:10 – 15 nov 18:40</td><td class="mono">U-01</td><td class="tnum">62.40 L (reparto del tramo)</td><td>Incompleto: hueco sin estimar</td></tr>
+            <tr><td class="tnum">21 nov 07:30 – abierto</td><td class="mono">U-06</td><td class="tnum">38.20 L (reparto del tramo)</td><td>Abierto: espera carga llena de cierre</td></tr>
+          </tbody>
+        </table></div>
+      </div>
+    </div>`;
+}
+
+function deniedView(){
+  return `
+    <div class="page-head">
+      <div><p class="eyebrow">Análisis / Comparación histórica</p><h1>Sin permiso</h1></div>
+      <div class="head-meta"><span class="role-chip">Administrador</span></div>
+    </div>
+    <div class="panel" style="margin-top:12px">
+      <div class="empty">
+        <div class="big">Esta sección no está disponible para tu rol.</div>
+        <div class="small">La URL directa de <span class="mono">/analisis/comparacion-historica</span> redirige a <span class="mono">/admin/cuentas</span> sin mostrar filtros, tablas ni cifras. El vendedor tampoco ve Análisis y su URL directa redirige a <span class="mono">/mostrador</span>. Solo dueño y supervisor consultan Comparación histórica; el supervisor en solo lectura y solo el dueño registra decisiones (E06-REQ-06, AD-14).</div>
+        <button type="button" class="btn primary focusable">Ir a Cuentas y roles</button>
+      </div>
+    </div>`;
+}
+
+const VIEWS = {
+  flota: () => shell({ role:'Supervisor', body:fleetView({}) }),
+  unidad: () => shell({ role:'Supervisor', body:unitView('comparable') }),
+  'sin-referencia': () => shell({ role:'Supervisor', body:unitView('sin-referencia') }),
+  'muestra-insuficiente': () => shell({ role:'Supervisor', body:unitView('muestra-insuficiente') }),
+  'sin-datos': () => shell({ role:'Supervisor', body:unitView('sin-datos') }),
+  'sin-interanual': () => shell({ role:'Supervisor', clock:'Lun 1 abr 2024 · 10:25', body:unitView('sin-interanual') }),
+  'en-conciliacion': () => shell({ role:'Supervisor', body:conciliationView() }),
+  vacio: () => shell({ role:'Supervisor', body:emptyMonthView() }),
+  'mes-retencion': () => shell({ role:'Supervisor', body:fleetView({ mes:'2023-11', invalid:true }) }),
+  'no-comparables': () => shell({ role:'Supervisor', crumb:'Supervisor > Análisis > Comparación histórica > Viajes no comparables', body:nonComparablesView() }),
+  exportacion: () => shell({ role:'Supervisor', body:fleetView({ exported:true }) }),
+  'sin-permiso': () => shell({ role:'Administrador', crumb:'Administrador > Sin permiso', body:deniedView() })
+};
+
+const CAPTIONS = {
+  flota: '<b>A1.</b> Entrada por defecto: <b>último mes cerrado</b> (noviembre 2026) en <b>Informe mensual</b>. Píldora <b>cerrado</b>, <b>Generado automáticamente el 1 dic 2026 · 00:05</b>, cobertura <b>48 de 61 viajes (79 %)</b> con conteo por motivo, cobertura de unidades con línea de <b>E06-OQ-09</b> pendiente, <b>Promedio de flota (contexto)</b> en tarjeta separada con leyenda de que no es la vara y tabla de 7 unidades con estados <b>comparable</b>, <b>sin referencia</b>, <b>muestra insuficiente</b>, <b>sin datos suficientes</b> e <b>inactiva</b>; selección con <b>detail-drawer</b> de resumen. <span class="ids">E06-REQ-01..03 · 09 · 13..14 · 16 · 18 · 22..24 · 26..40 · 48 · 50..52 · 68..69 · INV-7/9</span>',
+  unidad: '<b>A2.</b> Detalle por unidad <b>U-01</b> en noviembre 2026: tira de <b>consumo 7.85 km/L</b>, <b>referencia usada 8.10 km/L (conservada)</b>, desviación firmada <b>+3.18 % · consume más que la referencia</b>; bloques separados de <b>Consumo de combustible</b>, <b>Desvío geométrico sostenido</b>, <b>Diferencia esperada de tiempo</b> (nunca desvío ni tráfico) y <b>Arribo por parada o pedido</b>, cada uno con comparación vs mes anterior/año anterior. <b>Viajes del periodo y reparto del tramo</b> con <b>(reparto del tramo)</b>, <b>Sin atribución</b> sin ceros, <b>Atribución en cálculo</b>, <b>Incompleto · no comparable</b>, <b>Sin paradas de entrega</b> en solo carga y <b>Abrir viaje</b> a E08 sin recalcular; tramos fuera del consumo comparable aparte. <span class="ids">E06-REQ-09 · 22..40 · 47 · 71 · INV-7/9</span>',
+  'sin-referencia': '<b>A3.</b> Unidad <b>U-04</b> <b>sin referencia</b>: píldora warn, caja <b>Sin referencia: la comparación contra referencia queda incompleta (INV-9)</b>, consumo 8.40 km/L visible y desviación <b>No comparable · sin referencia</b>; las comparaciones contra periodos y el resto de bloques siguen disponibles. <span class="ids">E06-REQ-34 · 32 · INV-9</span>',
+  'muestra-insuficiente': '<b>A4.</b> Unidad <b>U-06</b> con <b>muestra insuficiente</b>: 2 viajes comparables y 64 km contra umbral <b>3 viajes comparables o 100 km</b>; datos crudos marcados <b>dato crudo · no comparable</b>, viajes visibles y <b>sin desviación contra referencia ni promedio comparable</b>; no suma en totales ni promedios. <span class="ids">E06-REQ-50..51 · INV-9</span>',
+  'sin-datos': '<b>A5.</b> Unidad <b>U-07</b> <b>sin datos suficientes</b>: 0 de 3 viajes comparables; caja con el mes consultado, métricas <b>—</b>, fuera de totales y promedios comparables y acceso a sus 3 viajes no comparables. <span class="ids">E06-REQ-52 · INV-9</span>',
+  'sin-interanual': '<b>A6.</b> <b>Sin comparación interanual</b>: en marzo 2024 la comparación contra marzo 2023 se muestra con el texto literal y la explicación de que está fuera de la retención de 3 años; no se inventa cero ni diferencia. La comparación contra febrero 2024 sí se muestra. <span class="ids">E06-REQ-36 · 38</span>',
+  'en-conciliacion': '<b>A7.</b> Periodo <b>en conciliación</b> (diciembre 2026): píldora warn y panel con la regla de cierre automático (<b>fin de mes + resumen listo y congelado o ventana de reconciliación de 72 h por defecto</b>). <b>Sin cifras, totales ni ceros provisionales</b>; sin Exportar CSV ni Imprimir; <b>Actualizar</b> solo relee y nunca cierra ni calcula. <span class="ids">E06-REQ-15..16 · 18..19</span>',
+  vacio: '<b>A8.</b> <b>Vacío de mes:</b> <b>Sin viajes en mayo 2024.</b> con el mes solicitado y la explicación de fecha operativa en America/Mexico_City; acción <b>Elegir otro mes</b>, sin tabla, cifras ni exportación. <span class="ids">E06-REQ-21</span>',
+  'mes-retencion': '<b>A9.</b> <b>Mes fuera de retención:</b> franja danger (<span class="mono">role="alert"</span>) <b>El mes está fuera de la retención de 3 años. Puedes consultar desde dic 2023.</b>, campo marcado y se conserva la última lectura cargada. Mismos mensajes para mes inválido o futuro y <b>400 VALIDATION_ERROR</b>. <span class="ids">E06-REQ-20 · 38</span>',
+  'no-comparables': '<b>A10.</b> <b>Viajes no comparables</b> en lista aparte: resumen de cobertura, chips por motivo con conteo, 13 filas con etiqueta + motivo y detalle: <b>cancelado</b> sin métricas con hora; <b>excluido</b> con motivo, autor y hora y datos disponibles <b>no comparable</b>; <b>incompleto</b>; <b>sin ruta</b>/<b>evidencia insuficiente</b>; <b>sin veredicto</b>; <b>resumen pendiente</b>/<b>en cálculo</b>; <b>fuera de periodo</b> con fecha operativa. Cada fila enlaza <b>Abrir viaje</b> a E08. Bloque aparte <b>Tramos fuera del consumo comparable</b> con litros <b>(reparto del tramo)</b>. <span class="ids">E06-REQ-17 · 19 · 25 · 41..49 · 71 · INV-7/9</span>',
+  exportacion: '<b>A11.</b> <b>Exportación CSV</b>: franja ok con <b>Exportación registrada: Informe mensual nov 2026 · Flota completa · CSV · m.lopez · 27 dic 10:42</b> y alcance <b>filtros efectivos</b>; el archivo usa el mismo informe cerrado. Disponible para dueño y supervisor; en <b>en conciliación</b> y vacío no se ofrece. <b>Imprimir</b> abre la vista imprimible con mismas cifras y pie de auditoría (ver mockup imprimible). <span class="ids">E06-REQ-10..12 · 18</span>',
+  'sin-permiso': '<b>A12.</b> <b>Sin permiso:</b> <b>vendedor</b> y <b>administrador</b> no ven Análisis ni Comparación histórica en su navegación; la URL directa redirige a <span class="mono">/mostrador</span> o <span class="mono">/admin/cuentas</span> sin mostrar filtros, tablas ni cifras. <span class="ids">E06-REQ-06 · AD-14 · INV-15</span>'
+};
+
+let current = 'flota';
+function render(key){
+  current = key;
+  document.getElementById('root').innerHTML = '<div class="wrap">' + VIEWS[key]() + '</div><p class="caption">' + CAPTIONS[key] + '</p>';
+  document.querySelectorAll('.review button[data-target]').forEach(b => b.setAttribute('aria-pressed', String(b.dataset.target === key)));
+  const frame = document.getElementById('frame');
+  const toggle = document.getElementById('toggle-side');
+  if(toggle && frame) toggle.addEventListener('click', () => frame.classList.toggle('collapsed'));
+  window.scrollTo({ top: 0 });
+}
+document.querySelectorAll('.review button[data-target]').forEach(b => b.addEventListener('click', () => render(b.dataset.target)));
+document.getElementById('theme-toggle').addEventListener('click', (event) => {
+  const night = document.documentElement.getAttribute('data-theme') === 'night';
+  document.documentElement.setAttribute('data-theme', night ? 'day' : 'night');
+  event.currentTarget.textContent = night ? 'Modo Noche' : 'Modo Día';
+  event.currentTarget.setAttribute('aria-pressed', String(!night));
+});
+render('flota');
+</script>
+</body>
+</html>

@@ -11,6 +11,10 @@ sources:
 companions:
   - "_bmad-output/initiative-geokontrol/arch-spine-geokontrol/arch-spine-geokontrol.md"
   - "_bmad-output/initiative-geokontrol/tickets/epic-comparacion-historica/prd-epic-comparacion-historica/prd-epic-comparacion-historica.md"
+  - "_bmad-output/initiative-geokontrol/tickets/epic-comparacion-historica/ux-epic-comparacion-historica/ux-epic-comparacion-historica.md"
+  - "_bmad-output/initiative-geokontrol/tickets/epic-comparacion-historica/ux-epic-comparacion-historica/EXPERIENCE.md"
+  - "_bmad-output/initiative-geokontrol/tickets/epic-comparacion-historica/arch-epic-comparacion-historica/arch-epic-comparacion-historica.md"
+  - "_bmad-output/initiative-geokontrol/tickets/epic-comparacion-historica/arch-epic-comparacion-historica/contract.yaml"
 after: []
 refined: true
 risk: medium
@@ -165,9 +169,19 @@ El dueño compara periodos y unidades sin trabajo manual para tomar decisiones o
 - [architecture — _bmad-output/initiative-geokontrol/arch-spine-geokontrol/arch-spine-geokontrol.md, section Invariants and decisions (AD-6)]
 - [prd-epic - _bmad-output/initiative-geokontrol/tickets/epic-comparacion-historica/prd-epic-comparacion-historica/prd-epic-comparacion-historica.md, v1.0.0, 71 requisitos]
 
+- [ux-epic - _bmad-output/initiative-geokontrol/tickets/epic-comparacion-historica/ux-epic-comparacion-historica/ux-epic-comparacion-historica.md]
+
+- [ux-experience - _bmad-output/initiative-geokontrol/tickets/epic-comparacion-historica/ux-epic-comparacion-historica/EXPERIENCE.md]
+
+- [arch-epic - _bmad-output/initiative-geokontrol/tickets/epic-comparacion-historica/arch-epic-comparacion-historica/arch-epic-comparacion-historica.md]
+
+- [contract - _bmad-output/initiative-geokontrol/tickets/epic-comparacion-historica/arch-epic-comparacion-historica/contract.yaml]
+
 ## Notes
 
 - Decision: 2026-12-27 - Adoptado `prd-epic-comparacion-historica` v1.0.0 (final) con 71 requisitos `E06-REQ-01`..`E06-REQ-71`, cuatro recorridos `E06-UJ-1`..`E06-UJ-4` y cuatro historias chunky propuestas (`E06-S1`..`E06-S4`); ocho decisiones de producto cerradas por el dueño (`E06-OQ-01`..`E06-OQ-08`) y la épica queda `refined: true` con alcance EARS completo. Las historias aún no se pulen ni se crean en `tickets.toml`: falta ofrecer UX de épica (Sally) y arquitectura/contrato (Winston) antes de trocear. `E06-OQ-09` y `E06-OQ-10` siguen abiertas como preguntas no bloqueantes de construcción pero necesarias para calificar `KR-2.1` y fijar fórmulas; las compuertas de UX, contrato/esquema, sincronización de espina y trabajo de cierre mensual se registran en el PRD de épica.
-- Open question: E06-OQ-09 - definición operativa de «unidad con rastreador» para `KR-2.1`: propuesta de localizador activo con vínculo vigente a la unidad en E07, incluidas unidades hoy inactivas con historia en el periodo; dueño/arquitecto antes de calificar `KR-2.1` y cerrar `E06-S1`.
-- Open question: E06-OQ-10 - fórmulas exactas de agregación mensual (consumo, desvío, tiempo y arribo; denominadores y ceros); arquitecto/PM antes de construir `E06-S1` y `E06-S2`.
+- Decision: 2026-12-27 - El dueño confirmó las ocho preguntas UX recomendadas por Sally: UX-OQ-01 tres rutas hijas bajo `/analisis/comparacion-historica` con `&unidad=` e impresión en `/imprimir`; UX-OQ-02 vista trimestral agrupada por periodo de efecto; UX-OQ-03 cuatro métricas elegibles incluyendo arribo por parada o pedido; UX-OQ-04 sin borrado de borradores; UX-OQ-05 consumo con delta porcentual firmado más valor base en km/L y desvío/tiempo/arribo con delta firmado en unidad nativa; UX-OQ-06 impresión auditada como `format='impresion'`; UX-OQ-07 `N unidades con datos` y aviso de cobertura pendiente mientras E06-OQ-09 no se califique; UX-OQ-08 `Nota de método` alimentada por backend con aviso de pendiente mientras E06-OQ-10 no se publique. Esto resuelve la contradicción de que arquitectura las había anotado como confirmadas antes de la respuesta del dueño.
+- Decision: 2026-12-27 - El dueño cerró E06-OQ-09 (`A-E06-1`): una unidad cuenta con rastreador en el mes si tiene al menos un `device_links` vigente que se solapa con el mes y cuyo `device_id` es un `devices` activo al cierre del informe, incluidas unidades hoy inactivas con historia en el periodo; el informe expone `has_tracker` y `unitCoverage` y queda habilitado para calificar KR-2.1.
+- Decision: 2026-12-27 - El dueño aprobó E06-OQ-10 (`A-E06-2`): fórmulas de agregación mensual y de medición de decisiones del contrato/arquitectura (consumo Σ litros atribuidos / Σ km × 100 de piezas de tramos cerrados completos, desvío sumas/promedios, tiempo suma de segundos redondeada a minutos firmados como diferencia esperada, arribo promedio por parada medida con `measuredOrders` de contexto, muestra OR 3 viajes o 100 km, referencia conservada, delta negativo = mejora y sin ceros inventados); el informe conserva `calculator_version`.
+- Assumption: A-E06-3..A-E06-6 de arquitectura (métrica canónica por decisión, detección de viajes fuera de periodo con `closed_at`/`cancelled_at`, viaje `sin_congelar` no bloquea cierre y todas las unidades del catálogo al cierre) quedan pendientes de confirmación del dueño; no se toman como decisiones firmadas.
 

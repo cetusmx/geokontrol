@@ -1,0 +1,746 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Geokontrol - Comparación histórica / Decisiones de gerencia E06</title>
+<style>
+  :root{
+    --surface:#F4F7FA; --card:#FFFFFF; --muted:#E6ECF2;
+    --ink:#0F172A; --ink-muted:#475569;
+    --primary:#0B4F8A; --primary-fg:#FFFFFF;
+    --accent:#0B6E6D; --accent-fg:#FFFFFF;
+    --route-deviation:#DC2626;
+    --border:#CBD5E1; --focus:#0B4F8A;
+    --ok-bg:#D1FAE5; --ok-fg:#065F46;
+    --warn-bg:#FEF3C7; --warn-fg:#78350F;
+    --danger-bg:#FEE2E2; --danger-fg:#991B1B;
+    --shadow:0 1px 0 rgba(15,23,42,.04);
+  }
+  [data-theme="night"]{
+    --surface:#0B121B; --card:#121C29; --muted:#192638;
+    --ink:#E8EEF5; --ink-muted:#9FB0C4;
+    --primary:#5AA9F0; --primary-fg:#091624;
+    --accent:#2EC4B6; --accent-fg:#081C1A;
+    --route-deviation:#F87171;
+    --border:#233246; --focus:#5AA9F0;
+    --ok-bg:#0E2E24; --ok-fg:#6EE7B7;
+    --warn-bg:#2B200B; --warn-fg:#FCD34D;
+    --danger-bg:#321318; --danger-fg:#FCA5A5;
+    --shadow:none;
+  }
+  *{box-sizing:border-box}
+  body{margin:0;background:var(--surface);color:var(--ink);font-family:Inter,system-ui,"Segoe UI",sans-serif;font-size:14px;line-height:1.45}
+  .tnum{font-variant-numeric:tabular-nums}
+  .mono{font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-weight:600;font-size:13px}
+  .muted{color:var(--ink-muted)}
+  button:focus-visible,.focusable:focus-visible,a:focus-visible{outline:2px solid var(--focus);outline-offset:1px;border-radius:8px}
+  .hidden{display:none !important}
+
+  .review{background:#0B121B;color:#D7E2EE;padding:8px 12px;display:flex;flex-wrap:wrap;gap:6px;align-items:center;position:sticky;top:0;z-index:60}
+  .review b{font-size:10.5px;letter-spacing:.08em;text-transform:uppercase;opacity:.7;margin-right:4px}
+  .review button{font:inherit;font-size:12px;cursor:pointer;border:1px solid #2B3A4C;background:#16222F;color:#D7E2EE;border-radius:6px;padding:4px 9px}
+  .review button[aria-pressed="true"]{background:#E8EEF5;color:#0B121B;border-color:#E8EEF5;font-weight:700}
+  .review .spacer{flex:1}
+  .review .theme{border-color:#3B5A78;background:#12222F}
+
+  .wrap{max-width:1480px;margin:0 auto}
+  .app{min-height:100vh;display:flex;flex-direction:column;background:var(--surface);border:1px solid var(--border);border-radius:0 0 12px 12px;overflow:hidden}
+  header.top{height:52px;flex:0 0 52px;display:flex;align-items:center;justify-content:space-between;gap:12px;background:var(--card);border-bottom:1px solid var(--border);padding:0 16px}
+  .top-left{display:flex;align-items:center;gap:10px;min-width:0}
+  .icon-btn{width:32px;height:32px;border:1px solid var(--border);background:var(--card);color:var(--ink);border-radius:8px;cursor:pointer;font-size:12px}
+  .badge{width:26px;height:26px;border-radius:8px;background:var(--primary);color:var(--primary-fg);display:grid;place-items:center;font-weight:800;font-size:13px}
+  .brand{font-weight:700;font-size:15px;letter-spacing:-.01em}
+  .crumb{font-size:12.5px;color:var(--ink-muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .role-chip{background:var(--muted);color:var(--ink);border-radius:999px;padding:2px 10px;font-size:11px;font-weight:700;text-transform:uppercase;letter-spacing:.04em;white-space:nowrap}
+  .top-right{display:flex;align-items:center;gap:12px;font-size:12.5px;color:var(--ink-muted);white-space:nowrap}
+  .top-right b{color:var(--ink);font-family:ui-monospace,Consolas,monospace;font-weight:600}
+
+  .layout{display:flex;flex:1;min-height:0}
+  aside.side{width:205px;flex:0 0 205px;background:var(--card);border-right:1px solid var(--border);padding:14px 10px;display:flex;flex-direction:column;gap:2px;transition:flex-basis .15s ease,width .15s ease,padding .15s ease}
+  .app.collapsed aside.side{width:0;flex-basis:0;padding:0;overflow:hidden;border-right:0}
+  .side h2{margin:8px 0 6px 10px;font-size:11px;text-transform:uppercase;letter-spacing:.04em;color:var(--ink-muted)}
+  .side h2:first-child{margin-top:0}
+  .nav{display:flex;align-items:center;gap:7px;padding:8px 10px;border-radius:8px;font-size:13.5px;font-weight:600;color:var(--ink)}
+  .nav.child{padding-left:20px;font-size:13px}
+  .nav.active{background:var(--muted);color:var(--primary);box-shadow:inset 3px 0 0 var(--primary)}
+  .side-note{margin-top:auto;border:1px solid var(--border);background:var(--surface);border-radius:8px;padding:10px;font-size:11.5px;color:var(--ink-muted);line-height:1.35}
+  main{flex:1;min-width:0;padding:16px 20px 24px}
+
+  .page-head{display:flex;align-items:flex-start;justify-content:space-between;gap:16px;flex-wrap:wrap}
+  .eyebrow{margin:0 0 2px;font-size:11px;font-weight:700;text-transform:uppercase;letter-spacing:.05em;color:var(--ink-muted)}
+  .page-head h1{margin:0;font-size:22px;font-weight:700;letter-spacing:-.02em}
+  .page-head p.sub{margin:3px 0 0;font-size:13px;color:var(--ink-muted);max-width:95ch}
+  .head-meta{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+  .stack{display:flex;flex-direction:column;gap:8px}
+  .gap12{display:flex;flex-direction:column;gap:12px}
+
+  .panel{background:var(--card);border:1px solid var(--border);border-radius:12px;overflow:hidden;box-shadow:var(--shadow)}
+  .panel-head{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:10px 14px;border-bottom:1px solid var(--border);flex-wrap:wrap}
+  .panel-head h3{margin:0;font-size:15px;font-weight:700}
+  .panel-tools{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+  .meta{font-size:12.5px;color:var(--ink-muted);font-variant-numeric:tabular-nums}
+  .panel-note{padding:9px 14px;border-bottom:1px solid var(--border);background:var(--surface);font-size:12px;color:var(--ink-muted)}
+  .panel-note.warn{background:var(--warn-bg);color:var(--warn-fg);border-bottom-color:var(--border)}
+  .pad{padding:12px 14px}
+
+  .strip{display:flex;gap:10px;align-items:flex-start;border:1px solid var(--border);border-radius:8px;padding:10px 12px;font-size:13px;background:var(--card)}
+  .strip.ok{background:var(--ok-bg);color:var(--ok-fg);border-color:var(--ok-fg)}
+  .strip.danger{background:var(--danger-bg);color:var(--danger-fg);border-color:var(--danger-fg)}
+  .strip.warn{background:var(--warn-bg);color:var(--warn-fg);border-color:var(--warn-fg)}
+  .strip .tag{font-size:10px;font-weight:800;letter-spacing:.06em;text-transform:uppercase;border:1px solid currentColor;border-radius:4px;padding:1px 6px;flex:0 0 auto;margin-top:1px}
+  .strip .grow{flex:1}
+
+  .tabs{display:flex;flex-wrap:wrap;gap:2px;border-bottom:1px solid var(--border);padding:10px 14px 0;background:var(--card)}
+  .tab{border:1px solid transparent;border-bottom:none;border-radius:8px 8px 0 0;padding:8px 13px;font-size:13px;font-weight:600;color:var(--ink-muted);background:transparent;cursor:pointer;margin-bottom:-1px;font-family:inherit}
+  .tab.active{background:var(--card);border-color:var(--border);color:var(--ink);font-weight:700}
+  .filters{display:flex;flex-wrap:wrap;gap:10px;align-items:flex-end;padding:12px 14px;border-bottom:1px solid var(--border);background:var(--card)}
+  .filter{display:flex;flex-direction:column;gap:4px;min-width:125px}
+  .filter label{font-size:11px;font-weight:700;text-transform:uppercase;letter-spacing:.04em;color:var(--ink-muted)}
+  .input,select.input{min-height:36px;display:flex;align-items:center;gap:6px;padding:0 10px;border:1px solid var(--border);border-radius:8px;background:var(--card);color:var(--ink);font-size:13.5px;font-family:inherit}
+  .input.mono{font-size:12.5px}
+  .filters-foot{display:flex;justify-content:space-between;gap:8px;align-items:center;padding:0 0 12px;flex-wrap:wrap;width:100%}
+  .filter-hint{font-size:11.5px;color:var(--ink-muted);padding:8px 14px;border-bottom:1px solid var(--border);background:var(--surface)}
+
+  .table-wrap{overflow-x:auto}
+  table{width:100%;border-collapse:collapse}
+  thead th{text-align:left;padding:8px 12px;border-bottom:1px solid var(--border);background:var(--surface);font-size:11px;font-weight:700;text-transform:uppercase;letter-spacing:.04em;color:var(--ink-muted);white-space:nowrap}
+  tbody td{padding:8px 12px;border-bottom:1px solid var(--border);font-size:12.5px;vertical-align:top}
+  tbody tr:last-child td{border-bottom:none}
+  tbody tr.sel{background:var(--muted);box-shadow:inset 3px 0 0 var(--primary)}
+  .cell-sub{display:block;font-size:11px;color:var(--ink-muted);margin-top:2px;font-weight:400}
+  .cell-sub.warn{color:var(--warn-fg);font-weight:600}
+  .cell-sub.ok{color:var(--ok-fg);font-weight:600}
+  .cell-sub.strong{color:var(--ink);font-weight:600}
+  .nowrap{white-space:nowrap}
+
+  .btn{display:inline-flex;align-items:center;justify-content:center;gap:6px;min-height:34px;padding:0 11px;border-radius:8px;border:1px solid var(--border);background:var(--card);color:var(--ink);font-size:12.5px;font-weight:600;cursor:pointer;font-family:inherit;white-space:nowrap}
+  .btn.sm{min-height:30px;font-size:12px;padding:0 9px}
+  .btn.primary{background:var(--primary);border-color:var(--primary);color:var(--primary-fg)}
+  .btn.ghost{background:var(--surface)}
+  .btn[disabled]{opacity:.55;cursor:not-allowed}
+
+  .pill{display:inline-block;border-radius:999px;padding:2px 9px;font-size:11px;font-weight:700;white-space:nowrap}
+  .pill.ok{background:var(--ok-bg);color:var(--ok-fg)}
+  .pill.warn{background:var(--warn-bg);color:var(--warn-fg)}
+  .pill.danger{background:var(--danger-bg);color:var(--danger-fg)}
+  .pill.neutral{background:var(--muted);color:var(--ink);border:1px dashed var(--border)}
+  .pills{display:flex;flex-wrap:wrap;gap:4px;align-items:center}
+
+  .drawer{border-left:4px solid var(--primary);background:var(--surface);padding:12px 14px}
+  .drawer-head{display:flex;align-items:flex-start;justify-content:space-between;gap:10px;margin-bottom:8px;flex-wrap:wrap}
+  .drawer-head h4{margin:0;font-size:15px;font-weight:700}
+  .drawer-head .who{font-size:12px;color:var(--ink-muted);margin-top:2px}
+  .drawer h5{margin:12px 0 6px;font-size:11.5px;font-weight:700;text-transform:uppercase;letter-spacing:.04em;color:var(--ink-muted);display:flex;gap:6px;align-items:center;flex-wrap:wrap}
+
+  .metric-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
+  .metric-grid.three{grid-template-columns:repeat(3,minmax(0,1fr))}
+  .metric-grid.four{grid-template-columns:repeat(4,minmax(0,1fr))}
+  @media (max-width:900px){.metric-grid.four{grid-template-columns:repeat(2,minmax(0,1fr))}}
+  @media (max-width:560px){.metric-grid,.metric-grid.three,.metric-grid.four{grid-template-columns:1fr}}
+  .metric{border:1px solid var(--border);border-radius:10px;background:var(--card);padding:9px 11px;min-width:0}
+  .metric .k{font-size:10.5px;font-weight:700;text-transform:uppercase;letter-spacing:.04em;color:var(--ink-muted)}
+  .metric .v{font-size:17px;font-weight:700;margin-top:2px;font-variant-numeric:tabular-nums;letter-spacing:-.01em}
+  .metric .v.sm{font-size:14px}
+  .metric .s{font-size:11.5px;color:var(--ink-muted);margin-top:2px;line-height:1.35}
+  .metric .s.warn{color:var(--warn-fg);font-weight:600}
+  .metric .s.ok{color:var(--ok-fg);font-weight:600}
+  .metric.highlight{border-color:var(--primary);box-shadow:inset 3px 0 0 var(--primary)}
+
+  .box{border:1px solid var(--border);border-radius:10px;background:var(--card);padding:9px 11px;font-size:12.5px}
+  .box.warn{background:var(--warn-bg);color:var(--warn-fg);border-color:var(--warn-fg)}
+  .box.ok{background:var(--ok-bg);color:var(--ok-fg);border-color:var(--ok-fg)}
+  .box.danger{background:var(--danger-bg);color:var(--danger-fg);border-color:var(--danger-fg)}
+  .box.plain{background:var(--card)}
+  .inline-note{font-size:11.5px;color:var(--ink-muted);line-height:1.4}
+
+  .split{display:grid;grid-template-columns:minmax(0,1.4fr) minmax(0,1fr);gap:12px;align-items:start}
+  @media (max-width:960px){.split{grid-template-columns:1fr}}
+
+  .card{background:var(--card);border:1px solid var(--border);border-radius:12px;box-shadow:var(--shadow);overflow:hidden}
+  .card-head{padding:10px 13px;border-bottom:1px solid var(--border);display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap}
+  .card-head h3{margin:0;font-size:14px;font-weight:700}
+  .card-body{padding:11px 13px;display:flex;flex-direction:column;gap:8px}
+  .big-num{font-size:19px;font-weight:700;letter-spacing:-.01em;font-variant-numeric:tabular-nums}
+  .cov-grid{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:8px}
+  @media (max-width:760px){.cov-grid{grid-template-columns:repeat(2,minmax(0,1fr))}}
+  .cov{border:1px solid var(--border);border-radius:10px;background:var(--surface);padding:8px 10px}
+  .cov .k{font-size:10.5px;font-weight:700;text-transform:uppercase;letter-spacing:.04em;color:var(--ink-muted)}
+  .cov .v{font-size:18px;font-weight:700;font-variant-numeric:tabular-nums}
+
+  /* forms and audit */
+  .form-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}
+  @media (max-width:720px){.form-grid{grid-template-columns:1fr}}
+  .field{display:flex;flex-direction:column;gap:4px;min-width:0}
+  .field.full{grid-column:1/-1}
+  .field label{font-size:11px;font-weight:700;text-transform:uppercase;letter-spacing:.04em;color:var(--ink-muted)}
+  .field .ctl{min-height:36px;border:1px solid var(--border);border-radius:8px;background:var(--card);padding:7px 10px;font-size:13.5px;color:var(--ink);font-family:inherit}
+  .field textarea.ctl{min-height:62px;resize:vertical}
+  .field .ctl.invalid{border:2px solid var(--danger-fg);background:var(--danger-bg)}
+  .field .hint{font-size:11.5px;color:var(--ink-muted);line-height:1.35}
+  .field .err{font-size:12px;font-weight:600;color:var(--danger-fg)}
+  .radio-row{display:flex;gap:14px;align-items:center;min-height:36px;font-size:13px;flex-wrap:wrap}
+  .radio-row label{font-weight:600;font-size:13px;text-transform:none;letter-spacing:0;color:var(--ink);display:inline-flex;gap:6px;align-items:center}
+  .form-foot{display:flex;justify-content:space-between;gap:10px;align-items:center;flex-wrap:wrap;border-top:1px solid var(--border);padding-top:10px;margin-top:2px}
+  .audit{list-style:none;margin:0;padding:0;display:grid;gap:6px}
+  .audit li{border-left:2px solid var(--border);padding-left:10px;font-size:12px;color:var(--ink-muted)}
+  .audit li b{color:var(--ink)}
+  .kv{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
+  @media (max-width:560px){.kv{grid-template-columns:1fr}}
+  .kv .item{border:1px solid var(--border);border-radius:8px;background:var(--card);padding:7px 9px}
+  .kv .item .k{font-size:10.5px;font-weight:700;text-transform:uppercase;letter-spacing:.04em;color:var(--ink-muted)}
+  .kv .item .v{font-size:13px;font-weight:600;margin-top:2px}
+  .disclosure{border-top:1px solid var(--border);padding-top:8px;font-size:12px;color:var(--ink-muted)}
+  .disclosure summary{cursor:pointer;font-weight:600;color:var(--ink)}
+
+  .empty{padding:30px 16px;text-align:center}
+  .empty .big{font-size:15px;font-weight:700}
+  .empty .small{font-size:12.5px;color:var(--ink-muted);margin-top:4px;max-width:68ch;margin-left:auto;margin-right:auto}
+  .empty .btn{margin-top:12px}
+
+  .caption{max-width:1380px;margin:10px auto 0;font-size:12px;color:var(--ink-muted);line-height:1.5;padding:0 12px 14px}
+  .caption b{color:var(--ink)}
+  .caption .ids{font-family:ui-monospace,Consolas,monospace;font-size:11px}
+  .shell-pad{padding-top:10px}
+</style>
+</head>
+<body>
+
+<div class="review" role="group" aria-label="Estados del mockup de Decisiones de gerencia">
+  <b>Mockup E06 · Decisiones</b>
+  <button type="button" data-target="lista" aria-pressed="true">Lista</button>
+  <button type="button" data-target="medido" aria-pressed="false">Detalle medido</button>
+  <button type="button" data-target="borrador" aria-pressed="false">Borrador</button>
+  <button type="button" data-target="validacion" aria-pressed="false">Validación</button>
+  <button type="button" data-target="publicar" aria-pressed="false">Publicar</button>
+  <button type="button" data-target="publicada" aria-pressed="false">Publicada (auditoría)</button>
+  <button type="button" data-target="seguimiento" aria-pressed="false">En seguimiento</button>
+  <button type="button" data-target="no-medible" aria-pressed="false">No medible</button>
+  <button type="button" data-target="correccion" aria-pressed="false">Corrección</button>
+  <button type="button" data-target="supervisor" aria-pressed="false">Supervisor (solo lectura)</button>
+  <button type="button" data-target="trimestral" aria-pressed="false">Trimestral</button>
+  <button type="button" data-target="trimestral-vacio" aria-pressed="false">Trimestral vacío</button>
+  <span class="spacer"></span>
+  <button type="button" class="theme" id="theme-toggle" aria-pressed="false">Modo Noche</button>
+</div>
+
+<div id="root"></div>
+
+<script>
+const DECISIONS = [
+  {
+    id:'D-01', title:'Ajustar presión de llantas y conducción eficiente en U-01',
+    created:'Creada por d.ramirez · 27 dic 10:40', metric:'Consumo de combustible', scope:'U-01 · JHM-2481-A', period:'dic 2026',
+    state:'en seguimiento', pill:'<span class="pill warn">en seguimiento</span>',
+    effect:'<span class="cell-sub strong">7.60 km/L → Pendiente</span><span class="cell-sub">cierra dic 2026 · después automático</span>',
+    next:'—', pub:'Publicada por d.ramirez · 27 dic 10:42'
+  },
+  {
+    id:'D-02', title:'Reducir tiempo de carga en almacén para U-02',
+    created:'Creada por d.ramirez · 28 sep 09:10', metric:'Diferencia esperada de tiempo', scope:'U-02 · GTO-7742-B', period:'oct 2026',
+    state:'medido', pill:'<span class="pill ok">medido</span>',
+    effect:'<span class="cell-sub strong">+16 → +12 min por viaje</span><span class="cell-sub ok">−4 min por viaje</span>',
+    next:'<span class="pill ok">Sostiene efecto</span><span class="cell-sub">nov 2026: +12 min por viaje</span>', pub:'Publicada por d.ramirez · 28 sep 09:15'
+  },
+  {
+    id:'D-03', title:'Ruta alterna para evitar zona de obras en flota',
+    created:'Creada por d.ramirez · 30 sep 11:05', metric:'Desvío geométrico sostenido', scope:'Flota', period:'oct 2026',
+    state:'medido', pill:'<span class="pill ok">medido</span>',
+    effect:'<span class="cell-sub strong">2 salidas · 9.6 km → 1 salida · 4.8 km</span><span class="cell-sub ok">−1 salida · −4.8 km</span>',
+    next:'<span class="pill ok">Sostiene efecto</span><span class="cell-sub">nov 2026: 1 salida · 4.8 km</span>', pub:'Publicada por d.ramirez · 30 sep 11:10'
+  },
+  {
+    id:'D-04', title:'Revisar rendimiento de U-04 sin referencia vigente',
+    created:'Creada por d.ramirez · 3 nov 08:50', metric:'Consumo de combustible', scope:'U-04 · JHM-1120-F', period:'nov 2026',
+    state:'no medible', pill:'<span class="pill warn">no medible</span>',
+    effect:'<span class="cell-sub strong">No medible</span><span class="cell-sub warn">Valor antes no comparable (sin referencia en oct 2026)</span>',
+    next:'No medible', pub:'Publicada por d.ramirez · 3 nov 08:55'
+  },
+  {
+    id:'D-05', title:'Reducir ventana de entrega a zona norte',
+    created:'Creada por d.ramirez · 29 sep 16:20', metric:'Arribo por parada o pedido', scope:'Flota', period:'oct 2026',
+    state:'medido', pill:'<span class="pill ok">medido</span>',
+    effect:'<span class="cell-sub strong">+9 → +7 min por parada</span><span class="cell-sub ok">−2 min por parada</span>',
+    next:'<span class="pill warn">No sostiene el efecto</span><span class="cell-sub">nov 2026: +8 min por parada</span>', pub:'Publicada por d.ramirez · 29 sep 16:25'
+  },
+  {
+    id:'D-06', title:'Ajustar horario de salida de U-04',
+    created:'Creado por d.ramirez · 27 dic 10:40', metric:'Consumo de combustible', scope:'U-04 · JHM-1120-F', period:'ene 2027',
+    state:'borrador', pill:'<span class="pill neutral">borrador</span>',
+    effect:'<span class="cell-sub strong">No comparable</span><span class="cell-sub">sin referencia en dic 2026</span>',
+    next:'—', pub:'No publicada (borrador)'
+  }
+];
+
+function sideNav(roleKey){
+  if(roleKey === 'administrador'){
+    return `
+      <h2>Administración</h2>
+      <span class="nav">Cuentas y roles</span>
+      <span class="nav">Empresa y centro</span>
+      <span class="nav">Catálogos operativos</span>
+      <div class="side-note">Sin permisos operativos ni de auditoría de viajes (AD-14). Análisis no está disponible para este rol.</div>`;
+  }
+  return `
+    <h2>Operación</h2>
+    <span class="nav">Despacho</span>
+    <span class="nav">Mapa en vivo</span>
+    <span class="nav">Combustible</span>
+    <span class="nav">Mostrador sin teléfono</span>
+    <span class="nav">Dispositivos</span>
+    <h2>Análisis</h2>
+    <span class="nav child">Planeado contra real</span>
+    <span class="nav child active">Comparación histórica</span>
+    <div class="side-note">${roleKey === 'dueno'
+      ? 'El dueño consulta el informe cerrado y registra decisiones de gerencia. Registrar una decisión no modifica datos operativos ni métricas.'
+      : 'Misma vista que el dueño, en solo lectura. Solo el dueño registra, edita borradores y publica decisiones.'}</div>`;
+}
+
+function shell(opts){
+  const role = opts.role || 'Dueño';
+  const roleKey = role === 'Supervisor' ? 'supervisor' : role === 'Dueño' ? 'dueno' : 'administrador';
+  const crumb = opts.crumb || (role + ' > Análisis > Comparación histórica > ' + (opts.crumbEnd || 'Decisiones de gerencia'));
+  const user = opts.user || (roleKey === 'supervisor' ? 'm.lopez' : roleKey === 'dueno' ? 'd.ramirez' : 'r.ortega');
+  const clock = opts.clock || 'Dom 27 dic 2026 · 10:45';
+  return `
+  <div class="wrap shell-pad">
+    <div class="app" id="frame">
+      <header class="top">
+        <div class="top-left">
+          <button type="button" class="icon-btn focusable" id="toggle-side" aria-label="Ocultar o mostrar el menú lateral">≡</button>
+          <span class="badge">G</span><span class="brand">Geokontrol</span><span class="crumb">${crumb}</span>
+        </div>
+        <div class="top-right">
+          <span class="role-chip">${role}</span><span class="tnum">${clock}</span>
+          <span>${user.split('.').map(s => `<b>${s}</b>`).join('.')}</span>
+          <button type="button" class="btn sm ghost focusable">Cerrar sesión</button>
+        </div>
+      </header>
+      <div class="layout">
+        <aside class="side" aria-label="Menú del rol">${sideNav(roleKey)}</aside>
+        <main>${opts.body}</main>
+      </div>
+    </div>
+  </div>`;
+}
+
+function sectionTabs(active){
+  const tabs = ['Informe mensual','Decisiones de gerencia','Vista trimestral'];
+  return `<div class="tabs" role="tablist" aria-label="Secciones de Comparación histórica">
+    ${tabs.map(t => `<button type="button" class="tab${t === active ? ' active' : ''}" role="tab" aria-selected="${t === active}">${t}</button>`).join('')}
+  </div>`;
+}
+
+function pageHead(opts){
+  return `
+    <div class="page-head">
+      <div>
+        <p class="eyebrow">${opts.eyebrow || 'Análisis / Comparación histórica'}</p>
+        <h1>${opts.title}</h1>
+        <p class="sub">${opts.sub}</p>
+      </div>
+      <div class="head-meta">${opts.meta || ''}</div>
+    </div>`;
+}
+
+function decisionFilters(opts){
+  const o = opts || {};
+  return `
+  <div class="panel">
+    ${sectionTabs('Decisiones de gerencia')}
+    <div class="filters" role="group" aria-label="Filtros de decisiones de gerencia">
+      <div class="filter"><label>Periodo de efecto</label><div class="input">${o.periodo || 'Todos'}</div></div>
+      <div class="filter" style="min-width:190px"><label>Unidad</label><div class="input">${o.unidad || 'Todas'}</div></div>
+      <div class="filter"><label>Métrica</label><div class="input">${o.metrica || 'Todas'}</div></div>
+      <div class="filter"><label>Estado</label><div class="input">${o.estado || 'Todos'}</div></div>
+      <div class="filters-foot">
+        <span class="inline-note">Filtros por periodo de efecto, unidad, métrica y estado · disponibles para dueño y supervisor en solo lectura.</span>
+        <span style="display:flex;gap:6px;flex-wrap:wrap"><button type="button" class="btn sm ghost focusable">Limpiar filtros</button><button type="button" class="btn sm primary focusable">Aplicar filtros</button></span>
+      </div>
+    </div>
+  </div>`;
+}
+
+function decisionsTable(selectedId, opts){
+  const o = opts || {};
+  const rows = DECISIONS.map(d => {
+    const row = `
+      <tr${d.id === selectedId ? ' class="sel"' : ''}>
+        <td><b>${d.title}</b><span class="cell-sub">${d.created}</span>${d.id === 'D-06' ? '<span class="cell-sub">Cita a: — (borrador nuevo)</span>' : ''}</td>
+        <td>${d.metric}</td>
+        <td>${d.scope}</td>
+        <td class="tnum nowrap">${d.period}</td>
+        <td>${d.pill}</td>
+        <td class="tnum">${d.effect}</td>
+        <td class="tnum">${d.next}</td>
+        <td>${d.pub}</td>
+        <td>${o.supervisor ? '' : `<button type="button" class="btn sm ghost focusable">Ver detalle</button>`}</td>
+      </tr>`;
+    if(d.id === selectedId && o.drawer){
+      return row + `<tr><td colspan="9" style="padding:0;border-bottom:1px solid var(--border)">${decisionDrawer(d.id)}</td></tr>`;
+    }
+    return row;
+  }).join('');
+  return `
+  <div class="panel">
+    <div class="panel-head"><h3>Decisiones</h3><div class="panel-tools"><span class="meta">${DECISIONS.length} decisiones</span></div></div>
+    <div class="panel-note">${o.supervisor
+      ? '<b>Solo lectura:</b> el supervisor consulta la misma lista y el mismo detalle, sin botones de alta, edición ni publicación.'
+      : 'Solo el dueño registra, edita borradores y publica decisiones. Una decisión publicada queda inmutable con historial de auditoría; una corrección exige una decisión nueva que cite la anterior.'}</div>
+    <div class="table-wrap">
+      <table>
+        <thead><tr><th>Decisión</th><th>Métrica nombrada</th><th>Alcance</th><th>Periodo de efecto</th><th>Estado</th><th>Antes → después</th><th>Periodo siguiente</th><th>Publicada</th><th></th></tr></thead>
+        <tbody>${rows}</tbody>
+      </table>
+    </div>
+  </div>`;
+}
+
+function decisionDrawer(id){
+  const d = DECISIONS.find(x => x.id === id);
+  let inner = '';
+  if(id === 'D-01' || id === 'D-06'){
+    inner = `
+      <div class="drawer-head">
+        <div><h4>${d.title} ${d.pill}</h4><div class="who">${d.created} · ${d.id === 'D-06' ? 'Borrador sin publicar' : 'Publicada por d.ramirez · 27 dic 10:42'}</div></div>
+        ${d.id === 'D-01'
+          ? '<button type="button" class="btn sm focusable">Corregir con una decisión nueva</button>'
+          : '<span class="pills"><button type="button" class="btn sm focusable">Editar borrador</button><button type="button" class="btn sm primary focusable">Publicar decisión</button></span>'}
+      </div>
+      ${d.id === 'D-01' ? '<div class="box plain" style="margin-bottom:8px">Una decisión publicada es inmutable: no se edita ni se borra; una corrección exige una decisión nueva que cite la anterior.</div>' : ''}
+      <h5>La decisión</h5>
+      <div class="kv">
+        <div class="item"><div class="k">Métrica nombrada</div><div class="v">${d.metric}</div></div>
+        <div class="item"><div class="k">Alcance</div><div class="v">${d.scope}</div></div>
+        <div class="item"><div class="k">Periodo de efecto</div><div class="v">${d.period}</div></div>
+        <div class="item"><div class="k">Estado</div><div class="v">${d.pill}</div></div>
+      </div>
+      <h5>Medición antes/después</h5>
+      <div class="metric-grid four">
+        <div class="metric"><div class="k">Antes <span class="pill neutral" style="margin-left:4px">conservado</span></div><div class="v sm">${d.id === 'D-01' ? '7.60 km/L' : 'No comparable'}</div><div class="s">${d.id === 'D-01' ? 'nov 2026 · periodo previo cerrado' : 'dic 2026 · sin referencia en la unidad'}</div></div>
+        <div class="metric"><div class="k">Después</div><div class="v sm">${d.id === 'D-01' ? 'Pendiente' : '—'}</div><div class="s">${d.id === 'D-01' ? 'Se completa automáticamente al cerrar dic 2026.' : 'Se completa al publicar y cerrar ene 2027.'}</div></div>
+        <div class="metric"><div class="k">Efecto medido</div><div class="v sm">${d.id === 'D-01' ? 'En seguimiento' : 'No medible'}</div><div class="s ${d.id === 'D-06' ? 'warn' : ''}">${d.id === 'D-01' ? 'El periodo de efecto aún no cierra.' : 'Si el valor antes no es comparable, el efecto quedará No medible con motivo.'}</div></div>
+        <div class="metric"><div class="k">Periodo siguiente</div><div class="v sm">Pendiente</div><div class="s">${d.id === 'D-01' ? 'Se evalúa al cerrar ene 2027 para saber si se sostiene dos periodos.' : 'Sin resultado hasta que exista periodo de efecto cerrado.'}</div></div>
+      </div>
+      <div class="inline-note" style="margin-top:6px">Evalúa si el efecto se sostiene dos periodos (E06-REQ-59). Registrar o publicar una decisión no modifica viajes, telemetría, veredictos, combustible ni métricas (E06-REQ-66).</div>
+      ${d.id === 'D-01' ? `
+      <h5>Auditoría</h5>
+      <ul class="audit">
+        <li><b>Creada como borrador</b> · d.ramirez · 27 dic 10:40</li>
+        <li><b>Publicada</b> · d.ramirez · 27 dic 10:42</li>
+        <li><b>Valor antes conservado</b> del periodo nov 2026 · 27 dic 10:42</li>
+      </ul>` : `<div class="box plain" style="margin-top:10px">Borrador editable solo por el dueño. Al publicar, la decisión queda inmutable con historial de auditoría. Los borradores no aparecen en la vista trimestral.</div>`}
+    `;
+  } else if(id === 'D-02'){
+    inner = `
+      <div class="drawer-head">
+        <div><h4>${d.title} ${d.pill}</h4><div class="who">${d.created} · ${d.pub}</div></div>
+        <button type="button" class="btn sm focusable">Corregir con una decisión nueva</button>
+      </div>
+      <div class="box plain" style="margin-bottom:8px">Una decisión publicada es inmutable: no se edita ni se borra; una corrección exige una decisión nueva que cite la anterior.</div>
+      <h5>La decisión</h5>
+      <div class="kv">
+        <div class="item"><div class="k">Descripción</div><div class="v" style="font-weight:400">Coordinar la carga de U-02 con almacén a primera hora para reducir la diferencia esperada de tiempo del viaje.</div></div>
+        <div class="item"><div class="k">Métrica nombrada</div><div class="v">${d.metric}</div></div>
+        <div class="item"><div class="k">Alcance</div><div class="v">${d.scope}</div></div>
+        <div class="item"><div class="k">Periodo de efecto</div><div class="v">${d.period}</div></div>
+      </div>
+      <h5>Medición antes/después</h5>
+      <div class="metric-grid four">
+        <div class="metric"><div class="k">Antes <span class="pill neutral" style="margin-left:4px">conservado</span></div><div class="v">+16 min</div><div class="s">por viaje · sep 2026 (periodo previo cerrado)</div></div>
+        <div class="metric"><div class="k">Después</div><div class="v">+12 min</div><div class="s">por viaje · oct 2026 · completado automáticamente</div></div>
+        <div class="metric highlight"><div class="k">Efecto medido</div><div class="v">−4 min <span class="muted" style="font-size:12px;font-weight:600">/ viaje</span></div><div class="s ok">+16 min → +12 min por viaje · mejora</div></div>
+        <div class="metric"><div class="k">Periodo siguiente (nov 2026)</div><div class="v sm">Sostiene efecto</div><div class="s ok">+12 min por viaje · se sostiene dos periodos</div></div>
+      </div>
+      <div class="inline-note" style="margin-top:6px">La diferencia esperada compara lo real contra el plan; no es un desvío ni mide tráfico. El valor «después» lo completa el backend desde el informe cerrado del periodo de efecto; la vista no recalcula.</div>
+      <h5>Auditoría</h5>
+      <ul class="audit">
+        <li><b>Creada como borrador</b> · d.ramirez · 28 sep 09:10</li>
+        <li><b>Publicada</b> · d.ramirez · 28 sep 09:15</li>
+        <li><b>Valor antes conservado</b> del periodo sep 2026 · 28 sep 09:15</li>
+        <li><b>Valor después completado</b> al cerrar oct 2026 · 1 nov 2026 · 00:05</li>
+        <li><b>Resultado del periodo siguiente (nov 2026) registrado</b> · 1 dic 2026 · 00:05</li>
+      </ul>`;
+  } else if(id === 'D-04'){
+    inner = `
+      <div class="drawer-head">
+        <div><h4>${d.title} ${d.pill}</h4><div class="who">${d.created} · ${d.pub}</div></div>
+        <button type="button" class="btn sm focusable">Corregir con una decisión nueva</button>
+      </div>
+      <div class="box plain" style="margin-bottom:8px">Una decisión publicada es inmutable: no se edita ni se borra; una corrección exige una decisión nueva que cite la anterior.</div>
+      <h5>La decisión</h5>
+      <div class="kv">
+        <div class="item"><div class="k">Métrica nombrada</div><div class="v">${d.metric}</div></div>
+        <div class="item"><div class="k">Alcance</div><div class="v">${d.scope}</div></div>
+        <div class="item"><div class="k">Periodo de efecto</div><div class="v">${d.period}</div></div>
+        <div class="item"><div class="k">Estado</div><div class="v">${d.pill}</div></div>
+      </div>
+      <h5>Medición antes/después</h5>
+      <div class="metric-grid four">
+        <div class="metric"><div class="k">Antes <span class="pill neutral" style="margin-left:4px">conservado</span></div><div class="v sm">No comparable</div><div class="s warn">sin referencia en oct 2026 (periodo previo cerrado)</div></div>
+        <div class="metric"><div class="k">Después</div><div class="v">8.40 km/L</div><div class="s">nov 2026 · completado automáticamente</div></div>
+        <div class="metric highlight"><div class="k">Efecto medido</div><div class="v sm">No medible</div><div class="s warn">El valor antes no es comparable (sin referencia en oct 2026).</div></div>
+        <div class="metric"><div class="k">Periodo siguiente (dic 2026)</div><div class="v sm">No medible</div><div class="s">Sin efecto medido que sostener.</div></div>
+      </div>
+      <div class="inline-note" style="margin-top:6px">No medible se muestra con su motivo legible; no se edita la decisión publicada para corregirla: se registra una decisión nueva que la cite (E06-REQ-58, E06-REQ-61).</div>
+      <h5>Auditoría</h5>
+      <ul class="audit">
+        <li><b>Creada como borrador</b> · d.ramirez · 3 nov 08:50</li>
+        <li><b>Publicada</b> · d.ramirez · 3 nov 08:55</li>
+        <li><b>Valor antes conservado como no comparable</b> (sin referencia en oct 2026) · 3 nov 08:55</li>
+        <li><b>Valor después completado</b> al cerrar nov 2026 · 1 dic 2026 · 00:05</li>
+        <li><b>Resultado no medible registrado</b> · 1 dic 2026 · 00:05</li>
+      </ul>`;
+  } else {
+    inner = `
+      <div class="drawer-head">
+        <div><h4>${d.title} ${d.pill}</h4><div class="who">${d.created} · ${d.pub}</div></div>
+        <button type="button" class="btn sm focusable">Corregir con una decisión nueva</button>
+      </div>
+      <div class="box plain" style="margin-bottom:8px">Una decisión publicada es inmutable: no se edita ni se borra; una corrección exige una decisión nueva que cite la anterior.</div>
+      <h5>La decisión</h5>
+      <div class="kv">
+        <div class="item"><div class="k">Métrica nombrada</div><div class="v">${d.metric}</div></div>
+        <div class="item"><div class="k">Alcance</div><div class="v">${d.scope}</div></div>
+        <div class="item"><div class="k">Periodo de efecto</div><div class="v">${d.period}</div></div>
+        <div class="item"><div class="k">Estado</div><div class="v">${d.pill}</div></div>
+      </div>
+      <h5>Medición antes/después</h5>
+      <div class="metric-grid four">
+        <div class="metric"><div class="k">Antes <span class="pill neutral" style="margin-left:4px">conservado</span></div><div class="v sm">${id === 'D-03' ? '2 salidas · 9.6 km' : '+9 min por parada'}</div><div class="s">sep 2026 · periodo previo cerrado</div></div>
+        <div class="metric"><div class="k">Después</div><div class="v sm">${id === 'D-03' ? '1 salida · 4.8 km' : '+7 min por parada'}</div><div class="s">oct 2026 · completado automáticamente</div></div>
+        <div class="metric highlight"><div class="k">Efecto medido</div><div class="v sm">${id === 'D-03' ? '−1 salida · −4.8 km' : '−2 min por parada'}</div><div class="s ${id === 'D-03' ? 'ok' : ''}">${id === 'D-03' ? 'Mejora en desvío sostenido' : 'Mejora en arribo promedio'}</div></div>
+        <div class="metric"><div class="k">Periodo siguiente (nov 2026)</div><div class="v sm">${id === 'D-03' ? 'Sostiene efecto' : 'No sostiene el efecto'}</div><div class="s ${id === 'D-03' ? 'ok' : 'warn'}">${id === 'D-03' ? '1 salida · 4.8 km · se sostiene' : '+8 min por parada · vuelve a subir'}</div></div>
+      </div>
+      <div class="inline-note" style="margin-top:6px">El periodo siguiente evalúa si el efecto se sostiene dos periodos (E06-REQ-59).</div>
+      <h5>Auditoría</h5>
+      <ul class="audit">
+        <li><b>Creada como borrador</b> · d.ramirez · ${id === 'D-03' ? '30 sep 11:05' : '29 sep 16:20'}</li>
+        <li><b>Publicada</b> · d.ramirez · ${id === 'D-03' ? '30 sep 11:10' : '29 sep 16:25'}</li>
+        <li><b>Valor antes conservado</b> del periodo sep 2026</li>
+        <li><b>Valor después completado</b> al cerrar oct 2026 · 1 nov 2026 · 00:05</li>
+        <li><b>Resultado del periodo siguiente (nov 2026) registrado</b> · 1 dic 2026 · 00:05</li>
+      </ul>`;
+  }
+  return `<div class="drawer">${inner}</div>`;
+}
+
+function decisionsPage(opts){
+  const o = opts || {};
+  const supervisor = !!o.supervisor;
+  return `
+    ${pageHead({
+      title:'Decisiones de gerencia',
+      sub:'Registra y consulta las decisiones tomadas a partir de la comparación, con su efecto antes/después en el periodo siguiente. Solo el dueño escribe; el supervisor consulta en solo lectura.',
+      meta: supervisor
+        ? `<span class="pill neutral">solo lectura</span>`
+        : `<button type="button" class="btn primary focusable">＋ Nueva decisión</button>`
+    })}
+    <div class="gap12" style="margin-top:12px">
+      ${o.strip || ''}
+      ${decisionFilters(o.filters)}
+      ${decisionsTable(o.selected || null, { drawer: !!o.selected, supervisor })}
+    </div>`;
+}
+
+function formPanel(mode){
+  const isCorrection = mode === 'correccion';
+  const isPublish = mode === 'publicar';
+  const isInvalid = mode === 'validacion';
+  const isEdit = mode === 'borrador';
+  const title = isCorrection ? 'Corrección de una decisión publicada' : isEdit ? 'Nueva decisión' : isPublish ? 'Nueva decisión' : isInvalid ? 'Nueva decisión' : 'Nueva decisión';
+  const val = {
+    titulo: isInvalid ? '' : isCorrection ? 'Ajustar ventana de carga en almacén para U-02 (corrección)' : isEdit ? 'Ajustar horario de salida de U-04' : isPublish ? 'Ajustar presión de llantas y conducción eficiente en U-01' : '',
+    metrica: isInvalid ? '' : isCorrection ? 'Diferencia esperada de tiempo' : 'Consumo de combustible',
+    unidad: isCorrection ? 'U-02 · GTO-7742-B' : isEdit ? 'U-04 · JHM-1120-F' : 'U-01 · JHM-2481-A',
+    periodo: isInvalid ? '' : isCorrection ? '2027-01' : isEdit ? '2027-01' : '2026-12'
+  };
+  const beforeVal = isCorrection ? '+12 min por viaje · nov 2026' : isEdit ? 'No comparable · sin referencia en dic 2026' : isPublish ? '7.60 km/L · nov 2026' : 'Se calcula al elegir el periodo de efecto';
+  const afterVal = isCorrection ? 'Pendiente: se completa automáticamente al cerrar ene 2027.' : isEdit ? 'Pendiente: se completa automáticamente al cerrar ene 2027.' : isPublish ? 'Pendiente: se completa automáticamente al cerrar dic 2026.' : 'Pendiente al elegir el periodo de efecto';
+  return `
+    ${pageHead({
+      title:'Decisiones de gerencia',
+      sub:'Registra y consulta las decisiones tomadas a partir de la comparación, con su efecto antes/después en el periodo siguiente. Solo el dueño escribe; el supervisor consulta en solo lectura.',
+      meta:`<button type="button" class="btn primary focusable">＋ Nueva decisión</button>`
+    })}
+    <div class="gap12" style="margin-top:12px">
+      <div class="panel">
+        ${sectionTabs('Decisiones de gerencia')}
+        <div class="panel-head" style="border-top:0"><h3>${title}</h3><span class="meta">Panel en línea · solo dueño</span></div>
+        <div class="pad stack">
+          ${isInvalid ? '<div class="strip danger" role="alert"><span class="tag">Error</span><span class="grow"><b>No se guardó la decisión: revisa los campos marcados.</b> Se conservan los valores capturados; si la API responde 400 VALIDATION_ERROR se repiten los mismos mensajes bajo los campos.</span></div>' : ''}
+          ${isCorrection ? `<div class="box plain"><b>Esta decisión corrige a:</b> Reducir tiempo de carga en almacén para U-02 · publicada 28 sep 09:15 · Diferencia esperada de tiempo · U-02 · GTO-7742-B.<br>La decisión anterior no se edita ni se borra; la nueva la cita y queda con su propio historial de auditoría.</div>` : ''}
+          <div class="form-grid">
+            <div class="field full">
+              <label for="f-title">Título o descripción *</label>
+              <textarea id="f-title" class="ctl${isInvalid ? ' invalid' : ''}" aria-invalid="${isInvalid}" aria-describedby="${isInvalid ? 'f-title-err' : 'f-title-hint'}">${val.titulo}</textarea>
+              ${isInvalid ? '<div class="err" id="f-title-err">Captura el título o descripción de la decisión.</div>' : '<div class="hint" id="f-title-hint">Título corto o descripción de la acción operativa decidida.</div>'}
+            </div>
+            <div class="field">
+              <label for="f-metric">Métrica nombrada *</label>
+              <select id="f-metric" class="ctl${isInvalid ? ' invalid' : ''}" aria-invalid="${isInvalid}" aria-describedby="${isInvalid ? 'f-metric-err' : 'f-metric-hint'}">
+                ${val.metrica ? `<option>${val.metrica}</option>` : '<option value="">Selecciona una métrica…</option>'}
+                ${!val.metrica || val.metrica !== 'Consumo de combustible' ? '<option>Consumo de combustible</option>' : ''}
+                ${val.metrica !== 'Desvío geométrico sostenido' ? '<option>Desvío geométrico sostenido</option>' : ''}
+                ${val.metrica !== 'Diferencia esperada de tiempo' ? '<option>Diferencia esperada de tiempo</option>' : ''}
+                <option>Arribo por parada o pedido</option>
+              </select>
+              ${isInvalid ? '<div class="err" id="f-metric-err">Selecciona una métrica de la matriz.</div>' : '<div class="hint" id="f-metric-hint">Una sola métrica de la matriz. Arribo incluido como propuesta UX-OQ-03.</div>'}
+            </div>
+            <div class="field">
+              <label>Alcance *</label>
+              <div class="radio-row" role="radiogroup" aria-label="Alcance de la decisión">
+                <label><input type="radio" name="scope" ${!isInvalid ? 'checked' : ''}> Unidad</label>
+                <label><input type="radio" name="scope"> Flota</label>
+              </div>
+              ${isInvalid ? '<div class="err">Selecciona el alcance de la decisión.</div>' : '<div class="hint">Unidad (incluye activas e inactivas) o Flota.</div>'}
+            </div>
+            <div class="field">
+              <label for="f-unit">Unidad *</label>
+              <select id="f-unit" class="ctl"><option>${val.unidad}</option><option>U-05 · JHM-3350-D · inactiva</option></select>
+              <div class="hint">Obligatoria cuando el alcance es Unidad; el selector incluye inactivas.</div>
+            </div>
+            <div class="field">
+              <label for="f-period">Periodo de efecto *</label>
+              <input id="f-period" class="ctl${isInvalid ? ' invalid' : ''}" value="${val.periodo}" aria-invalid="${isInvalid}" aria-describedby="${isInvalid ? 'f-period-err' : 'f-period-hint'}" />
+              ${isInvalid ? '<div class="err" id="f-period-err">Indica el periodo de efecto.</div>' : '<div class="hint" id="f-period-hint">Mes calendario YYYY-MM en America/Mexico_City en que aplicará la decisión.</div>'}
+            </div>
+          </div>
+          <div>
+            <h5 style="margin:6px 0;font-size:11.5px;font-weight:700;text-transform:uppercase;letter-spacing:.04em;color:var(--ink-muted)">Medición automática (solo lectura)</h5>
+            <div class="metric-grid">
+              <div class="metric"><div class="k">Valor antes <span class="pill neutral" style="margin-left:4px">conservado</span></div><div class="v sm">${beforeVal}</div><div class="s">Tomado del periodo previo cerrado. Se conserva como instantánea al guardar; si no es comparable quedará «No comparable» y el efecto será «No medible» con motivo.</div></div>
+              <div class="metric"><div class="k">Valor después</div><div class="v sm">Pendiente</div><div class="s">${afterVal} Se completa desde el informe cerrado del periodo de efecto; la vista no lo escribe ni lo recalcula.</div></div>
+            </div>
+          </div>
+          ${isPublish ? `<div class="box warn" role="status"><b>Al publicar, la decisión queda inmutable: no se edita ni se borra.</b> Una corrección posterior exige una decisión nueva que cite esta.<div class="pills" style="margin-top:8px"><button type="button" class="btn sm primary focusable">Confirmar publicación</button><button type="button" class="btn sm ghost focusable">Volver</button></div></div>` : ''}
+          <div class="form-foot">
+            <span class="inline-note">La decisión no modifica viajes, telemetría, veredictos, combustible ni métricas (E06-REQ-66). Campos obligatorios: título o descripción, métrica nombrada, alcance y periodo de efecto.</span>
+            <span style="display:flex;gap:6px;flex-wrap:wrap">
+              <button type="button" class="btn sm ghost focusable">Cancelar</button>
+              <button type="button" class="btn sm focusable">Guardar borrador</button>
+              <button type="button" class="btn sm primary focusable">Publicar decisión</button>
+            </span>
+          </div>
+        </div>
+      </div>
+    </div>`;
+}
+
+function quarterlyPage(variant){
+  const empty = variant === 'vacio';
+  const rows = empty ? '' : [
+    { title:'Reducir tiempo de carga en almacén para U-02', sub:'Publicada por d.ramirez · 28 sep 09:15', metric:'Diferencia esperada de tiempo', scope:'U-02 · GTO-7742-B', period:'oct 2026', before:'+16 min por viaje', after:'+12 min por viaje', effect:'−4 min por viaje', next:'Sostiene efecto (nov 2026)', state:'<span class="pill ok">medido</span>' },
+    { title:'Ruta alterna para evitar zona de obras en flota', sub:'Publicada por d.ramirez · 30 sep 11:10', metric:'Desvío geométrico sostenido', scope:'Flota', period:'oct 2026', before:'2 salidas · 9.6 km', after:'1 salida · 4.8 km', effect:'−1 salida · −4.8 km', next:'Sostiene efecto (nov 2026)', state:'<span class="pill ok">medido</span>' },
+    { title:'Reducir ventana de entrega a zona norte', sub:'Publicada por d.ramirez · 29 sep 16:25', metric:'Arribo por parada o pedido', scope:'Flota', period:'oct 2026', before:'+9 min por parada', after:'+7 min por parada', effect:'−2 min por parada', next:'No sostiene el efecto (nov 2026)', state:'<span class="pill ok">medido</span>' },
+    { title:'Revisar rendimiento de U-04 sin referencia vigente', sub:'Publicada por d.ramirez · 3 nov 08:55', metric:'Consumo de combustible', scope:'U-04 · JHM-1120-F', period:'nov 2026', before:'No comparable · sin referencia', after:'8.40 km/L', effect:'No medible · valor antes no comparable', next:'No medible', state:'<span class="pill warn">no medible</span>' },
+    { title:'Ajustar presión de llantas y conducción eficiente en U-01', sub:'Publicada por d.ramirez · 27 dic 10:42', metric:'Consumo de combustible', scope:'U-01 · JHM-2481-A', period:'dic 2026', before:'7.60 km/L', after:'Pendiente (cierra dic 2026)', effect:'Pendiente', next:'Pendiente de cierre (ene 2027)', state:'<span class="pill warn">en seguimiento</span>' }
+  ].map(r => `<tr>
+      <td><b>${r.title}</b><span class="cell-sub">${r.sub}</span><span class="cell-sub" style="color:var(--primary);font-weight:600">Ver decisión →</span></td>
+      <td>${r.metric}</td><td>${r.scope}</td><td class="tnum nowrap">${r.period}</td>
+      <td class="tnum">${r.before}</td><td class="tnum">${r.after}</td><td class="tnum">${r.effect}</td><td class="tnum">${r.next}</td>
+      <td>${r.state}</td>
+    </tr>`).join('');
+  return `
+    ${pageHead({
+      title:'Vista trimestral',
+      sub:'Registro trimestral de decisiones publicadas con su métrica nombrada, valores antes/después y estado del efecto. Permite calificar KR-2.2.',
+      meta:`<span class="pill neutral">solo lectura</span>`
+    })}
+    <div class="gap12" style="margin-top:12px">
+      <div class="panel">
+        ${sectionTabs('Vista trimestral')}
+        <div class="filters" role="group" aria-label="Filtros del registro trimestral">
+          <div class="filter"><label>Año</label><div class="input tnum">${empty ? '2026' : '2026'}</div></div>
+          <div class="filter" style="min-width:190px"><label>Trimestre</label><div class="input">${empty ? 'Q1 ene–mar 2026' : 'Q4 oct–dic 2026'}</div></div>
+          <div class="filters-foot">
+            <span class="inline-note">Trimestre agrupado por periodo de efecto en America/Mexico_City (propuesta a confirmar, UX-OQ-02). Solo decisiones publicadas; los borradores no entran.</span>
+            <span style="display:flex;gap:6px;flex-wrap:wrap"><button type="button" class="btn sm ghost focusable">Limpiar filtros</button><button type="button" class="btn sm primary focusable">Consultar trimestre</button></span>
+          </div>
+        </div>
+      </div>
+      <div class="card">
+        <div class="card-head"><h3>Resumen del trimestre · ${empty ? 'Q1 2026' : 'Q4 2026 (oct–dic 2026)'}</h3><span class="meta">KR-2.2</span></div>
+        <div class="card-body">
+          <div class="cov-grid">
+            <div class="cov"><div class="k">Decisiones publicadas</div><div class="v">${empty ? 0 : 5}</div></div>
+            <div class="cov"><div class="k">Con efecto medido</div><div class="v">${empty ? 0 : 3}</div></div>
+            <div class="cov"><div class="k">Efecto sostenido dos periodos</div><div class="v">${empty ? 0 : 2}</div></div>
+            <div class="cov"><div class="k">En seguimiento</div><div class="v">${empty ? 0 : 1}</div></div>
+          </div>
+          <div class="legend" style="font-size:12px;color:var(--ink-muted);line-height:1.45"><b>Bandas KR-2.2:</b> Passable: al menos 1 decisión documentada · Good: al menos 3 con efecto medido · Excellent: el efecto se sostiene dos periodos. El registro muestra los conteos; la calificación la registra el dueño o el evaluador.</div>
+        </div>
+      </div>
+      <div class="panel">
+        <div class="panel-head"><h3>Decisiones publicadas · ${empty ? 'Q1 2026' : 'Q4 2026'}</h3><div class="panel-tools"><span class="meta">${empty ? '0 decisiones publicadas' : '5 decisiones publicadas'}</span></div></div>
+        ${empty ? `
+        <div class="empty">
+          <div class="big">Sin decisiones publicadas en Q1 2026.</div>
+          <div class="small">Solo se listan decisiones publicadas; los borradores no forman parte del registro trimestral.</div>
+          <button type="button" class="btn primary focusable">Ir a Decisiones de gerencia</button>
+        </div>` : `
+        <div class="table-wrap">
+          <table>
+            <thead><tr><th>Decisión</th><th>Métrica nombrada</th><th>Alcance</th><th>Periodo de efecto</th><th>Antes</th><th>Después</th><th>Efecto medido</th><th>Periodo siguiente</th><th>Estado del efecto</th></tr></thead>
+            <tbody>${rows}</tbody>
+          </table>
+        </div>
+        <div class="pad inline-note">Auditoría de cada decisión disponible en su detalle (autor, fecha y hora de creación y publicación). Solo se listan decisiones publicadas; el borrador D-06 no aparece en este registro. Una nueva decisión que corrija a otra aparecerá aquí cuando se publique.</div>`}
+      </div>
+    </div>`;
+}
+
+const VIEWS = {
+  lista: () => shell({ role:'Dueño', body: decisionsPage({}) }),
+  medido: () => shell({ role:'Dueño', body: decisionsPage({ selected:'D-02' }) }),
+  borrador: () => shell({ role:'Dueño', body: formPanel('borrador') }),
+  validacion: () => shell({ role:'Dueño', body: formPanel('validacion') }),
+  publicar: () => shell({ role:'Dueño', body: formPanel('publicar') }),
+  publicada: () => shell({ role:'Dueño', clock:'Dom 27 dic 2026 · 10:42', body: decisionsPage({
+    selected:'D-01',
+    strip:`<div class="strip ok" role="status"><span class="tag">Publicada</span><span class="grow"><b>Decisión publicada: Ajustar presión de llantas y conducción eficiente en U-01 · Consumo de combustible · U-01 · JHM-2481-A · efecto dic 2026.</b> Autor d.ramirez · 27 dic 10:42. Queda inmutable con historial de auditoría.</span></div>`
+  }) }),
+  seguimiento: () => shell({ role:'Dueño', body: decisionsPage({ selected:'D-01' }) }),
+  'no-medible': () => shell({ role:'Dueño', body: decisionsPage({ selected:'D-04' }) }),
+  correccion: () => shell({ role:'Dueño', body: formPanel('correccion') }),
+  supervisor: () => shell({ role:'Supervisor', body: decisionsPage({ supervisor:true }) }),
+  trimestral: () => shell({ role:'Dueño', crumbEnd:'Vista trimestral', body: quarterlyPage('con') }),
+  'trimestral-vacio': () => shell({ role:'Dueño', crumbEnd:'Vista trimestral', body: quarterlyPage('vacio') })
+};
+
+const CAPTIONS = {
+  lista: '<b>B1.</b> <b>Decisiones de gerencia</b> como dueño: filtros por periodo de efecto, unidad, métrica y estado; tabla con 6 decisiones (estado <b>borrador</b>, <b>en seguimiento</b>, <b>medido</b>, <b>no medible</b>), métrica nombrada, alcance, periodo de efecto, antes/después, periodo siguiente y publicación; botón <b>＋ Nueva decisión</b> solo dueño. La tabla incluye un borrador que no entra al registro trimestral. <span class="ids">E06-REQ-04 · 53..55 · 63..64 · 66</span>',
+  medido: '<b>B2.</b> Detalle de decisión <b>medido</b> en <b>detail-drawer</b>: <b>Antes +16 min por viaje (sep 2026, conservado)</b>, <b>Después +12 min por viaje (oct 2026, completado automáticamente)</b>, <b>Efecto medido −4 min por viaje</b> y <b>Periodo siguiente (nov 2026): Sostiene efecto</b>; auditoría visible con autor, fecha y hora de creación, publicación, captura del antes y llenado del después; publicada inmutable con <b>Corregir con una decisión nueva</b> y sin Editar/Eliminar. <span class="ids">E06-REQ-56..60 · 62 · 59</span>',
+  borrador: '<b>B3.</b> Formulario en línea <b>Nueva decisión</b> (solo dueño): título/descripción, métrica nombrada, alcance Unidad/Flota, unidad y periodo de efecto; panel <b>Medición automática</b> de solo lectura con <b>Valor antes</b> del periodo previo cerrado y <b>Valor después</b> pendiente de cierre; botones Guardar borrador y Publicar decisión. El borrador es editable solo por el dueño y no modifica datos operativos. <span class="ids">E06-REQ-53..56 · 60 · 66</span>',
+  validacion: '<b>B4.</b> Validación de decisión incompleta: franja danger (<span class="mono">role="alert"</span>) <b>No se guardó la decisión: revisa los campos marcados.</b> y errores bajo los campos con <span class="mono">aria-invalid</span>: <b>Captura el título o descripción de la decisión.</b>, <b>Selecciona una métrica de la matriz.</b>, <b>Selecciona el alcance de la decisión.</b>, <b>Indica el periodo de efecto.</b>; valores capturados conservados y <b>400 VALIDATION_ERROR</b> repetido por API. <span class="ids">E06-REQ-65</span>',
+  publicar: '<b>B5.</b> Confirmación de publicación en línea (sin modal): <b>Al publicar, la decisión queda inmutable: no se edita ni se borra. Una corrección posterior exige una decisión nueva que cite esta.</b> con <b>Confirmar publicación</b> y <b>Volver</b>; estado <b>Publicando…</b> deshabilita el botón mientras envía. <span class="ids">E06-REQ-60 · 62</span>',
+  publicada: '<b>B6.</b> Decisión recién <b>publicada</b>: franja ok con <b>Decisión publicada: … Autor d.ramirez · 27 dic 10:42. Queda inmutable con historial de auditoría.</b> Estado <b>en seguimiento</b>; auditoría visible (<b>Creada</b> y <b>Publicada</b> con autor, fecha y hora); sin Editar ni Eliminar; solo <b>Corregir con una decisión nueva</b>. <span class="ids">E06-REQ-60 · 62..63</span>',
+  seguimiento: '<b>B7.</b> Decisión <b>en seguimiento</b>: el periodo de efecto (dic 2026) aún no cierra; <b>Después: Pendiente</b> y <b>Periodo siguiente: Pendiente</b>; se explica que el valor después se completa automáticamente al cerrar el periodo de efecto. No se inventa valor después ni efecto. <span class="ids">E06-REQ-57 · 63</span>',
+  'no-medible': '<b>B8.</b> Decisión <b>no medible</b> con motivo legible: <b>El valor antes no es comparable (sin referencia en oct 2026)</b>; se muestran los valores disponibles, no se presenta como efecto medido y la corrección solo procede con una decisión nueva que cite la anterior. <span class="ids">E06-REQ-58 · 61 · 63</span>',
+  correccion: '<b>B9.</b> <b>Corrección por decisión nueva</b>: caja <b>Esta decisión corrige a: Reducir tiempo de carga en almacén para U-02 · publicada 28 sep 09:15 …</b>; la anterior no se edita ni se borra, la nueva la cita y tiene su propio historial; valores antes/después automáticos del nuevo periodo de efecto. <span class="ids">E06-REQ-56 · 60..61</span>',
+  supervisor: '<b>B10.</b> <b>Supervisor en solo lectura</b>: misma lista y mismos filtros que el dueño, píldora <b>solo lectura</b>, sin botón <b>＋ Nueva decisión</b> ni acciones de alta/edición/publicación; cualquier intento de escritura por API se rechaza con mensaje de permisos. <span class="ids">E06-REQ-03 · 05 · 64 · AD-14</span>',
+  trimestral: '<b>B11.</b> <b>Vista trimestral</b> (Q4 2026, agrupada por periodo de efecto, propuesta UX-OQ-02): resumen de conteos <b>5 publicadas · 3 con efecto medido · 2 sostenidas dos periodos · 1 en seguimiento</b> y leyenda de bandas <b>Passable / Good / Excellent (KR-2.2)</b>; tabla solo con decisiones publicadas, métrica, alcance, antes/después, efecto medido, periodo siguiente y estado; enlaces al detalle con auditoría. <span class="ids">E06-REQ-59 · 62 · 67 · 70 · 08</span>',
+  'trimestral-vacio': '<b>B12.</b> Trimestre sin decisiones publicadas: conteos en <b>0</b>, panel <b>Sin decisiones publicadas en Q1 2026.</b> con la explicación de que los borradores no forman parte del registro trimestral y acción para ir a Decisiones de gerencia. No se inventan cifras ni grados. <span class="ids">E06-REQ-67 · 70</span>'
+};
+
+let current = 'lista';
+function render(key){
+  current = key;
+  document.getElementById('root').innerHTML = '<div class="wrap">' + VIEWS[key]() + '</div><p class="caption">' + CAPTIONS[key] + '</p>';
+  document.querySelectorAll('.review button[data-target]').forEach(b => b.setAttribute('aria-pressed', String(b.dataset.target === key)));
+  const frame = document.getElementById('frame');
+  const toggle = document.getElementById('toggle-side');
+  if(toggle && frame) toggle.addEventListener('click', () => frame.classList.toggle('collapsed'));
+  window.scrollTo({ top: 0 });
+}
+document.querySelectorAll('.review button[data-target]').forEach(b => b.addEventListener('click', () => render(b.dataset.target)));
+document.getElementById('theme-toggle').addEventListener('click', (event) => {
+  const night = document.documentElement.getAttribute('data-theme') === 'night';
+  document.documentElement.setAttribute('data-theme', night ? 'day' : 'night');
+  event.currentTarget.textContent = night ? 'Modo Noche' : 'Modo Día';
+  event.currentTarget.setAttribute('aria-pressed', String(!night));
+});
+render('lista');
+</script>
+</body>
+</html>
