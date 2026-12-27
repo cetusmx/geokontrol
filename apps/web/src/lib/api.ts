@@ -15,6 +15,10 @@ import {
   type AlertList,
   type AnalysisTripDetail,
   type AnalysisTripListResponse,
+  type ExportAuditEvent,
+  type MonthlyReportView,
+  type MonthlyUnitView,
+  type NonComparableListResponse,
   type AuthMeResponse,
   type CancelOrderResponse,
   type CompanySettings,
@@ -1043,6 +1047,118 @@ export const api = {
     return requestJson<AnalysisTripDetail>(`/analysis/trips/${id}`, {
       method: 'GET',
       signal: options?.signal,
+    });
+  },
+
+  /* ------------------------------------------------------------------ *
+   * Comparación histórica mensual (E06-S1)
+   * ------------------------------------------------------------------ */
+
+  getMonthlyReport(
+    params: { month?: string; unitId?: string } = {},
+    options?: { signal?: AbortSignal },
+  ): Promise<MonthlyReportView> {
+    const search = new URLSearchParams();
+    if (params.month) search.set('month', params.month);
+    if (params.unitId) search.set('unitId', params.unitId);
+    const qs = search.toString();
+    return requestJson<MonthlyReportView>(`/analysis/monthly${qs ? `?${qs}` : ''}`, {
+      method: 'GET',
+      signal: options?.signal,
+    });
+  },
+
+  getMonthlyUnitReport(
+    unitId: string,
+    params: { month?: string } = {},
+    options?: { signal?: AbortSignal },
+  ): Promise<MonthlyUnitView> {
+    const search = new URLSearchParams();
+    if (params.month) search.set('month', params.month);
+    const qs = search.toString();
+    return requestJson<MonthlyUnitView>(
+      `/analysis/monthly/units/${unitId}${qs ? `?${qs}` : ''}`,
+      { method: 'GET', signal: options?.signal },
+    );
+  },
+
+  listMonthlyNonComparables(
+    params: {
+      month?: string;
+      unitId?: string;
+      reason?: string;
+      limit?: number;
+      cursor?: string;
+    } = {},
+    options?: { signal?: AbortSignal },
+  ): Promise<NonComparableListResponse> {
+    const search = new URLSearchParams();
+    if (params.month) search.set('month', params.month);
+    if (params.unitId) search.set('unitId', params.unitId);
+    if (params.reason) search.set('reason', params.reason);
+    if (params.limit !== undefined) search.set('limit', String(params.limit));
+    if (params.cursor) search.set('cursor', params.cursor);
+    const qs = search.toString();
+    return requestJson<NonComparableListResponse>(
+      `/analysis/monthly/non-comparables${qs ? `?${qs}` : ''}`,
+      { method: 'GET', signal: options?.signal },
+    );
+  },
+
+  async exportMonthlyReport(params: {
+    month: string;
+    unitId?: string;
+  }): Promise<{
+    filename: string;
+    content: string;
+    auditId: string;
+    auditAt: string;
+  }> {
+    const search = new URLSearchParams();
+    search.set('month', params.month);
+    if (params.unitId) search.set('unitId', params.unitId);
+    const response = await fetch(apiUrl(`/analysis/monthly/export?${search.toString()}`), {
+      method: 'GET',
+      credentials: 'include',
+    });
+    if (!response.ok) {
+      const contentType = response.headers.get('content-type') ?? '';
+      const payload = contentType.includes('application/json') ? await response.json() : null;
+      const envelope: ErrorEnvelope =
+        payload && typeof payload.code === 'string' && typeof payload.message === 'string'
+          ? (payload as ErrorEnvelope)
+          : {
+              code: ERROR_CODES.INTERNAL_ERROR,
+              message: 'No se pudo exportar el informe mensual.',
+            };
+      if (response.status === 401) {
+        hooks.onUnauthorized?.();
+      } else if (
+        response.status === 403 &&
+        envelope.code === ERROR_CODES.PASSWORD_CHANGE_REQUIRED
+      ) {
+        hooks.onPasswordChangeRequired?.();
+      }
+      throw new ApiError(response.status, envelope);
+    }
+    const content = await response.text();
+    const disposition = response.headers.get('content-disposition') ?? '';
+    const match = /filename="?([^";]+)"?/i.exec(disposition);
+    return {
+      filename: match?.[1] ?? `informe-mensual-${params.month}-flota.csv`,
+      content,
+      auditId: response.headers.get('x-export-audit-id') ?? '',
+      auditAt: response.headers.get('x-export-audit-at') ?? '',
+    };
+  },
+
+  printMonthlyAudit(body: {
+    month: string;
+    unitId?: string | null;
+  }): Promise<ExportAuditEvent> {
+    return requestJson<ExportAuditEvent>('/analysis/monthly/print-audit', {
+      method: 'POST',
+      body: JSON.stringify({ month: body.month, unitId: body.unitId ?? null }),
     });
   },
 

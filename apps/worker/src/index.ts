@@ -2,6 +2,7 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import { Pool } from 'pg';
 import {
+  ANALYSIS_MONTHLY_RECONCILE_INTERVAL_SECONDS,
   ANALYSIS_RECONCILE_INTERVAL_SECONDS,
   DEVICE_DAILY_LINE_JOB_INTERVAL_SECONDS,
   DEVICE_TRACCAR_SYNC_JOB_INTERVAL_SECONDS,
@@ -9,6 +10,7 @@ import {
 } from '@geokontrol/core';
 import { DEFAULT_APP_TIMEZONE, SWEEP_INTERVAL_MINUTES } from '@geokontrol/telemetry';
 import {
+  runAnalysisMonthlyCheck,
   runAnalysisReconcileCheck,
   runCorralonCheck,
   runDevicesDailyLine,
@@ -253,6 +255,25 @@ async function main(): Promise<void> {
     }
   };
 
+  /** Cierre mensual automático de análisis cada 600 s (`AD-105`, E06). */
+  const analysisMonthly = async (): Promise<void> => {
+    try {
+      await runAnalysisMonthlyCheck({
+        pool,
+        log: (extra) => {
+          const level =
+            extra.level === 'warn' ? 'warn' : extra.level === 'error' ? 'error' : 'info';
+          const { level: _level, event, ...rest } = extra;
+          log(level, typeof event === 'string' ? event : 'analysis_monthly', rest);
+        },
+      });
+    } catch (err) {
+      log('error', 'analysis_monthly_crashed', {
+        message: err instanceof Error ? err.message : String(err),
+      });
+    }
+  };
+
   /** Línea diaria de equipos sin reporte cada 60 s (`AD-77`, E07-S3). */
   const devicesDailyLine = async (): Promise<void> => {
     try {
@@ -342,6 +363,7 @@ async function main(): Promise<void> {
   void freezeVerdicts();
   void fuelReconcile();
   void analysisReconcile();
+  void analysisMonthly();
   void devicesDailyLine();
   void devicesTraccarSync();
   const sweepTimer = setInterval(() => void sweep(), SWEEP_INTERVAL_MINUTES * 60_000);
@@ -356,6 +378,10 @@ async function main(): Promise<void> {
   const analysisReconcileTimer = setInterval(
     () => void analysisReconcile(),
     ANALYSIS_RECONCILE_INTERVAL_SECONDS * 1000,
+  );
+  const analysisMonthlyTimer = setInterval(
+    () => void analysisMonthly(),
+    ANALYSIS_MONTHLY_RECONCILE_INTERVAL_SECONDS * 1000,
   );
   const fuelReconcileTimer = setInterval(
     () => void fuelReconcile(),
@@ -377,6 +403,7 @@ async function main(): Promise<void> {
   const shutdown = async () => {
     clearInterval(sweepTimer);
     clearInterval(analysisReconcileTimer);
+    clearInterval(analysisMonthlyTimer);
     clearInterval(fuelReconcileTimer);
     clearInterval(devicesDailyLineTimer);
     clearInterval(devicesTraccarSyncTimer);

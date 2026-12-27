@@ -1,0 +1,664 @@
+import { describe, expect, it } from 'vitest';
+import type {
+  AnalysisSummaryPayload,
+  MonthlyTripMetrics,
+} from '@geokontrol/core';
+import { l100kmToKmPerL } from '@geokontrol/fuel';
+import {
+  aggregateFleetContext,
+  aggregateUnitMonth,
+  buildCoverage,
+  buildIncompleteSegments,
+  buildTripMetrics,
+  buildUnitComparisons,
+  buildUnitTrackerCoverage,
+  classifyMonthlyTrip,
+  lastDayOfMonth,
+  monthBoundsLocal,
+  previousMonth,
+  resolveTrackedUnitIds,
+  retentionStartMonth,
+  sameMonthLastYear,
+  trackerCoversMonth,
+  type AggregateTripInput,
+  type FuelPieceForMonthly,
+} from '../src/index.js';
+
+function basePayload(overrides: Record<string, unknown> = {}): AnalysisSummaryPayload {
+  return {
+    tripId: '01950000-0000-7000-8000-000000000201',
+    unitId: '01950000-0000-7000-8000-000000000101',
+    operationalDate: '2026-11-10',
+    routeVersion: 1,
+    routeVersionId: '01950000-0000-7000-8000-000000000501',
+    computedAt: '2026-11-11T00:00:00.000Z',
+    calculatorVersion: 2,
+    verdict: {
+      verdict: 'completo',
+      comparable: true,
+      coverageRatio: 1,
+      threshold: 0.8,
+      ruleVersion: 1,
+      evaluatedAt: '2026-11-11T00:00:00.000Z',
+      frozenAt: '2026-11-12T00:00:00.000Z',
+      excludedBy: null,
+      excludedByName: null,
+      excludedAt: null,
+      exclusionReason: null,
+      reasons: [],
+    },
+    time: {
+      plannedDepartureAt: '2026-11-10T14:00:00.000Z',
+      plannedReturnAt: '2026-11-10T22:00:00.000Z',
+      startedAt: '2026-11-10T14:10:00.000Z',
+      closedAt: '2026-11-10T22:25:00.000Z',
+      plannedDurationSeconds: 28800,
+      actualDurationSeconds: 29700,
+      departureDiffSeconds: 600,
+      departureDiffMinutes: 10,
+      returnDiffSeconds: 1500,
+      returnDiffMinutes: 25,
+      totalDiffSeconds: 900,
+      totalDiffMinutes: 15,
+      complete: true,
+      comparable: true,
+      reasons: [],
+    },
+    stops: [
+      {
+        tripStopId: '01950000-0000-7000-8000-000000000301',
+        sequence: 1,
+        stopType: 'entrega',
+        label: 'Cliente',
+        lat: 21,
+        lng: -101,
+        etaAt: '2026-11-10T16:00:00.000Z',
+        arrivedAt: '2026-11-10T16:05:00.000Z',
+        arrivalDiffSeconds: 300,
+        arrivalDiffMinutes: 5,
+        hasEta: true,
+        hasArrival: true,
+        complete: true,
+        comparable: true,
+        reasons: [],
+        orders: [],
+      },
+    ],
+    specialStops: [],
+    corridor: {
+      routeVersion: 1,
+      routeVersionId: '01950000-0000-7000-8000-000000000501',
+      corridorWidthM: 500,
+      hysteresis: { points: 2, minutes: 5, minPreferredValidPoints: 2 },
+      pointCounts: { total: 10, preferredValid: 8, invalid: 1, phone: 1, localizador: 9 },
+      deviation: {
+        complete: true,
+        comparable: true,
+        sustainedExits: 1,
+        distanceOutsideM: 1200,
+        timeOutsideSeconds: 240,
+        timeOutsideMinutes: 4,
+        maxDistanceOutsideM: 800,
+        segments: [],
+        reasons: [],
+      },
+    },
+    fuel: {
+      status: 'con_atribucion',
+      attributionKind: 'reparto_del_tramo',
+      complete: true,
+      comparable: true,
+      items: [],
+      totals: null,
+      openSegment: null,
+      frozenAt: '2026-11-12T00:00:00.000Z',
+      isFrozen: true,
+      reasons: [],
+    },
+    freeze: {
+      time: { state: 'firme', frozenAt: '2026-11-12T00:00:00.000Z' },
+      corridor: { state: 'firme', frozenAt: '2026-11-12T00:00:00.000Z' },
+      verdict: { state: 'firme', frozenAt: '2026-11-12T00:00:00.000Z' },
+      fuel: { state: 'firme', frozenAt: '2026-11-12T00:00:00.000Z' },
+    },
+    reasons: [],
+    inputs: { routeVersionId: null, tripStopIds: [], orderIds: [], fuelSegmentIds: [] },
+    ...overrides,
+  } as AnalysisSummaryPayload;
+}
+
+function classify(overrides: {
+  status?: 'asignado' | 'en_curso' | 'cerrado' | 'cancelado';
+  verdict?: 'completo' | 'incompleto' | 'excluido' | null;
+  summaryStatus?: 'pendiente' | 'en_calculo' | 'listo' | null;
+  contentFrozenAt?: string | null;
+  payload?: AnalysisSummaryPayload | null;
+  outOfPeriod?: boolean;
+  frozenAt?: string | null;
+}) {
+  return classifyMonthlyTrip({
+    trip: {
+      id: '01950000-0000-7000-8000-000000000201',
+      tripNumber: 7,
+      operationalDate: '2026-11-10',
+      status: overrides.status ?? 'cerrado',
+      unitId: '01950000-0000-7000-8000-000000000101',
+      cancelledAt: null,
+      cancelReason: null,
+      deliveryStopCount: 1,
+    },
+    verdict:
+      overrides.verdict === null
+        ? null
+        : {
+            verdict: overrides.verdict ?? 'completo',
+            evaluatedAt: '2026-11-11T00:00:00.000Z',
+            frozenAt: overrides.frozenAt === undefined ? '2026-11-12T00:00:00.000Z' : overrides.frozenAt,
+            excludedByName: overrides.verdict === 'excluido' ? 'Supervisora' : null,
+            exclusionReason: overrides.verdict === 'excluido' ? 'Carga ajena' : null,
+          },
+    summary: {
+      status: overrides.summaryStatus === undefined ? 'listo' : overrides.summaryStatus,
+      calculatedAt: '2026-11-11T00:00:00.000Z',
+      contentFrozenAt:
+        overrides.contentFrozenAt === undefined
+          ? '2026-11-12T00:00:00.000Z'
+          : overrides.contentFrozenAt,
+      fuelFrozenAt: '2026-11-12T00:00:00.000Z',
+      payload:
+        overrides.payload === undefined ? basePayload() : overrides.payload,
+    },
+    outOfPeriod: overrides.outOfPeriod,
+    month: '2026-11',
+  });
+}
+
+function metrics(overrides: Partial<MonthlyTripMetrics> = {}): MonthlyTripMetrics {
+  return {
+    corridor: {
+      sustainedExits: 1,
+      distanceOutsideM: 1200,
+      timeOutsideSeconds: 240,
+      timeOutsideMinutes: 4,
+      complete: true,
+    },
+    expectedTime: {
+      totalDiffSeconds: 900,
+      totalDiffMinutes: 15,
+      complete: true,
+    },
+    arrival: {
+      measuredStops: 2,
+      totalStops: 2,
+      measuredOrders: 3,
+      totalOrders: 3,
+      arrivalDiffSecondsTotal: 600,
+      arrivalDiffMinutesTotal: 10,
+      complete: true,
+    },
+    ...overrides,
+  };
+}
+
+function piece(overrides: Partial<FuelPieceForMonthly> = {}): FuelPieceForMonthly {
+  return {
+    tripId: 'trip-1',
+    segmentId: 'seg-1',
+    unitId: 'unit-1',
+    portion: 'completa',
+    distanceM: 400_000,
+    shareRatio: '1.00000000',
+    litersAttributed: '30.00',
+    costMxnAttributed: '600.00',
+    attributionKind: 'reparto_del_tramo',
+    calculatedAt: '2026-11-10T00:00:00.000Z',
+    segmentStatus: 'cerrado',
+    openedAt: '2026-11-01T00:00:00.000Z',
+    closedAt: '2026-11-10T00:00:00.000Z',
+    segmentFrozenAt: null,
+    completeness: 'completo',
+    incompleteReasons: [],
+    segmentLiters: '30.00',
+    segmentCostMxn: '600.00',
+    segmentCalculatedAt: '2026-11-10T00:00:00.000Z',
+    referenceL100km: '8.10',
+    comparisonEvaluatedAt: '2026-11-10T00:00:00.000Z',
+    ...overrides,
+  };
+}
+
+function aggTrip(overrides: Partial<AggregateTripInput> = {}): AggregateTripInput {
+  return {
+    tripId: 'trip-1',
+    unitId: 'unit-1',
+    isLoadOnly: false,
+    comparable: true,
+    metrics: metrics(),
+    ...overrides,
+  };
+}
+
+const UNIT = {
+  id: 'unit-1',
+  code: 'U-01',
+  plate: 'JHM-2481-A',
+  isActive: true,
+  fuelReferenceL100km: '8.10',
+};
+const UNIT_CODES = new Map([['unit-1', 'U-01']]);
+
+function unitAggregate(overrides: {
+  unit?: Partial<typeof UNIT>;
+  trips?: AggregateTripInput[];
+  pieces?: FuelPieceForMonthly[];
+  minTrips?: number;
+  minKm?: number;
+} = {}) {
+  return aggregateUnitMonth({
+    unit: { ...UNIT, ...overrides.unit },
+    trips: overrides.trips ?? [aggTrip()],
+    pieces: overrides.pieces ?? [piece()],
+    minComparableTrips: overrides.minTrips ?? 1,
+    minComparableKm: overrides.minKm ?? 100,
+    unitCodeById: UNIT_CODES,
+  });
+}
+
+describe('E06 monthly calendar', () => {
+  it('validates months and computes local bounds and reconciliation deadline', () => {
+    expect(previousMonth('2026-01')).toBe('2025-12');
+    expect(sameMonthLastYear('2026-11')).toBe('2025-11');
+    expect(lastDayOfMonth('2024-02')).toBe('2024-02-29');
+    const bounds = monthBoundsLocal('2026-12', 'America/Mexico_City', 72);
+    expect(bounds.periodStartDate).toBe('2026-12-01');
+    expect(bounds.periodEndDate).toBe('2026-12-31');
+    expect(bounds.nextPeriodStartDate).toBe('2027-01-01');
+    expect(bounds.monthStartUtc.toISOString()).toBe('2026-12-01T06:00:00.000Z');
+    expect(bounds.nextMonthStartUtc.toISOString()).toBe('2027-01-01T06:00:00.000Z');
+    expect(bounds.closeDeadlineAt.toISOString()).toBe('2027-01-04T06:00:00.000Z');
+  });
+
+  it('computes retention start month with the 36 month floor', () => {
+    expect(retentionStartMonth(new Date('2026-12-27T18:00:00.000Z'), 'America/Mexico_City')).toBe(
+      '2023-12',
+    );
+  });
+});
+
+describe('E06 trip classification', () => {
+  it('marks a frozen closed trip with complete verdict/time/deviation as comparable', () => {
+    const result = classify({});
+    expect(result.comparable).toBe(true);
+    expect(result.label).toBe('comparable');
+    expect(result.reasonCode).toBeNull();
+  });
+
+  it('classifies non comparable trips with priority and reasons', () => {
+    expect(classify({ status: 'cancelado' }).label).toBe('cancelado');
+    expect(classify({ status: 'asignado' }).label).toBe('viaje_abierto');
+    expect(classify({ verdict: null }).label).toBe('sin_veredicto');
+    expect(classify({ verdict: 'excluido' }).label).toBe('excluido');
+    expect(classify({ verdict: 'incompleto' }).label).toBe('incompleto');
+    expect(classify({ summaryStatus: 'pendiente' }).label).toBe('resumen_pendiente');
+    expect(classify({ summaryStatus: 'en_calculo' }).label).toBe('resumen_en_calculo');
+    expect(classify({ payload: null }).label).toBe('resumen_pendiente');
+    expect(classify({ contentFrozenAt: null }).label).toBe('sin_congelar');
+    expect(classify({ outOfPeriod: true }).label).toBe('fuera_de_periodo');
+  });
+
+  it('classifies missing route and insufficient corridor evidence from materialized reasons', () => {
+    const missingRoute = basePayload({
+      corridor: {
+        ...basePayload().corridor,
+        deviation: {
+          ...basePayload().corridor.deviation,
+          complete: false,
+          reasons: [{ code: 'sin_ruta_planeada', scope: 'desvio', tripStopId: null, orderId: null, detail: null }],
+        },
+      },
+    });
+    const result = classify({ payload: missingRoute });
+    expect(result.label).toBe('sin_ruta');
+    expect(result.reasonCode).toBe('sin_ruta_planeada');
+
+    const noPoints = basePayload({
+      corridor: {
+        ...basePayload().corridor,
+        deviation: {
+          ...basePayload().corridor.deviation,
+          complete: false,
+          reasons: [{ code: 'sin_puntos_validos', scope: 'desvio', tripStopId: null, orderId: null, detail: null }],
+        },
+      },
+    });
+    const noPointsResult = classify({ payload: noPoints });
+    expect(noPointsResult.label).toBe('evidencia_insuficiente');
+    expect(noPointsResult.reasonCode).toBe('sin_puntos_validos');
+  });
+});
+
+describe('E06 monthly aggregation', () => {
+  it('aggregates weighted consumption in L/100 km and presents km/L with a single conversion', () => {
+    const result = unitAggregate({
+      trips: [aggTrip({ tripId: 'trip-1' }), aggTrip({ tripId: 'trip-2' })],
+      pieces: [
+        piece({ tripId: 'trip-1', segmentId: 'seg-1', litersAttributed: '30.00', distanceM: 400_000 }),
+        piece({ tripId: 'trip-2', segmentId: 'seg-2', litersAttributed: '20.00', distanceM: 250_000 }),
+      ],
+      minTrips: 3,
+      minKm: 100,
+    });
+    expect(result.consumption.consumptionL100km).toBe('7.6923');
+    expect(result.consumption.consumptionKmPerL).toBe(l100kmToKmPerL('7.6923'));
+    expect(result.consumption.deviationPct).toBe('-5.03');
+    expect(result.consumption.deviationDirection).toBe('consume_menos');
+    expect(result.sample.periodDistanceKm).toBe('650.00');
+    expect(result.sample.meetsThreshold).toBe(true);
+    expect(result.comparabilityState).toBe('comparable');
+    expect(result.reference.source).toBe('fuel_segment_comparisons');
+    expect(result.reference.referenceL100km).toBe('8.10');
+  });
+
+  it('excludes open/incomplete segments from comparable consumption and lists them apart', () => {
+    const result = unitAggregate({
+      trips: [aggTrip()],
+      pieces: [
+        piece({ tripId: 'trip-1', segmentId: 'seg-1' }),
+        piece({
+          tripId: 'trip-1',
+          segmentId: 'seg-open',
+          segmentStatus: 'abierto',
+          closedAt: null,
+          completeness: 'sin_calcular',
+          litersAttributed: '99.00',
+          distanceM: 999_000,
+          referenceL100km: null,
+        }),
+      ],
+    });
+    expect(result.consumption.consumptionL100km).toBe('7.5000');
+    expect(result.incompleteSegments).toHaveLength(1);
+    expect(result.incompleteSegments[0]!.reasonCodes).toContain('tramo_abierto');
+    expect(result.incompleteSegments[0]!.attributionKind).toBe('reparto_del_tramo');
+  });
+
+  it('marks muestra insuficiente, sin referencia and sin datos without inventing deviation', () => {
+    const insufficient = unitAggregate({
+      trips: [aggTrip({ tripId: 'trip-1' }), aggTrip({ tripId: 'trip-2' })],
+      pieces: [
+        piece({ tripId: 'trip-1', distanceM: 32_000, litersAttributed: '2.75' }),
+        piece({ tripId: 'trip-2', distanceM: 32_000, litersAttributed: '2.75' }),
+      ],
+      minTrips: 3,
+      minKm: 100,
+    });
+    expect(insufficient.sample.periodDistanceKm).toBe('64.00');
+    expect(insufficient.comparabilityState).toBe('muestra_insuficiente');
+    expect(insufficient.consumption.consumptionL100km).not.toBeNull();
+    expect(insufficient.consumption.deviationPct).toBeNull();
+    expect(insufficient.consumption.comparable).toBe(false);
+
+    const noReference = unitAggregate({
+      unit: { fuelReferenceL100km: null },
+      pieces: [piece({ referenceL100km: null, comparisonEvaluatedAt: null })],
+    });
+    expect(noReference.comparabilityState).toBe('sin_referencia');
+    expect(noReference.consumption.deviationPct).toBeNull();
+    expect(noReference.reference.source).toBe('ninguna');
+
+    const noData = unitAggregate({ trips: [], pieces: [] });
+    expect(noData.comparabilityState).toBe('sin_datos_suficientes');
+    expect(noData.consumption.consumptionL100km).toBeNull();
+    expect(noData.consumption.reasons.some((r) => r.code === 'sin_datos_suficientes')).toBe(true);
+  });
+
+  it('aggregates deviation, expected time and arrival with completeness flags', () => {
+    const result = unitAggregate({
+      trips: [
+        aggTrip({ tripId: 'trip-1' }),
+        aggTrip({
+          tripId: 'trip-2',
+          metrics: metrics({
+            corridor: {
+              sustainedExits: 0,
+              distanceOutsideM: 0,
+              timeOutsideSeconds: 0,
+              timeOutsideMinutes: 0,
+              complete: true,
+            },
+            expectedTime: { totalDiffSeconds: -180, totalDiffMinutes: -3, complete: true },
+            arrival: {
+              measuredStops: 1,
+              totalStops: 2,
+              measuredOrders: 2,
+              totalOrders: 3,
+              arrivalDiffSecondsTotal: -120,
+              arrivalDiffMinutesTotal: -2,
+              complete: false,
+            },
+          }),
+        }),
+      ],
+      pieces: [
+        piece({ tripId: 'trip-1' }),
+        piece({ tripId: 'trip-2', segmentId: 'seg-2' }),
+      ],
+    });
+    expect(result.deviation.sustainedExitsTotal).toBe(1);
+    expect(result.deviation.distanceOutsideMTotal).toBe(1200);
+    expect(result.deviation.timeOutsideSecondsTotal).toBe(240);
+    expect(result.deviation.timeOutsideMinutesTotal).toBe(4);
+    expect(result.expectedTime.totalDiffSeconds).toBe(720);
+    expect(result.expectedTime.totalDiffMinutes).toBe(12);
+    expect(result.expectedTime.averageDiffMinutes).toBe(6);
+    expect(result.arrival.measuredStops).toBe(3);
+    expect(result.arrival.excludedStops).toBe(1);
+    expect(result.arrival.complete).toBe(false);
+    expect(result.arrival.comparable).toBe(false);
+    expect(result.arrival.reasons.some((r) => r.code === 'arribo_incompleto')).toBe(true);
+  });
+
+  it('computes fleet context only as context and coverage by reason', () => {
+    const fleet = aggregateFleetContext({
+      trips: [aggTrip()],
+      pieces: [piece()],
+      incompleteSegmentCount: 1,
+    });
+    expect(fleet.fleetContext.contextOnly).toBe(true);
+    expect(fleet.fleetContext.consumptionL100km).toBe('7.5000');
+    expect(fleet.fleetContext.note).toContain('no es la vara');
+    const coverage = buildCoverage({
+      inPeriodTrips: [
+        { comparable: true, reasonCode: null },
+        { comparable: false, reasonCode: 'cancelado' },
+        { comparable: false, reasonCode: 'cancelado' },
+      ],
+      outOfPeriodCount: 1,
+    });
+    expect(coverage.totalTrips).toBe(3);
+    expect(coverage.comparableTrips).toBe(1);
+    expect(coverage.nonComparableTrips).toBe(2);
+    expect(coverage.byReason.cancelado).toBe(2);
+    expect(coverage.byReason.fuera_de_periodo).toBe(1);
+    expect(coverage.outOfPeriodCount).toBe(1);
+  });
+
+  it('builds trip metrics and incomplete segments from materialized content', () => {
+    const tripMetrics = buildTripMetrics(basePayload());
+    expect(tripMetrics.corridor.sustainedExits).toBe(1);
+    expect(tripMetrics.expectedTime.totalDiffMinutes).toBe(15);
+    expect(tripMetrics.arrival.measuredStops).toBe(1);
+    expect(tripMetrics.arrival.arrivalDiffMinutesTotal).toBe(5);
+    const segments = buildIncompleteSegments(
+      [
+        piece({
+          segmentId: 'seg-incomplete',
+          completeness: 'incompleto',
+          incompleteReasons: [
+            { code: 'hueco_sin_estimar', tripId: null, detail: null },
+          ],
+        }),
+      ],
+      UNIT_CODES,
+    );
+    expect(segments[0]!.reasonCodes).toContain('tramo_incompleto');
+  });
+});
+
+describe('E06 period comparisons', () => {
+  const currentSummary = unitAggregate({
+    trips: [aggTrip({ tripId: 'trip-1' }), aggTrip({ tripId: 'trip-2' })],
+    pieces: [
+      piece({ tripId: 'trip-1', segmentId: 'seg-1', litersAttributed: '30.00', distanceM: 400_000 }),
+      piece({ tripId: 'trip-2', segmentId: 'seg-2', litersAttributed: '25.00', distanceM: 250_000 }),
+    ],
+    minTrips: 2,
+  });
+
+  function snapshotFrom(agg: ReturnType<typeof unitAggregate>) {
+    return {
+      comparabilityState: agg.comparabilityState,
+      consumption: agg.consumption,
+      deviation: agg.deviation,
+      expectedTime: agg.expectedTime,
+      arrival: agg.arrival,
+    };
+  }
+
+  it('compares against a comparable previous month with signed deltas and labels missing periods', () => {
+    const base = unitAggregate({
+      trips: [aggTrip({ tripId: 'trip-base' })],
+      pieces: [
+        piece({
+          tripId: 'trip-base',
+          segmentId: 'seg-base',
+          litersAttributed: '32.00',
+          distanceM: 400_000,
+          referenceL100km: '8.00',
+        }),
+      ],
+    });
+    const comparisons = buildUnitComparisons({
+      currentState: currentSummary.comparabilityState,
+      current: {
+        consumption: currentSummary.consumption,
+        deviation: currentSummary.deviation,
+        expectedTime: currentSummary.expectedTime,
+        arrival: currentSummary.arrival,
+      },
+      previousMonth: '2026-10',
+      sameMonthLastYear: '2025-11',
+      retentionStartMonth: '2023-12',
+      previousReportExists: true,
+      sameMonthLastYearReportExists: false,
+      previousBase: snapshotFrom(base),
+      sameMonthLastYearBase: null,
+    });
+    expect(comparisons.consumption.previousMonth.status).toBe('comparable');
+    expect(comparisons.consumption.previousMonth.direction).toBe('consume_mas');
+    expect(comparisons.consumption.previousMonth.deltaPct).toMatch(/^\+/);
+    expect(comparisons.consumption.sameMonthLastYear.status).toBe('sin_comparacion');
+    expect(comparisons.consumption.sameMonthLastYear.reason).toBe('sin_informe');
+    expect(comparisons.arrival.previousMonth.status).toBe('comparable');
+  });
+
+  it('marks a non comparable base month and out-of-retention interannual comparison', () => {
+    const insufficientBase = unitAggregate({
+      trips: [aggTrip({ tripId: 'trip-base' })],
+      pieces: [piece({ tripId: 'trip-base', distanceM: 10_000, litersAttributed: '1.00' })],
+      minTrips: 3,
+      minKm: 100,
+    });
+    const comparisons = buildUnitComparisons({
+      currentState: currentSummary.comparabilityState,
+      current: {
+        consumption: currentSummary.consumption,
+        deviation: currentSummary.deviation,
+        expectedTime: currentSummary.expectedTime,
+        arrival: currentSummary.arrival,
+      },
+      previousMonth: '2026-10',
+      sameMonthLastYear: '2025-11',
+      retentionStartMonth: '2025-12',
+      previousReportExists: true,
+      sameMonthLastYearReportExists: true,
+      previousBase: snapshotFrom(insufficientBase),
+      sameMonthLastYearBase: snapshotFrom(insufficientBase),
+    });
+    expect(comparisons.consumption.previousMonth.status).toBe('no_comparable');
+    expect(comparisons.consumption.previousMonth.reason).toBe('muestra_insuficiente');
+    expect(comparisons.consumption.previousMonth.deltaPct).toBeNull();
+    expect(comparisons.consumption.sameMonthLastYear.status).toBe('sin_comparacion');
+    expect(comparisons.consumption.sameMonthLastYear.reason).toBe('fuera_de_retencion');
+  });
+});
+
+describe('E06 tracker coverage (A-E06-1)', () => {
+  it('counts a link overlapping the month when its device is active at close', () => {
+    const start = new Date('2026-11-01T06:00:00.000Z');
+    const end = new Date('2026-12-01T06:00:00.000Z');
+    expect(
+      trackerCoversMonth(
+        {
+          unitId: 'u1',
+          deviceId: 'd1',
+          linkedAt: '2026-10-15T00:00:00.000Z',
+          unlinkedAt: '2026-11-15T00:00:00.000Z',
+          deviceIsActive: true,
+        },
+        start,
+        end,
+      ),
+    ).toBe(true);
+    expect(
+      trackerCoversMonth(
+        {
+          unitId: 'u2',
+          deviceId: 'd2',
+          linkedAt: '2026-10-15T00:00:00.000Z',
+          unlinkedAt: '2026-11-15T00:00:00.000Z',
+          deviceIsActive: false,
+        },
+        start,
+        end,
+      ),
+    ).toBe(false);
+    expect(
+      trackerCoversMonth(
+        {
+          unitId: 'u3',
+          deviceId: 'd3',
+          linkedAt: '2026-12-01T06:00:00.000Z',
+          unlinkedAt: null,
+          deviceIsActive: true,
+        },
+        start,
+        end,
+      ),
+    ).toBe(false);
+    const tracked = resolveTrackedUnitIds(
+      [
+        {
+          unitId: 'u1',
+          deviceId: 'd1',
+          linkedAt: '2026-10-15T00:00:00.000Z',
+          unlinkedAt: null,
+          deviceIsActive: true,
+        },
+      ],
+      start,
+      end,
+    );
+    expect([...tracked]).toEqual(['u1']);
+    const coverage = buildUnitTrackerCoverage([
+      { unitId: 'u1', comparabilityState: 'comparable', hasTracker: true },
+      { unitId: 'u2', comparabilityState: 'sin_referencia', hasTracker: true },
+      { unitId: 'u3', comparabilityState: 'sin_datos_suficientes', hasTracker: false },
+    ]);
+    expect(coverage.unitsIncluded).toBe(3);
+    expect(coverage.unitsWithData).toBe(2);
+    expect(coverage.unitsWithTracker).toBe(2);
+    expect(coverage.unitsWithTrackerWithData).toBe(2);
+    expect(coverage.unitsWithTrackerComparable).toBe(1);
+  });
+});

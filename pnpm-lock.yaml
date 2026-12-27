@@ -237,6 +237,9 @@ importers:
       '@geokontrol/core':
         specifier: workspace:*
         version: link:../core
+      '@geokontrol/fuel':
+        specifier: workspace:*
+        version: link:../fuel
       '@geokontrol/telemetry':
         specifier: workspace:*
         version: link:../telemetry

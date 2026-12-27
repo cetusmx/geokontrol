@@ -1,0 +1,215 @@
+import type {
+  MonthlyComparisonReason,
+  MonthlyComparisonStatus,
+  MonthlyTripReasonCode,
+  NonComparableTripRow,
+} from '@geokontrol/core';
+import { formatDateOnly } from '../format.js';
+
+const MONTH_NAMES = [
+  'enero',
+  'febrero',
+  'marzo',
+  'abril',
+  'mayo',
+  'junio',
+  'julio',
+  'agosto',
+  'septiembre',
+  'octubre',
+  'noviembre',
+  'diciembre',
+] as const;
+
+export function monthLabel(month: string | null | undefined): string {
+  if (!month) return '—';
+  const match = /^(\d{4})-(\d{2})$/.exec(month);
+  if (!match) return month;
+  const monthIndex = Number(match[2]) - 1;
+  const name = MONTH_NAMES[monthIndex] ?? match[2] ?? '';
+  return `${name.charAt(0).toUpperCase()}${name.slice(1)} ${match[1]}`;
+}
+
+export function monthShortLabel(month: string | null | undefined): string {
+  if (!month) return '—';
+  const match = /^(\d{4})-(\d{2})$/.exec(month);
+  if (!match) return month;
+  const monthIndex = Number(match[2]) - 1;
+  const name = MONTH_NAMES[monthIndex] ?? match[2] ?? '';
+  return `${name.slice(0, 3)} ${match[1]}`;
+}
+
+export function formatKmPerL(value: string | null | undefined): string {
+  if (value === null || value === undefined) return '—';
+  return `${value} km/L`;
+}
+
+export function formatSignedPct(value: string | null | undefined): string {
+  if (value === null || value === undefined) return '—';
+  return `${value} %`;
+}
+
+export function directionPhrase(
+  direction: 'consume_mas' | 'consume_menos' | 'igual' | null | undefined,
+  referenceLabel = 'la referencia',
+): string {
+  if (direction === 'consume_mas') return `consume más que ${referenceLabel}`;
+  if (direction === 'consume_menos') return `consume menos que ${referenceLabel}`;
+  if (direction === 'igual') return `igual que ${referenceLabel}`;
+  return 'No comparable';
+}
+
+export const REASON_LABEL: Record<string, string> = {
+  cancelado: 'Cancelados sin métricas',
+  excluido: 'Excluidos',
+  incompleto: 'Incompletos',
+  sin_veredicto: 'Sin veredicto',
+  resumen_pendiente: 'Resumen pendiente',
+  resumen_en_calculo: 'Resumen en cálculo',
+  sin_congelar: 'Sin congelar',
+  viaje_abierto: 'Viaje abierto',
+  sin_ruta_planeada: 'Sin ruta o evidencia insuficiente',
+  sin_puntos_validos: 'Sin ruta o evidencia insuficiente',
+  puntos_insuficientes: 'Sin ruta o evidencia insuficiente',
+  tiempo_incompleto: 'Sin ruta o evidencia insuficiente',
+  fuera_de_periodo: 'Fuera de periodo',
+};
+
+export function reasonLabel(reason: string): string {
+  return REASON_LABEL[reason] ?? reason;
+}
+
+export const TRIP_LABEL_DISPLAY: Record<string, string> = {
+  comparable: 'comparable',
+  cancelado: 'cancelado',
+  excluido: 'excluido',
+  incompleto: 'incompleto',
+  sin_veredicto: 'sin veredicto',
+  resumen_pendiente: 'resumen pendiente',
+  resumen_en_calculo: 'resumen en cálculo',
+  sin_congelar: 'sin congelar',
+  viaje_abierto: 'viaje abierto',
+  sin_ruta: 'sin ruta',
+  evidencia_insuficiente: 'evidencia insuficiente',
+  fuera_de_periodo: 'fuera de periodo',
+};
+
+export function comparisonDisplay(
+  status: MonthlyComparisonStatus,
+  reason: MonthlyComparisonReason | null | undefined,
+  reasonDetail: string | null | undefined,
+  kind: 'previous' | 'interannual',
+): { primary: string; secondary: string } {
+  if (status === 'comparable') return { primary: '', secondary: '' };
+  if (status === 'sin_comparacion') {
+    if (reason === 'fuera_de_retencion') {
+      return {
+        primary: 'Sin comparación interanual',
+        secondary: 'El mismo mes del año anterior está fuera de la retención de 3 años.',
+      };
+    }
+    return {
+      primary: kind === 'interannual' ? 'Sin comparación interanual' : 'Sin comparación',
+      secondary: reasonDetail ?? 'No hay informe cerrado para el periodo base.',
+    };
+  }
+  return {
+    primary: 'No comparable',
+    secondary: reasonDetail ?? (reason ? reasonLabel(reason) : 'Métrica incompleta'),
+  };
+}
+
+export function tripDeepLink(trip: NonComparableTripRow | { tripId: string; operationalDate: string }, unitId: string): string {
+  const search = new URLSearchParams();
+  search.set('modo', 'lista');
+  search.set('unitId', unitId);
+  search.set('from', trip.operationalDate);
+  search.set('to', trip.operationalDate);
+  search.set('trip', trip.tripId);
+  return `/analisis/planeado-contra-real?${search.toString()}`;
+}
+
+export function nonComparableDetail(trip: NonComparableTripRow, month: string): string {
+  switch (trip.reasonCode) {
+    case 'cancelado':
+      return `Cancelado: «${trip.cancelReason ?? 'Sin motivo registrado'}» · Hora de cancelación: ${
+        trip.cancelledAt ? formatDateTimeLocal(trip.cancelledAt) : '—'
+      } · sin métricas de comparación.`;
+    case 'excluido':
+      return `Excluido por ${trip.excludedByName ?? 'sistema'} el ${
+        trip.excludedAt ? formatDateTimeLocal(trip.excludedAt) : '—'
+      }. Motivo: «${trip.exclusionReason ?? 'Sin motivo registrado'}». Datos disponibles marcados no comparable.`;
+    case 'incompleto':
+      return trip.reasonDetail ?? 'Veredicto incompleto de continuidad.';
+    case 'sin_ruta_planeada':
+      return trip.reasonDetail ?? 'Sin ruta planeada vigente.';
+    case 'sin_puntos_validos':
+    case 'puntos_insuficientes':
+    case 'tiempo_incompleto':
+      return trip.reasonDetail ?? 'Evidencia insuficiente para evaluar el corredor.';
+    case 'sin_veredicto':
+      return 'Sin veredicto (pendiente de evaluación).';
+    case 'resumen_pendiente':
+      return trip.reasonDetail ?? 'Resumen pendiente: no se calcula al abrir la vista.';
+    case 'resumen_en_calculo':
+      return trip.reasonDetail ?? 'Resumen en cálculo: se está actualizando.';
+    case 'sin_congelar':
+      return trip.reasonDetail ?? 'Viaje sin congelar al vencer la ventana; no comparable.';
+    case 'viaje_abierto':
+      return trip.reasonDetail ?? 'Viaje abierto: no comparable.';
+    case 'fuera_de_periodo':
+      return `Fecha operativa ${formatDateOnly(trip.operationalDateOriginal)} fuera de ${monthLabel(month)}; queda fuera de totales y promedios y se cuenta aparte.`;
+    default:
+      return trip.reasonDetail ?? 'No comparable.';
+  }
+}
+
+export function nonComparableMetricsText(reasonCode: string | null): string {
+  switch (reasonCode) {
+    case 'cancelado':
+      return 'Sin métricas de comparación';
+    case 'excluido':
+      return 'Datos disponibles marcados no comparable';
+    case 'incompleto':
+    case 'sin_ruta_planeada':
+    case 'sin_puntos_validos':
+    case 'puntos_insuficientes':
+    case 'tiempo_incompleto':
+      return 'Métrica incompleta: tiempo, desvío';
+    case 'fuera_de_periodo':
+      return 'Fuera de totales y promedios';
+    case 'viaje_abierto':
+      return 'Viaje abierto: no comparable';
+    default:
+      return 'Pendiente: no comparable';
+  }
+}
+
+function formatDateTimeLocal(iso: string): string {
+  const date = new Date(iso);
+  if (Number.isNaN(date.getTime())) return iso;
+  return new Intl.DateTimeFormat('es-MX', {
+    day: '2-digit',
+    month: 'short',
+    hour: '2-digit',
+    minute: '2-digit',
+    hourCycle: 'h23',
+    timeZone: 'America/Mexico_City',
+  }).format(date);
+}
+
+export function reasonCodeLabel(code: MonthlyTripReasonCode | string): string {
+  return reasonLabel(code);
+}
+
+export function incompleteSegmentReasonLabel(segment: {
+  segmentStatus: string;
+  completeness: string;
+  reasonCodes: string[];
+}): string {
+  if (segment.segmentStatus === 'abierto') return 'abierto';
+  if (segment.completeness === 'sin_calcular') return 'atribución en cálculo';
+  if (segment.reasonCodes.includes('sin_km')) return 'sin km';
+  if (segment.reasonCodes.includes('sin_consumo')) return 'sin consumo';
+  return 'incompleto';
+}

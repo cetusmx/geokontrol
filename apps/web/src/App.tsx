@@ -17,6 +17,9 @@ import { LoginPage } from './pages/LoginPage.js';
 import { MonitoreoPage } from './pages/MonitoreoPage.js';
 import { MostradorPage } from './pages/MostradorPage.js';
 import { AnalisisPage } from './pages/analisis/AnalisisPage.js';
+import { ComparacionHistoricaInformePage } from './pages/analisis/comparacion-historica/InformeMensualPage.js';
+import { ComparacionHistoricaNoComparablesPage } from './pages/analisis/comparacion-historica/NoComparablesPage.js';
+import { ComparacionHistoricaImprimirPage } from './pages/analisis/comparacion-historica/ImprimirPage.js';
 import { DispositivosPage } from './pages/dispositivos/DispositivosPage.js';
 import { EntregasPage } from './pages/entregas/EntregasPage.js';
 
@@ -195,6 +198,38 @@ export function AppRoutes() {
         element={
           <RequireRole roles={['supervisor', 'dueno']}>
             <AnalisisPage />
+          </RequireRole>
+        }
+      />
+      <Route
+        path="/analisis/comparacion-historica"
+        element={
+          <RequireRole roles={['supervisor', 'dueno']}>
+            <Navigate to="/analisis/comparacion-historica/informe" replace />
+          </RequireRole>
+        }
+      />
+      <Route
+        path="/analisis/comparacion-historica/informe"
+        element={
+          <RequireRole roles={['supervisor', 'dueno']}>
+            <ComparacionHistoricaInformePage />
+          </RequireRole>
+        }
+      />
+      <Route
+        path="/analisis/comparacion-historica/no-comparables"
+        element={
+          <RequireRole roles={['supervisor', 'dueno']}>
+            <ComparacionHistoricaNoComparablesPage />
+          </RequireRole>
+        }
+      />
+      <Route
+        path="/analisis/comparacion-historica/imprimir"
+        element={
+          <RequireRole roles={['supervisor', 'dueno']}>
+            <ComparacionHistoricaImprimirPage />
           </RequireRole>
         }
       />

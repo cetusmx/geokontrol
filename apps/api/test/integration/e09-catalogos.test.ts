@@ -1437,6 +1437,8 @@ describe.skipIf(!TEST_DB_URL)('PostgreSQL 18 integration & concurrency suite —
         'dist_center_updated_by',
         'id',
         'legal_name',
+        'monthly_min_comparable_km',
+        'monthly_min_comparable_trips',
         'phone',
         'rfc',
         'stop_service_minutes',

@@ -1,0 +1,836 @@
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { render, screen, waitFor } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import { createMemoryRouter, RouterProvider } from 'react-router-dom';
+import type {
+  MonthlyFleetReport,
+  MonthlyPeriodMeta,
+  MonthlyReportView,
+  MonthlyUnitReport,
+  MonthlyUnitSummary,
+  MonthlyUnitView,
+  NonComparableListResponse,
+  NonComparableTripRow,
+  Role,
+} from '@geokontrol/core';
+import { AuthProvider } from '../src/auth/AuthContext.js';
+import { AppRoutes } from '../src/App.js';
+
+const USER_ID = '01950000-0000-7000-8000-000000000001';
+const UNIT_ID = '01950000-0000-7000-8000-000000000101';
+const UNIT_ID_2 = '01950000-0000-7000-8000-000000000102';
+const TRIP_ID = '01950000-0000-7000-8000-000000000201';
+const MONTH = '2026-11';
+
+function jsonResponse(body: unknown, status = 200, headers: Record<string, string> = {}): Response {
+  return new Response(JSON.stringify(body), {
+    status,
+    headers: { 'Content-Type': 'application/json', ...headers },
+  });
+}
+
+function roleUser(role: Role) {
+  return {
+    id: USER_ID,
+    username: `u.${role}`,
+    fullName: role === 'supervisor' ? 'Supervisora López' : 'Dueño General',
+    role,
+    mustChangePassword: false,
+  };
+}
+
+function periodMeta(status: MonthlyPeriodMeta['status'] = 'cerrado'): MonthlyPeriodMeta {
+  return {
+    month: MONTH,
+    periodStartDate: '2026-11-01',
+    periodEndDate: '2026-11-30',
+    timezone: 'America/Mexico_City',
+    status,
+    generatedAt: status === 'cerrado' ? '2026-12-01T06:05:00.000Z' : null,
+    closedAt: status === 'cerrado' ? '2026-12-01T06:05:00.000Z' : null,
+    closeReason: status === 'cerrado' ? 'viajes_congelados' : null,
+    closeDeadlineAt: '2026-12-03T06:00:00.000Z',
+    deadlinePassed: true,
+    reconciliationHours: 72,
+    thresholds: { minComparableTrips: 3, minComparableKm: '100.0' },
+    retention: { months: 36, startDate: '2023-12-01', timezone: 'America/Mexico_City' },
+    retentionStartMonth: '2023-12',
+    lastClosedMonth: status === 'cerrado' ? MONTH : null,
+    reportId: status === 'cerrado' ? '01950000-0000-7000-8000-000000009001' : null,
+    calculatorVersion: status === 'cerrado' ? 1 : null,
+    methodNote: 'Nota de método del informe: Σ litros / Σ km × 100.',
+    trackerDefinition: {
+      code: 'vinculo_vigente_en_mes',
+      status: 'aprobada',
+      text: 'Vínculo vigente en el mes con localizador activo al cierre.',
+    },
+  };
+}
+
+function summary(overrides: Partial<MonthlyUnitSummary> = {}): MonthlyUnitSummary {
+  const baseComparison = {
+    status: 'comparable' as const,
+    basisPeriod: '2026-10',
+    reason: null,
+    reasonDetail: null,
+  };
+  return {
+    unitId: UNIT_ID,
+    code: 'U-01',
+    plate: 'JHM-2481-A',
+    isActive: true,
+    hasTracker: true,
+    comparabilityState: 'comparable',
+    comparable: true,
+    sample: {
+      minComparableTrips: 3,
+      minComparableKm: '100.0',
+      comparableTrips: 12,
+      totalTrips: 14,
+      periodDistanceKm: '920.50',
+      meetsThreshold: true,
+      status: 'suficiente',
+    },
+    coverage: {
+      totalTrips: 14,
+      comparableTrips: 12,
+      nonComparableTrips: 2,
+      coverageRatio: 0.8571,
+      byReason: { cancelado: 2 },
+      outOfPeriodCount: 0,
+    },
+    hasReference: true,
+    referenceL100km: '8.10',
+    referenceKmPerL: '12.3457',
+    consumption: {
+      consumptionL100km: '7.8500',
+      consumptionKmPerL: '12.7389',
+      deviationPct: '-3.09',
+      deviationDirection: 'consume_menos',
+      complete: true,
+      comparable: true,
+      reasons: [],
+      comparisons: {
+        previousMonth: {
+          ...baseComparison,
+          currentConsumptionL100km: '7.8500',
+          currentConsumptionKmPerL: '12.7389',
+          basisConsumptionL100km: '7.6000',
+          basisConsumptionKmPerL: '13.1579',
+          deltaL100km: '+0.2500',
+          deltaPct: '+3.29',
+          direction: 'consume_mas',
+        },
+        sameMonthLastYear: {
+          ...baseComparison,
+          basisPeriod: '2025-11',
+          status: 'sin_comparacion',
+          reason: 'sin_informe',
+          currentConsumptionL100km: '7.8500',
+          currentConsumptionKmPerL: '12.7389',
+          basisConsumptionL100km: null,
+          basisConsumptionKmPerL: null,
+          deltaL100km: null,
+          deltaPct: null,
+          direction: null,
+        },
+      },
+    },
+    deviation: {
+      sustainedExitsTotal: 1,
+      distanceOutsideMTotal: 4800,
+      timeOutsideSecondsTotal: 720,
+      timeOutsideMinutesTotal: 12,
+      averageSustainedExits: 0.08,
+      averageDistanceOutsideM: 400,
+      averageTimeOutsideMinutes: 1,
+      measuredTrips: 12,
+      complete: true,
+      comparable: true,
+      reasons: [],
+      comparisons: {
+        previousMonth: {
+          ...baseComparison,
+          current: { sustainedExits: 1, distanceOutsideM: 4800, timeOutsideMinutes: 12 },
+          basis: { sustainedExits: 0, distanceOutsideM: 0, timeOutsideMinutes: 0 },
+          delta: { sustainedExits: 1, distanceOutsideM: 4800, timeOutsideMinutes: 12 },
+        },
+        sameMonthLastYear: {
+          ...baseComparison,
+          basisPeriod: '2025-11',
+          status: 'sin_comparacion',
+          reason: 'sin_informe',
+          current: { sustainedExits: 1, distanceOutsideM: 4800, timeOutsideMinutes: 12 },
+          basis: { sustainedExits: 0, distanceOutsideM: 0, timeOutsideMinutes: 0 },
+          delta: { sustainedExits: 0, distanceOutsideM: 0, timeOutsideMinutes: 0 },
+        },
+      },
+    },
+    expectedTime: {
+      totalDiffSeconds: 12840,
+      totalDiffMinutes: 214,
+      averageDiffMinutes: 18,
+      measuredTrips: 12,
+      complete: true,
+      comparable: true,
+      reasons: [],
+      comparisons: {
+        previousMonth: {
+          ...baseComparison,
+          currentAverageDiffMinutes: 18,
+          basisAverageDiffMinutes: 12,
+          deltaAverageDiffMinutes: 6,
+          currentTotalDiffMinutes: 214,
+          basisTotalDiffMinutes: 132,
+          deltaTotalDiffMinutes: 82,
+        },
+        sameMonthLastYear: {
+          ...baseComparison,
+          basisPeriod: '2025-11',
+          status: 'sin_comparacion',
+          reason: 'sin_informe',
+          currentAverageDiffMinutes: 18,
+          basisAverageDiffMinutes: null,
+          deltaAverageDiffMinutes: null,
+          currentTotalDiffMinutes: 214,
+          basisTotalDiffMinutes: null,
+          deltaTotalDiffMinutes: null,
+        },
+      },
+    },
+    arrival: {
+      measuredStops: 48,
+      measuredOrders: 60,
+      totalStops: 52,
+      excludedStops: 4,
+      arrivalDiffSecondsTotal: 20160,
+      arrivalDiffMinutesTotal: 336,
+      averageArrivalDiffMinutes: 7,
+      loadOnlyTrips: 0,
+      complete: false,
+      comparable: false,
+      reasons: [{ code: 'arribo_incompleto', detail: null }],
+      comparisons: {
+        previousMonth: {
+          ...baseComparison,
+          currentAverageArrivalDiffMinutes: 7,
+          basisAverageArrivalDiffMinutes: 5,
+          deltaAverageArrivalDiffMinutes: 2,
+          currentMeasuredStops: 48,
+          basisMeasuredStops: 40,
+        },
+        sameMonthLastYear: {
+          ...baseComparison,
+          basisPeriod: '2025-11',
+          status: 'sin_comparacion',
+          reason: 'sin_informe',
+          currentAverageArrivalDiffMinutes: 7,
+          basisAverageArrivalDiffMinutes: null,
+          deltaAverageArrivalDiffMinutes: null,
+          currentMeasuredStops: 48,
+          basisMeasuredStops: 0,
+        },
+      },
+    },
+    ...overrides,
+  };
+}
+
+function fleetReport(overrides: Partial<MonthlyFleetReport> = {}): MonthlyFleetReport {
+  const u01 = summary();
+  const u04 = summary({
+    unitId: UNIT_ID_2,
+    code: 'U-04',
+    plate: 'JHM-1120-F',
+    hasTracker: false,
+    comparabilityState: 'sin_referencia',
+    comparable: false,
+    hasReference: false,
+    referenceL100km: null,
+    referenceKmPerL: null,
+    consumption: {
+      ...u01.consumption,
+      deviationPct: null,
+      deviationDirection: null,
+      comparable: false,
+      reasons: [{ code: 'sin_referencia', detail: null }],
+    },
+  });
+  const u06 = summary({
+    unitId: '01950000-0000-7000-8000-000000000106',
+    code: 'U-06',
+    plate: 'GTO-4480-E',
+    hasTracker: false,
+    comparabilityState: 'muestra_insuficiente',
+    comparable: false,
+    sample: {
+      minComparableTrips: 3,
+      minComparableKm: '100.0',
+      comparableTrips: 2,
+      totalTrips: 4,
+      periodDistanceKm: '64.00',
+      meetsThreshold: false,
+      status: 'insuficiente',
+    },
+    consumption: {
+      ...u01.consumption,
+      consumptionL100km: '8.6000',
+      consumptionKmPerL: '11.6279',
+      deviationPct: null,
+      deviationDirection: null,
+      comparable: false,
+      reasons: [{ code: 'muestra_insuficiente', detail: null }],
+    },
+  });
+  const u07 = summary({
+    unitId: '01950000-0000-7000-8000-000000000107',
+    code: 'U-07',
+    plate: 'JHM-6631-G',
+    hasTracker: false,
+    comparabilityState: 'sin_datos_suficientes',
+    comparable: false,
+    sample: {
+      minComparableTrips: 3,
+      minComparableKm: '100.0',
+      comparableTrips: 0,
+      totalTrips: 3,
+      periodDistanceKm: '0.00',
+      meetsThreshold: false,
+      status: 'sin_datos',
+    },
+    consumption: {
+      ...u01.consumption,
+      consumptionL100km: null,
+      consumptionKmPerL: null,
+      deviationPct: null,
+      deviationDirection: null,
+      comparable: false,
+      reasons: [{ code: 'sin_datos_suficientes', detail: null }],
+    },
+  });
+  return {
+    reportId: '01950000-0000-7000-8000-000000009001',
+    month: MONTH,
+    generatedAt: '2026-12-01T06:05:00.000Z',
+    closedAt: '2026-12-01T06:05:00.000Z',
+    closeReason: 'viajes_congelados',
+    timezone: 'America/Mexico_City',
+    reconciliationHours: 72,
+    thresholds: { minComparableTrips: 3, minComparableKm: '100.0' },
+    methodNote: 'Nota de método del informe: Σ litros / Σ km × 100.',
+    empty: false,
+    coverage: {
+      totalTrips: 61,
+      comparableTrips: 48,
+      nonComparableTrips: 13,
+      coverageRatio: 0.7869,
+      byReason: { cancelado: 2, excluido: 2, fuera_de_periodo: 1 },
+      outOfPeriodCount: 1,
+    },
+    fleetContext: {
+      contextOnly: true,
+      note: 'Es contexto del periodo: no es la vara de comparación.',
+      consumptionL100km: '7.1200',
+      consumptionKmPerL: '14.0449',
+      totalDistanceM: 900_000,
+      totalLiters: '64.08',
+      segmentCount: 10,
+      incompleteSegmentCount: 1,
+      deviation: {
+        sustainedExitsTotal: 1,
+        distanceOutsideMTotal: 4800,
+        timeOutsideSecondsTotal: 720,
+        timeOutsideMinutesTotal: 12,
+        measuredTrips: 12,
+      },
+      expectedTime: {
+        averageDiffMinutes: 18,
+        totalDiffMinutes: 214,
+        totalDiffSeconds: 12840,
+        measuredTrips: 12,
+      },
+      arrival: {
+        averageArrivalDiffMinutes: 7,
+        measuredStops: 48,
+        totalStops: 52,
+      },
+    },
+    unitCoverage: {
+      definitionCode: 'vinculo_vigente_en_mes',
+      definitionStatus: 'aprobada',
+      definitionText: 'Vínculo vigente en el mes con localizador activo al cierre.',
+      unitsIncluded: 4,
+      unitsWithData: 3,
+      unitsByState: {
+        comparable: 1,
+        sin_referencia: 1,
+        muestra_insuficiente: 1,
+        sin_datos_suficientes: 1,
+      },
+      unitsWithTracker: 1,
+      unitsWithTrackerWithData: 1,
+      unitsWithTrackerComparable: 1,
+    },
+    units: [u01, u04, u06, u07],
+    incompleteSegments: [
+      {
+        reportId: '01950000-0000-7000-8000-000000009001',
+        periodMonth: MONTH,
+        unitId: UNIT_ID,
+        unitCode: 'U-01',
+        segmentId: '01950000-0000-7000-8000-000000008001',
+        segmentStatus: 'cerrado',
+        openedAt: '2026-11-14T12:10:00.000Z',
+        closedAt: '2026-11-15T18:40:00.000Z',
+        liters: '62.40',
+        costMxn: '1248.00',
+        attributionKind: 'reparto_del_tramo',
+        completeness: 'incompleto',
+        incompleteReasons: [],
+        reasonCodes: ['tramo_incompleto'],
+        frozenAt: null,
+        calculatedAt: null,
+      },
+    ],
+    outOfPeriod: {
+      count: 1,
+      trips: [nonComparableTrip({ reasonCode: 'fuera_de_periodo', label: 'fuera_de_periodo' })],
+    },
+    sourceSnapshot: {},
+    ...overrides,
+  };
+}
+
+function nonComparableTrip(
+  overrides: Partial<NonComparableTripRow> = {},
+): NonComparableTripRow {
+  return {
+    tripId: TRIP_ID,
+    tripNumber: 57,
+    operationalDate: '2026-12-01',
+    status: 'cerrado',
+    isLoadOnly: false,
+    comparable: false,
+    label: 'fuera_de_periodo',
+    reasonCode: 'fuera_de_periodo',
+    reasonDetail: 'Fecha operativa fuera de noviembre 2026.',
+    verdict: 'completo',
+    verdictFrozenAt: null,
+    excludedByName: null,
+    excludedAt: null,
+    exclusionReason: null,
+    cancelledAt: null,
+    cancelReason: null,
+    summaryStatus: 'listo',
+    summaryCalculatedAt: null,
+    contentFrozenAt: null,
+    fuelFrozenAt: null,
+    metrics: {
+      corridor: {
+        sustainedExits: null,
+        distanceOutsideM: null,
+        timeOutsideSeconds: null,
+        timeOutsideMinutes: null,
+        complete: null,
+      },
+      expectedTime: { totalDiffSeconds: null, totalDiffMinutes: null, complete: null },
+      arrival: {
+        measuredStops: 0,
+        totalStops: 0,
+        measuredOrders: 0,
+        totalOrders: 0,
+        arrivalDiffSecondsTotal: null,
+        arrivalDiffMinutesTotal: null,
+        complete: null,
+      },
+    },
+    fuel: {
+      status: 'sin_atribucion',
+      attributionKind: 'reparto_del_tramo',
+      complete: false,
+      comparable: false,
+      items: [],
+      totals: null,
+      openSegment: null,
+      frozenAt: null,
+      isFrozen: false,
+      reasons: [],
+    },
+    unitId: UNIT_ID_2,
+    unitCode: 'U-04',
+    unitPlate: 'JHM-1120-F',
+    periodMonth: MONTH,
+    operationalDateOriginal: '2026-12-01',
+    ...overrides,
+  };
+}
+
+function unitReport(overrides: Partial<MonthlyUnitReport> = {}): MonthlyUnitReport {
+  const base = summary();
+  return {
+    ...base,
+    reportId: '01950000-0000-7000-8000-000000009001',
+    month: MONTH,
+    generatedAt: '2026-12-01T06:05:00.000Z',
+    reference: {
+      referenceL100km: '8.10',
+      referenceKmPerL: '12.3457',
+      hasReference: true,
+      source: 'fuel_segment_comparisons',
+      segmentId: '01950000-0000-7000-8000-000000008001',
+      evaluatedAt: '2026-11-15T18:40:00.000Z',
+      preserved: true,
+    },
+    rawData: { comparableTrips: 12 },
+    trips: [
+      {
+        tripId: TRIP_ID,
+        tripNumber: 42,
+        operationalDate: '2026-11-16',
+        status: 'cerrado',
+        isLoadOnly: false,
+        comparable: true,
+        label: 'comparable',
+        reasonCode: null,
+        reasonDetail: null,
+        verdict: 'completo',
+        verdictFrozenAt: '2026-11-17T00:00:00.000Z',
+        excludedByName: null,
+        excludedAt: null,
+        exclusionReason: null,
+        cancelledAt: null,
+        cancelReason: null,
+        summaryStatus: 'listo',
+        summaryCalculatedAt: '2026-11-17T00:00:00.000Z',
+        contentFrozenAt: '2026-11-17T00:00:00.000Z',
+        fuelFrozenAt: '2026-11-17T00:00:00.000Z',
+        metrics: {
+          corridor: {
+            sustainedExits: 1,
+            distanceOutsideM: 4800,
+            timeOutsideSeconds: 720,
+            timeOutsideMinutes: 12,
+            complete: true,
+          },
+          expectedTime: { totalDiffSeconds: 1380, totalDiffMinutes: 23, complete: true },
+          arrival: {
+            measuredStops: 3,
+            totalStops: 3,
+            measuredOrders: 4,
+            totalOrders: 4,
+            arrivalDiffSecondsTotal: 540,
+            arrivalDiffMinutesTotal: 9,
+            complete: true,
+          },
+        },
+        fuel: {
+          status: 'con_atribucion',
+          attributionKind: 'reparto_del_tramo',
+          complete: true,
+          comparable: true,
+          items: [],
+          totals: { liters: '18.40', costMxn: '460.00' },
+          openSegment: null,
+          frozenAt: '2026-11-17T00:00:00.000Z',
+          isFrozen: true,
+          reasons: [],
+        },
+      },
+    ],
+    nonComparableTrips: [],
+    incompleteSegments: fleetReport().incompleteSegments,
+    ...overrides,
+  };
+}
+
+function nonComparableList(
+  overrides: Partial<NonComparableListResponse> = {},
+): NonComparableListResponse {
+  return {
+    items: [
+      nonComparableTrip(),
+      nonComparableTrip({
+        tripId: '01950000-0000-7000-8000-000000000202',
+        tripNumber: 46,
+        label: 'cancelado',
+        reasonCode: 'cancelado',
+        reasonDetail: null,
+        cancelledAt: '2026-11-15T13:45:00.000Z',
+        cancelReason: 'El pedido se canceló antes de salir',
+        operationalDate: '2026-11-15',
+        operationalDateOriginal: '2026-11-15',
+      }),
+    ],
+    nextCursor: null,
+    counts: { total: 2, byReason: { fuera_de_periodo: 1, cancelado: 1 } },
+    filters: { month: MONTH, unitId: null, reason: null },
+    period: periodMeta('cerrado'),
+    ...overrides,
+  };
+}
+
+interface MockOptions {
+  role?: Role;
+  monthly?: (url: URL) => Response;
+  unit?: (url: URL) => Response;
+  list?: (url: URL) => Response;
+  exportCsv?: () => Response;
+  print?: () => Response;
+}
+
+function mockApi(options: MockOptions = {}) {
+  const calls: Array<{ url: string; method: string }> = [];
+  const role = options.role ?? 'supervisor';
+  vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
+    const urlString = String(input);
+    const url = new URL(urlString, 'http://localhost');
+    const method = (init?.method ?? 'GET').toUpperCase();
+    calls.push({ url: urlString, method });
+    if (url.pathname.endsWith('/auth/me')) {
+      return jsonResponse({
+        user: roleUser(role),
+        companyConfigured: true,
+        distributionCenter: { lat: 21.1, lng: -101.6 },
+      });
+    }
+    if (url.pathname.endsWith('/fuel/units')) {
+      return jsonResponse({
+        items: [
+          { id: UNIT_ID, code: 'U-01', plate: 'JHM-2481-A', isActive: true },
+          { id: UNIT_ID_2, code: 'U-04', plate: 'JHM-1120-F', isActive: false },
+        ],
+      });
+    }
+    if (url.pathname.endsWith('/analysis/monthly/export')) {
+      if (options.exportCsv) return options.exportCsv();
+      return new Response(
+        'mes,generado_en,alcance\r\n2026-11,2026-12-01T06:05:00.000Z,flota\r\n',
+        {
+          status: 200,
+          headers: {
+            'Content-Type': 'text/csv; charset=utf-8',
+            'Content-Disposition': 'attachment; filename="informe-mensual-2026-11-flota.csv"',
+            'X-Export-Audit-Id': '01950000-0000-7000-8000-000000007777',
+            'X-Export-Audit-At': '2026-12-27T10:42:00.000Z',
+          },
+        },
+      );
+    }
+    if (url.pathname.endsWith('/analysis/monthly/print-audit')) {
+      if (options.print) return options.print();
+      return jsonResponse(
+        {
+          id: '01950000-0000-7000-8000-000000007778',
+          reportId: '01950000-0000-7000-8000-000000009001',
+          periodMonth: MONTH,
+          format: 'impresion',
+          scope: 'flota',
+          unitId: null,
+          unitCode: null,
+          filters: { month: MONTH, unitId: null },
+          rowCount: null,
+          actorId: USER_ID,
+          actorName: 'Supervisora López',
+          exportedAt: '2026-12-27T10:45:00.000Z',
+        },
+        201,
+      );
+    }
+    if (url.pathname.includes('/analysis/monthly/units/')) {
+      if (options.unit) return options.unit(url);
+      const view: MonthlyUnitView = {
+        filters: { month: MONTH, unitId: UNIT_ID },
+        period: periodMeta('cerrado'),
+        unit: { id: UNIT_ID, code: 'U-01', plate: 'JHM-2481-A', isActive: true },
+        unitReport: unitReport(),
+        history: [
+          {
+            month: MONTH,
+            status: 'cerrado',
+            comparabilityState: 'comparable',
+            comparable: true,
+            consumptionKmPerL: '12.7389',
+            referenceKmPerL: '12.3457',
+            deviationPct: '-3.09',
+            hasTracker: true,
+            reportId: '01950000-0000-7000-8000-000000009001',
+          },
+        ],
+      };
+      return jsonResponse(view);
+    }
+    if (url.pathname.endsWith('/analysis/monthly/non-comparables')) {
+      if (options.list) return options.list(url);
+      return jsonResponse(nonComparableList());
+    }
+    if (url.pathname.endsWith('/analysis/monthly')) {
+      if (options.monthly) return options.monthly(url);
+      const view: MonthlyReportView = {
+        filters: { month: MONTH, unitId: null },
+        period: periodMeta('cerrado'),
+        report: fleetReport(),
+      };
+      return jsonResponse(view);
+    }
+    if (url.pathname.endsWith('/auth/logout')) return jsonResponse({});
+    return jsonResponse({}, 404);
+  });
+  return calls;
+}
+
+function renderAt(path: string, role: Role = 'supervisor', options: MockOptions = {}) {
+  const calls = mockApi({ role, ...options });
+  const router = createMemoryRouter([{ path: '*', element: <AppRoutes /> }], {
+    initialEntries: [path],
+  });
+  render(
+    <AuthProvider>
+      <RouterProvider router={router} />
+    </AuthProvider>,
+  );
+  return { calls, router };
+}
+
+beforeEach(() => {
+  vi.restoreAllMocks();
+});
+
+describe('E06-S1 comparación histórica web', () => {
+  it('rechaza vendedor y administrador redirigiendo por rol', async () => {
+    const vendor = renderAt('/analisis/comparacion-historica/informe', 'vendedor');
+    await waitFor(() => {
+      expect(vendor.router.state.location.pathname).toBe('/mostrador');
+    });
+    expect(screen.queryByText('Informe mensual')).not.toBeInTheDocument();
+  });
+
+  it('muestra flota cerrada con estados, referencia conservada, contexto y auditoría de exportación', async () => {
+    const { calls, router } = renderAt('/analisis/comparacion-historica/informe?mes=2026-11', 'dueno');
+    expect((await screen.findAllByText('Informe mensual')).length).toBeGreaterThan(0);
+    expect(await screen.findByText(/Generado automáticamente el/)).toBeInTheDocument();
+    expect(screen.getByText(/Promedio de flota \(contexto\)/)).toBeInTheDocument();
+    expect(screen.getByText('Nota de método del informe: Σ litros / Σ km × 100.')).toBeInTheDocument();
+    expect(screen.getAllByText('U-01').length).toBeGreaterThan(0);
+    expect(screen.getAllByText('sin referencia').length).toBeGreaterThan(0);
+    expect(screen.getAllByText('muestra insuficiente').length).toBeGreaterThan(0);
+    expect(screen.getAllByText('sin datos suficientes').length).toBeGreaterThan(0);
+    expect(screen.getAllByText(/conservada en la comparación/).length).toBeGreaterThan(0);
+    expect(screen.getByText(/Tramos fuera del consumo comparable \(1\)/)).toBeInTheDocument();
+    expect(screen.getAllByText(/\(reparto del tramo\)/).length).toBeGreaterThan(0);
+
+    const user = userEvent.setup();
+    await user.click(screen.getByRole('button', { name: 'Exportar CSV' }));
+    expect(await screen.findByText(/Exportación registrada:/)).toBeInTheDocument();
+    expect(calls.some((call) => call.url.includes('/analysis/monthly/export'))).toBe(true);
+
+    await user.click(screen.getByRole('link', { name: 'Imprimir' }));
+    expect(router.state.location.pathname).toBe('/analisis/comparacion-historica/imprimir');
+    expect((await screen.findAllByText(/Vista imprimible/)).length).toBeGreaterThan(0);
+    await user.click(screen.getByRole('button', { name: 'Imprimir' }));
+    await waitFor(() => {
+      expect(calls.some((call) => call.url.includes('/analysis/monthly/print-audit'))).toBe(true);
+    });
+    expect(await screen.findByTestId('print-audit-footer')).toHaveTextContent(
+      /Impresión registrada por Supervisora López/,
+    );
+  });
+
+  it('muestra en conciliación sin cifras ni exportación', async () => {
+    const { calls } = renderAt('/analisis/comparacion-historica/informe?mes=2026-12', 'supervisor', {
+      monthly: () =>
+        jsonResponse({
+          filters: { month: '2026-12', unitId: null },
+          period: { ...periodMeta('en_conciliacion'), month: '2026-12' },
+          report: null,
+        } satisfies MonthlyReportView),
+    });
+    expect(await screen.findByText('Periodo en conciliación')).toBeInTheDocument();
+    expect(screen.getByText(/ventana de reconciliación \(72 h por defecto\)/)).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Exportar CSV' })).not.toBeInTheDocument();
+    expect(screen.queryByTestId('fleet-report-table')).not.toBeInTheDocument();
+    expect(calls.some((call) => call.url.includes('/analysis/monthly/export'))).toBe(false);
+  });
+
+  it('muestra el mes vacío con el mes solicitado', async () => {
+    renderAt('/analisis/comparacion-historica/informe?mes=2024-05', 'supervisor', {
+      monthly: () =>
+        jsonResponse({
+          filters: { month: '2024-05', unitId: null },
+          period: {
+            ...periodMeta('cerrado'),
+            month: '2024-05',
+            lastClosedMonth: '2024-05',
+          },
+          report: fleetReport({ month: '2024-05', empty: true, units: [] }),
+        } satisfies MonthlyReportView),
+    });
+    expect(await screen.findByText('Sin viajes en Mayo 2024.')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Exportar CSV' })).not.toBeInTheDocument();
+  });
+
+  it('muestra detalle de unidad con consumo, referencia conservada, viajes y reparto del tramo', async () => {
+    renderAt(
+      `/analisis/comparacion-historica/informe?mes=2026-11&unidad=${UNIT_ID}`,
+      'supervisor',
+    );
+    expect((await screen.findAllByText(/U-01 · JHM-2481-A/)).length).toBeGreaterThan(0);
+    expect(screen.getAllByText(/Consumo de combustible/).length).toBeGreaterThan(0);
+    expect(screen.getAllByText(/Referencia usada:/).length).toBeGreaterThan(0);
+    expect(screen.getAllByText(/12.3457 km\/L/).length).toBeGreaterThan(0);
+    expect(screen.getByText('18.40 L (reparto del tramo)')).toBeInTheDocument();
+    expect(screen.getByText('$460.00 (reparto del tramo)')).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: 'Abrir viaje' })).toHaveAttribute(
+      'href',
+      expect.stringContaining('/analisis/planeado-contra-real?modo=lista'),
+    );
+    expect(screen.getByText('Historial de la unidad')).toBeInTheDocument();
+  });
+
+  it('muestra estados sin referencia y muestra insuficiente en detalle de unidad', async () => {
+    const baseView = {
+      filters: { month: MONTH, unitId: UNIT_ID },
+      period: periodMeta('cerrado'),
+      unit: { id: UNIT_ID, code: 'U-04', plate: 'JHM-1120-F', isActive: true },
+      history: [],
+    };
+    renderAt(
+      `/analisis/comparacion-historica/informe?mes=2026-11&unidad=${UNIT_ID}`,
+      'supervisor',
+      {
+        unit: () =>
+          jsonResponse({
+            ...baseView,
+            unitReport: unitReport({
+              unitId: UNIT_ID,
+              code: 'U-04',
+              comparabilityState: 'sin_referencia',
+              comparable: false,
+              hasReference: false,
+              referenceL100km: null,
+              referenceKmPerL: null,
+              reference: {
+                referenceL100km: null,
+                referenceKmPerL: null,
+                hasReference: false,
+                source: 'ninguna',
+                segmentId: null,
+                evaluatedAt: null,
+                preserved: true,
+              },
+            }),
+          } satisfies MonthlyUnitView),
+      },
+    );
+    expect(await screen.findByText(/Sin referencia: la comparación contra referencia queda incompleta/)).toBeInTheDocument();
+  });
+
+  it('lista viajes no comparables con chips, detalle y enlace al viaje de origen', async () => {
+    renderAt('/analisis/comparacion-historica/no-comparables?mes=2026-11', 'dueno');
+    expect(await screen.findByText('Viajes no comparables')).toBeInTheDocument();
+    expect(await screen.findByText('Cancelados sin métricas (1)')).toBeInTheDocument();
+    expect(await screen.findByText('Fuera de periodo (1)')).toBeInTheDocument();
+    expect(screen.getByText(/Fecha operativa .*dic 2026 fuera de Noviembre 2026/)).toBeInTheDocument();
+    expect(screen.getByText(/Cancelado: «El pedido se canceló antes de salir»/)).toBeInTheDocument();
+    expect(screen.getAllByRole('link', { name: 'Abrir viaje' }).length).toBe(2);
+  });
+});

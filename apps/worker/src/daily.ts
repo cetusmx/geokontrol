@@ -86,6 +86,14 @@ export type {
   AnalysisReconcileResult,
 } from './jobs/analysis-reconcile.js';
 export {
+  ANALYSIS_MONTHLY_ADVISORY_LOCK_KEY,
+  runAnalysisMonthlyCheck,
+} from './jobs/analysis-monthly.js';
+export type {
+  AnalysisMonthlyOptions,
+  AnalysisMonthlyResult,
+} from './jobs/analysis-monthly.js';
+export {
   DEVICES_DAILY_LINE_ADVISORY_LOCK_KEY,
   runDevicesDailyLine,
 } from './jobs/device-daily-line.js';
