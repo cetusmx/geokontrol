@@ -121,6 +121,7 @@ export function MobileApp({
 
   const refreshLocal = useCallback(
     async (database: LocalQueueDb, tripIdOverride?: string | null) => {
+      const resultTripId = tripIdOverride ?? routeSheetRef.current?.trip.id ?? null;
       const [nextCounts, nextStorage, nextItems, nextSignatures, nextAudit, nextSynced] =
         await Promise.all([
           database.getQueueCounts(),
@@ -128,13 +129,12 @@ export function MobileApp({
           database.listQueueItems(),
           database.listLocalSignatures(),
           database.listDiscardAudit(),
-          database.listSyncedDeliveryEvents(),
+          database.listSyncedDeliveryEvents(resultTripId),
         ]);
       setCounts(nextCounts);
       setStorage(nextStorage);
       setItems(nextItems);
       setDiscardAudit(nextAudit);
-      const resultTripId = tripIdOverride ?? routeSheetRef.current?.trip.id ?? null;
       if (resultTripId) {
         const signalResult = await loadCloseSignalResult(database, resultTripId);
         setCloseSignalResults((prev) =>

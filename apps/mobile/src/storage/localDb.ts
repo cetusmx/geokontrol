@@ -288,9 +288,9 @@ export class LocalQueueDb {
       `PRAGMA user_version`,
     );
     const currentVersion = Number(versionRow?.user_version ?? 0);
-    if (currentVersion < 4) {
-      await this.adapter.execAsync(LOCAL_MIGRATION_V4_SQL);
-    }
+    // DDL idempotente: garantiza la tabla aunque la versión ya sea >= 4 pero
+    // falte por una restauración/interrupción previa.
+    await this.adapter.execAsync(LOCAL_MIGRATION_V4_SQL);
     if (currentVersion < LOCAL_SCHEMA_VERSION) {
       await this.adapter.execAsync(`PRAGMA user_version = ${LOCAL_SCHEMA_VERSION}`);
     }
@@ -523,7 +523,7 @@ export class LocalQueueDb {
     );
   }
 
-  async listSyncedDeliveryEvents(): Promise<SyncedDeliveryEventRow[]> {
+  async listSyncedDeliveryEvents(tripId?: string | null): Promise<SyncedDeliveryEventRow[]> {
     await this.ensureInitialized();
     const rows = await this.adapter.getAllAsync<{
       event_id: string;
@@ -538,7 +538,9 @@ export class LocalQueueDb {
       `SELECT event_id, order_id, trip_id, signature_id, payload_json,
               signature_payload_json, signature_captured_at, synced_at
          FROM synced_delivery_events
-        ORDER BY synced_at ASC, event_id ASC`,
+        ${tripId ? 'WHERE trip_id = ?' : ''}
+        ORDER BY synced_at DESC, event_id DESC`,
+      tripId ? [tripId] : [],
     );
     return rows.map((row) => ({
       eventId: row.event_id,
@@ -603,7 +605,6 @@ export class LocalQueueDb {
       `route_sheet_cache`,
       `pending_discard_instructions`,
       `discard_audit`,
-      `synced_delivery_events`,
     ] as const;
     let usedBytes = 0;
     for (const table of tables) {
@@ -626,9 +627,6 @@ export class LocalQueueDb {
               ? `SELECT payload_json AS blob FROM route_sheet_cache`
               : table === 'local_signatures'
                 ? `SELECT payload_json AS blob FROM local_signatures`
-              : table === 'synced_delivery_events'
-                ? `SELECT payload_json || COALESCE(signature_payload_json, '') AS blob
-                     FROM synced_delivery_events`
                 : `SELECT payload_json AS blob FROM queue_items`,
       );
       for (const row of rows) {
@@ -674,6 +672,11 @@ export class LocalQueueDb {
         JSON.stringify(cache.routeSheet),
         cache.downloadedAt,
       ],
+    );
+    // La proyección local solo conserva el historial del viaje publicado vigente.
+    await this.adapter.runAsync(
+      `DELETE FROM synced_delivery_events WHERE trip_id <> ?`,
+      [cache.tripId],
     );
   }
 

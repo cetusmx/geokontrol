@@ -444,17 +444,22 @@ export async function applySuccessfulSyncResponse(
     }
     outcome.resultsById[entry.item.id] = result;
     if (result.status === 'sincronizado') {
-      const localSignature = await deps.db.getLocalSignature(entry.payload.signatureId);
-      await deps.db.saveSyncedDeliveryEvent({
-        eventId: entry.payload.id,
-        orderId: entry.payload.orderId,
-        tripId: entry.payload.tripId,
-        signatureId: entry.payload.signatureId,
-        payloadJson: JSON.stringify(entry.payload),
-        signaturePayloadJson: localSignature?.payloadJson ?? null,
-        signatureCapturedAt: localSignature?.createdAt ?? null,
-        syncedAt,
-      });
+      try {
+        const localSignature = await deps.db.getLocalSignature(entry.payload.signatureId);
+        await deps.db.saveSyncedDeliveryEvent({
+          eventId: entry.payload.id,
+          orderId: entry.payload.orderId,
+          tripId: entry.payload.tripId,
+          signatureId: entry.payload.signatureId,
+          payloadJson: JSON.stringify(entry.payload),
+          signaturePayloadJson: localSignature?.payloadJson ?? null,
+          signatureCapturedAt: localSignature?.createdAt ?? null,
+          syncedAt,
+        });
+      } catch {
+        // La proyección local es una caché de lectura; un fallo al guardarla
+        // no revierte ni bloquea el evento ya confirmado por el servidor.
+      }
       await deps.db.deleteQueueItem(entry.item.id);
       progressed += 1;
       if (result.duplicate) outcome.duplicates.push(entry.item.id);

@@ -15,6 +15,7 @@ function padOf(renderer: ReactTestRenderer): ReactTestInstance {
 describe('E03-S2 SignaturePad coalescing (REQ-07)', () => {
   afterEach(() => {
     vi.unstubAllGlobals();
+    vi.useRealTimers();
   });
 
   it('coalesces a series of touch moves into fewer renders and keeps the same saved trace', () => {
@@ -209,6 +210,102 @@ describe('E03-S2 SignaturePad coalescing (REQ-07)', () => {
     expect(singleChanges[singleChanges.length - 1]).toEqual([]);
     act(() => {
       singleRenderer.unmount();
+    });
+  });
+
+  it('enforces the 2000-point cap across coalesced moves', () => {
+    const frames = new Map<number, FrameRequestCallback>();
+    let nextFrameId = 1;
+    vi.stubGlobal(
+      'requestAnimationFrame',
+      vi.fn((callback: FrameRequestCallback) => {
+        const id = nextFrameId++;
+        frames.set(id, callback);
+        return id;
+      }),
+    );
+    vi.stubGlobal('cancelAnimationFrame', vi.fn((id: number) => frames.delete(id)));
+    const seed = Array.from({ length: 1998 }, (_, index) => [
+      index % 1000,
+      Math.floor(index / 1000),
+    ] as [number, number]);
+    const changes: Strokes[] = [];
+    let renderer!: ReactTestRenderer;
+    act(() => {
+      renderer = create(
+        <SignaturePad
+          strokes={[seed]}
+          viewBoxWidth={1000}
+          viewBoxHeight={400}
+          onChange={(next) => changes.push(next)}
+        />,
+      );
+    });
+    act(() => {
+      padOf(renderer).props.onResponderGrant({
+        nativeEvent: { locationX: 1, locationY: 2 },
+      });
+      padOf(renderer).props.onResponderMove({ nativeEvent: { locationX: 5, locationY: 6 } });
+      padOf(renderer).props.onResponderMove({ nativeEvent: { locationX: 7, locationY: 8 } });
+      padOf(renderer).props.onResponderMove({ nativeEvent: { locationX: 9, locationY: 10 } });
+    });
+    act(() => {
+      const callback = [...frames.values()][0]!;
+      callback(0);
+    });
+    const last = changes[changes.length - 1]!;
+    expect(last.reduce((sum, stroke) => sum + stroke.length, 0)).toBe(2000);
+    act(() => {
+      padOf(renderer).props.onResponderRelease({
+        nativeEvent: { locationX: 11, locationY: 12 },
+      });
+    });
+    const released = changes[changes.length - 1]!;
+    expect(released.reduce((sum, stroke) => sum + stroke.length, 0)).toBe(2000);
+    act(() => {
+      renderer.unmount();
+    });
+  });
+
+  it('flushes buffered moves with the setTimeout fallback when RAF is unavailable', () => {
+    vi.stubGlobal('requestAnimationFrame', undefined);
+    vi.stubGlobal('cancelAnimationFrame', undefined);
+    vi.useFakeTimers();
+    const changes: Strokes[] = [];
+    let renderer!: ReactTestRenderer;
+    act(() => {
+      renderer = create(
+        <SignaturePad
+          strokes={[]}
+          viewBoxWidth={1000}
+          viewBoxHeight={400}
+          onChange={(next) => changes.push(next)}
+        />,
+      );
+    });
+    act(() => {
+      padOf(renderer).props.onResponderGrant({
+        nativeEvent: { locationX: 10, locationY: 10 },
+      });
+      padOf(renderer).props.onResponderMove({ nativeEvent: { locationX: 20, locationY: 20 } });
+      padOf(renderer).props.onResponderMove({ nativeEvent: { locationX: 30, locationY: 30 } });
+      padOf(renderer).props.onResponderMove({ nativeEvent: { locationX: 40, locationY: 40 } });
+    });
+    expect(changes).toHaveLength(1);
+    act(() => {
+      vi.advanceTimersByTime(0);
+    });
+    expect(changes).toHaveLength(2);
+    expect(changes[changes.length - 1]).toEqual([
+      [
+        [10, 10],
+        [20, 20],
+        [30, 30],
+        [40, 40],
+      ],
+    ]);
+    act(() => {
+      renderer.unmount();
     });
   });
 });

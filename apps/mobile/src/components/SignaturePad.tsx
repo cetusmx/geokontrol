@@ -162,6 +162,13 @@ export function SignaturePad({
     [],
   );
 
+  useEffect(() => {
+    if (!readOnly) return;
+    drawingRef.current = false;
+    pendingPointsRef.current = [];
+    cancelScheduledFlush();
+  }, [readOnly]);
+
   const handleGrant = (event: TouchLikeEvent) => {
     if (readOnly) return;
     const point = normalizePoint(event);

@@ -4,7 +4,9 @@ import { describe, expect, it, vi } from 'vitest';
 import { act, create, type ReactTestRenderer } from 'react-test-renderer';
 import type { SyncRequest, SyncResponse } from '@geokontrol/core';
 import type { MobileApiClient } from '../src/api/client.js';
+import { MobileApp } from '../src/components/MobileApp.js';
 import { RouteSheetScreen } from '../src/components/RouteSheetScreen.js';
+import type { GpsProvider } from '../src/logic/gps.js';
 import { buildOrderEventsFromQueue } from '../src/components/mobile-app/state.js';
 import { createEmptyDraft, buildCapturedDelivery } from '../src/logic/capture.js';
 import { saveCapturedDeliveryLocally, syncDeliveryQueue } from '../src/logic/sync.js';
@@ -174,6 +176,90 @@ describe('E03-S2 local history of synced delivery orders (REQ-06)', () => {
       renderer.unmount();
     });
     expect(await restarted.listQueueItems()).toHaveLength(0);
+  });
+
+  it('wires the SQLite synced history into MobileApp after a logical restart', async () => {
+    const adapter = createNodeSqliteAdapter(new DatabaseSync(':memory:'));
+    const firstRun = new LocalQueueDb(adapter);
+    await firstRun.initialize();
+    const { routeSheet, primary, sharedOrder, bundle } = await makeBundleWithOrders();
+    routeSheet.stops[0]!.orders = [primary, sharedOrder];
+    await saveCapturedDeliveryLocally(firstRun, {
+      unitId: routeSheet.trip.unit.id,
+      bundle,
+    });
+    const api = {
+      sync: vi.fn(async (_token: string, body: SyncRequest): Promise<SyncResponse> => ({
+        serverTime: '2026-12-25T17:36:00.000Z',
+        clockOffsetMs: 0,
+        tripState: null,
+        sheetRevision: null,
+        results: {
+          events: body.events.map((event) => ({
+            id: event.id,
+            status: 'sincronizado',
+            duplicate: false,
+          })),
+          points: [],
+          closeSignals: [],
+          discardAcks: [],
+        },
+      })),
+      reportQueueStatus: vi.fn(async () => ({ queueReport: { rejected: [] } })),
+    } as unknown as MobileApiClient;
+    await syncDeliveryQueue({
+      db: firstRun,
+      api,
+      secureStore: memorySecureStore(),
+      now: () => new Date('2026-12-25T16:08:05.000Z'),
+      online: true,
+    });
+    await firstRun.saveRouteSheetCache({
+      tripId: routeSheet.trip.id,
+      unitId: routeSheet.trip.unit.id,
+      revision: 'rev-1',
+      routeSheet,
+      downloadedAt: '2026-12-25T16:00:00.000Z',
+    });
+
+    const restarted = new LocalQueueDb(adapter);
+    await restarted.initialize();
+    const gpsProvider: GpsProvider = {
+      async getPermissionStatus() {
+        return 'denied';
+      },
+      async startForeground() {},
+      async stopForeground() {},
+      async getCurrentFix() {
+        return null;
+      },
+    };
+    let renderer!: ReactTestRenderer;
+    await act(async () => {
+      renderer = create(
+        <MobileApp
+          db={restarted}
+          api={api}
+          secureStore={memorySecureStore()}
+          online={false}
+          now={() => new Date('2026-12-25T16:08:05.000Z')}
+          gpsProvider={gpsProvider}
+        />,
+      );
+    });
+    for (let attempt = 0; attempt < 30; attempt += 1) {
+      if (allText(renderer).includes('Evento guardado · sincronizado')) break;
+      await act(async () => {
+        await new Promise((resolve) => setTimeout(resolve, 0));
+      });
+    }
+    const text = allText(renderer);
+    expect(text).not.toContain('Sin evento de entrega');
+    expect(text.match(/Evento guardado · sincronizado/g)).toHaveLength(2);
+    expect(await restarted.listQueueItems()).toHaveLength(0);
+    act(() => {
+      renderer.unmount();
+    });
   });
 
   it('migrates user_version from v3 to v4 preserving existing queue items', async () => {

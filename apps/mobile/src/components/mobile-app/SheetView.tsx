@@ -1,3 +1,4 @@
+import { View } from 'react-native';
 import type {
   CloseSignalSyncResult,
   MobileRouteSheet,
@@ -11,6 +12,7 @@ import {
   pendingCloseSignalForTrip,
   type LocalOrderEventState,
 } from './state';
+import { styles } from './styles';
 
 export function MobileSheetView({
   outcome,
@@ -65,35 +67,37 @@ export function MobileSheetView({
   const currentTripId = routeSheet.trip.id;
   const closeSignalPending = pendingCloseSignalForTrip(items, currentTripId);
   return (
-    <RouteSheetScreen
-      routeSheet={routeSheet}
-      sheetRevision={outcome.sheetRevision}
-      online={online}
-      counts={counts}
-      storage={storage}
-      updateRequired={outcome.updateRequired}
-      errorMessage={outcome.errorMessage}
-      syncErrorMessage={syncErrorMessage}
-      storageErrorMessage={storageErrorMessage}
-      gpsState={gpsSnapshot.state}
-      gpsLastAccuracyM={gpsSnapshot.lastAccuracyM}
-      gpsLastHasFix={gpsSnapshot.lastHasFix}
-      gpsStorageBlocked={gpsSnapshot.storageBlocked}
-      onOpenGpsSettings={onOpenGpsSettings}
-      closeSignalPending={closeSignalPending}
-      closeSignalResult={closeSignalResults[currentTripId] ?? null}
-      onSignalClose={onSignalClose}
-      onRetryCloseSignal={onRetryCloseSignal}
-      onRetry={onRetry}
-      onOpenQueue={onOpenQueue}
-      deliveryEventsByOrder={Object.fromEntries(
-        Object.entries(orderEvents).map(([orderId, state]) => [
-          orderId,
-          { status: state.status, errorMessage: state.errorMessage },
-        ]),
-      )}
-      onCaptureOrder={onCaptureOrder}
-      onViewEvent={onViewEvent}
-    />
+    <View style={styles.flex}>
+      <RouteSheetScreen
+        routeSheet={routeSheet}
+        sheetRevision={outcome.sheetRevision}
+        online={online}
+        counts={counts}
+        storage={storage}
+        updateRequired={outcome.updateRequired}
+        errorMessage={outcome.errorMessage}
+        syncErrorMessage={syncErrorMessage}
+        storageErrorMessage={storageErrorMessage}
+        gpsState={gpsSnapshot.state}
+        gpsLastAccuracyM={gpsSnapshot.lastAccuracyM}
+        gpsLastHasFix={gpsSnapshot.lastHasFix}
+        gpsStorageBlocked={gpsSnapshot.storageBlocked}
+        onOpenGpsSettings={onOpenGpsSettings}
+        closeSignalPending={closeSignalPending}
+        closeSignalResult={closeSignalResults[currentTripId] ?? null}
+        onSignalClose={onSignalClose}
+        onRetryCloseSignal={onRetryCloseSignal}
+        onRetry={onRetry}
+        onOpenQueue={onOpenQueue}
+        deliveryEventsByOrder={Object.fromEntries(
+          Object.entries(orderEvents).map(([orderId, state]) => [
+            orderId,
+            { status: state.status, errorMessage: state.errorMessage },
+          ]),
+        )}
+        onCaptureOrder={onCaptureOrder}
+        onViewEvent={onViewEvent}
+      />
+    </View>
   );
 }
