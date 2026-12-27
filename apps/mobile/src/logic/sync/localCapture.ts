@@ -8,7 +8,7 @@ import type {
   CapturedDeliveryBundle,
   LocalDeliveryEvent,
 } from '../capture';
-import { utf8Length, type SaveCapturedResult } from './types.js';
+import { utf8Length, type SaveCapturedResult } from './types';
 
 export async function saveCapturedDeliveryLocally(
   db: LocalQueueDb,

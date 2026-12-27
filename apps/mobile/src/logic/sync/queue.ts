@@ -8,14 +8,14 @@ import {
   applySuccessfulSyncResponse,
   prepareSyncBatchBody,
   selectSyncBatch,
-} from './batch.js';
-import { reportQueueStatusSafely } from './transport.js';
+} from './batch';
+import { reportQueueStatusSafely } from './transport';
 import type {
   DeliverySyncOutcome,
   SyncDeliveryDeps,
-} from './types.js';
+} from './types';
 
-export { SYNC_BACKOFF_SEQUENCE_MS, nextSyncBackoffDelayMs } from './transport.js';
+export { SYNC_BACKOFF_SEQUENCE_MS, nextSyncBackoffDelayMs } from './transport';
 
 function isEmptyOutcome(outcome: DeliverySyncOutcome): boolean {
   return outcome.attempted === 0 && outcome.batches === 0;

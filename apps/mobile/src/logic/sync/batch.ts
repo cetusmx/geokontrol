@@ -23,7 +23,7 @@ import { parseCloseSignalPayload, saveCloseSignalResult } from '../closeSignal';
 import {
   parseDeliveryEventPayload,
   parsePhonePointPayload,
-} from './localCapture.js';
+} from './localCapture';
 import {
   utf8Length,
   type DeliverySyncOutcome,
@@ -32,7 +32,7 @@ import {
   type SelectedPoint,
   type SelectedSignal,
   type SyncDeliveryDeps,
-} from './types.js';
+} from './types';
 
 export interface SelectSyncBatchResult {
   selectedEvents: SelectedEvent[];

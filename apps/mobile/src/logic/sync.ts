@@ -3,18 +3,18 @@ export {
   parseDeliveryEventPayload,
   parsePhonePointPayload,
   saveCapturedDeliveryLocally,
-} from './sync/localCapture.js';
+} from './sync/localCapture';
 export {
   SYNC_BACKOFF_SEQUENCE_MS,
   nextSyncBackoffDelayMs,
-} from './sync/transport.js';
+} from './sync/transport';
 export {
   retryDeliveryQueueItem,
   syncDeliveryQueue,
-} from './sync/queue.js';
+} from './sync/queue';
 export type {
   DeliverySyncOutcome,
   SaveCapturedResult,
   SyncAckView,
   SyncDeliveryDeps,
-} from './sync/types.js';
+} from './sync/types';
