@@ -921,4 +921,4 @@ Variables de entorno: se reutilizan `APP_TIMEZONE`, `TELEMETRY_RETENTION_MONTHS`
 
 ## Confirmación del dueño 2026-12-27
 
-- Decision: 2026-12-27 - El dueño aprobó `E06-OQ-09` (`A-E06-1`: vínculo vigente en el mes con localizador activo al cierre, incluye unidades inactivas con historia), `E06-OQ-10` (`A-E06-2`: fórmulas de agregación y medición aprobadas) y `UX-OQ-01`..`UX-OQ-08` (opciones recomendadas). `G-E06-1`, `G-E06-2` y `G-E06-3` quedan satisfechas. `A-E06-3`..`A-E06-6` permanecen como supuestos pendientes de confirmación del dueño.
+- Decision: 2026-12-27 - El dueño aprobó `E06-OQ-09` (`A-E06-1`), `E06-OQ-10` (`A-E06-2`), `UX-OQ-01`..`UX-OQ-08` y los supuestos `A-E06-3`..`A-E06-6` (métrica canónica por decisión; viajes fuera de periodo detectados por `closed_at`/`cancelled_at`; `sin_congelar` no bloquea cierre; todas las unidades del catálogo al cierre). `G-E06-1`, `G-E06-2` y `G-E06-3` quedan satisfechas y no quedan supuestos de diseño abiertos.

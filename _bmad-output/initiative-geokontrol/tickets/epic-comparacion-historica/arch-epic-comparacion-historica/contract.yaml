@@ -1222,10 +1222,10 @@ open_questions:
 assumptions:
   A-E06-1: "Definición de «unidad con rastreador»: vínculo vigente en el mes con localizador activo (propuesta E06-OQ-09, pendiente de firma del dueño)."
   A-E06-2: "Fórmulas exactas de agregación mensual y de medición de decisiones (propuesta E06-OQ-10, pendiente de firma dueño/PM)."
-  A-E06-3: "Métrica nombrada de decisión para desvío = distancia fuera total (m); para tiempo = promedio de diferencia esperada por viaje; para arribo = promedio por parada medida; consumo = L/100 km. Cambiar la métrica canónica solo afecta el mapeo en @geokontrol/analysis."
-  A-E06-4: "Los viajes con resumen E08 enlazados a un periodo son los de operational_date del mes; los viajes con closed_at/cancelled_at en el mes y operational_date fuera se cuentan aparte como fuera_de_periodo."
-  A-E06-5: "Un viaje no congelado al vencer la ventana se lista como no comparable (sin_congelar) y no bloquea el cierre (E06-REQ-19)."
-  A-E06-6: "El informe incluye todas las unidades de units al cierre; las sin viajes ni rastreador quedan sin_datos_suficientes."
+  A-E06-3: "Confirmado por el dueño 2026-12-27: Métrica nombrada de decisión para desvío = distancia fuera total (m); para tiempo = promedio de diferencia esperada por viaje; para arribo = promedio por parada medida; consumo = L/100 km. Cambiar la métrica canónica solo afecta el mapeo en @geokontrol/analysis."
+  A-E06-4: "Confirmado por el dueño 2026-12-27: Los viajes con resumen E08 enlazados a un periodo son los de operational_date del mes; los viajes con closed_at/cancelled_at en el mes y operational_date fuera se cuentan aparte como fuera_de_periodo."
+  A-E06-5: "Confirmado por el dueño 2026-12-27: Un viaje no congelado al vencer la ventana se lista como no comparable (sin_congelar) y no bloquea el cierre (E06-REQ-19)."
+  A-E06-6: "Confirmado por el dueño 2026-12-27: El informe incluye todas las unidades de units al cierre; las sin viajes ni rastreador quedan sin_datos_suficientes."
 test_plan:
   unit_pure_package_analysis:
     - "Calendario mensual en America/Mexico_City: límites de mes, año bisiesto, mes futuro, mes anterior a retención y default lastClosedMonth."

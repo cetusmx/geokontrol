@@ -73,4 +73,4 @@ Verify: Un mes con viajes comparables muestra desvío sostenido por separado de 
 ## Notes
 
 - Decision: 2026-12-27 - Historia adoptada del Chunky story slice map del PRD v1.0.0; decisiones de producto y UX cerradas por el dueño (`E06-OQ-01`..`E06-OQ-10`, `UX-OQ-01`..`UX-OQ-08`) según épica/PRD/UX/contrato.
-- Assumption: A-E06-3..A-E06-6 de arquitectura quedan como supuestos del contrato pendientes de confirmación del dueño; el constructor debe seguirlos tal como están documentados y no inventar variantes.
+- Decision: 2026-12-27 - El dueño confirmó A-E06-3..A-E06-6 de arquitectura (métrica canónica por decisión, viajes fuera de periodo por `closed_at`/`cancelled_at`, `sin_congelar` no bloquea cierre y todas las unidades del catálogo al cierre con `sin_datos_suficientes` si no tienen datos).
