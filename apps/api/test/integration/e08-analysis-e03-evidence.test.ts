@@ -394,7 +394,19 @@ describe.skipIf(!TEST_DB_URL)(
         `SELECT content FROM analysis_trip_summaries WHERE trip_id = $1`,
         [frozenTrip.tripId],
       );
-      expect(frozenBefore.rows[0]?.content).toBeTruthy();
+      const legacyFrozenContent = JSON.parse(
+        JSON.stringify(frozenBefore.rows[0]!.content),
+      ) as { stops: Array<{ orders: Array<Record<string, unknown>> }> };
+      delete legacyFrozenContent.stops[0]!.orders[0]!.evidenceReference;
+      await pool.query(
+        `UPDATE analysis_trip_summaries SET content = $2::jsonb WHERE trip_id = $1`,
+        [frozenTrip.tripId, JSON.stringify(legacyFrozenContent)],
+      );
+      const frozenLegacyBefore = await pool.query<{ content: Record<string, unknown> }>(
+        `SELECT content FROM analysis_trip_summaries WHERE trip_id = $1`,
+        [frozenTrip.tripId],
+      );
+      expect(frozenLegacyBefore.rows[0]?.content).toEqual(legacyFrozenContent);
       const frozenInitial = await getDetail(frozenTrip.tripId);
       expect(frozenInitial.summary.stops[0].orders[0]).toMatchObject({
         deliveryEvent: null,
@@ -437,7 +449,7 @@ describe.skipIf(!TEST_DB_URL)(
         `SELECT content FROM analysis_trip_summaries WHERE trip_id = $1`,
         [frozenTrip.tripId],
       );
-      expect(frozenAfter.rows[0]?.content).toEqual(frozenBefore.rows[0]?.content);
+      expect(frozenAfter.rows[0]?.content).toEqual(legacyFrozenContent);
       const frozenDetail = await getDetail(frozenTrip.tripId);
       expect(frozenDetail.summaryStatus).toBe('listo');
       expect(frozenDetail.summary.stops[0].orders[0]).toMatchObject({

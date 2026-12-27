@@ -32,7 +32,7 @@ export const ANALYSIS_RECONCILE_INTERVAL_SECONDS = 60;
 export const ANALYSIS_RECONCILE_BATCH_SIZE = 20;
 export const ANALYSIS_RECONCILE_RUN_BUDGET_MS = 8000;
 export const ANALYSIS_RECONCILE_SERVER_LOCK_KEY = 20261221;
-export const ANALYSIS_SUMMARY_CALCULATOR_VERSION = 1;
+export const ANALYSIS_SUMMARY_CALCULATOR_VERSION = 2;
 export const ANALYSIS_CLAIM_STALE_MINUTES = 5;
 export const ANALYSIS_RETRY_MINUTES = [15, 30, 60] as const;
 export const ANALYSIS_RETRY_MAX_ATTEMPTS = 4;
@@ -220,20 +220,64 @@ export const AnalysisTimeBlockSchema = z.object({
 });
 export type AnalysisTimeBlock = z.infer<typeof AnalysisTimeBlockSchema>;
 
-export const AnalysisDeliveryEventSchema = z.object({
-  occurredAt: z.string(),
-  channel: AnalysisOrderChannelSchema,
-  evidence: z.string().nullable(),
-});
+export const AnalysisDeliveryEventSchema = z
+  .object({
+    occurredAt: z.string(),
+    channel: AnalysisOrderChannelSchema,
+    evidence: z.string().nullable(),
+  })
+  .strict();
 export type AnalysisDeliveryEvent = z.infer<typeof AnalysisDeliveryEventSchema>;
 
-export const AnalysisOrderRefSchema = z.object({
-  orderId: z.string().uuid(),
-  erpFolio: z.string(),
-  status: OrderStatusSchema,
-  deliveryEvent: AnalysisDeliveryEventSchema.nullable(),
-  evidenceReference: z.string().nullable().default(null),
-});
+const AnalysisEvidenceReferenceSchema = z
+  .string()
+  .regex(/^(firma|foto):\S+$/, 'La referencia de evidencia debe ser firma:<id> o foto:<id>.');
+
+export const AnalysisOrderRefSchema = z
+  .object({
+    orderId: z.string().uuid(),
+    erpFolio: z.string(),
+    status: OrderStatusSchema,
+    deliveryEvent: AnalysisDeliveryEventSchema.nullable(),
+    evidenceReference: AnalysisEvidenceReferenceSchema.nullable().default(null),
+  })
+  .superRefine((value, ctx) => {
+    if (value.deliveryEvent === null) {
+      if (value.evidenceReference !== null) {
+        ctx.addIssue({
+          code: 'custom',
+          path: ['evidenceReference'],
+          message: 'Sin evento de entrega, evidenceReference debe ser null.',
+        });
+      }
+      return;
+    }
+    if (value.evidenceReference === null) {
+      ctx.addIssue({
+        code: 'custom',
+        path: ['evidenceReference'],
+        message: 'Un evento de entrega requiere evidenceReference.',
+      });
+      return;
+    }
+    if (value.deliveryEvent.evidence === 'firma' && !value.evidenceReference.startsWith('firma:')) {
+      ctx.addIssue({
+        code: 'custom',
+        path: ['evidenceReference'],
+        message: 'La evidencia de firma requiere una referencia firma:<id>.',
+      });
+    }
+    if (
+      value.deliveryEvent.evidence === 'foto_documento' &&
+      !value.evidenceReference.startsWith('foto:')
+    ) {
+      ctx.addIssue({
+        code: 'custom',
+        path: ['evidenceReference'],
+        message: 'La evidencia de foto_documento requiere una referencia foto:<id>.',
+      });
+    }
+  });
 export type AnalysisOrderRef = z.infer<typeof AnalysisOrderRefSchema>;
 
 export const AnalysisStopSchema = z.object({

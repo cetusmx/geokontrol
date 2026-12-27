@@ -1378,7 +1378,7 @@ describe.skipIf(!TEST_DB_URL)(
         unitId,
         operationalDate: day,
         routeVersion: 1,
-        calculatorVersion: 1,
+        calculatorVersion: 2,
         verdict: {
           verdict: 'completo',
           comparable: true,

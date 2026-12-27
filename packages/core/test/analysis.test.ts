@@ -116,9 +116,34 @@ describe('@geokontrol/core — evidencia E03 en análisis', () => {
       occurredAt,
       channel: 'mostrador',
       evidence: 'foto_documento',
-      evidenceReference: `foto:${photoId}`,
     });
     expect(Object.keys(parsedEvent).sort()).toEqual(['channel', 'evidence', 'occurredAt']);
+    expect(() =>
+      AnalysisDeliveryEventSchema.parse({
+        occurredAt,
+        channel: 'campo',
+        evidence: 'firma',
+        evidenceReference: `firma:${signatureId}`,
+      }),
+    ).toThrow();
+    expect(() =>
+      AnalysisOrderRefSchema.parse({
+        orderId,
+        erpFolio: 'F-1',
+        status: 'asignado',
+        deliveryEvent: null,
+        evidenceReference: `firma:${signatureId}`,
+      }),
+    ).toThrow();
+    expect(() =>
+      AnalysisOrderRefSchema.parse({
+        orderId,
+        erpFolio: 'F-1',
+        status: 'asignado',
+        deliveryEvent: { occurredAt, channel: 'campo', evidence: 'firma' },
+        evidenceReference: `foto:${photoId}`,
+      }),
+    ).toThrow();
 
     const mapped = toAnalysisDeliveryEvent({
       orderId,

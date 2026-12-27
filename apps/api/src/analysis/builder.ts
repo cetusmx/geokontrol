@@ -1,3 +1,4 @@
+import { isDeepStrictEqual } from 'node:util';
 import type { Pool } from 'pg';
 import {
   ANALYSIS_SUMMARY_CALCULATOR_VERSION,
@@ -5,6 +6,7 @@ import {
   AnalysisFuelBlockSchema,
   AnalysisSummaryPayloadSchema,
   DeliveryEventForAnalysisSchema,
+  DeliveryEvidenceTypeSchema,
   evidenceReferenceForEvent,
   toAnalysisDeliveryEvent,
   type AnalysisCancelledSummaryPayload,
@@ -36,7 +38,7 @@ import { PHONE_MATCH_SECONDS } from '@geokontrol/telemetry';
 import { withRepeatableReadReadOnly, type DbClient } from '../db.js';
 import {
   ANALYSIS_TRIP_SELECT,
-  iso,
+  isoOrNull,
   parseJsonArray,
   parseJsonObject,
   type AnalysisTripRow,
@@ -125,6 +127,48 @@ function parseGeometry(raw: unknown): Array<{ lat: number; lng: number }> {
   return result;
 }
 
+/**
+ * Quita del contenido recomputado solo los `evidenceReference: null` que el
+ * default del esquema añadió a pedidos de un resumen antiguo. Si tras quitarlos
+ * el contenido es idéntico al guardado, no hay un cambio real que persistir.
+ */
+function stripInjectedEvidenceDefaults(
+  candidate: Record<string, unknown>,
+  stored: Record<string, unknown>,
+): Record<string, unknown> {
+  const copy = JSON.parse(JSON.stringify(candidate)) as Record<string, unknown>;
+  const storedStops = Array.isArray(stored.stops) ? stored.stops : [];
+  const candidateStops = Array.isArray(copy.stops) ? copy.stops : [];
+  for (const storedStop of storedStops) {
+    if (storedStop === null || typeof storedStop !== 'object') continue;
+    const storedStopObj = storedStop as Record<string, unknown>;
+    const candidateStop = candidateStops.find(
+      (entry) =>
+        entry !== null &&
+        typeof entry === 'object' &&
+        (entry as Record<string, unknown>).tripStopId === storedStopObj.tripStopId,
+    ) as Record<string, unknown> | undefined;
+    if (!candidateStop || !Array.isArray(candidateStop.orders)) continue;
+    const storedOrders = Array.isArray(storedStopObj.orders) ? storedStopObj.orders : [];
+    const candidateOrders = candidateStop.orders as unknown[];
+    for (const storedOrder of storedOrders) {
+      if (storedOrder === null || typeof storedOrder !== 'object') continue;
+      const storedOrderObj = storedOrder as Record<string, unknown>;
+      if ('evidenceReference' in storedOrderObj) continue;
+      const candidateOrder = candidateOrders.find(
+        (entry) =>
+          entry !== null &&
+          typeof entry === 'object' &&
+          (entry as Record<string, unknown>).orderId === storedOrderObj.orderId,
+      ) as Record<string, unknown> | undefined;
+      if (candidateOrder && candidateOrder.evidenceReference === null) {
+        delete candidateOrder.evidenceReference;
+      }
+    }
+  }
+  return copy;
+}
+
 interface ExistingSummaryRow {
   content_frozen_at: Date | string | null;
   fuel_frozen_at: Date | string | null;
@@ -185,39 +229,6 @@ async function loadStops(
     [tripId],
   );
 
-  const analysisEventsRes = await client.query<AnalysisDeliveryEventRow>(
-    `SELECT delivery_event_id,
-            order_id,
-            trip_id,
-            occurred_at,
-            received_at,
-            channel,
-            evidence,
-            signature_id,
-            photo_id
-       FROM delivery_event_analysis_v
-      WHERE trip_id = $1`,
-    [tripId],
-  );
-  const eventsByOrder = new Map<string, DeliveryEventForAnalysis>();
-  for (const row of analysisEventsRes.rows) {
-    const evidenceType = row.evidence === 'foto_documento' ? 'foto_documento' : 'firma';
-    const event = DeliveryEventForAnalysisSchema.parse({
-      orderId: row.order_id,
-      eventId: row.delivery_event_id,
-      occurredAt: iso(row.occurred_at),
-      channel: row.channel,
-      evidenceType,
-      evidenceReference: evidenceReferenceForEvent({
-        evidenceType,
-        signatureId: row.signature_id,
-        photoId: row.photo_id,
-      }),
-      receivedAt: iso(row.received_at),
-    });
-    eventsByOrder.set(event.orderId, event);
-  }
-
   const eventsRes = await client.query<{ geofence_key: string; origin_time: Date | string }>(
     `SELECT DISTINCT ON (geofence_key) geofence_key, origin_time
        FROM geofence_events
@@ -264,14 +275,62 @@ async function loadStops(
     }
     if (row.order_id !== null && row.order_status !== null) {
       if (!orderIds.includes(row.order_id)) orderIds.push(row.order_id);
-      const deliveryEvent = eventsByOrder.get(row.order_id) ?? null;
       stop.orders.push({
         orderId: row.order_id,
         erpFolio: row.erp_folio ?? '',
         status: row.order_status,
-        deliveryEvent: toAnalysisDeliveryEvent(deliveryEvent),
-        evidenceReference: deliveryEvent?.evidenceReference ?? null,
+        deliveryEvent: null,
+        evidenceReference: null,
       });
+    }
+  }
+
+  if (orderIds.length > 0) {
+    const analysisEventsRes = await client.query<AnalysisDeliveryEventRow>(
+      `SELECT delivery_event_id,
+              order_id,
+              trip_id,
+              occurred_at,
+              received_at,
+              channel,
+              evidence,
+              signature_id,
+              photo_id
+         FROM delivery_event_analysis_v
+        WHERE trip_id = $1
+          AND order_id = ANY($2::uuid[])
+        ORDER BY delivery_event_id ASC`,
+      [tripId, orderIds],
+    );
+    const eventsByOrder = new Map<string, DeliveryEventForAnalysis>();
+    for (const row of analysisEventsRes.rows) {
+      const occurredAt = isoOrNull(row.occurred_at);
+      const receivedAt = isoOrNull(row.received_at);
+      const evidenceType = DeliveryEvidenceTypeSchema.safeParse(row.evidence);
+      if (occurredAt === null || receivedAt === null || !evidenceType.success) continue;
+      const parsed = DeliveryEventForAnalysisSchema.safeParse({
+        orderId: row.order_id,
+        eventId: row.delivery_event_id,
+        occurredAt,
+        channel: row.channel,
+        evidenceType: evidenceType.data,
+        evidenceReference: evidenceReferenceForEvent({
+          evidenceType: evidenceType.data,
+          signatureId: row.signature_id,
+          photoId: row.photo_id,
+        }),
+        receivedAt,
+      });
+      if (parsed.success) eventsByOrder.set(parsed.data.orderId, parsed.data);
+    }
+    for (const stop of byStop.values()) {
+      for (const order of stop.orders) {
+        const event = eventsByOrder.get(order.orderId);
+        if (event) {
+          order.deliveryEvent = toAnalysisDeliveryEvent(event);
+          order.evidenceReference = event.evidenceReference;
+        }
+      }
     }
   }
 
@@ -568,8 +627,18 @@ export async function computeAnalysisSummary(
         if (parsedUpdated.success) {
           summary = parsedUpdated.data;
           const { fuel: _fuel, ...contentWithoutFuel } = parsedUpdated.data;
-          content = contentWithoutFuel as unknown as Record<string, unknown>;
-          recomposed = true;
+          const candidateContent = contentWithoutFuel as unknown as Record<string, unknown>;
+          if (
+            isDeepStrictEqual(
+              stripInjectedEvidenceDefaults(candidateContent, storedContent),
+              storedContent,
+            )
+          ) {
+            content = storedContent;
+          } else {
+            content = candidateContent;
+            recomposed = true;
+          }
         }
       }
       return {

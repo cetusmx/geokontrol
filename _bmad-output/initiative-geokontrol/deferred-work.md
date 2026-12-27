@@ -380,6 +380,7 @@
 - source_plan: `_bmad-output/initiative-geokontrol/tickets/epic-planeado-contra-real/arch-epic-planeado-contra-real/arch-epic-planeado-contra-real.md`
   summary: Verificar la ruta positiva de `E08-REQ-26` (hora, canal y evidencia del evento de entrega de E03 mostrados junto al arribo de E05) cuando exista el contrato de E03.
   evidence: El contrato de E03 no existe todavía; el diseño de E08 reserva `orders[].deliveryEvent` y deja `null` sin marcar incompleto ni error. `E08` no bloquea a `E03` ni `E03` bloquea a `E08`; `E08-S1` prueba la ausencia con `deliveryEvent = null` y la ruta positiva se agrega al abrir `E03` (AD-65, `GAP-E08-UX-10`).
+  resolved: 2026-12-26 - ruta positiva adoptada en contrato E08 v1.1.0: `loadStops` lee `delivery_event_analysis_v` (E03 v1.3.0) en solo lectura y el detalle expone `orders[].deliveryEvent` `{ occurredAt corregido, channel, evidence }` y `orders[].evidenceReference` (`firma:<id>|foto:<id>|null`); la integración PostgreSQL 18 `e08-analysis-e03-evidence.test.ts` cubre campo, mostrador, ausencia, resumen antiguo y congelamiento.
 
 - source_plan: `_bmad-output/initiative-geokontrol/tickets/epic-planeado-contra-real/tickets/story-ficha-del-viaje-tiempo-pedido-trayectoria-y-corredor-plan.md`
   summary: E08-S1 quedó construida en `built`; no pasa a `done` hasta que exista el fixture de la traza real de E07 Fase 1 y la verificación de punta a punta sobre esa traza, además de los dobles.
@@ -519,6 +520,10 @@
   evidence: E03-S4 expone el evento de mostrador y campo en `delivery_event_analysis_v` y en `DeliveryEventForAnalysis` con `occurredAt`, canal, tipo y referencia `firma:<id>|foto:<id>`, pero la historia prohíbe tocar E08 y `builder.ts` sigue con `deliveryEvent=null`; la adopción es un cambio posterior de E08 sin tocar la compuerta FMC130.
   follow_up: 2026-12-25 — pendiente en `story-adoptar-evidencia-de-e03-en-e08.md`, cuando se aborde el endurecimiento de E08 y sin tocar la compuerta FMC130/E08.
   resolved: 2026-12-26 - `loadStops` de E08 lee en solo lectura `delivery_event_analysis_v` acotado al viaje y sus pedidos, mapea con `DeliveryEventForAnalysis`/`toAnalysisDeliveryEvent` y puebla `orders[].deliveryEvent` y el campo hermano `orders[].evidenceReference` (`firma:<id>|foto:<id>|null`); la ausencia no marca incompleto y el contrato E08 v1.1.0, `packages/core`, `packages/analysis` y las pruebas de PostgreSQL 18 cubren campo, mostrador, ausencia, resumen antiguo y congelamiento. Sin migración nueva ni cambios a la compuerta FMC130/E08; la captura real de traza de E07 sigue diferida en este archivo.
+
+- source_plan: `_bmad-output/backlog/story-adoptar-evidencia-de-e03-en-e08-plan.md`
+  summary: Reencolar automáticamente el resumen de análisis cuando se inserta un evento de entrega de E03 en un viaje cerrado no congelado.
+  evidence: La adopción lee `delivery_event_analysis_v` al reconstruir el resumen y `analysis_calculator_version = 2` cubre el backfill de resúmenes no congelados existentes; sin embargo no hay trigger sobre `delivery_events` ni un `requested_reason='evidencia'`, y añadirlo requiere migración nueva y/o tocar la inserción de E03 (eventos de campo y captura de mostrador), fuera del alcance de este ticket (sin migración y sin cambios a E03). Hasta entonces un evento posterior aparece al reconstruir el resumen por otra señal o reconciliación explícita.
 
 - source_plan: `_bmad-output/initiative-geokontrol/tickets/epic-entrega-firmada/tickets/story-mostrador-uj-1a-y-consulta-de-evidencia-plan.md`
   summary: Limpieza/retención de fotografías de mostrador huérfanas: `POST /counter/photos` inserta en una tabla inmutable antes de `POST /counter` y una captura fallida o abandonada deja un BYTEA sin borrado posible.

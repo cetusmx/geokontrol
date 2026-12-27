@@ -4,7 +4,7 @@ epic: epic-planeado-contra-real
 status: final
 design: arch-epic-planeado-contra-real.md
 decisions: [AD-59, AD-60, AD-61, AD-62, AD-63, AD-64, AD-65, AD-66, AD-67, AD-68, AD-69]
-delta: "v1.1.0 (2026-12-26): adopción aditiva de la evidencia de E03 v1.3.0 desde delivery_event_analysis_v en solo lectura. orders[].deliveryEvent conserva exactamente { occurredAt, channel, evidence } | null y se añade el campo hermano orders[].evidenceReference (firma:<signatureId> | foto:<photoId> cuando existe evento; null en ausencia o en resúmenes antiguos sin el campo). Sin evento no se agregan motivos ni cambian complete, comparable, veredicto ni arribo de E05; el congelamiento por componentes no se reescribe por la llegada de un evento."
+delta: "v1.1.0 (2026-12-26): adopción aditiva de la evidencia de E03 v1.3.0 desde delivery_event_analysis_v en solo lectura. orders[].deliveryEvent conserva exactamente { occurredAt, channel, evidence } | null y se añade el campo hermano orders[].evidenceReference (firma:<signatureId> | foto:<photoId> cuando existe evento; null en ausencia o en resúmenes antiguos sin el campo). Sin evento no se agregan motivos ni cambian complete, comparable, veredicto ni arribo de E05; el congelamiento por componentes no se reescribe por la llegada de un evento. analysis_calculator_version sube a 2 para que el backfill recalcule resúmenes no congelados anteriores con evidencia E03 ya guardada."
 owners:
   producer: "E08 (apps/api • módulo analysis; packages/analysis • cálculo puro; apps/worker • trabajo analysis-reconcile)"
   consumers:
@@ -22,7 +22,7 @@ inherits:
       notes: "Lee trips, trip_stops, trip_stop_orders, orders y trip_planned_routes sin modificarlos (INV-10). No cambia el contrato de despacho ni el contrato interno start-by-unit. La extensión aditiva de tripulación v1.1.0 (E03, AD-90) no cambia el contrato de E08; la evidencia de entrega de E03 v1.3.0 se adopta de forma aditiva en E08 v1.1.0 mediante la vista de solo lectura delivery_event_analysis_v."
     - contract: geokontrol-e03-entrega-firmada
       version: 1.3.0
-      notes: "Lee de forma opcional y de solo lectura delivery_event_analysis_v (propiedad de E03; delivery_events, delivery_signatures y delivery_document_photos no se modifican). El occurredAt de la vista ya está corregido para campo y usa now() del servidor en mostrador; E08 no lee columnas crudas de reloj. evidenceReference es firma:<signatureId> en campo o foto:<photoId> en mostrador. Sin fila en la vista, deliveryEvent y evidenceReference son null y la parada sigue evaluándose con el arribo de E05."
+      notes: "Lee de forma opcional y de solo lectura delivery_event_analysis_v (propiedad de E03; delivery_events, delivery_signatures y delivery_document_photos no se modifican). E03 persiste delivery_events.occurred_at ya corregido para campo (device_occurred_at + clock_offset_ms) y usa now() del servidor en mostrador; la vista expone ese valor sin transformarlo y E08 no lee columnas crudas de reloj. evidenceReference es firma:<signatureId> en campo o foto:<photoId> en mostrador. Sin fila en la vista, deliveryEvent y evidenceReference son null y la parada sigue evaluándose con el arribo de E05."
     - contract: geokontrol-e04-combustible
       version: 1.2.0
       notes: "Lee fuel_segment_trips, fuel_segments y fuel_segment_recalc_requests para copiar la atribución con completeness/incompleteReasons y estado de cálculo; no recalcula el reparto (INV-7). Consume GET /api/v1/fuel/units (AD-55) sin cambios."
@@ -50,7 +50,7 @@ e03_evidence_adoption:
   source: "delivery_event_analysis_v de E03 contrato v1.3.0 (migración aplicada 202612260002_delivery_evidence.sql); sin migración nueva de E08."
   optional: true
   read_only: "E08 solo hace SELECT sobre delivery_event_analysis_v acotado al trip_id del viaje consultado y aplicado únicamente a los order_id de sus paradas; no escribe delivery_events, delivery_signatures ni delivery_document_photos y no lee columnas crudas de reloj."
-  occurred_at: "occurredAt sale del occurred_at ya corregido de la vista (campo corregido con clockOffsetMs; mostrador now() del servidor)."
+  occurred_at: "occurredAt sale de delivery_events.occurred_at expuesto por la vista: E03 lo persiste ya corregido para campo (device_occurred_at + clock_offset_ms) y usa now() del servidor en mostrador; la vista no transforma horas y E08 no lee columnas crudas de reloj."
   order_mapping:
     deliveryEvent: "toAnalysisDeliveryEvent(evento): { occurredAt, channel: campo|mostrador, evidence: firma|foto_documento } | null; conserva exactamente esas tres claves."
     evidenceReference: "Campo hermano string | null: firma:<signatureId> cuando evidence=firma; foto:<photoId> cuando evidence=foto_documento; null si no existe evento o si un resumen antiguo guardado no trae el campo."
@@ -162,7 +162,7 @@ constants:
   analysis_reconcile_batch_size: 20
   analysis_reconcile_run_budget_ms: 8000
   analysis_reconcile_server_lock_key: 20261221
-  analysis_calculator_version: 1
+  analysis_calculator_version: 2
   analysis_claim_stale_minutes: 5
   analysis_retry_minutes: [15, 30, 60]
   analysis_retry_max_attempts: 4
@@ -628,4 +628,4 @@ contract_notes:
   - date: "2026-12-17"
     decision: "Esquema/migración propuesta y reversible 202612170001_analysis_trip_summaries.sql: tabla analysis_trip_summaries, índice parcial trips_analysis_list_idx y cinco triggers de solo encolado. No se editó ninguna migración aplicada, no se tocó código y no se crearon historias; las historias E08-S1..S3 se rebanan después."
   - date: "2026-12-26"
-    decision: "Contrato v1.1.0 aditivo (E08-REQ-26, E08-REQ-27, AD-65): loadStops lee delivery_event_analysis_v en solo lectura acotado al trip_id del viaje y aplicado solo a los pedidos de sus paradas, y mapea con DeliveryEventForAnalysis/toAnalysisDeliveryEvent/evidenceReferenceForEvent. orders[].deliveryEvent conserva exactamente { occurredAt, channel, evidence } | null y orders[].evidenceReference expone firma:<signatureId>|foto:<photoId>|null como campo hermano. Sin evento no se agregan motivos ni cambian complete/comparable/veredicto/arribo E05; los resúmenes antiguos sin el campo siguen parseando a null y el congelamiento por componentes no se reescribe por la llegada del evento. No se edita ni añade migración (la vista existe en 202612260002_delivery_evidence.sql) y la compuerta FMC130/E08 y la captura real de E07 permanecen intactas."
+    decision: "Contrato v1.1.0 aditivo (E08-REQ-26, E08-REQ-27, AD-65): loadStops lee delivery_event_analysis_v en solo lectura acotado al trip_id del viaje y aplicado solo a los pedidos de sus paradas, y mapea con DeliveryEventForAnalysis/toAnalysisDeliveryEvent/evidenceReferenceForEvent. orders[].deliveryEvent conserva exactamente { occurredAt, channel, evidence } | null y orders[].evidenceReference expone firma:<signatureId>|foto:<photoId>|null como campo hermano. Sin evento no se agregan motivos ni cambian complete/comparable/veredicto/arribo E05; los resúmenes antiguos sin el campo siguen parseando a null y el congelamiento por componentes no se reescribe por la llegada del evento. analysis_calculator_version sube a 2 para el backfill de resúmenes no congelados anteriores. No se edita ni añade migración (la vista existe en 202612260002_delivery_evidence.sql) y la compuerta FMC130/E08 y la captura real de E07 permanecen intactas."
