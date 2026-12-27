@@ -3,7 +3,7 @@ title: 'Informe mensual de consumo contra referencia y entre periodos'
 type: feature
 ticket: '1'
 created: '2026-12-27'
-status: built
+status: done
 baseline_revision: 'e554cfb'
 route: 'full'
 route_source: 'auto'
@@ -117,3 +117,4 @@ context:
 - `pnpm --filter @geokontrol/api test` — expected: SUCCESS (con PostgreSQL 18 desechable en 55432 + ciclo migraciones)
 - `pnpm --filter @geokontrol/worker test` — expected: SUCCESS
 - `pnpm --filter @geokontrol/web test` — expected: SUCCESS
+- Verificación de cierre 2026-12-27 15:12-15:21 (America/Mexico_City): typecheck/build OK; core 68/68, telemetry 205/205, analysis 34/34, fuel 18/18, worker 122/122, mobile 67/67, web 350/350; API completa 53/53 archivos y 566/566 pruebas con PostgreSQL 18 desechable NUEVO en 55432 y ciclo de 41 migraciones. Ticket cerrado en done.
