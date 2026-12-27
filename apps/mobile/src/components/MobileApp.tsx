@@ -121,13 +121,15 @@ export function MobileApp({
 
   const refreshLocal = useCallback(
     async (database: LocalQueueDb, tripIdOverride?: string | null) => {
-      const [nextCounts, nextStorage, nextItems, nextSignatures, nextAudit] = await Promise.all([
-        database.getQueueCounts(),
-        database.getStorageUsage(),
-        database.listQueueItems(),
-        database.listLocalSignatures(),
-        database.listDiscardAudit(),
-      ]);
+      const [nextCounts, nextStorage, nextItems, nextSignatures, nextAudit, nextSynced] =
+        await Promise.all([
+          database.getQueueCounts(),
+          database.getStorageUsage(),
+          database.listQueueItems(),
+          database.listLocalSignatures(),
+          database.listDiscardAudit(),
+          database.listSyncedDeliveryEvents(),
+        ]);
       setCounts(nextCounts);
       setStorage(nextStorage);
       setItems(nextItems);
@@ -142,7 +144,9 @@ export function MobileApp({
         );
       }
       const signatures = buildLocalSignatures(nextSignatures);
-      setOrderEvents((prev) => buildOrderEventsFromQueue(prev, nextItems, signatures));
+      setOrderEvents((prev) =>
+        buildOrderEventsFromQueue(prev, nextItems, signatures, nextSynced),
+      );
     },
     [],
   );

@@ -444,6 +444,17 @@ export async function applySuccessfulSyncResponse(
     }
     outcome.resultsById[entry.item.id] = result;
     if (result.status === 'sincronizado') {
+      const localSignature = await deps.db.getLocalSignature(entry.payload.signatureId);
+      await deps.db.saveSyncedDeliveryEvent({
+        eventId: entry.payload.id,
+        orderId: entry.payload.orderId,
+        tripId: entry.payload.tripId,
+        signatureId: entry.payload.signatureId,
+        payloadJson: JSON.stringify(entry.payload),
+        signaturePayloadJson: localSignature?.payloadJson ?? null,
+        signatureCapturedAt: localSignature?.createdAt ?? null,
+        syncedAt,
+      });
       await deps.db.deleteQueueItem(entry.item.id);
       progressed += 1;
       if (result.duplicate) outcome.duplicates.push(entry.item.id);

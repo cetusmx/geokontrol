@@ -12,7 +12,22 @@ import {
 } from '@geokontrol/core';
 import type { SqliteAdapter } from './sqliteAdapter';
 
-export const LOCAL_SCHEMA_VERSION = 3;
+export const LOCAL_SCHEMA_VERSION = 4;
+
+const LOCAL_MIGRATION_V4_SQL = `
+CREATE TABLE IF NOT EXISTS synced_delivery_events (
+  event_id TEXT PRIMARY KEY,
+  order_id TEXT NOT NULL,
+  trip_id TEXT NOT NULL,
+  signature_id TEXT NOT NULL,
+  payload_json TEXT NOT NULL,
+  signature_payload_json TEXT,
+  signature_captured_at TEXT,
+  synced_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS synced_delivery_events_order_idx
+  ON synced_delivery_events (order_id, synced_at);
+`;
 
 export const LOCAL_SCHEMA_SQL = `
 CREATE TABLE IF NOT EXISTS queue_items (
@@ -144,6 +159,17 @@ export interface QueueItemRow {
   lastAttemptAt: string | null;
 }
 
+export interface SyncedDeliveryEventRow {
+  eventId: string;
+  orderId: string;
+  tripId: string;
+  signatureId: string;
+  payloadJson: string;
+  signaturePayloadJson: string | null;
+  signatureCapturedAt: string | null;
+  syncedAt: string;
+}
+
 export interface QueueCounts {
   total: number;
   pending: number;
@@ -261,7 +287,11 @@ export class LocalQueueDb {
     const versionRow = await this.adapter.getFirstAsync<{ user_version: number }>(
       `PRAGMA user_version`,
     );
-    if (Number(versionRow?.user_version ?? 0) < LOCAL_SCHEMA_VERSION) {
+    const currentVersion = Number(versionRow?.user_version ?? 0);
+    if (currentVersion < 4) {
+      await this.adapter.execAsync(LOCAL_MIGRATION_V4_SQL);
+    }
+    if (currentVersion < LOCAL_SCHEMA_VERSION) {
       await this.adapter.execAsync(`PRAGMA user_version = ${LOCAL_SCHEMA_VERSION}`);
     }
     this.initialized = true;
@@ -456,6 +486,72 @@ export class LocalQueueDb {
     await this.cleanupOrphanSignatures();
   }
 
+  async saveSyncedDeliveryEvent(input: {
+    eventId: string;
+    orderId: string;
+    tripId: string;
+    signatureId: string;
+    payloadJson: string;
+    signaturePayloadJson?: string | null;
+    signatureCapturedAt?: string | null;
+    syncedAt: string;
+  }): Promise<void> {
+    await this.ensureInitialized();
+    await this.adapter.runAsync(
+      `INSERT INTO synced_delivery_events (
+         event_id, order_id, trip_id, signature_id, payload_json,
+         signature_payload_json, signature_captured_at, synced_at
+       ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+       ON CONFLICT(event_id) DO UPDATE SET
+         order_id = excluded.order_id,
+         trip_id = excluded.trip_id,
+         signature_id = excluded.signature_id,
+         payload_json = excluded.payload_json,
+         signature_payload_json = excluded.signature_payload_json,
+         signature_captured_at = excluded.signature_captured_at,
+         synced_at = excluded.synced_at`,
+      [
+        input.eventId,
+        input.orderId,
+        input.tripId,
+        input.signatureId,
+        input.payloadJson,
+        input.signaturePayloadJson ?? null,
+        input.signatureCapturedAt ?? null,
+        input.syncedAt,
+      ],
+    );
+  }
+
+  async listSyncedDeliveryEvents(): Promise<SyncedDeliveryEventRow[]> {
+    await this.ensureInitialized();
+    const rows = await this.adapter.getAllAsync<{
+      event_id: string;
+      order_id: string;
+      trip_id: string;
+      signature_id: string;
+      payload_json: string;
+      signature_payload_json: string | null;
+      signature_captured_at: string | null;
+      synced_at: string;
+    }>(
+      `SELECT event_id, order_id, trip_id, signature_id, payload_json,
+              signature_payload_json, signature_captured_at, synced_at
+         FROM synced_delivery_events
+        ORDER BY synced_at ASC, event_id ASC`,
+    );
+    return rows.map((row) => ({
+      eventId: row.event_id,
+      orderId: row.order_id,
+      tripId: row.trip_id,
+      signatureId: row.signature_id,
+      payloadJson: row.payload_json,
+      signaturePayloadJson: row.signature_payload_json,
+      signatureCapturedAt: row.signature_captured_at,
+      syncedAt: row.synced_at,
+    }));
+  }
+
   async removeUnusedLocalSignatures(): Promise<void> {
     await this.ensureInitialized();
     await this.cleanupOrphanSignatures();
@@ -507,6 +603,7 @@ export class LocalQueueDb {
       `route_sheet_cache`,
       `pending_discard_instructions`,
       `discard_audit`,
+      `synced_delivery_events`,
     ] as const;
     let usedBytes = 0;
     for (const table of tables) {
@@ -529,6 +626,9 @@ export class LocalQueueDb {
               ? `SELECT payload_json AS blob FROM route_sheet_cache`
               : table === 'local_signatures'
                 ? `SELECT payload_json AS blob FROM local_signatures`
+              : table === 'synced_delivery_events'
+                ? `SELECT payload_json || COALESCE(signature_payload_json, '') AS blob
+                     FROM synced_delivery_events`
                 : `SELECT payload_json AS blob FROM queue_items`,
       );
       for (const row of rows) {

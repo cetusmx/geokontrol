@@ -7,7 +7,13 @@ import type {
   SignatureInput,
 } from '@geokontrol/core';
 import type { MobileApiClient } from '../../api/client';
-import type { LocalQueueDb, QueueCounts, QueueItemRow, StorageUsage } from '../../storage/localDb';
+import type {
+  LocalQueueDb,
+  QueueCounts,
+  QueueItemRow,
+  StorageUsage,
+  SyncedDeliveryEventRow,
+} from '../../storage/localDb';
 import type { MobileSecureStore } from '../../storage/secureStore';
 import type { RefreshOutcome } from '../../logic/session';
 import type { LocalDeliveryEvent, LocalSignaturePayload } from '../../logic/capture';
@@ -105,6 +111,7 @@ export function buildOrderEventsFromQueue(
   prev: Record<string, LocalOrderEventState>,
   items: QueueItemRow[],
   signatures: Map<string, SignatureInput>,
+  syncedEvents: SyncedDeliveryEventRow[] = [],
 ): Record<string, LocalOrderEventState> {
   const next: Record<string, LocalOrderEventState> = {};
   for (const [orderId, state] of Object.entries(prev)) {
@@ -124,6 +131,44 @@ export function buildOrderEventsFromQueue(
       signature: existing?.signature ?? signatures.get(event.signatureId) ?? null,
       status: item.status === 'error' ? 'error' : 'pendiente',
       errorMessage: item.errorMessage,
+    };
+  }
+  for (const row of syncedEvents) {
+    const event = localEventFromQueueItem({
+      id: row.eventId,
+      kind: 'delivery_event',
+      tripId: row.tripId,
+      unitId: '',
+      payloadJson: row.payloadJson,
+      status: 'pendiente',
+      errorCode: null,
+      errorMessage: null,
+      attempts: 0,
+      capturedAt: row.syncedAt,
+      lastAttemptAt: null,
+    });
+    if (!event || next[event.orderId]) continue;
+    let signature: SignatureInput | null = null;
+    if (row.signaturePayloadJson) {
+      try {
+        const payload = JSON.parse(row.signaturePayloadJson) as LocalSignaturePayload;
+        signature = {
+          id: row.signatureId,
+          capturedAt: row.signatureCapturedAt ?? event.occurredAt,
+          viewBoxWidth: payload.viewBoxWidth,
+          viewBoxHeight: payload.viewBoxHeight,
+          strokes: payload.strokes,
+        };
+      } catch {
+        signature = null;
+      }
+    }
+    next[event.orderId] = {
+      event,
+      erpFolio: event.orderId.slice(0, 8),
+      signature,
+      status: 'sincronizado',
+      errorMessage: null,
     };
   }
   return next;
