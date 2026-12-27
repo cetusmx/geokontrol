@@ -3,7 +3,7 @@ title: 'Puerta Fase 1, semáforo y fixture de traza real para E08'
 type: feature
 ticket: '4'
 created: '2026-12-18'
-status: built
+status: done
 baseline_revision: '9bd5c00f30a6d9399a4815488e02411198c939f9'
 route: 'full'
 route_source: 'auto'
@@ -138,3 +138,4 @@ context:
 - `pnpm --filter @geokontrol/api test` — expected: verde (incluye integración PostgreSQL con `TEST_DATABASE_URL`).
 - `pnpm --filter @geokontrol/web test` — expected: verde.
 - `TEST_DATABASE_URL=postgres://geokontrol:change_me_local_dev_password@localhost:55432/gktest?sslmode=disable pnpm --filter @geokontrol/api test` — expected: suite completa de API verde.
+- Captura real y cierre 2026-12-26: el fixture real `packages/analysis/test/fixtures/e07/traza-real-V1-v1.json` (70,686 bytes; SHA-256 `37be1e145e7c0641e407a97ceea69d1088f5902a6d807e2b348f73d4d8c27181`) se guardó byte a byte desde la exportación `01a2b5d4-2583-7eeb-ac36-e2e3d6dbad1f` del viaje real `01a2b599-db98-785a-9cc8-5c4a5a80c6cc` (U-01, 2026-12-26, tripNumber 1, cerrado manual 2026-12-27T04:43:06.374Z, veredicto completo cobertura 1.0000); geocerca del Corralón corregida a `24.006239,-104.667377` radio 200 m. Verificación: typecheck/build OK, core 68/68, telemetry 205/205, analysis 19/19, fuel 18/18, worker 117/117, mobile 67/67, web 343/343 (paralela con flake conocido; aislada 343/343) y API completa contra PostgreSQL 18 desechable NUEVO en 55432 con 40 migraciones: 52/52 archivos, 552/552 pruebas, suite condicional E08 ejecutada y en verde sin omisiones (22:51-23:03 locales).

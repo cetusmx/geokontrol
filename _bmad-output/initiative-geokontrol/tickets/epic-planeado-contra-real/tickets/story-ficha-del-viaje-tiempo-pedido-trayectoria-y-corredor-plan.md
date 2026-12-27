@@ -3,7 +3,7 @@ title: 'Ficha del viaje: tiempo, pedido, trayectoria y corredor'
 type: feature
 ticket: '1'
 created: '2026-12-17'
-status: built
+status: done
 baseline_revision: '6a160b8aa1b58b57d3fa66cb2080333dfe9bd0b5'
 route: full
 route_source: auto
@@ -112,3 +112,4 @@ context:
 - Compuerta dura: la historia queda en `built`; no pasa a `done` hasta el fixture de la traza real de E07 Fase 1 y la verificación de punta a punta sobre esa traza.
 - Verificación 2026-12-17: `pnpm -r typecheck` OK; `pnpm build` OK; `TEST_DATABASE_URL=...55432 pnpm test` OK de 15:34:08 a 15:44:52 (core 27, telemetry 200, analysis 9, fuel 18, api 388 con PostgreSQL, worker 74, web 252).
 - Parches críticos de `bmad-review` aplicados: triggers de análisis solo para viajes terminales, preservación de `content`/`fuel` congelados y upsert de persistencia, fallo con guarda de versión y tope de intentos, `APP_TIMEZONE` en reconcile interno, detección de recálculo de combustible sin pieza, ancho de corredor nulo incompleto, histéresis única desde E05, detalle tolerante a JSON corrupto y ruta ligada al viaje, carrera de trayectoria y encuadre de paradas corregidos en web, y pruebas de regresión ampliadas. Re-verificación 16:14:09–16:24:50: core 27, telemetry 200, analysis 11, fuel 18, api 390 con PostgreSQL, worker 74, web 252; `pnpm -r typecheck` y `pnpm build` OK.
+- Compuerta de traza real cumplida 2026-12-26: se agregó `packages/analysis/test/fixtures/e07/traza-real-V1-v1.json` (viaje real `01a2b599-db98-785a-9cc8-5c4a5a80c6cc` de U-01 cerrado 2026-12-27T04:43:06.374Z, veredicto completo cobertura 1.0000, export id `01a2b5d4-2583-7eeb-ac36-e2e3d6dbad1f`, SHA-256 `37be1e145e7c0641e407a97ceea69d1088f5902a6d807e2b348f73d4d8c27181`); `e08-analysis-trace-fixture.test.ts` ya no se omite y pasó en la suite completa de API contra PostgreSQL 18 desechable NUEVO en 55432 con ciclo de 40 migraciones: 52/52 archivos y 552/552 pruebas; typecheck/build OK; core 68/68, telemetry 205/205, analysis 19/19, fuel 18/18, worker 117/117, mobile 67/67, web 343/343 (2026-12-26 22:51-23:03 locales).
