@@ -205,6 +205,18 @@ function deviationComparison(options: {
   let status = base.status;
   let reason = base.reason;
   let reasonDetail = base.reasonDetail;
+  if (
+    status === 'no_comparable' &&
+    reason === 'sin_referencia' &&
+    options.base &&
+    options.base.deviation.complete &&
+    options.base.deviation.comparable !== false &&
+    options.base.deviation.measuredTrips > 0
+  ) {
+    status = 'comparable';
+    reason = null;
+    reasonDetail = null;
+  }
   if (status === 'comparable' && unavailable !== null) {
     status = 'no_comparable';
     reason = unavailable.reason;
@@ -274,6 +286,18 @@ function timeComparison(options: {
   let status = base.status;
   let reason = base.reason;
   let reasonDetail = base.reasonDetail;
+  if (
+    status === 'no_comparable' &&
+    reason === 'sin_referencia' &&
+    options.base &&
+    options.base.expectedTime.complete &&
+    options.base.expectedTime.comparable !== false &&
+    options.base.expectedTime.measuredTrips > 0
+  ) {
+    status = 'comparable';
+    reason = null;
+    reasonDetail = null;
+  }
   if (status === 'comparable' && unavailable !== null) {
     status = 'no_comparable';
     reason = unavailable.reason;
@@ -347,15 +371,34 @@ function arrivalComparison(options: {
   const basisAverage = options.base ? options.base.arrival.averageArrivalDiffMinutes : null;
   const currentMeasuredStops = options.current.measuredStops;
   const basisMeasuredStops = options.base?.arrival.measuredStops ?? 0;
+  const currentSinParadas = options.current.reasons.some(
+    (reason) => reason.code === 'sin_paradas_de_entrega',
+  );
+  const baseSinParadas =
+    options.base?.arrival.reasons?.some(
+      (reason) => reason.code === 'sin_paradas_de_entrega',
+    ) ?? false;
   let status = base.status;
   let reason = base.reason;
   let reasonDetail = base.reasonDetail;
+  if (
+    status === 'no_comparable' &&
+    reason === 'sin_referencia' &&
+    options.base &&
+    options.base.arrival.complete &&
+    options.base.arrival.comparable !== false &&
+    options.base.arrival.measuredStops > 0
+  ) {
+    status = 'comparable';
+    reason = null;
+    reasonDetail = null;
+  }
   if (status === 'comparable' && unavailable !== null) {
     status = 'no_comparable';
     reason = unavailable.reason;
     reasonDetail = unavailable.detail;
   }
-  if (status === 'comparable' && currentMeasuredStops === 0) {
+  if (status === 'comparable' && currentSinParadas && currentMeasuredStops === 0) {
     status = 'no_comparable';
     reason = 'sin_paradas_de_entrega';
     reasonDetail = 'Sin paradas de entrega medidas en el periodo.';
@@ -363,18 +406,20 @@ function arrivalComparison(options: {
     status === 'comparable' &&
     (!options.current.complete ||
       !options.current.comparable ||
-      currentAverage === null)
+      currentAverage === null ||
+      currentMeasuredStops === 0)
   ) {
     status = 'no_comparable';
     reason = 'metrica_incompleta';
     reasonDetail = 'Arribo incompleto en el periodo.';
   }
   if (status === 'comparable' && options.base) {
-    if (basisMeasuredStops === 0) {
+    if (basisMeasuredStops === 0 && baseSinParadas) {
       status = 'no_comparable';
       reason = 'sin_paradas_de_entrega';
       reasonDetail = 'Sin paradas de entrega medidas en el periodo base.';
     } else if (
+      basisMeasuredStops === 0 ||
       !options.base.arrival.complete ||
       options.base.arrival.comparable === false ||
       basisAverage === null

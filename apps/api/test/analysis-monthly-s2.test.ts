@@ -288,6 +288,41 @@ describe('E06-S2 DTOs de desvío, diferencia esperada y arribo', () => {
     expect(summary.arrival.averageArrivalDiffMinutes).toBeNull();
   });
 
+  it('uses top-level comparisons column when embedded block comparisons are absent', () => {
+    const row = unitRow();
+    const deviationObj = { ...(row.deviation as Record<string, unknown>) };
+    delete deviationObj.comparisons;
+    const topComparison = {
+      status: 'comparable',
+      basisPeriod: '2026-10',
+      reason: null,
+      reasonDetail: null,
+      current: { sustainedExits: 1, distanceOutsideM: 4800, timeOutsideMinutes: 12 },
+      basis: { sustainedExits: 0, distanceOutsideM: 0, timeOutsideMinutes: 0 },
+      delta: { sustainedExits: 1, distanceOutsideM: 4800, timeOutsideMinutes: 12 },
+    };
+    const summary = mapUnitReportRow(
+      unitRow({
+        deviation: deviationObj,
+        comparisons: {
+          deviation: {
+            previousMonth: topComparison,
+            sameMonthLastYear: {
+              ...topComparison,
+              status: 'sin_comparacion',
+              reason: 'sin_informe',
+              basisPeriod: '2025-11',
+              delta: { sustainedExits: 0, distanceOutsideM: 0, timeOutsideMinutes: 0 },
+            },
+          },
+        },
+      }),
+      { minComparableTrips: 3, minComparableKm: '100.0' },
+    );
+    expect(summary.deviation.comparisons.previousMonth).toEqual(topComparison);
+    expect(summary.deviation.comparisons.sameMonthLastYear.status).toBe('sin_comparacion');
+  });
+
   it('maps fleet context figures for deviation, expected time and arrival as context only', () => {
     const context = mapFleetContext({
       contextOnly: true,

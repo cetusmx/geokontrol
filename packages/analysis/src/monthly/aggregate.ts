@@ -281,16 +281,18 @@ export function buildIncompleteSegments(
 }
 
 function stateReason(state: MonthlyUnitComparabilityState): MonthlyReason | null {
-  if (state === 'comparable') return null;
+  if (state === 'comparable' || state === 'sin_referencia') return null;
   return {
     code: state,
     detail:
-      state === 'sin_referencia'
-        ? 'La Unidad no tiene referencia conservada para este periodo.'
-        : state === 'muestra_insuficiente'
-          ? 'No alcanza la muestra mínima configurada.'
-          : 'La Unidad no tiene viajes comparables en el periodo.',
+      state === 'muestra_insuficiente'
+        ? 'No alcanza la muestra mínima configurada.'
+        : 'La Unidad no tiene viajes comparables en el periodo.',
   };
+}
+
+function metricBlocksComparable(state: MonthlyUnitComparabilityState): boolean {
+  return state === 'comparable' || state === 'sin_referencia';
 }
 
 function withStateReason(
@@ -363,7 +365,7 @@ function aggregateDeviationBlock(
     });
   }
   withStateReason(reasons, state);
-  const comparable = state === 'comparable' && complete;
+  const comparable = metricBlocksComparable(state) && complete;
   return {
     sustainedExitsTotal,
     distanceOutsideMTotal,
@@ -427,7 +429,7 @@ function aggregateExpectedTimeBlock(
     averageDiffMinutes,
     measuredTrips,
     complete,
-    comparable: state === 'comparable' && complete,
+    comparable: metricBlocksComparable(state) && complete,
     reasons,
   };
 }
@@ -454,7 +456,10 @@ function aggregateArrivalBlock(
     excludedStops += Math.max(0, stops - measuredCount);
     arrivalDiffSecondsTotal += arrival.arrivalDiffSecondsTotal ?? 0;
     if (trip.isLoadOnly) loadOnlyTrips += 1;
-    if (arrival.complete === false || (arrival.complete !== true && stops > 0)) {
+    if (
+      arrival.complete === false ||
+      (arrival.complete !== true && !(trip.isLoadOnly && stops === 0))
+    ) {
       incompleteArrivalTrips += 1;
     }
   }
@@ -488,7 +493,7 @@ function aggregateArrivalBlock(
     measuredStops > 0
       ? roundSignedMinutes(arrivalDiffSecondsTotal / measuredStops)
       : null;
-  const comparable = state === 'comparable' && complete && measuredStops > 0;
+  const comparable = metricBlocksComparable(state) && complete && measuredStops > 0;
   return {
     measuredStops,
     measuredOrders,

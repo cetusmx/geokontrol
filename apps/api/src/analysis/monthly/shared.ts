@@ -703,32 +703,46 @@ export function mapUnitReportRow(
   const deviationObj = parseJsonObject(row.deviation);
   const expectedTimeObj = parseJsonObject(row.expected_time);
   const arrivalObj = parseJsonObject(row.arrival);
+  const rowComparisons = parseJsonObject(row.comparisons);
+  const pickEmbeddedOrRowComparisons = (
+    block: Record<string, unknown>,
+    rowKey: string,
+  ): Record<string, unknown> | null => {
+    const embedded = parseJsonObject(block.comparisons);
+    if (Object.keys(embedded).length > 0) return embedded;
+    const fromRow = parseJsonObject(rowComparisons[rowKey]);
+    return Object.keys(fromRow).length > 0 ? fromRow : null;
+  };
+  const consumptionComparisons = pickEmbeddedOrRowComparisons(consumptionObj, 'consumption');
+  const deviationComparisons = pickEmbeddedOrRowComparisons(deviationObj, 'deviation');
+  const expectedTimeComparisons = pickEmbeddedOrRowComparisons(expectedTimeObj, 'expectedTime');
+  const arrivalComparisons = pickEmbeddedOrRowComparisons(arrivalObj, 'arrival');
   const consumption = {
     ...(consumptionObj as unknown as Omit<MonthlyConsumptionBlock, 'comparisons'>),
     comparisons:
-      Object.keys(parseJsonObject(consumptionObj.comparisons)).length > 0
-        ? (consumptionObj.comparisons as MonthlyConsumptionBlock['comparisons'])
+      consumptionComparisons !== null
+        ? (consumptionComparisons as MonthlyConsumptionBlock['comparisons'])
         : defaultConsumptionComparisons(month),
   } as MonthlyConsumptionBlock;
   const deviation = {
     ...(deviationObj as unknown as Omit<MonthlyDeviationBlock, 'comparisons'>),
     comparisons:
-      Object.keys(parseJsonObject(deviationObj.comparisons)).length > 0
-        ? (deviationObj.comparisons as MonthlyDeviationBlock['comparisons'])
+      deviationComparisons !== null
+        ? (deviationComparisons as MonthlyDeviationBlock['comparisons'])
         : defaultDeviationComparisons(month),
   } as MonthlyDeviationBlock;
   const expectedTime = {
     ...(expectedTimeObj as unknown as Omit<MonthlyExpectedTimeBlock, 'comparisons'>),
     comparisons:
-      Object.keys(parseJsonObject(expectedTimeObj.comparisons)).length > 0
-        ? (expectedTimeObj.comparisons as MonthlyExpectedTimeBlock['comparisons'])
+      expectedTimeComparisons !== null
+        ? (expectedTimeComparisons as MonthlyExpectedTimeBlock['comparisons'])
         : defaultTimeComparisons(month),
   } as MonthlyExpectedTimeBlock;
   const arrival = {
     ...(arrivalObj as unknown as Omit<MonthlyArrivalBlock, 'comparisons'>),
     comparisons:
-      Object.keys(parseJsonObject(arrivalObj.comparisons)).length > 0
-        ? (arrivalObj.comparisons as MonthlyArrivalBlock['comparisons'])
+      arrivalComparisons !== null
+        ? (arrivalComparisons as MonthlyArrivalBlock['comparisons'])
         : defaultArrivalComparisons(month),
   } as MonthlyArrivalBlock;
   const referenceL100km =

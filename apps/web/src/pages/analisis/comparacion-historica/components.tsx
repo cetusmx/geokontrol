@@ -62,6 +62,10 @@ export function Pill({
   );
 }
 
+function loadOnlyArrivalText(count: number): string {
+  return `${count} ${count === 1 ? 'viaje' : 'viajes'} de solo carga sin arribo`;
+}
+
 export function stateLabel(state: MonthlyUnitComparabilityState): string {
   switch (state) {
     case 'comparable':
@@ -592,7 +596,9 @@ export function ExpectedTimeBlockView({
       <div className="tnum text-[12.5px] text-[var(--ink-muted)]">
         {hasData
           ? `Total del periodo ${formatSignedMinutes(block.totalDiffMinutes)} sobre ${block.measuredTrips} viajes comparables`
-          : 'Sin viajes comparables con tiempo completo.'}
+          : block.measuredTrips > 0
+            ? 'Se excluyeron viajes comparables con tiempo incompleto; el bloque no es comparable.'
+            : 'Sin viajes comparables con tiempo completo.'}
       </div>
       {!block.comparable ? (
         <div className="mt-1 text-[11.5px] text-[var(--warn-fg)]">
@@ -628,33 +634,31 @@ export function ArrivalBlockView({
   const hasStops = block.measuredStops > 0;
   const sinParadas = block.reasons.some((reason) => reason.code === 'sin_paradas_de_entrega');
   const noDataReason = block.reasons.some((reason) => reason.code === 'sin_datos_suficientes');
-  const incomplete = !block.complete && !sinParadas;
+  const incomplete = !block.complete && !sinParadas && !noDataReason;
   const reasonText = blockReasonText(block.reasons, 'arribo incompleto');
   const detalleParadas = hasStops
     ? `${block.measuredStops} paradas medidas de ${block.totalStops} · ${block.measuredOrders} pedidos medidos${
-        block.loadOnlyTrips > 0
-          ? ` · ${block.loadOnlyTrips} viajes de solo carga sin arribo`
-          : ''
+        block.loadOnlyTrips > 0 ? ` · ${loadOnlyArrivalText(block.loadOnlyTrips)}` : ''
       }`
     : sinParadas
       ? `Sin paradas de entrega${
-          block.loadOnlyTrips > 0
-            ? ` · ${block.loadOnlyTrips} viajes de solo carga sin arribo`
-            : ''
+          block.loadOnlyTrips > 0 ? ` · ${loadOnlyArrivalText(block.loadOnlyTrips)}` : ''
         }`
       : 'Sin paradas medidas en el periodo.';
+  const showReasonLine =
+    incomplete || (hasStops && !block.comparable) || (!hasStops && noDataReason);
   return (
     <section className="rounded-[12px] border border-[var(--border)] bg-[var(--card)] p-3.5">
       <div className="flex flex-wrap items-center gap-2">
         <h3 className="m-0 text-[15px] font-bold">Arribo por parada o pedido</h3>
-        {incomplete ? (
+        {!hasStops && noDataReason ? (
+          <Pill variant="warn">sin datos suficientes</Pill>
+        ) : incomplete ? (
           <Pill variant="warn">incompleto</Pill>
         ) : sinParadas && !hasStops ? (
           <Pill variant="neutral">sin paradas de entrega</Pill>
         ) : hasStops && !block.comparable ? (
           <Pill variant="warn">no comparable</Pill>
-        ) : !hasStops && noDataReason ? (
-          <Pill variant="warn">sin datos suficientes</Pill>
         ) : null}
       </div>
       <div className="mt-1 tnum text-[16px] font-bold">
@@ -664,9 +668,9 @@ export function ArrivalBlockView({
           : formatSignedMinutes(block.averageArrivalDiffMinutes)}
       </div>
       <div className="tnum text-[12.5px] text-[var(--ink-muted)]">{detalleParadas}</div>
-      {incomplete || (hasStops && !block.comparable) ? (
+      {showReasonLine ? (
         <div className="mt-1 text-[11.5px] text-[var(--warn-fg)]">
-          {incomplete ? 'No comparable · ' : 'Bloque marcado no comparable · '}
+          {incomplete || noDataReason ? 'No comparable · ' : 'Bloque marcado no comparable · '}
           {reasonText}
         </div>
       ) : null}
@@ -1048,7 +1052,7 @@ export function FleetTable({
                         <span className="font-semibold">Sin paradas de entrega</span>
                         {unit.arrival.loadOnlyTrips > 0 ? (
                           <span className="block text-[11px] text-[var(--ink-muted)]">
-                            {unit.arrival.loadOnlyTrips} viajes de solo carga sin arribo
+                            {loadOnlyArrivalText(unit.arrival.loadOnlyTrips)}
                           </span>
                         ) : null}
                       </>
@@ -1233,7 +1237,7 @@ export function TripsAttributionTable({
                     <FuelReparto fuel={trip.fuel} />
                   </td>
                   <td className="px-2 py-2 tnum">
-                    {trip.metrics.corridor.complete === false ? (
+                    {trip.metrics.corridor.complete !== true ? (
                       <>
                         <Pill variant="warn">incompleto</Pill>
                         <span className="block text-[11px] text-[var(--warn-fg)]">
@@ -1251,7 +1255,7 @@ export function TripsAttributionTable({
                     )}
                   </td>
                   <td className="px-2 py-2 tnum">
-                    {trip.metrics.expectedTime.complete === false ? (
+                    {trip.metrics.expectedTime.complete !== true ? (
                       <>
                         <Pill variant="warn">incompleto</Pill>
                         <span className="block text-[11px] text-[var(--warn-fg)]">
@@ -1265,7 +1269,7 @@ export function TripsAttributionTable({
                   <td className="px-2 py-2 tnum">
                     {trip.isLoadOnly ? (
                       'Sin paradas de entrega'
-                    ) : trip.metrics.arrival.complete === false ? (
+                    ) : trip.metrics.arrival.complete !== true ? (
                       <>
                         <Pill variant="warn">incompleto</Pill>
                         <span className="block text-[11px] text-[var(--warn-fg)]">
@@ -1379,6 +1383,9 @@ export function NonComparablesTable({
 }
 
 function printDeviationText(block: MonthlyDeviationBlock): string {
+  if (block.reasons.some((reason) => reason.code === 'sin_datos_suficientes')) {
+    return `sin datos suficientes · no comparable · ${blockReasonText(block.reasons, 'sin datos suficientes')}`;
+  }
   if (!block.complete || block.measuredTrips === 0) {
     return `incompleto · no comparable · ${blockReasonText(block.reasons, 'desvío incompleto')}`;
   }
@@ -1392,6 +1399,9 @@ function printDeviationText(block: MonthlyDeviationBlock): string {
 }
 
 function printExpectedTimeText(block: MonthlyExpectedTimeBlock): string {
+  if (block.reasons.some((reason) => reason.code === 'sin_datos_suficientes')) {
+    return `sin datos suficientes · no comparable · ${blockReasonText(block.reasons, 'sin datos suficientes')}`;
+  }
   if (!block.complete || block.measuredTrips === 0) {
     return `incompleto · no comparable · ${blockReasonText(block.reasons, 'tiempo incompleto')}`;
   }
@@ -1403,6 +1413,9 @@ function printExpectedTimeText(block: MonthlyExpectedTimeBlock): string {
 
 function printArrivalText(block: MonthlyArrivalBlock): string {
   const sinParadas = block.reasons.some((reason) => reason.code === 'sin_paradas_de_entrega');
+  if (block.reasons.some((reason) => reason.code === 'sin_datos_suficientes')) {
+    return `sin datos suficientes · no comparable · ${blockReasonText(block.reasons, 'sin datos suficientes')}`;
+  }
   if (block.measuredStops > 0) {
     const values = `${formatSignedMinutes(block.averageArrivalDiffMinutes)} · ${block.measuredStops} paradas medidas de ${block.totalStops} · ${block.measuredOrders} pedidos`;
     if (!block.complete) {
@@ -1413,7 +1426,11 @@ function printArrivalText(block: MonthlyArrivalBlock): string {
       : `${values} · no comparable · ${blockReasonText(block.reasons, 'no comparable')}`;
   }
   if (sinParadas) {
-    return `Sin paradas de entrega${block.loadOnlyTrips > 0 ? ` (${block.loadOnlyTrips} viajes de solo carga)` : ''}`;
+    const loadOnly =
+      block.loadOnlyTrips > 0
+        ? ` (${block.loadOnlyTrips} ${block.loadOnlyTrips === 1 ? 'viaje' : 'viajes'} de solo carga)`
+        : '';
+    return `Sin paradas de entrega${loadOnly}`;
   }
   return `incompleto · no comparable · ${blockReasonText(block.reasons, 'arribo incompleto')}`;
 }
@@ -1539,21 +1556,21 @@ export function PrintDocument({
                         : 'Sin atribución'}
                     </td>
                     <td>
-                      {trip.metrics.corridor.complete === false
+                      {trip.metrics.corridor.complete !== true
                         ? 'incompleto · no comparable'
                         : (trip.metrics.corridor.sustainedExits ?? 0) > 0
                           ? `${trip.metrics.corridor.sustainedExits} salida(s) · ${((trip.metrics.corridor.distanceOutsideM ?? 0) / 1000).toFixed(1)} km · ${trip.metrics.corridor.timeOutsideMinutes ?? 0} min`
                           : 'Sin desvío sostenido'}
                     </td>
                     <td>
-                      {trip.metrics.expectedTime.complete === false
+                      {trip.metrics.expectedTime.complete !== true
                         ? 'incompleto · no comparable'
                         : formatSignedMinutes(trip.metrics.expectedTime.totalDiffMinutes)}
                     </td>
                     <td>
                       {trip.isLoadOnly
                         ? 'Sin paradas de entrega'
-                        : trip.metrics.arrival.complete === false
+                        : trip.metrics.arrival.complete !== true
                           ? 'incompleto · no comparable'
                           : trip.metrics.arrival.measuredStops > 0
                             ? `${formatSignedMinutes(trip.metrics.arrival.arrivalDiffMinutesTotal)} · ${trip.metrics.arrival.measuredStops} paradas · ${trip.metrics.arrival.measuredOrders} pedidos`

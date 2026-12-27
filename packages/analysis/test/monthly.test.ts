@@ -1168,6 +1168,136 @@ describe('E06-S2 desvío, diferencia esperada y arribo', () => {
     expect(fleet.fleetContext.deviation.distanceOutsideMTotal).toBe(1200);
     expect(fleet.fleetContext.expectedTime.measuredTrips).toBe(1);
     expect(fleet.fleetContext.expectedTime.totalDiffSeconds).toBe(900);
+    expect(fleet.fleetContext.expectedTime.totalDiffMinutes).toBe(15);
+    expect(fleet.fleetContext.expectedTime.averageDiffMinutes).toBe(15);
+  });
+
+  it('keeps deviation, expected time and arrival comparable when only the fuel reference is missing', () => {
+    const aggregate = unitAggregate({
+      unit: { fuelReferenceL100km: null },
+      pieces: [piece({ referenceL100km: null, comparisonEvaluatedAt: null })],
+    });
+    expect(aggregate.comparabilityState).toBe('sin_referencia');
+    expect(aggregate.comparable).toBe(false);
+    expect(aggregate.deviation).toMatchObject({ complete: true, comparable: true });
+    expect(aggregate.expectedTime).toMatchObject({ complete: true, comparable: true });
+    expect(aggregate.arrival).toMatchObject({ complete: true, comparable: true });
+    expect(aggregate.deviation.reasons.some((reason) => reason.code === 'sin_referencia')).toBe(
+      false,
+    );
+    expect(aggregate.expectedTime.reasons.some((reason) => reason.code === 'sin_referencia')).toBe(
+      false,
+    );
+    expect(aggregate.arrival.reasons.some((reason) => reason.code === 'sin_referencia')).toBe(
+      false,
+    );
+
+    const base = unitAggregate({
+      trips: [aggTrip({ tripId: 'trip-base' })],
+      pieces: [piece({ tripId: 'trip-base', segmentId: 'seg-base' })],
+    });
+    const snapshot = (agg: ReturnType<typeof unitAggregate>) => ({
+      comparabilityState: agg.comparabilityState,
+      consumption: agg.consumption,
+      deviation: agg.deviation,
+      expectedTime: agg.expectedTime,
+      arrival: agg.arrival,
+    });
+    const currentComparisons = buildUnitComparisons({
+      currentState: aggregate.comparabilityState,
+      current: {
+        consumption: aggregate.consumption,
+        deviation: aggregate.deviation,
+        expectedTime: aggregate.expectedTime,
+        arrival: aggregate.arrival,
+      },
+      previousMonth: '2026-10',
+      sameMonthLastYear: '2025-11',
+      retentionStartMonth: '2023-12',
+      previousReportExists: true,
+      sameMonthLastYearReportExists: true,
+      previousBase: snapshot(base),
+      sameMonthLastYearBase: snapshot(base),
+    });
+    expect(currentComparisons.deviation.previousMonth.status).toBe('comparable');
+    expect(currentComparisons.expectedTime.previousMonth.status).toBe('comparable');
+    expect(currentComparisons.arrival.previousMonth.status).toBe('comparable');
+
+    const baseComparisons = buildUnitComparisons({
+      currentState: base.comparabilityState,
+      current: {
+        consumption: base.consumption,
+        deviation: base.deviation,
+        expectedTime: base.expectedTime,
+        arrival: base.arrival,
+      },
+      previousMonth: '2026-10',
+      sameMonthLastYear: '2025-11',
+      retentionStartMonth: '2023-12',
+      previousReportExists: true,
+      sameMonthLastYearReportExists: true,
+      previousBase: snapshot(aggregate),
+      sameMonthLastYearBase: snapshot(aggregate),
+    });
+    expect(baseComparisons.deviation.previousMonth.status).toBe('comparable');
+    expect(baseComparisons.expectedTime.previousMonth.status).toBe('comparable');
+    expect(baseComparisons.arrival.previousMonth.status).toBe('comparable');
+  });
+
+  it('reports incomplete arrival instead of sin_paradas when every stop was excluded', () => {
+    const aggregate = unitAggregate({
+      trips: [
+        aggTrip({
+          tripId: 'trip-excluded-stops',
+          metrics: metrics({
+            arrival: {
+              measuredStops: 0,
+              totalStops: 2,
+              measuredOrders: 0,
+              totalOrders: 2,
+              arrivalDiffSecondsTotal: null,
+              arrivalDiffMinutesTotal: null,
+              complete: false,
+            },
+          }),
+        }),
+      ],
+      pieces: [piece({ tripId: 'trip-excluded-stops', segmentId: 'seg-excluded' })],
+    });
+    expect(aggregate.arrival.complete).toBe(false);
+    expect(aggregate.arrival.comparable).toBe(false);
+    expect(aggregate.arrival.reasons.some((reason) => reason.code === 'arribo_incompleto')).toBe(
+      true,
+    );
+    const base = unitAggregate({
+      trips: [aggTrip({ tripId: 'trip-base' })],
+      pieces: [piece({ tripId: 'trip-base', segmentId: 'seg-base' })],
+    });
+    const comparisons = buildUnitComparisons({
+      currentState: aggregate.comparabilityState,
+      current: {
+        consumption: aggregate.consumption,
+        deviation: aggregate.deviation,
+        expectedTime: aggregate.expectedTime,
+        arrival: aggregate.arrival,
+      },
+      previousMonth: '2026-10',
+      sameMonthLastYear: '2025-11',
+      retentionStartMonth: '2023-12',
+      previousReportExists: true,
+      sameMonthLastYearReportExists: true,
+      previousBase: {
+        comparabilityState: base.comparabilityState,
+        consumption: base.consumption,
+        deviation: base.deviation,
+        expectedTime: base.expectedTime,
+        arrival: base.arrival,
+      },
+      sameMonthLastYearBase: null,
+    });
+    expect(comparisons.arrival.previousMonth.status).toBe('no_comparable');
+    expect(comparisons.arrival.previousMonth.reason).toBe('metrica_incompleta');
+    expect(comparisons.arrival.previousMonth.deltaAverageArrivalDiffMinutes).toBeNull();
   });
 });
 

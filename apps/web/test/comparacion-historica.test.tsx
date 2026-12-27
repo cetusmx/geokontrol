@@ -989,7 +989,7 @@ describe('E06-S2 desvío, diferencia esperada y arribo web', () => {
     expect(screen.getAllByText('Arribo por parada o pedido').length).toBeGreaterThan(0);
     expect(screen.getByText('Promedio +7 min')).toBeInTheDocument();
     expect(
-      screen.getByText('48 paradas medidas de 52 · 60 pedidos medidos · 1 viajes de solo carga sin arribo'),
+      screen.getByText('48 paradas medidas de 52 · 60 pedidos medidos · 1 viaje de solo carga sin arribo'),
     ).toBeInTheDocument();
     expect(screen.getAllByText('solo carga').length).toBeGreaterThan(0);
     expect(screen.getAllByText('Sin paradas de entrega').length).toBeGreaterThan(0);
@@ -1142,7 +1142,90 @@ describe('E06-S2 desvío, diferencia esperada y arribo web', () => {
           } satisfies MonthlyUnitView),
       },
     );
-    expect(await screen.findByText(/Sin paradas de entrega · 1 viajes de solo carga sin arribo/)).toBeInTheDocument();
+    expect(await screen.findByText(/Sin paradas de entrega · 1 viaje de solo carga sin arribo/)).toBeInTheDocument();
+  });
+
+  it('muestra sin datos suficientes en arribo en lugar de incompleto cuando la unidad no tiene viajes comparables', async () => {
+    const base = unitReport();
+    const report = completeUnitReport({
+      comparabilityState: 'sin_datos_suficientes',
+      comparable: false,
+      arrival: {
+        ...base.arrival,
+        measuredStops: 0,
+        measuredOrders: 0,
+        totalStops: 0,
+        excludedStops: 0,
+        arrivalDiffSecondsTotal: 0,
+        arrivalDiffMinutesTotal: 0,
+        averageArrivalDiffMinutes: null,
+        loadOnlyTrips: 0,
+        complete: false,
+        comparable: false,
+        reasons: [{ code: 'sin_datos_suficientes', detail: null }],
+      },
+    });
+    renderAt(
+      `/analisis/comparacion-historica/informe?mes=2026-11&unidad=${UNIT_ID}`,
+      'supervisor',
+      {
+        unit: () =>
+          jsonResponse({
+            filters: { month: MONTH, unitId: UNIT_ID },
+            period: periodMeta('cerrado'),
+            unit: { id: UNIT_ID, code: 'U-07', plate: 'JHM-6631-G', isActive: true },
+            unitReport: report,
+            history: [],
+          } satisfies MonthlyUnitView),
+      },
+    );
+    expect((await screen.findAllByText('sin datos suficientes')).length).toBeGreaterThan(0);
+    expect(screen.getByText('No comparable · sin datos suficientes')).toBeInTheDocument();
+  });
+
+  it('marca como no comparables bloques completos de una unidad sin referencia sin ocultar el cero válido', async () => {
+    const base = unitReport();
+    const report = completeUnitReport({
+      comparabilityState: 'sin_referencia',
+      comparable: false,
+      deviation: {
+        ...base.deviation,
+        sustainedExitsTotal: 0,
+        distanceOutsideMTotal: 0,
+        timeOutsideMinutesTotal: 0,
+        complete: true,
+        comparable: false,
+        reasons: [{ code: 'sin_referencia', detail: null }],
+      },
+      expectedTime: {
+        ...base.expectedTime,
+        totalDiffSeconds: 0,
+        totalDiffMinutes: 0,
+        averageDiffMinutes: 0,
+        complete: true,
+        comparable: false,
+        reasons: [{ code: 'sin_referencia', detail: null }],
+      },
+    });
+    renderAt(
+      `/analisis/comparacion-historica/informe?mes=2026-11&unidad=${UNIT_ID}`,
+      'supervisor',
+      {
+        unit: () =>
+          jsonResponse({
+            filters: { month: MONTH, unitId: UNIT_ID },
+            period: periodMeta('cerrado'),
+            unit: { id: UNIT_ID, code: 'U-04', plate: 'JHM-1120-F', isActive: true },
+            unitReport: report,
+            history: [],
+          } satisfies MonthlyUnitView),
+      },
+    );
+    expect((await screen.findAllByText('no comparable')).length).toBeGreaterThanOrEqual(2);
+    expect(
+      screen.getAllByText(/Bloque marcado no comparable · sin referencia/).length,
+    ).toBeGreaterThanOrEqual(2);
+    expect(screen.getByText('Promedio por viaje 0 min')).toBeInTheDocument();
   });
 
   it('distingue en flota desvío sostenido, cero válido, diferencia esperada y bloques incompletos', async () => {

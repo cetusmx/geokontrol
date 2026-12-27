@@ -84,10 +84,13 @@ export function blockReasonText(
   reasons: readonly { code: string; detail: string | null }[] | null | undefined,
   fallback: string,
 ): string {
-  const first = reasons?.[0];
-  if (!first) return fallback;
-  const detail = first.detail?.trim();
-  return detail && detail.length > 0 ? detail : monthlyReasonLabel(first.code);
+  const parts: string[] = [];
+  for (const reason of reasons ?? []) {
+    const detail = reason.detail?.trim();
+    const text = detail && detail.length > 0 ? detail : monthlyReasonLabel(reason.code);
+    if (!parts.includes(text)) parts.push(text);
+  }
+  return parts.length > 0 ? parts.join('; ') : fallback;
 }
 
 export function directionPhrase(
@@ -156,7 +159,7 @@ export function comparisonDisplay(
   }
   return {
     primary: 'No comparable',
-    secondary: reasonDetail ?? (reason ? reasonLabel(reason) : 'Métrica incompleta'),
+    secondary: reasonDetail ?? (reason ? monthlyReasonLabel(reason) : 'Métrica incompleta'),
   };
 }
 
