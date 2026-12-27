@@ -2,7 +2,7 @@
 title: "Runbook - Captura de la traza real de Fase 1 (E07) para desbloquear E08"
 status: active
 created: "2026-12-18"
-updated: "2026-12-25"
+updated: "2026-12-27"
 sources:
   - "_bmad-output/initiative-geokontrol/E07-dispositivos/hoja-de-instalacion.md"
   - "_bmad-output/initiative-geokontrol/tickets/epic-dispositivos/prd-epic-dispositivos/prd-epic-dispositivos.md"
@@ -150,6 +150,8 @@ Fase 1; su prueba de humo real de `OQ-E07-3` (`attributes.power` en voltios,
 bloquea construir con datos sembrados.
 
 ## 4. Captura del viaje real
+
+**Pre-flight obligatorio antes de salir:** en administración de seguimiento, confirmar que el centro de distribución, la geocerca del Corralón y su radio corresponden al sitio real (no dejar coordenadas de prueba desfasadas). Si la geocerca estaba desactualizada durante el viaje, el cierre automático por regreso al corralón no se dispara: el supervisor puede cerrar el viaje manualmente y E05 evaluará el veredicto con la cobertura y ruta vigente; corregir la geocerca antes del siguiente viaje. La lección quedó registrada en la retrospectiva de E07 (H-04).
 
 1. Operar un viaje real de una unidad FMC130 instalada y verificada (al menos 1):
    salida del corralon, paradas/entregas de la ruta planeada y regreso al corralon.

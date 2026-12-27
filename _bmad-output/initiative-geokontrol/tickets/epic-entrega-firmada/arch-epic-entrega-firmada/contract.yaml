@@ -1365,6 +1365,7 @@ e08_read_contract:
   absence: "Sin fila de delivery_event_analysis_v, deliveryEvent = null; no se agrega motivo, no se cambia complete ni comparable, y la parada se evalúa con el arribo de E05."
   current_behavior: "builder.ts sigue escribiendo deliveryEvent=null en E03 v1.1.0; E03 no cambia E08, su API ni su congelamiento por componentes."
   positive_route_future: "Prueba futura de E08-REQ-26: crear un delivery_event (campo o mostrador) para un pedido de un viaje con resumen no congelado, reconstruir el resumen, y verificar que orders[].deliveryEvent contiene occurredAt, channel (campo|mostrador) y evidence (firma|foto_documento), con complete/comparable sin cambios. Un resumen ya congelado no se reescribe por la llegada del evento (E03-REQ-44, E03-REQ-45, E03-REQ-93)."
+  adopted_by_e08: "E08 contrato v1.1.0 (2026-12-26, commits 0bf7d68/2331008): loadStops lee delivery_event_analysis_v en solo lectura acotado al viaje y sus pedidos; orders[].deliveryEvent conserva { occurredAt, channel, evidence } y orders[].evidenceReference expone firma:<id>|foto:<id>|null; la ausencia no marca incompleto y se respeta el congelamiento por componentes."
 e02_extension:
   endpoint: "PATCH /api/v1/dispatch/trips/:id/crew"
   roles: [supervisor]
@@ -1603,6 +1604,7 @@ changes_required:
     - "La migración 202612260007 de E03 no toca tablas ni reglas de E05 ni agrega motivos de cierre (sin_prueba_corralon se reutiliza también para started_at nulo o ausencia de salida)."
   e08:
     - "Sin cambio de código en E03: builder.ts sigue con deliveryEvent=null. La vista delivery_event_analysis_v y el mapeo { occurredAt, channel, evidence: evidenceType } quedan listos para la ruta positiva futura de E08-REQ-26; occurredAt es el delivery_events.occurred_at ya corregido."
+    - "Referencia cruzada 2026-12-26: E08 v1.1.0 ya adoptó la lectura de delivery_event_analysis_v (commits 0bf7d68/2331008); esta nota de E03 v1.3.0 describe el estado al cerrar la versión de E03, no una obligación pendiente de E08."
     - "Cuando E08 adopte la lectura, debe leer occurredAt corregido, no debe marcar incompleto por ausencia ni agregar motivos y debe respetar el congelamiento por componentes existente."
     - "No tocar la compuerta FMC130/E08 ni la captura de fixture de E07. Las fotos expirada conservan metadatos y sha256 sin contenido; la vista y la evidencia solo referencian fotos referenciada por eventos guardados."
   e03_web_api:
