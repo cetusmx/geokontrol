@@ -10,17 +10,8 @@ import {
   type TripStatus,
 } from '@geokontrol/core';
 import type { DbClient } from '../db.js';
+import { toDateOnly, toIsoNullable } from '../shared/time.js';
 import { hashSheetRevision } from './crypto.js';
-
-function toIso(value: Date | string | null | undefined): string | null {
-  if (value === null || value === undefined) return null;
-  return value instanceof Date ? value.toISOString() : new Date(value).toISOString();
-}
-
-function toDateOnly(value: string | Date): string {
-  if (typeof value === 'string') return value.slice(0, 10);
-  return value.toISOString().slice(0, 10);
-}
 
 export function sheetStateForTripStatus(status: TripStatus): SheetState {
   if (status === 'cerrado') return 'cerrada_solo_lectura';
@@ -189,8 +180,8 @@ export async function buildRouteSheet(
         fullName: row.full_name,
         position: Number(row.position),
       })),
-      startedAt: toIso(trip.started_at),
-      closedAt: toIso(trip.closed_at),
+      startedAt: toIsoNullable(trip.started_at),
+      closedAt: toIsoNullable(trip.closed_at),
     },
     canCaptureDeliveries: canOperate,
     canCaptureGps: canOperate,

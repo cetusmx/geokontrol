@@ -19,6 +19,7 @@ import {
   type DeliveryPhotoStatus,
 } from '@geokontrol/core';
 import { withTransaction } from '../db.js';
+import { toIso, toIsoNullable } from '../shared/time.js';
 import { TRIP_EVIDENCE_SELECT, mapTripSummary, type TripListRow } from './evidence.js';
 import { purgeExpiredDeliveryPhotos } from './photo.js';
 
@@ -27,15 +28,6 @@ export interface CounterActor {
   username: string;
   fullName: string;
   role: string;
-}
-
-function toIso(value: Date | string): string {
-  return value instanceof Date ? value.toISOString() : new Date(value).toISOString();
-}
-
-function toIsoNullable(value: Date | string | null | undefined): string | null {
-  if (value === null || value === undefined) return null;
-  return toIso(value);
 }
 
 /** UUIDv7 del servidor para los eventos de mostrador. */

@@ -14,6 +14,7 @@ import {
   type DeliveryPhotoStatus,
 } from '@geokontrol/core';
 import { withTransaction } from '../db.js';
+import { toIso, toIsoNullable } from '../shared/time.js';
 
 export interface DeliveryPhotoStructure {
   width: number;
@@ -336,15 +337,6 @@ export function validateDeliveryPhoto(
 
 export function deliveryPhotoSha256Hex(content: Buffer): string {
   return crypto.createHash('sha256').update(content).digest('hex');
-}
-
-function toIso(value: Date | string): string {
-  return value instanceof Date ? value.toISOString() : new Date(value).toISOString();
-}
-
-function toIsoNullable(value: Date | string | null | undefined): string | null {
-  if (value === null || value === undefined) return null;
-  return toIso(value);
 }
 
 interface DeliveryPhotoRow {

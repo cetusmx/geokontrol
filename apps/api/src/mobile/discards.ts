@@ -15,18 +15,8 @@ import {
 import type { PoolClient } from 'pg';
 import type { DbClient } from '../db.js';
 import type { SyncClock, SyncDeviceContext } from '../deliveries/events.js';
-
-function invalidBatch(fields: Record<string, string[]>): AppError {
-  return new AppError(400, ERROR_CODES.VALIDATION_ERROR, 'Datos de entrada inválidos.', fields);
-}
-
-function toIso(value: Date | string): string {
-  return value instanceof Date ? value.toISOString() : new Date(value).toISOString();
-}
-
-function toIsoNullable(value: Date | string | null): string | null {
-  return value === null ? null : toIso(value);
-}
+import { toIso, toIsoNullable } from '../shared/time.js';
+import { invalidBatch } from '../shared/validation.js';
 
 export function parseDiscardAckSlots(rawAcks: unknown[]): DiscardAckInput[] {
   const parsed: DiscardAckInput[] = [];

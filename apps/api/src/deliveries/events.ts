@@ -9,6 +9,7 @@ import {
   type FieldDeliveryEventInput,
 } from '@geokontrol/core';
 import type { PoolClient } from 'pg';
+import { invalidBatch } from '../shared/validation.js';
 import { canonicalizeSignature } from './signature.js';
 
 export class SyncItemError extends Error {
@@ -68,11 +69,6 @@ export function normalizeDeviceTime(raw: string): Date {
 
 export function correctedDeviceTime(raw: Date, clockOffsetMs: number): Date {
   return new Date(raw.getTime() + clockOffsetMs);
-}
-
-function invalidBatch(fields: Record<string, string[]>): AppError {
-  const message = 'Datos de entrada inválidos.';
-  return new AppError(400, ERROR_CODES.VALIDATION_ERROR, message, fields);
 }
 
 /**

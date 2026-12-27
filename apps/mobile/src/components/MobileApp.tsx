@@ -1,21 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import {
-  ActivityIndicator,
-  AppState,
-  Linking,
-  Pressable,
-  ScrollView,
-  StyleSheet,
-  Text,
-  View,
-} from 'react-native';
 import NetInfo from '@react-native-community/netinfo';
-import type {
-  CloseSignalSyncResult,
-  MobileStop,
-  MobileStopOrder,
-  SignatureInput,
-} from '@geokontrol/core';
+import type { CloseSignalSyncResult } from '@geokontrol/core';
 import { MobileApiClient, currentMobileAppInfo } from '../api/client';
 import { createExpoSqliteAdapter } from '../storage/expoSqliteAdapter';
 import {
@@ -35,74 +20,45 @@ import {
 import type {
   CaptureDraft,
   CapturedDeliveryBundle,
-  LocalDeliveryEvent,
-  LocalSignaturePayload,
 } from '../logic/capture';
 import {
-  localEventFromQueueItem,
   nextSyncBackoffDelayMs,
   saveCapturedDeliveryLocally,
   syncDeliveryQueue,
   type SyncAckView,
 } from '../logic/sync';
 import {
-  GpsCaptureController,
-  type GpsCaptureSnapshot,
-  type GpsProvider,
-} from '../logic/gps';
-import { createExpoGpsProvider } from '../location/expoGpsProvider';
-import {
   enqueueCloseSignalLocally,
   loadCloseSignalResult,
 } from '../logic/closeSignal';
-import { colors } from '../ui/theme';
 import { PairingScreen } from './PairingScreen';
-import { RouteSheetScreen, type OrderDeliveryEventStatus } from './RouteSheetScreen';
-import { QueueScreen } from './QueueScreen';
-import { DeliveryCaptureSheet } from './DeliveryCaptureSheet';
-import { ImmutableEventCard } from './ImmutableEventCard';
-import { NoTripState, RevokedBanner, UpdateRequiredBanner } from './SessionBanners';
+import {
+  MobileBootError,
+  MobileBootLoading,
+  MobileNoTripScreen,
+  MobileOfflineEmptyScreen,
+  MobileRevokedScreen,
+} from './mobile-app/BootScreens';
+import { MobileCaptureView } from './mobile-app/CaptureView';
+import { MobileEventView } from './mobile-app/EventView';
+import { MobileQueueView } from './mobile-app/QueueView';
+import { MobileSheetView } from './mobile-app/SheetView';
+import {
+  EMPTY_COUNTS,
+  EMPTY_STORAGE,
+  applySyncResultsToOrderEvents,
+  applyTripStateToOutcome,
+  buildLocalSignatures,
+  buildOrderEventsFromQueue,
+  orderFoliosFromRouteSheet,
+  type CaptureTarget,
+  type LocalOrderEventState,
+  type MobileAppProps,
+  type ScreenName,
+} from './mobile-app/state';
+import { useMobileGps } from './mobile-app/useMobileGps';
 
-interface LocalOrderEventState extends OrderDeliveryEventStatus {
-  event: LocalDeliveryEvent;
-  erpFolio: string;
-  signature: SignatureInput | null;
-}
-
-const EMPTY_COUNTS: QueueCounts = {
-  total: 0,
-  pending: 0,
-  error: 0,
-  byType: { deliveries: 0, points: 0, closeSignals: 0 },
-  oldestAt: null,
-};
-
-const EMPTY_STORAGE: StorageUsage = {
-  usedBytes: 0,
-  budgetBytes: 20_971_520,
-  percentage: 0,
-  warning: false,
-  blocked: false,
-};
-
-const EMPTY_GPS_SNAPSHOT: GpsCaptureSnapshot = {
-  state: 'en_pausa',
-  activeTripId: null,
-  lastAccuracyM: null,
-  lastHasFix: null,
-  lastCapturedAt: null,
-  storageBlocked: false,
-};
-
-export interface MobileAppProps {
-  api?: MobileApiClient;
-  secureStore?: MobileSecureStore;
-  db?: LocalQueueDb;
-  online?: boolean;
-  now?: () => Date;
-  onOpenSettings?: () => void;
-  gpsProvider?: GpsProvider;
-}
+export type { MobileAppProps };
 
 export function MobileApp({
   api: apiProp,
@@ -118,17 +74,7 @@ export function MobileApp({
   const [db, setDb] = useState<LocalQueueDb | null>(dbProp ?? null);
   const [ready, setReady] = useState(false);
   const [online, setOnline] = useState(onlineProp ?? true);
-  const [screen, setScreen] = useState<
-    | 'boot'
-    | 'pairing'
-    | 'sheet'
-    | 'queue'
-    | 'revoked'
-    | 'no-trip'
-    | 'offline-empty'
-    | 'capture'
-    | 'event'
-  >('boot');
+  const [screen, setScreen] = useState<ScreenName>('boot');
   const [outcome, setOutcome] = useState<RefreshOutcome | null>(null);
   const [counts, setCounts] = useState<QueueCounts>(EMPTY_COUNTS);
   const [storage, setStorage] = useState<StorageUsage>(EMPTY_STORAGE);
@@ -139,24 +85,19 @@ export function MobileApp({
   const [closeSignalResults, setCloseSignalResults] = useState<
     Record<string, CloseSignalSyncResult | null>
   >({});
-  const [captureTarget, setCaptureTarget] = useState<{
-    stop: MobileStop;
-    order: MobileStopOrder;
-  } | null>(null);
+  const [captureTarget, setCaptureTarget] = useState<CaptureTarget | null>(null);
   const [eventOrderIds, setEventOrderIds] = useState<string[]>([]);
   const [syncing, setSyncing] = useState(false);
   const [syncErrorMessage, setSyncErrorMessage] = useState<string | null>(null);
   const [storageErrorMessage, setStorageErrorMessage] = useState<string | null>(null);
   const [syncAcks, setSyncAcks] = useState<SyncAckView[]>([]);
   const [hasCredential, setHasCredential] = useState(false);
-  const [gpsSnapshot, setGpsSnapshot] =
-    useState<GpsCaptureSnapshot>(EMPTY_GPS_SNAPSHOT);
   const syncPromiseRef = useRef<Promise<void> | null>(null);
   const syncRequestedAgainRef = useRef(false);
   const previousOnlineRef = useRef(onlineProp ?? true);
   const routeSheetRef = useRef<RefreshOutcome['routeSheet']>(null);
   const credentialRef = useRef(false);
-  const gpsControllerRef = useRef<GpsCaptureController | null>(null);
+  const gpsControllerRef = useRef<import('../logic/gps').GpsCaptureController | null>(null);
   const backoffAttemptsRef = useRef(0);
   const backoffTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const runSyncRef = useRef<
@@ -200,44 +141,8 @@ export function MobileApp({
             : { ...prev, [resultTripId]: signalResult },
         );
       }
-      const signatures = new Map<string, SignatureInput>();
-      for (const row of nextSignatures) {
-        try {
-          const payload = JSON.parse(row.payloadJson) as LocalSignaturePayload;
-          signatures.set(row.id, {
-            id: row.id,
-            capturedAt: row.createdAt,
-            viewBoxWidth: payload.viewBoxWidth,
-            viewBoxHeight: payload.viewBoxHeight,
-            strokes: payload.strokes,
-          });
-        } catch {
-          // Una firma local corrupta se ignora; el ítem queda en error al sincronizar.
-        }
-      }
-      setOrderEvents((prev) => {
-        const next: Record<string, LocalOrderEventState> = {};
-        for (const [orderId, state] of Object.entries(prev)) {
-          const stillQueued = nextItems.some((item) => item.id === state.event.id);
-          if (state.status === 'sincronizado' || stillQueued) {
-            next[orderId] = state;
-          }
-        }
-        for (const item of nextItems) {
-          if (item.kind !== 'delivery_event') continue;
-          const event = localEventFromQueueItem(item);
-          if (!event) continue;
-          const existing = next[event.orderId] ?? prev[event.orderId];
-          next[event.orderId] = {
-            event,
-            erpFolio: existing?.erpFolio ?? event.orderId.slice(0, 8),
-            signature: existing?.signature ?? signatures.get(event.signatureId) ?? null,
-            status: item.status === 'error' ? 'error' : 'pendiente',
-            errorMessage: item.errorMessage,
-          };
-        }
-        return next;
-      });
+      const signatures = buildLocalSignatures(nextSignatures);
+      setOrderEvents((prev) => buildOrderEventsFromQueue(prev, nextItems, signatures));
     },
     [],
   );
@@ -295,45 +200,17 @@ export function MobileApp({
           const tripState = result.response?.tripState;
           if (tripState) {
             setOutcome((prev) =>
-              prev?.routeSheet
-                ? {
-                    ...prev,
-                    sheetRevision: result.response?.sheetRevision ?? prev.sheetRevision,
-                    routeSheet: {
-                      ...prev.routeSheet,
-                      sheetState: tripState.sheetState,
-                      canCaptureDeliveries: tripState.canCaptureDeliveries,
-                      canCaptureGps: tripState.canCaptureGps,
-                      canSignalClose: tripState.canSignalClose,
-                      trip: {
-                        ...prev.routeSheet.trip,
-                        status: tripState.status,
-                        operator: tripState.operator,
-                      },
-                    },
-                  }
-                : prev,
+              applyTripStateToOutcome(
+                prev,
+                tripState,
+                result.response?.sheetRevision,
+              ),
             );
           }
           if (result.attempted > 0) {
-            setOrderEvents((prev) => {
-              const next = { ...prev };
-              for (const orderId of Object.keys(next)) {
-                const state = next[orderId]!;
-                const itemResult = result.resultsById[state.event.id];
-                if (!itemResult) continue;
-                if (itemResult.status === 'sincronizado') {
-                  next[orderId] = { ...state, status: 'sincronizado', errorMessage: null };
-                } else {
-                  next[orderId] = {
-                    ...state,
-                    status: 'error',
-                    errorMessage: itemResult.message ?? 'Error de sincronización.',
-                  };
-                }
-              }
-              return next;
-            });
+            setOrderEvents((prev) =>
+              applySyncResultsToOrderEvents(prev, result.resultsById),
+            );
           }
           await refreshLocal(database, tripState?.tripId ?? routeSheetRef.current?.trip.id);
           if (!result.revoked && !result.updateRequired) {
@@ -416,68 +293,24 @@ export function MobileApp({
     [api, now, refreshLocal, runSync],
   );
 
-  useEffect(() => {
-    if (!db) return;
-    const provider = gpsProviderProp ?? createExpoGpsProvider();
-    const controller = new GpsCaptureController({
-      db,
-      provider,
-      now,
-      getTripContext: () => {
-        const sheet = routeSheetRef.current;
-        if (!sheet) return null;
-        return {
-          tripId: sheet.trip.id,
-          unitId: sheet.trip.unit.id,
-          tripStatus: sheet.trip.status,
-          credentialValid: credentialRef.current,
-        };
-      },
-      onSnapshot: (snapshot) => setGpsSnapshot(snapshot),
-      onQueueChanged: async () => {
-        setStorageErrorMessage(null);
-        await refreshLocal(db);
-        if (onlineRef.current) {
-          await runSyncRef.current?.(db);
-        }
-      },
-      onSaveBlocked: (reason) => {
-        setStorageErrorMessage(
-          reason === 'sqlite_full'
-            ? 'Sin espacio en este teléfono para guardar el punto GPS. Conserva la evidencia; sincroniza o libera espacio antes de guardar. No se descartó nada.'
-            : 'Sin espacio local para guardar el punto GPS. Sincroniza o libera espacio antes de guardar. No se descartó nada.',
-        );
-      },
-    });
-    gpsControllerRef.current = controller;
-    return () => {
-      if (gpsControllerRef.current === controller) {
-        gpsControllerRef.current = null;
-      }
-      void controller.stop();
-    };
-  }, [db, gpsProviderProp, now, refreshLocal]);
-
-  useEffect(() => {
-    const controller = gpsControllerRef.current;
-    if (!controller) return;
-    void controller.syncState();
-  }, [
+  const gps = useMobileGps({
+    db,
+    gpsProvider: gpsProviderProp,
+    now,
+    onOpenSettings,
+    routeSheetRef,
+    credentialRef,
+    onlineRef,
+    runSyncRef,
+    gpsControllerRef,
+    refreshLocal,
+    setStorageErrorMessage,
     hasCredential,
-    outcome?.routeSheet?.trip.id,
-    outcome?.routeSheet?.trip.status,
+    tripId: outcome?.routeSheet?.trip.id,
+    tripStatus: outcome?.routeSheet?.trip.status,
     ready,
     screen,
-  ]);
-
-  useEffect(() => {
-    const subscription = AppState.addEventListener('change', (state) => {
-      if (state === 'active') {
-        void gpsControllerRef.current?.retryPermission();
-      }
-    });
-    return () => subscription.remove();
-  }, []);
+  });
 
   useEffect(() => {
     const wasOnline = previousOnlineRef.current;
@@ -595,10 +428,7 @@ export function MobileApp({
               : 'Sin espacio local para guardar. Conserva el borrador y sincroniza o libera espacio antes de guardar.',
         };
       }
-      const folios = new Map<string, string>();
-      for (const stop of routeSheet.stops) {
-        for (const order of stop.orders) folios.set(order.id, order.erpFolio);
-      }
+      const folios = orderFoliosFromRouteSheet(routeSheet);
       setOrderEvents((prev) => {
         const next = { ...prev };
         for (const event of bundle.events) {
@@ -686,30 +516,12 @@ export function MobileApp({
     [clearBackoffTimer, db, refreshLocal, runSync],
   );
 
-  const openGpsSettings = useCallback(() => {
-    if (onOpenSettings) onOpenSettings();
-    else void Linking.openSettings();
-    void gpsControllerRef.current?.retryPermission();
-  }, [onOpenSettings]);
-
   if (!ready || (screen === 'boot' && !bootError)) {
-    return (
-      <View style={styles.centered}>
-        <ActivityIndicator />
-        <Text style={styles.mutedText}>Preparando teléfono…</Text>
-      </View>
-    );
+    return <MobileBootLoading />;
   }
 
   if (bootError) {
-    return (
-      <View style={styles.centered}>
-        <View role="alert" style={styles.bootErrorCard}>
-          <Text style={styles.title}>No se pudo iniciar el almacenamiento local</Text>
-          <Text style={styles.mutedText}>{bootError}</Text>
-        </View>
-      </View>
-    );
+    return <MobileBootError bootError={bootError} />;
   }
 
   if (screen === 'pairing') {
@@ -718,102 +530,55 @@ export function MobileApp({
 
   if (screen === 'revoked') {
     return (
-      <View style={styles.screen}>
-        <RevokedBanner
-          pendingCount={counts.total}
-          onRelink={() => setScreen('pairing')}
-        />
-      </View>
+      <MobileRevokedScreen
+        pendingCount={counts.total}
+        onRelink={() => setScreen('pairing')}
+      />
     );
   }
 
   if (screen === 'no-trip') {
-    return (
-      <View style={styles.screen}>
-        <NoTripState onRelink={() => setScreen('pairing')} />
-      </View>
-    );
-  }
-
-  if (screen === 'offline-empty' && outcome?.updateRequired) {
-    return (
-      <View style={styles.screen}>
-        <UpdateRequiredBanner
-          minVersion={outcome.updateRequired.minVersion}
-          minBuild={outcome.updateRequired.minBuild}
-        />
-        <Pressable
-          accessibilityRole="button"
-          style={styles.button}
-          onPress={() => {
-            if (db) void refreshFromServer(db, secureStore, online);
-          }}
-        >
-          <Text style={styles.buttonText}>Reintentar</Text>
-        </Pressable>
-      </View>
-    );
+    return <MobileNoTripScreen onRelink={() => setScreen('pairing')} />;
   }
 
   if (screen === 'offline-empty') {
-    const title = outcome?.errorMessage && online ? 'No se pudo actualizar la hoja' : 'Sin conexión';
     return (
-      <View style={styles.centered}>
-        <Text style={styles.title}>{title}</Text>
-        <Text style={styles.mutedText}>
-          {outcome?.errorMessage && online
-            ? outcome.errorMessage
-            : 'No hay hoja de ruta descargada en este teléfono. La cola local se conserva.'}
-        </Text>
-        <Pressable
-          accessibilityRole="button"
-          style={styles.button}
-          onPress={() => {
-            if (db) void refreshFromServer(db, secureStore, online);
-          }}
-        >
-          <Text style={styles.buttonText}>Reintentar</Text>
-        </Pressable>
-      </View>
+      <MobileOfflineEmptyScreen
+        outcome={outcome}
+        online={online}
+        onRetry={() => {
+          if (db) void refreshFromServer(db, secureStore, online);
+        }}
+      />
     );
   }
 
   if (screen === 'queue') {
-    const orderFolios: Record<string, string> = {};
-    for (const stop of outcome?.routeSheet?.stops ?? []) {
-      for (const order of stop.orders) orderFolios[order.id] = order.erpFolio;
-    }
     const queueTripId = outcome?.routeSheet?.trip.id;
     return (
-      <QueueScreen
+      <MobileQueueView
         online={online}
         counts={counts}
         storage={storage}
         items={items}
         discardAudit={discardAudit}
+        routeSheet={outcome?.routeSheet ?? null}
         onBack={() => setScreen(outcome?.routeSheet ? 'sheet' : 'offline-empty')}
         onRetryAll={() => void handleRetryAll()}
         onRetryItem={(id) => void handleRetryItem(id)}
         syncing={syncing}
         acks={syncAcks}
-        orderFolios={orderFolios}
         closeSignalResult={queueTripId ? closeSignalResults[queueTripId] ?? null : null}
       />
     );
   }
 
-  if (
-    screen === 'capture' &&
-    captureTarget &&
-    outcome?.routeSheet
-  ) {
+  if (screen === 'capture' && captureTarget && outcome?.routeSheet) {
     return (
-      <DeliveryCaptureSheet
-        tripId={outcome.routeSheet.trip.id}
-        stop={captureTarget.stop}
-        order={captureTarget.order}
+      <MobileCaptureView
+        routeSheet={outcome.routeSheet}
+        captureTarget={captureTarget}
         existingEventOrderIds={Object.keys(orderEvents)}
-        canCapture={outcome.routeSheet.canCaptureDeliveries}
         now={now}
         onSave={handleSaveCapture}
         onCancel={() => {
@@ -825,158 +590,56 @@ export function MobileApp({
   }
 
   if (screen === 'event' && eventOrderIds.length > 0) {
-    const views = eventOrderIds
-      .map((orderId) => orderEvents[orderId])
-      .filter((state): state is LocalOrderEventState => Boolean(state));
     const back = () => setScreen(outcome?.routeSheet ? 'sheet' : 'offline-empty');
-    if (views.length === 0) {
-      return (
-        <View style={styles.centered}>
-          <Text style={styles.mutedText}>El evento ya no está disponible en este teléfono.</Text>
-          <Pressable accessibilityRole="button" style={styles.button} onPress={back}>
-            <Text style={styles.buttonText}>Volver a la parada</Text>
-          </Pressable>
-        </View>
-      );
-    }
-    const folioFor = (orderId: string, fallback: string): string => {
-      for (const stop of outcome?.routeSheet?.stops ?? []) {
-        for (const order of stop.orders) {
-          if (order.id === orderId) return order.erpFolio;
-        }
-      }
-      return fallback;
-    };
     return (
-      <ScrollView style={styles.screen} contentContainerStyle={styles.eventContent}>
-        {views.map((state) => (
-          <ImmutableEventCard
-            key={state.event.id}
-            view={{
-              event: state.event,
-              erpFolio: folioFor(state.event.orderId, state.erpFolio),
-              signature: state.signature,
-              status: state.status,
-              errorMessage: state.errorMessage,
-            }}
-            onBack={back}
-            onRetry={() => void handleRetryItem(state.event.id)}
-          />
-        ))}
-      </ScrollView>
+      <MobileEventView
+        eventOrderIds={eventOrderIds}
+        orderEvents={orderEvents}
+        routeSheet={outcome?.routeSheet ?? null}
+        onBack={back}
+        onRetry={(id) => void handleRetryItem(id)}
+      />
     );
   }
 
   if (screen === 'sheet' && outcome?.routeSheet) {
-    if (outcome.revoked) {
-      return (
-        <View style={styles.screen}>
-          <RevokedBanner
-            pendingCount={counts.total}
-            onRelink={() => setScreen('pairing')}
-          />
-        </View>
-      );
-    }
-    if (outcome.noTrip) {
-      return (
-        <View style={styles.screen}>
-          <NoTripState onRelink={() => setScreen('pairing')} />
-        </View>
-      );
-    }
     const currentTripId = outcome.routeSheet.trip.id;
-    const pendingCloseSignalRow = items.find(
-      (item) => item.kind === 'close_signal' && item.tripId === currentTripId,
-    );
-    const closeSignalPending = pendingCloseSignalRow
-      ? {
-          id: pendingCloseSignalRow.id,
-          capturedAt: pendingCloseSignalRow.capturedAt,
-          status: pendingCloseSignalRow.status,
-          errorMessage: pendingCloseSignalRow.errorMessage,
-          errorCode: pendingCloseSignalRow.errorCode,
-        }
-      : null;
     return (
-      <View style={styles.flex}>
-        <RouteSheetScreen
-          routeSheet={outcome.routeSheet}
-          sheetRevision={outcome.sheetRevision}
-          online={online}
-          counts={counts}
-          storage={storage}
-          updateRequired={outcome.updateRequired}
-          errorMessage={outcome.errorMessage}
-          syncErrorMessage={syncErrorMessage}
-          storageErrorMessage={storageErrorMessage}
-          gpsState={gpsSnapshot.state}
-          gpsLastAccuracyM={gpsSnapshot.lastAccuracyM}
-          gpsLastHasFix={gpsSnapshot.lastHasFix}
-          gpsStorageBlocked={gpsSnapshot.storageBlocked}
-          onOpenGpsSettings={openGpsSettings}
-          closeSignalPending={closeSignalPending}
-          closeSignalResult={closeSignalResults[currentTripId] ?? null}
-          onSignalClose={handleSignalClose}
-          onRetryCloseSignal={(id) => void handleRetryItem(id)}
-          onRetry={() => {
-            if (!db) return;
-            void (async () => {
-              const result = await refreshFromServer(db, secureStore, online);
-              if (result.routeSheet && online) await runSync(db, { manual: true });
-            })();
-          }}
-          onOpenQueue={() => setScreen('queue')}
-          deliveryEventsByOrder={Object.fromEntries(
-            Object.entries(orderEvents).map(([orderId, state]) => [
-              orderId,
-              { status: state.status, errorMessage: state.errorMessage },
-            ]),
-          )}
-          onCaptureOrder={(stop, order) => {
-            setCaptureTarget({ stop, order });
-            setScreen('capture');
-          }}
-          onViewEvent={(orderId) => {
-            setEventOrderIds([orderId]);
-            setScreen('event');
-          }}
-        />
-      </View>
+      <MobileSheetView
+        outcome={outcome}
+        routeSheet={outcome.routeSheet}
+        online={online}
+        counts={counts}
+        storage={storage}
+        syncErrorMessage={syncErrorMessage}
+        storageErrorMessage={storageErrorMessage}
+        gpsSnapshot={gps.gpsSnapshot}
+        items={items}
+        closeSignalResults={closeSignalResults}
+        orderEvents={orderEvents}
+        onOpenGpsSettings={gps.openGpsSettings}
+        onSignalClose={handleSignalClose}
+        onRetryCloseSignal={(id) => void handleRetryItem(id)}
+        onRetry={() => {
+          if (!db) return;
+          void (async () => {
+            const result = await refreshFromServer(db, secureStore, online);
+            if (result.routeSheet && online) await runSync(db, { manual: true });
+          })();
+        }}
+        onOpenQueue={() => setScreen('queue')}
+        onCaptureOrder={(stop, order) => {
+          setCaptureTarget({ stop, order });
+          setScreen('capture');
+        }}
+        onViewEvent={(orderId) => {
+          setEventOrderIds([orderId]);
+          setScreen('event');
+        }}
+        onRelink={() => setScreen('pairing')}
+      />
     );
   }
 
   return <PairingScreen onSubmit={handleRedeem} onOpenSettings={onOpenSettings} />;
 }
-
-const styles = StyleSheet.create({
-  screen: { flex: 1, backgroundColor: colors.surface, padding: 16 },
-  flex: { flex: 1, backgroundColor: colors.surface },
-  eventContent: { padding: 14, gap: 10, paddingBottom: 28 },
-  centered: {
-    flex: 1,
-    backgroundColor: colors.surface,
-    alignItems: 'center',
-    justifyContent: 'center',
-    padding: 20,
-    gap: 10,
-  },
-  title: { fontSize: 18, fontWeight: '700', color: colors.ink },
-  bootErrorCard: {
-    borderWidth: 1,
-    borderColor: colors.dangerFg,
-    backgroundColor: colors.dangerBg,
-    borderRadius: 12,
-    padding: 14,
-    gap: 6,
-  },
-  mutedText: { fontSize: 12.5, color: colors.inkMuted, textAlign: 'center' },
-  button: {
-    minHeight: 48,
-    justifyContent: 'center',
-    borderRadius: 8,
-    backgroundColor: colors.primary,
-    paddingHorizontal: 14,
-  },
-  buttonText: { color: colors.primaryFg, fontSize: 13, fontWeight: '700' },
-});

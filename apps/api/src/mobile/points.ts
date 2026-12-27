@@ -1,5 +1,4 @@
 import {
-  AppError,
   ERROR_CODES,
   PhonePointInputSchema,
   type PhonePointInput,
@@ -13,13 +12,7 @@ import {
   type TelemetryEvent,
 } from '@geokontrol/telemetry';
 import { correctedDeviceTime, SyncItemError, type SyncClock, type SyncDeviceContext } from '../deliveries/events.js';
-
-const MIN_SAFE_YEAR = 1;
-const MAX_SAFE_YEAR = 9999;
-
-function invalidBatch(fields: Record<string, string[]>): AppError {
-  return new AppError(400, ERROR_CODES.VALIDATION_ERROR, 'Datos de entrada inválidos.', fields);
-}
+import { invalidBatch, isSafeCorrectedDate } from '../shared/validation.js';
 
 /**
  * Valida la estructura y rangos de cada punto (`PhonePointInput`) antes de
@@ -67,15 +60,7 @@ export function correctedPointTimes(
     throw new SyncItemError(ERROR_CODES.VALIDATION_ERROR, 'La fecha de captura del punto es inválida.');
   }
   const originTime = correctedDeviceTime(deviceCapturedAt, clockOffsetMs);
-  const ms = originTime.getTime();
-  if (!Number.isFinite(ms)) {
-    throw new SyncItemError(
-      ERROR_CODES.VALIDATION_ERROR,
-      'La hora del punto queda fuera de rango después de corregir el reloj.',
-    );
-  }
-  const year = originTime.getUTCFullYear();
-  if (year < MIN_SAFE_YEAR || year > MAX_SAFE_YEAR) {
+  if (!isSafeCorrectedDate(originTime)) {
     throw new SyncItemError(
       ERROR_CODES.VALIDATION_ERROR,
       'La hora del punto queda fuera de rango después de corregir el reloj.',
