@@ -3,7 +3,7 @@ title: 'Salida contractual para errores permanentes de la cola'
 type: feature
 ticket: 'story-salida-contractual-para-errores-permanentes-de-cola'
 created: '2026-12-26'
-status: built
+status: done
 baseline_revision: '95b298ca521668b6fcbf8d6e24df212213a07ad9'
 route: full
 route_source: auto
