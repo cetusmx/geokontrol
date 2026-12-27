@@ -6,7 +6,8 @@ import { MobileApiClient, MobileApiError } from '../src/api/client.js';
 import { CloseSignalPanel } from '../src/components/CloseSignalPanel.js';
 import { QueueScreen } from '../src/components/QueueScreen.js';
 import { enqueueCloseSignalLocally } from '../src/logic/closeSignal.js';
-import { syncDeliveryQueue } from '../src/logic/sync.js';
+import { reportQueueIfPossible } from '../src/logic/session.js';
+import { saveCapturedDeliveryLocally, syncDeliveryQueue } from '../src/logic/sync.js';
 import { LocalQueueDb, type QueueCounts, type StorageUsage } from '../src/storage/localDb.js';
 import type { MobileSecureStore } from '../src/storage/secureStore.js';
 import { createNodeSqliteAdapter, textOf } from './fixtures.js';
@@ -258,10 +259,215 @@ describe('E03 salida contractual de errores permanentes de cola (móvil)', () =>
       replacesItemId: OLD_SIGNAL,
     });
     expect(first.replacementsToMark).toEqual([NEW_SIGNAL]);
-    await db.markQueueItemReplacementsReported(first.replacementsToMark);
-    const second = await db.buildQueueItemReports();
-    expect(second.items[0]!.replacesItemId).toBeUndefined();
-    expect(second.replacementsToMark).toEqual([]);
+
+    const reportedBodies: SyncRequest['queue'][] = [];
+    let reportCall = 0;
+    const reportApi = {
+      reportQueueStatus: vi.fn(async (_token: string, queue: SyncRequest['queue']) => {
+        reportedBodies.push(queue);
+        reportCall += 1;
+        return {
+          serverTime: '2026-12-25T12:06:00.000Z',
+          tripState: null,
+          sheetRevision: null,
+          queueReport: {
+            accepted: queue.items?.length ?? 0,
+            rejected:
+              reportCall === 1
+                ? [
+                    {
+                      itemId: NEW_SIGNAL,
+                      code: 'DISCARD_REPLACEMENT_INVALID',
+                      message: 'Rechazo temporal.',
+                    },
+                  ]
+                : [],
+          },
+        };
+      }),
+    } as unknown as MobileApiClient;
+    await reportQueueIfPossible({ api: reportApi, db }, 'gkm_token');
+    expect(reportedBodies[0]!.items?.[0]?.replacesItemId).toBe(OLD_SIGNAL);
+    await reportQueueIfPossible({ api: reportApi, db }, 'gkm_token');
+    // Un reemplazo rechazado no se marca como reportado: se reintenta.
+    expect(reportedBodies[1]!.items?.[0]?.replacesItemId).toBe(OLD_SIGNAL);
+    await reportQueueIfPossible({ api: reportApi, db }, 'gkm_token');
+    expect(reportedBodies[2]!.items?.[0]?.replacesItemId).toBeUndefined();
+    expect((await db.buildQueueItemReports()).replacementsToMark).toEqual([]);
+  });
+
+  it('does not link a replacement from another trip/order and does link the matching delivery event', async () => {
+    const db = new LocalQueueDb(createNodeSqliteAdapter());
+    await db.initialize();
+    await seedQueueItem(db, {
+      id: ITEM_1,
+      kind: 'delivery_event',
+      status: 'error',
+      errorCode: 'SYNC_ITEM_ID_CONFLICT',
+      errorMessage: 'Conflicto.',
+      payloadJson: JSON.stringify({
+        id: ITEM_1,
+        tripId: TRIP_ID,
+        orderId: '01950000-0000-7000-8000-000000001001',
+        signatureId: '01950000-0000-7000-8000-000000001002',
+        occurredAt: '2026-12-25T11:30:00.000Z',
+        recipientName: 'Ana',
+      }),
+    });
+    await db.applyDiscardInstructions(
+      [
+        {
+          ...DELIVERED_ELEMENT_INSTRUCTION,
+          itemId: ITEM_1,
+          itemKind: 'delivery_event',
+          itemErrorCode: 'SYNC_ITEM_ID_CONFLICT',
+          reason: 'Evento con UUID repetido',
+        },
+      ],
+      new Date('2026-12-25T12:00:00.000Z'),
+    );
+    const makeBundle = (orderId: string, tripId: string, eventId: string) => ({
+      signatureId: '01950000-0000-7000-8000-000000001002',
+      signature: {
+        id: '01950000-0000-7000-8000-000000001002',
+        capturedAt: '2026-12-25T12:05:00.000Z',
+        viewBoxWidth: 1000,
+        viewBoxHeight: 400,
+        strokes: [
+          [
+            [10, 20],
+            [30, 40],
+          ],
+        ],
+      },
+      signaturePayload: {
+        viewBoxWidth: 1000,
+        viewBoxHeight: 400,
+        strokes: [
+          [
+            [10, 20],
+            [30, 40],
+          ],
+        ],
+      },
+      events: [
+        {
+          id: eventId,
+          orderId,
+          tripId,
+          signatureId: '01950000-0000-7000-8000-000000001002',
+          occurredAt: '2026-12-25T12:05:00.000Z',
+          channel: 'campo' as const,
+          evidenceType: 'firma' as const,
+          recipientName: 'Ana',
+          recipientRole: null,
+          recipientNote: null,
+          missingItemsNote: null,
+        },
+      ],
+    });
+    const unrelated = await saveCapturedDeliveryLocally(db, {
+      unitId: UNIT_ID,
+      bundle: makeBundle(
+        '01950000-0000-7000-8000-000000001999',
+        TRIP_ID,
+        '01950000-0000-7000-8000-000000001021',
+      ),
+    });
+    expect(unrelated.saved).toBe(true);
+    expect((await db.listDiscardAudit())[0]!.replacementItemId).toBeNull();
+    await db.deleteQueueItem('01950000-0000-7000-8000-000000001021');
+
+    const matching = await saveCapturedDeliveryLocally(db, {
+      unitId: UNIT_ID,
+      bundle: makeBundle(
+        '01950000-0000-7000-8000-000000001001',
+        TRIP_ID,
+        '01950000-0000-7000-8000-000000001022',
+      ),
+    });
+    expect(matching.saved).toBe(true);
+    expect((await db.listDiscardAudit())[0]).toMatchObject({
+      replacementItemId: '01950000-0000-7000-8000-000000001022',
+      replacementKind: 'delivery_event',
+      orderId: '01950000-0000-7000-8000-000000001001',
+      tripId: TRIP_ID,
+    });
+  });
+
+  it('caps inventory reports at 500 items prioritizing permanent errors', async () => {
+    const adapter = createNodeSqliteAdapter();
+    const db = new LocalQueueDb(adapter);
+    await db.initialize();
+    for (let index = 1; index <= 500; index += 1) {
+      const id = `01950000-0000-7000-8000-${String(100000 + index).padStart(12, '0')}`;
+      await adapter.runAsync(
+        `INSERT INTO queue_items (
+           id, kind, trip_id, unit_id, payload_json, status, attempts, captured_at
+         ) VALUES (?, 'gps_point', ?, ?, '{}', 'pendiente', 0, ?)`,
+        [id, TRIP_ID, UNIT_ID, `2026-12-25T11:${String(index % 60).padStart(2, '0')}:00.000Z`],
+      );
+    }
+    await adapter.runAsync(
+      `INSERT INTO queue_items (
+         id, kind, trip_id, unit_id, payload_json, status, error_code, error_message,
+         attempts, captured_at
+       ) VALUES (?, 'close_signal', ?, ?, '{}', 'error', 'CLOSE_SIGNAL_TIME_IN_FUTURE',
+                 'Hora futura.', 0, '2026-12-25T12:30:00.000Z')`,
+      [ITEM_1, TRIP_ID, UNIT_ID],
+    );
+    const report = await db.buildQueueItemReports();
+    expect(report.items).toHaveLength(500);
+    expect(report.items[0]).toMatchObject({
+      id: ITEM_1,
+      status: 'error',
+      errorCode: 'CLOSE_SIGNAL_TIME_IN_FUTURE',
+    });
+  });
+
+  it('preserves malformed ack entries when removing a valid ack and handles invalid GPS payloads as permanent', async () => {
+    const db = new LocalQueueDb(createNodeSqliteAdapter());
+    await db.initialize();
+    const validInstruction = '01950000-0000-7000-8000-000000000603';
+    await db.setMeta(
+      'pending_discard_acks',
+      JSON.stringify([
+        { instructionId: validInstruction, appliedCount: 1, remainingCount: 0, appliedAt: '2026-12-25T12:00:00.000Z' },
+        { instructionId: 'malformado', appliedCount: 'x' },
+        null,
+      ]),
+    );
+    await db.removePendingDiscardAcks([validInstruction]);
+    expect(await db.getPendingDiscardAckEntries()).toEqual([
+      { instructionId: 'malformado', appliedCount: 'x' },
+      null,
+    ]);
+    await db.setMeta('pending_discard_acks', '{no-es-json');
+    expect(await db.getPendingDiscardAckEntries()).toEqual([{ malformedRaw: '{no-es-json' }]);
+
+    const dbPoints = new LocalQueueDb(createNodeSqliteAdapter());
+    await dbPoints.initialize();
+    await dbPoints.saveQueueItem({
+      id: '01950000-0000-7000-8000-000000009011',
+      kind: 'gps_point',
+      tripId: TRIP_ID,
+      unitId: UNIT_ID,
+      payloadJson: JSON.stringify({ id: 'bad-point' }),
+      capturedAt: '2026-12-25T11:30:00.000Z',
+    });
+    const api = { sync: vi.fn() } as unknown as MobileApiClient;
+    await syncDeliveryQueue({
+      db: dbPoints,
+      api,
+      secureStore: memorySecureStore(),
+      now: () => new Date('2026-12-25T12:00:00.000Z'),
+      online: true,
+    });
+    expect(api.sync).not.toHaveBeenCalled();
+    expect(await dbPoints.getQueueItem('01950000-0000-7000-8000-000000009011')).toMatchObject({
+      status: 'error',
+      errorCode: 'SYNC_ITEM_INVALID_PAYLOAD',
+    });
   });
 
   it('reports queue.items with error details, applies a delivered element instruction and keeps malformed/rejected acks', async () => {
@@ -348,6 +554,58 @@ describe('E03 salida contractual de errores permanentes de cola (móvil)', () =>
     expect(reported).toEqual([
       expect.objectContaining({ total: 0, items: [] }),
     ]);
+
+    // El siguiente sync envía el acuse por elemento con itemId/itemKind.
+    const ackBodies: SyncRequest[] = [];
+    const ackApi = {
+      sync: vi.fn(async (_token: string, body: SyncRequest): Promise<SyncResponse> => {
+        ackBodies.push(body);
+        return {
+          serverTime: '2026-12-25T12:00:30.000Z',
+          clockOffsetMs: 0,
+          tripState: null,
+          sheetRevision: null,
+          queueReport: { accepted: 0, rejected: [] },
+          pendingDiscardInstructions: [],
+          results: {
+            events: [],
+            points: [],
+            closeSignals: [],
+            discardAcks: body.discardAcks.map((ack) => ({
+              instructionId: ack.instructionId,
+              itemId: ack.itemId ?? null,
+              itemKind: ack.itemKind ?? null,
+              applied: true,
+              duplicate: false,
+              appliedCount: ack.appliedCount,
+              remainingCount: ack.remainingCount,
+            })),
+          },
+        };
+      }),
+      reportQueueStatus: vi.fn(async () => ({
+        serverTime: '2026-12-25T12:00:30.000Z',
+        tripState: null,
+        sheetRevision: null,
+        queueReport: { accepted: 0, rejected: [] },
+      })),
+    } as unknown as MobileApiClient;
+    await syncDeliveryQueue({
+      db,
+      api: ackApi,
+      secureStore: memorySecureStore(),
+      now: () => new Date('2026-12-25T12:00:30.000Z'),
+      online: true,
+    });
+    expect(ackBodies).toHaveLength(1);
+    expect(ackBodies[0]!.discardAcks).toEqual([
+      expect.objectContaining({
+        instructionId: INSTRUCTION_1,
+        itemId: ITEM_1,
+        itemKind: 'close_signal',
+      }),
+    ]);
+    expect(await db.getPendingDiscardAcks()).toEqual([]);
 
     // Un acuse malformado se conserva y no se envía ni se descarta nada.
     await db.setMeta(
@@ -445,10 +703,10 @@ describe('E03 salida contractual de errores permanentes de cola (móvil)', () =>
 
   it('renders permanent/transient states, explicit discard audit and replacement without a discard button', () => {
     const counts: QueueCounts = {
-      total: 2,
+      total: 3,
       pending: 1,
-      error: 1,
-      byType: { deliveries: 0, points: 1, closeSignals: 1 },
+      error: 2,
+      byType: { deliveries: 0, points: 2, closeSignals: 1 },
       oldestAt: '2026-12-25T11:30:00.000Z',
     };
     const storage: StorageUsage = {
@@ -490,6 +748,19 @@ describe('E03 salida contractual de errores permanentes de cola (móvil)', () =>
             capturedAt: '2026-12-25T11:31:00.000Z',
             lastAttemptAt: null,
           },
+          {
+            id: ITEM_3,
+            kind: 'gps_point',
+            tripId: TRIP_ID,
+            unitId: UNIT_ID,
+            payloadJson: '{}',
+            status: 'error',
+            errorCode: 'RATE_LIMITED',
+            errorMessage: 'Demasiados intentos.',
+            attempts: 1,
+            capturedAt: '2026-12-25T11:32:00.000Z',
+            lastAttemptAt: '2026-12-25T11:33:00.000Z',
+          },
         ]}
         discardAudit={[
           {
@@ -514,6 +785,9 @@ describe('E03 salida contractual de errores permanentes de cola (móvil)', () =>
     );
     const text = allText(queue);
     expect(text).toContain('error permanente');
+    expect(text).toContain('error transitorio');
+    expect(text).toContain('Motivo: RATE_LIMITED');
+    expect(text.match(/Error permanente:/g)).toHaveLength(1);
     expect(text).toContain('fallo transitorio; se reintenta automáticamente');
     expect(text).toContain('Error permanente: se conserva en cola hasta la instrucción explícita');
     expect(text).toContain('Descartes explícitos del supervisor');

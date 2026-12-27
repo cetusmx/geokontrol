@@ -706,13 +706,69 @@ describe.skipIf(!TEST_DB_URL)(
         detailWithReplacement
           .json()
           .queueItems.map((entry: { id: string }) => entry.id),
-      ).toEqual(expect.arrayContaining([ID.replacement]));
+      ).toEqual([ID.pendingPoint, ID.transientPoint, ID.replacement]);
+
+      // Un reporte sin items (teléfono/versión anterior) conserva el inventario.
+      const noItemsReport = await app.inject({
+        method: 'POST',
+        url: '/api/v1/mobile/queue-status',
+        headers: mobileHeaders(token),
+        payload: {
+          queue: {
+            total: 3,
+            pending: 2,
+            error: 1,
+            byType: { deliveries: 0, points: 2, closeSignals: 1 },
+            oldestAt: '2026-12-25T11:01:00.000Z',
+          },
+        },
+      });
+      expect(noItemsReport.statusCode).toBe(200);
+      expect(noItemsReport.json().queueReport).toEqual({ accepted: 0, rejected: [] });
+      expect(
+        (await detail())
+          .json()
+          .queueItems.map((entry: { id: string }) => entry.id),
+      ).toEqual([ID.pendingPoint, ID.transientPoint, ID.replacement]);
+
+      // Instrucción por elemento entregada pero aún no aplicada con el mismo kind:
+      // un reemplazo contra ella debe rechazarse; también un UUIDv4.
+      const unappliedOriginal = '01950000-0000-7000-8000-000000050020';
+      const unappliedReplacement = '01950000-0000-7000-8000-000000050021';
+      currentNow = new Date('2026-12-25T12:12:30.000Z');
+      expect(
+        (await queueStatus([
+          item(ID.pendingPoint, 'gps_point', 'pendiente', null, tripId, unitId, '2026-12-25T11:01:00.000Z'),
+          item(ID.transientPoint, 'gps_point', 'error', 'RATE_LIMITED', tripId, unitId, '2026-12-25T11:02:00.000Z'),
+          item(ID.replacement, 'close_signal', 'pendiente', null, tripId, unitId, '2026-12-25T12:12:00.000Z'),
+          item(
+            unappliedOriginal,
+            'delivery_event',
+            'error',
+            'DELIVERY_EVENT_ALREADY_EXISTS',
+            tripId,
+            unitId,
+            '2026-12-25T12:12:20.000Z',
+          ),
+        ])).statusCode,
+      ).toBe(200);
+      const unappliedInstruction = await createInstruction({
+        itemId: unappliedOriginal,
+        itemKind: 'delivery_event',
+        reason: 'Pedido ya tiene evento',
+      });
+      expect(unappliedInstruction.statusCode).toBe(201);
+      expect((await getSheet()).statusCode).toBe(200);
 
       // Reemplazos inválidos: no borran el elemento reportado ni la instrucción.
+      const badV4Id = crypto.randomUUID();
       const withInvalid: QueueItemReport[] = [
+        item(ID.pendingPoint, 'gps_point', 'pendiente', null, tripId, unitId, '2026-12-25T11:01:00.000Z'),
+        item(ID.transientPoint, 'gps_point', 'error', 'RATE_LIMITED', tripId, unitId, '2026-12-25T11:02:00.000Z'),
         item(ID.replacement, 'close_signal', 'pendiente', null, tripId, unitId, '2026-12-25T12:12:00.000Z', {
           replacesItemId: ID.futSignal,
         }),
+        item(unappliedOriginal, 'delivery_event', 'error', 'DELIVERY_EVENT_ALREADY_EXISTS', tripId, unitId, '2026-12-25T12:12:20.000Z'),
         item(ID.badDuplicate, 'close_signal', 'pendiente', null, tripId, unitId, '2026-12-25T12:13:00.000Z', {
           replacesItemId: ID.futSignal,
         }),
@@ -725,21 +781,37 @@ describe.skipIf(!TEST_DB_URL)(
         item(ID.futSignal, 'close_signal', 'pendiente', null, tripId, unitId, '2026-12-25T12:16:00.000Z', {
           replacesItemId: ID.futSignal,
         }),
-        item(ID.badQuantity, 'delivery_event', 'pendiente', null, tripId, unitId, '2026-12-25T12:17:00.000Z', {
-          replacesItemId: quantity.itemId ?? element1.id,
-        }),
+        item(
+          ID.badQuantity,
+          'delivery_event',
+          'pendiente',
+          null,
+          tripId,
+          unitId,
+          '2026-12-25T12:17:00.000Z',
+          { replacesItemId: quantity.id },
+        ),
+        item(
+          badV4Id,
+          'delivery_event',
+          'pendiente',
+          null,
+          tripId,
+          unitId,
+          '2026-12-25T12:18:00.000Z',
+          { replacesItemId: ID.conflictEvent },
+        ),
+        item(
+          unappliedReplacement,
+          'delivery_event',
+          'pendiente',
+          null,
+          tripId,
+          unitId,
+          '2026-12-25T12:19:00.000Z',
+          { replacesItemId: unappliedOriginal },
+        ),
       ];
-      // badQuantity inválido por instrucción no aplicada/de otro alcance; usar id real de cantidad.
-      withInvalid[withInvalid.length - 1] = item(
-        ID.badQuantity,
-        'delivery_event',
-        'pendiente',
-        null,
-        tripId,
-        unitId,
-        '2026-12-25T12:17:00.000Z',
-        { replacesItemId: quantity.id },
-      );
       const rejectedReport = await queueStatus(withInvalid);
       expect(rejectedReport.statusCode).toBe(200);
       const report = rejectedReport.json().queueReport as {
@@ -754,6 +826,8 @@ describe.skipIf(!TEST_DB_URL)(
           expect.objectContaining({ itemId: ID.badNotApplied, code: ERROR_CODES.DISCARD_REPLACEMENT_INVALID }),
           expect.objectContaining({ itemId: ID.futSignal, code: ERROR_CODES.DISCARD_REPLACEMENT_INVALID }),
           expect.objectContaining({ itemId: ID.badQuantity, code: ERROR_CODES.DISCARD_REPLACEMENT_INVALID }),
+          expect.objectContaining({ itemId: badV4Id, code: ERROR_CODES.DISCARD_REPLACEMENT_INVALID }),
+          expect.objectContaining({ itemId: unappliedReplacement, code: ERROR_CODES.DISCARD_REPLACEMENT_INVALID }),
         ]),
       );
       const replacementCount = await pool.query<{ total: string }>(
@@ -763,9 +837,113 @@ describe.skipIf(!TEST_DB_URL)(
       const stillPresent = await pool.query<{ total: string }>(
         `SELECT count(*)::text AS total FROM mobile_queue_reported_items
           WHERE mobile_device_id = $1 AND item_id = ANY($2::uuid[])`,
-        [deviceId, [ID.badDuplicate, ID.badKind, ID.badNotApplied, ID.futSignal, ID.badQuantity]],
+        [
+          deviceId,
+          [
+            ID.badDuplicate,
+            ID.badKind,
+            ID.badNotApplied,
+            ID.futSignal,
+            ID.badQuantity,
+            badV4Id,
+            unappliedReplacement,
+          ],
+        ],
       );
-      expect(stillPresent.rows[0]!.total).toBe('5');
+      expect(stillPresent.rows[0]!.total).toBe('7');
+
+      // Limpiar instrucciones activas (cantidad y elemento no aplicado) acusando.
+      const ackCleanup = await sync({
+        discardAcks: [
+          {
+            instructionId: quantity.id,
+            appliedCount: 0,
+            remainingCount: 0,
+            appliedAt: currentNow.toISOString(),
+          },
+          {
+            instructionId: unappliedInstruction.json().id,
+            itemId: unappliedOriginal,
+            itemKind: 'delivery_event',
+            appliedCount: 0,
+            remainingCount: 0,
+            appliedAt: currentNow.toISOString(),
+          },
+        ],
+      });
+      expect(ackCleanup.statusCode).toBe(200);
+      expect((ackCleanup.json() as SyncResponse).results.discardAcks.every((ack) => ack.applied)).toBe(true);
+    });
+
+    it('audits a replacement reported in the same sync that acknowledges its element discard', async () => {
+      const original = '01950000-0000-7000-8000-000000050022';
+      const replacement = '01950000-0000-7000-8000-000000050023';
+      currentNow = new Date('2026-12-25T12:30:00.000Z');
+      const report = await queueStatus([
+        item(original, 'delivery_event', 'error', 'DELIVERY_EVENT_ALREADY_EXISTS', tripId, unitId, '2026-12-25T12:29:00.000Z'),
+      ]);
+      expect(report.statusCode).toBe(200);
+      const instruction = await createInstruction({
+        itemId: original,
+        itemKind: 'delivery_event',
+        reason: 'Evento duplicado; recapturar',
+      });
+      expect(instruction.statusCode).toBe(201);
+      const instructionId = instruction.json().id as string;
+      currentNow = new Date('2026-12-25T12:31:00.000Z');
+      expect((await getSheet()).statusCode).toBe(200);
+
+      currentNow = new Date('2026-12-25T12:32:00.000Z');
+      const sameSync = await sync({
+        queue: snapshot([
+          item(replacement, 'delivery_event', 'pendiente', null, tripId, unitId, '2026-12-25T12:32:00.000Z', {
+            replacesItemId: original,
+          }),
+        ]),
+        discardAcks: [
+          {
+            instructionId,
+            itemId: original,
+            itemKind: 'delivery_event',
+            appliedCount: 1,
+            remainingCount: 1,
+            appliedAt: currentNow.toISOString(),
+          },
+        ],
+      });
+      expect(sameSync.statusCode).toBe(200);
+      expect((sameSync.json() as SyncResponse).results.discardAcks[0]).toMatchObject({
+        instructionId,
+        applied: true,
+        duplicate: false,
+        appliedCount: 1,
+      });
+      expect((sameSync.json() as SyncResponse).queueReport).toEqual({ accepted: 1, rejected: [] });
+      const audited = await pool.query<{
+        instruction_id: string;
+        replacement_item_id: string;
+        original_item_id: string;
+      }>(
+        `SELECT instruction_id, replacement_item_id, original_item_id
+           FROM mobile_discard_replacements WHERE instruction_id = $1`,
+        [instructionId],
+      );
+      expect(audited.rows[0]).toEqual({
+        instruction_id: instructionId,
+        replacement_item_id: replacement,
+        original_item_id: original,
+      });
+
+      // Reintento idempotente del mismo reporte de reemplazo no lo rechaza.
+      const replay = await sync({
+        queue: snapshot([
+          item(replacement, 'delivery_event', 'pendiente', null, tripId, unitId, '2026-12-25T12:32:00.000Z', {
+            replacesItemId: original,
+          }),
+        ]),
+      });
+      expect(replay.statusCode).toBe(200);
+      expect((replay.json() as SyncResponse).queueReport).toEqual({ accepted: 1, rejected: [] });
     });
   },
 );

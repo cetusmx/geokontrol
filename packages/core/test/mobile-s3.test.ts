@@ -271,6 +271,7 @@ describe('E03-S3 core queue, GPS and sync contracts', () => {
       ]),
     );
     expect(isPermanentQueueErrorCode('CLOSE_SIGNAL_TIME_IN_FUTURE')).toBe(true);
+    expect(isPermanentQueueErrorCode('VALIDATION_ERROR')).toBe(true);
     expect(isPermanentQueueErrorCode('RATE_LIMITED')).toBe(false);
     expect(isTransientQueueErrorCode('RATE_LIMITED')).toBe(true);
     expect(isTransientQueueErrorCode('APP_UPDATE_REQUIRED')).toBe(true);

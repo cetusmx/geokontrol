@@ -615,14 +615,6 @@ export function MobileApp({
         }
         return next;
       });
-      const replacementAt = now ? now() : new Date();
-      for (const event of bundle.events) {
-        await db.linkReplacementForDiscard({
-          replacementItemId: event.id,
-          kind: 'delivery_event',
-          now: replacementAt,
-        });
-      }
       setEventOrderIds(bundle.events.map((event) => event.orderId));
       setCaptureTarget(null);
       setScreen('event');
@@ -630,7 +622,7 @@ export function MobileApp({
       if (online) await runSync(db);
       return { saved: true };
     },
-    [captureTarget, db, now, online, outcome, refreshLocal, runSync],
+    [captureTarget, db, online, outcome, refreshLocal, runSync],
   );
 
   const handleSignalClose = useCallback(async (): Promise<{

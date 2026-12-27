@@ -1,5 +1,7 @@
 import {
+  isPermanentQueueErrorCode,
   QUEUE_BLOCK_THRESHOLD_PCT,
+  QUEUE_REPORT_MAX_ITEMS,
   QUEUE_STORAGE_BUDGET_BYTES,
   QUEUE_WARNING_THRESHOLD_PCT,
   QueueItemReportSchema,
@@ -10,7 +12,7 @@ import {
 } from '@geokontrol/core';
 import type { SqliteAdapter } from './sqliteAdapter';
 
-export const LOCAL_SCHEMA_VERSION = 2;
+export const LOCAL_SCHEMA_VERSION = 3;
 
 export const LOCAL_SCHEMA_SQL = `
 CREATE TABLE IF NOT EXISTS queue_items (
@@ -64,6 +66,8 @@ CREATE TABLE IF NOT EXISTS discard_audit (
   scope TEXT NOT NULL,
   item_id TEXT,
   item_kind TEXT,
+  trip_id TEXT,
+  order_id TEXT,
   reason TEXT,
   requested_by_id TEXT,
   requested_by_name TEXT,
@@ -102,6 +106,8 @@ export interface DiscardAuditRow {
   scope: DiscardInstructionScope;
   itemId: string | null;
   itemKind: QueueItemKind | null;
+  tripId: string | null;
+  orderId: string | null;
   reason: string | null;
   requestedById: string | null;
   requestedByName: string | null;
@@ -238,6 +244,18 @@ export class LocalQueueDb {
         await this.adapter.execAsync(
           `ALTER TABLE pending_discard_instructions ADD COLUMN ${name} ${definition}`,
         );
+      }
+    }
+    const auditColumns = await this.adapter.getAllAsync<{ name: string }>(
+      `PRAGMA table_info(discard_audit)`,
+    );
+    const auditPresent = new Set(auditColumns.map((column) => column.name));
+    for (const [name, definition] of [
+      ['trip_id', 'TEXT'],
+      ['order_id', 'TEXT'],
+    ] as Array<[string, string]>) {
+      if (!auditPresent.has(name)) {
+        await this.adapter.execAsync(`ALTER TABLE discard_audit ADD COLUMN ${name} ${definition}`);
       }
     }
     const versionRow = await this.adapter.getFirstAsync<{ user_version: number }>(
@@ -488,17 +506,30 @@ export class LocalQueueDb {
       `local_signatures`,
       `route_sheet_cache`,
       `pending_discard_instructions`,
+      `discard_audit`,
     ] as const;
     let usedBytes = 0;
     for (const table of tables) {
       const rows = await this.adapter.getAllAsync<Record<string, unknown>>(
         table === 'pending_discard_instructions'
-          ? `SELECT CAST(id AS TEXT) || CAST(quantity AS TEXT) || requested_at AS blob FROM pending_discard_instructions`
-          : table === 'route_sheet_cache'
-            ? `SELECT payload_json AS blob FROM route_sheet_cache`
-            : table === 'local_signatures'
-              ? `SELECT payload_json AS blob FROM local_signatures`
-              : `SELECT payload_json AS blob FROM queue_items`,
+          ? `SELECT id || scope || CAST(quantity AS TEXT) || COALESCE(item_id,'') ||
+                    COALESCE(item_kind,'') || COALESCE(item_error_code,'') ||
+                    COALESCE(reason,'') || COALESCE(requested_by_id,'') ||
+                    COALESCE(requested_by_name,'') || requested_at AS blob
+               FROM pending_discard_instructions`
+          : table === 'discard_audit'
+            ? `SELECT instruction_id || scope || COALESCE(item_id,'') ||
+                      COALESCE(item_kind,'') || COALESCE(trip_id,'') || COALESCE(order_id,'') ||
+                      COALESCE(reason,'') || COALESCE(requested_by_id,'') ||
+                      COALESCE(requested_by_name,'') || requested_at || applied_at ||
+                      COALESCE(replacement_item_id,'') || COALESCE(replacement_kind,'') ||
+                      COALESCE(replacement_at,'') AS blob
+                 FROM discard_audit`
+            : table === 'route_sheet_cache'
+              ? `SELECT payload_json AS blob FROM route_sheet_cache`
+              : table === 'local_signatures'
+                ? `SELECT payload_json AS blob FROM local_signatures`
+                : `SELECT payload_json AS blob FROM queue_items`,
       );
       for (const row of rows) {
         usedBytes += utf8Length(String(row.blob ?? ''));
@@ -689,9 +720,12 @@ export class LocalQueueDb {
     if (!raw) return [];
     try {
       const parsed = JSON.parse(raw) as unknown;
-      return Array.isArray(parsed) ? parsed : [];
+      if (Array.isArray(parsed)) return parsed;
+      return [{ malformedRaw: raw }];
     } catch {
-      return [];
+      // Un valor no parseable no se descarta en silencio: se conserva como
+      // entrada malformada para mostrar aviso y no sobrescribir la evidencia.
+      return [{ malformedRaw: raw }];
     }
   }
 
@@ -765,40 +799,67 @@ export class LocalQueueDb {
     now: Date = new Date(),
   ): Promise<DiscardApplyResult[]> {
     await this.ensureInitialized();
-    const appliedRaw = await this.getMeta('applied_discard_ids');
-    const appliedIds = new Set<string>(
-      appliedRaw ? (JSON.parse(appliedRaw) as string[]) : [],
+    const initialAppliedRaw = await this.getMeta('applied_discard_ids');
+    const initialAppliedIds = new Set<string>(
+      initialAppliedRaw ? (JSON.parse(initialAppliedRaw) as string[]) : [],
     );
-    const audited = await this.adapter.getAllAsync<{ instruction_id: string }>(
+    const initialAudited = await this.adapter.getAllAsync<{ instruction_id: string }>(
       `SELECT instruction_id FROM discard_audit`,
     );
-    for (const row of audited) appliedIds.add(row.instruction_id);
-    const fresh = instructions.filter((instruction) => !appliedIds.has(instruction.id));
+    for (const row of initialAudited) initialAppliedIds.add(row.instruction_id);
+    const fresh = instructions.filter((instruction) => !initialAppliedIds.has(instruction.id));
     if (fresh.length > 0) {
       await this.savePendingDiscardInstructions(fresh);
     }
-    const pending = (await this.loadPendingDiscardRows()).filter(
-      (instruction) => !appliedIds.has(instruction.id),
-    );
-    if (pending.length === 0) return [];
 
     const results: DiscardApplyResult[] = [];
     const newAcks: Array<Record<string, unknown>> = [];
     await this.adapter.execAsync('BEGIN IMMEDIATE');
     try {
+      const appliedRaw = await this.getMeta('applied_discard_ids');
+      const appliedIds = new Set<string>(
+        appliedRaw ? (JSON.parse(appliedRaw) as string[]) : [],
+      );
+      const audited = await this.adapter.getAllAsync<{ instruction_id: string }>(
+        `SELECT instruction_id FROM discard_audit`,
+      );
+      for (const row of audited) appliedIds.add(row.instruction_id);
+      const pending = (await this.loadPendingDiscardRows()).filter(
+        (instruction) => !appliedIds.has(instruction.id),
+      );
+      if (pending.length === 0) {
+        await this.adapter.execAsync('COMMIT');
+        return [];
+      }
       const appliedAt = now.toISOString();
       for (const instruction of pending) {
         let appliedCount = 0;
         let warning: string | undefined;
+        let targetTripId: string | null = null;
+        let targetOrderId: string | null = null;
         if (instruction.scope === 'elemento') {
           const target =
             instruction.item_id && instruction.item_kind
-              ? await this.adapter.getFirstAsync<{ id: string }>(
-                  `SELECT id FROM queue_items WHERE id = ? AND kind = ?`,
+              ? await this.adapter.getFirstAsync<{
+                  id: string;
+                  trip_id: string | null;
+                  payload_json: string | null;
+                }>(
+                  `SELECT id, trip_id, payload_json
+                     FROM queue_items WHERE id = ? AND kind = ?`,
                   [instruction.item_id, instruction.item_kind],
                 )
               : null;
           if (target) {
+            targetTripId = target.trip_id;
+            if (instruction.item_kind === 'delivery_event' && target.payload_json) {
+              try {
+                const payload = JSON.parse(target.payload_json) as Record<string, unknown>;
+                if (typeof payload.orderId === 'string') targetOrderId = payload.orderId;
+              } catch {
+                targetOrderId = null;
+              }
+            }
             await this.adapter.runAsync(
               `DELETE FROM queue_items WHERE id = ? AND kind = ?`,
               [instruction.item_id, instruction.item_kind],
@@ -833,16 +894,18 @@ export class LocalQueueDb {
         const remainingCount = Number(remaining?.total ?? 0);
         await this.adapter.runAsync(
           `INSERT INTO discard_audit (
-             instruction_id, scope, item_id, item_kind, reason,
+             instruction_id, scope, item_id, item_kind, trip_id, order_id, reason,
              requested_by_id, requested_by_name, requested_at,
              applied_at, applied_count, remaining_count
-           ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+           ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
            ON CONFLICT(instruction_id) DO NOTHING`,
           [
             instruction.id,
             instruction.scope,
             instruction.item_id,
             instruction.item_kind,
+            targetTripId,
+            targetOrderId,
             instruction.reason,
             instruction.requested_by_id,
             instruction.requested_by_name,
@@ -901,6 +964,8 @@ export class LocalQueueDb {
       scope: string;
       item_id: string | null;
       item_kind: string | null;
+      trip_id: string | null;
+      order_id: string | null;
       reason: string | null;
       requested_by_id: string | null;
       requested_by_name: string | null;
@@ -912,7 +977,7 @@ export class LocalQueueDb {
       replacement_kind: string | null;
       replacement_at: string | null;
     }>(
-      `SELECT instruction_id, scope, item_id, item_kind, reason,
+      `SELECT instruction_id, scope, item_id, item_kind, trip_id, order_id, reason,
               requested_by_id, requested_by_name, requested_at,
               applied_at, applied_count, remaining_count,
               replacement_item_id, replacement_kind, replacement_at
@@ -924,6 +989,8 @@ export class LocalQueueDb {
       scope: row.scope === 'elemento' ? 'elemento' : 'cantidad',
       itemId: row.item_id,
       itemKind: row.item_kind as QueueItemKind | null,
+      tripId: row.trip_id,
+      orderId: row.order_id,
       reason: row.reason,
       requestedById: row.requested_by_id,
       requestedByName: row.requested_by_name,
@@ -942,21 +1009,38 @@ export class LocalQueueDb {
     kind: QueueItemKind;
     now: Date;
     instructionId?: string;
+    tripId?: string | null;
+    orderId?: string | null;
   }): Promise<string | null> {
     await this.ensureInitialized();
+    const conditions = [
+      `scope = 'elemento'`,
+      `replacement_item_id IS NULL`,
+      `item_kind = ?`,
+    ];
+    const params: unknown[] = [input.kind];
+    if (input.tripId) {
+      conditions.push(`(trip_id IS NULL OR trip_id = ?)`);
+      params.push(input.tripId);
+    }
+    if (input.orderId) {
+      conditions.push(`(order_id IS NULL OR order_id = ?)`);
+      params.push(input.orderId);
+    }
+    if (input.instructionId) {
+      conditions.push(`instruction_id = ?`);
+      params.push(input.instructionId);
+    }
     const candidate = await this.adapter.getFirstAsync<{
       instruction_id: string;
       item_id: string | null;
     }>(
       `SELECT instruction_id, item_id
          FROM discard_audit
-        WHERE scope = 'elemento'
-          AND replacement_item_id IS NULL
-          AND item_kind = ?
-          AND (? IS NULL OR instruction_id = ?)
+        WHERE ${conditions.join(' AND ')}
         ORDER BY applied_at DESC, instruction_id DESC
         LIMIT 1`,
-      [input.kind, input.instructionId ?? null, input.instructionId ?? null],
+      params,
     );
     if (!candidate || !candidate.item_id) return null;
     if (candidate.item_id === input.replacementItemId) return null;
@@ -1006,16 +1090,23 @@ export class LocalQueueDb {
         links.set(row.replacement_item_id, row.item_id);
       }
     }
-    const reports: QueueItemReport[] = [];
-    const replacementsToMark: string[] = [];
-    for (const item of items) {
-      const replacesItemId = links.get(item.id);
+    const entries: Array<{
+      report: QueueItemReport;
+      itemId: string;
+      replacesItemId: string | null;
+      priority: number;
+      index: number;
+    }> = [];
+    for (let index = 0; index < items.length; index += 1) {
+      const item = items[index]!;
+      const replacesItemId = links.get(item.id) ?? null;
+      const rawMessage = item.status === 'error' ? item.errorMessage : null;
       const candidate: Record<string, unknown> = {
         id: item.id,
         kind: item.kind,
         status: item.status,
         errorCode: item.status === 'error' ? item.errorCode : null,
-        errorMessage: item.status === 'error' ? item.errorMessage : null,
+        errorMessage: rawMessage ? rawMessage.slice(0, 500) : null,
         tripId: item.tripId,
         unitId: item.unitId,
         capturedAt: item.capturedAt,
@@ -1024,13 +1115,28 @@ export class LocalQueueDb {
       const parsed = QueueItemReportSchema.safeParse(candidate);
       if (!parsed.success) continue;
       const report = parsed.data;
-      if (replacesItemId) {
-        report.replacesItemId = replacesItemId;
-        replacementsToMark.push(item.id);
-      }
-      reports.push(report);
+      if (replacesItemId) report.replacesItemId = replacesItemId;
+      const permanentError =
+        item.status === 'error' && isPermanentQueueErrorCode(item.errorCode);
+      entries.push({
+        report,
+        itemId: item.id,
+        replacesItemId,
+        priority: permanentError ? 0 : replacesItemId ? 1 : 2,
+        index,
+      });
     }
-    return { items: reports, replacementsToMark };
+    // El reporte de inventario tiene tope de 500; se priorizan los errores
+    // permanentes (para que puedan descartarse) y los reemplazos auditables.
+    const selected = entries
+      .sort((a, b) => a.priority - b.priority || a.index - b.index)
+      .slice(0, QUEUE_REPORT_MAX_ITEMS);
+    return {
+      items: selected.map((entry) => entry.report),
+      replacementsToMark: selected
+        .filter((entry) => entry.replacesItemId !== null)
+        .map((entry) => entry.itemId),
+    };
   }
 
   async markQueueItemReplacementsReported(itemIds: string[]): Promise<void> {

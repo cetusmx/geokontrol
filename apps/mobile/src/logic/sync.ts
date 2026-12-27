@@ -136,6 +136,15 @@ export async function saveCapturedDeliveryLocally(
       }
       savedIds.push(event.id);
     }
+    for (const event of bundle.events) {
+      await db.linkReplacementForDiscard({
+        replacementItemId: event.id,
+        kind: 'delivery_event',
+        now: new Date(event.occurredAt),
+        tripId: event.tripId,
+        orderId: event.orderId,
+      });
+    }
     return { saved: true, reason: 'ok', storage: await db.getStorageUsage() };
   } catch (error) {
     for (const savedId of savedIds) {
@@ -273,8 +282,16 @@ async function reportQueueStatusSafely(
   try {
     const counts = await db.getQueueCounts();
     const report = await db.buildQueueItemReports();
-    await api.reportQueueStatus(token, buildQueueSnapshot(counts, report.items));
-    await db.markQueueItemReplacementsReported(report.replacementsToMark);
+    const response = await api.reportQueueStatus(
+      token,
+      buildQueueSnapshot(counts, report.items),
+    );
+    const rejected = new Set(
+      (response.queueReport?.rejected ?? []).map((entry) => entry.itemId.toLowerCase()),
+    );
+    await db.markQueueItemReplacementsReported(
+      report.replacementsToMark.filter((id) => !rejected.has(id.toLowerCase())),
+    );
   } catch {
     // El reporte es de cortesía; un fallo de red no revierte lo sincronizado.
   }
@@ -367,6 +384,18 @@ export async function syncDeliveryQueue(
   const outcome = { ...empty };
   let pendingAcksRemoved = 0;
   const deliveredInstructions: DeliveredDiscardInstruction[] = [];
+  let deliveredApplied = false;
+  const applyDeliveredInstructions = async (): Promise<void> => {
+    if (deliveredApplied || deliveredInstructions.length === 0) return;
+    deliveredApplied = true;
+    const applied = await deps.db.applyDiscardInstructions(deliveredInstructions, nowFn());
+    outcome.discardResults.push(...applied);
+    for (const result of applied) {
+      if (result.warning) {
+        outcome.errorMessage = outcome.errorMessage ?? result.warning;
+      }
+    }
+  };
 
   while (true) {
     const deviceNowIso = nowFn().toISOString();
@@ -635,6 +664,7 @@ export async function syncDeliveryQueue(
         outcome.attempted += selectedTotal;
         outcome.offline = true;
         outcome.transientFailure = true;
+        await applyDeliveredInstructions();
         outcome.pending = (await deps.db.getQueueCounts()).total;
         outcome.remainingEligible = await countRemainingEligible();
         return outcome;
@@ -642,6 +672,7 @@ export async function syncDeliveryQueue(
       if (error instanceof MobileApiError) {
         if (error.code === 'MOBILE_DEVICE_REVOKED') {
           outcome.attempted += selectedTotal;
+          await applyDeliveredInstructions();
           outcome.pending = (await deps.db.getQueueCounts()).total;
           outcome.remainingEligible = await countRemainingEligible();
           outcome.revoked = true;
@@ -650,6 +681,7 @@ export async function syncDeliveryQueue(
         }
         if (error.code === 'APP_UPDATE_REQUIRED' || error.status === 426) {
           outcome.attempted += selectedTotal;
+          await applyDeliveredInstructions();
           outcome.pending = (await deps.db.getQueueCounts()).total;
           outcome.remainingEligible = await countRemainingEligible();
           outcome.updateRequired = updateRequiredFromError(error);
@@ -665,11 +697,26 @@ export async function syncDeliveryQueue(
             await deps.db.recordQueueItemAttempt(entry.item.id, deviceNowIso);
           }
           outcome.attempted += selectedTotal;
+          await applyDeliveredInstructions();
           outcome.pending = (await deps.db.getQueueCounts()).total;
           outcome.remainingEligible = await countRemainingEligible();
           outcome.errorMessage = error.message;
           outcome.transientFailure = true;
           return outcome;
+        }
+        const fieldKeys = Object.keys(error.fields ?? {});
+        if (
+          error.status === 400 &&
+          error.code === 'VALIDATION_ERROR' &&
+          fieldKeys.some((key) => key.startsWith('discardAcks'))
+        ) {
+          // El servidor rechazó el lote por un acuse malformado: no procesó
+          // los elementos, así que se conservan pendientes y el acuse local.
+          outcome.attempted += selectedTotal;
+          outcome.pending = (await deps.db.getQueueCounts()).total;
+          outcome.remainingEligible = await countRemainingEligible();
+          outcome.errorMessage = error.message;
+          break;
         }
         // Error de dominio del lote (validación/conflicto): es permanente para
         // los elementos enviados; se conservan en cola como error con motivo.
@@ -711,8 +758,16 @@ export async function syncDeliveryQueue(
     outcome.batches += 1;
     outcome.attempted += selectedTotal;
     outcome.response = response;
+    const rejectedReplacements = new Set(
+      (response.queueReport?.rejected ?? []).map((entry) => entry.itemId.toLowerCase()),
+    );
     if (replacementsToMark.length > 0) {
-      await deps.db.markQueueItemReplacementsReported(replacementsToMark);
+      await deps.db.markQueueItemReplacementsReported(
+        replacementsToMark.filter((id) => !rejectedReplacements.has(id.toLowerCase())),
+      );
+    }
+    for (const rejection of response.queueReport?.rejected ?? []) {
+      outcome.errorMessage = outcome.errorMessage ?? rejection.message;
     }
     for (const instruction of response.pendingDiscardInstructions ?? []) {
       deliveredInstructions.push(instruction);
@@ -841,15 +896,7 @@ export async function syncDeliveryQueue(
     if (progressed === 0) break;
   }
 
-  if (deliveredInstructions.length > 0) {
-    const applied = await deps.db.applyDiscardInstructions(deliveredInstructions, nowFn());
-    outcome.discardResults.push(...applied);
-    for (const result of applied) {
-      if (result.warning) {
-        outcome.errorMessage = outcome.errorMessage ?? result.warning;
-      }
-    }
-  }
+  await applyDeliveredInstructions();
 
   outcome.pending = (await deps.db.getQueueCounts()).total;
   outcome.remainingEligible = await countRemainingEligible();

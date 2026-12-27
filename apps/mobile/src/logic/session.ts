@@ -116,8 +116,16 @@ export async function reportQueueIfPossible(
   const counts = await deps.db.getQueueCounts();
   const report = await deps.db.buildQueueItemReports();
   try {
-    await deps.api.reportQueueStatus(token, buildQueueSnapshot(counts, report.items));
-    await deps.db.markQueueItemReplacementsReported(report.replacementsToMark);
+    const response = await deps.api.reportQueueStatus(
+      token,
+      buildQueueSnapshot(counts, report.items),
+    );
+    const rejected = new Set(
+      (response.queueReport?.rejected ?? []).map((entry) => entry.itemId.toLowerCase()),
+    );
+    await deps.db.markQueueItemReplacementsReported(
+      report.replacementsToMark.filter((id) => !rejected.has(id.toLowerCase())),
+    );
   } catch {
     // El reporte es de cortesía; no debe tumbar la pantalla sin conexión.
   }

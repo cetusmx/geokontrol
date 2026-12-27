@@ -179,14 +179,31 @@ async function validateAndAuditReplacement(
     return 'El reemplazo no corresponde a un descarte explícito aplicado válido.';
   }
 
-  const existing = await client.query(
-    `SELECT 1
+  const existing = await client.query<{
+    instruction_id: string;
+    original_item_id: string;
+    original_item_kind: string;
+    replacement_item_id: string;
+    replacement_item_kind: string;
+  }>(
+    `SELECT instruction_id, original_item_id, original_item_kind,
+            replacement_item_id, replacement_item_kind
        FROM mobile_discard_replacements
-      WHERE instruction_id = $1 OR replacement_item_id = $2
-      LIMIT 1`,
+      WHERE instruction_id = $1 OR replacement_item_id = $2`,
     [instruction.id, replacementItemId],
   );
-  if ((existing.rowCount ?? 0) > 0) {
+  if (existing.rows.length > 0) {
+    const sameAudit =
+      existing.rows.length === 1 &&
+      existing.rows[0]!.instruction_id === instruction.id &&
+      existing.rows[0]!.original_item_id === instruction.item_id &&
+      existing.rows[0]!.original_item_kind === instruction.item_kind &&
+      existing.rows[0]!.replacement_item_id === replacementItemId &&
+      existing.rows[0]!.replacement_item_kind === replacementKind;
+    if (sameAudit) {
+      // Reintento idempotente del mismo reemplazo ya auditado.
+      return null;
+    }
     return 'La instrucción ya tiene reemplazo auditado o el UUID de reemplazo ya fue usado.';
   }
 

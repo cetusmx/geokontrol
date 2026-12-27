@@ -114,6 +114,8 @@ export async function enqueueCloseSignalLocally(
       replacementItemId: id,
       kind: 'close_signal',
       now: input.now,
+      tripId: input.tripId,
+      orderId: null,
     });
     return { saved: true, id, duplicate: false };
   });

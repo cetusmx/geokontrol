@@ -5,6 +5,7 @@ import {
   type DiscardAckResult,
   type EventSyncResult,
   type PointSyncResult,
+  type QueueReportResult,
   type SyncRequestEnvelope,
   type SyncResponse,
   type TripState,
@@ -68,10 +69,12 @@ export async function processSyncRequest(params: ProcessSyncParams): Promise<Syn
   const closeSignalSlots = parseCloseSignalSlots(body.closeSignals);
   const discardAckSlots = parseDiscardAckSlots(body.discardAcks);
 
-  // El contacto, el último conteo conocido y el inventario reportado se
-  // registran en una sola transacción al recibir el lote; `last_sync_at` solo
-  // se mueve cuando el lote termina de procesarse.
-  const queueReport = await withTransaction(pool, async (client) => {
+  // El contacto y el último conteo conocido se registran al recibir el lote;
+  // `last_sync_at` solo se mueve cuando el lote termina de procesarse. El
+  // inventario reportado se reemplaza después de procesar los acuses para que
+  // un reemplazo que llega junto con el acuse de su descarte vea la
+  // instrucción ya aplicada en la misma sincronización.
+  await withTransaction(pool, async (client) => {
     await client.query(
       `UPDATE mobile_devices
           SET last_queue_count = $2,
@@ -101,11 +104,6 @@ export async function processSyncRequest(params: ProcessSyncParams): Promise<Syn
         app.appBuild,
       ],
     );
-    return recordQueueReport(client, {
-      deviceId: device.id,
-      items: body.queue.items,
-      now: clock.serverNow,
-    });
   });
 
   const eventResults: EventSyncResult[] = [];
@@ -245,6 +243,14 @@ export async function processSyncRequest(params: ProcessSyncParams): Promise<Syn
       throw error;
     }
   }
+
+  const queueReport: QueueReportResult = await withTransaction(pool, (client) =>
+    recordQueueReport(client, {
+      deviceId: device.id,
+      items: body.queue.items,
+      now: clock.serverNow,
+    }),
+  );
 
   await pool.query(
     `UPDATE mobile_devices
