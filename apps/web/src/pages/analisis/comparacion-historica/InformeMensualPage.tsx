@@ -608,6 +608,19 @@ export function ComparacionHistoricaInformePage() {
                 Ningún viaje tiene fecha operativa en ese mes (America/Mexico_City). Elige otro
                 mes.
               </p>
+              {fleetReport.outOfPeriod.count > 0 ? (
+                <p className="mt-1 text-[12.5px]">
+                  {fleetReport.outOfPeriod.count} viajes fuera de periodo se cuentan aparte.{' '}
+                  <Link
+                    to={`/analisis/comparacion-historica/no-comparables?mes=${encodeURIComponent(
+                      fleetReport.month,
+                    )}&motivo=fuera_de_periodo`}
+                    className="gk-focus font-semibold text-[var(--primary)]"
+                  >
+                    Ver viajes fuera de periodo
+                  </Link>
+                </p>
+              ) : null}
               <button
                 type="button"
                 onClick={() => mesInputRef.current?.focus()}

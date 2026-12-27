@@ -13,6 +13,7 @@ import {
   buildUnitComparisons,
   buildUnitTrackerCoverage,
   classifyMonthlyTrip,
+  formatSignedDecimal,
   lastDayOfMonth,
   monthBoundsLocal,
   previousMonth,
@@ -406,6 +407,18 @@ describe('E06 monthly aggregation', () => {
     expect(noReference.consumption.deviationPct).toBeNull();
     expect(noReference.reference.source).toBe('ninguna');
 
+    const unitSnapshot = unitAggregate({
+      unit: { fuelReferenceL100km: '8.10' },
+      pieces: [piece({ referenceL100km: null, comparisonEvaluatedAt: null })],
+    });
+    expect(unitSnapshot.reference).toMatchObject({
+      source: 'units_snapshot',
+      referenceL100km: '8.10',
+      hasReference: true,
+    });
+    expect(unitSnapshot.comparabilityState).toBe('comparable');
+    expect(unitSnapshot.consumption.deviationPct).toBe('-7.41');
+
     const noData = unitAggregate({ trips: [], pieces: [] });
     expect(noData.comparabilityState).toBe('sin_datos_suficientes');
     expect(noData.consumption.consumptionL100km).toBeNull();
@@ -456,6 +469,35 @@ describe('E06 monthly aggregation', () => {
     expect(result.arrival.complete).toBe(false);
     expect(result.arrival.comparable).toBe(false);
     expect(result.arrival.reasons.some((r) => r.code === 'arribo_incompleto')).toBe(true);
+  });
+
+  it('rounds signed half boundaries deterministically and keeps load-only arrival incomplete', () => {
+    expect(formatSignedDecimal(1.005, 2)).toBe('+1.01');
+    expect(formatSignedDecimal(-1.005, 2)).toBe('-1.01');
+    expect(formatSignedDecimal(0, 2)).toBe('0.00');
+    const loadOnly = unitAggregate({
+      trips: [
+        aggTrip({
+          isLoadOnly: true,
+          metrics: metrics({
+            arrival: {
+              measuredStops: 0,
+              totalStops: 0,
+              measuredOrders: 0,
+              totalOrders: 0,
+              arrivalDiffSecondsTotal: null,
+              arrivalDiffMinutesTotal: null,
+              complete: true,
+            },
+          }),
+        }),
+      ],
+      pieces: [piece()],
+    });
+    expect(loadOnly.arrival.measuredStops).toBe(0);
+    expect(loadOnly.arrival.complete).toBe(false);
+    expect(loadOnly.arrival.comparable).toBe(false);
+    expect(loadOnly.arrival.reasons.some((r) => r.code === 'sin_paradas_de_entrega')).toBe(true);
   });
 
   it('computes fleet context only as context and coverage by reason', () => {

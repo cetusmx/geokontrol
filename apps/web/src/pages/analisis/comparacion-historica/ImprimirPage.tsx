@@ -1,10 +1,12 @@
 import { useEffect, useRef, useState } from 'react';
+import { flushSync } from 'react-dom';
 import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import type {
   ExportAuditEvent,
   MonthlyReportView,
   MonthlyUnitView,
   NonComparableListResponse,
+  NonComparableTripRow,
 } from '@geokontrol/core';
 import { useAuth } from '../../../auth/AuthContext.js';
 import { ApiError, api } from '../../../lib/api.js';
@@ -24,6 +26,7 @@ export function ComparacionHistoricaImprimirPage() {
   const [nonComparables, setNonComparables] = useState<NonComparableListResponse | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  const [listError, setListError] = useState(false);
   const [audit, setAudit] = useState<ExportAuditEvent | null>(null);
   const [auditError, setAuditError] = useState<string | null>(null);
   const [printing, setPrinting] = useState(false);
@@ -36,6 +39,7 @@ export function ComparacionHistoricaImprimirPage() {
     seqRef.current = seq;
     setLoading(true);
     setError(null);
+    setListError(false);
     setAudit(null);
     setAuditError(null);
     const load = async () => {
@@ -62,22 +66,39 @@ export function ComparacionHistoricaImprimirPage() {
           month = fleetResponse.filters.month;
         }
         let listResponse: NonComparableListResponse | null = null;
+        let listFailed = false;
         try {
-          listResponse = await api.listMonthlyNonComparables(
-            {
-              month,
-              unitId: unidadParam || undefined,
-              limit: 200,
-            },
-            { signal: controller.signal },
-          );
+          const allItems: NonComparableTripRow[] = [];
+          let first: NonComparableListResponse | null = null;
+          let cursor: string | undefined;
+          let pages = 0;
+          while (pages < 50) {
+            const page: NonComparableListResponse = await api.listMonthlyNonComparables(
+              {
+                month,
+                unitId: unidadParam || undefined,
+                limit: 200,
+                cursor,
+              },
+              { signal: controller.signal },
+            );
+            if (first === null) first = page;
+            allItems.push(...page.items);
+            if (page.nextCursor === null) break;
+            cursor = page.nextCursor;
+            pages += 1;
+          }
+          if (first !== null) {
+            listResponse = { ...first, items: allItems, nextCursor: null };
+          }
         } catch {
-          listResponse = null;
+          listFailed = true;
         }
         if (!active || seqRef.current !== seq) return;
         setView(fleetResponse);
         setUnitView(unitResponse);
         setNonComparables(listResponse);
+        setListError(listFailed);
         if (fleetResponse.period.status === 'en_conciliacion') {
           const params = new URLSearchParams();
           params.set('mes', month ?? '');
@@ -137,7 +158,11 @@ export function ComparacionHistoricaImprimirPage() {
         month: meta.month,
         unitId: unidadParam || null,
       });
-      setAudit(event);
+      try {
+        flushSync(() => setAudit(event));
+      } catch {
+        setAudit(event);
+      }
       try {
         if (typeof window !== 'undefined' && typeof window.print === 'function') {
           window.print();
@@ -240,6 +265,7 @@ export function ComparacionHistoricaImprimirPage() {
           fleetReport={fleetReport}
           unitReport={unitReport}
           nonComparables={nonComparables?.items ?? []}
+          nonComparablesError={listError}
           audit={auditInfo}
         />
       ) : null}

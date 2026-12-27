@@ -281,6 +281,7 @@ export async function buildMonthlyReport(
          LEFT JOIN fuel_segment_comparisons sc
            ON sc.segment_id = s.id AND sc.is_current
         WHERE st.trip_id = ANY($1::uuid[])
+          AND st.attribution_kind = 'reparto_del_tramo'
         ORDER BY s.opened_at ASC, st.id ASC`,
       [inPeriodTripIds],
     );

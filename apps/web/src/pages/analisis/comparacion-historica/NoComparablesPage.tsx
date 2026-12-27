@@ -73,6 +73,9 @@ export function ComparacionHistoricaNoComparablesPage() {
     setLoading(true);
     setError(null);
     setNotClosed(false);
+    setResponse(null);
+    setReport(null);
+    setItems([]);
     setNextCursor(null);
     const load = async () => {
       try {
@@ -155,6 +158,7 @@ export function ComparacionHistoricaNoComparablesPage() {
 
   const loadMore = async () => {
     if (!nextCursor || !response) return;
+    const seq = seqRef.current;
     setLoadingMore(true);
     try {
       const res = await api.listMonthlyNonComparables({
@@ -164,12 +168,15 @@ export function ComparacionHistoricaNoComparablesPage() {
         limit: 50,
         cursor: nextCursor,
       });
+      if (seqRef.current !== seq) return;
       setItems((previous) => [...previous, ...res.items]);
       setNextCursor(res.nextCursor);
     } catch {
-      setError('No se pudieron cargar más viajes no comparables.');
+      if (seqRef.current === seq) {
+        setError('No se pudieron cargar más viajes no comparables.');
+      }
     } finally {
-      setLoadingMore(false);
+      if (seqRef.current === seq) setLoadingMore(false);
     }
   };
 

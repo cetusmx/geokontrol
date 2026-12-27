@@ -435,10 +435,12 @@ export function ConsumptionBlockView({
   block,
   state,
   month,
+  referenceKmPerL,
 }: {
   block: MonthlyConsumptionBlock;
   state: MonthlyUnitComparabilityState;
   month: string;
+  referenceKmPerL: string | null;
 }) {
   const raw = state === 'muestra_insuficiente';
   return (
@@ -465,7 +467,9 @@ export function ConsumptionBlockView({
           </div>
           {block.comparable && block.deviationPct !== null ? (
             <>
-              <div className="tnum text-[14px] font-bold">{formatKmPerL(block.consumptionKmPerL)}</div>
+              <div className="tnum text-[14px] font-bold">
+                {formatKmPerL(referenceKmPerL)}
+              </div>
               <div className="tnum text-[12px]">
                 {formatSignedPct(block.deviationPct)} ·{' '}
                 {directionPhrase(block.deviationDirection)}
@@ -511,11 +515,12 @@ export function DeviationBlockView({
 }: {
   block: MonthlyDeviationBlock;
 }) {
+  const hasData = block.complete && block.measuredTrips > 0;
   return (
     <section className="rounded-[12px] border border-[var(--border)] bg-[var(--card)] p-3.5">
       <h3 className="m-0 text-[15px] font-bold">Desvío geométrico sostenido</h3>
       <div className="mt-1 flex flex-wrap items-center gap-2">
-        {block.complete ? (
+        {hasData ? (
           block.sustainedExitsTotal > 0 ? (
             <Pill variant="danger">Desvío sostenido</Pill>
           ) : (
@@ -525,9 +530,9 @@ export function DeviationBlockView({
           <Pill variant="warn">incompleto</Pill>
         )}
         <span className="tnum text-[12.5px]">
-          {block.sustainedExitsTotal} salidas ·{' '}
-          {(block.distanceOutsideMTotal / 1000).toFixed(1)} km ·{' '}
-          {block.timeOutsideMinutesTotal} min
+          {hasData
+            ? `${block.sustainedExitsTotal} salidas · ${(block.distanceOutsideMTotal / 1000).toFixed(1)} km · ${block.timeOutsideMinutesTotal} min`
+            : '—'}
         </span>
       </div>
       <p className="mt-1 text-[11.5px] text-[var(--ink-muted)]">
@@ -556,17 +561,19 @@ export function ExpectedTimeBlockView({
 }: {
   block: MonthlyExpectedTimeBlock;
 }) {
+  const hasData = block.complete && block.measuredTrips > 0;
   return (
     <section className="rounded-[12px] border border-[var(--border)] bg-[var(--card)] p-3.5">
       <h3 className="m-0 text-[15px] font-bold">Diferencia esperada de tiempo</h3>
       <div className="mt-1 tnum text-[16px] font-bold">
-        Promedio por viaje{' '}
-        {block.averageDiffMinutes >= 0 ? '+' : ''}
-        {block.averageDiffMinutes} min
+        {hasData
+          ? `Promedio por viaje ${block.averageDiffMinutes >= 0 ? '+' : ''}${block.averageDiffMinutes} min`
+          : '—'}
       </div>
       <div className="tnum text-[12.5px] text-[var(--ink-muted)]">
-        Total del periodo {block.totalDiffMinutes >= 0 ? '+' : ''}
-        {block.totalDiffMinutes} min sobre {block.measuredTrips} viajes comparables
+        {hasData
+          ? `Total del periodo ${block.totalDiffMinutes >= 0 ? '+' : ''}${block.totalDiffMinutes} min sobre ${block.measuredTrips} viajes comparables`
+          : 'Sin viajes comparables con tiempo completo.'}
       </div>
       <p className="mt-1 text-[11.5px] text-[var(--ink-muted)]">
         Diferencia esperada de tiempo: compara lo real contra el plan; el sistema no mide
@@ -593,17 +600,22 @@ export function ArrivalBlockView({
 }: {
   block: MonthlyArrivalBlock;
 }) {
+  const hasStops = block.measuredStops > 0;
   return (
     <section className="rounded-[12px] border border-[var(--border)] bg-[var(--card)] p-3.5">
       <h3 className="m-0 text-[15px] font-bold">Arribo por parada o pedido</h3>
       <div className="mt-1 tnum text-[16px] font-bold">
         Promedio{' '}
-        {block.averageArrivalDiffMinutes === null
+        {!hasStops || block.averageArrivalDiffMinutes === null
           ? '—'
           : `${block.averageArrivalDiffMinutes >= 0 ? '+' : ''}${block.averageArrivalDiffMinutes} min`}
       </div>
       <div className="tnum text-[12.5px] text-[var(--ink-muted)]">
-        {block.measuredStops} paradas medidas de {block.totalStops}
+        {hasStops
+          ? `${block.measuredStops} paradas medidas de ${block.totalStops}`
+          : block.reasons.some((reason) => reason.code === 'sin_paradas_de_entrega')
+            ? 'Sin paradas de entrega'
+            : 'Sin paradas medidas en el periodo.'}
       </div>
       <p className="mt-1 text-[11.5px] text-[var(--ink-muted)]">
         Diferencia firmada de arribo (ETA contra arribo de geocerca de E05); positiva = arribo
@@ -869,37 +881,39 @@ export function FleetTable({
                     )}
                   </td>
                   <td className="px-2 py-2">
-                    {unit.comparabilityState === 'sin_datos_suficientes' ? (
-                      '—'
-                    ) : unit.deviation.complete ? (
-                      unit.deviation.sustainedExitsTotal > 0 ? (
-                        <>
-                          <Pill variant="danger">Desvío sostenido</Pill>
-                          <span className="block tnum text-[11.5px]">
-                            {unit.deviation.sustainedExitsTotal} salida ·{' '}
-                            {(unit.deviation.distanceOutsideMTotal / 1000).toFixed(1)} km ·{' '}
-                            {unit.deviation.timeOutsideMinutesTotal} min
-                          </span>
-                        </>
-                      ) : (
-                        <>
-                          <Pill variant="ok">Sin desvío sostenido</Pill>
-                          <span className="block tnum text-[11.5px] text-[var(--ink-muted)]">
-                            0 salidas · 0.0 km · 0 min
-                          </span>
-                        </>
-                      )
-                    ) : (
-                      <>
-                        <Pill variant="warn">incompleto</Pill>
-                        <span className="block text-[11px] text-[var(--ink-muted)]">
-                          {unit.deviation.reasons[0]?.code ?? 'desvio_incompleto'}
-                        </span>
-                      </>
-                    )}
+                    {unit.comparabilityState === 'sin_datos_suficientes'
+                      ? '—'
+                      : unit.deviation.complete && unit.deviation.measuredTrips > 0
+                        ? unit.deviation.sustainedExitsTotal > 0
+                          ? (
+                            <>
+                              <Pill variant="danger">Desvío sostenido</Pill>
+                              <span className="block tnum text-[11.5px]">
+                                {unit.deviation.sustainedExitsTotal} salida ·{' '}
+                                {(unit.deviation.distanceOutsideMTotal / 1000).toFixed(1)} km ·{' '}
+                                {unit.deviation.timeOutsideMinutesTotal} min
+                              </span>
+                            </>
+                          )
+                          : (
+                            <>
+                              <Pill variant="ok">Sin desvío sostenido</Pill>
+                              <span className="block tnum text-[11.5px] text-[var(--ink-muted)]">
+                                0 salidas · 0.0 km · 0 min
+                              </span>
+                            </>
+                          )
+                        : (
+                          <>
+                            <Pill variant="warn">incompleto</Pill>
+                            <span className="block text-[11px] text-[var(--ink-muted)]">
+                              {unit.deviation.reasons[0]?.code ?? 'desvio_incompleto'}
+                            </span>
+                          </>
+                        )}
                   </td>
                   <td className="px-2 py-2 tnum">
-                    {unit.expectedTime.complete ? (
+                    {unit.expectedTime.complete && unit.expectedTime.measuredTrips > 0 ? (
                       <>
                         <span className="font-semibold">
                           {unit.expectedTime.averageDiffMinutes >= 0 ? '+' : ''}
@@ -1001,6 +1015,7 @@ export function UnitDetailBlocks({
         block={unitReport.consumption}
         state={unitReport.comparabilityState}
         month={month}
+        referenceKmPerL={unitReport.referenceKmPerL}
       />
       <DeviationBlockView block={unitReport.deviation} />
       <ExpectedTimeBlockView block={unitReport.expectedTime} />
@@ -1228,16 +1243,19 @@ export function PrintDocument({
   fleetReport,
   unitReport,
   nonComparables,
+  nonComparablesError,
   audit,
 }: {
   meta: MonthlyPeriodMeta;
   fleetReport: MonthlyFleetReport | null;
   unitReport: MonthlyUnitReport | null;
   nonComparables: NonComparableTripRow[];
+  nonComparablesError?: boolean;
   audit: { actorName: string; exportedAt: string; scope: string; unitCode: string | null } | null;
 }) {
   if (!fleetReport) return null;
   const selectedUnit = unitReport;
+  const annexNumber = selectedUnit ? 5 : 4;
   const outOfPeriodCount = fleetReport.outOfPeriod.count;
   return (
     <article className="mx-auto max-w-[1100px] rounded-[12px] border border-[var(--border)] bg-white p-5 text-[12px] text-black">
@@ -1382,14 +1400,19 @@ export function PrintDocument({
 
       <section className="mt-3">
         <h2 className="text-[14px] font-bold">
-          4. Anexo — Viajes no comparables ({nonComparables.length}
+          {annexNumber}. Anexo — Viajes no comparables ({nonComparables.length}
           {outOfPeriodCount > 0 ? `, incluye ${outOfPeriodCount} fuera de periodo` : ''})
         </h2>
-        {nonComparables.length === 0 ? (
+        {nonComparablesError === true ? (
+          <p role="alert">
+            No se pudo cargar el anexo de viajes no comparables; el documento no afirma que no
+            existan.
+          </p>
+        ) : nonComparables.length === 0 ? (
           <p>Sin viajes no comparables.</p>
         ) : (
           <ul>
-            {nonComparables.slice(0, 200).map((trip) => (
+            {nonComparables.map((trip) => (
               <li key={trip.tripId}>
                 {tripFolio(trip.tripNumber)} · {trip.unitCode} ·{' '}
                 {TRIP_LABEL_DISPLAY[trip.label] ?? trip.label} ·{' '}
@@ -1399,7 +1422,9 @@ export function PrintDocument({
             ))}
           </ul>
         )}
-        <IncompleteSegmentsList segments={fleetReport.incompleteSegments} />
+        {selectedUnit ? null : (
+          <IncompleteSegmentsList segments={fleetReport.incompleteSegments} />
+        )}
       </section>
 
       <footer className="mt-4 border-t border-[var(--border)] pt-2 text-[10.5px] text-gray-600">

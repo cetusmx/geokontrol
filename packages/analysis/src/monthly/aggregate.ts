@@ -130,7 +130,8 @@ function isoOrNull(value: Date | string | null | undefined): string | null {
 export function roundSignedValue(value: number, decimals: number): number {
   if (!Number.isFinite(value)) return 0;
   const scale = 10 ** decimals;
-  const rounded = Math.floor(Math.abs(value) * scale + 0.5) / scale;
+  // El epsilon neutraliza el error binario en fronteras como 1.005 * 100.
+  const rounded = Math.floor(Math.abs(value) * scale + 0.5 + 1e-9) / scale;
   return rounded === 0 ? 0 : (value < 0 ? -1 : 1) * rounded;
 }
 
@@ -415,6 +416,7 @@ function aggregateArrivalBlock(
       detail: 'Hay paradas sin arribo o sin ETA fuera del agregado.',
     });
   } else if (measuredStops === 0) {
+    complete = false;
     reasons.push({
       code: 'sin_paradas_de_entrega',
       detail: 'Los viajes comparables no tienen paradas de entrega medidas.',

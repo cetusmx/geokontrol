@@ -663,6 +663,15 @@ describe.skipIf(!TEST_DB_URL)(
       expect(basePrevious.statusCode).toBe(200);
       expect(basePrevious.json()).toMatchObject({ closed: 1, failed: 0 });
 
+      const baseReasons = await pool.query<{ month: string; close_reason: string }>(
+        `SELECT to_char(period_month, 'YYYY-MM') AS month, close_reason
+           FROM analysis_monthly_reports
+          WHERE period_month IN ($1::date, $2::date)`,
+        [`${previous}-01`, `${lastYear}-01`],
+      );
+      expect(baseReasons.rows).toHaveLength(2);
+      expect(baseReasons.rows.every((row) => row.close_reason === 'viajes_congelados')).toBe(true);
+
       // Lock de servidor ocupado: responde contadores en cero.
       const lockClient = await pool.connect();
       try {
@@ -710,13 +719,21 @@ describe.skipIf(!TEST_DB_URL)(
 
     it('enforces roles, month validation and en_conciliacion without figures', async () => {
       for (const cookie of [vendorCookie, adminCookie]) {
-        const denied = await app.inject({
-          method: 'GET',
-          url: `/api/v1/analysis/monthly?month=${month}`,
-          cookies: cookie,
-        });
-        expect(denied.statusCode).toBe(403);
-        expect(denied.json().code).toBe('FORBIDDEN');
+        for (const request of [
+          { method: 'GET' as const, url: `/api/v1/analysis/monthly?month=${month}` },
+          { method: 'GET' as const, url: `/api/v1/analysis/monthly/units/${u01}?month=${month}` },
+          { method: 'GET' as const, url: `/api/v1/analysis/monthly/non-comparables?month=${month}` },
+          { method: 'GET' as const, url: `/api/v1/analysis/monthly/export?month=${month}` },
+          {
+            method: 'POST' as const,
+            url: '/api/v1/analysis/monthly/print-audit',
+            payload: { month },
+          },
+        ]) {
+          const denied = await app.inject({ ...request, cookies: cookie });
+          expect(denied.statusCode).toBe(403);
+          expect(denied.json().code).toBe('FORBIDDEN');
+        }
       }
       const supervisorOk = await app.inject({
         method: 'GET',
@@ -838,6 +855,27 @@ describe.skipIf(!TEST_DB_URL)(
       expect(report.incompleteSegments).toHaveLength(1);
       expect(report.incompleteSegments[0]!.attributionKind).toBe('reparto_del_tramo');
       expect(report.incompleteSegments[0]!.reasonCodes).toContain('tramo_incompleto');
+    });
+
+    it('defaults to lastClosedMonth when month is omitted', async () => {
+      const fleet = await app.inject({
+        method: 'GET',
+        url: '/api/v1/analysis/monthly',
+        cookies: ownerCookie,
+      });
+      expect(fleet.statusCode).toBe(200);
+      const fleetBody = fleet.json() as MonthlyReportView;
+      expect(fleetBody.filters.month).toBe(month);
+      expect(fleetBody.period.status).toBe('cerrado');
+
+      const unit = await app.inject({
+        method: 'GET',
+        url: `/api/v1/analysis/monthly/units/${u01}`,
+        cookies: ownerCookie,
+      });
+      expect(unit.statusCode).toBe(200);
+      const unitBody = unit.json() as MonthlyUnitView;
+      expect(unitBody.filters.month).toBe(month);
     });
 
     it('serves unit detail with preserved reference, history, trips and atribution snapshot', async () => {
@@ -1058,6 +1096,45 @@ describe.skipIf(!TEST_DB_URL)(
       expect(vendorExport.statusCode).toBe(403);
     });
 
+    it('does not deliver CSV or print event when audit insertion fails', async () => {
+      await pool.query(
+        `CREATE OR REPLACE FUNCTION e06_test_fail_audit() RETURNS trigger AS $$
+         BEGIN
+           RAISE EXCEPTION 'e06 audit insert failure for test';
+         END;
+         $$ LANGUAGE plpgsql`,
+      );
+      await pool.query(
+        `CREATE TRIGGER e06_test_fail_audit_trigger
+           BEFORE INSERT ON analysis_export_audit_events
+           FOR EACH ROW EXECUTE FUNCTION e06_test_fail_audit()`,
+      );
+      try {
+        const csv = await app.inject({
+          method: 'GET',
+          url: `/api/v1/analysis/monthly/export?month=${month}`,
+          cookies: ownerCookie,
+        });
+        expect(csv.statusCode).toBe(500);
+        expect(csv.body).not.toContain('consumo_km_l');
+        expect(csv.headers['x-export-audit-id']).toBeUndefined();
+
+        const print = await app.inject({
+          method: 'POST',
+          url: '/api/v1/analysis/monthly/print-audit',
+          cookies: ownerCookie,
+          payload: { month },
+        });
+        expect(print.statusCode).toBe(500);
+        expect(print.json().code).toBe('INTERNAL_ERROR');
+      } finally {
+        await pool.query(
+          'DROP TRIGGER IF EXISTS e06_test_fail_audit_trigger ON analysis_export_audit_events',
+        );
+        await pool.query('DROP FUNCTION IF EXISTS e06_test_fail_audit()');
+      }
+    });
+
     it('rejects mutations on immutable report tables and audit events', async () => {
       await expect(
         pool.query(`UPDATE analysis_monthly_reports SET method_note = 'otro' WHERE period_month = $1::date`, [
@@ -1093,6 +1170,192 @@ describe.skipIf(!TEST_DB_URL)(
         unit_code: 'U-03',
         comparability_state: 'sin_datos_suficientes',
       });
+    });
+
+    it('closes an explicitly requested empty month with empty=true and catalog units', async () => {
+      const emptyMonth = addMonthsToMonth(month, -3);
+      const closed = await reconcile({ periodMonths: [emptyMonth] });
+      expect(closed.statusCode).toBe(200);
+      expect(closed.json()).toMatchObject({ closed: 1, failed: 0 });
+
+      const persisted = await pool.query<{ empty: boolean }>(
+        `SELECT empty FROM analysis_monthly_reports WHERE period_month = $1::date`,
+        [`${emptyMonth}-01`],
+      );
+      expect(persisted.rows[0]?.empty).toBe(true);
+
+      const view = await app.inject({
+        method: 'GET',
+        url: `/api/v1/analysis/monthly?month=${emptyMonth}`,
+        cookies: ownerCookie,
+      });
+      expect(view.statusCode).toBe(200);
+      const body = view.json() as MonthlyReportView;
+      expect(body.report?.empty).toBe(true);
+      expect(body.report?.coverage.totalTrips).toBe(0);
+      expect(body.report?.coverage.coverageRatio).toBeNull();
+      expect(body.report?.units).toHaveLength(4);
+      expect(
+        body.report?.units.every((unit) => unit.comparabilityState === 'sin_datos_suficientes'),
+      ).toBe(true);
+    });
+
+    it('auto-discovers a month with trips when periodMonths is omitted', async () => {
+      const autoMonth = addMonthsToMonth(month, -2);
+      await seedComparableTrip({
+        unitId: u01,
+        operationalDate: midDate(autoMonth, 10),
+        liters: '30.00',
+        costMxn: '600.00',
+        distanceM: 400_000,
+        reference: '8.10',
+      });
+      const first = await reconcile({ measureDecisions: true });
+      expect(first.statusCode).toBe(200);
+      expect(first.json()).toMatchObject({ closed: 1, failed: 0 });
+      const report = await pool.query<{ close_reason: string }>(
+        `SELECT close_reason FROM analysis_monthly_reports WHERE period_month = $1::date`,
+        [`${autoMonth}-01`],
+      );
+      expect(report.rows[0]?.close_reason).toBe('viajes_congelados');
+
+      const second = await reconcile({ measureDecisions: true });
+      expect(second.statusCode).toBe(200);
+      expect(second.json()).toMatchObject({ closed: 0, failed: 0 });
+    });
+
+    it('defers historical months with pending E08 summaries for up to 24 hours', async () => {
+      const deferMonth = addMonthsToMonth(month, -4);
+      const tripId = await insertTrip({
+        unitId: u01,
+        operationalDate: midDate(deferMonth, 10),
+        status: 'cerrado',
+        closedAt: atDay(deferMonth, 10, 20),
+      });
+      await insertVerdict(tripId, 'completo', { frozenAt: atDay(deferMonth, 11) });
+
+      const deferred = await reconcile({ periodMonths: [deferMonth] });
+      expect(deferred.statusCode).toBe(200);
+      expect(deferred.json()).toMatchObject({ closed: 0, failed: 0 });
+      const queue = await pool.query<{
+        status: string;
+        attempts: number;
+        last_error: string | null;
+        first_deferred_at: Date | null;
+      }>(
+        `SELECT status, attempts, last_error, first_deferred_at
+           FROM analysis_monthly_close_queue WHERE period_month = $1::date`,
+        [`${deferMonth}-01`],
+      );
+      expect(queue.rows[0]).toMatchObject({
+        status: 'pendiente',
+        attempts: 0,
+        last_error: 'espera_resumen_e08',
+      });
+      expect(queue.rows[0]?.first_deferred_at).not.toBeNull();
+      const noReport = await pool.query(
+        `SELECT 1 FROM analysis_monthly_reports WHERE period_month = $1::date`,
+        [`${deferMonth}-01`],
+      );
+      expect(noReport.rows).toHaveLength(0);
+
+      await pool.query(
+        `UPDATE analysis_monthly_close_queue
+            SET first_deferred_at = now() - interval '25 hours',
+                next_attempt_at = now() - interval '1 minute'
+          WHERE period_month = $1::date`,
+        [`${deferMonth}-01`],
+      );
+      const closed = await reconcile({ periodMonths: [deferMonth] });
+      expect(closed.statusCode).toBe(200);
+      expect(closed.json()).toMatchObject({ closed: 1, failed: 0 });
+      const report = await pool.query(
+        `SELECT 1 FROM analysis_monthly_reports WHERE period_month = $1::date`,
+        [`${deferMonth}-01`],
+      );
+      expect(report.rows).toHaveLength(1);
+    });
+
+    it('records queue attempts and 15/30 minute backoff when the builder fails', async () => {
+      const failMonth = addMonthsToMonth(month, -5);
+      await seedComparableTrip({
+        unitId: u01,
+        operationalDate: midDate(failMonth, 10),
+        liters: '30.00',
+        costMxn: '600.00',
+        distanceM: 400_000,
+        reference: '8.10',
+      });
+      await pool.query(
+        `CREATE OR REPLACE FUNCTION e06_test_fail_monthly_report() RETURNS trigger AS $$
+         BEGIN
+           RAISE EXCEPTION 'e06 monthly report insert failure for test';
+         END;
+         $$ LANGUAGE plpgsql`,
+      );
+      await pool.query(
+        `CREATE TRIGGER e06_test_fail_monthly_report_trigger
+           BEFORE INSERT ON analysis_monthly_reports
+           FOR EACH ROW EXECUTE FUNCTION e06_test_fail_monthly_report()`,
+      );
+      try {
+        const first = await reconcile({ periodMonths: [failMonth] });
+        expect(first.statusCode).toBe(200);
+        expect(first.json()).toMatchObject({ closed: 0, failed: 1 });
+        const queue1 = await pool.query<{
+          status: string;
+          attempts: number;
+          last_error: string | null;
+          next_attempt_at: Date;
+        }>(
+          `SELECT status, attempts, last_error, next_attempt_at
+             FROM analysis_monthly_close_queue WHERE period_month = $1::date`,
+          [`${failMonth}-01`],
+        );
+        expect(queue1.rows[0]).toMatchObject({ status: 'pendiente', attempts: 1 });
+        expect(queue1.rows[0]?.last_error).toContain('e06 monthly report insert failure');
+        const delta1 = new Date(queue1.rows[0]!.next_attempt_at).getTime() - Date.now();
+        expect(delta1).toBeGreaterThan(10 * 60_000);
+        expect(delta1).toBeLessThan(20 * 60_000);
+
+        await pool.query(
+          `UPDATE analysis_monthly_close_queue
+              SET next_attempt_at = now() - interval '1 minute'
+            WHERE period_month = $1::date`,
+          [`${failMonth}-01`],
+        );
+        const second = await reconcile({ periodMonths: [failMonth] });
+        expect(second.statusCode).toBe(200);
+        expect(second.json()).toMatchObject({ closed: 0, failed: 1 });
+        const queue2 = await pool.query<{ attempts: number; next_attempt_at: Date }>(
+          `SELECT attempts, next_attempt_at
+             FROM analysis_monthly_close_queue WHERE period_month = $1::date`,
+          [`${failMonth}-01`],
+        );
+        expect(queue2.rows[0]?.attempts).toBe(2);
+        const delta2 = new Date(queue2.rows[0]!.next_attempt_at).getTime() - Date.now();
+        expect(delta2).toBeGreaterThan(25 * 60_000);
+        expect(delta2).toBeLessThan(35 * 60_000);
+      } finally {
+        await pool.query(
+          'DROP TRIGGER IF EXISTS e06_test_fail_monthly_report_trigger ON analysis_monthly_reports',
+        );
+        await pool.query('DROP FUNCTION IF EXISTS e06_test_fail_monthly_report()');
+      }
+      await pool.query(
+        `UPDATE analysis_monthly_close_queue
+            SET next_attempt_at = now() - interval '1 minute'
+          WHERE period_month = $1::date`,
+        [`${failMonth}-01`],
+      );
+      const closed = await reconcile({ periodMonths: [failMonth] });
+      expect(closed.statusCode).toBe(200);
+      expect(closed.json()).toMatchObject({ closed: 1, failed: 0 });
+      const queueAfter = await pool.query(
+        `SELECT 1 FROM analysis_monthly_close_queue WHERE period_month = $1::date`,
+        [`${failMonth}-01`],
+      );
+      expect(queueAfter.rows).toHaveLength(0);
     });
   },
 );

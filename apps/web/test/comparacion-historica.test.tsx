@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { render, screen, waitFor } from '@testing-library/react';
+import { cleanup, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { createMemoryRouter, RouterProvider } from 'react-router-dom';
 import type {
@@ -696,12 +696,26 @@ beforeEach(() => {
 });
 
 describe('E06-S1 comparación histórica web', () => {
-  it('rechaza vendedor y administrador redirigiendo por rol', async () => {
+  it('rechaza vendedor y administrador redirigiendo por rol en las tres rutas', async () => {
     const vendor = renderAt('/analisis/comparacion-historica/informe', 'vendedor');
     await waitFor(() => {
       expect(vendor.router.state.location.pathname).toBe('/mostrador');
     });
     expect(screen.queryByText('Informe mensual')).not.toBeInTheDocument();
+    cleanup();
+
+    const admin = renderAt('/analisis/comparacion-historica/no-comparables?mes=2026-11', 'administrador');
+    await waitFor(() => {
+      expect(admin.router.state.location.pathname).toBe('/admin/cuentas');
+    });
+    expect(screen.queryByText('Viajes no comparables')).not.toBeInTheDocument();
+    cleanup();
+
+    const vendorPrint = renderAt('/analisis/comparacion-historica/imprimir?mes=2026-11', 'vendedor');
+    await waitFor(() => {
+      expect(vendorPrint.router.state.location.pathname).toBe('/mostrador');
+    });
+    expect(screen.queryByText(/Vista imprimible/)).not.toBeInTheDocument();
   });
 
   it('muestra flota cerrada con estados, referencia conservada, contexto y auditoría de exportación', async () => {

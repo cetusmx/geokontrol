@@ -9,12 +9,10 @@ import { periodMonthDate } from '@geokontrol/analysis';
 import { withTransaction } from '../../db.js';
 import {
   iso,
-  isoOrNull,
   loadReportRow,
   monthFromDate,
   periodNotClosedError,
   validateExplicitMonth,
-  validationError,
   type MonthlyReportRow,
 } from './shared.js';
 import {
@@ -89,7 +87,14 @@ const UNIT_TRIP_COLUMNS = [
 
 function csvEscape(value: string | number | boolean | null | undefined): string {
   if (value === null || value === undefined) return '';
-  const text = String(value);
+  let text = String(value);
+  // Evita inyección de fórmulas sin alterar decimales firmados (+3.18 / -7.41).
+  if (
+    /^[=@\t\r]/.test(text) ||
+    (/^[+-]/.test(text) && !/^[+-]\d/.test(text))
+  ) {
+    text = `'${text}`;
+  }
   if (/[",\r\n]/.test(text)) {
     return `"${text.replace(/"/g, '""')}"`;
   }
@@ -110,6 +115,32 @@ function fleetRowValues(
     summary.coverage.coverageRatio === null
       ? ''
       : (summary.coverage.coverageRatio * 100).toFixed(2);
+  const deviationHasData =
+    summary.deviation.complete && summary.deviation.measuredTrips > 0;
+  const deviationValues = deviationHasData
+    ? [
+        String(summary.deviation.sustainedExitsTotal),
+        String(summary.deviation.distanceOutsideMTotal),
+        String(summary.deviation.timeOutsideMinutesTotal),
+      ]
+    : ['', '', ''];
+  const expectedTimeHasData =
+    summary.expectedTime.complete && summary.expectedTime.measuredTrips > 0;
+  const expectedTimeValues = expectedTimeHasData
+    ? [
+        String(summary.expectedTime.totalDiffMinutes),
+        String(summary.expectedTime.averageDiffMinutes),
+      ]
+    : ['', ''];
+  const arrivalValues =
+    summary.arrival.measuredStops > 0
+      ? [
+          String(summary.arrival.measuredStops),
+          summary.arrival.averageArrivalDiffMinutes === null
+            ? ''
+            : String(summary.arrival.averageArrivalDiffMinutes),
+        ]
+      : ['', ''];
   return [
     month,
     generatedAt,
@@ -130,15 +161,13 @@ function fleetRowValues(
     summary.referenceKmPerL ?? '',
     summary.consumption.deviationPct ?? '',
     summary.consumption.deviationDirection ?? '',
-    String(summary.deviation.sustainedExitsTotal),
-    String(summary.deviation.distanceOutsideMTotal),
-    String(summary.deviation.timeOutsideMinutesTotal),
-    String(summary.expectedTime.totalDiffMinutes),
-    String(summary.expectedTime.averageDiffMinutes),
-    String(summary.arrival.measuredStops),
-    summary.arrival.averageArrivalDiffMinutes === null
-      ? ''
-      : String(summary.arrival.averageArrivalDiffMinutes),
+    deviationValues[0]!,
+    deviationValues[1]!,
+    deviationValues[2]!,
+    expectedTimeValues[0]!,
+    expectedTimeValues[1]!,
+    arrivalValues[0]!,
+    arrivalValues[1]!,
     summary.consumption.comparisons.previousMonth.status,
     summary.consumption.comparisons.previousMonth.deltaPct ?? '',
     summary.consumption.comparisons.sameMonthLastYear.status,
@@ -373,12 +402,3 @@ export async function createMonthlyPrintAudit(
   });
 }
 
-export function validatePrintAuditBody(body: {
-  month?: string;
-  unitId?: string | null;
-}): void {
-  if ((body.month ?? '').trim() === '') {
-    const message = 'El mes debe tener formato YYYY-MM.';
-    throw validationError({ month: [message] }, message);
-  }
-}

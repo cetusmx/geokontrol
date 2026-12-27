@@ -36,7 +36,9 @@ import {
   monthBoundsLocal,
   parseMonth,
   periodMonthDate,
+  previousMonth,
   retentionStartMonth,
+  sameMonthLastYear,
 } from '@geokontrol/analysis';
 
 export function iso(value: Date | string): string {
@@ -200,7 +202,16 @@ export async function resolveEffectiveMonth(
     const month = validateExplicitMonth(raw, options);
     return { month, lastClosedMonth };
   }
-  const month = lastClosedMonth ?? currentMonthLocal(options.now, options.timezone);
+  const current = currentMonthLocal(options.now, options.timezone);
+  const retentionStart = computeAnalysisRetention(
+    options.now,
+    options.timezone,
+    options.env ?? process.env,
+  ).startDate.slice(0, 7);
+  const month =
+    lastClosedMonth !== null && lastClosedMonth >= retentionStart
+      ? lastClosedMonth
+      : current;
   validateExplicitMonth(month, options);
   return { month, lastClosedMonth };
 }
@@ -270,7 +281,11 @@ export function buildPeriodMeta(options: {
   timezone: string;
 }): MonthlyPeriodMeta {
   const { month, report, settings, retention, lastClosedMonth, now, timezone } = options;
-  const bounds = monthBoundsLocal(month, timezone, settings.verdictReconciliationHours);
+  const effectiveTimezone = report?.timezone ?? timezone;
+  const effectiveHours = report
+    ? Number(report.reconciliation_hours)
+    : settings.verdictReconciliationHours;
+  const bounds = monthBoundsLocal(month, effectiveTimezone, effectiveHours);
   const status: MonthlyPeriodStatus = report ? 'cerrado' : 'en_conciliacion';
   const thresholds = report
     ? {
@@ -285,16 +300,14 @@ export function buildPeriodMeta(options: {
     month,
     periodStartDate: bounds.periodStartDate,
     periodEndDate: lastDayOfMonth(month),
-    timezone: report?.timezone ?? timezone,
+    timezone: effectiveTimezone,
     status,
     generatedAt: report ? iso(report.generated_at) : null,
     closedAt: report ? iso(report.closed_at) : null,
     closeReason: report ? report.close_reason : null,
     closeDeadlineAt: bounds.closeDeadlineAt.toISOString(),
     deadlinePassed: now.getTime() >= bounds.closeDeadlineAt.getTime(),
-    reconciliationHours: report
-      ? Number(report.reconciliation_hours)
-      : settings.verdictReconciliationHours,
+    reconciliationHours: effectiveHours,
     thresholds,
     retention,
     retentionStartMonth: retention.startDate.slice(0, 7),
@@ -618,9 +631,8 @@ function defaultComparisonBase(basisPeriod: string) {
 }
 
 function defaultConsumptionComparisons(month: string) {
-  const base = defaultComparisonBase(month);
-  const empty = {
-    ...base,
+  const make = (basisPeriod: string) => ({
+    ...defaultComparisonBase(basisPeriod),
     currentConsumptionL100km: null,
     currentConsumptionKmPerL: null,
     basisConsumptionL100km: null,
@@ -628,42 +640,58 @@ function defaultConsumptionComparisons(month: string) {
     deltaL100km: null,
     deltaPct: null,
     direction: null,
+  });
+  return {
+    previousMonth: make(previousMonth(month)),
+    sameMonthLastYear: make(sameMonthLastYear(month)),
   };
-  return { previousMonth: { ...empty }, sameMonthLastYear: { ...empty } };
 }
 
 function defaultDeviationComparisons(month: string) {
-  const base = defaultComparisonBase(month);
-  const zero = { sustainedExits: 0, distanceOutsideM: 0, timeOutsideMinutes: 0 };
-  const empty = { ...base, current: { ...zero }, basis: { ...zero }, delta: { ...zero } };
-  return { previousMonth: { ...empty }, sameMonthLastYear: { ...empty } };
+  const make = (basisPeriod: string) => {
+    const zero = { sustainedExits: 0, distanceOutsideM: 0, timeOutsideMinutes: 0 };
+    return {
+      ...defaultComparisonBase(basisPeriod),
+      current: { ...zero },
+      basis: { ...zero },
+      delta: { ...zero },
+    };
+  };
+  return {
+    previousMonth: make(previousMonth(month)),
+    sameMonthLastYear: make(sameMonthLastYear(month)),
+  };
 }
 
 function defaultTimeComparisons(month: string) {
-  const base = defaultComparisonBase(month);
-  const empty = {
-    ...base,
+  const make = (basisPeriod: string) => ({
+    ...defaultComparisonBase(basisPeriod),
     currentAverageDiffMinutes: null,
     basisAverageDiffMinutes: null,
     deltaAverageDiffMinutes: null,
     currentTotalDiffMinutes: null,
     basisTotalDiffMinutes: null,
     deltaTotalDiffMinutes: null,
+  });
+  return {
+    previousMonth: make(previousMonth(month)),
+    sameMonthLastYear: make(sameMonthLastYear(month)),
   };
-  return { previousMonth: { ...empty }, sameMonthLastYear: { ...empty } };
 }
 
 function defaultArrivalComparisons(month: string) {
-  const base = defaultComparisonBase(month);
-  const empty = {
-    ...base,
+  const make = (basisPeriod: string) => ({
+    ...defaultComparisonBase(basisPeriod),
     currentAverageArrivalDiffMinutes: null,
     basisAverageArrivalDiffMinutes: null,
     deltaAverageArrivalDiffMinutes: null,
     currentMeasuredStops: 0,
     basisMeasuredStops: 0,
+  });
+  return {
+    previousMonth: make(previousMonth(month)),
+    sameMonthLastYear: make(sameMonthLastYear(month)),
   };
-  return { previousMonth: { ...empty }, sameMonthLastYear: { ...empty } };
 }
 
 export function mapUnitReportRow(

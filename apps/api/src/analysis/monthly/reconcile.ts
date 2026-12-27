@@ -12,10 +12,8 @@ import {
   type ReconcileMonthlyResponse,
 } from '@geokontrol/core';
 import {
-  addMonthsToMonth,
   currentMonthLocal,
   monthBoundsLocal,
-  parseMonth,
   periodMonthDate,
   previousMonth,
   retentionStartMonth,
@@ -195,7 +193,11 @@ function hasPendingHistoricalSummary(
       const nextAt =
         fact.next_attempt_at === null ? null : new Date(fact.next_attempt_at).getTime();
       const attempts = Number(fact.attempts ?? 0);
-      if (nextAt === null || nextAt <= now.getTime() || attempts < 4) {
+      if (
+        nextAt === null ||
+        nextAt <= now.getTime() ||
+        attempts < ANALYSIS_MONTHLY_RETRY_MAX_ATTEMPTS
+      ) {
         return true;
       }
     }
