@@ -848,3 +848,408 @@ describe('E06-S1 comparación histórica web', () => {
     expect(screen.getAllByRole('link', { name: 'Abrir viaje' }).length).toBe(2);
   });
 });
+
+function completeUnitReport(overrides: Partial<MonthlyUnitReport> = {}): MonthlyUnitReport {
+  const base = unitReport();
+  const comparableBase = {
+    status: 'comparable' as const,
+    basisPeriod: '2026-10',
+    reason: null,
+    reasonDetail: null,
+  };
+  return {
+    ...base,
+    deviation: {
+      ...base.deviation,
+      complete: true,
+      comparable: true,
+      reasons: [],
+      comparisons: {
+        previousMonth: {
+          ...comparableBase,
+          current: { sustainedExits: 1, distanceOutsideM: 4800, timeOutsideMinutes: 12 },
+          basis: { sustainedExits: 0, distanceOutsideM: 0, timeOutsideMinutes: 0 },
+          delta: { sustainedExits: 1, distanceOutsideM: 4800, timeOutsideMinutes: 12 },
+        },
+        sameMonthLastYear: {
+          ...base.deviation.comparisons.sameMonthLastYear,
+          status: 'sin_comparacion',
+          reason: 'fuera_de_retencion',
+          reasonDetail: 'El mismo mes del año anterior está fuera de la retención de 3 años.',
+        },
+      },
+    },
+    expectedTime: {
+      ...base.expectedTime,
+      complete: true,
+      comparable: true,
+      reasons: [],
+      comparisons: {
+        previousMonth: {
+          ...comparableBase,
+          currentAverageDiffMinutes: 18,
+          basisAverageDiffMinutes: 12,
+          deltaAverageDiffMinutes: 6,
+          currentTotalDiffMinutes: 214,
+          basisTotalDiffMinutes: 132,
+          deltaTotalDiffMinutes: 82,
+        },
+        sameMonthLastYear: {
+          ...base.expectedTime.comparisons.sameMonthLastYear,
+          status: 'sin_comparacion',
+          reason: 'sin_informe',
+          reasonDetail: 'No hay informe cerrado para 2025-11.',
+        },
+      },
+    },
+    arrival: {
+      ...base.arrival,
+      measuredStops: 48,
+      measuredOrders: 60,
+      totalStops: 52,
+      excludedStops: 0,
+      arrivalDiffSecondsTotal: 20160,
+      arrivalDiffMinutesTotal: 336,
+      averageArrivalDiffMinutes: 7,
+      loadOnlyTrips: 1,
+      complete: true,
+      comparable: true,
+      reasons: [],
+      comparisons: {
+        previousMonth: {
+          ...comparableBase,
+          currentAverageArrivalDiffMinutes: 7,
+          basisAverageArrivalDiffMinutes: 5,
+          deltaAverageArrivalDiffMinutes: 2,
+          currentMeasuredStops: 48,
+          basisMeasuredStops: 40,
+        },
+        sameMonthLastYear: {
+          ...base.arrival.comparisons.sameMonthLastYear,
+          status: 'sin_comparacion',
+          reason: 'sin_informe',
+          reasonDetail: 'No hay informe cerrado para 2025-11.',
+        },
+      },
+    },
+    ...overrides,
+  };
+}
+
+describe('E06-S2 desvío, diferencia esperada y arribo web', () => {
+  it('muestra bloques separados, measuredOrders, solo carga y enlace exacto al viaje de origen', async () => {
+    const loadTrip = {
+      ...unitReport().trips[0]!,
+      tripId: '01950000-0000-7000-8000-000000000202',
+      tripNumber: 43,
+      isLoadOnly: true,
+      metrics: {
+        corridor: {
+          sustainedExits: 0,
+          distanceOutsideM: 0,
+          timeOutsideSeconds: 0,
+          timeOutsideMinutes: 0,
+          complete: true,
+        },
+        expectedTime: { totalDiffSeconds: -180, totalDiffMinutes: -3, complete: true },
+        arrival: {
+          measuredStops: 0,
+          totalStops: 0,
+          measuredOrders: 0,
+          totalOrders: 0,
+          arrivalDiffSecondsTotal: null,
+          arrivalDiffMinutesTotal: null,
+          complete: true,
+        },
+      },
+    };
+    const report = completeUnitReport({
+      unitId: UNIT_ID,
+      trips: [unitReport().trips[0]!, loadTrip],
+    });
+    const { calls } = renderAt(
+      `/analisis/comparacion-historica/informe?mes=2026-11&unidad=${UNIT_ID}`,
+      'supervisor',
+      {
+        unit: () =>
+          jsonResponse({
+            filters: { month: MONTH, unitId: UNIT_ID },
+            period: periodMeta('cerrado'),
+            unit: { id: UNIT_ID, code: 'U-01', plate: 'JHM-2481-A', isActive: true },
+            unitReport: report,
+            history: [],
+          } satisfies MonthlyUnitView),
+      },
+    );
+    expect((await screen.findAllByText('Desvío geométrico sostenido')).length).toBeGreaterThan(0);
+    expect(screen.getAllByText('Desvío sostenido').length).toBeGreaterThan(0);
+    expect(screen.getByText('Diferencia esperada de tiempo')).toBeInTheDocument();
+    expect(screen.getByText('Promedio por viaje +18 min')).toBeInTheDocument();
+    expect(screen.getAllByText(/no es un desvío/).length).toBeGreaterThan(0);
+    expect(screen.getAllByText('Arribo por parada o pedido').length).toBeGreaterThan(0);
+    expect(screen.getByText('Promedio +7 min')).toBeInTheDocument();
+    expect(
+      screen.getByText('48 paradas medidas de 52 · 60 pedidos medidos · 1 viajes de solo carga sin arribo'),
+    ).toBeInTheDocument();
+    expect(screen.getAllByText('solo carga').length).toBeGreaterThan(0);
+    expect(screen.getAllByText('Sin paradas de entrega').length).toBeGreaterThan(0);
+    expect(screen.getAllByText('Sin comparación interanual').length).toBeGreaterThan(0);
+    const links = screen.getAllByRole('link', { name: 'Abrir viaje' });
+    const hrefs = links.map((link) => link.getAttribute('href'));
+    expect(hrefs).toContain(
+      `/analisis/planeado-contra-real?modo=lista&unitId=${UNIT_ID}&from=2026-11-16&to=2026-11-16&trip=${TRIP_ID}`,
+    );
+    expect(calls.some((call) => call.url.includes('/analysis/trips'))).toBe(false);
+  });
+
+  it('marca desvío, diferencia esperada y arribo incompletos como no comparables con motivo', async () => {
+    const base = unitReport();
+    const report = completeUnitReport({
+      deviation: {
+        ...base.deviation,
+        measuredTrips: 0,
+        sustainedExitsTotal: 0,
+        distanceOutsideMTotal: 0,
+        timeOutsideMinutesTotal: 0,
+        complete: false,
+        comparable: false,
+        reasons: [{ code: 'desvio_incompleto', detail: null }],
+        comparisons: {
+          previousMonth: {
+            ...base.deviation.comparisons.previousMonth,
+            status: 'no_comparable',
+            reason: 'metrica_incompleta',
+            reasonDetail: 'Desvío incompleto en el periodo.',
+            delta: { sustainedExits: 0, distanceOutsideM: 0, timeOutsideMinutes: 0 },
+          },
+          sameMonthLastYear: base.deviation.comparisons.sameMonthLastYear,
+        },
+      },
+      expectedTime: {
+        ...base.expectedTime,
+        measuredTrips: 0,
+        totalDiffSeconds: 0,
+        totalDiffMinutes: 0,
+        averageDiffMinutes: 0,
+        complete: false,
+        comparable: false,
+        reasons: [{ code: 'tiempo_incompleto', detail: null }],
+        comparisons: {
+          previousMonth: {
+            ...base.expectedTime.comparisons.previousMonth,
+            status: 'no_comparable',
+            reason: 'metrica_incompleta',
+            reasonDetail: 'Tiempo incompleto en el periodo.',
+            deltaAverageDiffMinutes: null,
+            deltaTotalDiffMinutes: null,
+          },
+          sameMonthLastYear: base.expectedTime.comparisons.sameMonthLastYear,
+        },
+      },
+      arrival: {
+        ...base.arrival,
+        measuredStops: 48,
+        measuredOrders: 60,
+        totalStops: 52,
+        excludedStops: 4,
+        averageArrivalDiffMinutes: 7,
+        complete: false,
+        comparable: false,
+        reasons: [{ code: 'arribo_incompleto', detail: null }],
+        comparisons: {
+          previousMonth: {
+            ...base.arrival.comparisons.previousMonth,
+            status: 'no_comparable',
+            reason: 'metrica_incompleta',
+            reasonDetail: 'Arribo incompleto en el periodo.',
+            deltaAverageArrivalDiffMinutes: null,
+          },
+          sameMonthLastYear: base.arrival.comparisons.sameMonthLastYear,
+        },
+      },
+    });
+    renderAt(
+      `/analisis/comparacion-historica/informe?mes=2026-11&unidad=${UNIT_ID}`,
+      'supervisor',
+      {
+        unit: () =>
+          jsonResponse({
+            filters: { month: MONTH, unitId: UNIT_ID },
+            period: periodMeta('cerrado'),
+            unit: { id: UNIT_ID, code: 'U-01', plate: 'JHM-2481-A', isActive: true },
+            unitReport: report,
+            history: [],
+          } satisfies MonthlyUnitView),
+      },
+    );
+    expect((await screen.findAllByText('incompleto')).length).toBeGreaterThanOrEqual(3);
+    expect(
+      screen.getAllByText(/desvío incompleto: sin ruta vigente o puntos insuficientes/i).length,
+    ).toBeGreaterThan(0);
+    expect(
+      screen.getAllByText(/tiempo incompleto: sin salida o regreso real/i).length,
+    ).toBeGreaterThan(0);
+    expect(
+      screen.getAllByText(/arribo incompleto: paradas sin arribo o sin ETA/i).length,
+    ).toBeGreaterThan(0);
+    expect(screen.getAllByText('No comparable').length).toBeGreaterThanOrEqual(3);
+    expect(screen.getByText('Desvío incompleto en el periodo.')).toBeInTheDocument();
+    expect(screen.getByText('Tiempo incompleto en el periodo.')).toBeInTheDocument();
+    expect(screen.getByText('Arribo incompleto en el periodo.')).toBeInTheDocument();
+  });
+
+  it('muestra sin paradas de entrega en unidad y flota sin marcarlo como cero inventado', async () => {
+    const base = unitReport();
+    const report = completeUnitReport({
+      arrival: {
+        ...base.arrival,
+        measuredStops: 0,
+        measuredOrders: 0,
+        totalStops: 0,
+        excludedStops: 0,
+        arrivalDiffSecondsTotal: 0,
+        arrivalDiffMinutesTotal: 0,
+        averageArrivalDiffMinutes: null,
+        loadOnlyTrips: 1,
+        complete: false,
+        comparable: false,
+        reasons: [{ code: 'sin_paradas_de_entrega', detail: null }],
+        comparisons: {
+          previousMonth: {
+            ...base.arrival.comparisons.previousMonth,
+            status: 'no_comparable',
+            reason: 'sin_paradas_de_entrega',
+            reasonDetail: 'Sin paradas de entrega medidas en el periodo.',
+            currentAverageArrivalDiffMinutes: null,
+            deltaAverageArrivalDiffMinutes: null,
+            currentMeasuredStops: 0,
+          },
+          sameMonthLastYear: base.arrival.comparisons.sameMonthLastYear,
+        },
+      },
+    });
+    renderAt(
+      `/analisis/comparacion-historica/informe?mes=2026-11&unidad=${UNIT_ID}`,
+      'supervisor',
+      {
+        unit: () =>
+          jsonResponse({
+            filters: { month: MONTH, unitId: UNIT_ID },
+            period: periodMeta('cerrado'),
+            unit: { id: UNIT_ID, code: 'U-01', plate: 'JHM-2481-A', isActive: true },
+            unitReport: report,
+            history: [],
+          } satisfies MonthlyUnitView),
+      },
+    );
+    expect(await screen.findByText(/Sin paradas de entrega · 1 viajes de solo carga sin arribo/)).toBeInTheDocument();
+  });
+
+  it('distingue en flota desvío sostenido, cero válido, diferencia esperada y bloques incompletos', async () => {
+    const u01 = completeUnitReport();
+    const zero = summary({
+      unitId: UNIT_ID_2,
+      code: 'U-04',
+      plate: 'JHM-1120-F',
+      hasTracker: false,
+      comparabilityState: 'comparable',
+      comparable: true,
+      deviation: {
+        sustainedExitsTotal: 0,
+        distanceOutsideMTotal: 0,
+        timeOutsideSecondsTotal: 0,
+        timeOutsideMinutesTotal: 0,
+        averageSustainedExits: 0,
+        averageDistanceOutsideM: 0,
+        averageTimeOutsideMinutes: 0,
+        measuredTrips: 12,
+        complete: true,
+        comparable: true,
+        reasons: [],
+        comparisons: {
+          previousMonth: {
+            status: 'comparable',
+            basisPeriod: '2026-10',
+            reason: null,
+            reasonDetail: null,
+            current: { sustainedExits: 0, distanceOutsideM: 0, timeOutsideMinutes: 0 },
+            basis: { sustainedExits: 0, distanceOutsideM: 0, timeOutsideMinutes: 0 },
+            delta: { sustainedExits: 0, distanceOutsideM: 0, timeOutsideMinutes: 0 },
+          },
+          sameMonthLastYear: {
+            status: 'sin_comparacion',
+            basisPeriod: '2025-11',
+            reason: 'sin_informe',
+            reasonDetail: null,
+            current: { sustainedExits: 0, distanceOutsideM: 0, timeOutsideMinutes: 0 },
+            basis: { sustainedExits: 0, distanceOutsideM: 0, timeOutsideMinutes: 0 },
+            delta: { sustainedExits: 0, distanceOutsideM: 0, timeOutsideMinutes: 0 },
+          },
+        },
+      },
+      arrival: {
+        ...completeUnitReport().arrival,
+        measuredStops: 0,
+        measuredOrders: 0,
+        totalStops: 0,
+        excludedStops: 0,
+        arrivalDiffSecondsTotal: 0,
+        arrivalDiffMinutesTotal: 0,
+        averageArrivalDiffMinutes: null,
+        loadOnlyTrips: 1,
+        complete: false,
+        comparable: false,
+        reasons: [{ code: 'sin_paradas_de_entrega', detail: null }],
+      },
+    });
+    const incomplete = summary({
+      unitId: '01950000-0000-7000-8000-000000000108',
+      code: 'U-08',
+      plate: 'JHM-9000-H',
+      hasTracker: false,
+      deviation: {
+        ...summary().deviation,
+        measuredTrips: 0,
+        sustainedExitsTotal: 0,
+        distanceOutsideMTotal: 0,
+        timeOutsideMinutesTotal: 0,
+        complete: false,
+        comparable: false,
+        reasons: [{ code: 'desvio_incompleto', detail: null }],
+      },
+      expectedTime: {
+        ...summary().expectedTime,
+        measuredTrips: 0,
+        totalDiffMinutes: 0,
+        averageDiffMinutes: 0,
+        complete: false,
+        comparable: false,
+        reasons: [{ code: 'tiempo_incompleto', detail: null }],
+      },
+      arrival: {
+        ...summary().arrival,
+        measuredStops: 10,
+        totalStops: 12,
+        excludedStops: 2,
+        complete: false,
+        comparable: false,
+        reasons: [{ code: 'arribo_incompleto', detail: null }],
+      },
+    });
+    renderAt('/analisis/comparacion-historica/informe?mes=2026-11', 'supervisor', {
+      monthly: () =>
+        jsonResponse({
+          filters: { month: MONTH, unitId: null },
+          period: periodMeta('cerrado'),
+          report: fleetReport({ units: [u01, zero, incomplete] }),
+        } satisfies MonthlyReportView),
+    });
+    expect((await screen.findAllByText('Desvío sostenido')).length).toBeGreaterThan(0);
+    expect(screen.getAllByText('Sin desvío sostenido').length).toBeGreaterThan(0);
+    expect(screen.getByText('Diferencia esperada (tiempo)')).toBeInTheDocument();
+    expect(screen.queryByText(/Desvío de tiempo/i)).not.toBeInTheDocument();
+    expect(screen.getAllByText('incompleto').length).toBeGreaterThanOrEqual(3);
+    expect(screen.getAllByText(/no comparable ·/i).length).toBeGreaterThanOrEqual(3);
+    expect(screen.getAllByText('Sin paradas de entrega').length).toBeGreaterThan(0);
+  });
+});

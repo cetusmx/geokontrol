@@ -205,17 +205,28 @@ function deviationComparison(options: {
   let status = base.status;
   let reason = base.reason;
   let reasonDetail = base.reasonDetail;
-  if (status === 'comparable' && (!options.current.complete || !options.current.comparable)) {
-    status = 'no_comparable';
-    reason = 'metrica_incompleta';
-    reasonDetail = 'Desvío incompleto en el periodo.';
-  }
   if (status === 'comparable' && unavailable !== null) {
     status = 'no_comparable';
     reason = unavailable.reason;
     reasonDetail = unavailable.detail;
   }
-  if (status === 'comparable' && options.base && !options.base.deviation.complete) {
+  if (
+    status === 'comparable' &&
+    (!options.current.complete ||
+      !options.current.comparable ||
+      options.current.measuredTrips === 0)
+  ) {
+    status = 'no_comparable';
+    reason = 'metrica_incompleta';
+    reasonDetail = 'Desvío incompleto en el periodo.';
+  }
+  if (
+    status === 'comparable' &&
+    options.base &&
+    (!options.base.deviation.complete ||
+      options.base.deviation.comparable === false ||
+      options.base.deviation.measuredTrips === 0)
+  ) {
     status = 'no_comparable';
     reason = 'metrica_incompleta';
     reasonDetail = 'Desvío incompleto en el periodo base.';
@@ -263,17 +274,29 @@ function timeComparison(options: {
   let status = base.status;
   let reason = base.reason;
   let reasonDetail = base.reasonDetail;
-  if (status === 'comparable' && (!options.current.complete || currentAverage === null)) {
-    status = 'no_comparable';
-    reason = 'metrica_incompleta';
-    reasonDetail = 'Tiempo incompleto en el periodo.';
-  }
   if (status === 'comparable' && unavailable !== null) {
     status = 'no_comparable';
     reason = unavailable.reason;
     reasonDetail = unavailable.detail;
   }
-  if (status === 'comparable' && options.base && !options.base.expectedTime.complete) {
+  if (
+    status === 'comparable' &&
+    (!options.current.complete ||
+      !options.current.comparable ||
+      options.current.measuredTrips === 0 ||
+      currentAverage === null)
+  ) {
+    status = 'no_comparable';
+    reason = 'metrica_incompleta';
+    reasonDetail = 'Tiempo incompleto en el periodo.';
+  }
+  if (
+    status === 'comparable' &&
+    options.base &&
+    (!options.base.expectedTime.complete ||
+      options.base.expectedTime.comparable === false ||
+      options.base.expectedTime.measuredTrips === 0)
+  ) {
     status = 'no_comparable';
     reason = 'metrica_incompleta';
     reasonDetail = 'Tiempo incompleto en el periodo base.';
@@ -327,26 +350,35 @@ function arrivalComparison(options: {
   let status = base.status;
   let reason = base.reason;
   let reasonDetail = base.reasonDetail;
-  if (status === 'comparable' && currentMeasuredStops === 0) {
-    status = 'no_comparable';
-    reason = 'sin_paradas_de_entrega';
-    reasonDetail = 'Sin paradas de entrega medidas en el periodo.';
-  } else if (status === 'comparable' && (!options.current.complete || currentAverage === null)) {
-    status = 'no_comparable';
-    reason = 'metrica_incompleta';
-    reasonDetail = 'Arribo incompleto en el periodo.';
-  }
   if (status === 'comparable' && unavailable !== null) {
     status = 'no_comparable';
     reason = unavailable.reason;
     reasonDetail = unavailable.detail;
+  }
+  if (status === 'comparable' && currentMeasuredStops === 0) {
+    status = 'no_comparable';
+    reason = 'sin_paradas_de_entrega';
+    reasonDetail = 'Sin paradas de entrega medidas en el periodo.';
+  } else if (
+    status === 'comparable' &&
+    (!options.current.complete ||
+      !options.current.comparable ||
+      currentAverage === null)
+  ) {
+    status = 'no_comparable';
+    reason = 'metrica_incompleta';
+    reasonDetail = 'Arribo incompleto en el periodo.';
   }
   if (status === 'comparable' && options.base) {
     if (basisMeasuredStops === 0) {
       status = 'no_comparable';
       reason = 'sin_paradas_de_entrega';
       reasonDetail = 'Sin paradas de entrega medidas en el periodo base.';
-    } else if (!options.base.arrival.complete || basisAverage === null) {
+    } else if (
+      !options.base.arrival.complete ||
+      options.base.arrival.comparable === false ||
+      basisAverage === null
+    ) {
       status = 'no_comparable';
       reason = 'metrica_incompleta';
       reasonDetail = 'Arribo incompleto en el periodo base.';

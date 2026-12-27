@@ -1,7 +1,8 @@
 import { describe, expect, it } from 'vitest';
-import type {
-  AnalysisSummaryPayload,
-  MonthlyTripMetrics,
+import {
+  ANALYSIS_MONTHLY_METHOD_NOTE,
+  type AnalysisSummaryPayload,
+  type MonthlyTripMetrics,
 } from '@geokontrol/core';
 import { l100kmToKmPerL } from '@geokontrol/fuel';
 import {
@@ -632,6 +633,541 @@ describe('E06 period comparisons', () => {
     expect(comparisons.consumption.previousMonth.deltaPct).toBeNull();
     expect(comparisons.consumption.sameMonthLastYear.status).toBe('sin_comparacion');
     expect(comparisons.consumption.sameMonthLastYear.reason).toBe('fuera_de_retencion');
+  });
+});
+
+describe('E06-S2 desvío, diferencia esperada y arribo', () => {
+  it('aggregates deviation sums and averages with A-E06-2 rounding and valid zero', () => {
+    const result = unitAggregate({
+      trips: [
+        aggTrip({
+          tripId: 'trip-1',
+          metrics: metrics({
+            corridor: {
+              sustainedExits: 2,
+              distanceOutsideM: 3000,
+              timeOutsideSeconds: 85,
+              timeOutsideMinutes: 1,
+              complete: true,
+            },
+          }),
+        }),
+        aggTrip({
+          tripId: 'trip-2',
+          metrics: metrics({
+            corridor: {
+              sustainedExits: 0,
+              distanceOutsideM: 1000,
+              timeOutsideSeconds: 85,
+              timeOutsideMinutes: 1,
+              complete: true,
+            },
+          }),
+        }),
+      ],
+      pieces: [
+        piece({ tripId: 'trip-1', segmentId: 'seg-1' }),
+        piece({ tripId: 'trip-2', segmentId: 'seg-2' }),
+      ],
+    });
+    expect(result.deviation).toMatchObject({
+      sustainedExitsTotal: 2,
+      distanceOutsideMTotal: 4000,
+      timeOutsideSecondsTotal: 170,
+      timeOutsideMinutesTotal: 3,
+      averageSustainedExits: 1,
+      averageDistanceOutsideM: 2000,
+      averageTimeOutsideMinutes: 2,
+      measuredTrips: 2,
+      complete: true,
+      comparable: true,
+    });
+
+    const zero = unitAggregate({
+      trips: [
+        aggTrip({
+          tripId: 'trip-zero',
+          metrics: metrics({
+            corridor: {
+              sustainedExits: 0,
+              distanceOutsideM: 0,
+              timeOutsideSeconds: 0,
+              timeOutsideMinutes: 0,
+              complete: true,
+            },
+            expectedTime: { totalDiffSeconds: 0, totalDiffMinutes: 0, complete: true },
+            arrival: {
+              measuredStops: 1,
+              totalStops: 1,
+              measuredOrders: 2,
+              totalOrders: 2,
+              arrivalDiffSecondsTotal: 0,
+              arrivalDiffMinutesTotal: 0,
+              complete: true,
+            },
+          }),
+        }),
+      ],
+      pieces: [piece({ tripId: 'trip-zero', segmentId: 'seg-zero' })],
+    });
+    expect(zero.deviation).toMatchObject({
+      sustainedExitsTotal: 0,
+      distanceOutsideMTotal: 0,
+      timeOutsideSecondsTotal: 0,
+      timeOutsideMinutesTotal: 0,
+      complete: true,
+      comparable: true,
+    });
+    expect(zero.expectedTime).toMatchObject({
+      totalDiffSeconds: 0,
+      totalDiffMinutes: 0,
+      averageDiffMinutes: 0,
+      complete: true,
+      comparable: true,
+    });
+    expect(zero.arrival).toMatchObject({
+      measuredStops: 1,
+      measuredOrders: 2,
+      averageArrivalDiffMinutes: 0,
+      complete: true,
+      comparable: true,
+    });
+  });
+
+  it('rounds signed expected time and averages half away from zero', () => {
+    const result = unitAggregate({
+      trips: [
+        aggTrip({
+          tripId: 'trip-1',
+          metrics: metrics({
+            expectedTime: { totalDiffSeconds: 270, totalDiffMinutes: 5, complete: true },
+          }),
+        }),
+        aggTrip({
+          tripId: 'trip-2',
+          metrics: metrics({
+            expectedTime: { totalDiffSeconds: -150, totalDiffMinutes: -3, complete: true },
+          }),
+        }),
+      ],
+      pieces: [
+        piece({ tripId: 'trip-1', segmentId: 'seg-1' }),
+        piece({ tripId: 'trip-2', segmentId: 'seg-2' }),
+      ],
+    });
+    expect(result.expectedTime.totalDiffSeconds).toBe(120);
+    expect(result.expectedTime.totalDiffMinutes).toBe(2);
+    expect(result.expectedTime.averageDiffMinutes).toBe(1);
+
+    const negativeHalf = unitAggregate({
+      trips: [
+        aggTrip({
+          tripId: 'trip-neg',
+          metrics: metrics({
+            expectedTime: { totalDiffSeconds: -150, totalDiffMinutes: -3, complete: true },
+          }),
+        }),
+      ],
+      pieces: [piece({ tripId: 'trip-neg', segmentId: 'seg-neg' })],
+    });
+    expect(negativeHalf.expectedTime.totalDiffMinutes).toBe(-3);
+    expect(negativeHalf.expectedTime.averageDiffMinutes).toBe(-3);
+  });
+
+  it('excludes incomplete comparable metrics from totals, averages and comparisons', () => {
+    const result = unitAggregate({
+      trips: [
+        aggTrip({ tripId: 'trip-1' }),
+        aggTrip({
+          tripId: 'trip-2',
+          metrics: metrics({
+            corridor: {
+              sustainedExits: null,
+              distanceOutsideM: null,
+              timeOutsideSeconds: null,
+              timeOutsideMinutes: null,
+              complete: false,
+            },
+            expectedTime: { totalDiffSeconds: null, totalDiffMinutes: null, complete: false },
+          }),
+        }),
+      ],
+      pieces: [
+        piece({ tripId: 'trip-1', segmentId: 'seg-1' }),
+        piece({ tripId: 'trip-2', segmentId: 'seg-2' }),
+      ],
+    });
+    expect(result.deviation).toMatchObject({
+      sustainedExitsTotal: 1,
+      distanceOutsideMTotal: 1200,
+      timeOutsideSecondsTotal: 240,
+      measuredTrips: 1,
+      complete: false,
+      comparable: false,
+    });
+    expect(result.deviation.reasons.some((reason) => reason.code === 'desvio_incompleto')).toBe(
+      true,
+    );
+    expect(result.expectedTime).toMatchObject({
+      totalDiffSeconds: 900,
+      totalDiffMinutes: 15,
+      averageDiffMinutes: 15,
+      measuredTrips: 1,
+      complete: false,
+      comparable: false,
+    });
+    expect(result.expectedTime.reasons.some((reason) => reason.code === 'tiempo_incompleto')).toBe(
+      true,
+    );
+  });
+
+  it('keeps load-only trips in consumption/deviation/time and out of arrival orders', () => {
+    const loadTrip = aggTrip({
+      tripId: 'trip-load',
+      isLoadOnly: true,
+      metrics: metrics({
+        corridor: {
+          sustainedExits: 0,
+          distanceOutsideM: 0,
+          timeOutsideSeconds: 0,
+          timeOutsideMinutes: 0,
+          complete: true,
+        },
+        expectedTime: { totalDiffSeconds: -120, totalDiffMinutes: -2, complete: true },
+        arrival: {
+          measuredStops: 0,
+          totalStops: 0,
+          measuredOrders: 0,
+          totalOrders: 0,
+          arrivalDiffSecondsTotal: null,
+          arrivalDiffMinutesTotal: null,
+          complete: true,
+        },
+      }),
+    });
+    const allLoad = unitAggregate({
+      trips: [loadTrip],
+      pieces: [piece({ tripId: 'trip-load', segmentId: 'seg-load' })],
+    });
+    expect(allLoad.deviation).toMatchObject({
+      measuredTrips: 1,
+      complete: true,
+      comparable: true,
+    });
+    expect(allLoad.expectedTime).toMatchObject({
+      totalDiffSeconds: -120,
+      totalDiffMinutes: -2,
+      averageDiffMinutes: -2,
+      complete: true,
+      comparable: true,
+    });
+    expect(allLoad.arrival).toMatchObject({
+      measuredStops: 0,
+      measuredOrders: 0,
+      totalStops: 0,
+      loadOnlyTrips: 1,
+      complete: false,
+      comparable: false,
+    });
+    expect(allLoad.arrival.averageArrivalDiffMinutes).toBeNull();
+    expect(
+      allLoad.arrival.reasons.some((reason) => reason.code === 'sin_paradas_de_entrega'),
+    ).toBe(true);
+
+    const mixed = unitAggregate({
+      trips: [
+        loadTrip,
+        aggTrip({
+          tripId: 'trip-delivery',
+          metrics: metrics({
+            arrival: {
+              measuredStops: 1,
+              totalStops: 1,
+              measuredOrders: 3,
+              totalOrders: 3,
+              arrivalDiffSecondsTotal: 60,
+              arrivalDiffMinutesTotal: 1,
+              complete: true,
+            },
+          }),
+        }),
+      ],
+      pieces: [
+        piece({ tripId: 'trip-load', segmentId: 'seg-load' }),
+        piece({ tripId: 'trip-delivery', segmentId: 'seg-delivery' }),
+      ],
+    });
+    expect(mixed.arrival).toMatchObject({
+      measuredStops: 1,
+      measuredOrders: 3,
+      totalStops: 1,
+      excludedStops: 0,
+      averageArrivalDiffMinutes: 1,
+      loadOnlyTrips: 1,
+      complete: true,
+      comparable: true,
+    });
+    expect(mixed.expectedTime.totalDiffSeconds).toBe(780);
+    expect(mixed.expectedTime.averageDiffMinutes).toBe(7);
+  });
+
+  it('labels expected time separately from deviation in the method note', () => {
+    expect(ANALYSIS_MONTHLY_METHOD_NOTE).toContain('diferencia esperada');
+    expect(ANALYSIS_MONTHLY_METHOD_NOTE).toContain('arribo promedio por parada medida');
+    expect(ANALYSIS_MONTHLY_METHOD_NOTE.toLowerCase()).not.toContain('desvío de tiempo');
+  });
+
+  it('compares deviation, expected time and arrival with signed deltas and incomplete states', () => {
+    const current = unitAggregate({
+      trips: [
+        aggTrip({
+          tripId: 'trip-current',
+          metrics: metrics({
+            corridor: {
+              sustainedExits: 1,
+              distanceOutsideM: 1200,
+              timeOutsideSeconds: 240,
+              timeOutsideMinutes: 4,
+              complete: true,
+            },
+            expectedTime: { totalDiffSeconds: 900, totalDiffMinutes: 15, complete: true },
+            arrival: {
+              measuredStops: 2,
+              totalStops: 2,
+              measuredOrders: 3,
+              totalOrders: 3,
+              arrivalDiffSecondsTotal: 600,
+              arrivalDiffMinutesTotal: 10,
+              complete: true,
+            },
+          }),
+        }),
+      ],
+      pieces: [piece({ tripId: 'trip-current', segmentId: 'seg-current' })],
+    });
+    const base = unitAggregate({
+      trips: [
+        aggTrip({
+          tripId: 'trip-base',
+          metrics: metrics({
+            corridor: {
+              sustainedExits: 0,
+              distanceOutsideM: 0,
+              timeOutsideSeconds: 0,
+              timeOutsideMinutes: 0,
+              complete: true,
+            },
+            expectedTime: { totalDiffSeconds: 300, totalDiffMinutes: 5, complete: true },
+            arrival: {
+              measuredStops: 1,
+              totalStops: 1,
+              measuredOrders: 2,
+              totalOrders: 2,
+              arrivalDiffSecondsTotal: 120,
+              arrivalDiffMinutesTotal: 2,
+              complete: true,
+            },
+          }),
+        }),
+      ],
+      pieces: [piece({ tripId: 'trip-base', segmentId: 'seg-base' })],
+    });
+    const snapshot = (agg: ReturnType<typeof unitAggregate>) => ({
+      comparabilityState: agg.comparabilityState,
+      consumption: agg.consumption,
+      deviation: agg.deviation,
+      expectedTime: agg.expectedTime,
+      arrival: agg.arrival,
+    });
+    const comparisons = buildUnitComparisons({
+      currentState: current.comparabilityState,
+      current: {
+        consumption: current.consumption,
+        deviation: current.deviation,
+        expectedTime: current.expectedTime,
+        arrival: current.arrival,
+      },
+      previousMonth: '2026-10',
+      sameMonthLastYear: '2025-11',
+      retentionStartMonth: '2023-12',
+      previousReportExists: true,
+      sameMonthLastYearReportExists: false,
+      previousBase: snapshot(base),
+      sameMonthLastYearBase: null,
+    });
+    expect(comparisons.deviation.previousMonth).toMatchObject({
+      status: 'comparable',
+      current: { sustainedExits: 1, distanceOutsideM: 1200, timeOutsideMinutes: 4 },
+      basis: { sustainedExits: 0, distanceOutsideM: 0, timeOutsideMinutes: 0 },
+      delta: { sustainedExits: 1, distanceOutsideM: 1200, timeOutsideMinutes: 4 },
+    });
+    expect(comparisons.expectedTime.previousMonth).toMatchObject({
+      status: 'comparable',
+      currentAverageDiffMinutes: 15,
+      basisAverageDiffMinutes: 5,
+      deltaAverageDiffMinutes: 10,
+      currentTotalDiffMinutes: 15,
+      basisTotalDiffMinutes: 5,
+      deltaTotalDiffMinutes: 10,
+    });
+    expect(comparisons.arrival.previousMonth).toMatchObject({
+      status: 'comparable',
+      currentAverageArrivalDiffMinutes: 5,
+      basisAverageArrivalDiffMinutes: 2,
+      deltaAverageArrivalDiffMinutes: 3,
+      currentMeasuredStops: 2,
+      basisMeasuredStops: 1,
+    });
+    expect(comparisons.deviation.sameMonthLastYear).toMatchObject({
+      status: 'sin_comparacion',
+      reason: 'sin_informe',
+    });
+
+    const incompleteBase = unitAggregate({
+      trips: [
+        aggTrip({
+          tripId: 'trip-incomplete-base',
+          metrics: metrics({
+            arrival: {
+              measuredStops: 1,
+              totalStops: 2,
+              measuredOrders: 2,
+              totalOrders: 3,
+              arrivalDiffSecondsTotal: 120,
+              arrivalDiffMinutesTotal: 2,
+              complete: false,
+            },
+          }),
+        }),
+      ],
+      pieces: [piece({ tripId: 'trip-incomplete-base', segmentId: 'seg-ib' })],
+    });
+    const incompleteCurrent = unitAggregate({
+      trips: [
+        aggTrip({
+          tripId: 'trip-incomplete-current',
+          metrics: metrics({
+            expectedTime: { totalDiffSeconds: null, totalDiffMinutes: null, complete: false },
+            arrival: {
+              measuredStops: 1,
+              totalStops: 2,
+              measuredOrders: 2,
+              totalOrders: 3,
+              arrivalDiffSecondsTotal: 120,
+              arrivalDiffMinutesTotal: 2,
+              complete: false,
+            },
+          }),
+        }),
+      ],
+      pieces: [piece({ tripId: 'trip-incomplete-current', segmentId: 'seg-ic' })],
+    });
+    const incompleteComparisons = buildUnitComparisons({
+      currentState: incompleteCurrent.comparabilityState,
+      current: {
+        consumption: incompleteCurrent.consumption,
+        deviation: incompleteCurrent.deviation,
+        expectedTime: incompleteCurrent.expectedTime,
+        arrival: incompleteCurrent.arrival,
+      },
+      previousMonth: '2026-10',
+      sameMonthLastYear: '2025-11',
+      retentionStartMonth: '2023-12',
+      previousReportExists: true,
+      sameMonthLastYearReportExists: true,
+      previousBase: snapshot(incompleteBase),
+      sameMonthLastYearBase: snapshot(base),
+    });
+    expect(incompleteComparisons.expectedTime.previousMonth.status).toBe('no_comparable');
+    expect(incompleteComparisons.expectedTime.previousMonth.reason).toBe('metrica_incompleta');
+    expect(incompleteComparisons.expectedTime.previousMonth.deltaAverageDiffMinutes).toBeNull();
+    expect(incompleteComparisons.arrival.previousMonth.status).toBe('no_comparable');
+    expect(incompleteComparisons.arrival.previousMonth.reason).toBe('metrica_incompleta');
+    expect(incompleteComparisons.arrival.previousMonth.deltaAverageArrivalDiffMinutes).toBeNull();
+  });
+
+  it('uses sin_paradas_de_entrega for a load-only base or current period arrival comparison', () => {
+    const loadOnly = unitAggregate({
+      trips: [
+        aggTrip({
+          tripId: 'trip-load',
+          isLoadOnly: true,
+          metrics: metrics({
+            arrival: {
+              measuredStops: 0,
+              totalStops: 0,
+              measuredOrders: 0,
+              totalOrders: 0,
+              arrivalDiffSecondsTotal: null,
+              arrivalDiffMinutesTotal: null,
+              complete: true,
+            },
+          }),
+        }),
+      ],
+      pieces: [piece({ tripId: 'trip-load', segmentId: 'seg-load' })],
+    });
+    const delivery = unitAggregate({
+      trips: [aggTrip({ tripId: 'trip-delivery' })],
+      pieces: [piece({ tripId: 'trip-delivery', segmentId: 'seg-delivery' })],
+    });
+    const snapshot = (agg: ReturnType<typeof unitAggregate>) => ({
+      comparabilityState: agg.comparabilityState,
+      consumption: agg.consumption,
+      deviation: agg.deviation,
+      expectedTime: agg.expectedTime,
+      arrival: agg.arrival,
+    });
+    const comparisons = buildUnitComparisons({
+      currentState: loadOnly.comparabilityState,
+      current: {
+        consumption: loadOnly.consumption,
+        deviation: loadOnly.deviation,
+        expectedTime: loadOnly.expectedTime,
+        arrival: loadOnly.arrival,
+      },
+      previousMonth: '2026-10',
+      sameMonthLastYear: '2025-11',
+      retentionStartMonth: '2023-12',
+      previousReportExists: true,
+      sameMonthLastYearReportExists: true,
+      previousBase: snapshot(delivery),
+      sameMonthLastYearBase: snapshot(loadOnly),
+    });
+    expect(comparisons.arrival.previousMonth.status).toBe('no_comparable');
+    expect(comparisons.arrival.previousMonth.reason).toBe('sin_paradas_de_entrega');
+    expect(comparisons.arrival.sameMonthLastYear.status).toBe('no_comparable');
+    expect(comparisons.arrival.sameMonthLastYear.reason).toBe('sin_paradas_de_entrega');
+  });
+
+  it('excludes incomplete comparable metrics from fleet context figures', () => {
+    const fleet = aggregateFleetContext({
+      trips: [
+        aggTrip({ tripId: 'trip-1' }),
+        aggTrip({
+          tripId: 'trip-2',
+          metrics: metrics({
+            corridor: {
+              sustainedExits: null,
+              distanceOutsideM: null,
+              timeOutsideSeconds: null,
+              timeOutsideMinutes: null,
+              complete: false,
+            },
+            expectedTime: { totalDiffSeconds: null, totalDiffMinutes: null, complete: false },
+          }),
+        }),
+      ],
+      pieces: [
+        piece({ tripId: 'trip-1', segmentId: 'seg-1' }),
+        piece({ tripId: 'trip-2', segmentId: 'seg-2' }),
+      ],
+      incompleteSegmentCount: 0,
+    });
+    expect(fleet.fleetContext.deviation.measuredTrips).toBe(1);
+    expect(fleet.fleetContext.deviation.distanceOutsideMTotal).toBe(1200);
+    expect(fleet.fleetContext.expectedTime.measuredTrips).toBe(1);
+    expect(fleet.fleetContext.expectedTime.totalDiffSeconds).toBe(900);
   });
 });
 

@@ -304,11 +304,33 @@ function withStateReason(
   return reasons;
 }
 
+function hasCompleteDeviation(trip: AggregateTripInput): boolean {
+  const corridor = trip.metrics.corridor;
+  return (
+    trip.comparable &&
+    corridor.complete === true &&
+    typeof corridor.sustainedExits === 'number' &&
+    typeof corridor.distanceOutsideM === 'number' &&
+    typeof corridor.timeOutsideSeconds === 'number'
+  );
+}
+
+function hasCompleteExpectedTime(trip: AggregateTripInput): boolean {
+  const expectedTime = trip.metrics.expectedTime;
+  return (
+    trip.comparable &&
+    expectedTime.complete === true &&
+    typeof expectedTime.totalDiffSeconds === 'number'
+  );
+}
+
 function aggregateDeviationBlock(
   trips: readonly AggregateTripInput[],
   state: MonthlyUnitComparabilityState,
 ): DeviationBlockBare {
-  const measured = trips.filter((trip) => trip.comparable);
+  const comparableTrips = trips.filter((trip) => trip.comparable);
+  const measured = comparableTrips.filter(hasCompleteDeviation);
+  const incompleteTrips = comparableTrips.length - measured.length;
   let sustainedExitsTotal = 0;
   let distanceOutsideMTotal = 0;
   let timeOutsideSecondsTotal = 0;
@@ -320,11 +342,24 @@ function aggregateDeviationBlock(
   const measuredTrips = measured.length;
   const timeOutsideMinutesTotal = roundSignedMinutes(timeOutsideSecondsTotal) ?? 0;
   const reasons: MonthlyReason[] = [];
-  const complete = measuredTrips > 0;
-  if (!complete) {
+  const complete = measuredTrips > 0 && incompleteTrips === 0;
+  if (measuredTrips === 0) {
+    reasons.push(
+      comparableTrips.length > 0
+        ? {
+            code: 'desvio_incompleto',
+            detail: 'Los viajes comparables tienen el corredor incompleto; no se agrega desvío.',
+          }
+        : {
+            code:
+              state === 'sin_datos_suficientes' ? 'sin_datos_suficientes' : 'desvio_incompleto',
+            detail: 'Sin viajes comparables para agregar el desvío.',
+          },
+    );
+  } else if (incompleteTrips > 0) {
     reasons.push({
-      code: state === 'sin_datos_suficientes' ? 'sin_datos_suficientes' : 'desvio_incompleto',
-      detail: 'Sin viajes comparables para agregar el desvío.',
+      code: 'desvio_incompleto',
+      detail: 'Se excluyeron viajes comparables con corredor incompleto del agregado.',
     });
   }
   withStateReason(reasons, state);
@@ -339,7 +374,9 @@ function aggregateDeviationBlock(
     averageDistanceOutsideM:
       measuredTrips > 0 ? roundSignedValue(distanceOutsideMTotal / measuredTrips, 1) : 0,
     averageTimeOutsideMinutes:
-      measuredTrips > 0 ? roundSignedMinutes(timeOutsideSecondsTotal / measuredTrips) ?? 0 : 0,
+      measuredTrips > 0
+        ? roundSignedValue(timeOutsideMinutesTotal / measuredTrips, 0)
+        : 0,
     measuredTrips,
     complete,
     comparable,
@@ -351,7 +388,9 @@ function aggregateExpectedTimeBlock(
   trips: readonly AggregateTripInput[],
   state: MonthlyUnitComparabilityState,
 ): ExpectedTimeBlockBare {
-  const measured = trips.filter((trip) => trip.comparable);
+  const comparableTrips = trips.filter((trip) => trip.comparable);
+  const measured = comparableTrips.filter(hasCompleteExpectedTime);
+  const incompleteTrips = comparableTrips.length - measured.length;
   let totalDiffSeconds = 0;
   for (const trip of measured) {
     totalDiffSeconds += trip.metrics.expectedTime.totalDiffSeconds ?? 0;
@@ -361,11 +400,24 @@ function aggregateExpectedTimeBlock(
   const averageDiffMinutes =
     measuredTrips > 0 ? roundSignedMinutes(totalDiffSeconds / measuredTrips) ?? 0 : 0;
   const reasons: MonthlyReason[] = [];
-  const complete = measuredTrips > 0;
-  if (!complete) {
+  const complete = measuredTrips > 0 && incompleteTrips === 0;
+  if (measuredTrips === 0) {
+    reasons.push(
+      comparableTrips.length > 0
+        ? {
+            code: 'tiempo_incompleto',
+            detail: 'Los viajes comparables tienen tiempo incompleto; no se agrega la diferencia esperada.',
+          }
+        : {
+            code:
+              state === 'sin_datos_suficientes' ? 'sin_datos_suficientes' : 'tiempo_incompleto',
+            detail: 'Sin viajes comparables para agregar la diferencia esperada.',
+          },
+    );
+  } else if (incompleteTrips > 0) {
     reasons.push({
-      code: state === 'sin_datos_suficientes' ? 'sin_datos_suficientes' : 'tiempo_incompleto',
-      detail: 'Sin viajes comparables para agregar la diferencia esperada.',
+      code: 'tiempo_incompleto',
+      detail: 'Se excluyeron viajes comparables con tiempo incompleto del agregado.',
     });
   }
   withStateReason(reasons, state);
@@ -391,37 +443,44 @@ function aggregateArrivalBlock(
   let excludedStops = 0;
   let arrivalDiffSecondsTotal = 0;
   let loadOnlyTrips = 0;
+  let incompleteArrivalTrips = 0;
   for (const trip of measured) {
     const arrival = trip.metrics.arrival;
-    totalStops += arrival.totalStops;
-    measuredStops += arrival.measuredStops;
-    measuredOrders += arrival.measuredOrders;
-    excludedStops += Math.max(0, arrival.totalStops - arrival.measuredStops);
+    const stops = Number(arrival.totalStops ?? 0);
+    const measuredCount = Number(arrival.measuredStops ?? 0);
+    totalStops += stops;
+    measuredStops += measuredCount;
+    measuredOrders += Number(arrival.measuredOrders ?? 0);
+    excludedStops += Math.max(0, stops - measuredCount);
     arrivalDiffSecondsTotal += arrival.arrivalDiffSecondsTotal ?? 0;
     if (trip.isLoadOnly) loadOnlyTrips += 1;
+    if (arrival.complete === false || (arrival.complete !== true && stops > 0)) {
+      incompleteArrivalTrips += 1;
+    }
   }
   const reasons: MonthlyReason[] = [];
   const measuredTrips = measured.length;
-  let complete = measuredTrips > 0 && excludedStops === 0;
   if (measuredTrips === 0) {
     reasons.push({
-      code:
-        state === 'sin_datos_suficientes' ? 'sin_datos_suficientes' : 'arribo_incompleto',
+      code: state === 'sin_datos_suficientes' ? 'sin_datos_suficientes' : 'arribo_incompleto',
       detail: 'Sin viajes comparables para agregar el arribo.',
     });
-  } else if (excludedStops > 0) {
-    complete = false;
+  } else if (excludedStops > 0 || incompleteArrivalTrips > 0) {
     reasons.push({
       code: 'arribo_incompleto',
       detail: 'Hay paradas sin arribo o sin ETA fuera del agregado.',
     });
   } else if (measuredStops === 0) {
-    complete = false;
     reasons.push({
       code: 'sin_paradas_de_entrega',
       detail: 'Los viajes comparables no tienen paradas de entrega medidas.',
     });
   }
+  const complete =
+    measuredTrips > 0 &&
+    excludedStops === 0 &&
+    incompleteArrivalTrips === 0 &&
+    measuredStops > 0;
   withStateReason(reasons, state);
   const arrivalDiffMinutesTotal =
     measuredStops > 0 ? roundSignedMinutes(arrivalDiffSecondsTotal) ?? 0 : 0;
@@ -626,37 +685,46 @@ export function aggregateFleetContext(options: {
       distanceM: piece.distanceM,
     })),
   );
-  const measuredTrips = comparableTrips.length;
+  const deviationTrips = comparableTrips.filter(hasCompleteDeviation);
+  const expectedTimeTrips = comparableTrips.filter(hasCompleteExpectedTime);
 
   let sustainedExitsTotal = 0;
   let distanceOutsideMTotal = 0;
   let timeOutsideSecondsTotal = 0;
+  for (const trip of deviationTrips) {
+    sustainedExitsTotal += trip.metrics.corridor.sustainedExits ?? 0;
+    distanceOutsideMTotal += trip.metrics.corridor.distanceOutsideM ?? 0;
+    timeOutsideSecondsTotal += trip.metrics.corridor.timeOutsideSeconds ?? 0;
+  }
   let totalDiffSeconds = 0;
+  for (const trip of expectedTimeTrips) {
+    totalDiffSeconds += trip.metrics.expectedTime.totalDiffSeconds ?? 0;
+  }
   let measuredStops = 0;
   let totalStops = 0;
   let arrivalDiffSecondsTotal = 0;
   for (const trip of comparableTrips) {
-    sustainedExitsTotal += trip.metrics.corridor.sustainedExits ?? 0;
-    distanceOutsideMTotal += trip.metrics.corridor.distanceOutsideM ?? 0;
-    timeOutsideSecondsTotal += trip.metrics.corridor.timeOutsideSeconds ?? 0;
-    totalDiffSeconds += trip.metrics.expectedTime.totalDiffSeconds ?? 0;
-    measuredStops += trip.metrics.arrival.measuredStops;
-    totalStops += trip.metrics.arrival.totalStops;
-    arrivalDiffSecondsTotal += trip.metrics.arrival.arrivalDiffSecondsTotal ?? 0;
+    const arrivalTrip = trip.metrics.arrival;
+    measuredStops += Number(arrivalTrip.measuredStops ?? 0);
+    totalStops += Number(arrivalTrip.totalStops ?? 0);
+    arrivalDiffSecondsTotal += arrivalTrip.arrivalDiffSecondsTotal ?? 0;
   }
   const deviation: MonthlyDeviationFigures = {
     sustainedExitsTotal,
     distanceOutsideMTotal,
     timeOutsideSecondsTotal,
     timeOutsideMinutesTotal: roundSignedMinutes(timeOutsideSecondsTotal) ?? 0,
-    measuredTrips,
+    measuredTrips: deviationTrips.length,
   };
   const expectedTime: MonthlyExpectedTimeFigures = {
     averageDiffMinutes:
-      measuredTrips > 0 ? roundSignedMinutes(totalDiffSeconds / measuredTrips) : null,
-    totalDiffMinutes: measuredTrips > 0 ? roundSignedMinutes(totalDiffSeconds) : null,
-    totalDiffSeconds: measuredTrips > 0 ? totalDiffSeconds : null,
-    measuredTrips,
+      expectedTimeTrips.length > 0
+        ? roundSignedMinutes(totalDiffSeconds / expectedTimeTrips.length)
+        : null,
+    totalDiffMinutes:
+      expectedTimeTrips.length > 0 ? roundSignedMinutes(totalDiffSeconds) : null,
+    totalDiffSeconds: expectedTimeTrips.length > 0 ? totalDiffSeconds : null,
+    measuredTrips: expectedTimeTrips.length,
   };
   const arrival: MonthlyArrivalFigures = {
     averageArrivalDiffMinutes:

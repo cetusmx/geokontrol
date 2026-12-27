@@ -49,6 +49,47 @@ export function formatSignedPct(value: string | null | undefined): string {
   return `${value} %`;
 }
 
+export function formatSignedMinutes(value: number | null | undefined): string {
+  if (value === null || value === undefined) return '—';
+  if (value === 0) return '0 min';
+  return `${value > 0 ? '+' : ''}${value} min`;
+}
+
+const MONTHLY_REASON_LABEL: Record<string, string> = {
+  sin_datos_suficientes: 'sin datos suficientes',
+  muestra_insuficiente: 'muestra insuficiente',
+  sin_referencia: 'sin referencia',
+  sin_consumo: 'sin consumo',
+  sin_km: 'sin km',
+  sin_atribucion: 'sin atribución',
+  tramo_abierto: 'tramo abierto',
+  atribucion_en_calculo: 'atribución en cálculo',
+  tramo_incompleto: 'tramo incompleto',
+  sin_paradas_de_entrega: 'sin paradas de entrega',
+  arribo_incompleto: 'arribo incompleto: paradas sin arribo o sin ETA',
+  desvio_incompleto: 'desvío incompleto: sin ruta vigente o puntos insuficientes',
+  tiempo_incompleto: 'tiempo incompleto: sin salida o regreso real',
+  sin_atribucion_por_viaje: 'sin atribución por viaje',
+  referencia_no_disponible: 'referencia no disponible',
+  sin_ruta_planeada: 'sin ruta planeada vigente',
+  sin_puntos_validos: 'sin puntos válidos de telemetría',
+  puntos_insuficientes: 'sin puntos suficientes para evaluar el corredor',
+};
+
+export function monthlyReasonLabel(code: string): string {
+  return MONTHLY_REASON_LABEL[code] ?? code;
+}
+
+export function blockReasonText(
+  reasons: readonly { code: string; detail: string | null }[] | null | undefined,
+  fallback: string,
+): string {
+  const first = reasons?.[0];
+  if (!first) return fallback;
+  const detail = first.detail?.trim();
+  return detail && detail.length > 0 ? detail : monthlyReasonLabel(first.code);
+}
+
 export function directionPhrase(
   direction: 'consume_mas' | 'consume_menos' | 'igual' | null | undefined,
   referenceLabel = 'la referencia',
