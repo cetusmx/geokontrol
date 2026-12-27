@@ -110,6 +110,7 @@ describe('@geokontrol/analysis — paradas y pedidos', () => {
     expect(result.stops[0]!.comparable).toBe(true);
     expect(result.stops[0]!.arrivalDiffMinutes).toBe(14);
     expect(result.stops[0]!.orders[0]!.deliveryEvent).toBeNull();
+    expect(result.stops[0]!.orders[0]!.evidenceReference).toBeNull();
     expect(result.stops[1]!.complete).toBe(false);
     expect(result.stops[1]!.comparable).toBe(false);
     expect(result.stops[1]!.reasons.map((reason) => reason.code)).toEqual(
@@ -125,6 +126,93 @@ describe('@geokontrol/analysis — paradas y pedidos', () => {
       arrivalEvaluated: false,
       arrivedAt: null,
     });
+  });
+
+  it('propaga evidencia de campo, mostrador y ausencia sin alterar complete, comparable ni motivos', () => {
+    const baseStop = {
+      tripStopId: '01960000-0000-7000-8000-000000000101',
+      sequence: 1,
+      label: 'Parada 1',
+      lat: 21.1,
+      lng: -101.6,
+      etaAt: d('2026-12-16T15:00:00.000Z'),
+      arrivedAt: d('2026-12-16T15:14:00.000Z'),
+    };
+    const fieldEvent = {
+      occurredAt: '2026-12-16T15:10:00.000Z',
+      channel: 'campo' as const,
+      evidence: 'firma',
+    };
+    const counterEvent = {
+      occurredAt: '2026-12-16T15:12:00.000Z',
+      channel: 'mostrador' as const,
+      evidence: 'foto_documento',
+    };
+    const result = compareStopArrivals({
+      stops: [
+        {
+          ...baseStop,
+          orders: [
+            {
+              orderId: '01960000-0000-7000-8000-000000000111',
+              erpFolio: 'F-1',
+              status: 'asignado',
+              deliveryEvent: fieldEvent,
+              evidenceReference: 'firma:01960000-0000-7000-8000-000000000201',
+            },
+            {
+              orderId: '01960000-0000-7000-8000-000000000112',
+              erpFolio: 'F-2',
+              status: 'asignado',
+              deliveryEvent: counterEvent,
+              evidenceReference: 'foto:01960000-0000-7000-8000-000000000202',
+            },
+            {
+              orderId: '01960000-0000-7000-8000-000000000113',
+              erpFolio: 'F-3',
+              status: 'asignado',
+              deliveryEvent: null,
+              evidenceReference: null,
+            },
+            {
+              orderId: '01960000-0000-7000-8000-000000000114',
+              erpFolio: 'F-4',
+              status: 'asignado',
+            },
+          ],
+        },
+      ],
+      specialStops: [],
+      verdictComparable: true,
+    });
+
+    const stop = result.stops[0]!;
+    expect(stop.complete).toBe(true);
+    expect(stop.comparable).toBe(true);
+    expect(stop.reasons).toEqual([]);
+    expect(result.reasons).toEqual([]);
+    expect(stop.orders).toEqual([
+      expect.objectContaining({
+        orderId: '01960000-0000-7000-8000-000000000111',
+        deliveryEvent: fieldEvent,
+        evidenceReference: 'firma:01960000-0000-7000-8000-000000000201',
+      }),
+      expect.objectContaining({
+        orderId: '01960000-0000-7000-8000-000000000112',
+        deliveryEvent: counterEvent,
+        evidenceReference: 'foto:01960000-0000-7000-8000-000000000202',
+      }),
+      expect.objectContaining({
+        orderId: '01960000-0000-7000-8000-000000000113',
+        deliveryEvent: null,
+        evidenceReference: null,
+      }),
+      expect.objectContaining({
+        orderId: '01960000-0000-7000-8000-000000000114',
+        deliveryEvent: null,
+        evidenceReference: null,
+      }),
+    ]);
   });
 });
 

@@ -232,6 +232,7 @@ export const AnalysisOrderRefSchema = z.object({
   erpFolio: z.string(),
   status: OrderStatusSchema,
   deliveryEvent: AnalysisDeliveryEventSchema.nullable(),
+  evidenceReference: z.string().nullable().default(null),
 });
 export type AnalysisOrderRef = z.infer<typeof AnalysisOrderRefSchema>;
 

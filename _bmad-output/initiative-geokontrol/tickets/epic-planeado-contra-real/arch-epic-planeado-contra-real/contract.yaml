@@ -1,9 +1,10 @@
 contract: geokontrol-e08-analisis-planeado-contra-real
-version: 1.0.0
+version: 1.1.0
 epic: epic-planeado-contra-real
 status: final
 design: arch-epic-planeado-contra-real.md
 decisions: [AD-59, AD-60, AD-61, AD-62, AD-63, AD-64, AD-65, AD-66, AD-67, AD-68, AD-69]
+delta: "v1.1.0 (2026-12-26): adopción aditiva de la evidencia de E03 v1.3.0 desde delivery_event_analysis_v en solo lectura. orders[].deliveryEvent conserva exactamente { occurredAt, channel, evidence } | null y se añade el campo hermano orders[].evidenceReference (firma:<signatureId> | foto:<photoId> cuando existe evento; null en ausencia o en resúmenes antiguos sin el campo). Sin evento no se agregan motivos ni cambian complete, comparable, veredicto ni arribo de E05; el congelamiento por componentes no se reescribe por la llegada de un evento."
 owners:
   producer: "E08 (apps/api • módulo analysis; packages/analysis • cálculo puro; apps/worker • trabajo analysis-reconcile)"
   consumers:
@@ -18,7 +19,10 @@ inherits:
       notes: "Reutiliza el sobre de errores, la cookie gk_session, los cuatro roles web, X-Internal-Token y el plugin de auth. No agrega roles."
     - contract: geokontrol-e02-despacho
       version: 1.1.0
-      notes: "Lee trips, trip_stops, trip_stop_orders, orders y trip_planned_routes sin modificarlos (INV-10). No cambia el contrato de despacho ni el contrato interno start-by-unit. La extensión aditiva de tripulación v1.1.0 (E03, AD-90) y la evidencia de entrega de E03 no cambian el contrato de E08 en esta pasada; la adopción de delivery_event_analysis_v en E08-REQ-26 sigue en backlog (story-adoptar-evidencia-de-e03-en-e08.md)."
+      notes: "Lee trips, trip_stops, trip_stop_orders, orders y trip_planned_routes sin modificarlos (INV-10). No cambia el contrato de despacho ni el contrato interno start-by-unit. La extensión aditiva de tripulación v1.1.0 (E03, AD-90) no cambia el contrato de E08; la evidencia de entrega de E03 v1.3.0 se adopta de forma aditiva en E08 v1.1.0 mediante la vista de solo lectura delivery_event_analysis_v."
+    - contract: geokontrol-e03-entrega-firmada
+      version: 1.3.0
+      notes: "Lee de forma opcional y de solo lectura delivery_event_analysis_v (propiedad de E03; delivery_events, delivery_signatures y delivery_document_photos no se modifican). El occurredAt de la vista ya está corregido para campo y usa now() del servidor en mostrador; E08 no lee columnas crudas de reloj. evidenceReference es firma:<signatureId> en campo o foto:<photoId> en mostrador. Sin fila en la vista, deliveryEvent y evidenceReference son null y la parada sigue evaluándose con el arribo de E05."
     - contract: geokontrol-e04-combustible
       version: 1.2.0
       notes: "Lee fuel_segment_trips, fuel_segments y fuel_segment_recalc_requests para copiar la atribución con completeness/incompleteReasons y estado de cálculo; no recalcula el reparto (INV-7). Consume GET /api/v1/fuel/units (AD-55) sin cambios."
@@ -42,6 +46,17 @@ conventions:
   no_source_writes: "E08 solo escribe analysis_trip_summaries; no modifica telemetría, ruta planeada, paradas, pedidos, veredicto ni atribución de combustible."
   no_osrm: "E08 no llama a OSRM (INV-11); el módulo análisis no recibe osrmClient y la web tampoco."
   no_recalculation_on_read: "La API pública de análisis solo lee la fila materializada; la ausencia de fila es summaryStatus='pendiente' y summary=null."
+e03_evidence_adoption:
+  source: "delivery_event_analysis_v de E03 contrato v1.3.0 (migración aplicada 202612260002_delivery_evidence.sql); sin migración nueva de E08."
+  optional: true
+  read_only: "E08 solo hace SELECT sobre delivery_event_analysis_v acotado al trip_id del viaje consultado y aplicado únicamente a los order_id de sus paradas; no escribe delivery_events, delivery_signatures ni delivery_document_photos y no lee columnas crudas de reloj."
+  occurred_at: "occurredAt sale del occurred_at ya corregido de la vista (campo corregido con clockOffsetMs; mostrador now() del servidor)."
+  order_mapping:
+    deliveryEvent: "toAnalysisDeliveryEvent(evento): { occurredAt, channel: campo|mostrador, evidence: firma|foto_documento } | null; conserva exactamente esas tres claves."
+    evidenceReference: "Campo hermano string | null: firma:<signatureId> cuando evidence=firma; foto:<photoId> cuando evidence=foto_documento; null si no existe evento o si un resumen antiguo guardado no trae el campo."
+  absence: "Sin fila de delivery_event_analysis_v, deliveryEvent=null y evidenceReference=null; no se agrega motivo ni se cambian complete, comparable, veredicto ni el arribo de E05 (E08-REQ-27, AD-65)."
+  freeze: "La llegada de un evento de E03 no reescribe un resumen ya congelado: el constructor conserva content con content_frozen_at y persistAnalysisSummary lo protege."
+  legacy_summaries: "AnalysisOrderRefSchema lee resúmenes guardados sin orders[].evidenceReference con default null; no dejan de parsear ni pasan a pendiente."
 roles:
   read: [supervisor, dueno]
   forbidden: "vendedor y administrador no acceden a /api/v1/analysis/* ni a la vista /analisis; el operador no tiene ruta web."
@@ -252,6 +267,7 @@ dtos:
     erpFolio: string
     status: order_status
     deliveryEvent: AnalysisDeliveryEvent | null
+    evidenceReference: "string | null (firma:<signatureId> | foto:<photoId> cuando existe evento de E03; null si no existe o en resúmenes antiguos sin el campo)"
   AnalysisStop:
     tripStopId: uuid
     sequence: number
@@ -561,7 +577,7 @@ tables_created_by_this_epic:
     - "analysis_trip_summaries no escribe ni referencia columnas de telemetría; las fuentes quedan intactas -> INV-10, INV-17"
     - "content_frozen_at y fuel_frozen_at separados -> congelamiento por componentes (E08-REQ-51, E08-REQ-61)"
   schema_ownership:
-    rule: "E08 es dueño de analysis_trip_summaries y del índice trips_analysis_list_idx. E02 conserva trips, trip_stops, trip_stop_orders, orders y trip_planned_routes; E04 conserva fuel_segments, fuel_segment_trips y fuel_segment_recalc_requests; E05 conserva telemetry_points, geofence_events y trip_verdicts. E08 solo lee esas tablas y solo escribe su resumen."
+    rule: "E08 es dueño de analysis_trip_summaries y del índice trips_analysis_list_idx. E02 conserva trips, trip_stops, trip_stop_orders, orders y trip_planned_routes; E04 conserva fuel_segments, fuel_segment_trips y fuel_segment_recalc_requests; E05 conserva telemetry_points, geofence_events y trip_verdicts; E03 conserva delivery_events, delivery_signatures, delivery_document_photos y la vista delivery_event_analysis_v, que E08 solo lee en solo lectura. E08 solo lee esas fuentes y solo escribe su resumen."
     read_by_e08:
       trips: [id, trip_number, operational_date, unit_id, status, planned_departure_at, planned_return_at, started_at, closed_at, cancelled_at, cancelled_by, cancel_reason, closed_by, close_source]
       units: [id, code, plate, is_active]
@@ -572,6 +588,7 @@ tables_created_by_this_epic:
       telemetry_points: [unit_id, source, origin_time, lat, lng, valid]
       geofence_events: [unit_id, trip_id, geofence_kind, geofence_key, event, origin_time]
       trip_verdicts: [trip_id, verdict, coverage_ratio, threshold, rule_version, evidence, evaluated_at, frozen_at, excluded_by, exclusion_reason]
+      delivery_event_analysis_v: [delivery_event_id, order_id, trip_id, occurred_at, received_at, channel, evidence, signature_id, photo_id]
       company_settings: [telemetry_corridor_width_m, verdict_reconciliation_hours]
       dispatch_events: [entity_type, entity_id, event_type, payload]
       fuel_segment_trips: [segment_id, trip_id, portion, distance_observed_m, distance_estimated_m, distance_m, verdict, share_ratio, liters_attributed, cost_mxn_attributed, attribution_kind, calculated_at]
@@ -590,7 +607,7 @@ reused_error_codes:
   - INTERNAL_ERROR
 reserved_for_other_epics:
   - epic: E03
-    item: "Evento de entrega por pedido (occurredAt, channel campo/mostrador y evidence) que E08 mostrará como evidencia adicional opcional en orders[].deliveryEvent; E03 no bloquea E08 y E08 no bloquea E03. E03 quedó en done el 2026-12-25 con contrato v1.1.0 y la vista delivery_event_analysis_v ya existe; E08 mantiene builder.ts con deliveryEvent=null y la ruta positiva de E08-REQ-26 queda en backlog (story-adoptar-evidencia-de-e03-en-e08.md), sin tocar la compuerta FMC130/E08."
+    item: "Adoptado de forma aditiva en el contrato E08 v1.1.0 (2026-12-26): E08 lee opcionalmente y en solo lectura delivery_event_analysis_v (E03 contrato v1.3.0) acotado al viaje y sus pedidos para poblar orders[].deliveryEvent { occurredAt, channel, evidence } y orders[].evidenceReference (firma:<signatureId>|foto:<photoId>). La ausencia de evento deja ambos en null sin marcar incompleto ni agregar motivos; E03 no cambia contrato, API ni alcance y no se toca la compuerta FMC130/E08."
   - epic: E06
     item: "Comparación histórica: leer GET /api/v1/analysis/summaries y/o analysis_trip_summaries y agregar periodos y unidades sin recalcular plan-vs-real; el informe mensual y las bandas KR-2.1/KR-2.2 no son de E08."
   - epic: E07
@@ -610,3 +627,5 @@ contract_notes:
     decision: "Regla geométrica de desvío: misma geometría y preferencia de sources de packages/telemetry y misma histéresis de E05 (2 puntos consecutivos o 5 minutos fuera); telemetry_corridor_width_m se interpreta como distancia máxima a la polilínea (distance <= width), igual que el código de E05; sin ruta vigente o con menos de 2 puntos preferidos válidos el desvío es incompleto; la diferencia esperada de tiempo nunca se rotula como desvío (AD-61, AD-64)."
   - date: "2026-12-17"
     decision: "Esquema/migración propuesta y reversible 202612170001_analysis_trip_summaries.sql: tabla analysis_trip_summaries, índice parcial trips_analysis_list_idx y cinco triggers de solo encolado. No se editó ninguna migración aplicada, no se tocó código y no se crearon historias; las historias E08-S1..S3 se rebanan después."
+  - date: "2026-12-26"
+    decision: "Contrato v1.1.0 aditivo (E08-REQ-26, E08-REQ-27, AD-65): loadStops lee delivery_event_analysis_v en solo lectura acotado al trip_id del viaje y aplicado solo a los pedidos de sus paradas, y mapea con DeliveryEventForAnalysis/toAnalysisDeliveryEvent/evidenceReferenceForEvent. orders[].deliveryEvent conserva exactamente { occurredAt, channel, evidence } | null y orders[].evidenceReference expone firma:<signatureId>|foto:<photoId>|null como campo hermano. Sin evento no se agregan motivos ni cambian complete/comparable/veredicto/arribo E05; los resúmenes antiguos sin el campo siguen parseando a null y el congelamiento por componentes no se reescribe por la llegada del evento. No se edita ni añade migración (la vista existe en 202612260002_delivery_evidence.sql) y la compuerta FMC130/E08 y la captura real de E07 permanecen intactas."

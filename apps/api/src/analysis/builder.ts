@@ -4,6 +4,9 @@ import {
   AnalysisCancelledSummaryPayloadSchema,
   AnalysisFuelBlockSchema,
   AnalysisSummaryPayloadSchema,
+  DeliveryEventForAnalysisSchema,
+  evidenceReferenceForEvent,
+  toAnalysisDeliveryEvent,
   type AnalysisCancelledSummaryPayload,
   type AnalysisCorridorBlock,
   type AnalysisFuelBlock,
@@ -11,6 +14,7 @@ import {
   type AnalysisSummaryPayload,
   type AnalysisTimeBlock,
   type AnalysisTripListItem,
+  type DeliveryEventForAnalysis,
   type FuelSegmentReason,
   type TelemetrySource,
 } from '@geokontrol/core';
@@ -32,6 +36,7 @@ import { PHONE_MATCH_SECONDS } from '@geokontrol/telemetry';
 import { withRepeatableReadReadOnly, type DbClient } from '../db.js';
 import {
   ANALYSIS_TRIP_SELECT,
+  iso,
   parseJsonArray,
   parseJsonObject,
   type AnalysisTripRow,
@@ -48,6 +53,18 @@ interface StopRow {
   order_id: string | null;
   erp_folio: string | null;
   order_status: DeliveryStopInput['orders'][number]['status'] | null;
+}
+
+interface AnalysisDeliveryEventRow {
+  delivery_event_id: string;
+  order_id: string;
+  trip_id: string;
+  occurred_at: Date | string;
+  received_at: Date | string;
+  channel: DeliveryEventForAnalysis['channel'];
+  evidence: DeliveryEventForAnalysis['evidenceType'];
+  signature_id: string | null;
+  photo_id: string | null;
 }
 
 interface VerdictRow {
@@ -168,6 +185,39 @@ async function loadStops(
     [tripId],
   );
 
+  const analysisEventsRes = await client.query<AnalysisDeliveryEventRow>(
+    `SELECT delivery_event_id,
+            order_id,
+            trip_id,
+            occurred_at,
+            received_at,
+            channel,
+            evidence,
+            signature_id,
+            photo_id
+       FROM delivery_event_analysis_v
+      WHERE trip_id = $1`,
+    [tripId],
+  );
+  const eventsByOrder = new Map<string, DeliveryEventForAnalysis>();
+  for (const row of analysisEventsRes.rows) {
+    const evidenceType = row.evidence === 'foto_documento' ? 'foto_documento' : 'firma';
+    const event = DeliveryEventForAnalysisSchema.parse({
+      orderId: row.order_id,
+      eventId: row.delivery_event_id,
+      occurredAt: iso(row.occurred_at),
+      channel: row.channel,
+      evidenceType,
+      evidenceReference: evidenceReferenceForEvent({
+        evidenceType,
+        signatureId: row.signature_id,
+        photoId: row.photo_id,
+      }),
+      receivedAt: iso(row.received_at),
+    });
+    eventsByOrder.set(event.orderId, event);
+  }
+
   const eventsRes = await client.query<{ geofence_key: string; origin_time: Date | string }>(
     `SELECT DISTINCT ON (geofence_key) geofence_key, origin_time
        FROM geofence_events
@@ -214,11 +264,13 @@ async function loadStops(
     }
     if (row.order_id !== null && row.order_status !== null) {
       if (!orderIds.includes(row.order_id)) orderIds.push(row.order_id);
+      const deliveryEvent = eventsByOrder.get(row.order_id) ?? null;
       stop.orders.push({
         orderId: row.order_id,
         erpFolio: row.erp_folio ?? '',
         status: row.order_status,
-        deliveryEvent: null,
+        deliveryEvent: toAnalysisDeliveryEvent(deliveryEvent),
+        evidenceReference: deliveryEvent?.evidenceReference ?? null,
       });
     }
   }

@@ -12,6 +12,7 @@ export interface StopOrderInput {
   erpFolio: string;
   status: AnalysisOrderRef['status'];
   deliveryEvent?: AnalysisOrderRef['deliveryEvent'];
+  evidenceReference?: AnalysisOrderRef['evidenceReference'];
 }
 
 export interface DeliveryStopInput {
@@ -95,6 +96,7 @@ export function compareStopArrivals(input: CompareStopArrivalsInput): {
             erpFolio: order.erpFolio,
             status: order.status,
             deliveryEvent: order.deliveryEvent ?? null,
+            evidenceReference: order.evidenceReference ?? null,
           };
           if (!comparable) {
             reasons.push(

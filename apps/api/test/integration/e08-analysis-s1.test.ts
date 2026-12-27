@@ -659,6 +659,7 @@ describe.skipIf(!TEST_DB_URL)(
       expect(payload.summary.stops[0].orders[0]).toMatchObject({
         erpFolio: expect.any(String),
         deliveryEvent: null,
+        evidenceReference: null,
       });
       expect(payload.summary.specialStops).toHaveLength(1);
       expect(payload.summary.specialStops[0]).toMatchObject({

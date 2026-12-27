@@ -138,6 +138,7 @@ function baseSummary(overrides: Partial<AnalysisSummaryPayload> = {}): AnalysisS
             erpFolio: 'F-1035',
             status: 'asignado',
             deliveryEvent: null,
+            evidenceReference: null,
           },
         ],
       },
