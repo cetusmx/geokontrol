@@ -3,7 +3,7 @@ title: 'Deuda menor de E03: refactor de módulos grandes y deuda S2 de la app'
 type: refactor
 ticket: 'story-deuda-menor-de-e03-refactor-y-s2'
 created: '2026-12-26'
-status: built
+status: done
 baseline_revision: '91e702e8851ada598e7ea20a95b65dfab0dabbb3'
 route: full
 route_source: auto
