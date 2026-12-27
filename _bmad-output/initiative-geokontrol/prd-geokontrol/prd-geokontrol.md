@@ -185,6 +185,8 @@ La empresa deja de mirar consumos aislados y compara periodos y unidades contra 
 | KR-2.1 | Comparación mensual de consumo por unidad contra su referencia, sin trabajo manual | No existe | Una unidad, un mes | Todas las unidades con rastreador | Todas las unidades, todos los meses, con atribución por viaje | Informe que genera el sistema, mensual | E04, E06 |
 | KR-2.2 | Decisiones tomadas a partir de la comparación, con efecto medido en el periodo siguiente | No hay dato del que decidir | Una decisión documentada | Tres decisiones con efecto medido | El efecto se sostiene dos periodos | Registro de decisiones de gerencia, trimestral; efecto = una métrica nombrada por decisión, con antes y después del periodo siguiente | E06 |
 
+E06 califica `KR-2.1` por el informe mensual automático con fecha/hora de generación y `KR-2.2` por el registro trimestral de decisiones con métrica nombrada y valores antes/después; la cobertura de muestra del informe es la contramétrica visible de viajes no comparables.
+
 **OKR-3 — Ninguna unidad fuera de vista**
 
 El dueño sabe dónde está cada unidad ahora, y si estaba donde debía estar anoche.
@@ -357,9 +359,10 @@ E05 sostiene tres capacidades y mueve cuatro key results: es la más pesada y la
 
 ### E06: Comparación histórica
 
-**CAP-8.** Lo usa el dueño. Entrega la comparación de periodos y de unidades contra su referencia, sin trabajo manual.
-**Se comprueba:** el sistema produce la comparación de un mes cerrado y excluye o marca los viajes con telemetría incompleta.
-**Mueve:** KR-1.1, KR-2.1, KR-2.2. **Depende de E04, E05 y E08** (lee el resumen materializado por viaje y su API de rango sin recalcular la comparación).
+**CAP-8.** Lo usa el dueño para consultar la comparación y registrar decisiones de gerencia; el supervisor consulta en solo lectura. Entrega la comparación de periodos y de unidades contra su referencia, sin trabajo manual.
+**Se comprueba:** el sistema produce sin intervención manual el informe de un mes calendario cerrado en `America/Mexico_City` y excluye o separa con motivo los viajes con telemetría incompleta.
+**Mueve:** KR-1.1, KR-2.1 y KR-2.2. **Depende de E04, E05 y E08** (las tres en `done`: lee el resumen materializado por viaje y su API de rango sin recalcular plan-vs-real, las comparaciones/reparto de combustible y el veredicto guardado).
+**Guardado para esta épica:** cada periodo es un mes calendario en `America/Mexico_City` y los viajes pertenecen por `operational_date`; el periodo se cierra automáticamente al terminar el mes cuando los viajes tienen resumen listo y congelado o vence la ventana de reconciliación de 72 h; las métricas son consumo `L/100 km` presentado en km/L con una sola conversión, desvío geométrico sostenido y diferencia esperada de tiempo por viaje y arribo por parada o pedido; cada unidad se compara contra su referencia conservada (`OQ-11`, promedio de flota solo como contexto), el mes anterior y el mismo mes del año anterior en retención de tres años; viajes cancelados, excluidos, incompletos, sin ruta, sin veredicto o con resumen pendiente quedan fuera de totales, promedios y comparaciones y se listan aparte con su motivo y cobertura de muestra (`INV-9`, `AD-6`); la muestra mínima es configurable por empresa (3 viajes comparables o 100 km por defecto); solo el dueño registra decisiones de gerencia con métrica nombrada, alcance y periodo de efecto, valor antes del periodo previo cerrado, valor después automático del informe del periodo de efecto, publicación inmutable y auditoría (`KR-2.2`); `/analisis` ofrece la sección Comparación histórica con CSV e impresión auditados; `AD-14` se amplía para que el dueño escriba decisiones en `/analisis` y el supervisor permanezca en solo lectura; el informe mensual automático con fecha/hora y el registro trimestral permiten calificar `KR-2.1` y `KR-2.2` (`E06-OQ-09` y `E06-OQ-10` siguen abiertas para la definición operativa de «unidad con rastreador» y las fórmulas exactas de agregación).
 
 ### E07: Dispositivos
 
