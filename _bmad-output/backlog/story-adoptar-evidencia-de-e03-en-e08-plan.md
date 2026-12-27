@@ -3,7 +3,7 @@ title: 'Adoptar la evidencia de E03 en E08 (E08-REQ-26)'
 type: feature
 ticket: 'story-adoptar-evidencia-de-e03-en-e08'
 created: '2026-12-26'
-status: built
+status: done
 baseline_revision: 'e5513fc49620b2491f605b9a95704f7fcb26bea3'
 route: full
 route_source: auto
