@@ -71,6 +71,10 @@ export const MIGRATION_FILES = [
     version: '202612270001',
     file: '202612270001_analysis_monthly_reports.sql',
   },
+  {
+    version: '202612280001',
+    file: '202612280001_analysis_decision_measurement_fix.sql',
+  },
 ] as const;
 
 function extractMigrationSection(sql: string, section: 'up' | 'down'): string {

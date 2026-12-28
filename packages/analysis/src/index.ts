@@ -6,3 +6,4 @@ export * from './fuel.js';
 export * from './verdict.js';
 export * from './assemble.js';
 export * from './monthly/index.js';
+export * from './decisions/index.js';

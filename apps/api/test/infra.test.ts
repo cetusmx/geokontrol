@@ -666,6 +666,38 @@ describe('Infrastructure, INV-15 DDL, and OSRM isolation', () => {
     expect(down).toContain('DROP TABLE IF EXISTS device_traccar_sync');
   });
 
+  it('declara reversible la migración E06-S4 y tolerante el down de decisiones', async () => {
+    const migrationsDir = path.join(REPO_ROOT, 'infra', 'migrations');
+    const fix = await fs.readFile(
+      path.join(migrationsDir, '202612280001_analysis_decision_measurement_fix.sql'),
+      'utf8',
+    );
+    expect(fix).toContain('-- migrate:up');
+    expect(fix).toContain('-- migrate:down');
+    expect(fix.toLowerCase()).not.toContain('empresa_id');
+    expect(fix).toContain('analysis_manager_decisions_effect_check');
+    expect(fix).toContain('analysis_manager_decisions_no_truncate');
+    expect(fix).toContain('analysis_immutable_reject_mutation()');
+    expect(fix).toContain("to_regclass('analysis_manager_decisions')");
+    expect(fix).toContain('NOT VALID');
+    expect(fix).not.toMatch(
+      /UPDATE\s+(trips|trip_verdicts|analysis_trip_summaries|telemetry_points|fuel_segments|fuel_segment_trips|fuel_segment_comparisons|units)\b/i,
+    );
+
+    const base = await fs.readFile(
+      path.join(migrationsDir, '202612270001_analysis_monthly_reports.sql'),
+      'utf8',
+    );
+    expect(base).toContain('-- migrate:up');
+    expect(base).toContain('-- migrate:down');
+    expect(base).toContain('CREATE TABLE analysis_manager_decisions');
+    expect(base).toContain('CREATE TABLE analysis_decision_audit_events');
+    const down = base.slice(base.indexOf('-- migrate:down'));
+    expect(down).toContain('to_regclass');
+    expect(down).toContain('DROP TABLE IF EXISTS analysis_manager_decisions');
+    expect(down).toContain('DROP COLUMN IF EXISTS monthly_min_comparable_km');
+  });
+
   it('declara la migración reversible de FMC003 del delta E07 v1.3.0 (AD-82)', async () => {
     const migrationsDir = path.join(REPO_ROOT, 'infra', 'migrations');
     const sql = await fs.readFile(
@@ -778,6 +810,7 @@ describe('Password scrypt hashing & migration guard', () => {
               { version: '202612260006' },
               { version: '202612260007' },
               { version: '202612270001' },
+              { version: '202612280001' },
             ],
           }),
         } as never,

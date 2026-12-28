@@ -16,6 +16,7 @@ import { loadAnalysisTripDetail } from './detail.js';
 import { loadAnalysisSummariesByRange } from './summaries.js';
 import { reconcileAnalysis } from './reconcile.js';
 import { analysisMonthlyRoutes } from './monthly/routes.js';
+import { analysisDecisionRoutes } from './monthly/decision-routes.js';
 
 export interface AnalysisRoutesOptions {
   pool: Pool;
@@ -94,5 +95,9 @@ export async function analysisRoutes(
   await analysisMonthlyRoutes(fastify, {
     pool: options.pool,
     appTimezone: options.appTimezone,
+  });
+
+  await analysisDecisionRoutes(fastify, {
+    pool: options.pool,
   });
 }

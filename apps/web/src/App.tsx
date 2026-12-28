@@ -20,6 +20,8 @@ import { AnalisisPage } from './pages/analisis/AnalisisPage.js';
 import { ComparacionHistoricaInformePage } from './pages/analisis/comparacion-historica/InformeMensualPage.js';
 import { ComparacionHistoricaNoComparablesPage } from './pages/analisis/comparacion-historica/NoComparablesPage.js';
 import { ComparacionHistoricaImprimirPage } from './pages/analisis/comparacion-historica/ImprimirPage.js';
+import { ComparacionHistoricaDecisionesPage } from './pages/analisis/comparacion-historica/DecisionesPage.js';
+import { ComparacionHistoricaTrimestralPage } from './pages/analisis/comparacion-historica/TrimestralPage.js';
 import { DispositivosPage } from './pages/dispositivos/DispositivosPage.js';
 import { EntregasPage } from './pages/entregas/EntregasPage.js';
 
@@ -230,6 +232,22 @@ export function AppRoutes() {
         element={
           <RequireRole roles={['supervisor', 'dueno']}>
             <ComparacionHistoricaImprimirPage />
+          </RequireRole>
+        }
+      />
+      <Route
+        path="/analisis/comparacion-historica/decisiones"
+        element={
+          <RequireRole roles={['supervisor', 'dueno']}>
+            <ComparacionHistoricaDecisionesPage />
+          </RequireRole>
+        }
+      />
+      <Route
+        path="/analisis/comparacion-historica/trimestral"
+        element={
+          <RequireRole roles={['supervisor', 'dueno']}>
+            <ComparacionHistoricaTrimestralPage />
           </RequireRole>
         }
       />

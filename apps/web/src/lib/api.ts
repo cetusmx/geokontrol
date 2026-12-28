@@ -15,10 +15,15 @@ import {
   type AlertList,
   type AnalysisTripDetail,
   type AnalysisTripListResponse,
+  type CreateDecisionRequest,
+  type DecisionDetail,
+  type DecisionListResponse,
   type ExportAuditEvent,
   type MonthlyReportView,
   type MonthlyUnitView,
   type NonComparableListResponse,
+  type QuarterlyDecisionsResponse,
+  type UpdateDecisionRequest,
   type AuthMeResponse,
   type CancelOrderResponse,
   type CompanySettings,
@@ -1160,6 +1165,81 @@ export const api = {
       method: 'POST',
       body: JSON.stringify({ month: body.month, unitId: body.unitId ?? null }),
     });
+  },
+
+  /* ------------------------------------------------------------------ *
+   * Decisiones de gerencia y vista trimestral (E06-S4)
+   * ------------------------------------------------------------------ */
+
+  listDecisions(
+    params: {
+      effectPeriod?: string;
+      unitId?: string;
+      metric?: string;
+      scope?: string;
+      state?: string;
+      limit?: number;
+      cursor?: string;
+    } = {},
+    options?: { signal?: AbortSignal },
+  ): Promise<DecisionListResponse> {
+    const search = new URLSearchParams();
+    if (params.effectPeriod) search.set('effectPeriod', params.effectPeriod);
+    if (params.unitId) search.set('unitId', params.unitId);
+    if (params.metric) search.set('metric', params.metric);
+    if (params.scope) search.set('scope', params.scope);
+    if (params.state) search.set('state', params.state);
+    if (params.limit !== undefined) search.set('limit', String(params.limit));
+    if (params.cursor) search.set('cursor', params.cursor);
+    const qs = search.toString();
+    return requestJson<DecisionListResponse>(`/analysis/decisions${qs ? `?${qs}` : ''}`, {
+      method: 'GET',
+      signal: options?.signal,
+    });
+  },
+
+  getDecision(id: string, options?: { signal?: AbortSignal }): Promise<DecisionDetail> {
+    return requestJson<DecisionDetail>(`/analysis/decisions/${id}`, {
+      method: 'GET',
+      signal: options?.signal,
+    });
+  },
+
+  createDecision(body: CreateDecisionRequest): Promise<DecisionDetail> {
+    return requestJson<DecisionDetail>('/analysis/decisions', {
+      method: 'POST',
+      body: JSON.stringify(body),
+    });
+  },
+
+  updateDecision(id: string, body: UpdateDecisionRequest): Promise<DecisionDetail> {
+    return requestJson<DecisionDetail>(`/analysis/decisions/${id}`, {
+      method: 'PATCH',
+      body: JSON.stringify(body),
+    });
+  },
+
+  publishDecision(id: string): Promise<DecisionDetail> {
+    return requestJson<DecisionDetail>(`/analysis/decisions/${id}/publish`, {
+      method: 'POST',
+      body: JSON.stringify({}),
+    });
+  },
+
+  getQuarterlyDecisions(
+    params: { year: number; quarter: number },
+    options?: { signal?: AbortSignal },
+  ): Promise<QuarterlyDecisionsResponse> {
+    const search = new URLSearchParams();
+    search.set('year', String(params.year));
+    search.set('quarter', String(params.quarter));
+    return requestJson<QuarterlyDecisionsResponse>(
+      `/analysis/decisions/quarterly?${search.toString()}`,
+      {
+        method: 'GET',
+        signal: options?.signal,
+      },
+    );
   },
 
   /* ------------------------------------------------------------------ *

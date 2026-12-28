@@ -409,12 +409,22 @@ export function ComparacionHistoricaInformePage() {
             >
               Informe mensual
             </button>
-            <span className="px-3 py-2 text-[13px] font-semibold text-[var(--ink-muted)]">
+            <Link
+              role="tab"
+              aria-selected="false"
+              to="/analisis/comparacion-historica/decisiones"
+              className="gk-focus -mb-px px-3 py-2 text-[13px] font-semibold text-[var(--ink-muted)]"
+            >
               Decisiones de gerencia
-            </span>
-            <span className="px-3 py-2 text-[13px] font-semibold text-[var(--ink-muted)]">
+            </Link>
+            <Link
+              role="tab"
+              aria-selected="false"
+              to="/analisis/comparacion-historica/trimestral"
+              className="gk-focus -mb-px px-3 py-2 text-[13px] font-semibold text-[var(--ink-muted)]"
+            >
               Vista trimestral
-            </span>
+            </Link>
           </div>
 
           <form

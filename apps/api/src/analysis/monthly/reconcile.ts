@@ -19,6 +19,7 @@ import {
   retentionStartMonth,
 } from '@geokontrol/analysis';
 import { buildMonthlyReport } from './builder.js';
+import { measurePendingDecisions } from './decision-measure.js';
 import {
   loadMonthlySettings,
   type MonthlySettings,
@@ -528,19 +529,37 @@ export async function reconcileMonthly(
         }
       }
 
+      let decisionsMeasured = 0;
+      let decisionsNextEvaluated = 0;
+      if (request.measureDecisions !== false) {
+        try {
+          const measured = await measurePendingDecisions(pool, { now, log });
+          decisionsMeasured = measured.decisionsMeasured;
+          decisionsNextEvaluated = measured.decisionsNextEvaluated;
+        } catch (error) {
+          log({
+            level: 'error',
+            event: 'analysis_decisions_measure_failed',
+            message: errorMessage(error),
+          });
+        }
+      }
+
       log({
         level: 'info',
         event: 'analysis_monthly_reconcile_finished',
         closed,
         remaining,
         failed,
+        decisionsMeasured,
+        decisionsNextEvaluated,
       });
       return {
         closed,
         remaining,
         failed,
-        decisionsMeasured: 0,
-        decisionsNextEvaluated: 0,
+        decisionsMeasured,
+        decisionsNextEvaluated,
       };
     },
   );
