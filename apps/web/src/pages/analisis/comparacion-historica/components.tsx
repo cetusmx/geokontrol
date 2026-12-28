@@ -34,6 +34,7 @@ import {
   nonComparableDetail,
   nonComparableMetricsText,
   reasonLabel,
+  sortedReasonEntries,
   tripDeepLink,
   TRIP_LABEL_DISPLAY,
 } from './helpers.js';
@@ -144,9 +145,12 @@ export function CoverageCard({
     coverage.coverageRatio === null
       ? '—'
       : `${(coverage.coverageRatio * 100).toFixed(0)} %`;
-  const reasons = Object.entries(coverage.byReason).filter(([, count]) => count > 0);
+  const reasons = sortedReasonEntries(coverage.byReason);
   return (
-    <section className="rounded-[12px] border border-[var(--border)] bg-[var(--card)] p-3.5">
+    <section
+      data-testid="coverage-card"
+      className="rounded-[12px] border border-[var(--border)] bg-[var(--card)] p-3.5"
+    >
       <div className="mb-1 flex items-center justify-between gap-2">
         <h3 className="m-0 text-[14px] font-bold">Cobertura de la muestra</h3>
         <Pill variant="ok">INV-9</Pill>
@@ -170,6 +174,21 @@ export function CoverageCard({
             {reasonLabel(reason)} ({count})
           </Link>
         ))}
+      </div>
+      <div className="mt-2 text-[12px]" data-testid="out-of-period-summary">
+        Viajes fuera de periodo (operational_date fuera del mes):{' '}
+        <strong className="tnum">{coverage.outOfPeriodCount}</strong>
+        {coverage.outOfPeriodCount > 0 ? (
+          <>
+            {' · '}
+            <Link
+              to={`/analisis/comparacion-historica/no-comparables?${params.toString()}&motivo=fuera_de_periodo`}
+              className="gk-focus font-semibold text-[var(--primary)]"
+            >
+              Ver fuera de periodo
+            </Link>
+          </>
+        ) : null}
       </div>
       <div className="mt-2 flex flex-wrap items-center justify-between gap-2 text-[12px]">
         <span>
@@ -421,7 +440,12 @@ export function UnitStateBanner({
         <strong>
           Sin datos suficientes: la unidad no tiene viajes comparables en {monthLabel(month)}.
         </strong>
-        <div>Queda fuera de totales y promedios comparables (E06-REQ-52).</div>
+        <div>
+          Queda fuera de totales y promedios comparables (E06-REQ-52).
+          {summary.sample.totalTrips > 0
+            ? ` Sus ${summary.sample.totalTrips} viajes del periodo se listan en Viajes no comparables con su motivo.`
+            : ''}
+        </div>
       </div>
     );
   }
@@ -513,6 +537,7 @@ export function DeviationBlockView({
   block: MonthlyDeviationBlock;
 }) {
   const hasData = block.complete && block.measuredTrips > 0;
+  const raw = block.reasons.some((reason) => reason.code === 'muestra_insuficiente');
   const noDataReason = block.reasons.some((reason) => reason.code === 'sin_datos_suficientes');
   const reasonText = blockReasonText(block.reasons, 'desvío incompleto');
   return (
@@ -526,6 +551,8 @@ export function DeviationBlockView({
             ) : (
               <Pill variant="ok">Sin desvío sostenido</Pill>
             )
+          ) : raw ? (
+            <Pill variant="warn">dato crudo · no comparable</Pill>
           ) : (
             <Pill variant="warn">no comparable</Pill>
           )
@@ -578,6 +605,7 @@ export function ExpectedTimeBlockView({
   block: MonthlyExpectedTimeBlock;
 }) {
   const hasData = block.complete && block.measuredTrips > 0;
+  const raw = block.reasons.some((reason) => reason.code === 'muestra_insuficiente');
   const noDataReason = block.reasons.some((reason) => reason.code === 'sin_datos_suficientes');
   const reasonText = blockReasonText(block.reasons, 'tiempo incompleto');
   return (
@@ -587,7 +615,7 @@ export function ExpectedTimeBlockView({
         {!hasData ? (
           <Pill variant="warn">{noDataReason ? 'sin datos suficientes' : 'incompleto'}</Pill>
         ) : !block.comparable ? (
-          <Pill variant="warn">no comparable</Pill>
+          <Pill variant="warn">{raw ? 'dato crudo · no comparable' : 'no comparable'}</Pill>
         ) : null}
       </div>
       <div className="mt-1 tnum text-[16px] font-bold">
@@ -632,6 +660,7 @@ export function ArrivalBlockView({
   block: MonthlyArrivalBlock;
 }) {
   const hasStops = block.measuredStops > 0;
+  const raw = block.reasons.some((reason) => reason.code === 'muestra_insuficiente');
   const sinParadas = block.reasons.some((reason) => reason.code === 'sin_paradas_de_entrega');
   const noDataReason = block.reasons.some((reason) => reason.code === 'sin_datos_suficientes');
   const incomplete = !block.complete && !sinParadas && !noDataReason;
@@ -658,7 +687,7 @@ export function ArrivalBlockView({
         ) : sinParadas && !hasStops ? (
           <Pill variant="neutral">sin paradas de entrega</Pill>
         ) : hasStops && !block.comparable ? (
-          <Pill variant="warn">no comparable</Pill>
+          <Pill variant="warn">{raw ? 'dato crudo · no comparable' : 'no comparable'}</Pill>
         ) : null}
       </div>
       <div className="mt-1 tnum text-[16px] font-bold">
@@ -806,6 +835,7 @@ export function FleetTable({
                 unit.deviation.complete && unit.deviation.measuredTrips > 0;
               const expectedTimeHasData =
                 unit.expectedTime.complete && unit.expectedTime.measuredTrips > 0;
+              const rawSample = unit.comparabilityState === 'muestra_insuficiente';
               const arrivalSinParadas = unit.arrival.reasons.some(
                 (reason) => reason.code === 'sin_paradas_de_entrega',
               );
@@ -963,7 +993,9 @@ export function FleetTable({
                       )
                     ) : !unit.deviation.comparable ? (
                       <>
-                        <Pill variant="warn">no comparable</Pill>
+                        <Pill variant="warn">
+                          {rawSample ? 'dato crudo · no comparable' : 'no comparable'}
+                        </Pill>
                         <span className="block tnum text-[11.5px]">
                           {unit.deviation.sustainedExitsTotal} salidas ·{' '}
                           {(unit.deviation.distanceOutsideMTotal / 1000).toFixed(1)} km ·{' '}
@@ -995,7 +1027,9 @@ export function FleetTable({
                     {expectedTimeHasData ? (
                       <>
                         {!unit.expectedTime.comparable ? (
-                          <Pill variant="warn">no comparable</Pill>
+                          <Pill variant="warn">
+                            {rawSample ? 'dato crudo · no comparable' : 'no comparable'}
+                          </Pill>
                         ) : null}
                         <span className="block font-semibold">
                           {formatSignedMinutes(unit.expectedTime.averageDiffMinutes)} por viaje
@@ -1027,7 +1061,9 @@ export function FleetTable({
                         {arrivalIncomplete ? (
                           <Pill variant="warn">incompleto</Pill>
                         ) : !unit.arrival.comparable ? (
-                          <Pill variant="warn">no comparable</Pill>
+                          <Pill variant="warn">
+                            {rawSample ? 'dato crudo · no comparable' : 'no comparable'}
+                          </Pill>
                         ) : null}
                         <span className="block font-semibold">
                           {formatSignedMinutes(unit.arrival.averageArrivalDiffMinutes)}
@@ -1454,6 +1490,7 @@ export function PrintDocument({
   const selectedUnit = unitReport;
   const annexNumber = selectedUnit ? 5 : 4;
   const outOfPeriodCount = fleetReport.outOfPeriod.count;
+  const coverage = selectedUnit ? selectedUnit.coverage : fleetReport.coverage;
   return (
     <article className="mx-auto max-w-[1100px] rounded-[12px] border border-[var(--border)] bg-white p-5 text-[12px] text-black">
       <header className="border-b border-[var(--border)] pb-3">
@@ -1480,13 +1517,22 @@ export function PrintDocument({
         <h2 className="text-[14px] font-bold">1. Cobertura de la muestra y cobertura de unidades</h2>
         <p>
           <strong>
-            {fleetReport.coverage.comparableTrips} viajes comparables de{' '}
-            {fleetReport.coverage.totalTrips} viajes del periodo · Cobertura:{' '}
-            {fleetReport.coverage.coverageRatio === null
+            {coverage.comparableTrips} viajes comparables de{' '}
+            {coverage.totalTrips} viajes del periodo · Cobertura:{' '}
+            {coverage.coverageRatio === null
               ? '—'
-              : `${(fleetReport.coverage.coverageRatio * 100).toFixed(0)} %`}.
+              : `${(coverage.coverageRatio * 100).toFixed(0)} %`}.
           </strong>{' '}
           Ningún viaje no comparable suma en totales, promedios ni comparaciones (INV-9).
+        </p>
+        <p data-testid="print-coverage-reasons">
+          Conteo por motivo:{' '}
+          {sortedReasonEntries(coverage.byReason).length === 0
+            ? 'sin viajes no comparables.'
+            : sortedReasonEntries(coverage.byReason)
+                .map(([reason, count]) => `${reasonLabel(reason)}: ${count}`)
+                .join(' · ')}
+          {' · '}Fuera de periodo contados aparte: {coverage.outOfPeriodCount}.
         </p>
         <p>
           {fleetReport.unitCoverage.unitsIncluded} unidades en el informe ·{' '}
@@ -1524,7 +1570,15 @@ export function PrintDocument({
                 ? `${formatSignedPct(selectedUnit.consumption.deviationPct)} · ${directionPhrase(selectedUnit.consumption.deviationDirection)}`
                 : 'No comparable'}
             </p>
-            <p>Estado de comparabilidad: {stateLabel(selectedUnit.comparabilityState)}</p>
+            <p>
+              Estado de comparabilidad: {stateLabel(selectedUnit.comparabilityState)} · Viajes:{' '}
+              {selectedUnit.coverage.comparableTrips} comparables de{' '}
+              {selectedUnit.coverage.totalTrips} del periodo · Cobertura:{' '}
+              {selectedUnit.coverage.coverageRatio === null
+                ? '—'
+                : `${(selectedUnit.coverage.coverageRatio * 100).toFixed(0)} %`} · Fuera de
+              periodo: {selectedUnit.coverage.outOfPeriodCount}
+            </p>
             <UnitDetailBlocks unitReport={selectedUnit} month={meta.month} />
           </section>
           <section className="mt-3">
@@ -1630,8 +1684,12 @@ export function PrintDocument({
 
       <section className="mt-3">
         <h2 className="text-[14px] font-bold">
-          {annexNumber}. Anexo — Viajes no comparables ({nonComparables.length}
-          {outOfPeriodCount > 0 ? `, incluye ${outOfPeriodCount} fuera de periodo` : ''})
+          {annexNumber}. Anexo — Viajes no comparables{' '}
+          {nonComparablesError === true
+            ? '(no disponible)'
+            : `(${nonComparables.length}${
+                outOfPeriodCount > 0 ? `, incluye ${outOfPeriodCount} fuera de periodo` : ''
+              })`}
         </h2>
         {nonComparablesError === true ? (
           <p role="alert">
@@ -1641,16 +1699,37 @@ export function PrintDocument({
         ) : nonComparables.length === 0 ? (
           <p>Sin viajes no comparables.</p>
         ) : (
-          <ul>
-            {nonComparables.map((trip) => (
-              <li key={trip.tripId}>
-                {tripFolio(trip.tripNumber)} · {trip.unitCode} ·{' '}
-                {TRIP_LABEL_DISPLAY[trip.label] ?? trip.label} ·{' '}
-                {nonComparableDetail(trip, meta.month)} ·{' '}
-                {nonComparableMetricsText(trip.reasonCode)}
-              </li>
-            ))}
-          </ul>
+          <div className="overflow-x-auto" data-testid="print-non-comparables-annex">
+            <table className="w-full border-collapse text-[11px]">
+              <thead>
+                <tr>
+                  <th className="text-left">Viaje</th>
+                  <th className="text-left">Unidad</th>
+                  <th className="text-left">Etiqueta</th>
+                  <th className="text-left">Motivo y detalle</th>
+                  <th className="text-left">Métricas</th>
+                </tr>
+              </thead>
+              <tbody>
+                {nonComparables.map((trip) => (
+                  <tr key={trip.tripId}>
+                    <td>
+                      {tripFolio(trip.tripNumber)}
+                      <span className="block text-[10px] text-gray-600">
+                        {formatDateOnly(trip.operationalDateOriginal)}
+                      </span>
+                    </td>
+                    <td className="font-mono">{trip.unitCode}</td>
+                    <td>
+                      {TRIP_LABEL_DISPLAY[trip.label] ?? trip.label} · no comparable
+                    </td>
+                    <td>{nonComparableDetail(trip, meta.month)}</td>
+                    <td>{nonComparableMetricsText(trip.reasonCode)}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
         )}
         {selectedUnit ? null : (
           <IncompleteSegmentsList segments={fleetReport.incompleteSegments} />

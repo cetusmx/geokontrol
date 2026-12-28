@@ -21,6 +21,7 @@ import {
   buildUnitComparisons,
   buildUnitTrackerCoverage,
   classifyMonthlyTrip,
+  emptyTripMetrics,
   isoOrNull,
   monthBoundsLocal,
   periodMonthDate,
@@ -358,12 +359,15 @@ export async function buildMonthlyReport(
       month,
     });
     const fuelBlock = parseFuelBlock(row);
+    const cancelled = classification.label === 'cancelado';
     return {
       row,
       classification,
-      metrics: buildTripMetrics(normalPayload),
-      fuel: buildTripFuelSnapshot(fuelBlock, referenceBySegment),
-      payload: normalPayload,
+      metrics: cancelled ? emptyTripMetrics() : buildTripMetrics(normalPayload),
+      fuel: cancelled
+        ? buildTripFuelSnapshot(null, referenceBySegment)
+        : buildTripFuelSnapshot(fuelBlock, referenceBySegment),
+      payload: cancelled ? null : normalPayload,
     };
   });
 

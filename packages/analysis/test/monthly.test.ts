@@ -1370,3 +1370,422 @@ describe('E06 tracker coverage (A-E06-1)', () => {
     expect(coverage.unitsWithTrackerComparable).toBe(1);
   });
 });
+
+describe('E06-S3 viajes no comparables, muestra mínima y cobertura', () => {
+  it('clasifica el catálogo completo de motivos conservando detalle, autor, hora y cancelación', () => {
+    const cancelled = classifyMonthlyTrip({
+      trip: {
+        id: 'trip-cancelled',
+        tripNumber: 1,
+        operationalDate: '2026-11-14',
+        status: 'cancelado',
+        unitId: 'unit-1',
+        cancelledAt: '2026-11-14T08:00:00.000Z',
+        cancelReason: 'El pedido se canceló antes de salir',
+        deliveryStopCount: 2,
+      },
+      verdict: {
+        verdict: 'excluido',
+        evaluatedAt: '2026-11-14T08:00:00.000Z',
+        frozenAt: '2026-11-14T08:00:00.000Z',
+        excludedByName: 'Supervisora',
+        exclusionReason: 'cancelado',
+      },
+      summary: {
+        status: 'listo',
+        calculatedAt: '2026-11-14T09:00:00.000Z',
+        contentFrozenAt: '2026-11-14T09:00:00.000Z',
+        fuelFrozenAt: '2026-11-14T09:00:00.000Z',
+        payload: basePayload(),
+      },
+      month: '2026-11',
+    });
+    expect(cancelled).toMatchObject({
+      comparable: false,
+      label: 'cancelado',
+      reasonCode: 'cancelado',
+      reasonDetail: 'El pedido se canceló antes de salir',
+      cancelledAt: '2026-11-14T08:00:00.000Z',
+      cancelReason: 'El pedido se canceló antes de salir',
+    });
+
+    const excluded = classifyMonthlyTrip({
+      trip: {
+        id: 'trip-excluded',
+        tripNumber: 2,
+        operationalDate: '2026-11-15',
+        status: 'cerrado',
+        unitId: 'unit-1',
+        cancelledAt: null,
+        cancelReason: null,
+        deliveryStopCount: 1,
+      },
+      verdict: {
+        verdict: 'excluido',
+        evaluatedAt: '2026-11-15T21:00:00.000Z',
+        frozenAt: '2026-11-15T22:00:00.000Z',
+        excludedByName: 'Supervisora',
+        exclusionReason: 'La unidad salió con carga ajena al viaje',
+      },
+      summary: {
+        status: 'listo',
+        calculatedAt: null,
+        contentFrozenAt: null,
+        fuelFrozenAt: null,
+        payload: basePayload(),
+      },
+      month: '2026-11',
+    });
+    expect(excluded).toMatchObject({
+      label: 'excluido',
+      reasonCode: 'excluido',
+      excludedByName: 'Supervisora',
+      excludedAt: '2026-11-15T21:00:00.000Z',
+      exclusionReason: 'La unidad salió con carga ajena al viaje',
+    });
+
+    const incompletePayload = basePayload({
+      reasons: [
+        {
+          code: 'cobertura_insuficiente',
+          scope: 'veredicto',
+          tripStopId: null,
+          orderId: null,
+          detail: 'Cobertura de telemetría insuficiente: 62 % (mínimo 80 %).',
+        },
+      ],
+    });
+    const incomplete = classify({ verdict: 'incompleto', payload: incompletePayload });
+    expect(incomplete.label).toBe('incompleto');
+    expect(incomplete.reasonCode).toBe('incompleto');
+    expect(incomplete.reasonDetail).toContain('Cobertura de telemetría insuficiente');
+
+    const noStartedPayload = basePayload({
+      time: {
+        ...basePayload().time,
+        complete: false,
+        comparable: false,
+        reasons: [
+          {
+            code: 'sin_started_at',
+            scope: 'tiempo',
+            tripStopId: null,
+            orderId: null,
+            detail: 'Sin salida real.',
+          },
+        ],
+      },
+      reasons: [
+        {
+          code: 'sin_started_at',
+          scope: 'tiempo',
+          tripStopId: null,
+          orderId: null,
+          detail: 'Sin salida real.',
+        },
+      ],
+    });
+    const timeIncomplete = classify({ payload: noStartedPayload });
+    expect(timeIncomplete).toMatchObject({
+      label: 'evidencia_insuficiente',
+      reasonCode: 'tiempo_incompleto',
+      reasonDetail: 'Sin salida real.',
+    });
+
+    const insufficientPointsPayload = basePayload({
+      corridor: {
+        ...basePayload().corridor,
+        deviation: {
+          ...basePayload().corridor.deviation,
+          complete: false,
+          reasons: [
+            {
+              code: 'puntos_insuficientes',
+              scope: 'desvio',
+              tripStopId: null,
+              orderId: null,
+              detail: 'Sin puntos suficientes para evaluar el corredor.',
+            },
+          ],
+        },
+      },
+    });
+    const insufficientPoints = classify({ payload: insufficientPointsPayload });
+    expect(insufficientPoints).toMatchObject({
+      label: 'evidencia_insuficiente',
+      reasonCode: 'puntos_insuficientes',
+    });
+
+    const outOfPeriod = classify({ outOfPeriod: true });
+    expect(outOfPeriod).toMatchObject({
+      comparable: false,
+      label: 'fuera_de_periodo',
+      reasonCode: 'fuera_de_periodo',
+    });
+    expect(outOfPeriod.reasonDetail).toContain('2026-11-10');
+    expect(outOfPeriod.reasonDetail).toContain('2026-11');
+  });
+
+  it('calcula cobertura de periodo vacío y con solo viajes fuera de periodo', () => {
+    const empty = buildCoverage({ inPeriodTrips: [], outOfPeriodCount: 0 });
+    expect(empty).toEqual({
+      totalTrips: 0,
+      comparableTrips: 0,
+      nonComparableTrips: 0,
+      coverageRatio: null,
+      byReason: {},
+      outOfPeriodCount: 0,
+    });
+    const onlyOut = buildCoverage({ inPeriodTrips: [], outOfPeriodCount: 2 });
+    expect(onlyOut.totalTrips).toBe(0);
+    expect(onlyOut.coverageRatio).toBeNull();
+    expect(onlyOut.byReason).toEqual({ fuera_de_periodo: 2 });
+    expect(onlyOut.outOfPeriodCount).toBe(2);
+
+    const unitEmpty = unitAggregate({ trips: [], pieces: [] });
+    expect(unitEmpty.sample).toMatchObject({
+      comparableTrips: 0,
+      totalTrips: 0,
+      periodDistanceKm: '0.00',
+      meetsThreshold: false,
+      status: 'sin_datos',
+    });
+    expect(unitEmpty.rawData).toMatchObject({
+      comparableTrips: 0,
+      totalTrips: 0,
+      periodDistanceKm: '0.00',
+    });
+  });
+
+  it('respeta umbral OR configurable y la prioridad de estados de unidad sin ceros inventados', () => {
+    const byTrips = unitAggregate({
+      trips: [
+        aggTrip({ tripId: 't-1' }),
+        aggTrip({ tripId: 't-2' }),
+        aggTrip({ tripId: 't-3' }),
+      ],
+      pieces: [
+        piece({ tripId: 't-1', segmentId: 's-1', distanceM: 1_000 }),
+        piece({ tripId: 't-2', segmentId: 's-2', distanceM: 1_000 }),
+        piece({ tripId: 't-3', segmentId: 's-3', distanceM: 1_000 }),
+      ],
+      minTrips: 3,
+      minKm: 100,
+    });
+    expect(byTrips.sample).toMatchObject({
+      comparableTrips: 3,
+      periodDistanceKm: '3.00',
+      meetsThreshold: true,
+      status: 'suficiente',
+    });
+    expect(byTrips.comparabilityState).toBe('comparable');
+
+    const byKm = unitAggregate({
+      trips: [aggTrip({ tripId: 't-km' })],
+      pieces: [piece({ tripId: 't-km', segmentId: 's-km', distanceM: 100_000 })],
+      minTrips: 3,
+      minKm: 100,
+    });
+    expect(byKm.sample).toMatchObject({
+      comparableTrips: 1,
+      periodDistanceKm: '100.00',
+      meetsThreshold: true,
+      status: 'suficiente',
+    });
+    expect(byKm.comparabilityState).toBe('comparable');
+
+    // Prioridad: sin datos gana a sin referencia; muestra insuficiente gana a sin referencia.
+    const zeroNoReference = unitAggregate({
+      unit: { fuelReferenceL100km: null },
+      trips: [],
+      pieces: [],
+      minTrips: 3,
+      minKm: 100,
+    });
+    expect(zeroNoReference.comparabilityState).toBe('sin_datos_suficientes');
+    expect(zeroNoReference.deviation).toMatchObject({
+      complete: false,
+      comparable: false,
+    });
+    expect(
+      zeroNoReference.deviation.reasons.some((reason) => reason.code === 'sin_datos_suficientes'),
+    ).toBe(true);
+
+    const insufficientNoReference = unitAggregate({
+      unit: { fuelReferenceL100km: null },
+      trips: [aggTrip({ tripId: 't-a' }), aggTrip({ tripId: 't-b' })],
+      pieces: [
+        piece({ tripId: 't-a', segmentId: 's-a', distanceM: 32_000, referenceL100km: null }),
+        piece({
+          tripId: 't-b',
+          segmentId: 's-b',
+          distanceM: 32_000,
+          referenceL100km: null,
+          comparisonEvaluatedAt: null,
+        }),
+      ],
+      minTrips: 3,
+      minKm: 100,
+    });
+    expect(insufficientNoReference.comparabilityState).toBe('muestra_insuficiente');
+    expect(insufficientNoReference.sample.periodDistanceKm).toBe('64.00');
+    expect(insufficientNoReference.consumption.deviationPct).toBeNull();
+    expect(insufficientNoReference.consumption.comparable).toBe(false);
+    expect(insufficientNoReference.deviation.complete).toBe(true);
+    expect(insufficientNoReference.deviation.comparable).toBe(false);
+    expect(insufficientNoReference.expectedTime.comparable).toBe(false);
+    expect(insufficientNoReference.arrival.comparable).toBe(false);
+    expect(
+      insufficientNoReference.consumption.reasons.some(
+        (reason) => reason.code === 'muestra_insuficiente',
+      ),
+    ).toBe(true);
+    expect(insufficientNoReference.rawData).toMatchObject({
+      comparableTrips: 2,
+      totalTrips: 2,
+      periodDistanceKm: '64.00',
+    });
+    expect(insufficientNoReference.rawData.consumptionKmPerL).not.toBeNull();
+
+    const sufficientNoReference = unitAggregate({
+      unit: { fuelReferenceL100km: null },
+      trips: [aggTrip({ tripId: 't-ref' })],
+      pieces: [
+        piece({
+          tripId: 't-ref',
+          segmentId: 's-ref',
+          distanceM: 120_000,
+          referenceL100km: null,
+          comparisonEvaluatedAt: null,
+        }),
+      ],
+      minTrips: 3,
+      minKm: 100,
+    });
+    expect(sufficientNoReference.comparabilityState).toBe('sin_referencia');
+    expect(sufficientNoReference.consumption.consumptionL100km).not.toBeNull();
+    expect(sufficientNoReference.consumption.deviationPct).toBeNull();
+    expect(sufficientNoReference.deviation.comparable).toBe(true);
+  });
+
+  it('suma consumo, desvío y tiempo del viaje solo de carga comparable sin aportar arribo', () => {
+    const loadTrip = aggTrip({
+      tripId: 'trip-load',
+      isLoadOnly: true,
+      metrics: metrics({
+        corridor: {
+          sustainedExits: 0,
+          distanceOutsideM: 0,
+          timeOutsideSeconds: 0,
+          timeOutsideMinutes: 0,
+          complete: true,
+        },
+        expectedTime: { totalDiffSeconds: -180, totalDiffMinutes: -3, complete: true },
+        arrival: {
+          measuredStops: 0,
+          totalStops: 0,
+          measuredOrders: 0,
+          totalOrders: 0,
+          arrivalDiffSecondsTotal: null,
+          arrivalDiffMinutesTotal: null,
+          complete: true,
+        },
+      }),
+    });
+    const deliveryTrip = aggTrip({ tripId: 'trip-delivery' });
+    const result = unitAggregate({
+      trips: [loadTrip, deliveryTrip],
+      pieces: [
+        piece({
+          tripId: 'trip-load',
+          segmentId: 'seg-load',
+          litersAttributed: '16.00',
+          distanceM: 200_000,
+        }),
+        piece({
+          tripId: 'trip-delivery',
+          segmentId: 'seg-delivery',
+          litersAttributed: '16.00',
+          distanceM: 200_000,
+        }),
+      ],
+      minTrips: 2,
+    });
+    expect(result.sample).toMatchObject({
+      comparableTrips: 2,
+      periodDistanceKm: '400.00',
+      meetsThreshold: true,
+    });
+    expect(result.consumption.consumptionL100km).toBe('8.0000');
+    expect(result.deviation).toMatchObject({
+      sustainedExitsTotal: 1,
+      distanceOutsideMTotal: 1200,
+      timeOutsideMinutesTotal: 4,
+      measuredTrips: 2,
+      complete: true,
+      comparable: true,
+    });
+    expect(result.expectedTime).toMatchObject({
+      totalDiffSeconds: 720,
+      totalDiffMinutes: 12,
+      averageDiffMinutes: 6,
+      measuredTrips: 2,
+      complete: true,
+      comparable: true,
+    });
+    expect(result.arrival).toMatchObject({
+      measuredStops: 2,
+      measuredOrders: 3,
+      totalStops: 2,
+      excludedStops: 0,
+      averageArrivalDiffMinutes: 5,
+      loadOnlyTrips: 1,
+      complete: true,
+      comparable: true,
+    });
+  });
+
+  it('excluye y lista tramos abiertos o incompletos con motivo y nunca los completos', () => {
+    const segments = buildIncompleteSegments(
+      [
+        piece({ segmentId: 'seg-complete' }),
+        piece({
+          segmentId: 'seg-open',
+          segmentStatus: 'abierto',
+          closedAt: null,
+          completeness: 'sin_calcular',
+          incompleteReasons: [],
+        }),
+        piece({
+          segmentId: 'seg-incomplete',
+          completeness: 'incompleto',
+          incompleteReasons: [
+            { code: 'hueco_sin_estimar', tripId: null, detail: 'Hueco sin estimar' },
+          ],
+        }),
+        // Segunda pieza del mismo tramo incompleto: no se duplica la fila.
+        piece({
+          segmentId: 'seg-incomplete',
+          tripId: 'trip-2',
+          completeness: 'incompleto',
+          incompleteReasons: [
+            { code: 'hueco_sin_estimar', tripId: null, detail: 'Hueco sin estimar' },
+          ],
+        }),
+      ],
+      UNIT_CODES,
+    );
+    expect(segments.map((segment) => segment.segmentId)).toEqual([
+      'seg-incomplete',
+      'seg-open',
+    ]);
+    const open = segments.find((segment) => segment.segmentId === 'seg-open')!;
+    expect(open.reasonCodes).toEqual(
+      expect.arrayContaining(['tramo_abierto', 'atribucion_en_calculo']),
+    );
+    expect(open.attributionKind).toBe('reparto_del_tramo');
+    const incomplete = segments.find((segment) => segment.segmentId === 'seg-incomplete')!;
+    expect(incomplete.reasonCodes).toContain('tramo_incompleto');
+    expect(incomplete.incompleteReasons[0]!.code).toBe('hueco_sin_estimar');
+  });
+});

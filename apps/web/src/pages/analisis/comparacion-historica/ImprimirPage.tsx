@@ -72,7 +72,9 @@ export function ComparacionHistoricaImprimirPage() {
           let first: NonComparableListResponse | null = null;
           let cursor: string | undefined;
           let pages = 0;
-          while (pages < 50) {
+          const maxPages = 5000;
+          let complete = false;
+          while (pages < maxPages) {
             const page: NonComparableListResponse = await api.listMonthlyNonComparables(
               {
                 month,
@@ -84,11 +86,17 @@ export function ComparacionHistoricaImprimirPage() {
             );
             if (first === null) first = page;
             allItems.push(...page.items);
-            if (page.nextCursor === null) break;
-            cursor = page.nextCursor;
             pages += 1;
+            if (page.nextCursor === null) {
+              complete = true;
+              break;
+            }
+            cursor = page.nextCursor;
           }
-          if (first !== null) {
+          if (!complete) {
+            // Nunca se muestra un anexo recortado en silencio: el aviso es explícito.
+            listFailed = true;
+          } else if (first !== null) {
             listResponse = { ...first, items: allItems, nextCursor: null };
           }
         } catch {

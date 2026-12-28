@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 import type {
   FuelUnitOption,
+  MonthlyCoverage,
   MonthlyReportView,
   NonComparableListResponse,
   NonComparableTripRow,
@@ -15,7 +16,7 @@ import {
   NonComparablesTable,
   Pill,
 } from './components.js';
-import { monthLabel, reasonLabel } from './helpers.js';
+import { monthLabel, reasonLabel, sortedReasonEntries } from './helpers.js';
 
 function unitLabel(unit: FuelUnitOption): string {
   return `${unit.code}${unit.plate ? ` · ${unit.plate}` : ''}${unit.isActive ? '' : ' · inactiva'}`;
@@ -32,12 +33,14 @@ export function ComparacionHistoricaNoComparablesPage() {
   const [draftUnidad, setDraftUnidad] = useState(unidadParam);
   const [response, setResponse] = useState<NonComparableListResponse | null>(null);
   const [report, setReport] = useState<MonthlyReportView | null>(null);
+  const [coverage, setCoverage] = useState<MonthlyCoverage | null>(null);
   const [items, setItems] = useState<NonComparableTripRow[]>([]);
   const [nextCursor, setNextCursor] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
   const [loadingMore, setLoadingMore] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [notClosed, setNotClosed] = useState(false);
+  const [reloadToken, setReloadToken] = useState(0);
   const seqRef = useRef(0);
 
   useEffect(() => {
@@ -75,6 +78,7 @@ export function ComparacionHistoricaNoComparablesPage() {
     setNotClosed(false);
     setResponse(null);
     setReport(null);
+    setCoverage(null);
     setItems([]);
     setNextCursor(null);
     const load = async () => {
@@ -100,9 +104,24 @@ export function ComparacionHistoricaNoComparablesPage() {
             },
             { signal: controller.signal },
           );
-          if (active && seqRef.current === seq) setReport(reportRes);
+          if (active && seqRef.current === seq) {
+            setReport(reportRes);
+            const reportData = reportRes.report;
+            if (reportData) {
+              setCoverage(
+                unidadParam
+                  ? reportData.units.find((unit) => unit.unitId === unidadParam)?.coverage ??
+                      null
+                  : reportData.coverage,
+              );
+            }
+          }
         } catch {
-          if (active && seqRef.current === seq) setReport(null);
+          if (active && seqRef.current === seq) {
+            setReport(null);
+            setCoverage(null);
+            setError('No se pudo cargar la cobertura y los tramos del informe.');
+          }
         }
       } catch (err) {
         if (!active || seqRef.current !== seq) return;
@@ -120,14 +139,18 @@ export function ComparacionHistoricaNoComparablesPage() {
       active = false;
       controller.abort();
     };
-  }, [mesParam, unidadParam, motivoParam]);
+  }, [mesParam, unidadParam, motivoParam, reloadToken]);
 
   const effectiveMonth = response?.filters.month ?? mesParam;
   const byReason = useMemo(() => response?.counts.byReason ?? {}, [response]);
+  const reasonEntries = useMemo(() => sortedReasonEntries(byReason), [byReason]);
   const totalByReason = useMemo(
     () => Object.values(byReason).reduce((sum, count) => sum + count, 0),
     [byReason],
   );
+  const outOfPeriodCount =
+    coverage?.outOfPeriodCount ?? byReason.fuera_de_periodo ?? 0;
+  const hasActiveFilters = Boolean(motivoParam || unidadParam);
 
   const buildParams = (update: { motivo?: string | null; unidad?: string | null }) => {
     const next = new URLSearchParams();
@@ -224,7 +247,14 @@ export function ComparacionHistoricaNoComparablesPage() {
             role="alert"
             className="mt-4 rounded-[8px] border border-[var(--danger-fg)] bg-[var(--danger-bg)] px-3 py-2 text-[12.5px] text-[var(--danger-fg)]"
           >
-            {error}
+            <div>{error}</div>
+            <button
+              type="button"
+              onClick={() => setReloadToken((value) => value + 1)}
+              className="gk-focus mt-1.5 rounded-[8px] border border-[var(--border)] bg-[var(--card)] px-2.5 py-1 text-[12px] font-semibold text-[var(--ink)]"
+            >
+              Reintentar
+            </button>
           </div>
         ) : null}
 
@@ -239,6 +269,22 @@ export function ComparacionHistoricaNoComparablesPage() {
                   {totalByReason} viajes no comparables
                 </span>
               </div>
+              {coverage ? (
+                <div className="tnum mt-1 text-[13px] font-semibold" data-testid="non-comparables-coverage">
+                  {coverage.comparableTrips} viajes comparables de {coverage.totalTrips} viajes
+                  del periodo · cobertura{' '}
+                  {coverage.coverageRatio === null
+                    ? '—'
+                    : `${(coverage.coverageRatio * 100).toFixed(0)} %`} ·{' '}
+                  {coverage.nonComparableTrips} no comparables del periodo · {outOfPeriodCount}{' '}
+                  fuera de periodo contados aparte
+                </div>
+              ) : (
+                <div className="tnum mt-1 text-[13px] font-semibold">
+                  {totalByReason} viajes no comparables · {outOfPeriodCount} fuera de periodo
+                  contados aparte
+                </div>
+              )}
               <p className="mt-1 text-[12px] text-[var(--ink-muted)]">
                 Ningún viaje no comparable suma en totales, promedios ni comparaciones
                 (INV-9). Se listan aparte con su etiqueta y motivo.
@@ -260,7 +306,7 @@ export function ComparacionHistoricaNoComparablesPage() {
                 >
                   Todos ({totalByReason})
                 </button>
-                {Object.entries(byReason).map(([reason, count]) => (
+                {reasonEntries.map(([reason, count]) => (
                   <button
                     key={reason}
                     type="button"
@@ -321,7 +367,26 @@ export function ComparacionHistoricaNoComparablesPage() {
                 <strong>{response.counts.total} viajes no comparables</strong> con los filtros
                 efectivos · {monthLabel(response.filters.month)}
               </div>
-              <NonComparablesTable items={items} month={response.filters.month} />
+              {items.length > 0 ? (
+                <NonComparablesTable items={items} month={response.filters.month} />
+              ) : (
+                <div className="border-t border-[var(--border)] px-3 py-5 text-center text-[12.5px] text-[var(--ink-muted)]">
+                  <div>
+                    {hasActiveFilters
+                      ? 'Sin viajes no comparables con estos filtros.'
+                      : `Sin viajes no comparables en ${monthLabel(response.filters.month)}.`}
+                  </div>
+                  {hasActiveFilters ? (
+                    <button
+                      type="button"
+                      onClick={clearFilters}
+                      className="gk-focus mt-2 rounded-[8px] border border-[var(--border)] bg-[var(--card)] px-2.5 py-1 text-[12px] font-semibold"
+                    >
+                      Limpiar filtros
+                    </button>
+                  ) : null}
+                </div>
+              )}
               {nextCursor !== null ? (
                 <div className="border-t border-[var(--border)] px-3 py-2 text-center">
                   <button
@@ -331,17 +396,6 @@ export function ComparacionHistoricaNoComparablesPage() {
                     className="gk-focus rounded-[8px] border border-[var(--border)] bg-[var(--card)] px-2.5 py-1 text-[12px] font-semibold disabled:opacity-55"
                   >
                     {loadingMore ? 'Cargando…' : 'Cargar más'}
-                  </button>
-                </div>
-              ) : null}
-              {items.length === 0 ? (
-                <div className="border-t border-[var(--border)] px-3 py-2 text-center">
-                  <button
-                    type="button"
-                    onClick={clearFilters}
-                    className="gk-focus rounded-[8px] border border-[var(--border)] bg-[var(--card)] px-2.5 py-1 text-[12px] font-semibold"
-                  >
-                    Limpiar filtros
                   </button>
                 </div>
               ) : null}

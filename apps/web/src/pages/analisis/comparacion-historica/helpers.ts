@@ -1,8 +1,9 @@
-import type {
-  MonthlyComparisonReason,
-  MonthlyComparisonStatus,
-  MonthlyTripReasonCode,
-  NonComparableTripRow,
+import {
+  MONTHLY_TRIP_REASON_CODES,
+  type MonthlyComparisonReason,
+  type MonthlyComparisonStatus,
+  type MonthlyTripReasonCode,
+  type NonComparableTripRow,
 } from '@geokontrol/core';
 import { formatDateOnly } from '../format.js';
 
@@ -74,6 +75,11 @@ const MONTHLY_REASON_LABEL: Record<string, string> = {
   sin_ruta_planeada: 'sin ruta planeada vigente',
   sin_puntos_validos: 'sin puntos válidos de telemetría',
   puntos_insuficientes: 'sin puntos suficientes para evaluar el corredor',
+  hueco_sin_estimar: 'hueco sin estimar',
+  viaje_incompleto: 'viaje incompleto',
+  viaje_sin_veredicto: 'viaje sin veredicto',
+  viaje_excluido: 'viaje excluido',
+  sin_viajes: 'sin viajes',
 };
 
 export function monthlyReasonLabel(code: string): string {
@@ -121,6 +127,23 @@ export const REASON_LABEL: Record<string, string> = {
 
 export function reasonLabel(reason: string): string {
   return REASON_LABEL[reason] ?? reason;
+}
+
+const REASON_ORDER = new Map<string, number>(
+  MONTHLY_TRIP_REASON_CODES.map((code, index) => [code, index]),
+);
+
+export function sortedReasonEntries(
+  byReason: Record<string, number>,
+): Array<[string, number]> {
+  return Object.entries(byReason)
+    .filter(([, count]) => count > 0)
+    .sort(([left], [right]) => {
+      const leftIndex = REASON_ORDER.get(left) ?? Number.MAX_SAFE_INTEGER;
+      const rightIndex = REASON_ORDER.get(right) ?? Number.MAX_SAFE_INTEGER;
+      if (leftIndex !== rightIndex) return leftIndex - rightIndex;
+      return left.localeCompare(right);
+    });
 }
 
 export const TRIP_LABEL_DISPLAY: Record<string, string> = {
@@ -215,11 +238,13 @@ export function nonComparableMetricsText(reasonCode: string | null): string {
     case 'excluido':
       return 'Datos disponibles marcados no comparable';
     case 'incompleto':
+      return 'Métrica incompleta: tiempo, arribo y desvío';
     case 'sin_ruta_planeada':
     case 'sin_puntos_validos':
     case 'puntos_insuficientes':
+      return 'Métrica afectada incompleta: tiempo, desvío';
     case 'tiempo_incompleto':
-      return 'Métrica incompleta: tiempo, desvío';
+      return 'Métrica afectada incompleta: tiempo';
     case 'fuera_de_periodo':
       return 'Fuera de totales y promedios';
     case 'viaje_abierto':
@@ -250,10 +275,25 @@ export function incompleteSegmentReasonLabel(segment: {
   segmentStatus: string;
   completeness: string;
   reasonCodes: string[];
+  incompleteReasons?: Array<{ code: string; detail?: string | null }>;
 }): string {
-  if (segment.segmentStatus === 'abierto') return 'abierto';
-  if (segment.completeness === 'sin_calcular') return 'atribución en cálculo';
+  const detail = (segment.incompleteReasons ?? [])
+    .map((reason) => reason.detail?.trim() || monthlyReasonLabel(reason.code))
+    .filter((value) => value.length > 0)
+    .join(', ');
+  if (segment.segmentStatus === 'abierto') {
+    return detail ? `abierto: ${detail}` : 'abierto';
+  }
+  if (segment.completeness === 'sin_calcular') {
+    return detail ? `atribución en cálculo: ${detail}` : 'atribución en cálculo';
+  }
   if (segment.reasonCodes.includes('sin_km')) return 'sin km';
   if (segment.reasonCodes.includes('sin_consumo')) return 'sin consumo';
-  return 'incompleto';
+  const base =
+    detail ||
+    segment.reasonCodes
+      .map((code) => monthlyReasonLabel(code))
+      .filter((label) => label.length > 0)
+      .join(', ');
+  return base ? `incompleto: ${base}` : 'incompleto';
 }

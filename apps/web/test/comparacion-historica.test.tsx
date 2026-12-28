@@ -1336,3 +1336,339 @@ describe('E06-S2 desvío, diferencia esperada y arribo web', () => {
     expect(screen.getAllByText('Sin paradas de entrega').length).toBeGreaterThan(0);
   });
 });
+
+describe('E06-S3 no comparables, cobertura, muestra mínima e imprimible', () => {
+  it('muestra estados de carga, error con Reintentar y vacío en no comparables', async () => {
+    let listResolve: ((response: Response) => void) | null = null;
+    renderAt('/analisis/comparacion-historica/no-comparables?mes=2026-11', 'supervisor', {
+      list: () =>
+        new Promise<Response>((resolve) => {
+          listResolve = resolve;
+        }),
+    });
+    expect(await screen.findByText('Cargando viajes no comparables…')).toBeInTheDocument();
+    listResolve!(jsonResponse(nonComparableList()));
+    await waitFor(() => {
+      expect(screen.getByText('Cancelados sin métricas (1)')).toBeInTheDocument();
+    });
+    cleanup();
+
+    let attempts = 0;
+    const retryCalls = renderAt(
+      '/analisis/comparacion-historica/no-comparables?mes=2026-11',
+      'supervisor',
+      {
+        list: () => {
+          attempts += 1;
+          if (attempts === 1) {
+            return jsonResponse({ code: 'INTERNAL_ERROR', message: 'falló' }, 500);
+          }
+          return jsonResponse(nonComparableList());
+        },
+      },
+    );
+    expect(
+      await screen.findByText('No se pudieron cargar los viajes no comparables.'),
+    ).toBeInTheDocument();
+    const user = userEvent.setup();
+    await user.click(screen.getByRole('button', { name: 'Reintentar' }));
+    expect(await screen.findByText('Cancelados sin métricas (1)')).toBeInTheDocument();
+    expect(
+      retryCalls.calls.filter((call) => call.url.includes('/analysis/monthly/non-comparables'))
+        .length,
+    ).toBeGreaterThanOrEqual(2);
+    cleanup();
+
+    renderAt('/analisis/comparacion-historica/no-comparables?mes=2026-11', 'dueno', {
+      list: () =>
+        jsonResponse(
+          nonComparableList({
+            items: [],
+            nextCursor: null,
+            counts: { total: 0, byReason: {} },
+          }),
+        ),
+    });
+    expect(
+      await screen.findByText('Sin viajes no comparables en Noviembre 2026.'),
+    ).toBeInTheDocument();
+    expect(screen.queryByTestId('non-comparables-table')).not.toBeInTheDocument();
+  });
+
+  it('muestra cobertura de la muestra, fuera de periodo y paginación en el panel de no comparables', async () => {
+    const pageOne = nonComparableList({
+      items: [nonComparableTrip({ tripNumber: 47 })],
+      nextCursor: '01950000-0000-7000-8000-000000000999',
+      counts: { total: 2, byReason: { cancelado: 1, fuera_de_periodo: 1 } },
+    });
+    const pageTwo = nonComparableList({
+      items: [
+        nonComparableTrip({
+          tripId: '01950000-0000-7000-8000-000000000203',
+          tripNumber: 48,
+          label: 'cancelado',
+          reasonCode: 'cancelado',
+          reasonDetail: null,
+          cancelledAt: '2026-11-15T13:45:00.000Z',
+          cancelReason: 'Cliente canceló antes del despacho',
+          operationalDate: '2026-11-15',
+          operationalDateOriginal: '2026-11-15',
+        }),
+      ],
+      nextCursor: null,
+      counts: { total: 2, byReason: { cancelado: 1, fuera_de_periodo: 1 } },
+    });
+    renderAt('/analisis/comparacion-historica/no-comparables?mes=2026-11', 'dueno', {
+      list: (url) =>
+        jsonResponse(url.searchParams.get('cursor') ? pageTwo : pageOne),
+    });
+    expect(await screen.findByText('Viajes no comparables')).toBeInTheDocument();
+    expect(await screen.findByTestId('non-comparables-coverage')).toHaveTextContent(
+      '48 viajes comparables de 61 viajes del periodo · cobertura 79 % · 13 no comparables del periodo · 1 fuera de periodo contados aparte',
+    );
+    expect(screen.getByText('Fuera de periodo (1)')).toBeInTheDocument();
+    expect(screen.getAllByRole('link', { name: 'Abrir viaje' })).toHaveLength(1);
+    const user = userEvent.setup();
+    await user.click(screen.getByRole('button', { name: 'Cargar más' }));
+    await waitFor(() => {
+      expect(screen.getByText(/Cliente canceló antes del despacho/)).toBeInTheDocument();
+    });
+    expect(screen.getAllByRole('link', { name: 'Abrir viaje' })).toHaveLength(2);
+  });
+
+  it('muestra fuera de periodo y cobertura en flota y unidad, y estados crudos de muestra', async () => {
+    renderAt('/analisis/comparacion-historica/informe?mes=2026-11', 'supervisor');
+    expect(await screen.findByTestId('coverage-card')).toBeInTheDocument();
+    expect(screen.getByTestId('out-of-period-summary')).toHaveTextContent('1');
+    expect(screen.getByRole('link', { name: 'Ver fuera de periodo' })).toHaveAttribute(
+      'href',
+      expect.stringContaining('motivo=fuera_de_periodo'),
+    );
+    expect(screen.getByText('Fuera de periodo (1)')).toBeInTheDocument();
+    expect(screen.getByText(/Tramos fuera del consumo comparable \(1\)/)).toBeInTheDocument();
+    expect(screen.getAllByText(/\(reparto del tramo\)/).length).toBeGreaterThan(0);
+    cleanup();
+
+    const rawUnit = unitReport({
+      unitId: '01950000-0000-7000-8000-000000000106',
+      code: 'U-06',
+      plate: 'GTO-4480-E',
+      comparabilityState: 'muestra_insuficiente',
+      comparable: false,
+      sample: {
+        minComparableTrips: 3,
+        minComparableKm: '100.0',
+        comparableTrips: 2,
+        totalTrips: 4,
+        periodDistanceKm: '64.00',
+        meetsThreshold: false,
+        status: 'insuficiente',
+      },
+      consumption: {
+        ...summary().consumption,
+        consumptionL100km: '8.6000',
+        consumptionKmPerL: '11.6279',
+        deviationPct: null,
+        deviationDirection: null,
+        complete: true,
+        comparable: false,
+        reasons: [{ code: 'muestra_insuficiente', detail: null }],
+      },
+      deviation: {
+        ...completeUnitReport().deviation,
+        complete: true,
+        comparable: false,
+        reasons: [{ code: 'muestra_insuficiente', detail: null }],
+      },
+      expectedTime: {
+        ...completeUnitReport().expectedTime,
+        complete: true,
+        comparable: false,
+        reasons: [{ code: 'muestra_insuficiente', detail: null }],
+      },
+      arrival: {
+        ...completeUnitReport().arrival,
+        complete: true,
+        comparable: false,
+        reasons: [{ code: 'muestra_insuficiente', detail: null }],
+      },
+      nonComparableTrips: [nonComparableTrip({ unitId: '01950000-0000-7000-8000-000000000106' })],
+      coverage: {
+        totalTrips: 4,
+        comparableTrips: 2,
+        nonComparableTrips: 2,
+        coverageRatio: 0.5,
+        byReason: { cancelado: 1, fuera_de_periodo: 1 },
+        outOfPeriodCount: 1,
+      },
+    });
+    renderAt(
+      `/analisis/comparacion-historica/informe?mes=2026-11&unidad=01950000-0000-7000-8000-000000000106`,
+      'supervisor',
+      {
+        unit: () =>
+          jsonResponse({
+            filters: {
+              month: MONTH,
+              unitId: '01950000-0000-7000-8000-000000000106',
+            },
+            period: periodMeta('cerrado'),
+            unit: {
+              id: '01950000-0000-7000-8000-000000000106',
+              code: 'U-06',
+              plate: 'GTO-4480-E',
+              isActive: true,
+            },
+            unitReport: rawUnit,
+            history: [],
+          } satisfies MonthlyUnitView),
+      },
+    );
+    expect(
+      await screen.findByText(
+        /Muestra insuficiente: 2 viajes comparables y 64 km en el periodo; umbral configurado: 3 viajes comparables o 100 km/,
+      ),
+    ).toBeInTheDocument();
+    expect(screen.getAllByText(/dato crudo · no comparable/).length).toBeGreaterThan(1);
+    expect(screen.getByTestId('coverage-card')).toBeInTheDocument();
+    expect(screen.getByTestId('out-of-period-summary')).toHaveTextContent('1');
+    expect(screen.getByText('Fuera de periodo (1)')).toBeInTheDocument();
+    expect(screen.getByText(/Ver 1 viajes no comparables de U-06/)).toBeInTheDocument();
+    cleanup();
+
+    const noDataUnit = unitReport({
+      unitId: UNIT_ID_2,
+      code: 'U-07',
+      plate: 'JHM-6631-G',
+      comparabilityState: 'sin_datos_suficientes',
+      comparable: false,
+      sample: {
+        minComparableTrips: 3,
+        minComparableKm: '100.0',
+        comparableTrips: 0,
+        totalTrips: 3,
+        periodDistanceKm: '0.00',
+        meetsThreshold: false,
+        status: 'sin_datos',
+      },
+      consumption: {
+        ...summary().consumption,
+        consumptionL100km: null,
+        consumptionKmPerL: null,
+        deviationPct: null,
+        deviationDirection: null,
+        complete: false,
+        comparable: false,
+        reasons: [{ code: 'sin_datos_suficientes', detail: null }],
+      },
+      trips: [],
+      nonComparableTrips: [nonComparableTrip({ unitId: UNIT_ID_2, unitCode: 'U-07' })],
+      coverage: {
+        totalTrips: 3,
+        comparableTrips: 0,
+        nonComparableTrips: 3,
+        coverageRatio: 0,
+        byReason: { cancelado: 3 },
+        outOfPeriodCount: 0,
+      },
+    });
+    renderAt(
+      `/analisis/comparacion-historica/informe?mes=2026-11&unidad=${UNIT_ID_2}`,
+      'supervisor',
+      {
+        unit: () =>
+          jsonResponse({
+            filters: { month: MONTH, unitId: UNIT_ID_2 },
+            period: periodMeta('cerrado'),
+            unit: { id: UNIT_ID_2, code: 'U-07', plate: 'JHM-6631-G', isActive: true },
+            unitReport: noDataUnit,
+            history: [],
+          } satisfies MonthlyUnitView),
+      },
+    );
+    expect(
+      await screen.findByText(/Sin datos suficientes: la unidad no tiene viajes comparables/),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByText(/Sus 3 viajes del periodo se listan en Viajes no comparables con su motivo/),
+    ).toBeInTheDocument();
+    expect(screen.getByTestId('out-of-period-summary')).toHaveTextContent('0');
+  });
+
+  it('pinta el anexo imprimible completo paginado y avisa si falla su carga', async () => {
+    const pageOne = nonComparableList({
+      items: [
+        nonComparableTrip({ tripNumber: 47 }),
+        nonComparableTrip({
+          tripId: '01950000-0000-7000-8000-000000000203',
+          tripNumber: 48,
+          label: 'cancelado',
+          reasonCode: 'cancelado',
+          reasonDetail: null,
+          cancelledAt: '2026-11-15T13:45:00.000Z',
+          cancelReason: 'Cliente canceló antes del despacho',
+          operationalDate: '2026-11-15',
+          operationalDateOriginal: '2026-11-15',
+        }),
+      ],
+      nextCursor: '01950000-0000-7000-8000-000000000999',
+    });
+    const pageTwo = nonComparableList({
+      items: [
+        nonComparableTrip({
+          tripId: '01950000-0000-7000-8000-000000000204',
+          tripNumber: 49,
+          operationalDate: '2026-11-12',
+          operationalDateOriginal: '2026-11-12',
+          reasonDetail: 'Fecha operativa fuera de noviembre 2026.',
+        }),
+      ],
+      nextCursor: null,
+    });
+    const printable = renderAt(
+      '/analisis/comparacion-historica/imprimir?mes=2026-11',
+      'supervisor',
+      {
+        list: (url) =>
+          jsonResponse(url.searchParams.get('cursor') ? pageTwo : pageOne),
+      },
+    );
+    expect(await screen.findByTestId('print-non-comparables-annex')).toBeInTheDocument();
+    expect(screen.getByText(/V-47/)).toBeInTheDocument();
+    expect(screen.getByText(/V-48/)).toBeInTheDocument();
+    expect(screen.getByText(/V-49/)).toBeInTheDocument();
+    expect(screen.getByTestId('print-coverage-reasons')).toHaveTextContent(
+      /Cancelados sin métricas: 2/,
+    );
+    expect(screen.getByTestId('print-coverage-reasons')).toHaveTextContent(
+      /Fuera de periodo: 1/,
+    );
+    expect(screen.getByText(/Tramos fuera del consumo comparable \(1\)/)).toBeInTheDocument();
+    expect(
+      printable.calls.filter((call) => call.url.includes('/analysis/monthly/non-comparables'))
+        .length,
+    ).toBe(2);
+    cleanup();
+
+    renderAt('/analisis/comparacion-historica/imprimir?mes=2026-11', 'dueno', {
+      list: () => jsonResponse({ code: 'INTERNAL_ERROR', message: 'falló' }, 500),
+    });
+    expect(
+      await screen.findByText(
+        /No se pudo cargar el anexo de viajes no comparables; el documento no afirma que no existan/,
+      ),
+    ).toBeInTheDocument();
+    expect(screen.queryByTestId('print-non-comparables-annex')).not.toBeInTheDocument();
+  });
+
+  it('permite leer no comparables a dueño y supervisor sin controles de escritura', async () => {
+    for (const role of ['dueno', 'supervisor'] as const) {
+      renderAt('/analisis/comparacion-historica/no-comparables?mes=2026-11', role);
+      expect(await screen.findByText('Viajes no comparables')).toBeInTheDocument();
+      expect(await screen.findByText('Cancelados sin métricas (1)')).toBeInTheDocument();
+      expect(screen.queryByRole('button', { name: /Nueva decisión/i })).not.toBeInTheDocument();
+      expect(screen.queryByRole('button', { name: /Publicar/i })).not.toBeInTheDocument();
+      cleanup();
+    }
+  });
+});

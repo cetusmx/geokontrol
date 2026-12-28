@@ -125,9 +125,12 @@ export async function loadMonthlySettings(db: DbClient): Promise<MonthlySettings
       WHERE id = 1`,
   );
   const row = res.rows[0];
-  const hours = Number(row?.verdict_reconciliation_hours);
-  const trips = Number(row?.monthly_min_comparable_trips);
-  const km = Number(row?.monthly_min_comparable_km);
+  const hoursRaw = row?.verdict_reconciliation_hours;
+  const tripsRaw = row?.monthly_min_comparable_trips;
+  const kmRaw = row?.monthly_min_comparable_km;
+  const hours = hoursRaw === null || hoursRaw === undefined ? Number.NaN : Number(hoursRaw);
+  const trips = tripsRaw === null || tripsRaw === undefined ? Number.NaN : Number(tripsRaw);
+  const km = kmRaw === null || kmRaw === undefined ? Number.NaN : Number(kmRaw);
   return {
     verdictReconciliationHours:
       Number.isFinite(hours) && hours >= 1 ? Math.trunc(hours) : 72,

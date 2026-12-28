@@ -713,6 +713,12 @@ export function ComparacionHistoricaInformePage() {
                     </div>
                   ) : null}
                   <div className="mt-3 flex flex-col gap-3">
+                    <CoverageCard
+                      coverage={unitReport.coverage}
+                      incompleteCount={unitReport.incompleteSegments.length}
+                      month={effectiveMonth}
+                      unitId={unitReport.unitId}
+                    />
                     <TripsAttributionTable
                       trips={unitReport.trips}
                       unitId={unitReport.unitId}
