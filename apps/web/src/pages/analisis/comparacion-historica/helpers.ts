@@ -146,6 +146,25 @@ export function sortedReasonEntries(
     });
 }
 
+/** Agrupa por etiqueta visible conservando el orden del catálogo. */
+export function groupedReasonEntries(
+  byReason: Record<string, number>,
+): Array<[string, number]> {
+  const grouped = new Map<string, { order: number; count: number }>();
+  for (const [reason, count] of sortedReasonEntries(byReason)) {
+    const label = reasonLabel(reason);
+    const existing = grouped.get(label);
+    if (existing) {
+      existing.count += count;
+    } else {
+      grouped.set(label, { order: grouped.size, count });
+    }
+  }
+  return [...grouped.entries()]
+    .sort((left, right) => left[1].order - right[1].order)
+    .map(([label, entry]) => [label, entry.count]);
+}
+
 export const TRIP_LABEL_DISPLAY: Record<string, string> = {
   comparable: 'comparable',
   cancelado: 'cancelado',

@@ -150,6 +150,9 @@ export function ComparacionHistoricaNoComparablesPage() {
   );
   const outOfPeriodCount =
     coverage?.outOfPeriodCount ?? byReason.fuera_de_periodo ?? 0;
+  const inPeriodNonComparable =
+    coverage?.nonComparableTrips ??
+    Math.max(0, totalByReason - (byReason.fuera_de_periodo ?? 0));
   const hasActiveFilters = Boolean(motivoParam || unidadParam);
 
   const buildParams = (update: { motivo?: string | null; unidad?: string | null }) => {
@@ -281,8 +284,8 @@ export function ComparacionHistoricaNoComparablesPage() {
                 </div>
               ) : (
                 <div className="tnum mt-1 text-[13px] font-semibold">
-                  {totalByReason} viajes no comparables · {outOfPeriodCount} fuera de periodo
-                  contados aparte
+                  {inPeriodNonComparable} no comparables del periodo · {outOfPeriodCount} fuera
+                  de periodo contados aparte
                 </div>
               )}
               <p className="mt-1 text-[12px] text-[var(--ink-muted)]">
@@ -370,7 +373,10 @@ export function ComparacionHistoricaNoComparablesPage() {
               {items.length > 0 ? (
                 <NonComparablesTable items={items} month={response.filters.month} />
               ) : (
-                <div className="border-t border-[var(--border)] px-3 py-5 text-center text-[12.5px] text-[var(--ink-muted)]">
+                <div
+                  data-testid="non-comparables-empty"
+                  className="border-t border-[var(--border)] px-3 py-5 text-center text-[12.5px] text-[var(--ink-muted)]"
+                >
                   <div>
                     {hasActiveFilters
                       ? 'Sin viajes no comparables con estos filtros.'

@@ -71,6 +71,7 @@ export function ComparacionHistoricaImprimirPage() {
           const allItems: NonComparableTripRow[] = [];
           let first: NonComparableListResponse | null = null;
           let cursor: string | undefined;
+          const seenCursors = new Set<string>();
           let pages = 0;
           const maxPages = 5000;
           let complete = false;
@@ -91,6 +92,11 @@ export function ComparacionHistoricaImprimirPage() {
               complete = true;
               break;
             }
+            if (seenCursors.has(page.nextCursor)) {
+              // Cursor repetido: no se encadenan peticiones infinitas ni se recorta en silencio.
+              break;
+            }
+            seenCursors.add(page.nextCursor);
             cursor = page.nextCursor;
           }
           if (!complete) {
@@ -156,6 +162,7 @@ export function ComparacionHistoricaImprimirPage() {
   const meta = view?.period ?? null;
   const fleetReport = view?.report ?? null;
   const unitReport = unidadParam ? unitView?.unitReport ?? null : null;
+  const unitMissing = Boolean(unidadParam && meta && !loading && !error && unitReport === null);
 
   const handlePrint = async () => {
     if (!meta) return;
@@ -209,8 +216,10 @@ export function ComparacionHistoricaImprimirPage() {
           </div>
           <div className="text-[14px] font-bold">
             Informe mensual · {monthLabel(meta?.month ?? mesParam)}
-            {unidadParam && unitReport
-              ? ` · ${unitReport.code}${unitReport.plate ? ` · ${unitReport.plate}` : ''}`
+            {unidadParam
+              ? unitReport
+                ? ` · ${unitReport.code}${unitReport.plate ? ` · ${unitReport.plate}` : ''}`
+                : ' · Unidad no incluida'
               : ' · Flota completa'}
           </div>
         </div>
@@ -223,7 +232,7 @@ export function ComparacionHistoricaImprimirPage() {
           </Link>
           <button
             type="button"
-            disabled={printing || !meta}
+            disabled={printing || !meta || unitMissing}
             onClick={() => void handlePrint()}
             className="gk-focus rounded-[8px] border border-[var(--primary)] bg-[var(--primary)] px-2.5 py-1 text-[12px] font-semibold text-[var(--primary-fg)] disabled:opacity-55"
           >
@@ -267,7 +276,7 @@ export function ComparacionHistoricaImprimirPage() {
         </div>
       ) : null}
 
-      {meta && fleetReport && !loading && !error ? (
+      {meta && fleetReport && !loading && !error && !unitMissing ? (
         <PrintDocument
           meta={meta}
           fleetReport={fleetReport}
@@ -276,6 +285,14 @@ export function ComparacionHistoricaImprimirPage() {
           nonComparablesError={listError}
           audit={auditInfo}
         />
+      ) : null}
+      {unitMissing ? (
+        <div
+          role="alert"
+          className="mx-auto max-w-[1100px] rounded-[8px] border border-[var(--danger-fg)] bg-[var(--danger-bg)] px-3 py-2 text-[12.5px] text-[var(--danger-fg)]"
+        >
+          La unidad no está incluida en este informe.
+        </div>
       ) : null}
       {user?.role === 'supervisor' ? (
         <div className="print-toolbar mx-auto mt-2 max-w-[1100px] text-[11.5px] text-[var(--ink-muted)]">

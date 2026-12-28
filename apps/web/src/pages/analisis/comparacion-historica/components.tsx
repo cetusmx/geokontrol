@@ -28,6 +28,7 @@ import {
   formatKmPerL,
   formatSignedMinutes,
   formatSignedPct,
+  groupedReasonEntries,
   incompleteSegmentReasonLabel,
   monthLabel,
   monthShortLabel,
@@ -1489,8 +1490,8 @@ export function PrintDocument({
   if (!fleetReport) return null;
   const selectedUnit = unitReport;
   const annexNumber = selectedUnit ? 5 : 4;
-  const outOfPeriodCount = fleetReport.outOfPeriod.count;
   const coverage = selectedUnit ? selectedUnit.coverage : fleetReport.coverage;
+  const outOfPeriodCount = coverage.outOfPeriodCount;
   return (
     <article className="mx-auto max-w-[1100px] rounded-[12px] border border-[var(--border)] bg-white p-5 text-[12px] text-black">
       <header className="border-b border-[var(--border)] pb-3">
@@ -1514,7 +1515,10 @@ export function PrintDocument({
       </header>
 
       <section className="mt-3">
-        <h2 className="text-[14px] font-bold">1. Cobertura de la muestra y cobertura de unidades</h2>
+        <h2 className="text-[14px] font-bold">
+          1. Cobertura de la muestra y{' '}
+          {selectedUnit ? 'cobertura de la unidad' : 'cobertura de unidades'}
+        </h2>
         <p>
           <strong>
             {coverage.comparableTrips} viajes comparables de{' '}
@@ -1527,19 +1531,21 @@ export function PrintDocument({
         </p>
         <p data-testid="print-coverage-reasons">
           Conteo por motivo:{' '}
-          {sortedReasonEntries(coverage.byReason).length === 0
+          {groupedReasonEntries(coverage.byReason).length === 0
             ? 'sin viajes no comparables.'
-            : sortedReasonEntries(coverage.byReason)
-                .map(([reason, count]) => `${reasonLabel(reason)}: ${count}`)
+            : groupedReasonEntries(coverage.byReason)
+                .map(([label, count]) => `${label}: ${count}`)
                 .join(' · ')}
           {' · '}Fuera de periodo contados aparte: {coverage.outOfPeriodCount}.
         </p>
-        <p>
-          {fleetReport.unitCoverage.unitsIncluded} unidades en el informe ·{' '}
-          {fleetReport.unitCoverage.unitsWithData} con datos ·{' '}
-          {fleetReport.unitCoverage.unitsWithTracker} con rastreador en el mes.{' '}
-          {fleetReport.unitCoverage.definitionText}
-        </p>
+        {selectedUnit ? null : (
+          <p>
+            {fleetReport.unitCoverage.unitsIncluded} unidades en el informe ·{' '}
+            {fleetReport.unitCoverage.unitsWithData} con datos ·{' '}
+            {fleetReport.unitCoverage.unitsWithTracker} con rastreador en el mes.{' '}
+            {fleetReport.unitCoverage.definitionText}
+          </p>
+        )}
       </section>
 
       <section className="mt-3">

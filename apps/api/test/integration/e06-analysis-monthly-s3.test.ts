@@ -963,16 +963,39 @@ describe.skipIf(!TEST_DB_URL)(
         tripIdsByReason.set('tiempo_incompleto', tripId);
       }
 
-      // Fuera de periodo: operational_date del mes siguiente, closed_at dentro del mes.
+      // Fuera de periodo: operational_date del mes siguiente, closed_at dentro del
+      // mes; se siembra como viaje materializado "comparable" para probar que
+      // queda fuera de totales, consumo y promedios por su fecha operativa.
       {
         const outDate = midDate(addMonthsToMonth(month, 1), 1);
+        const outClosedAt = `${month}-${lastDayOfMonth(month).slice(-2)}T18:00:00.000Z`;
         outOfPeriodTripId = await insertTrip({
           unitId: u01,
           operationalDate: outDate,
           status: 'cerrado',
-          closedAt: `${month}-${lastDayOfMonth(month).slice(-2)}T18:00:00.000Z`,
+          closedAt: outClosedAt,
         });
         await insertDeliveryStop(outOfPeriodTripId);
+        const outFrozenAt = `${month}-${lastDayOfMonth(month).slice(-2)}T19:00:00.000Z`;
+        await insertVerdict(outOfPeriodTripId, 'completo', { frozenAt: outFrozenAt });
+        await insertSummary({
+          tripId: outOfPeriodTripId,
+          unitId: u01,
+          operationalDate: outDate,
+          contentFrozenAt: outFrozenAt,
+          fuelFrozenAt: outFrozenAt,
+          fuel: summaryFuel({ liters: '999.00', costMxn: '19980.00' }),
+        });
+        await createSegmentWithPiece({
+          unitId: u01,
+          tripId: outOfPeriodTripId,
+          liters: '999.00',
+          costMxn: '19980.00',
+          distanceM: 9_000_000,
+          referenceL100km: '8.10',
+          openedAt: `${month}-01T06:00:00.000Z`,
+          closedAt: outClosedAt,
+        });
         tripIdsByReason.set('fuera_de_periodo', outOfPeriodTripId);
       }
 
@@ -1141,6 +1164,8 @@ describe.skipIf(!TEST_DB_URL)(
       });
       expect(report.outOfPeriod.count).toBe(1);
       expect(report.outOfPeriod.trips[0]!.tripId).toBe(outOfPeriodTripId);
+      expect(report.outOfPeriod.trips[0]!.metrics.corridor.complete).toBeNull();
+      expect(report.outOfPeriod.trips[0]!.fuel.status).toBe('sin_atribucion');
       expect(report.incompleteSegments).toHaveLength(1);
       expect(report.incompleteSegments[0]).toMatchObject({
         unitId: u06,
@@ -1286,6 +1311,7 @@ describe.skipIf(!TEST_DB_URL)(
     });
 
     it('lista no comparables con cada motivo, filtros, cursor, counts y roles', async () => {
+      const before = await sourceChecksums();
       for (const cookie of [vendorCookie, adminCookie]) {
         const denied = await app.inject({
           method: 'GET',
@@ -1472,6 +1498,8 @@ describe.skipIf(!TEST_DB_URL)(
       expect((defaultMonth.json() as NonComparableListResponse).filters.month).toBe(month);
 
       // La lectura repetida sigue sin tocar fuentes ni llamar OSRM.
+      const after = await sourceChecksums();
+      expect(after).toEqual(before);
       expect(osrmCalls).toBe(0);
     });
   },
