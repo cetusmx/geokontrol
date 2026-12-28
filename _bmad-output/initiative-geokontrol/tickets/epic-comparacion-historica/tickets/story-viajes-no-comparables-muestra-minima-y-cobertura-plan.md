@@ -3,7 +3,7 @@ title: 'Viajes no comparables, muestra mínima y cobertura del periodo'
 type: feature
 ticket: '3'
 created: '2026-12-28'
-status: built
+status: done
 baseline_revision: '46dffc3bd23e22fa07c62ef98d5475396a9db73a'
 route: 'full'
 route_source: 'auto'
@@ -122,3 +122,4 @@ context:
 - API unitarias S3 `analysis-monthly-s3.test.ts` 5/5 e integración aislada `e06-analysis-monthly-s3.test.ts` 2/2 (PostgreSQL 18 desechable en 55432 con ciclo de 41 migraciones)
 - PostgreSQL 18 desechable NUEVO en 55432 (contenedor `gktest-pg-e06s3-final2`) + `TEST_DATABASE_URL` — `pnpm --filter @geokontrol/api test` — SUCCESS, 57/57 archivos y 579/579 pruebas con ciclo completo de las 41 migraciones (incluidas migración E06 `202612270001` y las suites S1/S2/S3), inicio 02:39:57 y cierre ~02:47:05 local America/Mexico_City.
 - Sin diferidos nuevos en `deferred-work.md`; no se tocaron migraciones aplicadas ni fuentes operativas.
+- Verificación de cierre 2026-12-28 12:56-13:06 (America/Mexico_City): typecheck/build OK; core 68/68, telemetry 205/205, analysis 49/49, fuel 18/18, worker 122/122, mobile 67/67, web 366/366; API completa 57/57 archivos y 579/579 pruebas con PostgreSQL 18 desechable NUEVO en 55432 y ciclo de 41 migraciones. Ticket cerrado en done.
