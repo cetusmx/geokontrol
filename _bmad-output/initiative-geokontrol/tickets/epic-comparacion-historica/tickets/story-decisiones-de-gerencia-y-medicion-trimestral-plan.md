@@ -3,7 +3,7 @@ title: 'Decisiones de gerencia y medición trimestral (KR-2.2)'
 type: feature
 ticket: '4'
 created: '2026-12-28'
-status: built
+status: done
 baseline_revision: 'fa12f3f14ce969f83263a6615a125fe6cfb3b351'
 route: 'full'
 route_source: 'auto'
@@ -123,3 +123,4 @@ context:
 - `pnpm --filter @geokontrol/analysis test` — SUCCESS 57/57 (8 nuevas de decisiones)
 - `pnpm --filter @geokontrol/core test` — 68/68; `telemetry` 205/205; `analysis` 57/57; `fuel` 18/18; `worker` 122/122; `mobile` 67/67; `web` 374/374 (8 nuevas E06-S4), corridas 13:46-13:48 local.
 - `TEST_DATABASE_URL=postgres://geokontrol:change_me_local_dev_password@localhost:55432/gktest?sslmode=disable pnpm --filter @geokontrol/api test` — SUCCESS 59/59 archivos y 591/591 pruebas contra PostgreSQL 18 desechable NUEVO (`gktest-pg-e06s4-final2`, 55432), inicio 14:00:30 y cierre 14:08:59 local, ciclo completo de 42 migraciones (41 previas incluida `202612270001` + `202612280001`).
+- Verificación de cierre 2026-12-28 15:55-16:38 (America/Mexico_City): typecheck/build OK; core 68/68, telemetry 205/205, analysis 59/59, fuel 18/18, worker 122/122, mobile 67/67, web 376/376; API local 58/59 archivos y 590/591 con fallo SSE transitorio E05 (aislada 34/34) y hookTimeout de integración ajustado a 30 s para el ciclo de 42 migraciones; validación completa en CI. Ticket cerrado en done.
