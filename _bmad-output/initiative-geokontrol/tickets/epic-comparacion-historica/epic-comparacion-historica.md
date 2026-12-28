@@ -18,6 +18,7 @@ companions:
 after: []
 refined: true
 risk: medium
+status: done
 ---
 
 ## Description
@@ -184,4 +185,4 @@ El dueño compara periodos y unidades sin trabajo manual para tomar decisiones o
 - Decision: 2026-12-27 - El dueño cerró E06-OQ-09 (`A-E06-1`): una unidad cuenta con rastreador en el mes si tiene al menos un `device_links` vigente que se solapa con el mes y cuyo `device_id` es un `devices` activo al cierre del informe, incluidas unidades hoy inactivas con historia en el periodo; el informe expone `has_tracker` y `unitCoverage` y queda habilitado para calificar KR-2.1.
 - Decision: 2026-12-27 - El dueño aprobó E06-OQ-10 (`A-E06-2`): fórmulas de agregación mensual y de medición de decisiones del contrato/arquitectura (consumo Σ litros atribuidos / Σ km × 100 de piezas de tramos cerrados completos, desvío sumas/promedios, tiempo suma de segundos redondeada a minutos firmados como diferencia esperada, arribo promedio por parada medida con `measuredOrders` de contexto, muestra OR 3 viajes o 100 km, referencia conservada, delta negativo = mejora y sin ceros inventados); el informe conserva `calculator_version`.
 - Decision: 2026-12-27 - El dueño confirmó los cuatro supuestos de diseño de arquitectura: A-E06-3 métrica canónica por decisión (consumo=L/100 km; desvío=distancia fuera total en m; tiempo=promedio de diferencia esperada por viaje en min; arribo=promedio por parada medida en min); A-E06-4 viajes con `operational_date` fuera del mes pero `closed_at`/`cancelled_at` dentro se listan aparte como `fuera_de_periodo` sin entrar a totales ni promedios; A-E06-5 viaje sin congelar al vencer la ventana de reconciliación (72 h) se lista como no comparable con motivo `sin_congelar` sin bloquear el cierre; A-E06-6 el informe incluye todas las unidades del catálogo al cierre, activas e inactivas, y las sin viajes comparables/rastreador quedan `sin_datos_suficientes` fuera de totales y promedios comparables.
-
+- Decision: 2026-12-28 - Épica E06 cerrada en `done` por el dueño con retrospectiva `accepted-with-open-items` (`criteria: declared`, `epic-comparacion-historica-retrospective.md`), las cuatro historias `6.1`..`6.4` en `done`, `tickets.py trace` limpio `71/71`, suite completa de API en CI verde (`52400869246`) y despliegue OK. Acciones documentales aplicadas: context del plan `6.1`, migración aditiva `202612280001` documentada en contrato/arquitectura y 42 migraciones en `AGENTS.md`. Quedan abiertos no bloqueantes la validación con el primer mes real/medición KR, el refactor de mantenimiento y la vigilancia del flake SSE de E05.

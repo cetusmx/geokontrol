@@ -20,6 +20,8 @@ context:
   - "_bmad-output/initiative-geokontrol/tickets/epic-comparacion-historica/arch-epic-comparacion-historica/arch-epic-comparacion-historica.md"
   - "_bmad-output/initiative-geokontrol/tickets/epic-comparacion-historica/arch-epic-comparacion-historica/contract.yaml"
   - "_bmad-output/initiative-geokontrol/tickets/epic-comparacion-historica/ux-epic-comparacion-historica/mockups/comparacion-historica-1.html"
+  - "_bmad-output/initiative-geokontrol/ux-system-geokontrol/DESIGN.md"
+  - "_bmad-output/initiative-geokontrol/ux-system-geokontrol/EXPERIENCE.md"
   - "_bmad-output/initiative-geokontrol/tickets/epic-comparacion-historica/ux-epic-comparacion-historica/mockups/imprimible-1.html"
 ---
 

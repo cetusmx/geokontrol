@@ -896,6 +896,14 @@ automation:
     rule: "Al cerrar un informe o al publicar una decisión con periodo de efecto ya cerrado, lee el snapshot cerrado de effect_period (y de next_period si está cerrado) y completa after/effect/next en analysis_manager_decisions solo si están pendientes; escribe eventos de auditoría despues_calculado, periodo_siguiente_evaluado y estado_cambiado con actor del sistema (actor_id NULL, actor_name 'sistema'). Idempotente: si after_state ya no es pendiente_cierre no lo reescribe; next se recalcula una sola vez cuando pasa de pendiente."
     decisions_not_modified: "Registrar/publicar/medir una decisión no modifica viajes, telemetría, veredictos, combustible, referencias ni informes (E06-REQ-66)."
 tables_created_by_this_epic:
+  migration_addendum:
+    date: "2026-12-28"
+    file: infra/migrations/202612280001_analysis_decision_measurement_fix.sql
+    reason: "Corrección aditiva del CHECK analysis_manager_decisions_effect_check para permitir status='no_medible' con after_state='comparable' y trigger analysis_manager_decisions_no_truncate."
+    reversible_down: true
+    down_tolerant: "Quita el trigger y restaura el CHECK original con NOT VALID; no edita 202612270001."
+    total_migrations_repo: 42
+    notes: "La migración 202612270001_analysis_monthly_reports.sql permanece intacta; la 202612280001 solo corrige el CHECK de medición y el rechazo de TRUNCATE en análisis de decisiones."
   migrations:
     - file: infra/migrations/202612270001_analysis_monthly_reports.sql
       status: proposed
@@ -1246,7 +1254,7 @@ test_plan:
     - "Export CSV inserta auditoría antes de responder y devuelve headers; print-audit registra format impresion; fallo de auditoría no entrega CSV."
     - "Worker job analysis-monthly: lock local ocupado omite, sin env no llama, llama con token y cuerpo, propaga contadores."
   integration_tests_test_database_url:
-    - "Migración 202612270001 sube, baja (down tolerante con tablas ausentes/columnas ausentes) y vuelve a subir; resto de migraciones intactas."
+    - "Migraciones 202612270001 y 202612280001 suben, bajan (down tolerante con tablas ausentes/columnas ausentes) y vuelven a subir; resto de las 42 migraciones intactas."
     - "Triggers inmutables en informes y auditoría rechazan UPDATE/DELETE/TRUNCATE; decisiones publicadas rechazan cambios de contenido y aceptan solo medición; DELETE bloqueado."
     - "Constraints CHECK de coherencia, unicidad periodo/unidad/viaje/segmento y alcance unidad/flota."
     - "Flujo completo: sembrar viajes/veredictos/resúmenes/tramos/comparaciones; cerrar mes vía endpoint interno bajo lock; reporte generado una vez (idempotente), referencias conservadas aunque cambie units.fuel_reference_l100km después."
@@ -1307,7 +1315,7 @@ gates:
     gate: "Confirmación de UX-OQ-02 (agrupación trimestral por periodo de efecto), UX-OQ-03 (cuatro métricas), UX-OQ-04 (sin borrado de borrador) y UX-OQ-06 (impresión auditada)."
     owner: dueño
   - id: G-E06-4
-    gate: "Aplicar migración 202612270001 con dbmate up tras construir E06 y verificar down/up en base de prueba; no aplicada en esta corrida de diseño."
+    gate: "Aplicar migraciones 202612270001 y 202612280001 con dbmate up tras construir E06 y verificar down/up en base de prueba; 42 migraciones en el repo."
     owner: arquitecto / bmad-build
   - id: G-E06-5
     gate: "Verificar enlace profundo a E08 con viaje de mes anterior y rango fuera de la ventana inicial de siete días sin recálculo."

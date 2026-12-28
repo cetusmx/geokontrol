@@ -21,7 +21,7 @@ sources:
   - "apps/api/src/analysis/*, apps/api/src/fuel/*, apps/api/src/app.ts, apps/api/src/db.ts"
   - "apps/worker/src/index.ts, apps/worker/src/jobs/analysis-reconcile.ts, apps/worker/src/jobs/fuel-reconcile.ts"
   - "packages/analysis/src/*, packages/fuel/src/*, packages/telemetry/src/verdict.ts, packages/core/src/analysis.ts, errors.ts, roles.ts"
-  - "infra/migrations/ (última aplicada 202612260007; 40 migraciones)"
+  - "infra/migrations/ (última aplicada 202612280001; 42 migraciones)"
   - "docs/decisions/adr-resumen-materializado-planeado-contra-real-y-congelamiento-por-componentes.md"
   - "docs/decisions/adr-comparacion-combustible-versionada.md"
   - "docs/decisions/adr-reparto-combustible-en-centesimas.md"
@@ -110,7 +110,7 @@ Módulos reales inspeccionados que este diseño extiende sin reemplazar:
 | `apps/api/src/dispositivos` y migración `202612170003_dispositivos_operations.sql` | `device_links` con índices únicos parciales de vínculo vigente (`unlinked_at IS NULL`) e historial inmutable; `devices.unit_id` es proyección. | E06 lee en solo lectura `device_links`/`devices` para la instantánea `has_tracker` de la propuesta `E06-OQ-09`; no modifica vínculos. |
 | `apps/web/src/App.tsx` | `/analisis` redirige a `/analisis/planeado-contra-real` con guard `['supervisor','dueno']`; `REDIRECT_MAP` manda `vendedor` a `/mostrador` y `administrador` a `/admin/cuentas`. | La ruta `/analisis/comparacion-historica/*` usa el mismo guard para lectura; las acciones de escritura de decisión se ocultan al supervisor; la API sigue siendo la autoridad. `/analisis` conserva su redirección a `E08`. |
 | `packages/core/src/analysis.ts`, `schemas.ts`, `errors.ts` | Constantes `ANALYSIS_*`, `computeAnalysisRetention` (piso 36 meses), `getTodayInTimezone`, `dayRangeInTimezone`, `roundSignedMinutes`, esquemas Zod de `E08`, `ERROR_CODES`. | Se agregan constantes `ANALYSIS_MONTHLY_*`, esquemas Zod y códigos de error de E06; se reutiliza la retención y el redondeo firmado. |
-| `infra/migrations/` | 40 migraciones aplicadas hasta `202612260007_mobile_discard_items_audit.sql`; patrón `-- migrate:up/down`, `SET lock_timeout='5s'`, `uuidv7()`, `TIMESTAMPTZ`, checks, triggers PL/pgSQL, down tolerante con `DO $$ IF to_regclass(...) ... $$`. | Se propone una migración nueva `202612270001_analysis_monthly_reports.sql`; no se edita ninguna aplicada ni se aplica en esta corrida de diseño. |
+| `infra/migrations/` | 42 migraciones aplicadas hasta `202612280001_analysis_decision_measurement_fix.sql`; patrón `-- migrate:up/down`, `SET lock_timeout='5s'`, `uuidv7()`, `TIMESTAMPTZ`, checks, triggers PL/pgSQL, down tolerante con `DO $$ IF to_regclass(...) ... $$`. | Se propone una migración nueva `202612270001_analysis_monthly_reports.sql`; no se edita ninguna aplicada ni se aplica en esta corrida de diseño. |
 | `apps/api/test/`, `packages/*/test/` | Vitest con dobles de `Pool` por SQL y suites de integración `describe.skipIf(!TEST_DATABASE_URL)` que aplican migraciones arriba y abajo. | Se repite el patrón; pruebas puras en `packages/analysis/test`, API con doble de `Pool`, integración con base de prueba y worker con fetch simulado. |
 
 **Hallazgos concretos:**
@@ -798,7 +798,7 @@ Variables de entorno: se reutilizan `APP_TIMEZONE`, `TELEMETRY_RETENTION_MONTHS`
 2. **Contract Index, fila nueva:** «Comparación histórica mensual, informe cerrado y decisiones de gerencia» — dueño `E06`; ruta al diseño y a [contract.yaml](contract.yaml) (`AD-96`..`AD-105`): periodo mensual calendario en `America/Mexico_City` por `operational_date`, cierre automático por `analysis-monthly` (locks `20261228`/`20261229`, backoff 15/30/60, presupuesto 8000 ms), informe inmutable `analysis_monthly_*`, decisiones `analysis_manager_decisions` con auditoría y exportaciones auditadas; lee sin recalcular `analysis_trip_summaries` (E08), `fuel_segment_comparisons`/atribución (E04), `trip_verdicts` (E05) y `device_links`/`devices` (E07); no llama a OSRM.
 3. **Contract Index, filas existentes:** «Resumen materializado planeado contra real y API de análisis» suma que `E06` agrega periodos, informe mensual y decisiones leyendo la tabla/API sin recálculo; «Cargas, tramos y atribución de combustible» y «Veredicto de continuidad por viaje» ya citan a `E06` como consumidor y conservan la nota de lectura sin recálculo.
 4. **Mapa de capacidades:** `E06 | Comparación histórica | análisis | AD-6, AD-67, AD-96..AD-105; INV-7, INV-9, INV-15`.
-5. **Estado de arquitectura (2026-12-27):** se registra el diseño/contrato E06 v1.0.0, migración propuesta `202612270001` (no aplicada, 40 aplicadas hasta `202612260007`), `E06-OQ-09`/`E06-OQ-10` con propuesta pendiente de firma del dueño y `UX-OQ` recomendadas adoptadas.
+5. **Estado de arquitectura (2026-12-27):** se registra el diseño/contrato E06 v1.0.0, migraciones `202612270001` y aditiva `202612280001` (42 en el repo; la segunda corrige el CHECK de medición y el trigger de TRUNCATE), `E06-OQ-09`/`E06-OQ-10` con propuesta pendiente de firma del dueño y `UX-OQ` recomendadas adoptadas.
 6. **`AD-1`, `AD-6`, `AD-10`, `AD-52`, `AD-55`, `AD-67`:** sin cambio de regla; E06 los respeta y los cita.
 
 ### Cambios aplicados en el PRD padre (`prd-geokontrol.md`) el 2026-12-27
@@ -922,3 +922,8 @@ Variables de entorno: se reutilizan `APP_TIMEZONE`, `TELEMETRY_RETENTION_MONTHS`
 ## Confirmación del dueño 2026-12-27
 
 - Decision: 2026-12-27 - El dueño aprobó `E06-OQ-09` (`A-E06-1`), `E06-OQ-10` (`A-E06-2`), `UX-OQ-01`..`UX-OQ-08` y los supuestos `A-E06-3`..`A-E06-6` (métrica canónica por decisión; viajes fuera de periodo detectados por `closed_at`/`cancelled_at`; `sin_congelar` no bloquea cierre; todas las unidades del catálogo al cierre). `G-E06-1`, `G-E06-2` y `G-E06-3` quedan satisfechas y no quedan supuestos de diseño abiertos.
+
+## Actualización 2026-12-28 (implementación E06)
+
+- `infra/migrations/202612270001_analysis_monthly_reports.sql` y la migración aditiva `infra/migrations/202612280001_analysis_decision_measurement_fix.sql` están implementadas y verificadas por el ciclo reversible de 42 migraciones; la segunda corrige el CHECK `analysis_manager_decisions_effect_check` para `no_medible` con `after_state='comparable'` y añade el trigger de rechazo de `TRUNCATE`, sin editar la migración aplicada anterior.
+- Verificación final: `pnpm -r typecheck` y `pnpm build` OK; suites unitarias `core 68`, `telemetry 205`, `analysis 59`, `fuel 18`, `worker 122`, `mobile 67`, `web 376`; CI completo `52400869246` con suite de API verde y deploy correcto; `hookTimeout` de integración ajustado a 30 s para el ciclo de 42 migraciones.
