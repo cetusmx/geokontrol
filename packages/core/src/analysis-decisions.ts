@@ -82,10 +82,15 @@ export const DECISION_METRIC_UNITS: Record<
 };
 
 export const DECISION_PERIOD_PATTERN = /^\d{4}-(0[1-9]|1[0-2])$/;
+export function isValidDecisionPeriod(value: string): boolean {
+  if (!DECISION_PERIOD_PATTERN.test(value)) return false;
+  const year = Number(value.slice(0, 4));
+  return Number.isInteger(year) && year >= 2000 && year <= 2100;
+}
 export const DecisionPeriodSchema = z
   .string()
   .trim()
-  .regex(DECISION_PERIOD_PATTERN, 'El periodo de efecto no es válido.');
+  .refine(isValidDecisionPeriod, 'El periodo de efecto no es válido.');
 
 export const DecisionMetricRefSchema = z.object({
   key: DecisionMetricSchema,

@@ -4,8 +4,8 @@ import {
   DECISION_METRIC_LABELS,
   DECISION_METRIC_UNITS,
   DECISION_SCOPES,
-  DECISION_PERIOD_PATTERN,
   ERROR_CODES,
+  isValidDecisionPeriod,
   type DecisionAuditAction,
   type DecisionAuditEvent,
   type DecisionCitationRef,
@@ -173,7 +173,7 @@ export function validateDecisionFields(input: {
   if (!DECISION_SCOPES.includes(input.scope as DecisionScope)) {
     fields.scope = ['Selecciona el alcance de la decisión.'];
   }
-  if (!DECISION_PERIOD_PATTERN.test(input.effectPeriod)) {
+  if (!isValidDecisionPeriod(input.effectPeriod)) {
     fields.effectPeriod = ['El periodo de efecto no es válido.'];
   }
   if (input.scope === 'unidad' && !input.unitId) {
@@ -448,10 +448,32 @@ export function mapDecisionSummary(
   };
 }
 
+function auditPeriodLabel(value: unknown): string | null {
+  if (typeof value !== 'string') return null;
+  const match = /^(\d{4})-(0[1-9]|1[0-2])$/.exec(value);
+  if (!match) return value;
+  const months = [
+    'ene',
+    'feb',
+    'mar',
+    'abr',
+    'may',
+    'jun',
+    'jul',
+    'ago',
+    'sep',
+    'oct',
+    'nov',
+    'dic',
+  ];
+  return `${months[Number(match[2]) - 1] ?? match[2]} ${match[1]}`;
+}
+
 export function auditSummary(
   action: DecisionAuditAction,
   detail: Record<string, unknown>,
 ): string {
+  const period = auditPeriodLabel(detail.period);
   switch (action) {
     case 'creada':
       return 'Creada como borrador';
@@ -464,11 +486,13 @@ export function auditSummary(
     case 'citada_por':
       return 'Citada por una decisión nueva';
     case 'antes_capturado':
-      return 'Valor antes conservado';
+      return period ? `Valor antes conservado del periodo ${period}` : 'Valor antes conservado';
     case 'despues_calculado':
-      return 'Valor después completado';
+      return period ? `Valor después completado al cerrar ${period}` : 'Valor después completado';
     case 'periodo_siguiente_evaluado':
-      return 'Resultado del periodo siguiente registrado';
+      return period
+        ? `Resultado del periodo siguiente (${period}) registrado`
+        : 'Resultado del periodo siguiente registrado';
     case 'estado_cambiado':
       return typeof detail.to === 'string' && detail.to.length > 0
         ? `Estado cambiado a ${detail.to}`

@@ -3,9 +3,11 @@ import { useSearchParams } from 'react-router-dom';
 import {
   DECISION_METRICS,
   DECISION_SCOPES,
+  isValidDecisionPeriod,
   type CreateDecisionRequest,
   type DecisionDetail,
   type DecisionListResponse,
+  type DecisionMeasurement,
   type DecisionMetric,
   type DecisionScope,
   type FuelUnitOption,
@@ -67,7 +69,7 @@ function validateForm(fields: FormFields): Record<string, string> {
   }
   if (!fields.effectPeriod.trim()) {
     errors.effectPeriod = 'Indica el periodo de efecto.';
-  } else if (!/^\d{4}-(0[1-9]|1[0-2])$/.test(fields.effectPeriod.trim())) {
+  } else if (!isValidDecisionPeriod(fields.effectPeriod.trim())) {
     errors.effectPeriod = 'El periodo de efecto no es válido.';
   }
   return errors;
@@ -93,6 +95,8 @@ export function ComparacionHistoricaDecisionesPage() {
   const [draftEstado, setDraftEstado] = useState(estadoParam);
 
   const [loading, setLoading] = useState(true);
+  const [loadingMore, setLoadingMore] = useState(false);
+  const [loadMoreError, setLoadMoreError] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [response, setResponse] = useState<DecisionListResponse | null>(null);
   const [reloadToken, setReloadToken] = useState(0);
@@ -116,6 +120,13 @@ export function ComparacionHistoricaDecisionesPage() {
   const [formCitedMeta, setFormCitedMeta] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
   const [confirmPublish, setConfirmPublish] = useState(false);
+  const [dirty, setDirty] = useState(false);
+  const [cancelArmed, setCancelArmed] = useState(false);
+  const [formCitedLoading, setFormCitedLoading] = useState(false);
+  const [formMeasurement, setFormMeasurement] = useState<{
+    before: DecisionMeasurement;
+    after: DecisionMeasurement;
+  } | null>(null);
   const formInitKeyRef = useRef<string>('');
 
   const metricChoices = useMemo(() => metricOptions(), []);
@@ -159,6 +170,7 @@ export function ComparacionHistoricaDecisionesPage() {
     seqRef.current = seq;
     setLoading(true);
     setError(null);
+    setLoadMoreError(null);
     const load = async () => {
       try {
         const res = await api.listDecisions(
@@ -305,6 +317,50 @@ export function ComparacionHistoricaDecisionesPage() {
     setConfirmPublish(false);
     setFormError(null);
     setFieldErrors({});
+    setDirty(false);
+    setCancelArmed(false);
+  };
+
+  const requestCancel = () => {
+    if (dirty && !cancelArmed) {
+      setCancelArmed(true);
+      return;
+    }
+    closeForm();
+  };
+
+  const updateFields = (patch: Partial<FormFields>) => {
+    setFields((prev) => ({ ...prev, ...patch }));
+    setDirty(true);
+    setCancelArmed(false);
+  };
+
+  const loadMore = async () => {
+    if (!response?.nextCursor || loadingMore) return;
+    setLoadingMore(true);
+    setLoadMoreError(null);
+    try {
+      const res = await api.listDecisions({
+        effectPeriod: periodoParam || undefined,
+        unitId: unidadParam || undefined,
+        metric: metricaParam || undefined,
+        state: estadoParam || undefined,
+        limit: 50,
+        cursor: response.nextCursor,
+      });
+      setResponse((prev) =>
+        prev
+          ? {
+              ...res,
+              items: [...prev.items, ...res.items],
+            }
+          : res,
+      );
+    } catch {
+      setLoadMoreError('No se pudieron cargar más decisiones.');
+    } finally {
+      setLoadingMore(false);
+    }
   };
 
   const selectDecision = (id: string) => {
@@ -329,9 +385,14 @@ export function ComparacionHistoricaDecisionesPage() {
     setFormCitedTitle(null);
     setFormCitedMeta(null);
     setFormCitesDecisionId(null);
+    setFormCitedLoading(false);
+    setFormMeasurement(null);
+    setDirty(false);
+    setCancelArmed(false);
     if (corrigeParam) {
       setFormDecisionId(null);
       setFields(EMPTY_FIELDS);
+      setFormCitedLoading(true);
       let active = true;
       void api
         .getDecision(corrigeParam)
@@ -352,6 +413,9 @@ export function ComparacionHistoricaDecisionesPage() {
         })
         .catch(() => {
           if (active) setFormError('No se pudo cargar la decisión a corregir.');
+        })
+        .finally(() => {
+          if (active) setFormCitedLoading(false);
         });
       return () => {
         active = false;
@@ -377,6 +441,7 @@ export function ComparacionHistoricaDecisionesPage() {
               ? `${current.metric.label} · ${current.unit ? `${current.unit.code} · ${current.unit.plate ?? ''}` : 'Flota'}`
               : null,
           );
+          setFormMeasurement({ before: current.before, after: current.after });
           setFields({
             title: current.title,
             metric: current.metric.key,
@@ -428,7 +493,14 @@ export function ComparacionHistoricaDecisionesPage() {
       : {}),
   });
 
+  const correctionNotReady = () =>
+    Boolean(corrigeParam) && (formCitedLoading || !formCitesDecisionId);
+
   const saveDraft = async (): Promise<DecisionDetail | null> => {
+    if (correctionNotReady()) {
+      setFormError('Cargando la decisión a corregir…');
+      return null;
+    }
     const errors = validateForm(fields);
     setFieldErrors(errors);
     if (Object.keys(errors).length > 0) {
@@ -443,6 +515,9 @@ export function ComparacionHistoricaDecisionesPage() {
         ? await api.updateDecision(formDecisionId, payload as UpdateDecisionRequest)
         : await api.createDecision(payload);
       setFormDecisionId(saved.id);
+      setFormMeasurement({ before: saved.before, after: saved.after });
+      setDirty(false);
+      setCancelArmed(false);
       setNotice({
         variant: 'ok',
         text: `Borrador guardado: ${saved.title}. Solo el dueño puede editarlo; al publicar queda inmutable.`,
@@ -463,6 +538,11 @@ export function ComparacionHistoricaDecisionesPage() {
   };
 
   const publishFromForm = async () => {
+    if (correctionNotReady()) {
+      setFormError('Cargando la decisión a corregir…');
+      setConfirmPublish(false);
+      return;
+    }
     const errors = validateForm(fields);
     setFieldErrors(errors);
     if (Object.keys(errors).length > 0) {
@@ -484,6 +564,8 @@ export function ComparacionHistoricaDecisionesPage() {
       }
       const published = await api.publishDecision(id);
       setConfirmPublish(false);
+      setDirty(false);
+      setCancelArmed(false);
       setNotice({
         variant: 'ok',
         text: `Decisión publicada: ${published.title} · ${published.metric.label} · ${
@@ -609,12 +691,11 @@ export function ComparacionHistoricaDecisionesPage() {
                 <textarea
                   id="decision-title"
                   value={fields.title}
+                  disabled={saving}
                   aria-invalid={Boolean(fieldErrors.title)}
                   aria-describedby={fieldErrors.title ? 'decision-title-err' : undefined}
-                  onChange={(event) =>
-                    setFields((prev) => ({ ...prev, title: event.target.value }))
-                  }
-                  className="min-h-[62px] rounded-[8px] border border-[var(--border)] bg-[var(--card)] px-2.5 py-1.5 text-[13px]"
+                  onChange={(event) => updateFields({ title: event.target.value })}
+                  className="min-h-[62px] rounded-[8px] border border-[var(--border)] bg-[var(--card)] px-2.5 py-1.5 text-[13px] disabled:opacity-60"
                 />
                 {fieldErrors.title ? (
                   <span id="decision-title-err" className="text-[12px] font-semibold text-[var(--danger-fg)]">
@@ -633,11 +714,10 @@ export function ComparacionHistoricaDecisionesPage() {
                 <select
                   id="decision-metric"
                   value={fields.metric}
+                  disabled={saving}
                   aria-invalid={Boolean(fieldErrors.metric)}
-                  onChange={(event) =>
-                    setFields((prev) => ({ ...prev, metric: event.target.value }))
-                  }
-                  className="min-h-[36px] rounded-[8px] border border-[var(--border)] bg-[var(--card)] px-2.5 text-[13px]"
+                  onChange={(event) => updateFields({ metric: event.target.value })}
+                  className="min-h-[36px] rounded-[8px] border border-[var(--border)] bg-[var(--card)] px-2.5 text-[13px] disabled:opacity-60"
                 >
                   <option value="">Selecciona una métrica…</option>
                   {metricChoices.map((choice) => (
@@ -667,10 +747,9 @@ export function ComparacionHistoricaDecisionesPage() {
                       type="radio"
                       name="decision-scope"
                       value="unidad"
+                      disabled={saving}
                       checked={fields.scope === 'unidad'}
-                      onChange={() =>
-                        setFields((prev) => ({ ...prev, scope: 'unidad' }))
-                      }
+                      onChange={() => updateFields({ scope: 'unidad' })}
                     />
                     Unidad
                   </label>
@@ -679,10 +758,9 @@ export function ComparacionHistoricaDecisionesPage() {
                       type="radio"
                       name="decision-scope"
                       value="flota"
+                      disabled={saving}
                       checked={fields.scope === 'flota'}
-                      onChange={() =>
-                        setFields((prev) => ({ ...prev, scope: 'flota', unitId: '' }))
-                      }
+                      onChange={() => updateFields({ scope: 'flota', unitId: '' })}
                     />
                     Flota
                   </label>
@@ -704,11 +782,9 @@ export function ComparacionHistoricaDecisionesPage() {
                 <select
                   id="decision-unit"
                   value={fields.unitId}
-                  disabled={fields.scope === 'flota'}
+                  disabled={saving || fields.scope === 'flota'}
                   aria-invalid={Boolean(fieldErrors.unitId)}
-                  onChange={(event) =>
-                    setFields((prev) => ({ ...prev, unitId: event.target.value }))
-                  }
+                  onChange={(event) => updateFields({ unitId: event.target.value })}
                   className="min-h-[36px] rounded-[8px] border border-[var(--border)] bg-[var(--card)] px-2.5 text-[13px] disabled:opacity-60"
                 >
                   <option value="">
@@ -742,11 +818,10 @@ export function ComparacionHistoricaDecisionesPage() {
                   id="decision-period"
                   type="month"
                   value={fields.effectPeriod}
+                  disabled={saving}
                   aria-invalid={Boolean(fieldErrors.effectPeriod)}
-                  onChange={(event) =>
-                    setFields((prev) => ({ ...prev, effectPeriod: event.target.value }))
-                  }
-                  className="min-h-[36px] rounded-[8px] border border-[var(--border)] bg-[var(--card)] px-2.5 text-[13px]"
+                  onChange={(event) => updateFields({ effectPeriod: event.target.value })}
+                  className="min-h-[36px] rounded-[8px] border border-[var(--border)] bg-[var(--card)] px-2.5 text-[13px] disabled:opacity-60"
                 />
                 {fieldErrors.effectPeriod ? (
                   <span className="text-[12px] font-semibold text-[var(--danger-fg)]">
@@ -769,9 +844,26 @@ export function ComparacionHistoricaDecisionesPage() {
                   <div className="text-[11px] font-bold uppercase text-[var(--ink-muted)]">
                     Valor antes
                   </div>
-                  <div className="mt-0.5 font-semibold">
-                    Se calcula del periodo previo cerrado al guardar
-                  </div>
+                  {formMeasurement ? (
+                    <>
+                      <div className="mt-0.5 font-semibold tnum">
+                        {formatMeasurementValue(
+                          formMeasurement.before,
+                          (fields.metric || formMeasurement.before.metric) as DecisionMetric,
+                        )}{' '}
+                        · {formatDecisionPeriod(formMeasurement.before.period)}
+                      </div>
+                      {measurementReasonText(formMeasurement.before) ? (
+                        <div className="mt-1 text-[11.5px] text-[var(--warn-fg)]">
+                          {measurementReasonText(formMeasurement.before)}
+                        </div>
+                      ) : null}
+                    </>
+                  ) : (
+                    <div className="mt-0.5 font-semibold">
+                      Se calcula del periodo previo cerrado al guardar
+                    </div>
+                  )}
                   <div className="mt-1 text-[11.5px] text-[var(--ink-muted)]">
                     Se conserva como instantánea; si no es comparable quedará «No comparable» y
                     el efecto será «No medible» con motivo.
@@ -781,7 +873,18 @@ export function ComparacionHistoricaDecisionesPage() {
                   <div className="text-[11px] font-bold uppercase text-[var(--ink-muted)]">
                     Valor después
                   </div>
-                  <div className="mt-0.5 font-semibold">Pendiente</div>
+                  {formMeasurement ? (
+                    <div className="mt-0.5 font-semibold tnum">
+                      {formMeasurement.after.status === 'pendiente_cierre'
+                        ? `Pendiente: se completa al cerrar ${formatDecisionPeriod(formMeasurement.after.period)}.`
+                        : `${formatMeasurementValue(
+                            formMeasurement.after,
+                            (fields.metric || formMeasurement.after.metric) as DecisionMetric,
+                          )} · ${formatDecisionPeriod(formMeasurement.after.period)}`}
+                    </div>
+                  ) : (
+                    <div className="mt-0.5 font-semibold">Pendiente</div>
+                  )}
                   <div className="mt-1 text-[11.5px] text-[var(--ink-muted)]">
                     Se completa automáticamente al cerrar el periodo de efecto desde el informe
                     cerrado; la vista no lo escribe ni lo recalcula.
@@ -820,6 +923,15 @@ export function ComparacionHistoricaDecisionesPage() {
               </div>
             ) : null}
 
+            {cancelArmed ? (
+              <div
+                role="status"
+                className="rounded-[8px] border border-[var(--warn-fg)] bg-[var(--warn-bg)] px-3 py-2 text-[12.5px] font-semibold text-[var(--warn-fg)]"
+              >
+                Cambios sin guardar. Pulsa otra vez Cancelar para descartarlos.
+              </div>
+            ) : null}
+
             <div className="flex flex-wrap items-center justify-between gap-2 border-t border-[var(--border)] pt-2.5">
               <span className="text-[11.5px] text-[var(--ink-muted)]">
                 La decisión no modifica viajes, telemetría, veredictos, combustible ni métricas
@@ -828,22 +940,27 @@ export function ComparacionHistoricaDecisionesPage() {
               <div className="flex flex-wrap gap-2">
                 <button
                   type="button"
-                  onClick={closeForm}
-                  className="gk-focus rounded-[8px] border border-[var(--border)] bg-[var(--surface)] px-2.5 py-1 text-[12px] font-semibold"
+                  disabled={saving}
+                  onClick={requestCancel}
+                  className="gk-focus rounded-[8px] border border-[var(--border)] bg-[var(--surface)] px-2.5 py-1 text-[12px] font-semibold disabled:opacity-55"
                 >
                   Cancelar
                 </button>
                 <button
                   type="submit"
-                  disabled={saving}
+                  disabled={saving || correctionNotReady()}
                   className="gk-focus rounded-[8px] border border-[var(--border)] bg-[var(--card)] px-2.5 py-1 text-[12px] font-semibold disabled:opacity-55"
                 >
                   {saving ? 'Guardando…' : 'Guardar borrador'}
                 </button>
                 <button
                   type="button"
-                  disabled={saving}
+                  disabled={saving || correctionNotReady()}
                   onClick={() => {
+                    if (correctionNotReady()) {
+                      setFormError('Cargando la decisión a corregir…');
+                      return;
+                    }
                     const errors = validateForm(fields);
                     setFieldErrors(errors);
                     if (Object.keys(errors).length > 0) {
@@ -1062,8 +1179,15 @@ export function ComparacionHistoricaDecisionesPage() {
                     return (
                       <tr
                         key={item.id}
+                        tabIndex={0}
                         onClick={() => selectDecision(item.id)}
-                        className={`cursor-pointer border-t border-[var(--border)] align-top ${
+                        onKeyDown={(event) => {
+                          if (event.key === 'Enter' || event.key === ' ') {
+                            event.preventDefault();
+                            selectDecision(item.id);
+                          }
+                        }}
+                        className={`cursor-pointer border-t border-[var(--border)] align-top focus-visible:outline focus-visible:outline-2 focus-visible:outline-[var(--primary)] ${
                           selected ? 'bg-[var(--muted)]' : ''
                         }`}
                       >
@@ -1074,7 +1198,7 @@ export function ComparacionHistoricaDecisionesPage() {
                           </span>
                           {item.citesDecisionId ? (
                             <span className="mt-0.5 block text-[11px] text-[var(--primary)]">
-                              Cita a: {item.citedBy.length > 0 ? '' : 'decisión anterior'}
+                              Cita a: decisión publicada anterior
                             </span>
                           ) : null}
                         </td>
@@ -1139,6 +1263,29 @@ export function ComparacionHistoricaDecisionesPage() {
             </div>
           )}
         </section>
+      ) : null}
+
+      {!loading && !error && response && (response.nextCursor || loadMoreError) ? (
+        <div className="flex flex-col items-end gap-2">
+          {loadMoreError ? (
+            <div
+              role="alert"
+              className="w-full rounded-[8px] border border-[var(--danger-fg)] bg-[var(--danger-bg)] px-3 py-2 text-[12.5px] text-[var(--danger-fg)]"
+            >
+              {loadMoreError}
+            </div>
+          ) : null}
+          {response.nextCursor ? (
+            <button
+              type="button"
+              disabled={loadingMore}
+              onClick={() => void loadMore()}
+              className="gk-focus rounded-[8px] border border-[var(--border)] bg-[var(--card)] px-2.5 py-1 text-[12px] font-semibold disabled:opacity-55"
+            >
+              {loadingMore ? 'Cargando más…' : 'Cargar más'}
+            </button>
+          ) : null}
+        </div>
       ) : null}
 
       {decisionParam ? (
@@ -1340,7 +1487,10 @@ export function ComparacionHistoricaDecisionesPage() {
                       {formatMeasurementValue(detail.before, detail.metric.key)}
                     </div>
                     <div className="mt-0.5 text-[11.5px] text-[var(--ink-muted)]">
-                      {formatDecisionPeriod(detail.before.period)} · periodo previo cerrado
+                      {formatDecisionPeriod(detail.before.period)} ·{' '}
+                      {detail.before.status === 'pendiente_cierre'
+                        ? 'periodo previo sin informe cerrado'
+                        : 'periodo previo cerrado'}
                     </div>
                     {measurementReasonText(detail.before) ? (
                       <div className="mt-0.5 text-[11.5px] text-[var(--warn-fg)]">

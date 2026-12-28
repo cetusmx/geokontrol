@@ -164,6 +164,7 @@ function unitStateReason(
   block: Record<string, unknown>,
   fallbackReason: string,
   period: string,
+  options: { includeReferenceReason?: boolean } = {},
 ): { reason: string; reasonDetail: string | null } {
   if (sampleStatus === 'insuficiente' || state === 'muestra_insuficiente') {
     return { reason: 'muestra_insuficiente', reasonDetail: defaultReasonDetail(period, 'muestra_insuficiente') };
@@ -174,7 +175,7 @@ function unitStateReason(
       reasonDetail: defaultReasonDetail(period, 'sin_datos_suficientes'),
     };
   }
-  if (state === 'sin_referencia') {
+  if (options.includeReferenceReason === true && state === 'sin_referencia') {
     return { reason: 'sin_referencia', reasonDetail: defaultReasonDetail(period, 'sin_referencia') };
   }
   const blockReason = firstBlockReason(block);
@@ -212,6 +213,7 @@ function measureUnit(
         block,
         'metrica_incompleta',
         period,
+        { includeReferenceReason: true },
       );
       return noComparableMeasurement(metric, period, reason.reason, reason.reasonDetail, {
         ...base,
@@ -657,10 +659,11 @@ export function evaluateDecisionNextPeriod(options: {
     };
   }
   const unit = DECISION_METRIC_UNITS[metric].canonicalUnit;
+  const improvedEffect = effect.direction === 'mejora';
   if (metric === 'consumo') {
     const deltaNumber = roundSignedValue(nextNumber - beforeNumber, 4);
     return {
-      result: deltaNumber < 0 ? 'sostiene' : 'no_sostiene',
+      result: improvedEffect && deltaNumber < 0 ? 'sostiene' : 'no_sostiene',
       delta: formatSignedDecimal(nextNumber - beforeNumber, 4),
       deltaUnit: unit,
       reason: null,
@@ -670,7 +673,7 @@ export function evaluateDecisionNextPeriod(options: {
   }
   const deltaInt = Math.trunc(nextNumber - beforeNumber);
   return {
-    result: deltaInt < 0 ? 'sostiene' : 'no_sostiene',
+    result: improvedEffect && deltaInt < 0 ? 'sostiene' : 'no_sostiene',
     delta: deltaInt,
     deltaUnit: unit,
     reason: null,

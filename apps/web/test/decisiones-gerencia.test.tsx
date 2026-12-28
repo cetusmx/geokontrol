@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { createMemoryRouter, RouterProvider } from 'react-router-dom';
 import type {
@@ -855,6 +855,119 @@ describe('E06-S4 decisiones de gerencia web', () => {
     expect(await screen.findByText(/Resumen del trimestre · 2026-Q4/)).toBeInTheDocument();
   });
 
+  it('pagina la lista con Cargar más usando nextCursor', async () => {
+    const first = summary({ id: DECISION_ID, title: 'Primera página' });
+    const second = summary({ id: '01950000-0000-7000-8000-000000010009', title: 'Segunda página' });
+    const { calls } = renderAt('/analisis/comparacion-historica/decisiones', {
+      role: 'dueno',
+      list: (url) => {
+        const cursor = url.searchParams.get('cursor');
+        if (cursor === null) {
+          return jsonResponse(listResponse({ items: [first], nextCursor: DECISION_ID }));
+        }
+        expect(cursor).toBe(DECISION_ID);
+        return jsonResponse(listResponse({ items: [second], nextCursor: null }));
+      },
+    });
+    expect(await screen.findByText('Primera página')).toBeInTheDocument();
+    const user = userEvent.setup();
+    await user.click(screen.getByRole('button', { name: 'Cargar más' }));
+    expect(await screen.findByText('Segunda página')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Cargar más' })).not.toBeInTheDocument();
+    expect(calls.filter((call) => call.url.includes('cursor=')).length).toBe(1);
+  });
+
+  it('pide confirmación en Cancelar con cambios y publica borradores desde edición y detalle', async () => {
+    const { router } = renderAt('/analisis/comparacion-historica/decisiones?accion=nueva', {
+      role: 'dueno',
+    });
+    expect(await screen.findByTestId('decision-form')).toBeInTheDocument();
+    const user = userEvent.setup();
+    await user.type(screen.getByLabelText('Título o descripción *'), 'Cambio sin guardar');
+    await user.click(screen.getByRole('button', { name: 'Cancelar' }));
+    expect(
+      await screen.findByText('Cambios sin guardar. Pulsa otra vez Cancelar para descartarlos.'),
+    ).toBeInTheDocument();
+    expect(screen.getByTestId('decision-form')).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: 'Cancelar' }));
+    await waitFor(() => {
+      expect(router.state.location.search).not.toContain('accion=nueva');
+    });
+    expect(screen.queryByTestId('decision-form')).not.toBeInTheDocument();
+    cleanup();
+
+    const editFlow = renderAt(
+      `/analisis/comparacion-historica/decisiones?accion=editar&decision=${DRAFT_ID}`,
+      {
+        role: 'dueno',
+        detail: (id) => jsonResponse(id === DRAFT_ID ? draftDetail() : detail()),
+        update: (id, body) =>
+          jsonResponse(
+            draftDetail({
+              id,
+              title: String(body.title ?? 'Borrador editable'),
+            }),
+          ),
+        publish: (id) => jsonResponse(detail({ id, title: 'Borrador editado' })),
+      },
+    );
+    expect(await screen.findByTestId('decision-form')).toBeInTheDocument();
+    await waitFor(() => {
+      expect((screen.getByLabelText('Título o descripción *') as HTMLTextAreaElement).value).toBe(
+        'Borrador editable',
+      );
+    });
+    await user.click(
+      within(screen.getByTestId('decision-form')).getByRole('button', {
+        name: 'Publicar decisión',
+      }),
+    );
+    await user.click(await screen.findByRole('button', { name: 'Confirmar publicación' }));
+    await waitFor(() => {
+      expect(
+        editFlow.calls.some(
+          (call) =>
+            call.method === 'PATCH' && call.url.endsWith(`/analysis/decisions/${DRAFT_ID}`),
+        ),
+      ).toBe(true);
+      expect(
+        editFlow.calls.some(
+          (call) =>
+            call.method === 'POST' &&
+            call.url.endsWith(`/analysis/decisions/${DRAFT_ID}/publish`),
+        ),
+      ).toBe(true);
+    });
+    cleanup();
+
+    const drawerFlow = renderAt(
+      `/analisis/comparacion-historica/decisiones?decision=${DRAFT_ID}`,
+      {
+        role: 'dueno',
+        detail: () => jsonResponse(draftDetail()),
+        publish: (id) => jsonResponse(detail({ id, title: 'Borrador publicado' })),
+      },
+    );
+    await waitFor(() => {
+      expect(screen.getByTestId('decision-detail-drawer')).toHaveTextContent('Borrador editable');
+    });
+    await user.click(
+      within(screen.getByTestId('decision-detail-drawer')).getByRole('button', {
+        name: 'Publicar decisión',
+      }),
+    );
+    await user.click(await screen.findByRole('button', { name: 'Confirmar publicación' }));
+    await waitFor(() => {
+      expect(
+        drawerFlow.calls.some(
+          (call) =>
+            call.method === 'POST' &&
+            call.url.endsWith(`/analysis/decisions/${DRAFT_ID}/publish`),
+        ),
+      ).toBe(true);
+    });
+  });
+
   it('vista trimestral aplica filtros, muestra error con reintento y carga inicial', async () => {
     let fail = true;
     const { calls, router } = renderAt(
@@ -876,7 +989,7 @@ describe('E06-S4 decisiones de gerencia web', () => {
       },
     );
     expect(await screen.findByRole('alert')).toHaveTextContent(
-      'No se pudo cargar el registro trimestral.',
+      'No se pudo cargar la vista trimestral.',
     );
     const user = userEvent.setup();
     await user.click(screen.getByRole('button', { name: 'Reintentar' }));

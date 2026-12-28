@@ -1,4 +1,4 @@
-import type { FastifyInstance } from 'fastify';
+import type { FastifyInstance, FastifyRequest } from 'fastify';
 import type { ZodTypeProvider } from 'fastify-type-provider-zod';
 import type { Pool } from 'pg';
 import {
@@ -20,6 +20,14 @@ import { createDecision, publishDecision, updateDecision } from './decision-writ
 
 export interface AnalysisDecisionRoutesOptions {
   pool: Pool;
+}
+
+async function assertOwnerWrite(request: FastifyRequest): Promise<void> {
+  const user = request.authUser;
+  if (!user) {
+    throw new AppError(401, ERROR_CODES.UNAUTHORIZED, 'Sesión no iniciada o expirada.');
+  }
+  assertDecisionWriteRole(user.role);
 }
 
 export async function analysisDecisionRoutes(
@@ -72,6 +80,7 @@ export async function analysisDecisionRoutes(
     '/api/v1/analysis/decisions',
     {
       config: { roles: ['supervisor', 'dueno'] },
+      preValidation: assertOwnerWrite,
       schema: {
         body: CreateDecisionRequestSchema,
         response: { 201: DecisionDetailSchema },
@@ -96,6 +105,7 @@ export async function analysisDecisionRoutes(
     '/api/v1/analysis/decisions/:id',
     {
       config: { roles: ['supervisor', 'dueno'] },
+      preValidation: assertOwnerWrite,
       schema: {
         params: DecisionIdParamsSchema,
         body: UpdateDecisionRequestSchema,
@@ -121,6 +131,7 @@ export async function analysisDecisionRoutes(
     '/api/v1/analysis/decisions/:id/publish',
     {
       config: { roles: ['supervisor', 'dueno'] },
+      preValidation: assertOwnerWrite,
       schema: {
         params: DecisionIdParamsSchema,
         body: PublishDecisionRequestSchema,

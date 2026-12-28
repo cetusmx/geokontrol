@@ -553,6 +553,24 @@ describe.skipIf(!TEST_DB_URL)(
       expect(supCreate.statusCode).toBe(403);
       expect(supCreate.json().code).toBe(ERROR_CODES.DECISION_WRITE_FORBIDDEN);
 
+      const supInvalidCreate = await request(
+        'POST',
+        '/api/v1/analysis/decisions',
+        supervisorCookie,
+        {},
+      );
+      expect(supInvalidCreate.statusCode).toBe(403);
+      expect(supInvalidCreate.json().code).toBe(ERROR_CODES.DECISION_WRITE_FORBIDDEN);
+
+      const supInvalidPatch = await request(
+        'PATCH',
+        '/api/v1/analysis/decisions/no-es-uuid',
+        supervisorCookie,
+        { metric: 'inventada' },
+      );
+      expect(supInvalidPatch.statusCode).toBe(403);
+      expect(supInvalidPatch.json().code).toBe(ERROR_CODES.DECISION_WRITE_FORBIDDEN);
+
       const missing = await request('POST', '/api/v1/analysis/decisions', ownerCookie, {});
       expect(missing.statusCode).toBe(400);
       expect(missing.json().code).toBe(ERROR_CODES.VALIDATION_ERROR);
@@ -590,6 +608,13 @@ describe.skipIf(!TEST_DB_URL)(
       });
       expect(badPeriod.statusCode).toBe(400);
       expect(badPeriod.json().fields.effectPeriod).toBeDefined();
+
+      const outOfRangePeriod = await request('POST', '/api/v1/analysis/decisions', ownerCookie, {
+        ...basePayload,
+        effectPeriod: '9999-12',
+      });
+      expect(outOfRangePeriod.statusCode).toBe(400);
+      expect(outOfRangePeriod.json().fields.effectPeriod).toBeDefined();
 
       const unknownUnit = await request('POST', '/api/v1/analysis/decisions', ownerCookie, {
         ...basePayload,
@@ -777,6 +802,19 @@ describe.skipIf(!TEST_DB_URL)(
       expect(recaptured.effectPeriod).toBe(m1);
       expect(recaptured.audit.filter((e) => e.action === 'antes_capturado').length).toBe(2);
 
+      const scopeOnlyPatch = await request(
+        'PATCH',
+        `/api/v1/analysis/decisions/${decisionIds.edit}`,
+        ownerCookie,
+        { scope: 'flota' },
+      );
+      expect(scopeOnlyPatch.statusCode).toBe(200);
+      expect(scopeOnlyPatch.json()).toMatchObject({
+        scope: 'flota',
+        unit: null,
+        before: { period: m0, status: 'comparable', canonicalValue: 3000 },
+      });
+
       const citeDraft = await request('POST', '/api/v1/analysis/decisions', ownerCookie, {
         title: 'Cita inválida a borrador',
         metric: 'consumo',
@@ -815,6 +853,44 @@ describe.skipIf(!TEST_DB_URL)(
       );
       expect(pendingPublish.statusCode).toBe(409);
       expect(pendingPublish.json().code).toBe(ERROR_CODES.DECISION_BEFORE_PENDING);
+
+      // Al cerrarse el periodo previo, editar el borrador recaptura el antes pendiente.
+      const pendingPrevMonth = addMonthsToMonth(mPending, -1);
+      await insertClosedReport(pendingPrevMonth, {
+        fleet: { consumption: 7.0, deviationM: 3000, timeAvg: 14, arrivalAvg: 5 },
+        u1: comparableSpec(7.0, 3000, 14, 5),
+        u2: comparableSpec(7.0, 3000, 14, 5),
+      });
+      const pendingRecapture = await request(
+        'PATCH',
+        `/api/v1/analysis/decisions/${decisionIds.beforePending}`,
+        ownerCookie,
+        { title: 'Periodo previo ya cerrado' },
+      );
+      expect(pendingRecapture.statusCode).toBe(200);
+      expect(pendingRecapture.json().before).toMatchObject({
+        period: pendingPrevMonth,
+        status: 'comparable',
+        canonicalValue: '7.0000',
+      });
+      const pendingPublishNow = await request(
+        'POST',
+        `/api/v1/analysis/decisions/${decisionIds.beforePending}/publish`,
+        ownerCookie,
+        {},
+      );
+      expect(pendingPublishNow.statusCode).toBe(200);
+      expect(pendingPublishNow.json().state).toBe('en_seguimiento');
+
+      const extraDraft = await request('POST', '/api/v1/analysis/decisions', ownerCookie, {
+        title: 'Borrador adicional',
+        metric: 'consumo',
+        scope: 'flota',
+        unitId: null,
+        effectPeriod: m0,
+      });
+      expect(extraDraft.statusCode).toBe(201);
+      decisionIds.extraDraft = extraDraft.json().id as string;
 
       // 4) Antes no comparable y después comparable -> no_medible (migración nueva).
       const noRefCreate = await request('POST', '/api/v1/analysis/decisions', ownerCookie, {
@@ -1001,6 +1077,21 @@ describe.skipIf(!TEST_DB_URL)(
           decisionIds.fleet,
         ]),
       ).rejects.toMatchObject({ code: '23001' });
+
+      // El trigger de truncado de decisiones rechaza por sí mismo aunque el de auditoría esté deshabilitado.
+      const truncateClient = await pool.connect();
+      try {
+        await truncateClient.query('BEGIN');
+        await truncateClient.query(
+          'ALTER TABLE analysis_decision_audit_events DISABLE TRIGGER analysis_decision_audit_events_no_truncate',
+        );
+        await expect(
+          truncateClient.query('TRUNCATE analysis_manager_decisions CASCADE'),
+        ).rejects.toMatchObject({ code: '23001' });
+        await truncateClient.query('ROLLBACK');
+      } finally {
+        truncateClient.release();
+      }
     });
 
     it('mide automáticamente al cerrar periodo de efecto y periodo siguiente sin reescribir', async () => {
@@ -1011,10 +1102,19 @@ describe.skipIf(!TEST_DB_URL)(
       });
       const reportsAfterM3Insert = await reportDigests();
 
-      const measureEffect = await internalReconcile({
+      const measureSkipped = await internalReconcile({
         periodMonths: [m3],
-        measureDecisions: true,
+        measureDecisions: false,
       });
+      expect(measureSkipped.statusCode).toBe(200);
+      expect(measureSkipped.json().decisionsMeasured).toBe(0);
+      expect(
+        (await request('GET', `/api/v1/analysis/decisions/${decisionIds.follow}`, ownerCookie)).json()
+          .state,
+      ).toBe('en_seguimiento');
+
+      // Omitir measureDecisions usa el default true y completa la medición pendiente.
+      const measureEffect = await internalReconcile({ periodMonths: [m3] });
       expect(measureEffect.statusCode).toBe(200);
       const measureEffectBody = measureEffect.json() as {
         closed: number;
@@ -1088,16 +1188,22 @@ describe.skipIf(!TEST_DB_URL)(
       });
 
       // Idempotencia: una nueva corrida no reescribe ni vuelve a contar.
+      const followBeforeIdempotent = (
+        await request('GET', `/api/v1/analysis/decisions/${decisionIds.follow}`, ownerCookie)
+      ).json() as DecisionDetail;
       const measureAgain = await internalReconcile({
         periodMonths: [m4],
         measureDecisions: true,
       });
       expect(measureAgain.statusCode).toBe(200);
+      expect(measureAgain.json().decisionsMeasured).toBe(0);
       expect(measureAgain.json().decisionsNextEvaluated).toBe(0);
       const followNextAgain = (
         await request('GET', `/api/v1/analysis/decisions/${decisionIds.follow}`, ownerCookie)
       ).json() as DecisionDetail;
       expect(followNextAgain.nextPeriod.evaluatedAt).toBe(followNext.nextPeriod.evaluatedAt);
+      expect(followNextAgain.updatedAt).toBe(followBeforeIdempotent.updatedAt);
+      expect(followNextAgain.audit.length).toBe(followBeforeIdempotent.audit.length);
       expect(await operationalDigests()).toBe(operationalDigestBefore);
       expect(reportsAfterM3Insert).not.toBe(reportsDigestBefore);
       expect(await reportDigests()).toBe(reportsAfterM4Insert);
@@ -1175,6 +1281,14 @@ describe.skipIf(!TEST_DB_URL)(
       );
       expect(badCursor.statusCode).toBe(400);
       expect(badCursor.json().fields.cursor).toBeDefined();
+
+      const uppercaseCursor = await request(
+        'GET',
+        `/api/v1/analysis/decisions?limit=1&unitId=${u1.toUpperCase()}&cursor=${decisionIds.time.toUpperCase()}`,
+        supervisorCookie,
+      );
+      expect(uppercaseCursor.statusCode).toBe(200);
+      expect(uppercaseCursor.json().filters.unitId).toBe(u1);
 
       const badFilter = await request(
         'GET',

@@ -211,6 +211,25 @@ describe('E06-S4 API unitarias: validaciones, roles, mapeo y auditoría', () => 
       }).success,
     ).toBe(false);
 
+    expect(
+      CreateDecisionRequestSchema.safeParse({
+        title: 'Decisión',
+        metric: 'consumo',
+        scope: 'flota',
+        unitId: null,
+        effectPeriod: '9999-12',
+      }).success,
+    ).toBe(false);
+    expect(
+      CreateDecisionRequestSchema.safeParse({
+        title: 'Decisión',
+        metric: 'consumo',
+        scope: 'flota',
+        unitId: null,
+        effectPeriod: '0000-01',
+      }).success,
+    ).toBe(false);
+
     expect(UpdateDecisionRequestSchema.safeParse({}).success).toBe(true);
     expect(
       UpdateDecisionRequestSchema.safeParse({ citesDecisionId: DECISION_ID }).success,
@@ -346,6 +365,12 @@ describe('E06-S4 API unitarias: validaciones, roles, mapeo y auditoría', () => 
     });
     expect(auditSummary('estado_cambiado', { to: 'medido' })).toBe('Estado cambiado a medido');
     expect(auditSummary('despues_calculado', {})).toBe('Valor después completado');
+    expect(auditSummary('antes_capturado', { period: '2026-09' })).toBe(
+      'Valor antes conservado del periodo sep 2026',
+    );
+    expect(auditSummary('despues_calculado', { period: '2026-10' })).toBe(
+      'Valor después completado al cerrar oct 2026',
+    );
     expect(auditSummary('periodo_siguiente_evaluado', {})).toBe(
       'Resultado del periodo siguiente registrado',
     );

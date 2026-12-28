@@ -209,14 +209,22 @@ export async function updateDecision(
     const nextTitle = input.title !== undefined ? input.title.trim() : row.title;
     const nextMetric = (input.metric ?? row.metric) as DecisionMetric;
     const nextScope = (input.scope ?? row.scope) as DecisionScope;
-    const nextUnitId = input.unitId !== undefined ? input.unitId : row.unit_id;
     const nextEffectPeriod = input.effectPeriod ?? row.effect_period;
+    const rawNextUnitId =
+      nextScope === 'flota'
+        ? input.unitId !== undefined
+          ? input.unitId
+          : null
+        : input.unitId !== undefined
+          ? input.unitId
+          : row.unit_id;
+    const nextUnitId = rawNextUnitId;
 
     validateDecisionFields({
       title: nextTitle,
       metric: nextMetric,
       scope: nextScope,
-      unitId: nextUnitId,
+      unitId: nextScope === 'unidad' ? nextUnitId : input.unitId !== undefined ? input.unitId : null,
       effectPeriod: nextEffectPeriod,
     });
     const unitCode = await resolveUnit(client, nextScope === 'unidad' ? nextUnitId : null);
@@ -227,17 +235,18 @@ export async function updateDecision(
     if (nextScope !== row.scope) changedFields.push('scope');
     if ((nextUnitId ?? null) !== (row.unit_id ?? null)) changedFields.push('unitId');
     if (nextEffectPeriod !== row.effect_period) changedFields.push('effectPeriod');
-    if (changedFields.length === 0) {
+    const recapture =
+      row.before_state === 'pendiente_cierre' ||
+      nextMetric !== row.metric ||
+      nextScope !== row.scope ||
+      (nextUnitId ?? null) !== (row.unit_id ?? null) ||
+      nextEffectPeriod !== row.effect_period;
+    if (changedFields.length === 0 && !recapture) {
       return loadDecisionDetail(client, id);
     }
 
     const now = new Date();
     const nowIso = now.toISOString();
-    const recapture =
-      nextMetric !== row.metric ||
-      nextScope !== row.scope ||
-      (nextUnitId ?? null) !== (row.unit_id ?? null) ||
-      nextEffectPeriod !== row.effect_period;
     const beforePeriod = previousMonth(nextEffectPeriod);
     const afterPeriod = nextEffectPeriod;
     const nextPeriod = nextMonth(nextEffectPeriod);

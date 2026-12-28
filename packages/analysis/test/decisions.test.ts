@@ -635,6 +635,106 @@ describe('decisiones E06-S4: medición antes/después y efecto', () => {
     ).toMatchObject({ result: 'no_medible', reason: 'sin_efecto_medido' });
   });
 
+  it('no declara sostenido un efecto que no fue mejora y usa el motivo del bloque en métricas no-consumo', () => {
+    const before = measureUnit('diferencia_esperada_tiempo');
+    const afterWorse = measureUnit(
+      'diferencia_esperada_tiempo',
+      unitSnapshot({
+        periodMonth: '2026-11',
+        expectedTime: {
+          averageDiffMinutes: 22,
+          totalDiffMinutes: 88,
+          totalDiffSeconds: 5280,
+          measuredTrips: 4,
+          complete: true,
+          comparable: true,
+          reasons: [],
+        },
+      }),
+    );
+    const effectWorse = computeDecisionEffect({
+      metric: 'diferencia_esperada_tiempo',
+      before,
+      after: afterWorse,
+      measuredAt: '2026-12-01T06:05:00.000Z',
+    });
+    expect(effectWorse).toMatchObject({ state: 'medido', delta: 2, direction: 'empeora' });
+    const nextBetter = measureUnit(
+      'diferencia_esperada_tiempo',
+      unitSnapshot({
+        periodMonth: '2026-12',
+        expectedTime: {
+          averageDiffMinutes: 10,
+          totalDiffMinutes: 40,
+          totalDiffSeconds: 2400,
+          measuredTrips: 4,
+          complete: true,
+          comparable: true,
+          reasons: [],
+        },
+      }),
+    );
+    expect(
+      evaluateDecisionNextPeriod({
+        metric: 'diferencia_esperada_tiempo',
+        before,
+        effect: effectWorse,
+        next: nextBetter,
+        evaluatedAt: '2027-01-01T06:05:00.000Z',
+      }),
+    ).toMatchObject({ result: 'no_sostiene', delta: -10 });
+
+    const deviationNoRefIncomplete = measureUnit(
+      'desvio_sostenido',
+      unitSnapshot({
+        comparabilityState: 'sin_referencia',
+        deviation: {
+          sustainedExitsTotal: 0,
+          distanceOutsideMTotal: 0,
+          timeOutsideSecondsTotal: 0,
+          timeOutsideMinutesTotal: 0,
+          measuredTrips: 4,
+          complete: false,
+          comparable: false,
+          reasons: [{ code: 'desvio_incompleto', detail: null }],
+        },
+      }),
+    );
+    expect(deviationNoRefIncomplete).toMatchObject({
+      status: 'no_comparable',
+      reason: 'desvio_incompleto',
+      reasonDetail: 'Desvío incompleto en 2026-10.',
+    });
+  });
+
+  it('marca no_comparable bloques incompletos de flota sin inventar valores', () => {
+    expect(
+      measureFleet(
+        'desvio_sostenido',
+        fleetSnapshot({
+          deviation: { ...(fleetSnapshot().deviation as Record<string, unknown>), measuredTrips: 3 },
+        }),
+      ),
+    ).toMatchObject({ status: 'no_comparable', canonicalValue: null, reason: 'desvio_incompleto' });
+    expect(
+      measureFleet(
+        'diferencia_esperada_tiempo',
+        fleetSnapshot({
+          expectedTime: {
+            ...(fleetSnapshot().expectedTime as Record<string, unknown>),
+            averageDiffMinutes: null,
+          },
+        }),
+      ),
+    ).toMatchObject({ status: 'no_comparable', canonicalValue: null, reason: 'tiempo_incompleto' });
+    expect(
+      measureFleet(
+        'arribo_por_parada',
+        fleetSnapshot({ arrival: { averageArrivalDiffMinutes: 6, measuredStops: 18, totalStops: 20 } }),
+      ),
+    ).toMatchObject({ status: 'no_comparable', canonicalValue: null, reason: 'arribo_incompleto' });
+  });
+
   it('calcula límites de trimestre por periodo de efecto', () => {
     expect(quarterOfMonth('2026-01')).toEqual({ year: 2026, quarter: 1 });
     expect(quarterOfMonth('2026-10')).toEqual({ year: 2026, quarter: 4 });

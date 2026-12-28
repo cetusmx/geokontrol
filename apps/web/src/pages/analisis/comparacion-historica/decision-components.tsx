@@ -164,7 +164,7 @@ export function E06DecisionShell({
                   to={tab.to}
                   className={
                     active
-                      ? '-mb-px rounded-t-[8px] border border-[var(--border)] border-b-[var(--card)] bg-[var(--card)] px-3 py-2 text-[13px] font-bold text-[var(--ink)]'
+                      ? 'gk-focus -mb-px rounded-t-[8px] border border-[var(--border)] border-b-[var(--card)] bg-[var(--card)] px-3 py-2 text-[13px] font-bold text-[var(--ink)]'
                       : 'gk-focus -mb-px px-3 py-2 text-[13px] font-semibold text-[var(--ink-muted)]'
                   }
                 >

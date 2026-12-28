@@ -22,7 +22,7 @@ import {
   mapStoredMeasurement,
   type DecisionRow,
 } from './decision-shared.js';
-import { iso, isoOrNull, parseJsonObject } from './shared.js';
+import { parseJsonObject } from './shared.js';
 
 interface ReportSnapshotRow {
   id: string;
@@ -420,16 +420,4 @@ export async function measurePendingDecisions(
   return { decisionsMeasured, decisionsNextEvaluated };
 }
 
-export function storedMeasurementsEqual(
-  a: DecisionMeasurement,
-  b: DecisionMeasurement,
-): boolean {
-  return (
-    a.period === b.period &&
-    a.status === b.status &&
-    a.canonicalValue === b.canonicalValue &&
-    a.reason === b.reason
-  );
-}
 
-export { iso, isoOrNull };

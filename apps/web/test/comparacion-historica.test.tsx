@@ -727,6 +727,14 @@ describe('E06-S1 comparación histórica web', () => {
   it('muestra flota cerrada con estados, referencia conservada, contexto y auditoría de exportación', async () => {
     const { calls, router } = renderAt('/analisis/comparacion-historica/informe?mes=2026-11', 'dueno');
     expect((await screen.findAllByText('Informe mensual')).length).toBeGreaterThan(0);
+    expect(screen.getByRole('tab', { name: 'Decisiones de gerencia' })).toHaveAttribute(
+      'href',
+      '/analisis/comparacion-historica/decisiones',
+    );
+    expect(screen.getByRole('tab', { name: 'Vista trimestral' })).toHaveAttribute(
+      'href',
+      '/analisis/comparacion-historica/trimestral',
+    );
     expect(await screen.findByText(/Generado automáticamente el/)).toBeInTheDocument();
     expect(screen.getByText(/Promedio de flota \(contexto\)/)).toBeInTheDocument();
     expect(screen.getByText('Nota de método del informe: Σ litros / Σ km × 100.')).toBeInTheDocument();

@@ -63,7 +63,7 @@ export function ComparacionHistoricaTrimestralPage() {
       })
       .catch(() => {
         if (!active || seqRef.current !== seq) return;
-        setError('No se pudo cargar el registro trimestral.');
+        setError('No se pudo cargar la vista trimestral.');
       })
       .finally(() => {
         if (active && seqRef.current === seq) setLoading(false);

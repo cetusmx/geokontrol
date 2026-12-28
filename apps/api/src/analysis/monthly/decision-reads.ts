@@ -45,7 +45,7 @@ function buildFilter(
     add(periodDate(input.effectPeriod), '::date', (p) => `d.effect_period = ${p}`);
   }
   if (input.unitId !== undefined) {
-    add(input.unitId, '::uuid', (p) => `d.unit_id = ${p}`);
+    add(input.unitId.toLowerCase(), '::uuid', (p) => `d.unit_id = ${p}`);
   }
   if (input.metric !== undefined) {
     add(input.metric, '::text', (p) => `d.metric = ${p}`);
@@ -67,9 +67,11 @@ export async function listDecisions(
   query: DecisionListQuery,
 ): Promise<DecisionListResponse> {
   const limit = query.limit ?? 50;
+  const unitIdFilter = query.unitId?.toLowerCase();
+  const cursorFilter = query.cursor?.toLowerCase();
   const filterInput: FilterInput = {
     effectPeriod: query.effectPeriod,
-    unitId: query.unitId,
+    unitId: unitIdFilter,
     metric: query.metric,
     scope: query.scope,
     state: query.state,
@@ -77,35 +79,35 @@ export async function listDecisions(
   return withRepeatableReadReadOnly(pool, async (client) => {
     let cursorRow: {
       id: string;
-      created_at: Date | string;
+      created_at: string;
       effect_period: string;
       unit_id: string | null;
       metric: string;
       scope: string;
       status: string;
     } | null = null;
-    if (query.cursor !== undefined) {
+    if (cursorFilter !== undefined) {
       const cursorRes = await client.query<{
         id: string;
-        created_at: Date | string;
+        created_at: string;
         effect_period: string;
         unit_id: string | null;
         metric: string;
         scope: string;
         status: string;
       }>(
-        `SELECT id, created_at,
+        `SELECT id, created_at::text AS created_at,
                 to_char(effect_period, 'YYYY-MM') AS effect_period,
                 unit_id, metric, scope, status
            FROM analysis_manager_decisions
           WHERE id = $1::uuid`,
-        [query.cursor],
+        [cursorFilter],
       );
       const row = cursorRes.rows[0];
       const belongs =
         row !== undefined &&
         (query.effectPeriod === undefined || row.effect_period === query.effectPeriod) &&
-        (query.unitId === undefined || row.unit_id === query.unitId) &&
+        (unitIdFilter === undefined || row.unit_id === unitIdFilter) &&
         (query.metric === undefined || row.metric === query.metric) &&
         (query.scope === undefined || row.scope === query.scope) &&
         (query.state === undefined || row.status === query.state);
@@ -175,7 +177,7 @@ export async function listDecisions(
       nextCursor,
       filters: {
         effectPeriod: query.effectPeriod ?? null,
-        unitId: query.unitId ?? null,
+        unitId: unitIdFilter ?? null,
         metric: query.metric ?? null,
         scope: query.scope ?? null,
         state: query.state ?? null,
