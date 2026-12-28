@@ -3,7 +3,7 @@ title: 'Desvío y tiempos de entrega en la comparación mensual'
 type: feature
 ticket: '2'
 created: '2026-12-27'
-status: built
+status: done
 baseline_revision: '4759899'
 route: 'full'
 route_source: 'auto'
@@ -107,3 +107,4 @@ context:
 - `pnpm --filter @geokontrol/core test` — 68/68; `telemetry` 205/205; `fuel` 18/18; `worker` 122/122; `mobile` 67/67; `web` 354/354 (4 nuevas S2)
 - PostgreSQL 18 desechable NUEVO en 55432 (contenedor `gktest-pg-e06s2-final2`) + `TEST_DATABASE_URL` — `pnpm --filter @geokontrol/api test` — SUCCESS, 55/55 archivos y 571/571 pruebas con ciclo completo de las 41 migraciones (incluida la migración E06 `202612270001` y la integración S2 nueva), cierre 2026-12-27 16:21 local America/Mexico_City. La prueba S2 de integración también se ejecutó verde en aislado.
 - Parches de revisión 2026-12-27 17:08-17:11 local: `pnpm -r typecheck` OK; `pnpm build` OK; `analysis` 44/44; `api` unit S2 5/5; `web` E06 13/13; integración PostgreSQL 18 nueva en 55432 `e06-analysis-monthly-s1.test.ts` + `e06-analysis-monthly-s2.test.ts` 15/15 con ciclo de 41 migraciones.
+- Verificación de cierre 2026-12-28 01:08-01:22 (America/Mexico_City): typecheck/build OK; core 68/68, telemetry 205/205, analysis 44/44, fuel 18/18, worker 122/122, mobile 67/67, web 356/356; API completa 55/55 archivos y 572/572 pruebas con PostgreSQL 18 desechable NUEVO en 55432 y ciclo de 41 migraciones. Ticket cerrado en done.
