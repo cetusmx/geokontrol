@@ -3,7 +3,7 @@ title: 'Documentación y verificación pendiente de E02'
 type: chore
 ticket: 'story-deuda-abierta-de-e02-documentacion-pruebas-y-refactor'
 created: '2026-12-28'
-status: built
+status: done
 baseline_revision: 'acea5a9a94af5d144b8d29a7a3a3120b011a013a'
 route: oneshot
 route_source: auto
@@ -95,3 +95,4 @@ Quick lens (`quick`), pass 1, 2026-12-28. Sin loopback: hallazgos documentales c
 - `git diff --name-only` y `git status --porcelain` -- expected: solo `.md`; sin `apps/`, `packages/`, `infra/` ni `contract.yaml`.
 
 **Resultado (2026-12-28):** `tickets.py trace epic-agrupacion-y-asignacion` -> `clean: true`, `54/54`, `missing_context: []`; `EXPERIENCE.md` sin `Nuevo viaje`; diff solo Markdown (12 archivos `.md` modificados + plan nuevo), sin código, pruebas, contrato ni migraciones.
+- Verificación de cierre 2026-12-29: solo Markdown; trace E02 clean true 54/54; spec_lint ticket 0 hallazgos; parches de revisión en 639520b. Ticket cerrado en done.
