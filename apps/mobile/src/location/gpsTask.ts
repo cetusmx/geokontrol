@@ -6,6 +6,7 @@ import { LocalQueueDb } from '../storage/localDb';
 import { createExpoSqliteAdapter } from '../storage/expoSqliteAdapter';
 
 export const GPS_TASK_NAME = 'geokontrol-gps-backup';
+export const GPS_TASK_ERROR_META_KEY = 'gps_task_last_error';
 
 type GpsTaskListener = (fix: RawGpsFix) => void;
 type GpsTaskErrorListener = (error: unknown) => void;
@@ -93,11 +94,30 @@ export function handleGpsTaskData(data: unknown): void {
   }
 }
 
+async function reportGpsTaskFailure(
+  storage: GpsTaskStorage | null | undefined,
+  error: unknown,
+  now?: Date,
+): Promise<void> {
+  errorListener?.(error);
+  if (!storage) return;
+  try {
+    const message = error instanceof Error ? error.message : String(error);
+    const at = (now ?? (storage.now ? storage.now() : new Date())).toISOString();
+    await storage.db.setMeta(
+      GPS_TASK_ERROR_META_KEY,
+      JSON.stringify({ at, message }),
+    );
+  } catch {
+    // Si el almacenamiento también falló, no hay dónde registrar el aviso.
+  }
+}
+
 /**
  * Persiste los `locations` recibidos por la tarea cuando no hay app montada
  * (listener en memoria nulo). Cada fix se guarda en el buffer durable de
  * SQLite; si el almacenamiento falla para un fix se informa al error listener
- * sin abortar los demás.
+ * y se deja un aviso durable para la próxima apertura sin abortar los demás.
  */
 export async function persistGpsTaskData(
   data: unknown,
@@ -109,15 +129,22 @@ export async function persistGpsTaskData(
   try {
     storage = storageOverride ?? (await resolveStorage());
   } catch (error) {
-    errorListener?.(error);
+    await reportGpsTaskFailure(null, error);
     return 0;
   }
-  if (!storage) return 0;
+  if (!storage) {
+    await reportGpsTaskFailure(
+      null,
+      new Error('Almacenamiento durable de GPS no disponible en la tarea en segundo plano.'),
+    );
+    return 0;
+  }
   let persisted = 0;
   for (const location of locations) {
+    let now: Date | undefined;
     try {
       const fix = mapLocationObject(location);
-      const now = storage.now ? storage.now() : new Date();
+      now = storage.now ? storage.now() : new Date();
       const result = await persistBufferedGpsFix(storage.db, fix, {
         now,
         generateId: storage.generateId,
@@ -125,12 +152,14 @@ export async function persistGpsTaskData(
       if (result.saved) {
         persisted += 1;
       } else if (!result.duplicate) {
-        errorListener?.(
+        await reportGpsTaskFailure(
+          storage,
           new Error('No se pudo persistir el fix GPS en el buffer durable (SQLITE_FULL).'),
+          now,
         );
       }
     } catch (error) {
-      errorListener?.(error);
+      await reportGpsTaskFailure(storage, error, now);
     }
   }
   return persisted;

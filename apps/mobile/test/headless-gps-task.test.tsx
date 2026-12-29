@@ -3,7 +3,7 @@ import { DatabaseSync } from 'node:sqlite';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { act, create, type ReactTestRenderer } from 'react-test-renderer';
 import type { SyncRequest, SyncResponse } from '@geokontrol/core';
-import type { MobileApiClient } from '../src/api/client.js';
+import { MobileApiError, type MobileApiClient } from '../src/api/client.js';
 import { MobileApp } from '../src/components/MobileApp.js';
 import type { GpsProvider, RawGpsFix } from '../src/logic/gps.js';
 import {
@@ -11,6 +11,7 @@ import {
   persistBufferedGpsFix,
 } from '../src/logic/gpsBuffer.js';
 import {
+  GPS_TASK_ERROR_META_KEY,
   GPS_TASK_NAME,
   setGpsTaskErrorListener,
   setGpsTaskListener,
@@ -54,6 +55,14 @@ function allText(renderer: ReactTestRenderer): string {
     .findAll((node) => node.type === 'Text')
     .map((node) => textOf(node.props.children))
     .join('\n');
+}
+
+function pressableByText(renderer: ReactTestRenderer, label: string) {
+  const match = renderer.root
+    .findAll((node) => node.type === 'Pressable')
+    .find((node) => textOf(node.props.children).includes(label));
+  if (!match) throw new Error(`No se encontró el botón ${label}`);
+  return match;
 }
 
 function locationObject(overrides: {
@@ -315,7 +324,75 @@ describe('REQ-10 persistencia headless y buffer durable de fixes GPS', () => {
     expect(items[0]).toMatchObject({ id, tripId: TRIP_ID, unitId: UNIT_ID });
   });
 
-  it('reporta fallo de almacenamiento al error listener sin lanzar desde la tarea headless', async () => {
+  it('reporta fallo de almacenamiento al error listener, conserva el fix siguiente y deja aviso durable', async () => {
+    const adapter = createNodeSqliteAdapter();
+    const db = new LocalQueueDb(adapter);
+    await db.initialize();
+    const originalRun = adapter.runAsync;
+    let failFirst = true;
+    adapter.runAsync = async (sql: string, params: unknown[] = []) => {
+      if (/INSERT OR IGNORE INTO gps_fix_buffer/i.test(sql) && failFirst) {
+        failFirst = false;
+        const error = new Error('SQLITE_FULL: database or disk is full');
+        (error as Error & { code?: string }).code = 'SQLITE_FULL';
+        throw error;
+      }
+      return originalRun(sql, params);
+    };
+    let seq = 0;
+    setGpsTaskStorageProvider(async () => ({
+      db,
+      now: () => new Date('2026-12-25T11:00:05.000Z'),
+      generateId: async () => uuid7(40 + ++seq),
+    }));
+    const errors: unknown[] = [];
+    setGpsTaskErrorListener((error) => errors.push(error));
+    const executor = __getTaskExecutor(GPS_TASK_NAME) as (body: {
+      data: unknown;
+      error: unknown;
+      executionInfo: Record<string, unknown>;
+    }) => Promise<unknown>;
+    await expect(
+      executor({
+        data: {
+          locations: [
+            locationObject(),
+            locationObject({ timestamp: Date.parse('2026-12-25T11:00:10.000Z') }),
+          ],
+        },
+        error: null,
+        executionInfo: { eventId: '1', taskName: GPS_TASK_NAME },
+      }),
+    ).resolves.toBeUndefined();
+    expect(errors).toHaveLength(1);
+    expect(String(errors[0])).toContain('SQLITE_FULL');
+    const buffered = await db.listBufferedGpsFixes();
+    expect(buffered).toHaveLength(1);
+    expect(buffered[0]).toMatchObject({
+      id: uuid7(42),
+      capturedAt: '2026-12-25T11:00:10.000Z',
+    });
+    expect(await db.getMeta(GPS_TASK_ERROR_META_KEY)).toContain('SQLITE_FULL');
+  });
+
+  it('registra aviso durable aunque no haya errorListener y no lanza si falla el proveedor', async () => {
+    const executor = __getTaskExecutor(GPS_TASK_NAME) as (body: {
+      data: unknown;
+      error: unknown;
+      executionInfo: Record<string, unknown>;
+    }) => Promise<unknown>;
+    setGpsTaskErrorListener(null);
+    setGpsTaskStorageProvider(async () => {
+      throw new Error('No se pudo abrir SQLite.');
+    });
+    await expect(
+      executor({
+        data: { locations: [locationObject()] },
+        error: null,
+        executionInfo: { eventId: '1', taskName: GPS_TASK_NAME },
+      }),
+    ).resolves.toBeUndefined();
+
     const adapter = createNodeSqliteAdapter();
     const db = new LocalQueueDb(adapter);
     await db.initialize();
@@ -331,15 +408,8 @@ describe('REQ-10 persistencia headless y buffer durable de fixes GPS', () => {
     setGpsTaskStorageProvider(async () => ({
       db,
       now: () => new Date('2026-12-25T11:00:05.000Z'),
-      generateId: async () => uuid7(40),
+      generateId: async () => uuid7(50),
     }));
-    const errors: unknown[] = [];
-    setGpsTaskErrorListener((error) => errors.push(error));
-    const executor = __getTaskExecutor(GPS_TASK_NAME) as (body: {
-      data: unknown;
-      error: unknown;
-      executionInfo: Record<string, unknown>;
-    }) => Promise<unknown>;
     await expect(
       executor({
         data: { locations: [locationObject()] },
@@ -347,9 +417,59 @@ describe('REQ-10 persistencia headless y buffer durable de fixes GPS', () => {
         executionInfo: { eventId: '1', taskName: GPS_TASK_NAME },
       }),
     ).resolves.toBeUndefined();
-    expect(errors).toHaveLength(1);
-    expect(String(errors[0])).toContain('SQLITE_FULL');
-    expect(await db.listBufferedGpsFixes()).toEqual([]);
+    expect(await db.getMeta(GPS_TASK_ERROR_META_KEY)).toContain('SQLITE_FULL');
+  });
+
+  it('incluye el buffer activo en el uso de almacenamiento y conserva el fallback de hora sin duplicar', async () => {
+    const db = new LocalQueueDb(createNodeSqliteAdapter());
+    await db.initialize();
+    const before = await db.getStorageUsage();
+    const first = await persistBufferedGpsFix(
+      db,
+      pointFix({ capturedAt: new Date(Number.NaN) }),
+      {
+        now: new Date('2026-12-25T11:00:05.000Z'),
+        generateId: async () => uuid7(60),
+      },
+    );
+    expect(first).toMatchObject({ saved: true, duplicate: false });
+    const buffered = await db.listBufferedGpsFixes();
+    expect(buffered).toHaveLength(1);
+    expect(buffered[0]).toMatchObject({ capturedAt: '2026-12-25T11:00:05.000Z' });
+    const after = await db.getStorageUsage();
+    expect(after.usedBytes - before.usedBytes).toBeGreaterThanOrEqual(
+      buffered[0]!.payloadJson.length,
+    );
+    const redelivered = await persistBufferedGpsFix(
+      db,
+      pointFix({ capturedAt: new Date(Number.NaN) }),
+      {
+        now: new Date('2026-12-25T11:05:00.000Z'),
+        generateId: async () => uuid7(61),
+      },
+    );
+    expect(redelivered.duplicate).toBe(true);
+    expect(await db.listBufferedGpsFixes()).toHaveLength(1);
+  });
+
+  it('no atribuye un fix sin contexto a una hoja descargada después de su captura', async () => {
+    const db = new LocalQueueDb(createNodeSqliteAdapter());
+    await db.initialize();
+    await persistBufferedGpsFix(db, pointFix(), {
+      now: new Date('2026-12-25T11:00:05.000Z'),
+      generateId: async () => uuid7(70),
+    });
+    await db.saveRouteSheetCache({
+      tripId: TRIP_ID,
+      unitId: UNIT_ID,
+      revision: 'rev-1',
+      routeSheet: makeRouteSheet(),
+      downloadedAt: '2026-12-25T12:00:00.000Z',
+    });
+    const result = await flushBufferedGpsFixesToQueue(db);
+    expect(result).toEqual({ restored: 0, duplicates: 0, retained: 1 });
+    expect(await db.listQueueItems()).toEqual([]);
+    expect(await db.listBufferedGpsFixes()).toHaveLength(1);
   });
 
   it('vacía el buffer al abrir la app aunque la hoja publicada llegue en línea', async () => {
@@ -403,7 +523,7 @@ describe('REQ-10 persistencia headless y buffer durable de fixes GPS', () => {
           api={api}
           secureStore={memorySecureStore()}
           online
-          now={() => new Date('2026-12-25T12:00:00.000Z')}
+          now={() => new Date('2026-12-25T10:30:00.000Z')}
           gpsProvider={deniedGpsProvider()}
         />,
       );
@@ -414,6 +534,101 @@ describe('REQ-10 persistencia headless y buffer durable de fixes GPS', () => {
         allText(renderer).includes('Hoja de ruta') &&
         syncBodies[0]!.points.length === 1,
       'sync del buffer tras recibir hoja en línea',
+    );
+    expect(syncBodies[0]!.points[0]!.id).toBe(id);
+    expect(await db.listBufferedGpsFixes()).toEqual([]);
+    expect(await db.listQueueItems()).toEqual([]);
+    act(() => {
+      renderer.unmount();
+    });
+  });
+
+  it('vuelca el buffer retenido y sincroniza al pulsar Reintentar en la hoja', async () => {
+    const adapter = createNodeSqliteAdapter();
+    const db = new LocalQueueDb(adapter);
+    await db.initialize();
+    const routeSheet = makeRouteSheet();
+    await db.saveRouteSheetCache({
+      tripId: TRIP_ID,
+      unitId: UNIT_ID,
+      revision: 'rev-1',
+      routeSheet,
+      downloadedAt: '2026-12-25T10:00:00.000Z',
+    });
+    const id = uuid7(300);
+    await persistBufferedGpsFix(db, pointFix(), {
+      now: new Date('2026-12-25T11:00:05.000Z'),
+      generateId: async () => id,
+    });
+    adapter.setFailOnQueueInsert(true);
+    const syncBodies: SyncRequest[] = [];
+    let getCalls = 0;
+    const api = {
+      getRouteSheet: vi.fn(async () => {
+        getCalls += 1;
+        if (getCalls === 1) {
+          throw new MobileApiError(503, {
+            code: 'INTERNAL_ERROR',
+            message: 'Sin servicio.',
+          });
+        }
+        return makeRouteSheetResponse({ routeSheet, pendingDiscardInstructions: [] });
+      }),
+      sync: vi.fn(async (_token: string, body: SyncRequest): Promise<SyncResponse> => {
+        syncBodies.push(body);
+        return {
+          serverTime: '2026-12-25T12:01:00.000Z',
+          clockOffsetMs: 0,
+          tripState: null,
+          sheetRevision: null,
+          results: {
+            events: [],
+            points: body.points.map((point) => ({
+              id: point.id,
+              status: 'sincronizado',
+              duplicate: false,
+              pointId: uuid7(301),
+            })),
+            closeSignals: [],
+            discardAcks: [],
+          },
+        };
+      }),
+      reportQueueStatus: vi.fn(async () => ({
+        serverTime: '2026-12-25T12:01:00.000Z',
+        tripState: null,
+        sheetRevision: null,
+        queueReport: { accepted: 0, rejected: [] },
+      })),
+    } as unknown as MobileApiClient;
+    let renderer!: ReactTestRenderer;
+    await act(async () => {
+      renderer = create(
+        <MobileApp
+          db={db}
+          api={api}
+          secureStore={memorySecureStore()}
+          online
+          now={() => new Date('2026-12-25T12:00:00.000Z')}
+          gpsProvider={deniedGpsProvider()}
+        />,
+      );
+    });
+    await waitFor(
+      () =>
+        allText(renderer).includes('No se pudo actualizar la hoja') &&
+        allText(renderer).includes('Hoja de ruta'),
+      'hoja con error y Reintentar',
+    );
+    expect(await db.listBufferedGpsFixes()).toHaveLength(1);
+    expect(syncBodies).toHaveLength(0);
+    adapter.setFailOnQueueInsert(false);
+    await act(async () => {
+      await pressableByText(renderer, 'Reintentar').props.onPress();
+    });
+    await waitFor(
+      () => syncBodies.length === 1 && syncBodies[0]!.points.length === 1,
+      'sync del buffer retenido tras Reintentar',
     );
     expect(syncBodies[0]!.points[0]!.id).toBe(id);
     expect(await db.listBufferedGpsFixes()).toEqual([]);

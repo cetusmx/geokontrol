@@ -7,6 +7,8 @@ export async function createExpoSqliteAdapter(
 ): Promise<SqliteAdapter> {
   const db = await SQLite.openDatabaseAsync(databaseName);
   await db.execAsync('PRAGMA journal_mode = WAL;');
+  // La tarea headless y la UI pueden abrir conexiones sobre la misma base.
+  await db.execAsync('PRAGMA busy_timeout = 5000;');
   return {
     async execAsync(sql: string) {
       await db.execAsync(sql);

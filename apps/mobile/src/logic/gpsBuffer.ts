@@ -73,17 +73,26 @@ export async function persistBufferedGpsFix(
   } = {},
 ): Promise<PersistBufferedGpsFixResult> {
   const now = options.now ?? new Date();
-  const capturedAt =
-    fix.capturedAt && Number.isFinite(fix.capturedAt.getTime())
-      ? fix.capturedAt
-      : now;
+  const hasCapturedAt = Boolean(
+    fix.capturedAt && Number.isFinite(fix.capturedAt.getTime()),
+  );
+  const capturedAt = hasCapturedAt && fix.capturedAt ? fix.capturedAt : now;
   const payload = toBufferedGpsFixPayload(fix, capturedAt);
   const payloadJson = JSON.stringify(payload);
-  const routeCache = await db.getRouteSheetCache();
+  let routeCache: Awaited<ReturnType<LocalQueueDb['getRouteSheetCache']>> = null;
+  try {
+    routeCache = await db.getRouteSheetCache();
+  } catch {
+    // Una caché corrupta no debe impedir persistir el fix crudo.
+    routeCache = null;
+  }
   const id = await (options.generateId ?? generateUuidV7)(now);
   const result = await db.saveBufferedGpsFix({
     id,
-    fixKey: gpsFixBufferKey(payload),
+    fixKey: gpsFixBufferKey({
+      ...payload,
+      capturedAt: hasCapturedAt ? payload.capturedAt : '__sin_hora__',
+    }),
     tripId: routeCache?.tripId ?? null,
     unitId: routeCache?.unitId ?? null,
     capturedAt: payload.capturedAt,
@@ -136,22 +145,19 @@ export async function flushBufferedGpsFixesToQueue(
   options: { now?: () => Date } = {},
 ): Promise<FlushBufferedGpsFixesResult> {
   const nowFn = options.now ?? (() => new Date());
-  const cache = await db.getRouteSheetCache();
-  const rows = await db.listBufferedGpsFixes();
-  if (!cache && rows.length > 0 && rows.every((row) => !row.tripId || !row.unitId)) {
-    return { restored: 0, duplicates: 0, retained: rows.length };
+  let cache: Awaited<ReturnType<LocalQueueDb['getRouteSheetCache']>> = null;
+  try {
+    cache = await db.getRouteSheetCache();
+  } catch {
+    // Una caché corrupta no bloquea el vaciado de filas con contexto propio.
+    cache = null;
   }
+  const rows = await db.listBufferedGpsFixes();
   let restored = 0;
   let duplicates = 0;
   let retained = 0;
   for (const row of rows) {
     try {
-      const tripId = row.tripId ?? cache?.tripId ?? null;
-      const unitId = row.unitId ?? cache?.unitId ?? null;
-      if (!tripId || !unitId) {
-        retained += 1;
-        continue;
-      }
       const payload = parseBufferedGpsFixPayload(row);
       if (!payload) {
         retained += 1;
@@ -159,6 +165,31 @@ export async function flushBufferedGpsFixesToQueue(
       }
       const capturedAt = new Date(payload.capturedAt);
       if (!Number.isFinite(capturedAt.getTime())) {
+        retained += 1;
+        continue;
+      }
+      const rowHasContext = Boolean(row.tripId && row.unitId);
+      let tripId = row.tripId;
+      let unitId = row.unitId;
+      if (!rowHasContext) {
+        if (!cache) {
+          retained += 1;
+          continue;
+        }
+        const cacheDownloadedAt = new Date(cache.downloadedAt).getTime();
+        if (
+          !Number.isFinite(cacheDownloadedAt) ||
+          capturedAt.getTime() < cacheDownloadedAt
+        ) {
+          // El fix se capturó antes de descargar la hoja publicada actual:
+          // no se atribuye a un viaje/empresa nuevos (INV-15).
+          retained += 1;
+          continue;
+        }
+        tripId = tripId ?? cache.tripId;
+        unitId = unitId ?? cache.unitId;
+      }
+      if (!tripId || !unitId) {
         retained += 1;
         continue;
       }

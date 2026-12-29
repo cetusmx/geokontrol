@@ -414,6 +414,51 @@ describe('REQ-08 montaje de MobileApp: backoff y controlador GPS', () => {
     expect(sync).toHaveBeenCalledTimes(1);
   });
 
+  it('no programa reintentos si una sincronización en vuelo termina después de desmontar', async () => {
+    vi.useFakeTimers();
+    const db = new LocalQueueDb(createNodeSqliteAdapter());
+    await db.initialize();
+    await seedPendingPoint(db);
+    const pending = deferred<SyncResponse>();
+    const sync = vi.fn(async () => pending.promise);
+    const api = makeApi({
+      getRouteSheet: vi.fn(async () =>
+        makeRouteSheetResponse({ routeSheet: asignadoSheet() }),
+      ),
+      sync,
+    });
+    let renderer!: ReactTestRenderer;
+    await act(async () => {
+      renderer = create(
+        <MobileApp
+          db={db}
+          api={api}
+          secureStore={memorySecureStore()}
+          online
+          now={() => new Date('2026-12-25T12:00:00.000Z')}
+          gpsProvider={new FakeGpsProvider()}
+        />,
+      );
+    });
+    for (let attempt = 0; attempt < 80 && sync.mock.calls.length === 0; attempt += 1) {
+      await flushMicrotasks(1);
+    }
+    expect(sync).toHaveBeenCalledTimes(1);
+    act(() => {
+      renderer.unmount();
+    });
+    await act(async () => {
+      pending.reject(new MobileApiError(503, { code: 'INTERNAL_ERROR', message: 'Sin servicio.' }));
+      await Promise.resolve();
+    });
+    await flushMicrotasks(20);
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(600_000);
+    });
+    await flushMicrotasks(10);
+    expect(sync).toHaveBeenCalledTimes(1);
+  });
+
   it('activa el GPS cuando el viaje pasa de asignado a en_curso', async () => {
     const db = new LocalQueueDb(createNodeSqliteAdapter());
     await db.initialize();
@@ -535,8 +580,8 @@ describe('REQ-08 montaje de MobileApp: backoff y controlador GPS', () => {
     };
     walk(srcRoot);
     const source = files.map((file) => readFileSync(file, 'utf8')).join('\n');
-    expect(source).not.toMatch(/\/osrm|OSRM_BASE|osrm-routed/i);
-    expect(source).not.toMatch(/calculateEta|computeEta|eta_seconds/i);
+    expect(source).not.toMatch(/\/osrm|OSRM_BASE|osrm-routed|\/api\/v1\/alerts/i);
+    expect(source).not.toMatch(/calculateEta|computeEta|eta_seconds|etaMinutes/i);
     expect(source).not.toMatch(/\/api\/v1\/telemetry/);
   });
 });
@@ -623,6 +668,103 @@ describe('REQ-09 montaje de MobileApp: cierre sugerido de encolado a resultado t
     expect(queueText).toContain('señal recibida');
     expect(queueText).not.toContain('Sin elementos en la cola.');
     expect(queueText.toLowerCase()).not.toContain('viaje cerrado');
+
+    act(() => {
+      renderer.unmount();
+    });
+  });
+
+  it('conserva un error permanente de cierre sugerido y muestra el resultado terminal al reintentar', async () => {
+    const db = new LocalQueueDb(createNodeSqliteAdapter());
+    await db.initialize();
+    const routeSheet = makeRouteSheet();
+    const syncBodies: SyncRequest[] = [];
+    const sync = vi.fn(async (_token: string, body: SyncRequest): Promise<SyncResponse> => {
+      syncBodies.push(body);
+      const signal = body.closeSignals[0];
+      if (!signal) return emptySyncResponse();
+      if (syncBodies.length === 1) {
+        return syncResponseWithSignal(
+          body,
+          closeSignalResult({
+            id: signal.id,
+            status: 'error',
+            reasonCode: null,
+            message: 'La hora de captura de la señal está en el futuro.',
+            alertId: null,
+            alertOpened: null,
+            capturedAt: null,
+            deviceCapturedAt: null,
+            clockOffsetMs: null,
+            code: 'CLOSE_SIGNAL_TIME_IN_FUTURE',
+          }),
+        );
+      }
+      return syncResponseWithSignal(
+        body,
+        closeSignalResult({ id: signal.id, status: 'aceptada' }),
+      );
+    });
+    const api = makeApi({
+      getRouteSheet: vi.fn(async () =>
+        makeRouteSheetResponse({ routeSheet, pendingDiscardInstructions: [] }),
+      ),
+      sync,
+    });
+    const gpsProvider = new FakeGpsProvider();
+    gpsProvider.permission = 'denied';
+    let renderer!: ReactTestRenderer;
+    await act(async () => {
+      renderer = create(
+        <MobileApp
+          db={db}
+          api={api}
+          secureStore={memorySecureStore()}
+          online
+          now={() => new Date('2026-12-25T12:00:00.000Z')}
+          gpsProvider={gpsProvider}
+        />,
+      );
+    });
+    await waitFor(
+      () => allText(renderer).includes('Señalar regreso al corralón'),
+      'hoja lista para cierre con error',
+    );
+    act(() => {
+      pressableByText(renderer, 'Señalar regreso al corralón').props.onPress();
+    });
+    await act(async () => {
+      await pressableByText(renderer, 'Señalar regreso').props.onPress();
+    });
+    await waitFor(
+      () =>
+        allText(renderer).includes('error permanente · error, reintentar') &&
+        allText(renderer).includes('CLOSE_SIGNAL_TIME_IN_FUTURE'),
+      'error permanente visible en hoja',
+    );
+    expect(syncBodies).toHaveLength(1);
+    const queued = await db.listQueueItems();
+    expect(queued).toHaveLength(1);
+    expect(queued[0]).toMatchObject({
+      kind: 'close_signal',
+      status: 'error',
+      errorCode: 'CLOSE_SIGNAL_TIME_IN_FUTURE',
+    });
+
+    await act(async () => {
+      await pressableByText(renderer, 'Reintentar').props.onPress();
+    });
+    await waitFor(
+      () =>
+        syncBodies.length === 2 &&
+        allText(renderer).includes('señal recibida, el supervisor confirmará el cierre'),
+      'resultado terminal tras reintentar error permanente',
+    );
+    expect(await db.listQueueItems()).toEqual([]);
+    expect(await loadCloseSignalResult(db, TRIP_ID)).toMatchObject({
+      status: 'aceptada',
+    });
+    expect(allText(renderer).toLowerCase()).not.toContain('viaje cerrado');
 
     act(() => {
       renderer.unmount();
