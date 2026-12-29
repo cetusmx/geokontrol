@@ -1,7 +1,8 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import {
   createSseConnection,
   describeSseEvents,
+  openSseStream,
   waitForOrderedDelta,
   waitForSseEvent,
 } from './support/sse.js';
@@ -101,7 +102,10 @@ describe('Lector SSE de pruebas', () => {
     const stream = new ReadableStream<Uint8Array>({
       start(controller) {
         controller.enqueue(
-          encoder.encode('id: 1\nevent: snapshot\ndata: {"seq":1}\n\n'),
+          encoder.encode(
+            'id: 1\nevent: snapshot\ndata: {"seq":1}\n\n' +
+              'id: 2\nevent: alert\ndata: {"seq":',
+          ),
         );
       },
       cancel() {
@@ -125,6 +129,7 @@ describe('Lector SSE de pruebas', () => {
     expect(message).toContain('prueba timeout: se esperaba \'alert\' con id 2');
     expect(message).toContain('Tiempo agotado');
     expect(message).toContain('recibidos: snapshot#1');
+    expect(message).toContain('buffer parcial: id: 2\nevent: alert\ndata: {"seq":');
 
     await connection.close();
     await connection.close();
@@ -218,6 +223,116 @@ describe('Lector SSE de pruebas', () => {
       expect(message).toContain('recibidos: snapshot#1');
     } finally {
       await connection.close();
+    }
+  });
+
+  it('tolera la reemisión del mismo seq que documenta loadDeltas', async () => {
+    const connection = createSseConnection(
+      chunkedResponse([
+        'id: 1\nevent: snapshot\ndata: {"seq":1}\n\n' +
+          'id: 2\nevent: position\ndata: {"seq":2}\n\n' +
+          'id: 2\nevent: position\ndata: {"seq":2}\n\n' +
+          'id: 3\nevent: alert\ndata: {"seq":3}\n\n',
+      ]),
+    );
+    try {
+      await connection.nextEvent(1000);
+      const { event, lastSeq } = await waitForOrderedDelta(connection, {
+        fromSeq: 1,
+        event: 'alert',
+        expectedSeq: 3,
+        timeoutMs: 1000,
+        label: 'prueba reemisión',
+      });
+      expect(event.event).toBe('alert');
+      expect(event.id).toBe(3);
+      expect(lastSeq).toBe(3);
+    } finally {
+      await connection.close();
+    }
+  });
+
+  it('falla con diagnóstico si falta el id, llega otro snapshot o se salta el evento', async () => {
+    const cases: Array<{
+      label: string;
+      frames: string;
+      expected: string;
+    }> = [
+      {
+        label: 'id ausente',
+        frames:
+          'id: 1\nevent: snapshot\ndata: {"seq":1}\n\n' +
+          'id: abc\nevent: alert\ndata: {"seq":2}\n\n',
+        expected: "el delta 'alert' no trae id/seq numérico; se esperaba 'alert' con id 2",
+      },
+      {
+        label: 'snapshot tardío',
+        frames:
+          'id: 1\nevent: snapshot\ndata: {"seq":1}\n\n' +
+          'id: 2\nevent: snapshot\ndata: {"seq":2}\n\n',
+        expected: "llegó un snapshot después de abrir el flujo; se esperaba 'alert' con id 2",
+      },
+      {
+        label: 'evento saltado',
+        frames:
+          'id: 1\nevent: snapshot\ndata: {"seq":1}\n\n' +
+          'id: 3\nevent: position\ndata: {"seq":3}\n\n',
+        expected: "faltó 'alert' con id 2; llegó position#3 en su lugar",
+      },
+    ];
+
+    for (const testCase of cases) {
+      const connection = createSseConnection(chunkedResponse([testCase.frames]));
+      try {
+        await connection.nextEvent(1000);
+        const error = await waitForOrderedDelta(connection, {
+          fromSeq: 1,
+          event: 'alert',
+          expectedSeq: 2,
+          timeoutMs: 1000,
+          label: testCase.label,
+        }).catch((caught: unknown) => caught);
+        expect(error).toBeInstanceOf(Error);
+        const message = (error as Error).message;
+        expect(message).toContain(testCase.expected);
+        expect(message).toContain('recibidos: snapshot#1');
+      } finally {
+        await connection.close();
+      }
+    }
+  });
+
+  it('aborta la petición al cerrar y propaga errores de apertura', async () => {
+    let capturedSignal: AbortSignal | null | undefined;
+    const responseStream = new ReadableStream<Uint8Array>({
+      start(controller) {
+        controller.enqueue(encoder.encode('id: 1\nevent: snapshot\ndata: {"seq":1}\n\n'));
+      },
+    });
+    const fetchStub = vi.fn(async (_url: string, init?: RequestInit) => {
+      capturedSignal = init?.signal;
+      return sseResponse(responseStream);
+    });
+    vi.stubGlobal('fetch', fetchStub);
+    try {
+      const connection = await openSseStream('http://prueba/stream');
+      expect(capturedSignal).toBeInstanceOf(AbortSignal);
+      await connection.nextEvent(1000);
+      await connection.close();
+      expect(capturedSignal?.aborted).toBe(true);
+
+      capturedSignal = undefined;
+      vi.stubGlobal(
+        'fetch',
+        vi.fn(async (_url: string, init?: RequestInit) => {
+          capturedSignal = init?.signal;
+          throw new Error('connect refused');
+        }),
+      );
+      await expect(openSseStream('http://prueba/falla')).rejects.toThrow('connect refused');
+      expect(capturedSignal?.aborted).toBe(true);
+    } finally {
+      vi.unstubAllGlobals();
     }
   });
 

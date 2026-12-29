@@ -32,6 +32,10 @@ import {
 } from '../support/index.js';
 import { openSseStream, waitForOrderedDelta, waitForSseEvent } from '../support/sse.js';
 
+function errorMessage(error: unknown): string {
+  return error instanceof Error ? error.message : String(error);
+}
+
 describe.skipIf(!TEST_DB_URL)('PostgreSQL 18 integration & concurrency suite — E05 telemetría, ingesta y geocercas', () => {
   let env!: IntegrationEnvironment;
   let pool: Pool;
@@ -966,17 +970,30 @@ describe.skipIf(!TEST_DB_URL)('PostgreSQL 18 integration & concurrency suite —
       const alertUnitId = unit.rows[0]!.id;
 
       const seedAlert = async (dedupeKey: string) => {
-        const seqRes = await pool.query<{ last_seq: string }>(
-          `UPDATE telemetry_stream_seq SET last_seq = last_seq + 1 WHERE id = 1 RETURNING last_seq`,
-        );
-        const seq = Number(seqRes.rows[0]!.last_seq);
-        const alert = await pool.query<{ id: string }>(
-          `INSERT INTO alerts (type, status, unit_id, origin_time, dedupe_key, detail, seq)
-           VALUES ('demora', 'activa', $1, now(), $2, '{}'::jsonb, $3)
-           RETURNING id`,
-          [alertUnitId, dedupeKey, seq],
-        );
-        return { id: alert.rows[0]!.id, seq };
+        // El contador y la alerta se confirman en la misma transacción: si el
+        // contador avanzara solo, un poll del flujo actualizaría su cursor al
+        // `seq` nuevo y la alerta quedaría fuera del delta siguiente.
+        const client = await pool.connect();
+        try {
+          await client.query('BEGIN');
+          const seqRes = await client.query<{ last_seq: string }>(
+            `UPDATE telemetry_stream_seq SET last_seq = last_seq + 1 WHERE id = 1 RETURNING last_seq`,
+          );
+          const seq = Number(seqRes.rows[0]!.last_seq);
+          const alert = await client.query<{ id: string }>(
+            `INSERT INTO alerts (type, status, unit_id, origin_time, dedupe_key, detail, seq)
+             VALUES ('demora', 'activa', $1, now(), $2, '{}'::jsonb, $3)
+             RETURNING id`,
+            [alertUnitId, dedupeKey, seq],
+          );
+          await client.query('COMMIT');
+          return { id: alert.rows[0]!.id, seq };
+        } catch (error) {
+          await client.query('ROLLBACK').catch(() => undefined);
+          throw error;
+        } finally {
+          client.release();
+        }
       };
 
       const seeded = await seedAlert(`demora:prueba:${Date.now()}`);
@@ -1053,6 +1070,16 @@ describe.skipIf(!TEST_DB_URL)('PostgreSQL 18 integration & concurrency suite —
           });
           expect(sessionEvent.event).toBe('session');
           expect(sessionEvent.data).toContain('"reason":"revoked"');
+
+          // El servidor cierra el socket tras el evento `session`: el lector
+          // debe observar el fin sin quedarse esperando otro delta.
+          const afterSession = await revocationStream
+            .nextEvent(1000)
+            .then(
+              (event) => `evento inesperado: ${event.event}#${event.id ?? 'sin-id'}`,
+              (error: unknown) => errorMessage(error),
+            );
+          expect(afterSession).toContain('El flujo SSE terminó antes de recibir el siguiente evento');
         } finally {
           await revocationStream.close();
         }

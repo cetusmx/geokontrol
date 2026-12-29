@@ -151,14 +151,66 @@ async function readAppliedVersions(client: PoolClient): Promise<string[]> {
   return result.rows.map((row) => String(row.version));
 }
 
-async function readPublicTables(client: PoolClient): Promise<string[]> {
-  const result = await client.query<{ tablename: string }>(
-    `SELECT tablename
-       FROM pg_tables
-      WHERE schemaname = 'public' AND tablename <> 'schema_migrations'
-      ORDER BY tablename`,
+async function readPublicObjects(client: PoolClient): Promise<string[]> {
+  const result = await client.query<{ kind: string; name: string }>(
+    `SELECT kind, name
+       FROM (
+         SELECT CASE c.relkind
+                  WHEN 'r' THEN 'tabla'
+                  WHEN 'p' THEN 'tabla'
+                  WHEN 'f' THEN 'tabla'
+                  WHEN 'v' THEN 'vista'
+                  WHEN 'm' THEN 'vista'
+                  WHEN 'S' THEN 'secuencia'
+                  ELSE c.relkind::text
+                END AS kind,
+                c.relname AS name
+           FROM pg_class c
+           JOIN pg_namespace n ON n.oid = c.relnamespace
+          WHERE n.nspname = 'public'
+            AND c.relkind IN ('r', 'p', 'f', 'v', 'm', 'S')
+            AND c.relname <> 'schema_migrations'
+            AND NOT EXISTS (
+              SELECT 1 FROM pg_depend d WHERE d.objid = c.oid AND d.deptype = 'e'
+            )
+         UNION ALL
+         SELECT 'función' AS kind, p.proname AS name
+           FROM pg_proc p
+           JOIN pg_namespace n ON n.oid = p.pronamespace
+          WHERE n.nspname = 'public'
+            AND NOT EXISTS (
+              SELECT 1 FROM pg_depend d WHERE d.objid = p.oid AND d.deptype = 'e'
+            )
+         UNION ALL
+         SELECT 'tipo' AS kind, t.typname AS name
+           FROM pg_type t
+           JOIN pg_namespace n ON n.oid = t.typnamespace
+          WHERE n.nspname = 'public'
+            AND t.typtype IN ('e', 'd', 'r')
+            AND NOT EXISTS (
+              SELECT 1 FROM pg_depend d WHERE d.objid = t.oid AND d.deptype = 'e'
+            )
+       ) AS objects
+      ORDER BY kind, name`,
   );
-  return result.rows.map((row) => String(row.tablename));
+  return result.rows.map((row) => `${row.kind}:${row.name}`);
+}
+
+async function inspectSchema(
+  client: PoolClient,
+  total: number,
+): Promise<string> {
+  const versionReport = await readAppliedVersions(client).then(
+    (versions) =>
+      `schema_migrations ${versions.length}/${total} [${versions.join(', ') || 'ninguna'}]`,
+    (error: unknown) =>
+      `schema_migrations ilegible (${errorMessage(error)})`,
+  );
+  const objectReport = await readPublicObjects(client).then(
+    (objects) => `objetos públicos [${objects.join(', ') || 'ninguno'}]`,
+    (error: unknown) => `objetos públicos ilegibles (${errorMessage(error)})`,
+  );
+  return `${versionReport}; ${objectReport}`;
 }
 
 /**
@@ -181,6 +233,7 @@ export async function prepareDatabase(pool: Pool): Promise<void> {
   const total = loaded.length;
   let phase: string = 'conectar';
   let client: PoolClient | undefined;
+  let failure: Error | undefined;
 
   try {
     client = await pool.connect();
@@ -208,10 +261,10 @@ export async function prepareDatabase(pool: Pool): Promise<void> {
         await updateMigrationVersion(client!, step, 'borrar');
       }
       const versions = await readAppliedVersions(client!);
-      const tables = await readPublicTables(client!);
-      if (versions.length > 0 || tables.length > 0) {
+      const objects = await readPublicObjects(client!);
+      if (versions.length > 0 || objects.length > 0) {
         throw new Error(
-          `Esquema parcial tras la fase '${label}': schema_migrations tiene ${versions.length}/${total} versiones [${versions.join(', ') || 'ninguna'}]; quedan ${tables.length} tablas públicas [${tables.join(', ') || 'ninguna'}]`,
+          `Esquema parcial tras la fase '${label}': schema_migrations tiene ${versions.length}/${total} versiones [${versions.join(', ') || 'ninguna'}]; quedan ${objects.length} objetos públicos [${objects.join(', ') || 'ninguno'}]`,
         );
       }
     };
@@ -254,22 +307,16 @@ export async function prepareDatabase(pool: Pool): Promise<void> {
     phase = 'verificación final';
     await verifyMigrationsApplied(client, MIGRATIONS_DIR);
   } catch (error) {
-    let partial = 'no se pudo inspeccionar el esquema';
-    if (client) {
-      try {
-        const versions = await readAppliedVersions(client);
-        const tables = await readPublicTables(client);
-        partial = `schema_migrations ${versions.length}/${total} [${versions.join(', ') || 'ninguna'}]; tablas públicas [${tables.join(', ') || 'ninguna'}]`;
-      } catch (inspectError) {
-        partial = `no se pudo inspeccionar el esquema: ${errorMessage(inspectError)}`;
-      }
-    }
+    failure = error instanceof Error ? error : new Error(String(error));
+    const partial = client
+      ? await inspectSchema(client, total)
+      : 'no se pudo inspeccionar el esquema (sin conexión)';
     throw new Error(
       `Ciclo reversible de ${total} migraciones falló en fase '${phase}'; posible esquema parcial: ${partial}. Detalle: ${errorMessage(error)}`,
       { cause: error },
     );
   } finally {
-    client?.release();
+    client?.release(failure);
   }
 }
 
