@@ -30,6 +30,7 @@ import {
   ensureCompanyCenter,
   ensureCorralon,
 } from '../support/index.js';
+import { openSseStream, waitForOrderedDelta, waitForSseEvent } from '../support/sse.js';
 
 describe.skipIf(!TEST_DB_URL)('PostgreSQL 18 integration & concurrency suite — E05 telemetría, ingesta y geocercas', () => {
   let env!: IntegrationEnvironment;
@@ -981,51 +982,37 @@ describe.skipIf(!TEST_DB_URL)('PostgreSQL 18 integration & concurrency suite —
       const seeded = await seedAlert(`demora:prueba:${Date.now()}`);
 
       const base = await streamApp.listen({ port: 0, host: '127.0.0.1' });
-      const controller = new AbortController();
       try {
-        const response = await fetch(`${base}/api/v1/telemetry/stream`, {
+        const stream = await openSseStream(`${base}/api/v1/telemetry/stream`, {
           headers: {
             cookie: `${SESSION_COOKIE_NAME}=${streamCookie}`,
             'last-event-id': '1',
           },
-          signal: controller.signal,
         });
-        expect(response.status).toBe(200);
-        expect(response.headers.get('content-type')).toContain('text/event-stream');
-        const reader = response.body!.getReader();
-        const decoder = new TextDecoder();
-        let text = '';
-        const until = async (matcher: (value: string) => boolean, timeoutMs = 4000) => {
-          const deadline = Date.now() + timeoutMs;
-          while (Date.now() < deadline && !matcher(text)) {
-            const result = await Promise.race([
-              reader.read(),
-              new Promise<{ done: true; value: undefined }>((resolve) => {
-                setTimeout(
-                  () => resolve({ done: true, value: undefined }),
-                  Math.max(1, deadline - Date.now()),
-                );
-              }),
-            ]);
-            if (result.done) break;
-            text += decoder.decode(result.value, { stream: true });
-          }
-          return text;
-        };
+        try {
+          expect(stream.response.status).toBe(200);
+          expect(stream.response.headers.get('content-type')).toContain('text/event-stream');
 
-        text = await until((value) => value.includes('event: snapshot'));
-        // Siempre hay `snapshot`, aunque el cliente reconecte con un cursor.
-        expect(text.split('\n\n')[0]).toContain('event: snapshot');
-        expect(text).toContain(seeded.id);
+          const snapshot = await stream.nextEvent();
+          // Siempre hay `snapshot`, primero, aunque el cliente reconecte con un cursor.
+          expect(snapshot.event).toBe('snapshot');
+          expect(snapshot.id).toBe(seeded.seq);
+          expect(snapshot.data).toContain(seeded.id);
 
-        const second = await seedAlert(`demora:prueba:${Date.now()}:b`);
-        text = await until((value) => value.includes('event: alert'));
-        expect(text).toContain('event: alert');
-        expect(text).toContain(`id: ${second.seq}`);
-
-        controller.abort();
+          const second = await seedAlert(`demora:prueba:${Date.now()}:b`);
+          const { event: alertEvent } = await waitForOrderedDelta(stream, {
+            fromSeq: snapshot.id!,
+            event: 'alert',
+            expectedSeq: second.seq,
+            label: 'SSE E05 delta de alerta',
+          });
+          expect(alertEvent.event).toBe('alert');
+          expect(alertEvent.id).toBe(second.seq);
+          expect(alertEvent.data).toContain(second.id);
+        } finally {
+          await stream.close();
+        }
       } finally {
-        controller.abort();
         await streamApp.close();
       }
 
@@ -1046,36 +1033,30 @@ describe.skipIf(!TEST_DB_URL)('PostgreSQL 18 integration & concurrency suite —
       });
       await revocationApp.ready();
       const revocationBase = await revocationApp.listen({ port: 0, host: '127.0.0.1' });
-      const revocationController = new AbortController();
       try {
-        const response = await fetch(`${revocationBase}/api/v1/telemetry/stream`, {
-          headers: { cookie: `${SESSION_COOKIE_NAME}=${streamCookie}` },
-          signal: revocationController.signal,
-        });
-        expect(response.status).toBe(200);
-        const reader = response.body!.getReader();
-        const decoder = new TextDecoder();
-        let text = '';
-        const deadline = Date.now() + 5000;
-        while (Date.now() < deadline && !text.includes('event: session')) {
-          const result = await Promise.race([
-            reader.read(),
-            new Promise<{ done: true; value: undefined }>((resolve) => {
-              setTimeout(() => resolve({ done: true, value: undefined }), 200);
-            }),
-          ]);
-          if (result.done) break;
-          text += decoder.decode(result.value, { stream: true });
-          if (!text.includes('event: snapshot')) continue;
+        const revocationStream = await openSseStream(
+          `${revocationBase}/api/v1/telemetry/stream`,
+          { headers: { cookie: `${SESSION_COOKIE_NAME}=${streamCookie}` } },
+        );
+        try {
+          expect(revocationStream.response.status).toBe(200);
+          const snapshot = await revocationStream.nextEvent();
+          expect(snapshot.event).toBe('snapshot');
+
           await pool.query(
             `UPDATE sessions SET revoked_at = now() WHERE token_hash = $1`,
             [crypto.createHash('sha256').update(streamCookie, 'utf8').digest()],
           );
+          const sessionEvent = await waitForSseEvent(revocationStream, {
+            event: 'session',
+            label: 'SSE E05 revocación de sesión',
+          });
+          expect(sessionEvent.event).toBe('session');
+          expect(sessionEvent.data).toContain('"reason":"revoked"');
+        } finally {
+          await revocationStream.close();
         }
-        expect(text).toContain('event: session');
-        expect(text).toContain('"reason":"revoked"');
       } finally {
-        revocationController.abort();
         await revocationApp.close();
       }
     });

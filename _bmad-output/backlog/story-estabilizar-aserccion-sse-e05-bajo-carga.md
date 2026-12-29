@@ -2,6 +2,7 @@
 type: story
 title: "Estabilizar la aserción SSE de E05 bajo carga y la suite de integración"
 refined: true
+status: built
 hitl: false
 risk: low
 okrs: []

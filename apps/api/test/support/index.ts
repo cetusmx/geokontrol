@@ -2,7 +2,7 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import { expect } from 'vitest';
 import type { FastifyInstance } from 'fastify';
-import type { Pool } from 'pg';
+import type { Pool, PoolClient } from 'pg';
 import type { Role } from '@geokontrol/core';
 import { buildApp } from '../../src/app.js';
 import { createPool, verifyMigrationsApplied } from '../../src/db.js';
@@ -90,42 +90,187 @@ function extractMigrationSection(sql: string, section: 'up' | 'down'): string {
     : sql.slice(downIdx + downMarker.length);
 }
 
+interface LoadedMigration {
+  version: string;
+  file: string;
+  sql: string;
+}
+
+type MigrationPhase = 'down inicial' | 'up inicial' | 'down verificación' | 'up final';
+
+interface MigrationStep {
+  phase: MigrationPhase;
+  direction: 'down' | 'up';
+  migration: LoadedMigration;
+  index: number;
+  total: number;
+}
+
+function errorMessage(error: unknown): string {
+  return error instanceof Error ? error.message : String(error);
+}
+
+async function executeMigrationStep(
+  client: PoolClient,
+  sql: string,
+  step: MigrationStep,
+): Promise<void> {
+  try {
+    await client.query(sql);
+  } catch (error) {
+    throw new Error(
+      `Ciclo de migraciones: falló ${step.direction} de ${step.migration.file} (${step.index + 1}/${step.total}, versión ${step.migration.version}) en fase '${step.phase}': ${errorMessage(error)}`,
+      { cause: error },
+    );
+  }
+}
+
+async function updateMigrationVersion(
+  client: PoolClient,
+  step: MigrationStep,
+  action: 'insertar' | 'borrar',
+): Promise<void> {
+  const sql =
+    action === 'borrar'
+      ? 'DELETE FROM schema_migrations WHERE version = $1'
+      : 'INSERT INTO schema_migrations (version) VALUES ($1)';
+  try {
+    await client.query(sql, [step.migration.version]);
+  } catch (error) {
+    throw new Error(
+      `Ciclo de migraciones: falló ${action} la versión ${step.migration.version} de ${step.migration.file} (${step.index + 1}/${step.total}) en fase '${step.phase}': ${errorMessage(error)}`,
+      { cause: error },
+    );
+  }
+}
+
+async function readAppliedVersions(client: PoolClient): Promise<string[]> {
+  const result = await client.query<{ version: string }>(
+    'SELECT version FROM schema_migrations ORDER BY version',
+  );
+  return result.rows.map((row) => String(row.version));
+}
+
+async function readPublicTables(client: PoolClient): Promise<string[]> {
+  const result = await client.query<{ tablename: string }>(
+    `SELECT tablename
+       FROM pg_tables
+      WHERE schemaname = 'public' AND tablename <> 'schema_migrations'
+      ORDER BY tablename`,
+  );
+  return result.rows.map((row) => String(row.tablename));
+}
+
 /**
  * Única definición del arranque de migraciones de la suite de integración:
  * verifica el ciclo reversible (abajo -> arriba -> abajo -> arriba) y deja las
- * migraciones aplicadas sobre la base de pruebas.
+ * migraciones aplicadas sobre la base de pruebas. Cada paso nombra archivo,
+ * versión y fase, y al fallar adjunta el estado del esquema para distinguir una
+ * migración rota de una limpieza parcial.
  */
 export async function prepareDatabase(pool: Pool): Promise<void> {
   const loaded = await Promise.all(
-    MIGRATION_FILES.map(async (m) => ({
-      version: m.version,
-      sql: await fs.readFile(path.join(MIGRATIONS_DIR, m.file), 'utf8'),
-    })),
+    MIGRATION_FILES.map(
+      async (m): Promise<LoadedMigration> => ({
+        version: m.version,
+        file: m.file,
+        sql: await fs.readFile(path.join(MIGRATIONS_DIR, m.file), 'utf8'),
+      }),
+    ),
   );
+  const total = loaded.length;
+  let phase: string = 'conectar';
+  let client: PoolClient | undefined;
 
-  // Verify dbmate-style reversible cycle: down (reverse) -> up -> down (reverse) -> up
-  await pool.query('CREATE TABLE IF NOT EXISTS schema_migrations (version VARCHAR(128) PRIMARY KEY)');
-  for (const m of [...loaded].reverse()) {
-    await pool.query(extractMigrationSection(m.sql, 'down'));
-    await pool.query('DELETE FROM schema_migrations WHERE version = $1', [m.version]);
+  try {
+    client = await pool.connect();
+    phase = 'crear schema_migrations';
+    await client.query(
+      'CREATE TABLE IF NOT EXISTS schema_migrations (version VARCHAR(128) PRIMARY KEY)',
+    );
+
+    const runDown = async (label: MigrationPhase): Promise<void> => {
+      phase = label;
+      const reversed = [...loaded].reverse();
+      for (const [index, migration] of reversed.entries()) {
+        const step: MigrationStep = {
+          phase: label,
+          direction: 'down',
+          migration,
+          index,
+          total,
+        };
+        await executeMigrationStep(
+          client!,
+          extractMigrationSection(migration.sql, 'down'),
+          step,
+        );
+        await updateMigrationVersion(client!, step, 'borrar');
+      }
+      const versions = await readAppliedVersions(client!);
+      const tables = await readPublicTables(client!);
+      if (versions.length > 0 || tables.length > 0) {
+        throw new Error(
+          `Esquema parcial tras la fase '${label}': schema_migrations tiene ${versions.length}/${total} versiones [${versions.join(', ') || 'ninguna'}]; quedan ${tables.length} tablas públicas [${tables.join(', ') || 'ninguna'}]`,
+        );
+      }
+    };
+
+    const runUp = async (label: MigrationPhase): Promise<void> => {
+      phase = label;
+      for (const [index, migration] of loaded.entries()) {
+        const step: MigrationStep = {
+          phase: label,
+          direction: 'up',
+          migration,
+          index,
+          total,
+        };
+        await executeMigrationStep(
+          client!,
+          extractMigrationSection(migration.sql, 'up'),
+          step,
+        );
+        await updateMigrationVersion(client!, step, 'insertar');
+      }
+      const versions = await readAppliedVersions(client!);
+      const applied = new Set(versions);
+      const missing = loaded
+        .filter((migration) => !applied.has(migration.version))
+        .map((migration) => migration.version);
+      if (missing.length > 0 || versions.length !== total) {
+        throw new Error(
+          `Esquema parcial tras la fase '${label}': schema_migrations tiene ${versions.length}/${total} versiones; faltan [${missing.join(', ') || 'ninguna'}]`,
+        );
+      }
+    };
+
+    // Verify dbmate-style reversible cycle: down (reverse) -> up -> down (reverse) -> up
+    await runDown('down inicial');
+    await runUp('up inicial');
+    await runDown('down verificación');
+    await runUp('up final');
+
+    phase = 'verificación final';
+    await verifyMigrationsApplied(client, MIGRATIONS_DIR);
+  } catch (error) {
+    let partial = 'no se pudo inspeccionar el esquema';
+    if (client) {
+      try {
+        const versions = await readAppliedVersions(client);
+        const tables = await readPublicTables(client);
+        partial = `schema_migrations ${versions.length}/${total} [${versions.join(', ') || 'ninguna'}]; tablas públicas [${tables.join(', ') || 'ninguna'}]`;
+      } catch (inspectError) {
+        partial = `no se pudo inspeccionar el esquema: ${errorMessage(inspectError)}`;
+      }
+    }
+    throw new Error(
+      `Ciclo reversible de ${total} migraciones falló en fase '${phase}'; posible esquema parcial: ${partial}. Detalle: ${errorMessage(error)}`,
+      { cause: error },
+    );
+  } finally {
+    client?.release();
   }
-
-  for (const m of loaded) {
-    await pool.query(extractMigrationSection(m.sql, 'up'));
-    await pool.query('INSERT INTO schema_migrations (version) VALUES ($1)', [m.version]);
-  }
-
-  for (const m of [...loaded].reverse()) {
-    await pool.query(extractMigrationSection(m.sql, 'down'));
-    await pool.query('DELETE FROM schema_migrations WHERE version = $1', [m.version]);
-  }
-
-  for (const m of loaded) {
-    await pool.query(extractMigrationSection(m.sql, 'up'));
-    await pool.query('INSERT INTO schema_migrations (version) VALUES ($1)', [m.version]);
-  }
-
-  await verifyMigrationsApplied(pool, MIGRATIONS_DIR);
 }
 
 export type OsrmMockHandler = (url: string) => Promise<Response>;
