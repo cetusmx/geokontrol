@@ -42,6 +42,10 @@ async function planOsrmResponse(url: string): Promise<Response> {
   const isTrip = url.includes('/trip/v1/driving/');
   const path = url.split('/driving/')[1]!.split('?')[0]!;
   const coordinateCount = path.split(';').length;
+  // Dos coordenadas corresponden a validate-pin (centro → destino), no a un plan.
+  if (coordinateCount === 2) {
+    return validationRouteOsrmResponse();
+  }
   const legCount = isTrip ? coordinateCount : coordinateCount - 1;
   const legs = Array.from({ length: legCount }, () => ({ duration: 600, distance: 9000 }));
   const geometry = {
@@ -92,8 +96,10 @@ describe.skipIf(!TEST_DB_URL)('PostgreSQL 18 integration & concurrency suite —
     const client = await pool.connect();
     try {
       await client.query('BEGIN');
-      // dispatch_events es append-only; solo se desactiva su trigger de DELETE
-      // dentro de esta limpieza de fixtures y se reactiva antes del COMMIT.
+      // Base desechable del suite: se limpian todas las filas de auth, comercial
+      // y despacho creadas por esta suite. dispatch_events es append-only; solo
+      // se desactiva su trigger de DELETE durante la limpieza y se reactiva
+      // antes del COMMIT (un fallo hace ROLLBACK y conserva el estado previo).
       await client.query('ALTER TABLE dispatch_events DISABLE TRIGGER dispatch_events_immutable');
       const tables = [
         'alerts',
@@ -107,11 +113,11 @@ describe.skipIf(!TEST_DB_URL)('PostgreSQL 18 integration & concurrency suite —
         'trips',
         'dispatch_reservations',
         'orders',
+        'operational_incidents',
         'dispatch_shipments',
         'delivery_points',
         'customers',
         'osrm_validations',
-        'operational_incidents',
         'fuel_stations',
         'warehouses',
         'assistants',
@@ -133,6 +139,10 @@ describe.skipIf(!TEST_DB_URL)('PostgreSQL 18 integration & concurrency suite —
     } finally {
       client.release();
     }
+    const triggerState = await pool.query<{ tgenabled: string }>(
+      "SELECT tgenabled FROM pg_trigger WHERE tgname = 'dispatch_events_immutable'",
+    );
+    expect(triggerState.rows[0]?.tgenabled).toBe('O');
     env.osrmMockHandler = async () => validationRouteOsrmResponse();
   });
 
@@ -237,11 +247,15 @@ describe.skipIf(!TEST_DB_URL)('PostgreSQL 18 integration & concurrency suite —
   };
 
   const shipmentFor = async (orderId: string): Promise<string> => {
-    const res = await pool.query<{ shipment_id: string }>(
+    const res = await pool.query<{ shipment_id: string | null }>(
       'SELECT shipment_id FROM orders WHERE id = $1',
       [orderId],
     );
-    return res.rows[0]!.shipment_id;
+    const shipmentId = res.rows[0]?.shipment_id;
+    if (!shipmentId) {
+      throw new Error(`El pedido ${orderId} no tiene shipment_id materializado.`);
+    }
+    return shipmentId;
   };
 
   it('supports E02-S1 shipment grouping by coordinate, unique pin index, merge, and reservation/trip fixtures on PostgreSQL 18', async () => {
@@ -524,9 +538,10 @@ describe.skipIf(!TEST_DB_URL)('PostgreSQL 18 integration & concurrency suite —
       `SELECT id FROM users WHERE lower(username) = 's.trips'`,
     );
     const supervisorId = supervisorRow.rows[0]!.id;
+    const today = getTodayInTimezone('America/Mexico_City');
 
     const createOrder = (folio: string, coords: { lat: number; lng: number }) =>
-      createTestOrder(vendorCookie, folio, coords);
+      createTestOrder(vendorCookie, folio, coords, { date: today });
 
     const tripA1 = await createOrder('TRP-1', { lat: 21.61, lng: -101.41 });
     const tripA2 = await createOrder('TRP-2', { lat: 21.62, lng: -101.42 });
@@ -583,7 +598,8 @@ describe.skipIf(!TEST_DB_URL)('PostgreSQL 18 integration & concurrency suite —
     expect(reservedA.reservations).toHaveLength(2);
     expect(reservedA.reservations.every((reservation) => reservation.mine)).toBe(true);
 
-    const departureAt = new Date().toISOString();
+    // Salida fija del día operativo: no debe cruzar la medianoche local.
+    const departureAt = new Date(`${today}T12:00:00-06:00`).toISOString();
     const planRes = await app.inject({
       method: 'POST',
       url: `/api/v1/dispatch/drafts/${draftA}/plan`,
@@ -813,10 +829,12 @@ describe.skipIf(!TEST_DB_URL)('PostgreSQL 18 integration & concurrency suite —
       `SELECT id FROM users WHERE lower(username) = 's.crew'`,
     );
     const supervisorId = supervisorRow.rows[0]!.id;
+    const today = getTodayInTimezone('America/Mexico_City');
 
     const createOrder = (folio: string, coords: { lat: number; lng: number }) =>
-      createTestOrder(vendorCookie, folio, coords);
-    const departureAt = new Date().toISOString();
+      createTestOrder(vendorCookie, folio, coords, { date: today });
+    // Salida fija del día operativo: no debe cruzar la medianoche local.
+    const departureAt = new Date(`${today}T12:00:00-06:00`).toISOString();
     const reserve = async (draftId: string, shipmentIds: string[]) => {
       const res = await app.inject({
         method: 'POST',
@@ -1137,9 +1155,10 @@ describe.skipIf(!TEST_DB_URL)('PostgreSQL 18 integration & concurrency suite —
       userOptions,
     );
     const vendorCookie = await createRoleUser(adminCookie, 'v.special', 'vendedor', userOptions);
+    const today = getTodayInTimezone('America/Mexico_City');
 
     const createOrder = (folio: string, coords: { lat: number; lng: number }) =>
-      createTestOrder(vendorCookie, folio, coords);
+      createTestOrder(vendorCookie, folio, coords, { date: today });
 
     const deliveries = [
       await createOrder('SPC-1', { lat: 21.91, lng: -101.71 }),
@@ -1242,7 +1261,8 @@ describe.skipIf(!TEST_DB_URL)('PostgreSQL 18 integration & concurrency suite —
       shipmentIds: [shipmentId],
     });
     const meal = { clientId: 's-meal', stopType: 'comida' };
-    const departureAt = new Date().toISOString();
+    // Salida fija del día operativo: no debe cruzar la medianoche local.
+    const departureAt = new Date(`${today}T12:00:00-06:00`).toISOString();
 
     // Una comida como única parada: sin ids de catálogo, sin pin y sin OSRM.
     const callsBeforeMealOnly = osrmCalls;
