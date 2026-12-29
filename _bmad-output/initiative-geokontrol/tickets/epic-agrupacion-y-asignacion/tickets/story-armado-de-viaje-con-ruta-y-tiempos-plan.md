@@ -177,3 +177,7 @@ Re-verified after the patches: `core` 15, `api` 38 (+10 with PostgreSQL), `web` 
 - `pnpm --filter @geokontrol/core test` y `pnpm --filter @geokontrol/api test` -- expected: `dispatch-trips.test.ts`, `dispatch.test.ts` e `infra.test.ts` verdes; integración omitida sin `TEST_DATABASE_URL`.
 - `pnpm --filter @geokontrol/web test`, `pnpm typecheck`, `pnpm build` -- expected: `dispatch.test.tsx` y `mostrador.test.tsx` verdes, sin errores de tipos ni build.
 - `$env:TEST_DATABASE_URL='postgres://…'; pnpm --filter @geokontrol/api test` -- expected: migración `003` reversible, folio, índice de unidad, doble guardado, pedido cancelado y auditoría verdes.
+
+**Registro de ejecución (2026-12-28):**
+- Ejecutor: sesión de construcción `bmad-build` en local y CI `Build, Typecheck & Test` de GitHub Actions.
+- Resultado: local re-verificado tras parches con `core` 15, `api` 38 verdes (+10 con PostgreSQL 18), `web` 41, `pnpm typecheck` y `pnpm build` limpios; CI en `e162da6`: `success`.

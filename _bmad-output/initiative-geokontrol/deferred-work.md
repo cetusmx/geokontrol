@@ -591,3 +591,7 @@
   summary: Validar en dispositivo Android real la UI de errores permanentes/transitorios, el descarte explícito por elemento entregado por el supervisor y la captura de reemplazo auditado con UUIDv7 nuevo, con y sin conexión.
   evidence: Las suites locales cubren SQLite encapsulado, componentes y sincronización con mocks, pero no el binario Android ni la red física; el contrato exige operación sin conexión y conservación de acuses.
   follow_up: 2026-12-26 - pendiente en `story-humo-android-real-y-montaje-movil-de-e03.md`.
+
+- source_plan: `_bmad-output/backlog/story-deuda-abierta-de-e02-documentacion-pruebas-y-refactor-plan.md`
+  summary: Sincronizar la proyección HTML de la arquitectura de E02 (`arch-epic-agrupacion-y-asignacion.html`) con el Markdown `v1.3.0` y el contrato `v1.2.0`, incluida la resolución de `INV-3` por `E05`.
+  evidence: El HTML conserva el banner y pie `v1.2.0 / contract v1.1.0` (2026-12-25) y la fila `E05` sin `arranque_sin_telemetria`; el Markdown canónico ya está en `v1.3.0`/contrato `v1.2.0`. Queda fuera del ticket de documentación porque su diff se limita a Markdown.

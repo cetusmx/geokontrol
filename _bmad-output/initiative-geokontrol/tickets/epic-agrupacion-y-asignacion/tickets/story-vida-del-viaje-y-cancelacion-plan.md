@@ -308,3 +308,7 @@ Pre-approval plan review (2 reviewers: code and specification), 2026-12-10. Not 
 - `pnpm typecheck` -- sin errores en `core`, `api`, `web` y `worker`.
 - `pnpm build` -- sin errores.
 - `TEST_DATABASE_URL=postgres://…@localhost:55432/geokontrol pnpm --filter @geokontrol/api exec vitest run test/api.integration.test.ts` -- 12/12 verdes en dos corridas seguidas contra un `postgres:18-alpine` desechable; las diez filas de `Verification` de la historia quedan cubiertas en la prueba `E02-S5 trip life cycle`.
+
+**Registro de ejecución (2026-12-28):**
+- Ejecutor: sesión de construcción `bmad-build` en local, sesión de retrospectiva E02 para la integración PostgreSQL (2026-12-10) y CI `Build, Typecheck & Test` de GitHub Actions.
+- Resultado: local `core` 17/17, `api` 74 verdes y 12 omitidas sin `TEST_DATABASE_URL`, `web` 62/62, `pnpm typecheck` y `pnpm build` sin errores; integración `12/12` en dos corridas seguidas contra PostgreSQL 18 desechable, con las diez filas `E02-S5` cubiertas; CI en `ed8e3a6` y `5c14c8f`: `success`.

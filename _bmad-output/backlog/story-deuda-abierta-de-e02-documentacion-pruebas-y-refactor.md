@@ -2,6 +2,7 @@
 type: story
 title: "Documentación y verificación pendiente de E02"
 refined: true
+status: built
 hitl: false
 risk: low
 okrs: []
@@ -72,3 +73,4 @@ Verify: la documentación y los registros de verificación de E02 quedan alinead
 - Split aprobado por el dueño el 2026-12-28: este archivo se reutiliza como ticket A; la suite de integración/aviso local vive en `story-suite-integracion-e02-por-historia-y-aviso-local.md`; el refactor vive en `story-refactor-despacho-trips-y-dispatchpage.md`.
 - `INV-3` ya está implementado por E05: alerta `arranque_sin_telemetria` y resolución con `resolved_by`/`resolved_at`/`resolution_note`; aquí solo se corrige el registro documental obsoleto.
 - No se tocan archivos de tickets/historias ya cerrados salvo documentos de UX/planeación/arquitectura permitidos por este ticket.
+- Decision: 2026-12-28 - construido en `built` (no `done`) sobre `acea5a9a94af5d144b8d29a7a3a3120b011a013a`. `EXPERIENCE.md` de E02 queda alineado con la historia 2.5 (`Registrar salida` como cuarta acción del drawer, sin `+ Nuevo viaje` en `Viajes` ni en armado), los planes 2.3/2.4 declaran en `context` los mockups citados, los planes 2.1..2.5 registran ejecutor y resultado de verificación, y retrospectiva/arquitectura/ADR documentan `INV-3` resuelto por `E05` (`arranque_sin_telemetria` + `POST /api/v1/telemetry/alerts/:id/resolve` con `resolved_by`/`resolved_at`/`resolution_note`) con contrato `v1.2.0` y arquitectura `v1.3.0` vigentes; `tickets.py trace epic-agrupacion-y-asignacion` queda `clean: true` con `missing_context: []`; solo cambios Markdown, sin tocar código, pruebas, contrato ni migraciones.

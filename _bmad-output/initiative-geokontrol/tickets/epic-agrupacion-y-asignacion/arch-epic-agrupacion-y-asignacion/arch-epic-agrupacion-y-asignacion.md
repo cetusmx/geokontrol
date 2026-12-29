@@ -6,7 +6,7 @@ version: 1.3.0
 category: delivery
 status: final
 created: "2026-12-09"
-updated: "2026-12-26"
+updated: "2026-12-28"
 sources:
   - "_bmad-output/initiative-geokontrol/tickets/epic-agrupacion-y-asignacion/epic-agrupacion-y-asignacion.md"
   - "_bmad-output/initiative-geokontrol/tickets/epic-agrupacion-y-asignacion/prd-epic-agrupacion-y-asignacion/prd-epic-agrupacion-y-asignacion.md"
@@ -151,7 +151,7 @@ El cliente **nunca** calcula orden, ruta ni tiempo estimado: solo muestra el res
 
 ### Costura aditiva con `E03` para la corrección de tripulación de viaje cerrado
 
-`E03` (done, 2026-12-25) extiende de forma aditiva `PATCH /api/v1/dispatch/trips/:id/crew` para corregir la tripulación de un viaje `cerrado` mientras el veredicto de `E05` no esté congelado (`trip_verdicts` ausente o `frozen_at IS NULL`). El contrato de `E02` pasa a `v1.1.0` (y `v1.2.0` con `TRIP_CREW_NO_CHANGE` el 2026-12-26) sin cambiar `TripDetail`, `TripCrew`, `TripStop` ni `TripSummary`:
+`E03` (done, 2026-12-25) extiende de forma aditiva `PATCH /api/v1/dispatch/trips/:id/crew` para corregir la tripulación de un viaje `cerrado` mientras el veredicto de `E05` no esté congelado (`trip_verdicts` ausente o `frozen_at IS NULL`). El contrato vigente de `E02` es `v1.2.0` (2026-12-26, con `TRIP_CREW_NO_CHANGE`) y este documento `v1.3.0`; la extensión no cambia `TripDetail`, `TripCrew`, `TripStop` ni `TripSummary`:
 
 - `asignado` y `en_curso` conservan la regla E02 sin cambios (ayudantes activos, tope de cinco y `409 TRIP_OPERATOR_BUSY` cuando el operador ya va en otro viaje abierto).
 - `cerrado` se acepta solo si el veredicto no está congelado; en `cerrado` no se evalúa `TRIP_OPERATOR_BUSY`. Con `frozen_at` no nulo responde `409 TRIP_VERDICT_FROZEN`; `cancelado` responde `409 TRIP_NOT_EDITABLE_IN_STATUS`.
@@ -166,6 +166,8 @@ El cliente **nunca** calcula orden, ruta ni tiempo estimado: solo muestra el res
 `E02-REQ-24` admite dos disparadores. El manual lo cubre `POST /dispatch/trips/:id/depart`. El de telemetría lo produce `E05` desde `apps/worker`, en otro proceso, así que se fija un contrato interno:
 
 `POST /api/v1/internal/dispatch/trips/start-by-unit` — cabecera `X-Internal-Token` con `INTERNAL_API_TOKEN`, cuerpo `{ unitId, occurredAt }`. Es idempotente: si el viaje de esa unidad ya está `en_curso`, responde `200` con el viaje y no escribe nada. E02 lo implementa ahora y lo deja documentado para E05; sin él, la salida solo puede registrarse a mano.
+
+`E05` ya implementó la parte de `INV-3` que `E02` dejó pendiente: cuando el viaje arranca sin punto válido en los treinta minutos previos abre la alerta `arranque_sin_telemetria`, y el supervisor la resuelve con `POST /api/v1/telemetry/alerts/:id/resolve` (`atendido` → `resuelta`, `falso_positivo` → `descartada`), guardando `resolved_by`, `resolved_at` y `resolution_note`. Así la decisión del supervisor queda registrada con autor y hora; la resolución automática con un punto válido posterior deja autor nulo y lo indica en la nota.
 
 ### Códigos de error nuevos
 
@@ -478,7 +480,7 @@ Ninguna de las dos cambia el alcance de la épica ni el número de requisitos; a
 
 ### Diferido a otras épicas
 
-- **`E05`:** cerrar el viaje (`cerrado`), calcular posición viva, alertas de corredor y llamar al contrato de arranque por unidad. El ancho del corredor sigue abierto (`OQ-8` del padre). `E03` depende de `E05` para el veredicto y su congelamiento (`trip_verdicts.frozen_at`); la corrección de tripulación en `cerrado` se rechaza con `TRIP_VERDICT_FROZEN` una vez congelado.
+- **`E05`:** cerrar el viaje (`cerrado`), calcular posición viva, alertas de corredor y llamar al contrato de arranque por unidad. El ancho del corredor sigue abierto (`OQ-8` del padre). `E03` depende de `E05` para el veredicto y su congelamiento (`trip_verdicts.frozen_at`); la corrección de tripulación en `cerrado` se rechaza con `TRIP_VERDICT_FROZEN` una vez congelado. La alerta `arranque_sin_telemetria` y su resolución manual (`POST /api/v1/telemetry/alerts/:id/resolve` con `resolved_by`/`resolved_at`/`resolution_note`) ya resuelven la decisión pendiente de `INV-3`.
 - **`E03`:** entregada el 2026-12-25 con el consumo del viaje publicado (paradas, orden, ruta, horas y datos de entrega) con autenticación por dispositivo y cola sin conexión (`AD-5`, `INV-14`), y su extensión aditiva de `PATCH /dispatch/trips/:id/crew` ya reflejada aquí (`AD-28`, `AD-90`). El endpoint `GET /dispatch/trips/:id` de hoy sigue siendo de supervisor; el de la app es de E03.
 - **`E04`:** la captura de litros, costo MXN y marca de tanque lleno es independiente del viaje (`E04-OQ-04`) y los kilómetros salen de la telemetría (`E04-OQ-02`); la parada de tipo `gasolinera` no captura datos de combustible. E02 no añade tiempo de servicio a esa parada porque el PRD no lo pide.
 - **`E08`:** la comparación del plan contra la trayectoria real, leyendo las versiones de `trip_planned_routes`. La evidencia de entrega de `E03` queda disponible como vista `delivery_event_analysis_v`; su adopción en `E08-REQ-26` sigue en el backlog (`story-adoptar-evidencia-de-e03-en-e08.md`) y no cambia el contrato de E08 en esta pasada.
@@ -486,7 +488,7 @@ Ninguna de las dos cambia el alcance de la épica ni el número de requisitos; a
 ### Pendientes registrados (no resueltos en esta sincronización)
 
 - **Backlog E03/E02/E05/E08:** `_bmad-output/backlog/story-decisiones-de-costura-e03-e05-e02.md` quedó decidido por el dueño el 2026-12-26 y reflejado en arquitectura/contrato: corrección de tripulación sin cambio real → `409 TRIP_CREW_NO_CHANGE` sin evento (`AD-90`, E02 `v1.2.0`, este documento `v1.3.0`) y señal de cierre sugerido con compuerta completa de `E05` (`AD-89`, E03 `v1.3.0`). `_bmad-output/backlog/story-salida-contractual-para-errores-permanentes-de-cola.md` queda listo para construir con la migración `202612260007`; `_bmad-output/backlog/story-adoptar-evidencia-de-e03-en-e08.md` adopta la evidencia de `E03` en `E08-REQ-26` sin tocar `builder.ts` ahora. La extensión `cerrado`/`reason`/`TRIP_VERDICT_FROZEN` y `TRIP_CREW_NO_CHANGE` de `E02` quedaron documentadas en `contract.yaml` v1.2.0 y en este documento.
-- **Retrospectiva E02 (abiertos):** alinear `EXPERIENCE.md` de E02 con `Registrar salida` y sin `+ Nuevo viaje` (Sally), suite de integración ejecutable por historia, aviso ruidoso cuando se omita PostgreSQL en local, decisión de `E05` sobre el registro de `INV-3` en un viaje sin telemetría, mockups en `context` de los planes 2.3/2.4 y refactor de `trips.ts`/`DispatchPage.tsx` más mapa compartido. Se conservan en la retrospectiva de E02 y el backlog general; no se implementa código en esta pasada.
+- **Retrospectiva E02 (abiertos):** `INV-3` ya quedó resuelto por `E05` (alerta `arranque_sin_telemetria` y `POST /api/v1/telemetry/alerts/:id/resolve` con `resolved_by`/`resolved_at`/`resolution_note`) y se retira de pendientes. La alineación de `EXPERIENCE.md` (`Registrar salida` como cuarta acción del drawer, sin `+ Nuevo viaje`), los mockups en `context` de los planes 2.3/2.4 y el registro de quién ejecutó la verificación en los planes 2.1..2.5 quedan cubiertos por el ticket de documentación `_bmad-output/backlog/story-deuda-abierta-de-e02-documentacion-pruebas-y-refactor.md` (`built`); siguen abiertos la suite de integración ejecutable por historia con aviso local de PostgreSQL (`_bmad-output/backlog/story-suite-integracion-e02-por-historia-y-aviso-local.md`) y el refactor de `trips.ts`/`DispatchPage.tsx` más mapa compartido (`_bmad-output/backlog/story-refactor-despacho-trips-y-dispatchpage.md`).
 
 ## Open questions
 

@@ -1,7 +1,7 @@
 ---
 name: "E02: Agrupación y asignación"
 status: final
-updated: "2026-12-09"
+updated: "2026-12-28"
 sources:
   - "../../../ux-system-geokontrol/DESIGN.md"
   - "../../../ux-system-geokontrol/EXPERIENCE.md"
@@ -31,7 +31,7 @@ sources:
 |---|---|---|---|---|
 | **Despacho: Envíos** | `/despacho` (pestaña 1) | `supervisor` | Barra lateral ocultable, franja de avisos; `40%` listado + `60%` mapa | `E02-REQ-01`..`08` |
 | **Despacho: Viajes** | `/despacho` (pestaña 2) | `supervisor`, `dueño` (lectura) | Igual proporción; `detail-drawer` bajo la fila del viaje | `E02-REQ-23`..`30`, `E02-REQ-43`..`46` |
-| **Armado de viaje** | Acción sobre un envío o `＋ Nuevo viaje` | `supervisor` | Modo sobre el panel `40%`; mapa `60%` con la ruta del viaje | `E02-REQ-09`..`22`, `E02-REQ-31`..`42` |
+| **Armado de viaje** | Acción `Armar viaje` sobre un envío o `+ Viaje solo de carga` en `Envíos` | `supervisor` | Modo sobre el panel `40%`; mapa `60%` con la ruta del viaje | `E02-REQ-09`..`22`, `E02-REQ-31`..`42` |
 | **Agregar envíos** | `＋ Agregar envío` dentro del armado | `supervisor` | Regreso al listado atenuado con franja del viaje en armado | `E02-REQ-20`, `E02-REQ-21` |
 | **Armado expirado** | Vencimiento del plazo de reserva | `supervisor` | Mismo panel con contador en cero y acción `Retomar viaje` | `E02-REQ-20` |
 | **Aviso de viaje sin arrancar** | Franja de avisos al pasar la hora de salida | `supervisor` | Aviso no bloqueante que abre el viaje en la pestaña `Viajes` | `E02-REQ-24`, `E02-REQ-25` |
@@ -52,7 +52,7 @@ sources:
 - **Bloque de tripulación compacto:** una línea con operador, unidad y número de ayudantes, expandible para editar; el aviso de operador ocupado se muestra siempre en la misma línea en `warn` (`E02-REQ-36`, `E02-REQ-37`, `E02-REQ-40`).
 - **Totales del armado:** paradas, duración y distancia con `tabular-nums`, más el indicador `orden: propuesto | manual` (`E02-REQ-10`, `E02-REQ-11`, `E02-REQ-17`). La duración incluye el tiempo de servicio por parada, que el sistema lee de la configuración de la empresa con quince minutos por defecto (`E02-REQ-18`), y el tiempo de carga de cada almacén. La hora estimada por parada y la geometría del corredor las guarda el servidor al guardar el viaje (`E02-REQ-16`, `E02-REQ-19`).
 - **Franja de avisos:** cancelación solicitada y viaje asignado que pasó su hora de salida entran aquí como avisos no bloqueantes con acción directa (`E02-REQ-43`, `E02-REQ-24`).
-- **Detalle de viaje (`detail-drawer`):** debajo de la fila, con tripulación, paradas y horas; muestra `Editar paradas`, `Corregir tripulación` y `Anular viaje` solo cuando el estado lo permite (`E02-REQ-23`, `E02-REQ-26`, `E02-REQ-29`).
+- **Detalle de viaje (`detail-drawer`):** debajo de la fila, con tripulación, paradas y horas; muestra `Editar paradas`, `Corregir tripulación` y `Anular viaje`, más `Registrar salida` como cuarta acción, solo cuando el estado lo permite (`Registrar salida` y `Anular viaje` en `asignado`; `Corregir tripulación` en `asignado` y `en_curso`) (`E02-REQ-23`, `E02-REQ-24`, `E02-REQ-26`, `E02-REQ-29`).
 - **Píldora de estado del viaje (`status-pill`):** `asignado`, `en curso`, `cerrado`, `cancelado`; añade `sin arrancar` y `sin arrancar · pasó la hora` cuando corresponde.
 - **Parada de almacén:** parada de carga en un almacén del catálogo, con pin y nombre, y un tiempo de carga de **30 minutos por defecto, configurable por almacén**. Entra **al inicio del viaje** cuando es la única; con varias, el sistema las ordena con el criterio de minimizar tiempo de viaje y el supervisor puede reordenarlas. El administrador mantiene el catálogo, pudiendo haber varios almacenes; `E02` solo los consume.
 
@@ -64,7 +64,7 @@ sources:
 |---|---|---|
 | **Carga inicial** | `/despacho` | Esqueletos en listado y mapa; la barra lateral y la franja de avisos no se bloquean. |
 | **Sin envíos del día** | `Envíos` | El panel muestra conteo `0`, explica que no hay pedidos capturados y ofrece `Ver atrasados` si existen. |
-| **Sin viajes del día** | `Viajes` | Conteo `0` y botón `＋ Nuevo viaje`; el mapa queda en la vista del centro de distribución. |
+| **Sin viajes del día** | `Viajes` | Conteo `0`; el estado vacío dice `Sin viajes del día` y remite a `Envíos` (elige un envío pivote o usa `+ Viaje solo de carga`); el mapa queda en la vista del centro de distribución. |
 | **Envío reservado por mí** | `Envíos` y armado | Etiqueta `en el viaje` y acción `quitar`; el envío sigue contando en los totales del armado. |
 | **Envío reservado por otro supervisor** | `Envíos` | Fila atenuada con `Reservado por <nombre> desde HH:MM`, sin acción de agregar (`E02-REQ-21`). |
 | **Reserva expirada** | Armado | Franja de aviso `Reserva liberada`, contador en cero, secuencia en gris y `Retomar viaje` / `Descartar`; lo que otro supervisor tomó queda fuera y marcado. |
@@ -144,7 +144,7 @@ sources:
 
 ### E02-UJ-3 — Viaje unitario y viaje especial solo de combustible
 1. Arma un viaje con una sola parada de entrega y guarda normalmente.
-2. O pulsa `＋ Nuevo viaje`, elige `Solo carga de combustible` y guarda con la gasolinera como única parada (`E02-REQ-33`).
+2. O pulsa `+ Viaje solo de carga` en `Envíos`, agrega la gasolinera con `+ Gasolinera` y guarda con ella como única parada (`E02-REQ-33`).
 
 ### E02-UJ-4 — Asignar la tripulación y el vehículo
 
@@ -167,7 +167,7 @@ sources:
 ### E02-UJ-7 — Vida del viaje y cancelación solicitada
 
 1. En `Viajes`, el supervisor abre el `detail-drawer` de un viaje `asignado` y edita paradas u orden hasta que arranque (`E02-REQ-23`).
-2. Al arrancar por telemetría, las paradas y el orden se bloquean; solo queda `Corregir tripulación` (`E02-REQ-25`, `E02-REQ-26`).
+2. Si pulsa `Registrar salida` en el drawer o la unidad reporta su primer punto de telemetría, el viaje pasa a `en_curso`: las paradas y el orden se bloquean y solo queda `Corregir tripulación` (`E02-REQ-24`, `E02-REQ-25`, `E02-REQ-26`).
 3. Antes del arranque puede anular: los pedidos vuelven a `capturado` y la unidad y el operador se liberan (`E02-REQ-29`).
 4. Si llega una cancelación solicitada, la franja avisa sin recargar; al atenderla retira el pedido, recalcula y pide confirmación antes de guardar (`E02-REQ-43`, `E02-REQ-44`). Al confirmar, el pedido pasa a `cancelado` (`E02-REQ-45`).
 5. **Clímax:** si la parada queda sin pedidos, el sistema la elimina y recalcula la ruta (`E02-REQ-46`).

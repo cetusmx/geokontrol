@@ -15,6 +15,7 @@ review_loop_iteration: 0
 context:
   - _bmad-output/initiative-geokontrol/ux-system-geokontrol/DESIGN.md
   - _bmad-output/initiative-geokontrol/tickets/epic-agrupacion-y-asignacion/ux-epic-agrupacion-y-asignacion/EXPERIENCE.md
+  - _bmad-output/initiative-geokontrol/tickets/epic-agrupacion-y-asignacion/ux-epic-agrupacion-y-asignacion/mockups/despacho-supervisor.html
   - _bmad-output/initiative-geokontrol/tickets/epic-agrupacion-y-asignacion/arch-epic-agrupacion-y-asignacion/arch-epic-agrupacion-y-asignacion.md
   - _bmad-output/initiative-geokontrol/tickets/epic-agrupacion-y-asignacion/arch-epic-agrupacion-y-asignacion/contract.yaml
 ---
@@ -112,6 +113,10 @@ context:
 - `pnpm test` -- expected: `core`, `dispatch-trips.test.ts`, `dispatch.test.ts`, `infra.test.ts` y `dispatch.test.tsx` verdes; integración omitida sin `TEST_DATABASE_URL`.
 - `pnpm typecheck` y `pnpm build` -- expected: sin errores.
 - `$env:TEST_DATABASE_URL='postgres://…'; pnpm --filter @geokontrol/api test` -- expected: ayudantes, confirmación y unidad liberada verdes contra PostgreSQL.
+
+**Registro de ejecución (2026-12-28):**
+- Ejecutor: sesión de construcción `bmad-build` (revisión `quick`) y CI `Build, Typecheck & Test` de GitHub Actions; la corrida de integración de cierre la ejecutó la sesión de retrospectiva E02 el 2026-12-10.
+- Resultado: CI en `b174772` (el push agrupó `e046888` con `b174772`): `success`; retrospectiva: `core` 17/17, `api` 74 verdes y 12 omitidas sin `TEST_DATABASE_URL`, `web` 62/62, `pnpm typecheck` y `pnpm build` limpios, e integración `12/12` en dos corridas contra `postgres:18-alpine` desechable. El plan no conservó salida local propia de la historia; se registra la evidencia existente.
 
 ## Review Triage Log
 
