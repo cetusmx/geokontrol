@@ -3,7 +3,7 @@ title: 'Refactor de módulos grandes de E06 por responsabilidad'
 type: refactor
 ticket: 'story-refactor-de-modulos-grandes-de-e06'
 created: '2026-12-28'
-status: built
+status: done
 baseline_revision: 'b0e1ab07295ec8bfc7c74c7a9d24c956f876ed5b'
 route: full
 route_source: auto
@@ -129,3 +129,4 @@ Verificación final tras parches de revisión (2026-12-28, hora local):
 - `pnpm --filter @geokontrol/analysis test`, `pnpm --filter @geokontrol/core test`, `pnpm --filter @geokontrol/telemetry test`, `pnpm --filter @geokontrol/fuel test`, `pnpm --filter @geokontrol/worker test`, `pnpm --filter @geokontrol/web test`, `pnpm --filter @geokontrol/mobile test` — expected: todas las suites unitarias en verde sin aserciones reescritas.
 - PostgreSQL desechable nuevo en 55432: `docker run -d --rm --name gktest-e06-refactor-pg -e POSTGRES_USER=geokontrol -e POSTGRES_PASSWORD=change_me_local_dev_password -e POSTGRES_DB=gktest -p 55432:5432 postgres:18-alpine` y `$env:TEST_DATABASE_URL='postgres://geokontrol:change_me_local_dev_password@localhost:55432/gktest?sslmode=disable'; pnpm --filter @geokontrol/api test` — expected: suite completa verde con ciclo de 42 migraciones; reportar hora local y fallos; retirar contenedor.
 - `git diff --stat b0e1ab07295ec8bfc7c74c7a9d24c956f876ed5b` y `git diff --name-only ... -- infra/migrations` — expected: sin cambios en migraciones, contratos ni fuentes operativas de otras épicas.
+- Verificación de cierre 2026-12-28 22:39-23:08 (America/Mexico_City): typecheck/build OK; core 68/68, telemetry 205/205, analysis 59/59, fuel 18/18, worker 122/122, mobile 67/67, web 376/376; API completa 61/61 archivos y 604/604 pruebas con PostgreSQL 18 desechable NUEVO en 55432 y ciclo de 42 migraciones. Ticket cerrado en done.
