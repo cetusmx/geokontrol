@@ -3,7 +3,7 @@ title: 'Suite de integración de E02 por historia y aviso local de PostgreSQL'
 type: chore
 ticket: 'story-suite-integracion-e02-por-historia-y-aviso-local'
 created: '2026-12-29'
-status: built
+status: done
 baseline_revision: '7ded79d339137b4a55e67902330a587939b8b7fd'
 route: full
 route_source: auto
@@ -120,3 +120,4 @@ Construido sobre `7ded79d339137b4a55e67902330a587939b8b7fd` en `main`.
   - E02 completa: 5/5, 01:31:38–01:32:18; E02 con `--sequence.shuffle --sequence.seed=20261229`: 5/5, 01:32:18–01:32:58.
 - PostgreSQL 18 desechable NUEVO en 55432 para la suite completa de API: `pnpm --filter @geokontrol/api test` 62/62 archivos y 608/608 pruebas, 01:33:18–01:48:39, exit 0, sin aviso por falta de `TEST_DATABASE_URL` (AVISO_COUNT=0); contenedor retirado al terminar.
 - Diff: solo `apps/api/test/integration/e02-despacho.test.ts`, `apps/api/vitest.config.ts`, `apps/api/test/global-setup.ts`, `apps/api/test/global-setup.test.ts` y documentación (`ticket`/plan); sin producción, contrato ni migraciones.
+- Verificación de cierre 2026-12-29 02:04-02:23 (America/Mexico_City): typecheck/build OK; pnpm test sin PG con aviso visible y unitarias verdes; API completa 62/62 archivos y 608/608 pruebas con PostgreSQL 18 desechable NUEVO en 55432 y ciclo de 42 migraciones, sin aviso de omisión. Ticket cerrado en done.
