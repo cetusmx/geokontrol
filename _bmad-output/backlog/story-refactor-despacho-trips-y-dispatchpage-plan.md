@@ -3,7 +3,7 @@ title: 'Refactor de despacho: trips.ts, DispatchPage.tsx y mapa compartido'
 type: refactor
 ticket: 'story-refactor-despacho-trips-y-dispatchpage'
 created: '2026-12-29'
-status: built
+status: done
 baseline_revision: 'f2b83b6597323caa9764cc2e0f48774735cb4294'
 route: full
 route_source: auto
@@ -135,3 +135,4 @@ Verificación final (2026-12-29, hora local `America/Mexico_City`):
 - `pnpm --filter @geokontrol/web test -- test/dispatch.test.tsx` — expected: verde.
 - `pnpm --filter @geokontrol/api test` con `TEST_DATABASE_URL` contra PostgreSQL 18 desechable nuevo en `55432` (`gktest-pg`) — expected: 42 migraciones abajo/arriba y suite completa de API verde, incluido `e02-despacho.test.ts`.
 - `git diff --stat baseline_revision` — expected: sin cambios en `infra/migrations/`, contratos, ADR ni fuentes operativas de E03/E04/E05/E08; solo código de despacho, mapa compartido y documentación del plan/ticket.
+- Verificación de cierre 2026-12-29 13:25-13:58 (America/Mexico_City): typecheck/build OK; core 68/68, telemetry 205/205, analysis 59/59, fuel 18/18, worker 122/122, mobile 67/67, web 378/378; API dispatch-trips 55/55; API completa 62/62 archivos y 608/608 pruebas con PostgreSQL 18 desechable NUEVO en 55432 y ciclo de 42 migraciones. Ticket cerrado en done.
