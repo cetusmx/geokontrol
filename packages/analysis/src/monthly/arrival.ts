@@ -1,10 +1,6 @@
 import { roundSignedMinutes, type MonthlyReason, type MonthlyUnitComparabilityState } from '@geokontrol/core';
-import {
-  metricBlocksComparable,
-  withStateReason,
-  type AggregateTripInput,
-  type ArrivalBlockBare,
-} from './types.js';
+import { metricBlocksComparable, withStateReason } from './state-reasons.js';
+import type { AggregateTripInput, ArrivalBlockBare } from './types.js';
 
 export function aggregateArrivalBlock(
   trips: readonly AggregateTripInput[],

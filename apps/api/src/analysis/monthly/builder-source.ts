@@ -45,7 +45,7 @@ export interface UnitSourceRow {
   fuel_reference_l100km: number | string | null;
 }
 
-export interface FuelPieceRow {
+interface FuelPieceRow {
   trip_id: string;
   segment_id: string;
   portion: FuelPieceForMonthly['portion'];
@@ -114,7 +114,7 @@ export function parseFuelBlock(row: TripSourceRow): AnalysisFuelBlock | null {
   if (payload && !('cancelled' in payload)) return payload.fuel;
   return null;
 }
-export function parseBaseSnapshot(raw: {
+function parseBaseSnapshot(raw: {
   comparability_state: string;
   consumption: unknown;
   deviation: unknown;

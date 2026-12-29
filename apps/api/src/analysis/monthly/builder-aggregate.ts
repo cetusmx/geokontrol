@@ -56,6 +56,45 @@ export function buildReferenceBySegment(
   return referenceBySegment;
 }
 
+function classificationInput(
+  row: TripSourceRow,
+  payload: ReturnType<typeof parsePayload>,
+  month: string,
+  outOfPeriod = false,
+) {
+  const input = {
+    trip: {
+      id: row.id,
+      tripNumber: Number(row.trip_number),
+      operationalDate: row.operational_date,
+      status: row.status,
+      unitId: row.unit_id,
+      cancelledAt: row.cancelled_at,
+      cancelReason: row.cancel_reason,
+      deliveryStopCount: Number(row.delivery_stop_count ?? 0),
+    },
+    verdict:
+      row.verdict === null
+        ? null
+        : {
+            verdict: row.verdict,
+            evaluatedAt: row.evaluated_at,
+            frozenAt: row.frozen_at,
+            excludedByName: row.excluded_by_name,
+            exclusionReason: row.exclusion_reason,
+          },
+    summary: {
+      status: row.summary_status,
+      calculatedAt: row.summary_calculated_at,
+      contentFrozenAt: row.content_frozen_at,
+      fuelFrozenAt: row.fuel_frozen_at,
+      payload,
+    },
+    month,
+  };
+  return outOfPeriod ? { ...input, outOfPeriod: true } : input;
+}
+
 export function prepareInPeriodTrips(
   rows: readonly TripSourceRow[],
   month: string,
@@ -65,36 +104,7 @@ export function prepareInPeriodTrips(
     const payload = parsePayload(row);
     const normalPayload =
       payload !== null && !('cancelled' in payload) ? (payload as AnalysisSummaryPayload) : null;
-    const classification = classifyMonthlyTrip({
-      trip: {
-        id: row.id,
-        tripNumber: Number(row.trip_number),
-        operationalDate: row.operational_date,
-        status: row.status,
-        unitId: row.unit_id,
-        cancelledAt: row.cancelled_at,
-        cancelReason: row.cancel_reason,
-        deliveryStopCount: Number(row.delivery_stop_count ?? 0),
-      },
-      verdict:
-        row.verdict === null
-          ? null
-          : {
-              verdict: row.verdict,
-              evaluatedAt: row.evaluated_at,
-              frozenAt: row.frozen_at,
-              excludedByName: row.excluded_by_name,
-              exclusionReason: row.exclusion_reason,
-            },
-      summary: {
-        status: row.summary_status,
-        calculatedAt: row.summary_calculated_at,
-        contentFrozenAt: row.content_frozen_at,
-        fuelFrozenAt: row.fuel_frozen_at,
-        payload,
-      },
-      month,
-    });
+    const classification = classifyMonthlyTrip(classificationInput(row, payload, month));
     const fuelBlock = parseFuelBlock(row);
     const cancelled = classification.label === 'cancelado';
     return {
@@ -116,37 +126,7 @@ export function prepareOutOfPeriodTrips(
 ): PreparedTrip[] {
   return rows.map((row) => {
     const payload = parsePayload(row);
-    const classification = classifyMonthlyTrip({
-      trip: {
-        id: row.id,
-        tripNumber: Number(row.trip_number),
-        operationalDate: row.operational_date,
-        status: row.status,
-        unitId: row.unit_id,
-        cancelledAt: row.cancelled_at,
-        cancelReason: row.cancel_reason,
-        deliveryStopCount: Number(row.delivery_stop_count ?? 0),
-      },
-      verdict:
-        row.verdict === null
-          ? null
-          : {
-              verdict: row.verdict,
-              evaluatedAt: row.evaluated_at,
-              frozenAt: row.frozen_at,
-              excludedByName: row.excluded_by_name,
-              exclusionReason: row.exclusion_reason,
-            },
-      summary: {
-        status: row.summary_status,
-        calculatedAt: row.summary_calculated_at,
-        contentFrozenAt: row.content_frozen_at,
-        fuelFrozenAt: row.fuel_frozen_at,
-        payload,
-      },
-      outOfPeriod: true,
-      month,
-    });
+    const classification = classifyMonthlyTrip(classificationInput(row, payload, month, true));
     return {
       row,
       classification,
@@ -169,7 +149,7 @@ export function buildInPeriodTripInputs(
   }));
 }
 
-export function buildCoverageForUnit(
+function buildCoverageForUnit(
   preparedInPeriod: readonly PreparedTrip[],
   preparedOutOfPeriod: readonly PreparedTrip[],
   unitId: string,

@@ -1,4 +1,5 @@
 import type {
+  DecisionDetail,
   DecisionMeasurement,
   DecisionMetric,
   FuelUnitOption,
@@ -48,10 +49,10 @@ export function DecisionForm({
   confirmPublish: boolean;
   cancelArmed: boolean;
   updateFields: (patch: Partial<FormFields>) => void;
-  publishFromForm: () => unknown;
+  publishFromForm: () => Promise<void>;
   setConfirmPublish: (value: boolean) => void;
   requestCancel: () => void;
-  saveDraft: () => unknown;
+  saveDraft: () => Promise<DecisionDetail | null>;
   correctionNotReady: () => boolean;
   setFormError: (value: string | null) => void;
   setFieldErrors: (errors: Record<string, string>) => void;

@@ -5,7 +5,7 @@ import {
   type DecisionMeasurement,
   type DecisionMetric,
 } from '@geokontrol/core';
-import { formatSignedDecimal, roundSignedValue } from '../monthly/aggregate.js';
+import { formatSignedDecimal, roundSignedValue } from '../monthly/decimal.js';
 import { numberOrNull } from './measurement.js';
 import type { DecisionNextEvaluation } from './types.js';
 

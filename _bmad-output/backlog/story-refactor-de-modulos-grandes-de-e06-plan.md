@@ -61,7 +61,7 @@ context:
 
 ## Code Map
 
-- `apps/web/src/pages/analisis/comparacion-historica/components.tsx:1-1762` — 22 exports públicos; dividir en `ui-primitives.tsx` (Pill, etiquetas de estado, comparadores), `coverage-components.tsx` (CoverageCard, UnitCoverageCard, FleetContextCard, MethodNote, IncompleteSegmentsList), `report-components.tsx` (bloques de unidad, tabla de flota, viajes/reparto), `non-comparables-components.tsx` (tabla no comparables), `print-components.tsx` (PrintDocument y textos de impresión); `components.tsx` reexporta la misma superficie.
+- `apps/web/src/pages/analisis/comparacion-historica/components.tsx:1-1762` — 20 exports públicos; dividir en `ui-primitives.tsx` (Pill, etiquetas de estado, comparadores), `coverage-components.tsx` (CoverageCard, UnitCoverageCard, FleetContextCard, MethodNote, IncompleteSegmentsList), `unit-blocks.tsx` (bloques de unidad), `fleet-table.tsx` (tabla de flota), `trips-attribution-table.tsx` (viajes/reparto), `report-components.tsx` (barrel de los tres anteriores), `non-comparables-components.tsx` (tabla no comparables), `print-components.tsx` (PrintDocument y textos de impresión); `components.tsx` reexporta la misma superficie.
 - `apps/web/src/pages/analisis/comparacion-historica/DecisionesPage.tsx:1-1593` — dividir UI/validación en `decisiones/lista.tsx`, `decisiones/formulario.tsx`, `decisiones/detalle.tsx`, `decisiones/publicacion.tsx`, `decisiones/modelo.ts`; `DecisionesPage.tsx` conserva estado/efectos y compone. `TrimestralPage.tsx:1-394` usa `decisiones/trimestral.tsx` (resumen, grupos/tablas y vacío) conservando `parseYear`/`parseQuarter`, URL y fetch en la página.
 - `apps/api/src/analysis/monthly/shared.ts:1-868` — dividir en `serialization.ts` (ISO/JSON/errores/formato/normalización), `monthly-period.ts` (settings, mes efectivo, `buildPeriodMeta`, fila/carga de informe), `monthly-mappers.ts` (filas y mapeo a DTO); `shared.ts` reexporta todo para `reads.ts`, `reconcile.ts`, `export.ts`, `decision-*.ts` y pruebas.
 - `apps/api/src/analysis/monthly/builder.ts:1-795` — dividir en `builder-source.ts` (tipos de fila, SQL de lectura y carga de fuentes), `builder-aggregate.ts` (preparación de viajes, agregación de periodo, cobertura, flota, `mapPreparedTrip`), `builder-persist.ts` (INSERT de informe/unidades/viajes/tramos); `builder.ts` conserva `buildMonthlyReport` como orquestador dentro del mismo `client`/transacción y reexporta `BuildMonthlyReportResult`.
@@ -74,7 +74,7 @@ context:
 **Execution:**
 - [x] `apps/web/src/pages/analisis/comparacion-historica/{ui-primitives,coverage-components,report-components,non-comparables-components,print-components}.tsx` — extraer bloques con JSX/textos/estilos/`data-testid` literales — REQ-01, REQ-05.
 - [x] `apps/web/src/pages/analisis/comparacion-historica/components.tsx` — dejar barrel con exactamente los 20 exports actuales — REQ-01, REQ-06.
-- [x] `apps/web/src/pages/analisis/comparacion-historica/decisiones/{modelo,lista,formulario,detalle,publicacion,trimestral}.tsx` — separar lista, formulario/detalle, publicación/corrección y trimestral con roles/estados/validaciones literales; `DecisionesPage.tsx` y `TrimestralPage.tsx` como compositores — REQ-02, REQ-05.
+- [x] `apps/web/src/pages/analisis/comparacion-historica/decisiones/{lista,formulario,detalle,publicacion,trimestral}.tsx` y `decisiones/modelo.ts` — separar lista, formulario/detalle, publicación/corrección y trimestral con roles/estados/validaciones literales; `DecisionesPage.tsx` y `TrimestralPage.tsx` como compositores — REQ-02, REQ-05.
 - [x] `apps/api/src/analysis/monthly/{serialization,monthly-period,monthly-mappers}.ts` — mover helpers, lectura de periodo/settings e informe y mapeo DTO literalmente; `shared.ts` como barrel de la misma superficie — REQ-03, REQ-05.
 - [x] `apps/api/src/analysis/monthly/{builder-source,builder-aggregate,builder-persist}.ts` y `builder.ts` — separar lectura de fuentes, agregación del periodo y persistencia SQL literal, conservando orden, parámetros y transacción — REQ-03, REQ-05.
 - [x] `packages/analysis/src/monthly/{types,decimal,consumption,deviation,expected-time,arrival,fleet,coverage}.ts` y `aggregate.ts` — separar cálculo sin alterar fórmulas A-E06-2; `aggregate.ts` conserva exports — REQ-04, REQ-05.
@@ -95,18 +95,18 @@ context:
 Implementado por responsabilidad con movimiento literal de JSX, SQL, textos, validaciones y fórmulas; el dueño del encargo pre-autorizó construir, verificar y confirmar en `main`. No se tocaron migraciones, contratos, pruebas ni fuentes operativas.
 
 Inventario antes → después (líneas medidas en `HEAD` `b0e1ab0` y árbol final; los conteos de la retrospectiva diferían ligeramente de `HEAD`):
-- `components.tsx` 1762 → barrel 21 + `ui-primitives.tsx` 212, `coverage-components.tsx` 226, `report-components.tsx` 926, `non-comparables-components.tsx` 82, `print-components.tsx` 366; 20 exports y 11 `data-testid` idénticos.
-- `DecisionesPage.tsx` 1593 → compositor 656 + `decisiones/modelo.ts` 52, `lista.tsx` 388, `formulario.tsx` 372, `detalle.tsx` 321, `publicacion.tsx` 127; `TrimestralPage.tsx` 394 → 203 + `decisiones/trimestral.tsx` 230.
-- `apps/api/src/analysis/monthly/shared.ts` 868 → barrel 3 + `serialization.ts` 76, `monthly-period.ts` 269, `monthly-mappers.ts` 526.
-- `builder.ts` 795 → orquestador 139 + `builder-source.ts` 336, `builder-aggregate.ts` 358, `builder-persist.ts` 250; misma transacción y orden de lecturas/inserts.
-- `packages/analysis/src/monthly/aggregate.ts` 795 → 208 + `types.ts` 140, `decimal.ts` 33, `consumption.ts` 128, `deviation.ts` 78, `expected-time.ts` 64, `arrival.ts` 82, `fleet.ts` 99, `coverage.ts` 32.
+- `components.tsx` 1762 → barrel 21 + `ui-primitives.tsx` 215, `coverage-components.tsx` 226, `report-components.tsx` (barrel 11), `unit-blocks.tsx` 407, `fleet-table.tsx` 359, `trips-attribution-table.tsx` 168, `non-comparables-components.tsx` 82, `print-components.tsx` 366; 20 exports y 7 `data-testid` en `components.tsx` (más 4 en decisiones/trimestral: 11 en total) idénticos.
+- `DecisionesPage.tsx` 1593 → compositor 655 + `decisiones/modelo.ts` 52, `lista.tsx` 388, `formulario.tsx` 373, `detalle.tsx` 319, `publicacion.tsx` 123; `TrimestralPage.tsx` 394 → 203 + `decisiones/trimestral.tsx` 230.
+- `apps/api/src/analysis/monthly/shared.ts` 868 → barrel explícito 39 + `serialization.ts` 76, `monthly-period.ts` 269, `monthly-mappers.ts` 526.
+- `builder.ts` 795 → orquestador 137 + `builder-source.ts` 336, `builder-aggregate.ts` 338, `builder-persist.ts` 286 (un solo orquestador de persistencia); misma transacción y orden de lecturas/inserts.
+- `packages/analysis/src/monthly/aggregate.ts` 795 → 208 + `types.ts` 114, `state-reasons.ts` 27, `decimal.ts` 33, `consumption.ts` 128, `deviation.ts` 74, `expected-time.ts` 60, `arrival.ts` 78, `fleet.ts` 99, `coverage.ts` 32.
 - `packages/analysis/src/decisions/measure.ts` 707 → barrel 9 + `types.ts` 43, `measurement.ts` 454, `effect.ts` 197, `quarter.ts` 25.
 
-Verificación (2026-12-28, hora local):
-- `pnpm -r typecheck`: limpio 20:35:49–20:36:41. `pnpm build`: limpio 20:36:41–20:37:48.
-- Suites unitarias: core 68/68 (20:37:58–20:38:05), telemetry 205/205 (20:38:05–20:38:12), analysis 59/59 (20:38:12–20:38:37), fuel 18/18 (20:38:37–20:38:41), worker 122/122 (20:38:41–20:39:01), web 376/376 (20:39:01–20:40:38; mismo ruido jsdom existente de `navigation`/`window.print`), mobile 67/67 (20:40:38–20:40:46).
-- API completa: 61/61 archivos y 604/604 pruebas, 20:40:53–20:49:38, contra PostgreSQL 18.7 desechable NUEVO en `55432` con ciclo de 42 migraciones; contenedor retirado. Sin fallos.
-- Revisión quick: 0 hallazgos. Sin diferidos nuevos; los diferidos abiertos de la retrospectiva de E06 (`H-03`/`H-05`) no se tocaron.
+Verificación final tras parches de revisión (2026-12-28, hora local):
+- `pnpm -r typecheck`: limpio 22:07:21–22:08:33. `pnpm build`: limpio 22:08:33–22:10:13.
+- Suites unitarias: core 68/68 (22:10:22–22:10:31), telemetry 205/205 (22:10:31–22:10:40), analysis 59/59 (22:10:40–22:11:09), fuel 18/18 (22:11:09–22:11:17), worker 122/122 (22:11:17–22:11:53), web 376/376 (22:11:53–22:13:47; mismo ruido jsdom existente de `navigation`/`window.print`), mobile 67/67 (22:13:47–22:13:58).
+- API completa: 61/61 archivos y 604/604 pruebas, 22:14:05–22:33:28, contra PostgreSQL 18.7 desechable NUEVO en `55432` con ciclo de 42 migraciones; contenedor retirado. Sin fallos.
+- Revisión quick: 0 hallazgos. Revisión `bmad-review` (adversarial, edge-case-hunter, verification-gap): parches aplicados a plan, imports internos, tipos de handlers, prop muerta, deduplicación de publicación/clasificación/persistencia, exports explícitos y separación de `report-components`/`state-reasons`; sin diferidos nuevos. Los diferidos abiertos de la retrospectiva de E06 (`H-03`/`H-05`) no se tocaron.
 
 ## Plan Change Log
 

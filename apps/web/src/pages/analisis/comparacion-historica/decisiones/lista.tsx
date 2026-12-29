@@ -1,7 +1,7 @@
 import type { FormEvent } from 'react';
 import type { DecisionListResponse, FuelUnitOption } from '@geokontrol/core';
 import { formatDateTime } from '../../format.js';
-import { Pill } from '../components.js';
+import { Pill } from '../ui-primitives.js';
 import {
   decisionStateLabel,
   decisionStateVariant,
@@ -177,7 +177,7 @@ export function DecisionList({
   clearFilters: () => void;
   openNewForm: () => void;
   selectDecision: (id: string) => void;
-  loadMore: () => unknown;
+  loadMore: () => Promise<void>;
 }) {
   return (
     <>

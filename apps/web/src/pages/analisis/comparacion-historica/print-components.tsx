@@ -21,7 +21,7 @@ import {
   TRIP_LABEL_DISPLAY,
 } from './helpers.js';
 import { IncompleteSegmentsList } from './coverage-components.js';
-import { UnitDetailBlocks } from './report-components.js';
+import { UnitDetailBlocks } from './unit-blocks.js';
 import { Pill, stateLabel } from './ui-primitives.js';
 
 function printDeviationText(block: MonthlyDeviationBlock): string {

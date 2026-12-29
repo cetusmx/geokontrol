@@ -25,7 +25,7 @@ export interface BuildMonthlyReportResult {
   unitCount: number;
 }
 
-export async function insertMonthlyReport(
+async function insertMonthlyReport(
   client: PoolClient,
   params: {
     month: string;
@@ -96,7 +96,7 @@ export async function insertMonthlyReport(
   return reportRes.rows[0]!.id;
 }
 
-export async function insertUnitReports(
+async function insertUnitReports(
   client: PoolClient,
   reportId: string,
   month: string,
@@ -149,7 +149,7 @@ export async function insertUnitReports(
   }
 }
 
-export async function insertReportTrips(
+async function insertReportTrips(
   client: PoolClient,
   reportId: string,
   month: string,
@@ -209,7 +209,7 @@ export async function insertReportTrips(
   }
 }
 
-export async function insertIncompleteSegments(
+async function insertIncompleteSegments(
   client: PoolClient,
   reportId: string,
   month: string,
@@ -247,4 +247,40 @@ export async function insertIncompleteSegments(
       ],
     );
   }
+}
+
+export async function persistMonthlyReport(
+  client: PoolClient,
+  params: {
+    month: string;
+    now: Date;
+    timezone: string;
+    closeReason: MonthlyCloseReason;
+    settings: MonthlySettings;
+    empty: boolean;
+    sourceSnapshot: Record<string, unknown>;
+    coverage: MonthlyCoverage;
+    fleetContext: MonthlyFleetContext;
+    fleetMetrics: Record<string, unknown>;
+    unitTrackerCoverage: MonthlyUnitTrackerCoverage;
+    outOfPeriod: { count: number; trips: NonComparableTripRow[] };
+    unitAggregates: readonly UnitAggregateBundle[];
+    unitSummaryById: ReadonlyMap<string, MonthlyUnitSummary>;
+    preparedInPeriod: readonly PreparedTrip[];
+    preparedOutOfPeriod: readonly PreparedTrip[];
+    incompleteSegments: readonly IncompleteSegmentRow[];
+  },
+): Promise<string> {
+  const reportId = await insertMonthlyReport(client, params);
+  await insertUnitReports(
+    client,
+    reportId,
+    params.month,
+    params.unitAggregates,
+    params.unitSummaryById,
+  );
+  const allPrepared = [...params.preparedInPeriod, ...params.preparedOutOfPeriod];
+  await insertReportTrips(client, reportId, params.month, allPrepared);
+  await insertIncompleteSegments(client, reportId, params.month, params.incompleteSegments);
+  return reportId;
 }

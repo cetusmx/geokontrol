@@ -1,7 +1,7 @@
 import { Link } from 'react-router-dom';
 import type { QuarterlyDecisionsResponse } from '@geokontrol/core';
 import { formatDateTime } from '../../format.js';
-import { Pill } from '../components.js';
+import { Pill } from '../ui-primitives.js';
 import {
   decisionStateLabel,
   decisionStateVariant,
@@ -111,7 +111,7 @@ export function QuarterlyGroups({
 }) {
   return (
     <>
-      {            grouped.map(([period, groupDecisions]) => (
+      {grouped.map(([period, groupDecisions]) => (
               <section
                 key={period}
                 data-testid={`quarterly-group-${period}`}

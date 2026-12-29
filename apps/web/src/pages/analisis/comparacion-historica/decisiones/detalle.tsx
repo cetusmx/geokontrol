@@ -1,6 +1,6 @@
 import type { DecisionDetail } from '@geokontrol/core';
 import { formatDateTime } from '../../format.js';
-import { Pill } from '../components.js';
+import { Pill } from '../ui-primitives.js';
 import {
   decisionStateLabel,
   decisionStateVariant,
@@ -15,7 +15,6 @@ import {
 import { DrawerPublishConfirm, ImmutableNotice } from './publicacion.js';
 
 export function DecisionDetailDrawer({
-  decisionParam,
   detailLoading,
   detailError,
   detail,
@@ -29,7 +28,6 @@ export function DecisionDetailDrawer({
   publishFromDrawer,
   selectDecision,
 }: {
-  decisionParam: string;
   detailLoading: boolean;
   detailError: string | null;
   detail: DecisionDetail | null;
@@ -40,7 +38,7 @@ export function DecisionDetailDrawer({
   openEditForm: (id: string) => void;
   openCorrectionForm: (id: string) => void;
   setDetailConfirmPublish: (value: boolean) => void;
-  publishFromDrawer: (id: string) => unknown;
+  publishFromDrawer: (id: string) => Promise<void>;
   selectDecision: (id: string) => void;
 }) {
   return (

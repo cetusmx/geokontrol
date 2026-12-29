@@ -1,11 +1,7 @@
 import { roundSignedMinutes, type MonthlyReason, type MonthlyUnitComparabilityState } from '@geokontrol/core';
 import { roundSignedValue } from './decimal.js';
-import {
-  metricBlocksComparable,
-  withStateReason,
-  type AggregateTripInput,
-  type ExpectedTimeBlockBare,
-} from './types.js';
+import { metricBlocksComparable, withStateReason } from './state-reasons.js';
+import type { AggregateTripInput, ExpectedTimeBlockBare } from './types.js';
 
 export function hasCompleteExpectedTime(trip: AggregateTripInput): boolean {
   const expectedTime = trip.metrics.expectedTime;

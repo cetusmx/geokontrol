@@ -1,11 +1,7 @@
 import { roundSignedMinutes, type MonthlyReason, type MonthlyUnitComparabilityState } from '@geokontrol/core';
 import { roundSignedValue } from './decimal.js';
-import {
-  metricBlocksComparable,
-  withStateReason,
-  type AggregateTripInput,
-  type DeviationBlockBare,
-} from './types.js';
+import { metricBlocksComparable, withStateReason } from './state-reasons.js';
+import type { AggregateTripInput, DeviationBlockBare } from './types.js';
 
 export function hasCompleteDeviation(trip: AggregateTripInput): boolean {
   const corridor = trip.metrics.corridor;

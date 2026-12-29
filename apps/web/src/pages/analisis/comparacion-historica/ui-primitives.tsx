@@ -58,6 +58,9 @@ export function stateVariant(state: MonthlyUnitComparabilityState): PillVariant 
 export function UnitStatePills({ state }: { state: MonthlyUnitComparabilityState }) {
   return <Pill variant={stateVariant(state)}>{stateLabel(state)}</Pill>;
 }
+export function loadOnlyArrivalText(count: number): string {
+  return `${count} ${count === 1 ? 'viaje' : 'viajes'} de solo carga sin arribo`;
+}
 function ComparisonValue({
   status,
   reason,

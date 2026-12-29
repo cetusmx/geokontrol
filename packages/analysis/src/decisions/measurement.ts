@@ -8,7 +8,7 @@ import {
   type MonthlyUnitComparabilityState,
 } from '@geokontrol/core';
 import { l100kmToKmPerL } from '@geokontrol/fuel';
-import { formatPlainDecimal } from '../monthly/aggregate.js';
+import { formatPlainDecimal } from '../monthly/decimal.js';
 import type {
   DecisionFleetSnapshot,
   DecisionPeriodSnapshot,

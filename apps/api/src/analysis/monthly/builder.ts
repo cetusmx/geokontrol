@@ -24,10 +24,7 @@ import {
   reportExistsForMonth,
 } from './builder-source.js';
 import {
-  insertIncompleteSegments,
-  insertMonthlyReport,
-  insertReportTrips,
-  insertUnitReports,
+  persistMonthlyReport,
   type BuildMonthlyReportResult,
 } from './builder-persist.js';
 import type { MonthlySettings } from './monthly-period.js';
@@ -117,7 +114,7 @@ export async function buildMonthlyReport(
     unitCount: units.length,
     incompleteSegmentCount: incompleteSegments.length,
   };
-  const reportId = await insertMonthlyReport(client, {
+  const reportId = await persistMonthlyReport(client, {
     month,
     now,
     timezone,
@@ -130,10 +127,11 @@ export async function buildMonthlyReport(
     fleetMetrics: fleet.fleetMetrics,
     unitTrackerCoverage,
     outOfPeriod,
+    unitAggregates,
+    unitSummaryById,
+    preparedInPeriod,
+    preparedOutOfPeriod,
+    incompleteSegments,
   });
-  await insertUnitReports(client, reportId, month, unitAggregates, unitSummaryById);
-  const allPrepared = [...preparedInPeriod, ...preparedOutOfPeriod];
-  await insertReportTrips(client, reportId, month, allPrepared);
-  await insertIncompleteSegments(client, reportId, month, incompleteSegments);
   return { reportId, empty, unitCount: units.length };
 }

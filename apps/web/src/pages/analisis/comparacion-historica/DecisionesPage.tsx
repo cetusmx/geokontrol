@@ -635,7 +635,6 @@ export function ComparacionHistoricaDecisionesPage() {
 
       {decisionParam ? (
         <DecisionDetailDrawer
-          decisionParam={decisionParam}
           detailLoading={detailLoading}
           detailError={detailError}
           detail={detail}
