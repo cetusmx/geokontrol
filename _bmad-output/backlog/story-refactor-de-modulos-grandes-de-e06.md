@@ -2,6 +2,7 @@
 type: story
 title: "Refactor de módulos grandes de E06 por responsabilidad"
 refined: true
+status: built
 hitl: false
 risk: medium
 okrs: []
