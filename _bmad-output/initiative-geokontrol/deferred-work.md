@@ -506,12 +506,14 @@
 - source_plan: `_bmad-output/initiative-geokontrol/tickets/epic-entrega-firmada/tickets/story-cola-offline-gps-de-respaldo-y-sincronizacion-plan.md`
   summary: Añadir en una iteración posterior una prueba de montaje de `MobileApp` que ejercite con temporizador simulado el reintento automático con backoff y la activación/detención del controlador GPS al cambiar `tripState`; hoy se cubren por lógica pura/controlador y pruebas de `syncDeliveryQueue`, sin montar la pantalla completa.
   evidence: La lógica de backoff (`nextSyncBackoffDelayMs`), el controlador `GpsCaptureController` y la sincronización iterativa están cubiertos por pruebas unitarias y de componentes; el cableado de efectos de `MobileApp` con proveedor GPS inyectado no tiene aún prueba de montaje interactiva.
-  follow_up: 2026-12-25 — pendiente en `story-humo-android-real-y-montaje-movil-de-e03.md`.
+  follow_up: 2026-12-25 - pendiente en `story-humo-android-real-y-montaje-movil-de-e03.md`.
+  resolved: 2026-12-29 - cubierto por `apps/mobile/test/story-humo-montaje-movil.test.tsx` con montaje de `MobileApp`, temporizador simulado y proveedor GPS inyectado (backoff 15/30/60/300 s y activación/detención del GPS al cambiar `tripState`); el humo en dispositivo Android real sigue pendiente de Operación/QA.
 
 - source_plan: `_bmad-output/initiative-geokontrol/tickets/epic-entrega-firmada/tickets/story-cola-offline-gps-de-respaldo-y-sincronizacion-plan.md`
   summary: Persistir de forma autónoma los fixes GPS en la tarea headless de TaskManager (`geokontrol-gps-backup`) cuando Android recrea el proceso y el listener en memoria aún no está registrado; hoy el controlador detiene servicios huérfanos y reporta errores de tarea, pero un fix recibido antes de montar la app se ignora.
   evidence: Hallazgo adversarial de la revisión E03-S3 2026-12-25 (`apps/mobile/src/location/gpsTask.ts`); resolverlo exige abrir SQLite/SecureStore dentro del ejecutor de la tarea o persistir un buffer durable de fixes, lo que conviene validar con la prueba de humo en dispositivo Android real ya diferida.
-  follow_up: 2026-12-25 — pendiente en `story-humo-android-real-y-montaje-movil-de-e03.md`.
+  follow_up: 2026-12-25 - pendiente en `story-humo-android-real-y-montaje-movil-de-e03.md`.
+  resolved: 2026-12-29 - `gpsTask.ts` persiste `locations` sin listener en la tabla local durable `gps_fix_buffer` (migración SQLite `PRAGMA user_version` v5) y `MobileApp` la vuelca sin duplicados a `queue_items` al abrir; cubierto por `apps/mobile/test/headless-gps-task.test.tsx` con almacenamiento simulado. La validación en proceso Android real sigue en el checklist de humo del ticket.
 
 - source_plan: `_bmad-output/initiative-geokontrol/tickets/epic-entrega-firmada/tickets/story-mostrador-uj-1a-y-consulta-de-evidencia-plan.md`
   summary: Agrupar «Pedidos cubiertos» por parada en /entregas/mostrador; el contrato v1.1.0 de CounterEligibleTrip.orders no incluye parada ni secuencia, por lo que la UI lista los pedidos con folio y estado actual.
@@ -567,7 +569,8 @@
 - source_plan: `_bmad-output/initiative-geokontrol/tickets/epic-entrega-firmada/tickets/story-cierre-sugerido-del-operador-y-correccion-de-tripulacion-ya-ocurrida-plan.md`
   summary: Añadir una prueba de montaje de `MobileApp` que ejercite el flujo completo de cierre sugerido (guardar en cola, refrescar contadores, sincronizar y mostrar el resultado terminal desde `local_meta` en hoja y cola).
   evidence: Hoy se prueban por separado `enqueueCloseSignalLocally`, `syncDeliveryQueue`, `CloseSignalPanel` y `RouteSheetScreen`; el cableado de estado de `MobileApp` con `refreshLocal`/`runSync` no tiene montaje interactivo, igual que el montaje general ya diferido para E03-S3.
-  follow_up: 2026-12-25 — pendiente en `story-humo-android-real-y-montaje-movil-de-e03.md`.
+  follow_up: 2026-12-25 - pendiente en `story-humo-android-real-y-montaje-movil-de-e03.md`.
+  resolved: 2026-12-29 - cubierto por `apps/mobile/test/story-humo-montaje-movil.test.tsx` con montaje de `MobileApp` en línea y sin red hasta el resultado terminal `aceptada`/`no_procede` en hoja y cola, sin cerrar el viaje; el humo en dispositivo Android real sigue pendiente de Operación/QA.
 
 - source_plan: `_bmad-output/initiative-geokontrol/tickets/epic-entrega-firmada/tickets/story-cierre-sugerido-del-operador-y-correccion-de-tripulacion-ya-ocurrida-plan.md`
   summary: Definir con producto una salida para una señal de cierre sugerido con error permanente (`CLOSE_SIGNAL_TIME_IN_FUTURE`, `SYNC_ITEM_ID_CONFLICT` o payload local inválido) que hoy se conserva en cola y solo ofrece `Reintentar` con el mismo id/hora, sin forma contractual de reemplazarla sin descarte del supervisor.

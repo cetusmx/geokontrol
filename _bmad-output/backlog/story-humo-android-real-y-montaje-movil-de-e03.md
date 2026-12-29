@@ -2,6 +2,7 @@
 type: story
 title: "Humo en Android real y montaje móvil de E03"
 refined: true
+status: built
 hitl: true
 risk: high
 okrs: []
@@ -75,3 +76,27 @@ Verify: el checklist en Android real pasa completo y las pruebas de montaje y pe
 - `hitl: true`: Operación/QA ejecuta el humo en un teléfono Android real antes de distribuir la app; el resto del ticket es automatizable.
 - Pendiente operativo declarado en la aceptación `accepted-with-open-items` de E03; no bloquea el código ya construido, sí la aceptación operativa para distribuir.
 - La persistencia headless debe validarse primero en el humo real; si el buffer durable exige cambiar el contrato móvil, registrar la decisión antes de implementarlo.
+- Decision: 2026-12-29 - parte automatizable construida; estado `built` (no `done`) sobre `08fa4c74eb96a21bfd2dbbf46bab6b979fd9b7d4`. REQ-08 y REQ-09 quedan cubiertos por montajes de `MobileApp` con temporizador simulado, proveedor GPS inyectado y SQLite local (`apps/mobile/test/story-humo-montaje-movil.test.tsx`): backoff automático 15/30/60/300 s, activación/detención del GPS al cambiar el estado del viaje y cierre sugerido en línea y sin red hasta resultado terminal en hoja y cola sin cerrar el viaje ni escribir columnas de cierre. REQ-10 queda cubierto por la tabla local `gps_fix_buffer` (migración `PRAGMA user_version` v5 que conserva colas, auditoría e historial), persistencia de `locations` en la tarea headless sin listener y vaciado idempotente a `queue_items` al abrir la app (`apps/mobile/test/headless-gps-task.test.tsx`). No se tocó `infra/migrations/` PostgreSQL, el contrato móvil v1.3.0, DTOs, rutas, versiones de app ni E02/E04/E05/E06/E07/E08/E09 ni la compuerta FMC130/E08. REQ-01..REQ-07 y REQ-11 NO se marcan cumplidos: el humo en Android real sigue pendiente de Operación/QA (`hitl: true`).
+
+## Evidencia del humo en Android real (pendiente de Operación/QA)
+
+> No ejecutado en esta construcción. Completar en un teléfono Android real antes de distribuir la app; no marcar casillas sin evidencia adjunta.
+
+- Responsable: ____________________  Fecha: __________  Hora local: __________
+- Dispositivo/modelo: ____________________  Android: __________
+- App `versionName`: __________  `versionCode`: __________  APK/build: ____________________
+- Evidencia (carpeta, fotos, logs o enlace): ________________________________________
+
+| Caso / REQ | Checklist observable | Resultado (pasa/falla) | Evidencia |
+| --- | --- | --- | --- |
+| REQ-01 | Viaje `en_curso`: servicio de ubicación en primer plano con notificación visible | [ ] | |
+| REQ-02 | Cadencia 60 s en movimiento y 300 s detenida con pantalla bloqueada | [ ] | |
+| REQ-03 | Permiso denegado/revocado: aviso con acceso a ajustes y reanudación al concederlo | [ ] | |
+| REQ-04 | Viaje cerrado/cancelado o teléfono revocado: captura GPS detenida | [ ] | |
+| REQ-05 | Modo avión: eventos, puntos y cierre sugerido encolados; al volver la red sincronizados sin duplicados | [ ] | |
+| REQ-06 | Cierre sugerido en línea y sin red: confirmación/encolado, resultado visible sin cerrar el viaje | [ ] | |
+| REQ-07 | Respuesta `426 APP_UPDATE_REQUIRED`: cola y hoja conservadas y aviso de actualización visible | [ ] | |
+| REQ-10 | Recreación del proceso Android: la tarea `geokontrol-gps-backup` conserva el fix y la app lo sincroniza al abrir sin duplicados | [ ] | |
+| REQ-11 | Registro completo por dispositivo, versión, fecha, resultado y evidencia por caso | [ ] | |
+
+- Firma QA/Operación: ____________________  Conclusión: ____________________

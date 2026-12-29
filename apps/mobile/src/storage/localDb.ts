@@ -12,7 +12,7 @@ import {
 } from '@geokontrol/core';
 import type { SqliteAdapter } from './sqliteAdapter';
 
-export const LOCAL_SCHEMA_VERSION = 4;
+export const LOCAL_SCHEMA_VERSION = 5;
 
 const LOCAL_MIGRATION_V4_SQL = `
 CREATE TABLE IF NOT EXISTS synced_delivery_events (
@@ -27,6 +27,21 @@ CREATE TABLE IF NOT EXISTS synced_delivery_events (
 );
 CREATE INDEX IF NOT EXISTS synced_delivery_events_order_idx
   ON synced_delivery_events (order_id, synced_at);
+`;
+
+const LOCAL_MIGRATION_V5_SQL = `
+CREATE TABLE IF NOT EXISTS gps_fix_buffer (
+  id TEXT PRIMARY KEY,
+  fix_key TEXT NOT NULL UNIQUE,
+  trip_id TEXT,
+  unit_id TEXT,
+  captured_at TEXT NOT NULL,
+  received_at TEXT NOT NULL,
+  payload_json TEXT NOT NULL,
+  flushed_at TEXT
+);
+CREATE INDEX IF NOT EXISTS gps_fix_buffer_captured_idx
+  ON gps_fix_buffer (flushed_at, captured_at ASC, id ASC);
 `;
 
 export const LOCAL_SCHEMA_SQL = `
@@ -170,6 +185,16 @@ export interface SyncedDeliveryEventRow {
   syncedAt: string;
 }
 
+export interface BufferedGpsFixRow {
+  id: string;
+  fixKey: string;
+  tripId: string | null;
+  unitId: string | null;
+  capturedAt: string;
+  receivedAt: string;
+  payloadJson: string;
+}
+
 export interface QueueCounts {
   total: number;
   pending: number;
@@ -288,9 +313,10 @@ export class LocalQueueDb {
       `PRAGMA user_version`,
     );
     const currentVersion = Number(versionRow?.user_version ?? 0);
-    // DDL idempotente: garantiza la tabla aunque la versión ya sea >= 4 pero
-    // falte por una restauración/interrupción previa.
+    // DDL idempotente: garantiza las tablas aunque la versión ya sea la actual
+    // pero falte alguna por una restauración/interrupción previa.
     await this.adapter.execAsync(LOCAL_MIGRATION_V4_SQL);
+    await this.adapter.execAsync(LOCAL_MIGRATION_V5_SQL);
     if (currentVersion < LOCAL_SCHEMA_VERSION) {
       await this.adapter.execAsync(`PRAGMA user_version = ${LOCAL_SCHEMA_VERSION}`);
     }
@@ -381,6 +407,143 @@ export class LocalQueueDb {
           storage: await this.getStorageUsage(),
         };
       }
+      throw error;
+    }
+  }
+
+  /**
+   * Guarda un fix GPS crudo en el buffer durable de la tarea headless.
+   * Deduplica por `fixKey` (mismo fix entregado dos veces por TaskManager) y no
+   * aplica el umbral de bloqueo de la cola interactiva: el fix ya fue recibido
+   * y no se descarta en silencio. Ante `SQLITE_FULL` devuelve `saved=false`.
+   */
+  async saveBufferedGpsFix(input: {
+    id: string;
+    fixKey: string;
+    tripId?: string | null;
+    unitId?: string | null;
+    capturedAt: string;
+    receivedAt: string;
+    payloadJson: string;
+  }): Promise<{ saved: boolean; duplicate: boolean }> {
+    await this.ensureInitialized();
+    try {
+      const receivedMs = new Date(input.receivedAt).getTime();
+      if (Number.isFinite(receivedMs)) {
+        // Conserva una ventana de claves ya vaciadas para deduplicar
+        // reentregas tardías de TaskManager sin crecer sin límite.
+        const cutoff = new Date(receivedMs - 7 * 24 * 60 * 60 * 1000).toISOString();
+        await this.adapter.runAsync(
+          `DELETE FROM gps_fix_buffer
+            WHERE flushed_at IS NOT NULL AND flushed_at < ?`,
+          [cutoff],
+        );
+      }
+      const result = await this.adapter.runAsync(
+        `INSERT OR IGNORE INTO gps_fix_buffer (
+           id, fix_key, trip_id, unit_id, captured_at, received_at, payload_json, flushed_at
+         ) VALUES (?, ?, ?, ?, ?, ?, ?, NULL)`,
+        [
+          input.id,
+          input.fixKey,
+          input.tripId ?? null,
+          input.unitId ?? null,
+          input.capturedAt,
+          input.receivedAt,
+          input.payloadJson,
+        ],
+      );
+      const changes = Number(result.changes ?? 0);
+      return { saved: changes > 0, duplicate: changes === 0 };
+    } catch (error) {
+      if (isSqliteFullError(error)) {
+        return { saved: false, duplicate: false };
+      }
+      throw error;
+    }
+  }
+
+  async listBufferedGpsFixes(): Promise<BufferedGpsFixRow[]> {
+    await this.ensureInitialized();
+    const rows = await this.adapter.getAllAsync<{
+      id: string;
+      fix_key: string;
+      trip_id: string | null;
+      unit_id: string | null;
+      captured_at: string;
+      received_at: string;
+      payload_json: string;
+    }>(
+      `SELECT id, fix_key, trip_id, unit_id, captured_at, received_at, payload_json
+         FROM gps_fix_buffer
+        WHERE flushed_at IS NULL
+        ORDER BY captured_at ASC, id ASC`,
+    );
+    return rows.map((row) => ({
+      id: row.id,
+      fixKey: row.fix_key,
+      tripId: row.trip_id,
+      unitId: row.unit_id,
+      capturedAt: row.captured_at,
+      receivedAt: row.received_at,
+      payloadJson: row.payload_json,
+    }));
+  }
+
+  /**
+   * Mueve una fila del buffer headless a `queue_items` en una transacción.
+   * Si el id ya existe en cola (por un vaciado previo interrumpido) solo retira
+   * la fila del buffer; ante `SQLITE_FULL` conserva ambas para el siguiente
+   * arranque. No rebasa el umbral de bloqueo interactivo porque el fix ya está
+   * persistido y no se debe perder.
+   */
+  async restoreBufferedGpsFixToQueue(input: {
+    bufferId: string;
+    itemId: string;
+    tripId: string;
+    unitId: string;
+    payloadJson: string;
+    capturedAt: string;
+    flushedAt: string;
+  }): Promise<'restored' | 'duplicate' | 'full'> {
+    await this.ensureInitialized();
+    await this.adapter.execAsync('BEGIN IMMEDIATE');
+    try {
+      const existing = await this.adapter.getFirstAsync<{ id: string }>(
+        `SELECT id FROM queue_items WHERE id = ?`,
+        [input.itemId],
+      );
+      if (!existing) {
+        try {
+          await this.adapter.runAsync(
+            `INSERT INTO queue_items (
+               id, kind, trip_id, unit_id, payload_json, status,
+               error_code, error_message, attempts, captured_at, last_attempt_at
+             ) VALUES (?, 'gps_point', ?, ?, ?, 'pendiente', NULL, NULL, 0, ?, NULL)`,
+            [
+              input.itemId,
+              input.tripId,
+              input.unitId,
+              input.payloadJson,
+              input.capturedAt,
+            ],
+          );
+        } catch (error) {
+          if (isSqliteFullError(error)) {
+            await this.adapter.execAsync('ROLLBACK').catch(() => undefined);
+            return 'full';
+          }
+          throw error;
+        }
+      }
+      await this.adapter.runAsync(
+        `UPDATE gps_fix_buffer SET flushed_at = ? WHERE id = ? AND flushed_at IS NULL`,
+        [input.flushedAt, input.bufferId],
+      );
+      await this.adapter.execAsync('COMMIT');
+      return existing ? 'duplicate' : 'restored';
+    } catch (error) {
+      await this.adapter.execAsync('ROLLBACK').catch(() => undefined);
       throw error;
     }
   }
@@ -632,6 +795,12 @@ export class LocalQueueDb {
       for (const row of rows) {
         usedBytes += utf8Length(String(row.blob ?? ''));
       }
+    }
+    const bufferedRows = await this.adapter.getAllAsync<{ blob: string | null }>(
+      `SELECT payload_json AS blob FROM gps_fix_buffer WHERE flushed_at IS NULL`,
+    );
+    for (const row of bufferedRows) {
+      usedBytes += utf8Length(String(row.blob ?? ''));
     }
     const overheadRow = await this.adapter.getFirstAsync<{ total: string | null }>(
       `SELECT CAST(COALESCE(sum(CAST(value AS INTEGER)), 0) AS TEXT) AS total

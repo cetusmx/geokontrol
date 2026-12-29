@@ -31,6 +31,7 @@ import {
   enqueueCloseSignalLocally,
   loadCloseSignalResult,
 } from '../logic/closeSignal';
+import { flushBufferedGpsFixesToQueue } from '../logic/gpsBuffer';
 import { PairingScreen } from './PairingScreen';
 import {
   MobileBootError,
@@ -59,6 +60,14 @@ import {
 import { useMobileGps } from './mobile-app/useMobileGps';
 
 export type { MobileAppProps };
+
+async function drainBufferedGpsFixes(database: LocalQueueDb): Promise<void> {
+  try {
+    await flushBufferedGpsFixesToQueue(database);
+  } catch {
+    // El buffer durable se conserva si el vaciado falla; no bloquea el arranque.
+  }
+}
 
 export function MobileApp({
   api: apiProp,
@@ -322,9 +331,13 @@ export function MobileApp({
     if (!ready || !db || wasOnline || !online) return;
     void (async () => {
       const result = await refreshFromServer(db, secureStore, true);
-      if (result.routeSheet) await runSync(db);
+      if (result.routeSheet) {
+        await drainBufferedGpsFixes(db);
+        await refreshLocal(db, result.routeSheet.trip.id);
+        await runSync(db);
+      }
     })();
-  }, [online, ready, db, secureStore, refreshFromServer, runSync]);
+  }, [online, ready, db, secureStore, refreshFromServer, refreshLocal, runSync]);
 
   useEffect(() => {
     let active = true;
@@ -332,6 +345,7 @@ export function MobileApp({
       try {
         const database = dbProp ?? new LocalQueueDb(await createExpoSqliteAdapter());
         await database.initialize();
+        await drainBufferedGpsFixes(database);
         if (!active) return;
         setDb(database);
         await refreshLocal(database);
@@ -351,6 +365,11 @@ export function MobileApp({
         }
         const result = await refreshFromServer(database, secureStore, onlineProp ?? online);
         if (!active) return;
+        await drainBufferedGpsFixes(database);
+        if (!active) return;
+        if (result.routeSheet) {
+          await refreshLocal(database, result.routeSheet.trip.id);
+        }
         if (!result.routeSheet && !result.revoked && !result.noTrip) {
           setScreen('offline-empty');
         } else if (result.routeSheet && (onlineProp ?? online)) {
@@ -390,6 +409,7 @@ export function MobileApp({
         code,
       );
       setHasCredential(true);
+      await drainBufferedGpsFixes(db);
       await refreshLocal(db, result.routeSheet.trip.id);
       setOutcome({
         routeSheet: result.routeSheet,

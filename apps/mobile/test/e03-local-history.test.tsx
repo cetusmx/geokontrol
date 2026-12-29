@@ -262,7 +262,7 @@ describe('E03-S2 local history of synced delivery orders (REQ-06)', () => {
     });
   });
 
-  it('migrates user_version from v3 to v4 preserving existing queue items', async () => {
+  it('migrates user_version from v3 to the current schema preserving existing queue items', async () => {
     const database = new DatabaseSync(':memory:');
     const adapter = createNodeSqliteAdapter(database);
     const initial = new LocalQueueDb(adapter);
@@ -283,7 +283,7 @@ describe('E03-S2 local history of synced delivery orders (REQ-06)', () => {
     const versionRow = await adapter.getFirstAsync<{ user_version: number }>(
       `PRAGMA user_version`,
     );
-    expect(Number(versionRow?.user_version)).toBe(4);
+    expect(Number(versionRow?.user_version)).toBe(5);
     expect(await migrated.listQueueItems()).toHaveLength(1);
     expect(await migrated.listSyncedDeliveryEvents()).toEqual([]);
   });
