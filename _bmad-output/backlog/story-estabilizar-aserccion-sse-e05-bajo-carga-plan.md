@@ -3,7 +3,7 @@ title: 'Estabilizar la aserción SSE de E05 bajo carga y la suite de integració
 type: bugfix
 ticket: story-estabilizar-aserccion-sse-e05-bajo-carga
 created: '2026-12-28'
-status: built
+status: done
 baseline_revision: 'f71ff145d33f38f2a7b9e4416c6cd587d6f05e8a'
 route: full
 route_source: auto
@@ -113,3 +113,4 @@ context:
 - `pnpm --filter @geokontrol/api test apps/api/test/sse-reader.test.ts` — expected: unitarios SSE en verde.
 - `pnpm --filter @geokontrol/core test && pnpm --filter @geokontrol/telemetry test && pnpm --filter @geokontrol/analysis test && pnpm --filter @geokontrol/fuel test && pnpm --filter @geokontrol/worker test && pnpm --filter @geokontrol/web test && pnpm --filter @geokontrol/mobile test` — expected: suites unitarias en verde.
 - `docker run -d --rm --name gktest-pg -e POSTGRES_USER=geokontrol -e POSTGRES_PASSWORD=change_me_local_dev_password -e POSTGRES_DB=gktest -p 55432:5432 postgres:18-alpine` y dos o más corridas de `$env:TEST_DATABASE_URL='postgres://geokontrol:change_me_local_dev_password@localhost:55432/gktest?sslmode=disable'; pnpm --filter @geokontrol/api test` — expected: todas las pruebas de API en verde, ciclo de 42 migraciones dentro de 30 s; retirar el contenedor al terminar.
+- Verificación de cierre 2026-12-28 19:23-19:43 (America/Mexico_City): typecheck/build OK; core 68/68, telemetry 205/205, analysis 59/59, fuel 18/18, worker 122/122, mobile 67/67, web 376/376; API sin PostgreSQL 320/320 unitarias; API completa 61/61 archivos y 604/604 pruebas con PostgreSQL 18 desechable NUEVO en 55432 y ciclo de 42 migraciones. Ticket cerrado en done.

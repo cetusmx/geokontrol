@@ -54,3 +54,4 @@ Verify: la suite completa de API pasa repetidamente bajo carga sin el fallo tran
 
 - Owner: QA/dev api.
 - Acción de seguimiento no bloqueante de la retrospectiva E06; no cambia el comportamiento de producción.
+- Decision: 2026-12-28 - cerrado en `done` sobre `ba77b5c`. Verificación de esta corrida (19:23-19:43 locales): `pnpm -r typecheck` limpio, `pnpm build` OK, suites unitarias verdes (`core` 68/68, `telemetry` 205/205, `analysis` 59/59, `fuel` 18/18, `worker` 122/122, `mobile` 67/67, `web` 376/376; API sin PostgreSQL 320 unitarias y 284 integración omitidas) y suite completa de API 61/61 archivos y 604/604 pruebas contra PostgreSQL 18 desechable NUEVO en el puerto 55432 con ciclo de 42 migraciones. Se revisaron lector SSE determinista, limpieza de streams, `seedAlert` atómico, diagnóstico de `prepareDatabase` y `hookTimeout` 30 s; sin cambios a producción, contrato SSE, orden de eventos, tablas ni migraciones.
