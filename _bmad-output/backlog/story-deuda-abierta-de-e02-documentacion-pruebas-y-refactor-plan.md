@@ -28,6 +28,8 @@ context:
   - '_bmad-output/initiative-geokontrol/tickets/epic-agrupacion-y-asignacion/tickets/story-tripulacion-disponibilidad-y-publicacion.md'
   - '_bmad-output/initiative-geokontrol/tickets/epic-agrupacion-y-asignacion/tickets/story-paradas-especiales-carga-comida-y-almacen.md'
   - '_bmad-output/initiative-geokontrol/tickets/epic-seguimiento-en-vivo/arch-epic-seguimiento-en-vivo/contract.yaml'
+  - '_bmad-output/initiative-geokontrol/tickets/epic-agrupacion-y-asignacion/ux-epic-agrupacion-y-asignacion/ux-epic-agrupacion-y-asignacion.md'
+  - '_bmad-output/initiative-geokontrol/deferred-work.md'
   - 'docs/decisions/adr-arranque-por-telemetria-sin-autor.md'
 ---
 
@@ -65,7 +67,7 @@ context:
 
 Ruta oneshot: cambio exclusivamente documental y mecánico (Markdown, sin código ni contrato).
 
-- Editados `EXPERIENCE.md` de E02, `ux-epic-agrupacion-y-asignacion.md`, los planes 2.1..2.5, la retrospectiva E02, la arquitectura E02 y `adr-arranque-por-telemetria-sin-autor.md`; ticket y plan en `built` (no `done`).
+- Editados `EXPERIENCE.md` de E02, `ux-epic-agrupacion-y-asignacion.md`, los planes 2.1..2.5, la retrospectiva E02, la arquitectura E02, `adr-arranque-por-telemetria-sin-autor.md` y el registro `deferred-work.md`; el ticket y este plan quedan en `built` (no `done`).
 - `tickets.py trace epic-agrupacion-y-asignacion` quedó `clean: true`, 54/54 requisitos, `missing_context: []`; planes 2.3/2.4 ya declaran `despacho-supervisor.html` y `despacho-lofi.html`.
 - Verificación documental: `EXPERIENCE.md` sin `Nuevo viaje`, con `Registrar salida` como cuarta acción; docs E02 sin `v1.1.0` vigente; contrato `v1.2.0`/arquitectura `v1.3.0` y `INV-19`/extensión E03 conservados; `git diff --name-only` solo `.md`.
 - La revisión `quick` detectó la UX hermana y la retrospectiva con frases obsoletas; se corrigieron. La proyección HTML de arquitectura queda fuera por restricción de diff solo Markdown y se registra en `deferred-work.md`.
@@ -80,7 +82,9 @@ Quick lens (`quick`), pass 1, 2026-12-28. Sin loopback: hallazgos documentales c
 | Retrospectiva con frases obsoletas sobre contexto incompleto, enmiendas UX, acción 2/4/6 y veredicto | medium | patch | Confirmado en `epic-agrupacion-y-asignacion-retrospective.md:23,46,94,98,114`. Corregido: notas de resolución por ticket A/E05 y acción 4 parcial (aviso local sigue en ticket B). |
 | Frontmatter `updated` de arquitectura seguía en 2026-12-26 | low | patch | Confirmado en `arch-epic-agrupacion-y-asignacion.md:9`. Actualizado a `2026-12-28`. |
 | Proyección HTML de arquitectura sigue en `v1.2.0 / contract v1.1.0` y sin `arranque_sin_telemetria` | low | defer | Confirmado en `arch-epic-agrupacion-y-asignacion.html:295,1214,1284`; proyección previa al cambio. Fuera del diff solo Markdown de este ticket; entrada añadida a `deferred-work.md`. |
-| Mockups aprobados aún muestran `+ Nuevo viaje` | false (fuera de alcance) | - | `despacho-supervisor.html` y `despacho-lofi.html` son prototipos visuales aprobados; `EXPERIENCE.md` es la referencia de comportamiento y el ticket pide alinearlo a él, no redibujar mockups. |
+| Mockups aprobados aún muestran `+ Nuevo viaje` | low | defer | `despacho-supervisor.html` y `despacho-lofi.html` son prototipos visuales aprobados; `EXPERIENCE.md` §Visual References declara la enmienda de la 2.5 y prevalece el contrato de experiencia. Redibujo diferido con entrada propia en `deferred-work.md`. |
+
+**Parches de `bmad-review` (2026-12-29):** se corrigieron contradicciones documentales detectadas por las lentes adversarial, edge-case-hunter, structure y prose: estado del contrato en la retrospectiva (ítem 1 reflejado en `v1.2.0`), fechas de resolución de `INV-3` y de los registros de verificación, ventana de 30 minutos de la resolución automática y nota opcional, acciones E05 del drawer y etiquetas `＋`, `updated` de la UX hermana, separación de la actualización del ADR, nota de mockups superados y `follow_up` en `deferred-work.md`.
 
 ## Verification
 

@@ -6,7 +6,7 @@ version: 1.1.0
 category: ux-product
 status: final
 created: "2026-12-09"
-updated: "2026-12-09"
+updated: "2026-12-28"
 sources:
   - "_bmad-output/initiative-geokontrol/tickets/epic-agrupacion-y-asignacion/epic-agrupacion-y-asignacion.md"
   - "_bmad-output/initiative-geokontrol/tickets/epic-agrupacion-y-asignacion/prd-epic-agrupacion-y-asignacion/prd-epic-agrupacion-y-asignacion.md"
@@ -52,7 +52,7 @@ Superficies definidas en [EXPERIENCE.md#information-architecture](EXPERIENCE.md#
 |---|---|---|---|
 | **Despacho: Envíos** (`/despacho`, pestaña 1) | Inicio de `supervisor` | Listado por punto con atrasados plegados, sugerencia de 30 m, vínculo de entrega conjunta y ruta del envío seleccionado | `E02-REQ-01`..`08` |
 | **Despacho: Viajes** (pestaña 2) | Pestaña del panel izquierdo | Viajes del día con `detail-drawer`: editar paradas, registrar salida, corregir tripulación, anular, atender cancelaciones | `E02-REQ-23`..`30`, `E02-REQ-43`..`46` |
-| **Armado de viaje** | `Armar viaje` sobre un envío, o `+ Viaje solo de carga` en `Envíos` | Modo sobre el panel `40%`: pivote, secuencia con horas, tripulación compacta, totales | `E02-REQ-09`..`22`, `E02-REQ-31`..`42` |
+| **Armado de viaje** | `Armar viaje` sobre un envío, o `＋ Viaje solo de carga` en `Envíos` | Modo sobre el panel `40%`: pivote, secuencia con horas, tripulación compacta, totales | `E02-REQ-09`..`22`, `E02-REQ-31`..`42` |
 | **Agregar envíos** | `＋ Agregar envío` | Listado atenuado con franja del viaje en armado y reserva al instante | `E02-REQ-20`, `E02-REQ-21` |
 | **Armado expirado** | Vencimiento del plazo de reserva | Lo armado se conserva; `Retomar viaje` reserva lo libre y marca lo tomado | `E02-REQ-20` |
 

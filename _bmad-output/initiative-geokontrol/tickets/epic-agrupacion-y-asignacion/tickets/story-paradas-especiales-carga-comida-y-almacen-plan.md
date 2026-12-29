@@ -179,6 +179,6 @@ Quick lens (`quick`), pass 2, resumed review of the built change (`status: built
 - `pnpm typecheck` y `pnpm build` -- expected: sin errores.
 - `$env:TEST_DATABASE_URL='postgres://…'; pnpm --filter @geokontrol/api test` -- expected: las seis filas de `Verification` de la historia verdes contra PostgreSQL.
 
-**Registro de ejecución (2026-12-28):**
-- Ejecutor: sesión de construcción `bmad-build` (revisión `quick` pasadas 1 y 2, local) y CI `Build, Typecheck & Test` de GitHub Actions; la integración de cierre la ejecutó la sesión de retrospectiva E02 el 2026-12-10.
-- Resultado: local tras parches `pnpm test` con `core` 17, `api` 48 y `web` 52 verdes (integración omitida sin `TEST_DATABASE_URL`), `pnpm typecheck` y `pnpm build` sin errores; CI en `b174772` y `96d818e`: `success`; integración `12/12` en dos corridas contra PostgreSQL 18 desechable, con las filas `E02-S4` cubiertas.
+**Registro de ejecución (anotado el 2026-12-28; corridas del 2026-12-10):**
+- Ejecutor: sesión de construcción `bmad-build` en local, con revisión `quick` en las pasadas 1 y 2, y CI `Build, Typecheck & Test` de GitHub Actions; la integración de cierre la ejecutó la sesión de retrospectiva E02 el 2026-12-10.
+- Resultado: local, tras parches, `pnpm test` con `core` 17, `api` 48 y `web` 52 verdes (integración omitida sin `TEST_DATABASE_URL`), `pnpm typecheck` y `pnpm build` sin errores; CI en `b174772` y `96d818e`: `success`; integración `12/12` en dos corridas contra PostgreSQL 18 desechable, con las filas `E02-S4` cubiertas.

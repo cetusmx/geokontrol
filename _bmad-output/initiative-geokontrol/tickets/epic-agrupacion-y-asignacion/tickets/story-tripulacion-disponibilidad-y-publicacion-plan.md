@@ -114,9 +114,10 @@ context:
 - `pnpm typecheck` y `pnpm build` -- expected: sin errores.
 - `$env:TEST_DATABASE_URL='postgres://…'; pnpm --filter @geokontrol/api test` -- expected: ayudantes, confirmación y unidad liberada verdes contra PostgreSQL.
 
-**Registro de ejecución (2026-12-28):**
-- Ejecutor: sesión de construcción `bmad-build` (revisión `quick`) y CI `Build, Typecheck & Test` de GitHub Actions; la corrida de integración de cierre la ejecutó la sesión de retrospectiva E02 el 2026-12-10.
-- Resultado: CI en `b174772` (el push agrupó `e046888` con `b174772`): `success`; retrospectiva: `core` 17/17, `api` 74 verdes y 12 omitidas sin `TEST_DATABASE_URL`, `web` 62/62, `pnpm typecheck` y `pnpm build` limpios, e integración `12/12` en dos corridas contra `postgres:18-alpine` desechable. El plan no conservó salida local propia de la historia; se registra la evidencia existente.
+**Registro de ejecución (anotado el 2026-12-28; corridas del 2026-12-10):**
+- Evidencia existente, no salida local de esta historia: el plan no conservó una corrida local propia; se registra la de CI y la de la retrospectiva E02.
+- Ejecutor: sesión de construcción `bmad-build` con revisión `quick` y CI `Build, Typecheck & Test` de GitHub Actions; la corrida de integración de cierre la ejecutó la sesión de retrospectiva E02 el 2026-12-10.
+- Resultado: CI en `b174772` (el push agrupó `e046888` con `b174772`): `success`; corrida de la retrospectiva (2026-12-10): `core` 17/17, `api` 74 verdes y 12 omitidas sin `TEST_DATABASE_URL`, `web` 62/62, `pnpm typecheck` y `pnpm build` limpios, e integración `12/12` en dos corridas contra `postgres:18-alpine` desechable.
 
 ## Review Triage Log
 

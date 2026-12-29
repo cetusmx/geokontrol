@@ -594,4 +594,10 @@
 
 - source_plan: `_bmad-output/backlog/story-deuda-abierta-de-e02-documentacion-pruebas-y-refactor-plan.md`
   summary: Sincronizar la proyección HTML de la arquitectura de E02 (`arch-epic-agrupacion-y-asignacion.html`) con el Markdown `v1.3.0` y el contrato `v1.2.0`, incluida la resolución de `INV-3` por `E05`.
-  evidence: El HTML conserva el banner y pie `v1.2.0 / contract v1.1.0` (2026-12-25) y la fila `E05` sin `arranque_sin_telemetria`; el Markdown canónico ya está en `v1.3.0`/contrato `v1.2.0`. Queda fuera del ticket de documentación porque su diff se limita a Markdown.
+  evidence: El HTML conserva el banner y pie `v1.2.0 / contract v1.1.0` (2026-12-25) y la fila `E05` sin `arranque_sin_telemetria`; el Markdown canónico ya está en `v1.3.0`/contrato `v1.2.0`. Queda fuera del ticket de documentación porque el cambio de ese ticket se limita a Markdown.
+  follow_up: 2026-12-28 - pendiente de ticket de sincronización de la proyección HTML de arquitectura E02.
+
+- source_plan: `_bmad-output/backlog/story-deuda-abierta-de-e02-documentacion-pruebas-y-refactor-plan.md`
+  summary: Actualizar los mockups aprobados de E02 (`despacho-supervisor.html`, `despacho-lofi.html`) para retirar `＋ Nuevo viaje` y reflejar `Registrar salida` y `＋ Viaje solo de carga`.
+  evidence: Los prototipos aún muestran `＋ Nuevo viaje`; `EXPERIENCE.md` §Visual References ya declara la enmienda de la historia 2.5 y que prevalece el contrato de experiencia sobre los mockups. Se difiere el redibujo visual para no mezclar documentación con prototipos HTML.
+  follow_up: 2026-12-28 - pendiente de ticket de actualización de mockups E02.
