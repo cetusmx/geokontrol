@@ -22,8 +22,7 @@ export interface MapFallbackProps {
   note?: string;
 }
 
-const VIEW_WIDTH = 700;
-const VIEW_HEIGHT = 420;
+const { width: VIEW_WIDTH, height: VIEW_HEIGHT } = CATALOG_FALLBACK_GRID;
 const DEFAULT_SPAN_LAT = 0.08;
 const DEFAULT_SPAN_LNG = 0.1;
 const DEFAULT_NOTE =

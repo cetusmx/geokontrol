@@ -61,6 +61,45 @@ export function GoogleMapProvider(props: {
   );
 }
 
+type AuthFailureHandler = () => void;
+
+interface AuthFailureInstallation {
+  handler: AuthFailureHandler;
+  previous: AuthFailureHandler | undefined;
+}
+
+const authFailureListeners = new Set<AuthFailureHandler>();
+let authFailureInstallation: AuthFailureInstallation | null = null;
+
+/**
+ * Un solo manejador global de `gm_authFailure` atiende a todas las superficies
+ * montadas y se retira solo cuando la última se desmonta. Así un desmontaje
+ * fuera de orden no borra el manejador de otra pantalla viva.
+ */
+function subscribeAuthFailure(listener: AuthFailureHandler): () => void {
+  authFailureListeners.add(listener);
+  if (authFailureInstallation === null) {
+    const win = window as unknown as { gm_authFailure?: AuthFailureHandler };
+    const previous = win.gm_authFailure;
+    const handler: AuthFailureHandler = () => {
+      if (typeof previous === 'function') previous();
+      for (const current of [...authFailureListeners]) current();
+    };
+    authFailureInstallation = { handler, previous };
+    win.gm_authFailure = handler;
+  }
+  return () => {
+    authFailureListeners.delete(listener);
+    if (authFailureListeners.size === 0 && authFailureInstallation !== null) {
+      const win = window as unknown as { gm_authFailure?: AuthFailureHandler };
+      if (win.gm_authFailure === authFailureInstallation.handler) {
+        win.gm_authFailure = authFailureInstallation.previous;
+      }
+      authFailureInstallation = null;
+    }
+  };
+}
+
 /**
  * Estado de fallo del proveedor de mapas. Cuando la pantalla ya escuchaba
  * `gm_authFailure`, se encadena el manejador anterior para no silenciar a otra
@@ -75,17 +114,7 @@ export function useGoogleMapsFallback(
 
   useEffect(() => {
     if (!watchAuthFailure || !apiKey) return;
-    const win = window as unknown as { gm_authFailure?: () => void };
-    const prevHandler = win.gm_authFailure;
-    win.gm_authFailure = () => {
-      // El manejador previo puede ser de otra pantalla: se respeta antes de
-      // cambiar al respaldo.
-      if (typeof prevHandler === 'function') prevHandler();
-      setMapsFailed(true);
-    };
-    return () => {
-      win.gm_authFailure = prevHandler;
-    };
+    return subscribeAuthFailure(() => setMapsFailed(true));
   }, [apiKey, watchAuthFailure]);
 
   return { mapsFailed, setMapsFailed };
@@ -204,7 +233,7 @@ export function FallbackCenterMarker(props: {
   );
 }
 
-export const ADMIN_FALLBACK_GRID = {
+const COMPANY_FALLBACK_GRID = {
   width: 700,
   height: 420,
   gridHorizontal: [80, 160, 240, 320],
@@ -214,6 +243,8 @@ export const ADMIN_FALLBACK_GRID = {
     { d: 'M240 0 L 310 420', strokeWidth: 10 },
   ],
 } as const;
+
+export const ADMIN_FALLBACK_GRID = COMPANY_FALLBACK_GRID;
 
 export const DISPATCH_FALLBACK_GRID = {
   width: 800,
@@ -228,13 +259,9 @@ export const DISPATCH_FALLBACK_GRID = {
 } as const;
 
 export const CATALOG_FALLBACK_GRID = {
-  width: 700,
-  height: 420,
-  gridHorizontal: [80, 160, 240, 320],
-  gridVertical: [100, 200, 300, 400, 500, 600],
+  ...COMPANY_FALLBACK_GRID,
   roads: [
-    { d: 'M-20 290 Q 240 240 460 190 T 720 140', strokeWidth: 16 },
-    { d: 'M240 0 L 310 420', strokeWidth: 10 },
+    ...COMPANY_FALLBACK_GRID.roads,
     { d: 'M0 60 Q 260 110 520 70 T 740 96', strokeWidth: 7 },
   ],
 } as const;
