@@ -1,13 +1,17 @@
 import React, { useEffect, useRef } from 'react';
 import {
-  APIProvider,
   AdvancedMarker,
   Map as GoogleMap,
   Polyline,
   useMap,
   useMapsLibrary,
 } from '@vis.gl/react-google-maps';
-import { MapErrorBoundary } from './MapErrorBoundary.js';
+import {
+  DISPATCH_FALLBACK_GRID,
+  FallbackCenterMarker,
+  FallbackMapSurface,
+  GoogleMapProvider,
+} from '../../components/SharedMap.js';
 
 export interface LatLng {
   lat: number;
@@ -264,20 +268,15 @@ export function PlanMap(props: PlanMapProps) {
 
   if (props.useGoogleMaps) {
     return (
-      <MapErrorBoundary onError={props.onMapsError}>
-        <APIProvider
-          apiKey={props.googleMapsApiKey}
-          libraries={['marker']}
-          onError={props.onMapsError}
+      <GoogleMapProvider apiKey={props.googleMapsApiKey} onError={props.onMapsError}>
+        <GoogleMap
+          key={`${props.center.lat},${props.center.lng}`}
+          defaultCenter={props.center}
+          defaultZoom={props.zoom ?? 11}
+          mapId="geokontrol-despacho-armado"
+          gestureHandling="greedy"
+          className="h-full min-h-[420px] w-full flex-1 lg:min-h-0"
         >
-          <GoogleMap
-            key={`${props.center.lat},${props.center.lng}`}
-            defaultCenter={props.center}
-            defaultZoom={props.zoom ?? 11}
-            mapId="geokontrol-despacho-armado"
-            gestureHandling="greedy"
-            className="h-full min-h-[420px] w-full flex-1 lg:min-h-0"
-          >
             <AdvancedMarker position={props.center} title="Centro de distribución" />
             {props.candidates.map((candidate) => (
               <AdvancedMarker
@@ -372,9 +371,8 @@ export function PlanMap(props: PlanMapProps) {
               zoom={props.zoom ?? 11}
               fitKey={fitKey}
             />
-          </GoogleMap>
-        </APIProvider>
-      </MapErrorBoundary>
+        </GoogleMap>
+      </GoogleMapProvider>
     );
   }
 
@@ -408,25 +406,13 @@ export function PlanMap(props: PlanMapProps) {
   const centerPos = project(props.center);
 
   return (
-    <svg
-      data-testid="plan-fallback-map"
-      viewBox="0 0 800 620"
-      preserveAspectRatio="xMidYMid slice"
+    <FallbackMapSurface
+      {...DISPATCH_FALLBACK_GRID}
+      testId="plan-fallback-map"
       className="h-full min-h-[360px] w-full flex-1"
       role="img"
-      aria-label="Mapa del viaje en armado"
+      ariaLabel="Mapa del viaje en armado"
     >
-      <rect width="800" height="620" fill="var(--map-bg)" />
-      <g stroke="var(--map-grid)" strokeWidth="1">
-        <path d="M0 110 H800 M0 220 H800 M0 330 H800 M0 440 H800 M0 550 H800" />
-        <path d="M110 0 V620 M220 0 V620 M330 0 V620 M440 0 V620 M550 0 V620 M660 0 V620" />
-      </g>
-      <g stroke="var(--map-road)" strokeLinecap="round" fill="none">
-        <path d="M-20 470 Q 220 420 420 310 T 820 170" strokeWidth="16" />
-        <path d="M160 0 L 260 620" strokeWidth="10" />
-        <path d="M40 240 L 760 440" strokeWidth="9" />
-      </g>
-
       {props.legs.map((leg, index) => {
         if (leg.path.length < 2) return null;
         const points = leg.path
@@ -471,29 +457,7 @@ export function PlanMap(props: PlanMapProps) {
         );
       })}
 
-      <g transform={`translate(${centerPos.x},${centerPos.y})`}>
-        <circle r="18" fill="var(--primary)" opacity="0.18" />
-        <rect
-          x="-12"
-          y="-12"
-          width="24"
-          height="24"
-          rx="6"
-          fill="var(--primary)"
-          stroke="var(--card)"
-          strokeWidth="2.5"
-        />
-        <text
-          x="0"
-          y="4"
-          textAnchor="middle"
-          fill="var(--primary-fg)"
-          fontSize="11"
-          fontWeight="700"
-        >
-          CD
-        </text>
-      </g>
+      <FallbackCenterMarker x={centerPos.x} y={centerPos.y} variant="compact" />
 
       {props.candidates.map((candidate) => {
         const xy = project({ lat: candidate.lat, lng: candidate.lng });
@@ -577,6 +541,6 @@ export function PlanMap(props: PlanMapProps) {
           </g>
         );
       })}
-    </svg>
+    </FallbackMapSurface>
   );
 }

@@ -1,57 +1,36 @@
 import {
-  Component,
   useCallback,
   useEffect,
   useRef,
   useState,
   type FormEvent,
   type MouseEvent,
-  type ReactNode,
 } from 'react';
-import { APIProvider, AdvancedMarker, Map } from '@vis.gl/react-google-maps';
+import { AdvancedMarker, Map } from '@vis.gl/react-google-maps';
 import { ERROR_CODES, type AdminCorralon, type AdminTracking, type AdminTrackingSettings } from '@geokontrol/core';
 import { api, formatApiError, ApiError } from '../lib/api.js';
 import { APP_TIMEZONE, formatLastChange } from '../lib/datetime.js';
 import { getDefaultMapCenter } from '../lib/map.js';
 import { useAuth } from '../auth/AuthContext.js';
 import { AdminLayout } from '../components/AdminLayout.js';
+import {
+  ADMIN_FALLBACK_GRID,
+  FallbackCenterMarker,
+  FallbackMapSurface,
+  GoogleMapProvider,
+  getGoogleMapsApiKey,
+  useGoogleMapsFallback,
+} from '../components/SharedMap.js';
 import { PinCaptureBlock } from './admin/PinCaptureBlock.js';
 import { TrackingSettingsPanel } from './admin/TrackingSettingsPanel.js';
 import type { CatalogStrip } from './admin/CatalogListPanel.js';
 
-class CompanyMapErrorBoundary extends Component<
-  { onError: () => void; children: ReactNode },
-  { hasError: boolean }
-> {
-  constructor(props: { onError: () => void; children: ReactNode }) {
-    super(props);
-    this.state = { hasError: false };
-  }
-
-  static getDerivedStateFromError(): { hasError: boolean } {
-    return { hasError: true };
-  }
-
-  override componentDidCatch(): void {
-    this.props.onError();
-  }
-
-  override render() {
-    if (this.state.hasError) return null;
-    return this.props.children;
-  }
-}
-
-function getDefaultCenter(): { lat: number; lng: number } {
-  // Una variable vacía no puede centrar el mapa en `0,0` (E05-REQ-18).
-  return getDefaultMapCenter();
-}
-
 export function AdminCompanyPage() {
   const { refreshMe } = useAuth();
-  const defaultCenter = getDefaultCenter();
-  const googleMapsApiKey = (import.meta.env.VITE_GOOGLE_MAPS_API_KEY as string | undefined) || '';
-  const [mapsFailed, setMapsFailed] = useState(false);
+  // Una variable vacía no puede centrar el mapa en `0,0` (E05-REQ-18).
+  const defaultCenter = getDefaultMapCenter();
+  const googleMapsApiKey = getGoogleMapsApiKey();
+  const { mapsFailed, setMapsFailed } = useGoogleMapsFallback(googleMapsApiKey);
 
   const [legalName, setLegalName] = useState('');
   const [tradeName, setTradeName] = useState('');
@@ -265,21 +244,6 @@ export function AdminCompanyPage() {
         APP_TIMEZONE,
       )
     : 'sin corralón registrado todavía';
-
-  useEffect(() => {
-    if (!googleMapsApiKey) return;
-    const win = window as unknown as { gm_authFailure?: () => void };
-    const prevHandler = win.gm_authFailure;
-    win.gm_authFailure = () => {
-      // El manejador previo puede ser de otra pantalla: se respeta antes de
-      // cambiar al respaldo.
-      if (typeof prevHandler === 'function') prevHandler();
-      setMapsFailed(true);
-    };
-    return () => {
-      win.gm_authFailure = prevHandler;
-    };
-  }, [googleMapsApiKey]);
 
   const parsedLat = latInput.trim() === '' ? null : Number(latInput);
   const parsedLng = lngInput.trim() === '' ? null : Number(lngInput);
@@ -552,111 +516,63 @@ export function AdminCompanyPage() {
             </div>
 
             {googleMapsApiKey && !mapsFailed ? (
-              <CompanyMapErrorBoundary onError={() => setMapsFailed(true)}>
-                <APIProvider
-                  apiKey={googleMapsApiKey}
-                  libraries={['marker']}
-                  onError={() => setMapsFailed(true)}
+              <GoogleMapProvider apiKey={googleMapsApiKey} onError={() => setMapsFailed(true)}>
+                <Map
+                  defaultCenter={defaultCenter}
+                  center={cameraCenter}
+                  defaultZoom={13}
+                  mapId="geokontrol-admin-cd"
+                  mapTypeControl
+                  onCenterChanged={(ev) => setCameraCenter(ev.detail.center)}
+                  onClick={(ev) => {
+                    if (ev.detail.latLng) {
+                      setCoordinates(ev.detail.latLng.lat, ev.detail.latLng.lng);
+                    }
+                  }}
+                  className="h-full min-h-[390px] w-full flex-1"
                 >
-                  <Map
-                    defaultCenter={defaultCenter}
-                    center={cameraCenter}
-                    defaultZoom={13}
-                    mapId="geokontrol-admin-cd"
-                    mapTypeControl
-                    onCenterChanged={(ev) => setCameraCenter(ev.detail.center)}
-                    onClick={(ev) => {
-                      if (ev.detail.latLng) {
-                        setCoordinates(ev.detail.latLng.lat, ev.detail.latLng.lng);
-                      }
-                    }}
-                    className="h-full min-h-[390px] w-full flex-1"
-                  >
-                    {pinValid && (
-                      <AdvancedMarker
-                        position={{ lat: parsedLat!, lng: parsedLng! }}
-                        draggable
-                        onDragEnd={(ev) => {
-                          if (ev.latLng) {
-                            setCoordinates(ev.latLng.lat(), ev.latLng.lng());
-                          }
-                        }}
-                      />
-                    )}
-                  </Map>
-                </APIProvider>
-              </CompanyMapErrorBoundary>
+                  {pinValid && (
+                    <AdvancedMarker
+                      position={{ lat: parsedLat!, lng: parsedLng! }}
+                      draggable
+                      onDragEnd={(ev) => {
+                        if (ev.latLng) {
+                          setCoordinates(ev.latLng.lat(), ev.latLng.lng());
+                        }
+                      }}
+                    />
+                  )}
+                </Map>
+              </GoogleMapProvider>
             ) : (
-              <svg
-                data-testid="company-fallback-map"
-                viewBox="0 0 700 420"
-                preserveAspectRatio="xMidYMid slice"
+              <FallbackMapSurface
+                {...ADMIN_FALLBACK_GRID}
+                testId="company-fallback-map"
                 onClick={handleFallbackMapClick}
                 className="h-full min-h-[390px] w-full flex-1 cursor-crosshair"
               >
-                <rect width="700" height="420" fill="var(--map-bg)" />
-                <g stroke="var(--map-grid)" strokeWidth="1">
-                  <path d="M0 80 H700 M0 160 H700 M0 240 H700 M0 320 H700" />
-                  <path d="M100 0 V420 M200 0 V420 M300 0 V420 M400 0 V420 M500 0 V420 M600 0 V420" />
-                </g>
-                <g stroke="var(--map-road)" strokeLinecap="round" fill="none">
-                  <path d="M-20 290 Q 240 240 460 190 T 720 140" strokeWidth="16" />
-                  <path d="M240 0 L 310 420" strokeWidth="10" />
-                </g>
-                <g
-                  transform={`translate(${
-                    pinValid
-                      ? Math.min(672, Math.max(28, (0.5 + (parsedLng! - defaultCenter.lng) / 0.1) * 700))
-                      : 350
-                  },${
-                    pinValid
-                      ? Math.min(392, Math.max(28, (0.5 - (parsedLat! - defaultCenter.lat) / 0.08) * 420))
-                      : 210
-                  })`}
-                  style={{ opacity: pinValid ? 1 : 0.28 }}
-                >
-                  <circle r="28" fill="var(--primary)" opacity="0.16" />
-                  <rect
-                    x="-14"
-                    y="-14"
-                    width="28"
-                    height="28"
-                    rx="8"
-                    fill="var(--primary)"
-                    stroke="var(--card)"
-                    strokeWidth="2.5"
+                <g style={{ opacity: pinValid ? 1 : 0.28 }}>
+                  <FallbackCenterMarker
+                    x={
+                      pinValid
+                        ? Math.min(
+                            672,
+                            Math.max(28, (0.5 + (parsedLng! - defaultCenter.lng) / 0.1) * 700),
+                          )
+                        : 350
+                    }
+                    y={
+                      pinValid
+                        ? Math.min(
+                            392,
+                            Math.max(28, (0.5 - (parsedLat! - defaultCenter.lat) / 0.08) * 420),
+                          )
+                        : 210
+                    }
+                    variant="large"
                   />
-                  <text
-                    x="0"
-                    y="5"
-                    textAnchor="middle"
-                    fill="var(--primary-fg)"
-                    fontSize="12"
-                    fontWeight="800"
-                  >
-                    CD
-                  </text>
-                  <rect
-                    x="-84"
-                    y="22"
-                    width="168"
-                    height="24"
-                    rx="6"
-                    fill="var(--card)"
-                    stroke="var(--border)"
-                  />
-                  <text
-                    x="0"
-                    y="38"
-                    textAnchor="middle"
-                    fill="var(--ink)"
-                    fontSize="11.5"
-                    fontWeight="700"
-                  >
-                    Centro de distribución
-                  </text>
                 </g>
-              </svg>
+              </FallbackMapSurface>
             )}
           </div>
         </div>

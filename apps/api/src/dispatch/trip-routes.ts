@@ -31,21 +31,21 @@ import type { OsrmClient } from '../routing/osrm-client.js';
 import { loadDispatchBoard } from './board.js';
 import { releaseDraftReservations } from './reservations.js';
 import { startTripAndWarn, warnIfStartWasMute } from './start-trip.js';
+import { computeTripPlan, reserveDraftShipments } from './trips/planificacion.js';
 import {
-  cancelTrip,
-  closeTripManually,
-  computeTripPlan,
-  concludeCancellation,
-  departTrip,
-  excludeTripFromVerdict,
   listTrips,
   loadCrewAvailability,
   loadTripDetail,
-  reserveDraftShipments,
   saveTrip,
-  updateTripCrew,
   updateTripStops,
-} from './trips.js';
+} from './trips/guardado.js';
+import { departTrip, updateTripCrew } from './trips/vida-viaje.js';
+import {
+  cancelTrip,
+  closeTripManually,
+  concludeCancellation,
+  excludeTripFromVerdict,
+} from './trips/cancelacion-cierre.js';
 
 export interface TripRoutesOptions {
   pool: Pool;

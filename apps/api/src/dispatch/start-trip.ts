@@ -2,7 +2,7 @@ import type { Pool } from 'pg';
 import type { StartByUnitResponse } from '@geokontrol/core';
 import { START_NO_TELEMETRY_WINDOW_MINUTES, openAlert } from '@geokontrol/telemetry';
 import { withTransaction } from '../db.js';
-import { startTripByUnit } from './trips.js';
+import { startTripByUnit } from './trips/vida-viaje.js';
 
 /**
  * Arranque del viaje con su aviso (`INV-3`, `E05-REQ-32`).

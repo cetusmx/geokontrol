@@ -1,8 +1,12 @@
-import { useEffect, useState } from 'react';
-import { APIProvider, AdvancedMarker, Map } from '@vis.gl/react-google-maps';
+import { useState } from 'react';
+import { AdvancedMarker, Map } from '@vis.gl/react-google-maps';
 import { useAuth } from '../../auth/AuthContext.js';
 import { getDefaultMapCenter } from '../../lib/map.js';
-import { MapErrorBoundary } from '../dispatch/MapErrorBoundary.js';
+import {
+  GoogleMapProvider,
+  getGoogleMapsApiKey,
+  useGoogleMapsFallback,
+} from '../../components/SharedMap.js';
 import { MapFallback, type MapFallbackPoint } from '../../components/MapFallback.js';
 
 export interface PinCaptureBlockProps {
@@ -35,11 +39,6 @@ export interface PinCaptureBlockProps {
 const DEFAULT_SAVE_NOTE =
   'Se guarda una sola vez: el despacho lo reutiliza sin volver a geocodificar.';
 
-function getDefaultCenter(): MapFallbackPoint {
-  // Una variable vacía no puede centrar el mapa en `0,0` (E05-REQ-18).
-  return getDefaultMapCenter();
-}
-
 function parseCoordinate(value: string): number | null {
   if (value.trim() === '') return null;
   const parsed = Number(value);
@@ -55,23 +54,8 @@ function parseCoordinate(value: string): number | null {
  */
 export function PinCaptureBlock(props: PinCaptureBlockProps) {
   const { distributionCenter } = useAuth();
-  const googleMapsApiKey = (import.meta.env.VITE_GOOGLE_MAPS_API_KEY as string | undefined) || '';
-  const [mapsFailed, setMapsFailed] = useState(false);
-
-  useEffect(() => {
-    if (!googleMapsApiKey) return;
-    const win = window as unknown as { gm_authFailure?: () => void };
-    const prevHandler = win.gm_authFailure;
-    win.gm_authFailure = () => {
-      // El manejador previo puede ser de otra pantalla: se respeta antes de
-      // cambiar al respaldo.
-      if (typeof prevHandler === 'function') prevHandler();
-      setMapsFailed(true);
-    };
-    return () => {
-      win.gm_authFailure = prevHandler;
-    };
-  }, [googleMapsApiKey]);
+  const googleMapsApiKey = getGoogleMapsApiKey();
+  const { mapsFailed, setMapsFailed } = useGoogleMapsFallback(googleMapsApiKey);
 
   const parsedLat = parseCoordinate(props.latValue);
   const parsedLng = parseCoordinate(props.lngValue);
@@ -100,7 +84,8 @@ export function PinCaptureBlock(props: PinCaptureBlockProps) {
     ) {
       return { lat: initialLat, lng: initialLng };
     }
-    return distributionCenter ?? getDefaultCenter();
+    // Una variable vacía no puede centrar el mapa en `0,0` (E05-REQ-18).
+    return distributionCenter ?? getDefaultMapCenter();
   });
 
   const pick = (lat: number, lng: number) => {
@@ -198,35 +183,29 @@ export function PinCaptureBlock(props: PinCaptureBlockProps) {
           </div>
 
           {googleMapsApiKey && !mapsFailed ? (
-            <MapErrorBoundary onError={() => setMapsFailed(true)}>
-              <APIProvider
-                apiKey={googleMapsApiKey}
-                libraries={['marker']}
-                onError={() => setMapsFailed(true)}
+            <GoogleMapProvider apiKey={googleMapsApiKey} onError={() => setMapsFailed(true)}>
+              <Map
+                defaultCenter={frameCenter}
+                defaultZoom={14}
+                mapId="geokontrol-catalog-pin"
+                onClick={(event) => {
+                  if (event.detail.latLng) {
+                    pick(event.detail.latLng.lat, event.detail.latLng.lng);
+                  }
+                }}
+                className="h-full min-h-[280px] w-full flex-1"
               >
-                <Map
-                  defaultCenter={frameCenter}
-                  defaultZoom={14}
-                  mapId="geokontrol-catalog-pin"
-                  onClick={(event) => {
-                    if (event.detail.latLng) {
-                      pick(event.detail.latLng.lat, event.detail.latLng.lng);
-                    }
-                  }}
-                  className="h-full min-h-[280px] w-full flex-1"
-                >
-                  {pin && (
-                    <AdvancedMarker
-                      position={pin}
-                      draggable
-                      onDragEnd={(event) => {
-                        if (event.latLng) pick(event.latLng.lat(), event.latLng.lng());
-                      }}
-                    />
-                  )}
-                </Map>
-              </APIProvider>
-            </MapErrorBoundary>
+                {pin && (
+                  <AdvancedMarker
+                    position={pin}
+                    draggable
+                    onDragEnd={(event) => {
+                      if (event.latLng) pick(event.latLng.lat(), event.latLng.lng());
+                    }}
+                  />
+                )}
+              </Map>
+            </GoogleMapProvider>
           ) : (
             <MapFallback
               center={frameCenter}

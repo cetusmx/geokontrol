@@ -3,7 +3,7 @@ import type { ZodTypeProvider } from 'fastify-type-provider-zod';
 import type { Pool } from 'pg';
 import { DispatchCatalogsSchema } from '@geokontrol/core';
 import { withTransaction } from '../db.js';
-import { loadCatalogs } from './trips.js';
+import { loadCatalogs } from './trips/catalogos.js';
 
 export interface CatalogRoutesOptions {
   pool: Pool;

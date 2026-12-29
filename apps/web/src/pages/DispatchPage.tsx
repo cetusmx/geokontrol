@@ -1,21 +1,6 @@
-import React, {
-  useCallback,
-  useEffect,
-  useMemo,
-  useRef,
-  useState,
-} from 'react';
-import { Link, useNavigate } from 'react-router-dom';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useNavigate } from 'react-router-dom';
 import {
-  APIProvider,
-  AdvancedMarker,
-  Map as GoogleMap,
-  Polyline,
-  useMap,
-  useMapsLibrary,
-} from '@vis.gl/react-google-maps';
-import {
-  ROLE_LABELS,
   formatTripFolio,
   getTodayInTimezone,
   type CrewAvailability,
@@ -26,7 +11,6 @@ import {
   type ListDispatchShipmentsResponse,
   type OrderMode,
   type PlanStopInput,
-  type ShipmentOrderRef,
   type StopType,
   type SuggestedShipmentPair,
   type TripDetail,
@@ -35,24 +19,21 @@ import {
 } from '@geokontrol/core';
 import { ApiError, api, formatApiError } from '../lib/api.js';
 import { useAuth } from '../auth/AuthContext.js';
-import { ThemeToggle } from '../components/ThemeToggle.js';
 import { PALETTE_SIZE, paletteColor, resolveCssColor, resolvePaletteColor } from '../lib/colors.js';
-import { formatClock, formatDuration, wallClockToIso } from '../lib/datetime.js';
+import { formatClock, wallClockToIso } from '../lib/datetime.js';
 import { useTelemetryStream } from '../lib/telemetry-stream.js';
 import { getDefaultMapCenter } from '../lib/map.js';
+import { getGoogleMapsApiKey, useGoogleMapsFallback } from '../components/SharedMap.js';
 import { uuidv7 } from '../lib/draft-id.js';
 import { ArmadoPanel } from './dispatch/ArmadoPanel.js';
-import { BoardStrip } from './dispatch/BoardStrip.js';
 import { MAX_TRIP_ASSISTANTS as MAX_ASSISTANTS } from './dispatch/CrewBlock.js';
-import { MapErrorBoundary } from './dispatch/MapErrorBoundary.js';
-import { PlanMap, buildPlanMapLegs, type PlanMapStop } from './dispatch/PlanMap.js';
+import { DispatchMapPanel } from './dispatch/DispatchMapPanel.js';
+import { DispatchStatus } from './dispatch/DispatchStatus.js';
+import { buildPlanMapLegs, type PlanMapStop } from './dispatch/PlanMap.js';
 import type { SequenceStopView } from './dispatch/SequenceList.js';
+import { ShipmentsPanel } from './dispatch/ShipmentsPanel.js';
 import { TripsPanel } from './dispatch/TripsPanel.js';
-
-interface LatLng {
-  lat: number;
-  lng: number;
-}
+import { formatDistanceKm } from './dispatch/format.js';
 
 interface LocalStop {
   clientId: string;
@@ -85,45 +66,8 @@ const APP_TIMEZONE =
 /** Un ciclo de deltas produce una sola recarga del tablero (E05-REQ-25). */
 const STREAM_REFRESH_DEBOUNCE_MS = 750;
 
-/**
- * Centro del armado: el pin del centro de distribución o el respaldo validado
- * de `lib/map.ts` —nunca `0,0` por una variable vacía (`E05-REQ-18`)—.
- */
-function getDefaultCenter(): LatLng {
-  return getDefaultMapCenter();
-}
-
-function formatDistanceKm(meters: number | null): string {
-  if (meters === null) return 'sin distancia';
-  return `${(meters / 1000).toFixed(1)} km`;
-}
-
-function formatEtaMinutes(seconds: number | null): string {
-  if (seconds === null) return 'sin tiempo';
-  return `${Math.max(1, Math.round(seconds / 60))} min`;
-}
-
-function formatDateLabel(dateStr: string): string {
-  const [year, month, day] = dateStr.split('-').map(Number);
-  if (!year || !month || !day) return dateStr;
-  return new Intl.DateTimeFormat('es-MX', {
-    day: 'numeric',
-    month: 'long',
-    timeZone: 'UTC',
-  }).format(new Date(Date.UTC(year, month - 1, day)));
-}
-
-function shortAddress(address: string): string {
-  const first = address.split(',')[0]?.trim() ?? address;
-  return first.length > 52 ? `${first.slice(0, 49)}…` : first;
-}
-
 function pairKey(pair: SuggestedShipmentPair): string {
   return [pair.aShipmentId, pair.bShipmentId].sort().join('|');
-}
-
-function clamp(value: number, min: number, max: number): number {
-  return Math.min(max, Math.max(min, value));
 }
 
 /**
@@ -137,318 +81,15 @@ function firstField(err: ApiError, key: string): string | null {
   return trimmed.length > 0 ? trimmed : null;
 }
 
-/**
- * Encaja la cámara en el centro, el pin seleccionado y la geometría de la ruta
- * cada vez que cambia la selección o llega una vista previa nueva.
- */
-function DispatchMapFitter({
-  center,
-  selected,
-  route,
-}: {
-  center: LatLng;
-  selected: DispatchShipment | null;
-  route: DispatchShipmentRouteResponse | null;
-}) {
-  const map = useMap();
-  const coreLib = useMapsLibrary('core');
-  const lastFitKeyRef = useRef<string>('');
-
-  const fitKey = `${selected?.id ?? 'none'}|${route?.geometry?.length ?? 0}|${route?.durationSeconds ?? 0}|${center.lat},${center.lng}`;
-
-  useEffect(() => {
-    if (!map || !coreLib) return;
-    if (lastFitKeyRef.current === fitKey) return;
-
-    const points: LatLng[] = [center];
-    if (selected) {
-      points.push({ lat: selected.lat, lng: selected.lng });
-    }
-    for (const point of route?.geometry ?? []) {
-      points.push(point);
-    }
-
-    lastFitKeyRef.current = fitKey;
-
-    if (points.length < 2) {
-      map.setCenter(center);
-      map.setZoom(11);
-      return;
-    }
-
-    const bounds = new coreLib.LatLngBounds();
-    for (const point of points) {
-      bounds.extend(point);
-    }
-    map.fitBounds(bounds, { top: 90, right: 48, bottom: 90, left: 48 });
-  }, [map, coreLib, center, selected, route, fitKey]);
-
-  return null;
-}
-
-interface FallbackMapProps {
-  center: LatLng;
-  shipments: DispatchShipment[];
-  selectedId: string | null;
-  route: DispatchShipmentRouteResponse | null;
-  colorFor: (shipmentId: string) => string;
-}
-
-/**
- * Mapa de respaldo: dibuja N pines y la ruta ya calculada por el backend, sin
- * decidir nada por su cuenta (INV-11, INV-13).
- */
-function DispatchFallbackMap({
-  center,
-  shipments,
-  selectedId,
-  route,
-  colorFor,
-}: FallbackMapProps) {
-  const points: LatLng[] = [
-    center,
-    ...shipments.map((shipment) => ({ lat: shipment.lat, lng: shipment.lng })),
-    ...(route?.geometry ?? []),
-  ];
-  let minLat = points[0]!.lat;
-  let maxLat = points[0]!.lat;
-  let minLng = points[0]!.lng;
-  let maxLng = points[0]!.lng;
-  for (const point of points) {
-    minLat = Math.min(minLat, point.lat);
-    maxLat = Math.max(maxLat, point.lat);
-    minLng = Math.min(minLng, point.lng);
-    maxLng = Math.max(maxLng, point.lng);
-  }
-  const spanLat = Math.max(maxLat - minLat, 0.002);
-  const spanLng = Math.max(maxLng - minLng, 0.002);
-  const padLat = spanLat * 0.12;
-  const padLng = spanLng * 0.12;
-  minLat -= padLat;
-  maxLat += padLat;
-  minLng -= padLng;
-  maxLng += padLng;
-
-  const scale = Math.min(760 / (maxLng - minLng), 580 / (maxLat - minLat));
-  const offsetX = (800 - (maxLng - minLng) * scale) / 2;
-  const offsetY = (620 - (maxLat - minLat) * scale) / 2;
-
-  const project = (point: LatLng) => ({
-    x: clamp(offsetX + (point.lng - minLng) * scale, 8, 792),
-    y: clamp(offsetY + (maxLat - point.lat) * scale, 8, 612),
-  });
-
-  const cdPos = project(center);
-  const geometry = route?.geometry ?? [];
-  const routePoints =
-    geometry.length >= 2
-      ? geometry
-          .map((point) => {
-            const xy = project(point);
-            return `${xy.x.toFixed(1)},${xy.y.toFixed(1)}`;
-          })
-          .join(' ')
-      : null;
-
-  return (
-    <svg
-      data-testid="dispatch-fallback-map"
-      viewBox="0 0 800 620"
-      preserveAspectRatio="xMidYMid slice"
-      className="h-full min-h-[360px] w-full flex-1"
-      role="img"
-      aria-label="Mapa de respaldo del despacho"
-    >
-      <rect width="800" height="620" fill="var(--map-bg)" />
-      <g stroke="var(--map-grid)" strokeWidth="1">
-        <path d="M0 110 H800 M0 220 H800 M0 330 H800 M0 440 H800 M0 550 H800" />
-        <path d="M110 0 V620 M220 0 V620 M330 0 V620 M440 0 V620 M550 0 V620 M660 0 V620" />
-      </g>
-      <g stroke="var(--map-road)" strokeLinecap="round" fill="none">
-        <path d="M-20 470 Q 220 420 420 310 T 820 170" strokeWidth="16" />
-        <path d="M160 0 L 260 620" strokeWidth="10" />
-        <path d="M40 240 L 760 440" strokeWidth="9" />
-      </g>
-
-      {routePoints && (
-        <polyline
-          data-testid="shipment-route-polyline"
-          points={routePoints}
-          fill="none"
-          stroke="var(--primary)"
-          strokeWidth="4"
-          strokeLinecap="round"
-          strokeLinejoin="round"
-        />
-      )}
-
-      <g transform={`translate(${cdPos.x},${cdPos.y})`}>
-        <circle r="18" fill="var(--primary)" opacity="0.18" />
-        <rect
-          x="-12"
-          y="-12"
-          width="24"
-          height="24"
-          rx="6"
-          fill="var(--primary)"
-          stroke="var(--card)"
-          strokeWidth="2.5"
-        />
-        <text x="0" y="4" textAnchor="middle" fill="var(--primary-fg)" fontSize="11" fontWeight="700">
-          CD
-        </text>
-      </g>
-
-      {shipments.map((shipment) => {
-        const xy = project({ lat: shipment.lat, lng: shipment.lng });
-        const isSelected = shipment.id === selectedId;
-        const color = colorFor(shipment.id);
-        return (
-          <g
-            key={shipment.id}
-            transform={`translate(${xy.x},${xy.y})`}
-            data-testid={`shipment-pin-${shipment.id}`}
-          >
-            <circle
-              r={isSelected ? 13 : 9}
-              fill={isSelected ? color : 'var(--card)'}
-              stroke={color}
-              strokeWidth={isSelected ? 3 : 2.5}
-              strokeDasharray={isSelected ? undefined : '3 2'}
-            />
-            <text
-              x={isSelected ? 0 : 16}
-              y={isSelected ? 4 : 5}
-              textAnchor={isSelected ? 'middle' : 'start'}
-              fill={isSelected ? 'var(--card)' : 'var(--ink-muted)'}
-              fontSize="11"
-              fontWeight="700"
-            >
-              {shipment.orderCount}
-            </text>
-          </g>
-        );
-      })}
-    </svg>
-  );
-}
-
-function ShipmentRow({
-  shipment,
-  selected,
-  color,
-  isNearby,
-  showDeliveryDate,
-  onSelect,
-}: {
-  shipment: DispatchShipment;
-  selected: boolean;
-  color: string;
-  isNearby: boolean;
-  showDeliveryDate?: boolean;
-  onSelect: () => void;
-}) {
-  const primaryOrder = shipment.orders[0];
-  const folios = shipment.orders.map((order) => order.erpFolio).join(' · ');
-  const customerLabel =
-    shipment.customerCount > 1 && primaryOrder
-      ? `${primaryOrder.customerNameSnapshot} +${shipment.customerCount - 1}`
-      : (primaryOrder?.customerNameSnapshot ?? 'Envío');
-
-  return (
-    <button
-      type="button"
-      data-testid={`shipment-row-${shipment.id}`}
-      aria-pressed={selected}
-      onClick={onSelect}
-      className={`grid w-full grid-cols-[14px_1fr_auto] items-start gap-2.5 rounded-[8px] border p-2 text-left ${
-        selected
-          ? 'border-[var(--primary)] bg-[var(--muted)] outline outline-2 outline-[var(--primary)] outline-offset-[-2px]'
-          : 'border-[var(--border)] bg-[var(--card)] hover:border-[var(--primary)]'
-      } gk-focus cursor-pointer`}
-    >
-      <span
-        aria-hidden="true"
-        data-testid={`shipment-color-${shipment.id}`}
-        className="mt-1 h-[11px] w-[11px] rounded-full"
-        style={{ backgroundColor: color }}
-      />
-      <span className="min-w-0">
-        <span className="flex flex-wrap items-baseline gap-1.5">
-          <span className="text-[13px] font-bold">{customerLabel}</span>
-          <span className="font-mono text-[12px] font-semibold text-[var(--ink-muted)]">
-            {folios}
-          </span>
-        </span>
-        <span className="mt-0.5 block text-[11.5px] text-[var(--ink-muted)]">
-          {primaryOrder ? shortAddress(primaryOrder.deliveryAddressSnapshot) : ''} ·{' '}
-          <span className="tnum">{formatDistanceKm(shipment.distanceMeters)}</span>
-          {showDeliveryDate && (
-            <> · entrega del {formatDateLabel(shipment.earliestDeliveryDate)}</>
-          )}
-        </span>
-      </span>
-      <span className="flex max-w-[190px] flex-wrap justify-end gap-1">
-        <span className="rounded-full border border-[var(--border)] bg-[var(--card)] px-2 py-[1px] text-[10.5px] font-semibold text-[var(--ink-muted)]">
-          {shipment.orderCount} {shipment.orderCount === 1 ? 'pedido' : 'pedidos'}
-        </span>
-        {shipment.jointDelivery && (
-          <span className="rounded-full bg-[var(--ok-bg)] px-2 py-[1px] text-[10.5px] font-semibold text-[var(--ok-fg)]">
-            conjunta
-          </span>
-        )}
-        {isNearby && (
-          <span className="rounded-full bg-[var(--warn-bg)] px-2 py-[1px] text-[10.5px] font-semibold text-[var(--warn-fg)]">
-            30 m
-          </span>
-        )}
-        {shipment.reservation && (
-          <span className="rounded-full border border-[var(--border)] px-2 py-[1px] text-[10.5px] font-semibold text-[var(--ink-muted)]">
-            reservado
-          </span>
-        )}
-        {shipment.activeTrip && (
-          <span className="rounded-full bg-[var(--primary)] px-2 py-[1px] text-[10.5px] font-semibold text-[var(--primary-fg)]">
-            en el viaje
-          </span>
-        )}
-      </span>
-    </button>
-  );
-}
-
-function ShipmentCustomerDetail({ shipment }: { shipment: DispatchShipment }) {
-  return (
-    <div
-      data-testid="shipment-customers"
-      className="rounded-[8px] border border-[var(--border)] border-l-4 border-l-[var(--primary)] bg-[var(--card)] p-2.5 text-[11.5px]"
-    >
-      <p className="m-0 text-[10.5px] font-bold uppercase tracking-[0.04em] text-[var(--ink-muted)]">
-        Clientes en esta parada
-      </p>
-      <ul className="m-0 mt-1 list-none space-y-1 p-0">
-        {shipment.orders.map((order: ShipmentOrderRef, index: number) => (
-          <li key={order.id} className="flex flex-wrap items-baseline gap-1.5">
-            <span className="font-mono text-[11.5px] font-semibold">{order.erpFolio}</span>
-            <span className="font-semibold">{order.customerNameSnapshot}</span>
-            <span className="text-[var(--ink-muted)]">
-              {index === 0 ? 'toma el color de la parada' : 'se lista aparte'}
-            </span>
-          </li>
-        ))}
-      </ul>
-    </div>
-  );
-}
-
 export function DispatchPage() {
   const { user, companyConfigured, distributionCenter, logout } = useAuth();
   const navigate = useNavigate();
 
   const isSupervisor = user?.role === 'supervisor';
-  const googleMapsApiKey =
-    (import.meta.env.VITE_GOOGLE_MAPS_API_KEY as string | undefined) || '';
-  const [mapsFailed, setMapsFailed] = useState(false);
+  const googleMapsApiKey = getGoogleMapsApiKey();
+  const { mapsFailed, setMapsFailed } = useGoogleMapsFallback(googleMapsApiKey, {
+    watchAuthFailure: false,
+  });
   // Los colores de Google Maps se resuelven a hex: no acepta `var()`. El token
   // cambia con el tema (día/noche), así que se re-resuelve al cambiar la clase.
   const [themeVersion, setThemeVersion] = useState(0);
@@ -465,7 +106,7 @@ export function DispatchPage() {
     return () => observer.disconnect();
   }, []);
 
-  const defaultCenter = useMemo(() => getDefaultCenter(), []);
+  const defaultCenter = useMemo(() => getDefaultMapCenter(), []);
   const mapCenter = distributionCenter ?? defaultCenter;
   // Se recalcula en cada carga para que una consola abierta tras la medianoche
   // no siga tratando los envíos de ayer como «hoy».
@@ -1744,90 +1385,16 @@ export function DispatchPage() {
 
   return (
     <div className="flex min-h-screen flex-col bg-[var(--surface)] text-[var(--ink)] lg:h-[100dvh] lg:min-h-0 lg:overflow-hidden">
-      <header className="flex h-[52px] shrink-0 items-center justify-between gap-3 border-b border-[var(--border)] bg-[var(--card)] px-4">
-        <div className="flex items-center gap-2.5">
-          <div className="grid h-[26px] w-[26px] place-items-center rounded-[8px] bg-[var(--primary)] text-[13px] font-extrabold text-[var(--primary-fg)]">
-            G
-          </div>
-          <span className="text-[15px] font-bold tracking-[-0.01em]">Geokontrol</span>
-          <span className="rounded-full bg-[var(--muted)] px-2.5 py-0.5 text-[11px] font-bold uppercase tracking-[0.04em] text-[var(--ink)]">
-            {user ? `${ROLE_LABELS[user.role]} · Despacho` : 'Despacho'}
-          </span>
-        </div>
-
-        <div className="flex items-center gap-3 text-[12.5px] text-[var(--ink-muted)]">
-          <Link
-            to="/monitoreo"
-            className="gk-focus rounded-[8px] border border-[var(--border)] bg-[var(--card)] px-2.5 py-1 font-semibold text-[var(--ink)]"
-          >
-            Mapa en vivo
-          </Link>
-          <Link
-            to="/combustible"
-            className="gk-focus rounded-[8px] border border-[var(--border)] bg-[var(--card)] px-2.5 py-1 font-semibold text-[var(--ink)]"
-          >
-            Combustible
-          </Link>
-          <Link
-            to="/analisis"
-            className="gk-focus rounded-[8px] border border-[var(--border)] bg-[var(--card)] px-2.5 py-1 font-semibold text-[var(--ink)]"
-          >
-            Análisis
-          </Link>
-          <Link
-            to="/dispositivos"
-            className="gk-focus rounded-[8px] border border-[var(--border)] bg-[var(--card)] px-2.5 py-1 font-semibold text-[var(--ink)]"
-          >
-            Dispositivos
-          </Link>
-          <ThemeToggle />
-          <span>
-            usuario: <strong className="font-mono text-[var(--ink)]">{user?.username}</strong>
-          </span>
-          <button
-            type="button"
-            onClick={handleLogout}
-            className="gk-focus h-8 cursor-pointer rounded-[8px] border border-[var(--border)] bg-[var(--card)] px-2.5 text-[12.5px] font-semibold text-[var(--ink)]"
-          >
-            Cerrar sesión
-          </button>
-        </div>
-      </header>
-
-      {!companyConfigured && (
-        <div
-          role="status"
-          className="border-b border-[var(--border)] bg-[var(--danger-bg)] px-4 py-2 text-[13px] text-[var(--danger-fg)]"
-        >
-          <strong>Centro de distribución sin configurar:</strong> la vista previa de ruta está
-          deshabilitada hasta que el administrador fije el pin del centro en{' '}
-          <code>/admin/empresa</code>.
-        </div>
-      )}
-
-      {savedNotice && (
-        <div
-          role="status"
-          data-testid="dispatch-saved-notice"
-          className="flex items-center gap-2 border-b border-[var(--border)] bg-[var(--ok-bg)] px-4 py-2 text-[12.5px] text-[var(--ok-fg)]"
-        >
-          <span>{savedNotice}</span>
-          <span className="flex-1" />
-          <button
-            type="button"
-            onClick={() => setSavedNotice(null)}
-            className="gk-focus cursor-pointer rounded-[8px] border border-[var(--ok-fg)] bg-[var(--card)] px-2 py-0.5 text-[11.5px] font-semibold text-[var(--ok-fg)]"
-          >
-            Cerrar aviso
-          </button>
-        </div>
-      )}
-
-      <BoardStrip
+      <DispatchStatus
+        user={user}
+        companyConfigured={companyConfigured}
+        savedNotice={savedNotice}
+        onCloseSavedNotice={() => setSavedNotice(null)}
+        onLogout={() => void handleLogout()}
         board={board}
+        boardError={boardError}
         readOnly={!isSupervisor}
         timeZone={APP_TIMEZONE}
-        error={boardError}
         streamNotice={
           stream.status === 'reconectando' ||
           stream.status === 'no_disponible' ||
@@ -1838,7 +1405,7 @@ export function DispatchPage() {
         // Solo `no_disponible` se puede reintentar: una sesión terminada manda
         // al login y `reconectando` se recupera solo.
         onRetryStream={stream.status === 'no_disponible' ? stream.retry : undefined}
-        onRetry={() => void loadBoard()}
+        onRetryBoard={() => void loadBoard()}
         onOpenTrip={(tripId) => {
           setActiveTab('viajes');
           setSelectedTripId(tripId);
@@ -1981,250 +1548,36 @@ export function DispatchPage() {
                   onDetail={setVisibleTrip}
                 />
               ) : (
-              <div className="flex min-h-0 flex-1 flex-col gap-2.5 overflow-auto p-3">
-                {mode === 'add' && (
-                  <div className="flex items-center gap-2 rounded-[8px] border border-[var(--border)] bg-[var(--card)] p-2 text-[11.5px] text-[var(--ink-muted)]">
-                    <span className="flex-1">
-                      Cada alta reserva el envío a tu nombre hasta guardar, salir o vencer el
-                      plazo.
-                    </span>
-                    <button
-                      type="button"
-                      onClick={() => setMode('armado')}
-                      className="gk-focus cursor-pointer rounded-[8px] border border-[var(--border)] bg-[var(--surface)] px-2 py-0.5 font-semibold text-[var(--ink)]"
-                    >
-                      Volver al armado
-                    </button>
-                  </div>
-                )}
-
-                {mode === 'add' ? (
-                  <section data-testid="add-shipments" aria-label="Envíos disponibles" className="flex flex-col gap-1.5">
-                    {allShipments.map((shipment) => {
-                      const inTrip = localStops.some((stop) => stop.shipmentId === shipment.id);
-                      const reservedByOther =
-                        shipment.reservation && !shipment.reservation.mine
-                          ? shipment.reservation
-                          : null;
-                      const label =
-                        shipment.orders[0]?.customerNameSnapshot ?? 'Envío';
-                      return (
-                        <button
-                          key={shipment.id}
-                          type="button"
-                          data-testid={`add-shipment-${shipment.id}`}
-                          disabled={inTrip || Boolean(reservedByOther)}
-                          onClick={() => handleAddShipment(shipment)}
-                          className={`grid w-full grid-cols-[14px_1fr_auto] items-center gap-2.5 rounded-[8px] border p-2 text-left ${
-                            reservedByOther
-                              ? 'border-[var(--border)] bg-[var(--muted)] opacity-60'
-                              : 'border-[var(--border)] bg-[var(--card)] hover:border-[var(--primary)]'
-                          } gk-focus cursor-pointer disabled:cursor-not-allowed`}
-                        >
-                          <span
-                            className="h-[11px] w-[11px] rounded-full"
-                            style={{ backgroundColor: colorFor(shipment.id) }}
-                          />
-                          <span className="min-w-0">
-                            <span className="block truncate text-[12.5px] font-semibold">
-                              {label}{' '}
-                              <span className="font-mono text-[11.5px] text-[var(--ink-muted)]">
-                                {shipment.orders.map((order) => order.erpFolio).join(' · ')}
-                              </span>
-                            </span>
-                            <span className="block truncate text-[11px] text-[var(--ink-muted)]">
-                              {reservedByOther
-                                ? `Reservado por ${reservedByOther.supervisorName} desde ${formatClock(
-                                    reservedByOther.reservedAt,
-                                    APP_TIMEZONE,
-                                  )}`
-                                : `${formatDistanceKm(shipment.distanceMeters)} · ${
-                                    shipment.orderCount
-                                  } ${shipment.orderCount === 1 ? 'pedido' : 'pedidos'}`}
-                            </span>
-                          </span>
-                          <span className="rounded-full border border-[var(--border)] px-2 py-[1px] text-[10.5px] font-semibold text-[var(--ink-muted)]">
-                            {inTrip ? 'en el viaje' : reservedByOther ? 'reservado' : '＋ agregar'}
-                          </span>
-                        </button>
-                      );
-                    })}
-                  </section>
-                ) : (
-                  <>
-                    {loading && (
-                      <div data-testid="dispatch-loading" className="flex flex-col gap-2">
-                        {[0, 1, 2].map((key) => (
-                          <div
-                            key={key}
-                            className="h-[52px] animate-pulse rounded-[8px] border border-[var(--border)] bg-[var(--muted)]"
-                          />
-                        ))}
-                      </div>
-                    )}
-
-                    {!loading && error && (
-                      <div
-                        role="alert"
-                        className="rounded-[8px] border border-[var(--border)] bg-[var(--danger-bg)] p-3 text-[12.5px] text-[var(--danger-fg)]"
-                      >
-                        <p className="m-0">{error}</p>
-                        <button
-                          type="button"
-                          onClick={() => void loadShipments()}
-                          className="gk-focus mt-2 cursor-pointer rounded-[8px] border border-[var(--danger-fg)] bg-[var(--card)] px-2.5 py-1 text-[12px] font-semibold text-[var(--danger-fg)]"
-                        >
-                          Reintentar
-                        </button>
-                      </div>
-                    )}
-
-                    {!loading && !error && activePair && (
-                      <div
-                        role="group"
-                        aria-label="Sugerencia de unión"
-                        data-testid="merge-suggestion"
-                        className="rounded-[8px] border border-[var(--warn-bg)] bg-[var(--warn-bg)] p-2.5 text-[var(--warn-fg)]"
-                      >
-                        <b className="block text-[12.5px]">
-                          {pairShipments.length === 2 ? '2 pines a' : 'Pines a'} {pairDistanceLabel}
-                        </b>
-                        <p className="m-0 mt-0.5 text-[11.5px]">
-                          {pairShipments.map((shipment) => shipment.orders[0]?.deliveryAddressSnapshot).filter(Boolean).join(' y ')}{' '}
-                          · mismo acceso, distinto cliente. No se agrupan sin tu confirmación.
-                        </p>
-                        <div className="mt-2 flex flex-wrap gap-1.5">
-                          {isSupervisor && (
-                            <button
-                              type="button"
-                              onClick={() => void handleMergePair(activePair)}
-                              disabled={mergingPairKey !== null}
-                              className="gk-focus cursor-pointer rounded-[8px] border border-[var(--warn-fg)] bg-[var(--card)] px-2.5 py-1 text-[12px] font-semibold text-[var(--warn-fg)] disabled:cursor-not-allowed disabled:opacity-60"
-                            >
-                              {mergingPairKey !== null ? 'Uniendo…' : 'Unir en una parada'}
-                            </button>
-                          )}
-                          <button
-                            type="button"
-                            onClick={() => handleDismissPair(activePair)}
-                            className="gk-focus cursor-pointer rounded-[8px] border border-[var(--warn-fg)] bg-[var(--card)] px-2.5 py-1 text-[12px] font-semibold text-[var(--warn-fg)]"
-                          >
-                            Mantener separados
-                          </button>
-                        </div>
-                        {mergeError && (
-                          <p role="alert" className="m-0 mt-1.5 text-[11.5px] font-semibold">
-                            {mergeError}
-                          </p>
-                        )}
-                      </div>
-                    )}
-
-                    {!loading && !error && !hasItems && (
-                      <div
-                        data-testid="dispatch-empty"
-                        className="rounded-[8px] border border-[var(--border)] bg-[var(--card)] p-3 text-[12.5px] text-[var(--ink-muted)]"
-                      >
-                        <p className="m-0">
-                          No hay pedidos capturados pendientes de despacho para hoy.
-                        </p>
-                        {(data?.counts.overdue ?? 0) > 0 && (
-                          <button
-                            type="button"
-                            onClick={() => setOverdueOpen(true)}
-                            className="gk-focus mt-2 cursor-pointer rounded-[8px] border border-[var(--border)] bg-[var(--card)] px-2.5 py-1 text-[12px] font-semibold text-[var(--primary)]"
-                          >
-                            Ver atrasados
-                          </button>
-                        )}
-                      </div>
-                    )}
-
-                    {!loading && !error && todayShipments.length > 0 && (
-                      <section aria-label="Envíos de hoy" className="flex flex-col gap-1.5">
-                        <h2 className="m-0 text-[10.5px] font-bold uppercase tracking-[0.04em] text-[var(--ink-muted)]">
-                          Hoy
-                        </h2>
-                        {todayShipments.map((shipment) => (
-                          <React.Fragment key={shipment.id}>
-                            <ShipmentRow
-                              shipment={shipment}
-                              selected={shipment.id === selectedId}
-                              color={colorFor(shipment.id)}
-                              isNearby={nearbyShipmentIds.has(shipment.id)}
-                              onSelect={() => handleSelect(shipment.id)}
-                            />
-                            {shipment.id === selectedId && shipment.customerCount > 1 && (
-                              <ShipmentCustomerDetail shipment={shipment} />
-                            )}
-                          </React.Fragment>
-                        ))}
-                      </section>
-                    )}
-
-                    {!loading && !error && upcomingShipments.length > 0 && (
-                      <section aria-label="Envíos próximos" className="flex flex-col gap-1.5">
-                        <h2 className="m-0 text-[10.5px] font-bold uppercase tracking-[0.04em] text-[var(--ink-muted)]">
-                          Próximos
-                        </h2>
-                        {upcomingShipments.map((shipment) => (
-                          <React.Fragment key={shipment.id}>
-                            <ShipmentRow
-                              shipment={shipment}
-                              selected={shipment.id === selectedId}
-                              color={colorFor(shipment.id)}
-                              isNearby={nearbyShipmentIds.has(shipment.id)}
-                              showDeliveryDate
-                              onSelect={() => handleSelect(shipment.id)}
-                            />
-                            {shipment.id === selectedId && shipment.customerCount > 1 && (
-                              <ShipmentCustomerDetail shipment={shipment} />
-                            )}
-                          </React.Fragment>
-                        ))}
-                        <p className="m-0 text-[11px] text-[var(--ink-muted)]">
-                          Puedes adelantar los envíos de fechas futuras.
-                        </p>
-                      </section>
-                    )}
-
-                    {!loading && !error && (data?.counts.overdue ?? 0) > 0 && (
-                      <section aria-label="Envíos atrasados" className="mt-1">
-                        <button
-                          type="button"
-                          aria-expanded={overdueOpen}
-                          onClick={() => setOverdueOpen((previous) => !previous)}
-                          className="gk-focus flex w-full cursor-pointer items-center justify-between rounded-[8px] border border-[var(--border)] bg-[var(--card)] px-2.5 py-1.5 text-[12px] font-semibold text-[var(--ink)]"
-                        >
-                          <span>Atrasados</span>
-                          <span className="tnum rounded-full bg-[var(--warn-bg)] px-2 py-0.5 text-[11px] font-bold text-[var(--warn-fg)]">
-                            {data?.counts.overdue ?? 0}
-                          </span>
-                        </button>
-                        {overdueOpen && (
-                          <div data-testid="overdue-list" className="mt-1.5 flex flex-col gap-1.5">
-                            {(data?.overdue ?? []).map((shipment) => (
-                              <React.Fragment key={shipment.id}>
-                                <ShipmentRow
-                                  shipment={shipment}
-                                  selected={shipment.id === selectedId}
-                                  color={colorFor(shipment.id)}
-                                  isNearby={nearbyShipmentIds.has(shipment.id)}
-                                  showDeliveryDate
-                                  onSelect={() => handleSelect(shipment.id)}
-                                />
-                                {shipment.id === selectedId && shipment.customerCount > 1 && (
-                                  <ShipmentCustomerDetail shipment={shipment} />
-                                )}
-                              </React.Fragment>
-                            ))}
-                          </div>
-                        )}
-                      </section>
-                    )}
-                  </>
-                )}
-              </div>
+                <ShipmentsPanel
+                  mode={mode === 'add' ? 'add' : 'list'}
+                  loading={loading}
+                  error={error}
+                  onRetry={() => void loadShipments()}
+                  data={data}
+                  hasItems={hasItems}
+                  activePair={activePair}
+                  pairShipments={pairShipments}
+                  pairDistanceLabel={pairDistanceLabel}
+                  mergingPairKey={mergingPairKey}
+                  mergeError={mergeError}
+                  onMergePair={(pair) => void handleMergePair(pair)}
+                  onDismissPair={handleDismissPair}
+                  isSupervisor={isSupervisor}
+                  allShipments={allShipments}
+                  localStops={localStops}
+                  colorFor={colorFor}
+                  onAddShipment={handleAddShipment}
+                  onBackToArmado={() => setMode('armado')}
+                  selectedId={selectedId}
+                  onSelect={handleSelect}
+                  nearbyShipmentIds={nearbyShipmentIds}
+                  todayShipments={todayShipments}
+                  upcomingShipments={upcomingShipments}
+                  overdueOpen={overdueOpen}
+                  onToggleOverdue={() => setOverdueOpen((previous) => !previous)}
+                  onOpenOverdue={() => setOverdueOpen(true)}
+                  timeZone={APP_TIMEZONE}
+                />
               )}
 
               <div className="flex shrink-0 items-center gap-2 border-t border-[var(--border)] bg-[var(--card)] px-3 py-2 text-[11.5px] text-[var(--ink-muted)]">
@@ -2275,190 +1628,32 @@ export function DispatchPage() {
           )}
         </section>
 
-        <section className="relative flex min-h-[420px] min-w-0 flex-col bg-[var(--map-bg)] lg:min-h-0">
-          <span className="pointer-events-none absolute left-3 top-3 z-10 rounded-[8px] border border-[var(--border)] bg-[var(--card)] px-2 py-1 text-[10.5px] font-bold uppercase tracking-[0.06em] text-[var(--ink-muted)]">
-            {activeTab === 'viajes'
-              ? 'Mapa · viaje seleccionado'
-              : inArmado
-                ? 'Mapa · ruta planeada del viaje'
-                : 'Mapa · ruta del envío seleccionado'}
-          </span>
-
-          {activeTab === 'viajes' && !inArmado ? (
-            visibleTrip ? (
-              <PlanMap
-                center={visibleTrip.departureCenter}
-                stops={visibleTrip.stops
-                  .filter(
-                    (stop): stop is typeof stop & { lat: number; lng: number } =>
-                      stop.lat !== null && stop.lng !== null,
-                  )
-                  .map((stop) => ({
-                    clientId: `stop-${stop.sequence}`,
-                    sequence: stop.sequence,
-                    lat: stop.lat,
-                    lng: stop.lng,
-                    color: 'var(--primary)',
-                    title: stop.label ?? stop.stopType,
-                  }))}
-                legs={
-                  visibleTrip.plannedRoute.geometry.length >= 2
-                    ? [{ color: 'var(--primary)', path: visibleTrip.plannedRoute.geometry }]
-                    : []
-                }
-                candidates={[]}
-                selectedClientId={null}
-                onSelectStop={() => undefined}
-                useGoogleMaps={useGoogleMaps}
-                googleMapsApiKey={googleMapsApiKey}
-                onMapsError={() => setMapsFailed(true)}
-              />
-            ) : (
-              <div className="flex flex-1 items-center justify-center p-6 text-center text-[12.5px] text-[var(--ink-muted)]">
-                Elige un viaje para ver su ruta planeada. La posición viva de la unidad llega con
-                E05.
-              </div>
-            )
-          ) : inArmado ? (
-            <PlanMap
-              center={mapCenter}
-              stops={planStops}
-              legs={planLegs}
-              candidates={candidatePins}
-              selectedClientId={selectedStopClientId}
-              onSelectStop={setSelectedStopClientId}
-              useGoogleMaps={useGoogleMaps}
-              googleMapsApiKey={googleMapsApiKey}
-              onMapsError={() => setMapsFailed(true)}
-            />
-          ) : useGoogleMaps ? (
-            <MapErrorBoundary onError={() => setMapsFailed(true)}>
-              <APIProvider
-                apiKey={googleMapsApiKey}
-                libraries={['marker']}
-                onError={() => setMapsFailed(true)}
-              >
-                <GoogleMap
-                  key={`${mapCenter.lat},${mapCenter.lng}`}
-                  defaultCenter={mapCenter}
-                  defaultZoom={11}
-                  mapId="geokontrol-despacho"
-                  gestureHandling="greedy"
-                  className="h-full min-h-[420px] w-full flex-1 lg:min-h-0"
-                >
-                  <AdvancedMarker position={mapCenter} title="Centro de distribución" />
-                  {allShipments.map((shipment) => {
-                    const isSelected = shipment.id === selectedId;
-                    const color = colorFor(shipment.id);
-                    return (
-                      <AdvancedMarker
-                        key={shipment.id}
-                        position={{ lat: shipment.lat, lng: shipment.lng }}
-                        title={shipment.orders[0]?.customerNameSnapshot ?? 'Envío'}
-                        zIndex={isSelected ? 10 : 1}
-                      >
-                        <span
-                          style={{
-                            display: 'grid',
-                            placeItems: 'center',
-                            width: isSelected ? 26 : 20,
-                            height: isSelected ? 26 : 20,
-                            borderRadius: 9999,
-                            backgroundColor: color,
-                            color: 'var(--card)',
-                            border: isSelected
-                              ? '3px solid var(--card)'
-                              : '2px solid var(--card)',
-                            boxShadow: isSelected ? `0 0 0 2px ${color}` : undefined,
-                            fontSize: 11,
-                            fontWeight: 700,
-                          }}
-                        >
-                          {shipment.orderCount}
-                        </span>
-                      </AdvancedMarker>
-                    );
-                  })}
-                  {route?.geometry && route.geometry.length >= 2 && (
-                    <Polyline
-                      path={route.geometry}
-                      strokeColor={routeStrokeColor}
-                      strokeOpacity={0.9}
-                      strokeWeight={4}
-                    />
-                  )}
-                  <DispatchMapFitter center={mapCenter} selected={selected} route={route} />
-                </GoogleMap>
-              </APIProvider>
-            </MapErrorBoundary>
-          ) : (
-            <DispatchFallbackMap
-              center={mapCenter}
-              shipments={allShipments}
-              selectedId={selectedId}
-              route={route}
-              colorFor={colorFor}
-            />
-          )}
-
-          <div className="pointer-events-none absolute bottom-3 left-3 z-10 max-w-[62%] rounded-[8px] border border-[var(--border)] bg-[var(--card)] px-2.5 py-2 text-[11.5px] text-[var(--ink-muted)]">
-            {inArmado ? (
-              planError ? (
-                <span role="alert">{planError}</span>
-              ) : planStatus === 'loading' ? (
-                <span>Calculando ruta…</span>
-              ) : plan ? (
-                <span>
-                  <b className="text-[var(--ink)]">
-                    <span className="tnum">{formatDuration(plan.totals.durationSeconds)}</span> ·{' '}
-                    <span className="tnum">{formatDistanceKm(plan.totals.distanceMeters)}</span>
-                  </b>{' '}
-                  · el mapa solo dibuja la ruta planeada
-                </span>
-              ) : (
-                <span>Agrega paradas para ver la ruta planeada.</span>
-              )
-            ) : !companyConfigured ? (
-              <span>Fija el centro de distribución para ver la ruta del envío.</span>
-            ) : routeLoading ? (
-              <span>Calculando ruta…</span>
-            ) : routeError ? (
-              <span role="alert">{routeError}</span>
-            ) : route && route.outcome === 'ruta_disponible' ? (
-              <span>
-                <b className="text-[var(--ink)]">
-                  <span className="tnum">{formatEtaMinutes(route.durationSeconds)}</span> ·{' '}
-                  <span className="tnum">{formatDistanceKm(route.distanceMeters)}</span>
-                </b>{' '}
-                desde el centro de distribución
-              </span>
-            ) : route && route.outcome === 'fuera_de_cobertura' ? (
-              <span>El pin queda fuera de cobertura: sin ruta.</span>
-            ) : route && route.outcome === 'ruteo_no_disponible' ? (
-              <span>Ruteo no disponible: el servicio interno no respondió.</span>
-            ) : selected ? (
-              <span>El mapa no decide nada: solo dibuja la ruta que calculó el backend.</span>
-            ) : (
-              <span>Selecciona un envío para dibujar su ruta.</span>
-            )}
-          </div>
-
-          {selected && !inArmado && (
-            <div
-              data-testid="selected-shipment-summary"
-              className="pointer-events-none absolute right-3 top-3 z-10 max-w-[240px] rounded-[8px] border border-[var(--border)] bg-[var(--card)] px-2.5 py-2 text-[11.5px]"
-            >
-              <b className="block text-[12.5px]">
-                {selected.orders[0]?.customerNameSnapshot ?? 'Envío'}
-              </b>
-              <span className="text-[var(--ink-muted)]">
-                {selected.orderCount} {selected.orderCount === 1 ? 'pedido' : 'pedidos'} ·{' '}
-                {selected.customerCount}{' '}
-                {selected.customerCount === 1 ? 'cliente' : 'clientes'}
-              </span>
-            </div>
-          )}
-        </section>
+        <DispatchMapPanel
+          activeTab={activeTab}
+          inArmado={inArmado}
+          visibleTrip={visibleTrip}
+          mapCenter={mapCenter}
+          planStops={planStops}
+          planLegs={planLegs}
+          candidatePins={candidatePins}
+          selectedStopClientId={selectedStopClientId}
+          onSelectStop={setSelectedStopClientId}
+          useGoogleMaps={useGoogleMaps}
+          googleMapsApiKey={googleMapsApiKey}
+          onMapsError={() => setMapsFailed(true)}
+          allShipments={allShipments}
+          selectedId={selectedId}
+          selected={selected}
+          route={route}
+          colorFor={colorFor}
+          routeStrokeColor={routeStrokeColor}
+          plan={plan}
+          planStatus={planStatus}
+          planError={planError}
+          companyConfigured={companyConfigured}
+          routeLoading={routeLoading}
+          routeError={routeError}
+        />
       </main>
     </div>
   );

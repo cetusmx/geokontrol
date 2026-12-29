@@ -1,4 +1,5 @@
 import type { MouseEvent } from 'react';
+import { CATALOG_FALLBACK_GRID, FallbackMapSurface } from './SharedMap.js';
 
 export interface MapFallbackPoint {
   lat: number;
@@ -79,25 +80,14 @@ export function MapFallback(props: MapFallbackProps) {
 
   return (
     <div className="relative flex min-h-[280px] flex-1 flex-col">
-      <svg
-        data-testid="map-fallback"
-        viewBox={`0 0 ${VIEW_WIDTH} ${VIEW_HEIGHT}`}
-        preserveAspectRatio="xMidYMid slice"
+      <FallbackMapSurface
+        {...CATALOG_FALLBACK_GRID}
+        testId="map-fallback"
         role="img"
-        aria-label="Mapa de respaldo del catálogo"
+        ariaLabel="Mapa de respaldo del catálogo"
         onClick={handleClick}
         className="h-full min-h-[280px] w-full flex-1 cursor-crosshair"
       >
-        <rect width={VIEW_WIDTH} height={VIEW_HEIGHT} fill="var(--map-bg)" />
-        <g stroke="var(--map-grid)" strokeWidth="1">
-          <path d="M0 80 H700 M0 160 H700 M0 240 H700 M0 320 H700" />
-          <path d="M100 0 V420 M200 0 V420 M300 0 V420 M400 0 V420 M500 0 V420 M600 0 V420" />
-        </g>
-        <g stroke="var(--map-road)" strokeLinecap="round" fill="none">
-          <path d="M-20 290 Q 240 240 460 190 T 720 140" strokeWidth="16" />
-          <path d="M240 0 L 310 420" strokeWidth="10" />
-          <path d="M0 60 Q 260 110 520 70 T 740 96" strokeWidth="7" />
-        </g>
         <g
           data-testid="map-fallback-pin"
           data-captured={pin ? 'true' : 'false'}
@@ -152,7 +142,7 @@ export function MapFallback(props: MapFallbackProps) {
             </>
           ) : null}
         </g>
-      </svg>
+      </FallbackMapSurface>
       <p
         onClick={(event) => event.stopPropagation()}
         className="pointer-events-none absolute inset-x-2.5 bottom-2.5 m-0 rounded-[6px] border border-[var(--border)] bg-[var(--card)] px-2.5 py-1.5 text-[11.5px] text-[var(--ink-muted)]"
