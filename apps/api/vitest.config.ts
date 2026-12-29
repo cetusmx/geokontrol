@@ -2,6 +2,9 @@ import { defineConfig } from 'vitest/config';
 
 export default defineConfig({
   test: {
+    // Sin TEST_DATABASE_URL se omiten las integraciones; el aviso explícito en
+    // local evita leer «verde» sin haber tocado PostgreSQL (no imprime en CI).
+    globalSetup: './test/global-setup.ts',
     // Las suites de despacho encadenan armados completos y, cuando conviven con
     // la suite de PostgreSQL, superan los cinco segundos por defecto en una
     // máquina cargada. No oculta una lentitud real: solo deja margen.

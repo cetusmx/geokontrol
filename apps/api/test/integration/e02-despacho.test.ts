@@ -1,16 +1,81 @@
 import crypto from 'node:crypto';
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import type { FastifyInstance } from 'fastify';
 import type { Pool } from 'pg';
-import { seedInitialAdmin } from '../../src/admin/seed.js';
 import { SESSION_COOKIE_NAME } from '../../src/auth/session.js';
 import { getTodayInTimezone } from '@geokontrol/core';
 import {
+  BASE_ADMIN,
   TEST_DB_URL,
   createIntegrationEnvironment,
+  loginAs,
   parseSetCookieValue,
+  seedBaseAdmin,
   type IntegrationEnvironment,
 } from '../support/index.js';
+
+function validationRouteOsrmResponse(): Response {
+  return new Response(
+    JSON.stringify({
+      code: 'Ok',
+      routes: [
+        {
+          duration: 1800,
+          distance: 24600,
+          geometry: {
+            type: 'LineString',
+            coordinates: [
+              [-101.62184, 21.10421],
+              [-101.65, 21.11],
+              [-101.6833, 21.1167],
+            ],
+          },
+        },
+      ],
+      waypoints: [{ distance: 8 }, { distance: 35 }],
+    }),
+    { status: 200 },
+  );
+}
+
+async function planOsrmResponse(url: string): Promise<Response> {
+  const isTrip = url.includes('/trip/v1/driving/');
+  const path = url.split('/driving/')[1]!.split('?')[0]!;
+  const coordinateCount = path.split(';').length;
+  const legCount = isTrip ? coordinateCount : coordinateCount - 1;
+  const legs = Array.from({ length: legCount }, () => ({ duration: 600, distance: 9000 }));
+  const geometry = {
+    type: 'LineString',
+    coordinates: [
+      [-101.62184, 21.10421],
+      [-101.5, 21.5],
+      [-101.41, 21.61],
+    ],
+  };
+  if (isTrip) {
+    const stopCount = coordinateCount - 1;
+    const waypoints = [{ waypoint_index: 0 }];
+    for (let index = 0; index < stopCount; index += 1) {
+      waypoints.push({ waypoint_index: stopCount - index });
+    }
+    return new Response(
+      JSON.stringify({
+        code: 'Ok',
+        trips: [{ duration: legCount * 600, distance: legCount * 9000, geometry, legs }],
+        waypoints,
+      }),
+      { status: 200 },
+    );
+  }
+  return new Response(
+    JSON.stringify({
+      code: 'Ok',
+      routes: [{ duration: legCount * 600, distance: legCount * 9000, geometry, legs }],
+      waypoints: Array.from({ length: coordinateCount }, () => ({ distance: 6 })),
+    }),
+    { status: 200 },
+  );
+}
 
 describe.skipIf(!TEST_DB_URL)('PostgreSQL 18 integration & concurrency suite — E02 despacho', () => {
   let env!: IntegrationEnvironment;
@@ -23,49 +88,61 @@ describe.skipIf(!TEST_DB_URL)('PostgreSQL 18 integration & concurrency suite —
     app = env.app;
   }, 120_000);
 
+  beforeEach(async () => {
+    const client = await pool.connect();
+    try {
+      await client.query('BEGIN');
+      // dispatch_events es append-only; solo se desactiva su trigger de DELETE
+      // dentro de esta limpieza de fixtures y se reactiva antes del COMMIT.
+      await client.query('ALTER TABLE dispatch_events DISABLE TRIGGER dispatch_events_immutable');
+      const tables = [
+        'alerts',
+        'trip_stop_orders',
+        'trip_stops',
+        'trip_assistants',
+        'trip_planned_routes',
+        'dispatch_events',
+        'order_audit_events',
+        'order_board_notices',
+        'trips',
+        'dispatch_reservations',
+        'orders',
+        'dispatch_shipments',
+        'delivery_points',
+        'customers',
+        'osrm_validations',
+        'operational_incidents',
+        'fuel_stations',
+        'warehouses',
+        'assistants',
+        'operators',
+        'units',
+        'sessions',
+        'company_settings',
+        'geofences',
+        'users',
+      ];
+      for (const table of tables) {
+        await client.query(`DELETE FROM ${table}`);
+      }
+      await client.query('ALTER TABLE dispatch_events ENABLE TRIGGER dispatch_events_immutable');
+      await client.query('COMMIT');
+    } catch (error) {
+      await client.query('ROLLBACK').catch(() => undefined);
+      throw error;
+    } finally {
+      client.release();
+    }
+    env.osrmMockHandler = async () => validationRouteOsrmResponse();
+  });
+
   afterAll(async () => {
     await env?.close();
   }, 30_000);
 
-  it('supports E02-S1 shipment grouping by coordinate, unique pin index, merge, and reservation/trip fixtures on PostgreSQL 18', async () => {
-    await seedInitialAdmin({
-      pool,
-      username: 'r.salazar',
-      fullName: 'Roberto Salazar',
-      password: 'AdminPassword123!',
-    });
-
-    env.osrmMockHandler = async () =>
-      new Response(
-        JSON.stringify({
-          code: 'Ok',
-          routes: [
-            {
-              duration: 1800,
-              distance: 24600,
-              geometry: {
-                type: 'LineString',
-                coordinates: [
-                  [-101.62184, 21.10421],
-                  [-101.65, 21.11],
-                  [-101.6833, 21.1167],
-                ],
-              },
-            },
-          ],
-          waypoints: [{ distance: 8 }, { distance: 35 }],
-        }),
-        { status: 200 },
-      );
-
-    const adminLogin = await app.inject({
-      method: 'POST',
-      url: '/api/v1/auth/login',
-      payload: { username: 'r.salazar', password: 'AdminPassword123!' },
-    });
-    expect(adminLogin.statusCode).toBe(200);
-    const adminCookie = parseSetCookieValue(adminLogin.headers['set-cookie']);
-
+  const seedAdminAndCompany = async (): Promise<string> => {
+    await seedBaseAdmin(pool);
+    const adminCookie = await loginAs(app, BASE_ADMIN.username, BASE_ADMIN.password);
     const setCompany = await app.inject({
       method: 'PUT',
       url: '/api/v1/admin/company',
@@ -79,38 +156,100 @@ describe.skipIf(!TEST_DB_URL)('PostgreSQL 18 integration & concurrency suite —
       },
     });
     expect(setCompany.statusCode).toBe(200);
+    return adminCookie;
+  };
 
-    const createRoleUser = async (username: string, role: 'supervisor' | 'dueno' | 'vendedor') => {
-      const created = await app.inject({
-        method: 'POST',
-        url: '/api/v1/admin/users',
-        cookies: { [SESSION_COOKIE_NAME]: adminCookie },
-        payload: {
-          username,
-          fullName: username,
-          role,
-          temporaryPassword: 'TempDispatch123!',
-        },
-      });
-      expect(created.statusCode).toBe(201);
-      const loginRes = await app.inject({
-        method: 'POST',
-        url: '/api/v1/auth/login',
-        payload: { username, password: 'TempDispatch123!' },
-      });
-      const cookie = parseSetCookieValue(loginRes.headers['set-cookie']);
-      await app.inject({
-        method: 'POST',
-        url: '/api/v1/auth/change-password',
-        cookies: { [SESSION_COOKIE_NAME]: cookie },
-        payload: { currentPassword: 'TempDispatch123!', newPassword: 'DispatchFinal123!' },
-      });
-      return cookie;
-    };
+  const createRoleUser = async (
+    adminCookie: string,
+    username: string,
+    role: 'supervisor' | 'dueno' | 'vendedor',
+    options: { fullName?: string; temporaryPassword?: string; finalPassword?: string } = {},
+  ): Promise<string> => {
+    const temporaryPassword = options.temporaryPassword ?? 'TempDispatch123!';
+    const finalPassword = options.finalPassword ?? 'DispatchFinal123!';
+    const created = await app.inject({
+      method: 'POST',
+      url: '/api/v1/admin/users',
+      cookies: { [SESSION_COOKIE_NAME]: adminCookie },
+      payload: {
+        username,
+        fullName: options.fullName ?? username,
+        role,
+        temporaryPassword,
+      },
+    });
+    expect(created.statusCode).toBe(201);
+    const loginRes = await app.inject({
+      method: 'POST',
+      url: '/api/v1/auth/login',
+      payload: { username, password: temporaryPassword },
+    });
+    expect(loginRes.statusCode).toBe(200);
+    const cookie = parseSetCookieValue(loginRes.headers['set-cookie']);
+    const changed = await app.inject({
+      method: 'POST',
+      url: '/api/v1/auth/change-password',
+      cookies: { [SESSION_COOKIE_NAME]: cookie },
+      payload: { currentPassword: temporaryPassword, newPassword: finalPassword },
+    });
+    expect(changed.statusCode).toBe(200);
+    return cookie;
+  };
 
-    const supervisorCookie = await createRoleUser('s.dispatch', 'supervisor');
-    const duenoCookie = await createRoleUser('d.dispatch', 'dueno');
-    const vendorCookie = await createRoleUser('v.dispatch', 'vendedor');
+  const createTestOrder = async (
+    vendorCookie: string,
+    folio: string,
+    coords: { lat: number; lng: number },
+    options: {
+      date?: string;
+      addressText?: string;
+      contactPhone?: string;
+      deliveryWindowText?: string;
+      customerName?: string;
+    } = {},
+  ) => {
+    const validation = await app.inject({
+      method: 'POST',
+      url: '/api/v1/orders/validate-pin',
+      cookies: { [SESSION_COOKIE_NAME]: vendorCookie },
+      payload: coords,
+    });
+    expect(validation.statusCode).toBe(200);
+    const res = await app.inject({
+      method: 'POST',
+      url: '/api/v1/orders',
+      cookies: { [SESSION_COOKIE_NAME]: vendorCookie },
+      payload: {
+        erpFolio: folio,
+        probableDeliveryDate:
+          options.date ?? getTodayInTimezone('America/Mexico_City'),
+        customerName: options.customerName ?? `Cliente ${folio}`,
+        deliveryAddressText: options.addressText ?? `Calle ${folio} 100`,
+        contactPhone: options.contactPhone ?? '477 555 1122',
+        deliveryWindowText: options.deliveryWindowText ?? '09:00 a 14:00',
+        lat: coords.lat,
+        lng: coords.lng,
+        validationId: validation.json().validationId,
+      },
+    });
+    expect(res.statusCode).toBe(201);
+    return res.json().order as { id: string; customerId: string; deliveryPointId: string };
+  };
+
+  const shipmentFor = async (orderId: string): Promise<string> => {
+    const res = await pool.query<{ shipment_id: string }>(
+      'SELECT shipment_id FROM orders WHERE id = $1',
+      [orderId],
+    );
+    return res.rows[0]!.shipment_id;
+  };
+
+  it('supports E02-S1 shipment grouping by coordinate, unique pin index, merge, and reservation/trip fixtures on PostgreSQL 18', async () => {
+    env.osrmMockHandler = async () => validationRouteOsrmResponse();
+    const adminCookie = await seedAdminAndCompany();
+    const supervisorCookie = await createRoleUser(adminCookie, 's.dispatch', 'supervisor');
+    const duenoCookie = await createRoleUser(adminCookie, 'd.dispatch', 'dueno');
+    const vendorCookie = await createRoleUser(adminCookie, 'v.dispatch', 'vendedor');
 
     const todayMx = getTodayInTimezone('America/Mexico_City');
     const yesterdayMx = getTodayInTimezone(
@@ -118,37 +257,11 @@ describe.skipIf(!TEST_DB_URL)('PostgreSQL 18 integration & concurrency suite —
       new Date(Date.now() - 86_400_000),
     );
 
-    const createOrder = async (
+    const createOrder = (
       folio: string,
       coords: { lat: number; lng: number },
       date = todayMx,
-    ) => {
-      const validation = await app.inject({
-        method: 'POST',
-        url: '/api/v1/orders/validate-pin',
-        cookies: { [SESSION_COOKIE_NAME]: vendorCookie },
-        payload: coords,
-      });
-      expect(validation.statusCode).toBe(200);
-      const res = await app.inject({
-        method: 'POST',
-        url: '/api/v1/orders',
-        cookies: { [SESSION_COOKIE_NAME]: vendorCookie },
-        payload: {
-          erpFolio: folio,
-          probableDeliveryDate: date,
-          customerName: `Cliente ${folio}`,
-          deliveryAddressText: `Calle ${folio} 100`,
-          contactPhone: '477 222 3344',
-          deliveryWindowText: '09:00 a 14:00',
-          lat: coords.lat,
-          lng: coords.lng,
-          validationId: validation.json().validationId,
-        },
-      });
-      expect(res.statusCode).toBe(201);
-      return res.json().order as { id: string; customerId: string; deliveryPointId: string };
-    };
+    ) => createTestOrder(vendorCookie, folio, coords, { date });
 
     const shared = { lat: 21.11, lng: -101.63 };
     const o1 = await createOrder('DSP-1', shared);
@@ -392,79 +505,28 @@ describe.skipIf(!TEST_DB_URL)('PostgreSQL 18 integration & concurrency suite —
   }, 60_000);
 
   it('supports E02-S2 trip assembly: folio, unit index, double save, cancelled order and audit on PostgreSQL 18', async () => {
-    const adminLogin = await app.inject({
-      method: 'POST',
-      url: '/api/v1/auth/login',
-      payload: { username: 'r.salazar', password: 'AdminPassword123!' },
-    });
-    expect(adminLogin.statusCode).toBe(200);
-    const adminCookie = parseSetCookieValue(adminLogin.headers['set-cookie']);
-
-    const createRoleUser = async (username: string, role: 'supervisor' | 'dueno' | 'vendedor') => {
-      const created = await app.inject({
-        method: 'POST',
-        url: '/api/v1/admin/users',
-        cookies: { [SESSION_COOKIE_NAME]: adminCookie },
-        payload: {
-          username,
-          fullName: `Usuario ${username}`,
-          role,
-          temporaryPassword: 'TempTrips123!',
-        },
-      });
-      expect(created.statusCode).toBe(201);
-      const loginRes = await app.inject({
-        method: 'POST',
-        url: '/api/v1/auth/login',
-        payload: { username, password: 'TempTrips123!' },
-      });
-      const cookie = parseSetCookieValue(loginRes.headers['set-cookie']);
-      const changed = await app.inject({
-        method: 'POST',
-        url: '/api/v1/auth/change-password',
-        cookies: { [SESSION_COOKIE_NAME]: cookie },
-        payload: { currentPassword: 'TempTrips123!', newPassword: 'TripsFinal123!' },
-      });
-      expect(changed.statusCode).toBe(200);
-      return cookie;
+    const adminCookie = await seedAdminAndCompany();
+    const userOptions = {
+      fullName: 'Usuario de viajes',
+      temporaryPassword: 'TempTrips123!',
+      finalPassword: 'TripsFinal123!',
     };
-
-    const supervisorCookie = await createRoleUser('s.trips', 'supervisor');
-    const duenoCookie = await createRoleUser('d.trips', 'dueno');
-    const vendorCookie = await createRoleUser('v.trips', 'vendedor');
+    const supervisorCookie = await createRoleUser(
+      adminCookie,
+      's.trips',
+      'supervisor',
+      userOptions,
+    );
+    const duenoCookie = await createRoleUser(adminCookie, 'd.trips', 'dueno', userOptions);
+    const vendorCookie = await createRoleUser(adminCookie, 'v.trips', 'vendedor', userOptions);
 
     const supervisorRow = await pool.query<{ id: string }>(
       `SELECT id FROM users WHERE lower(username) = 's.trips'`,
     );
     const supervisorId = supervisorRow.rows[0]!.id;
 
-    const createOrder = async (folio: string, coords: { lat: number; lng: number }) => {
-      const validation = await app.inject({
-        method: 'POST',
-        url: '/api/v1/orders/validate-pin',
-        cookies: { [SESSION_COOKIE_NAME]: vendorCookie },
-        payload: coords,
-      });
-      expect(validation.statusCode).toBe(200);
-      const res = await app.inject({
-        method: 'POST',
-        url: '/api/v1/orders',
-        cookies: { [SESSION_COOKIE_NAME]: vendorCookie },
-        payload: {
-          erpFolio: folio,
-          probableDeliveryDate: getTodayInTimezone('America/Mexico_City'),
-          customerName: `Cliente ${folio}`,
-          deliveryAddressText: `Calle ${folio} 100`,
-          contactPhone: '477 555 1122',
-          deliveryWindowText: '09:00 a 14:00',
-          lat: coords.lat,
-          lng: coords.lng,
-          validationId: validation.json().validationId,
-        },
-      });
-      expect(res.statusCode).toBe(201);
-      return res.json().order as { id: string; deliveryPointId: string };
-    };
+    const createOrder = (folio: string, coords: { lat: number; lng: number }) =>
+      createTestOrder(vendorCookie, folio, coords);
 
     const tripA1 = await createOrder('TRP-1', { lat: 21.61, lng: -101.41 });
     const tripA2 = await createOrder('TRP-2', { lat: 21.62, lng: -101.42 });
@@ -478,13 +540,6 @@ describe.skipIf(!TEST_DB_URL)('PostgreSQL 18 integration & concurrency suite —
     });
     expect(materialize.statusCode).toBe(200);
 
-    const shipmentFor = async (orderId: string): Promise<string> => {
-      const res = await pool.query<{ shipment_id: string }>(
-        'SELECT shipment_id FROM orders WHERE id = $1',
-        [orderId],
-      );
-      return res.rows[0]!.shipment_id;
-    };
     const shipmentA1 = await shipmentFor(tripA1.id);
     const shipmentA2 = await shipmentFor(tripA2.id);
     const shipmentB = await shipmentFor(tripB.id);
@@ -507,44 +562,7 @@ describe.skipIf(!TEST_DB_URL)('PostgreSQL 18 integration & concurrency suite —
     ).rows[0]!.id;
 
     // /trip devuelve las paradas en orden inverso: el pivote nunca se fija primero.
-    env.osrmMockHandler = async (url) => {
-      const isTrip = url.includes('/trip/v1/driving/');
-      const path = url.split('/driving/')[1]!.split('?')[0]!;
-      const coordinateCount = path.split(';').length;
-      const legCount = isTrip ? coordinateCount : coordinateCount - 1;
-      const legs = Array.from({ length: legCount }, () => ({ duration: 600, distance: 9000 }));
-      const geometry = {
-        type: 'LineString',
-        coordinates: [
-          [-101.62184, 21.10421],
-          [-101.5, 21.5],
-          [-101.41, 21.61],
-        ],
-      };
-      if (isTrip) {
-        const stopCount = coordinateCount - 1;
-        const waypoints = [{ waypoint_index: 0 }];
-        for (let index = 0; index < stopCount; index += 1) {
-          waypoints.push({ waypoint_index: stopCount - index });
-        }
-        return new Response(
-          JSON.stringify({
-            code: 'Ok',
-            trips: [{ duration: legCount * 600, distance: legCount * 9000, geometry, legs }],
-            waypoints,
-          }),
-          { status: 200 },
-        );
-      }
-      return new Response(
-        JSON.stringify({
-          code: 'Ok',
-          routes: [{ duration: legCount * 600, distance: legCount * 9000, geometry, legs }],
-          waypoints: Array.from({ length: coordinateCount }, () => ({ distance: 6 })),
-        }),
-        { status: 200 },
-      );
-    };
+    env.osrmMockHandler = planOsrmResponse;
 
     const reserve = async (draftId: string, shipmentIds: string[]) => {
       const res = await app.inject({
@@ -778,6 +796,95 @@ describe.skipIf(!TEST_DB_URL)('PostgreSQL 18 integration & concurrency suite —
       'SELECT count(*)::int AS count FROM trip_stops WHERE trip_id NOT IN (SELECT id FROM trips)',
     );
     expect(emptyStops.rows[0]!.count).toBe(0);
+  }, 60_000);
+
+  it('supports E02-S3 crew, confirmed busy operator and unit release on PostgreSQL 18', async () => {
+    env.osrmMockHandler = planOsrmResponse;
+    const adminCookie = await seedAdminAndCompany();
+    const userOptions = {
+      fullName: 'Usuario de tripulación',
+      temporaryPassword: 'TempCrew123!',
+      finalPassword: 'CrewFinal123!',
+    };
+    const supervisorCookie = await createRoleUser(adminCookie, 's.crew', 'supervisor', userOptions);
+    const duenoCookie = await createRoleUser(adminCookie, 'd.crew', 'dueno', userOptions);
+    const vendorCookie = await createRoleUser(adminCookie, 'v.crew', 'vendedor', userOptions);
+    const supervisorRow = await pool.query<{ id: string }>(
+      `SELECT id FROM users WHERE lower(username) = 's.crew'`,
+    );
+    const supervisorId = supervisorRow.rows[0]!.id;
+
+    const createOrder = (folio: string, coords: { lat: number; lng: number }) =>
+      createTestOrder(vendorCookie, folio, coords);
+    const departureAt = new Date().toISOString();
+    const reserve = async (draftId: string, shipmentIds: string[]) => {
+      const res = await app.inject({
+        method: 'POST',
+        url: `/api/v1/dispatch/drafts/${draftId}/reservations`,
+        cookies: { [SESSION_COOKIE_NAME]: supervisorCookie },
+        payload: { shipmentIds },
+      });
+      expect(res.statusCode).toBe(200);
+    };
+    const saveTrip = (body: Record<string, unknown>) =>
+      app.inject({
+        method: 'POST',
+        url: '/api/v1/dispatch/trips',
+        cookies: { [SESSION_COOKIE_NAME]: supervisorCookie },
+        payload: body,
+      });
+
+    // Dos viajes abiertos semilla reproducen los folios V-01/V-02 previos a E02-S3
+    // y dejan a Operador Uno ocupado para probar TRIP_OPERATOR_BUSY.
+    const unitOne = (
+      await pool.query<{ id: string }>(`INSERT INTO units (code) VALUES ('TRIP-01') RETURNING id`)
+    ).rows[0]!.id;
+    const unitTwo = (
+      await pool.query<{ id: string }>(`INSERT INTO units (code) VALUES ('TRIP-02') RETURNING id`)
+    ).rows[0]!.id;
+    const unitThree = (
+      await pool.query<{ id: string }>(`INSERT INTO units (code) VALUES ('TRIP-03') RETURNING id`)
+    ).rows[0]!.id;
+    const operatorOne = (
+      await pool.query<{ id: string }>(
+        `INSERT INTO operators (full_name) VALUES ('Operador Uno') RETURNING id`,
+      )
+    ).rows[0]!.id;
+    const seedOrderOne = await createOrder('TRP-SEED-1', { lat: 21.69, lng: -101.49 });
+    const seedOrderTwo = await createOrder('TRP-SEED-2', { lat: 21.7, lng: -101.5 });
+    const seedMaterialize = await app.inject({
+      method: 'GET',
+      url: '/api/v1/dispatch/shipments',
+      cookies: { [SESSION_COOKIE_NAME]: supervisorCookie },
+    });
+    expect(seedMaterialize.statusCode).toBe(200);
+    const seedShipmentOne = await shipmentFor(seedOrderOne.id);
+    const seedShipmentTwo = await shipmentFor(seedOrderTwo.id);
+    const seedDraftOne = crypto.randomUUID();
+    await reserve(seedDraftOne, [seedShipmentOne]);
+    const seedTripOne = await saveTrip({
+      draftId: seedDraftOne,
+      departureAt,
+      orderMode: 'manual',
+      unitId: unitOne,
+      operatorId: operatorOne,
+      stops: [{ clientId: 's-1', stopType: 'entrega', shipmentIds: [seedShipmentOne] }],
+    });
+    expect(seedTripOne.statusCode, JSON.stringify(seedTripOne.json())).toBe(201);
+    expect((seedTripOne.json() as { trip: { tripNumber: number } }).trip.tripNumber).toBe(1);
+    const seedDraftTwo = crypto.randomUUID();
+    await reserve(seedDraftTwo, [seedShipmentTwo]);
+    const seedTripTwo = await saveTrip({
+      draftId: seedDraftTwo,
+      departureAt,
+      orderMode: 'manual',
+      unitId: unitTwo,
+      operatorId: operatorOne,
+      confirmOperatorBusy: true,
+      stops: [{ clientId: 's-1', stopType: 'entrega', shipmentIds: [seedShipmentTwo] }],
+    });
+    expect(seedTripTwo.statusCode, JSON.stringify(seedTripTwo.json())).toBe(201);
+    expect((seedTripTwo.json() as { trip: { tripNumber: number } }).trip.tripNumber).toBe(2);
 
     // ---------------------------------------------------------------
     // E02-S3: ayudantes, operador ocupado confirmado y unidad liberada
@@ -1017,54 +1124,22 @@ describe.skipIf(!TEST_DB_URL)('PostgreSQL 18 integration & concurrency suite —
   }, 60_000);
 
   it('supports E02-S4 special stops: fuel, meal and warehouse on PostgreSQL 18', async () => {
-    // La historia reutiliza la sesión y los datos de los casos anteriores.
-    const login = async (username: string, password: string) => {
-      const res = await app.inject({
-        method: 'POST',
-        url: '/api/v1/auth/login',
-        payload: { username, password },
-      });
-      expect(res.statusCode).toBe(200);
-      return parseSetCookieValue(res.headers['set-cookie']);
+    const adminCookie = await seedAdminAndCompany();
+    const userOptions = {
+      fullName: 'Usuario de paradas especiales',
+      temporaryPassword: 'TempSpecial123!',
+      finalPassword: 'SpecialFinal123!',
     };
-    const supervisorCookie = await login('s.trips', 'TripsFinal123!');
-    const vendorCookie = await login('v.trips', 'TripsFinal123!');
+    const supervisorCookie = await createRoleUser(
+      adminCookie,
+      's.special',
+      'supervisor',
+      userOptions,
+    );
+    const vendorCookie = await createRoleUser(adminCookie, 'v.special', 'vendedor', userOptions);
 
-    const createOrder = async (folio: string, coords: { lat: number; lng: number }) => {
-      const validation = await app.inject({
-        method: 'POST',
-        url: '/api/v1/orders/validate-pin',
-        cookies: { [SESSION_COOKIE_NAME]: vendorCookie },
-        payload: coords,
-      });
-      expect(validation.statusCode).toBe(200);
-      const res = await app.inject({
-        method: 'POST',
-        url: '/api/v1/orders',
-        cookies: { [SESSION_COOKIE_NAME]: vendorCookie },
-        payload: {
-          erpFolio: folio,
-          probableDeliveryDate: getTodayInTimezone('America/Mexico_City'),
-          customerName: `Cliente ${folio}`,
-          deliveryAddressText: `Calle ${folio} 100`,
-          contactPhone: '477 555 1122',
-          deliveryWindowText: '09:00 a 14:00',
-          lat: coords.lat,
-          lng: coords.lng,
-          validationId: validation.json().validationId,
-        },
-      });
-      expect(res.statusCode).toBe(201);
-      return res.json().order as { id: string };
-    };
-
-    const shipmentFor = async (orderId: string): Promise<string> => {
-      const res = await pool.query<{ shipment_id: string }>(
-        'SELECT shipment_id FROM orders WHERE id = $1',
-        [orderId],
-      );
-      return res.rows[0]!.shipment_id;
-    };
+    const createOrder = (folio: string, coords: { lat: number; lng: number }) =>
+      createTestOrder(vendorCookie, folio, coords);
 
     const deliveries = [
       await createOrder('SPC-1', { lat: 21.91, lng: -101.71 }),
@@ -1134,42 +1209,7 @@ describe.skipIf(!TEST_DB_URL)('PostgreSQL 18 integration & concurrency suite —
     let osrmCalls = 0;
     env.osrmMockHandler = async (url) => {
       osrmCalls += 1;
-      const isTrip = url.includes('/trip/v1/driving/');
-      const path = url.split('/driving/')[1]!.split('?')[0]!;
-      const coordinateCount = path.split(';').length;
-      const legCount = isTrip ? coordinateCount : coordinateCount - 1;
-      const legs = Array.from({ length: legCount }, () => ({ duration: 600, distance: 9000 }));
-      const geometry = {
-        type: 'LineString',
-        coordinates: [
-          [-101.62184, 21.10421],
-          [-101.5, 21.45],
-          [-101.4, 21.58],
-        ],
-      };
-      if (isTrip) {
-        const stopCount = coordinateCount - 1;
-        const waypoints = [{ waypoint_index: 0 }];
-        for (let index = 0; index < stopCount; index += 1) {
-          waypoints.push({ waypoint_index: stopCount - index });
-        }
-        return new Response(
-          JSON.stringify({
-            code: 'Ok',
-            trips: [{ duration: legCount * 600, distance: legCount * 9000, geometry, legs }],
-            waypoints,
-          }),
-          { status: 200 },
-        );
-      }
-      return new Response(
-        JSON.stringify({
-          code: 'Ok',
-          routes: [{ duration: legCount * 600, distance: legCount * 9000, geometry, legs }],
-          waypoints: Array.from({ length: coordinateCount }, () => ({ distance: 6 })),
-        }),
-        { status: 200 },
-      );
+      return planOsrmResponse(url);
     };
 
     const plan = (body: Record<string, unknown>) =>
@@ -1469,58 +1509,31 @@ describe.skipIf(!TEST_DB_URL)('PostgreSQL 18 integration & concurrency suite —
   }, 60_000);
 
   it('supports E02-S5 trip life cycle: edit, start, crew, cancel, conclude and board on PostgreSQL 18', async () => {
-    const login = async (username: string, password: string) => {
-      const res = await app.inject({
-        method: 'POST',
-        url: '/api/v1/auth/login',
-        payload: { username, password },
-      });
-      expect(res.statusCode).toBe(200);
-      return parseSetCookieValue(res.headers['set-cookie']);
+    const adminCookie = await seedAdminAndCompany();
+    const userOptions = {
+      fullName: 'Usuario de vida del viaje',
+      temporaryPassword: 'TempLife123!',
+      finalPassword: 'LifeFinal123!',
     };
-    const supervisorCookie = await login('s.trips', 'TripsFinal123!');
-    const vendorCookie = await login('v.trips', 'TripsFinal123!');
-    const duenoCookie = await login('d.trips', 'TripsFinal123!');
+    const supervisorCookie = await createRoleUser(
+      adminCookie,
+      's.life',
+      'supervisor',
+      userOptions,
+    );
+    const vendorCookie = await createRoleUser(adminCookie, 'v.life', 'vendedor', userOptions);
+    const duenoCookie = await createRoleUser(adminCookie, 'd.life', 'dueno', userOptions);
     const auth = { [SESSION_COOKIE_NAME]: supervisorCookie };
     const today = getTodayInTimezone('America/Mexico_City');
     // Una salida fija del día operativo: mover la hora no debe cruzar la fecha.
     const midday = new Date(`${today}T12:00:00-06:00`).toISOString();
 
-    const createOrder = async (folio: string, coords: { lat: number; lng: number }) => {
-      const validation = await app.inject({
-        method: 'POST',
-        url: '/api/v1/orders/validate-pin',
-        cookies: { [SESSION_COOKIE_NAME]: vendorCookie },
-        payload: coords,
+    const createOrder = (folio: string, coords: { lat: number; lng: number }) =>
+      createTestOrder(vendorCookie, folio, coords, {
+        date: today,
+        addressText: `Calle ${folio} 200`,
+        contactPhone: '477 555 3344',
       });
-      expect(validation.statusCode).toBe(200);
-      const res = await app.inject({
-        method: 'POST',
-        url: '/api/v1/orders',
-        cookies: { [SESSION_COOKIE_NAME]: vendorCookie },
-        payload: {
-          erpFolio: folio,
-          probableDeliveryDate: today,
-          customerName: `Cliente ${folio}`,
-          deliveryAddressText: `Calle ${folio} 200`,
-          contactPhone: '477 555 3344',
-          deliveryWindowText: '09:00 a 14:00',
-          lat: coords.lat,
-          lng: coords.lng,
-          validationId: validation.json().validationId,
-        },
-      });
-      expect(res.statusCode).toBe(201);
-      return res.json().order as { id: string };
-    };
-
-    const shipmentFor = async (orderId: string): Promise<string> => {
-      const res = await pool.query<{ shipment_id: string }>(
-        'SELECT shipment_id FROM orders WHERE id = $1',
-        [orderId],
-      );
-      return res.rows[0]!.shipment_id;
-    };
 
     const seedUnit = async (code: string) =>
       (
@@ -1534,44 +1547,7 @@ describe.skipIf(!TEST_DB_URL)('PostgreSQL 18 integration & concurrency suite —
         )
       ).rows[0]!.id;
 
-    const osrmMockPlan = async (url: string) => {
-      const isTrip = url.includes('/trip/v1/driving/');
-      const path = url.split('/driving/')[1]!.split('?')[0]!;
-      const coordinateCount = path.split(';').length;
-      const legCount = isTrip ? coordinateCount : coordinateCount - 1;
-      const legs = Array.from({ length: legCount }, () => ({ duration: 600, distance: 9000 }));
-      const geometry = {
-        type: 'LineString',
-        coordinates: [
-          [-101.62184, 21.10421],
-          [-101.35, 21.3],
-          [-101.11, 21.43],
-        ],
-      };
-      if (isTrip) {
-        const stopCount = coordinateCount - 1;
-        const waypoints = [{ waypoint_index: 0 }];
-        for (let index = 0; index < stopCount; index += 1) {
-          waypoints.push({ waypoint_index: stopCount - index });
-        }
-        return new Response(
-          JSON.stringify({
-            code: 'Ok',
-            trips: [{ duration: legCount * 600, distance: legCount * 9000, geometry, legs }],
-            waypoints,
-          }),
-          { status: 200 },
-        );
-      }
-      return new Response(
-        JSON.stringify({
-          code: 'Ok',
-          routes: [{ duration: legCount * 600, distance: legCount * 9000, geometry, legs }],
-          waypoints: Array.from({ length: coordinateCount }, () => ({ distance: 6 })),
-        }),
-        { status: 200 },
-      );
-    };
+    const osrmMockPlan = planOsrmResponse;
     env.osrmMockHandler = osrmMockPlan;
 
     /** Arma, reserva y guarda un viaje manual de una parada por envío. */

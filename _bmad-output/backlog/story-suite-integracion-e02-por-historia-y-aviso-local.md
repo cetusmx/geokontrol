@@ -2,6 +2,7 @@
 type: story
 title: "Suite de integración de E02 por historia y aviso local de PostgreSQL"
 refined: true
+status: built
 hitl: false
 risk: medium
 okrs: []
@@ -63,3 +64,4 @@ Verify: cada historia de E02 puede correr su integración de forma aislada, la s
 - Owner: dev/QA.
 - Split aprobado por el dueño el 2026-12-28; el archivo real de integración es `apps/api/test/integration/e02-despacho.test.ts` (el antiguo `api.integration.test.ts` ya no existe).
 - No cambiar aserciones funcionales existentes salvo imports, helpers o extracción de `it`/fixtures.
+- Decision: 2026-12-29 - construido en `built` (no `done`) sobre `7ded79d339137b4a55e67902330a587939b8b7fd`. `e02-despacho.test.ts` tiene cinco `it` autocontenidos (E02-S3 extraído con fixtures propias y dos viajes semilla V-01/V-02 para conservar aserciones; E02-S4/S5 siembran sus propios usuarios/sesiones; limpieza transaccional por caso incluyendo `alerts`/`geofences`), `vitest.config.ts` + `test/global-setup.ts` avisan explícitamente cuando falta `TEST_DATABASE_URL` sin ruido en CI. Verificación local: typecheck/build OK, `pnpm test` sin base avisa y deja unitarias verdes (320 API passed/285 skipped), E02 por caso y completa/aleatoria 5/5, API completa 605/605 con PostgreSQL 18 desechable nuevo en 55432 y ciclo de 42 migraciones; solo pruebas/config/docs, sin producción, contrato ni migraciones.
