@@ -1,0 +1,65 @@
+---
+type: story
+title: "Suite de integración de E02 por historia y aviso local de PostgreSQL"
+refined: true
+hitl: false
+risk: medium
+okrs: []
+invariants: [INV-15]
+context:
+  - "_bmad-output/initiative-geokontrol/tickets/epic-agrupacion-y-asignacion/epic-agrupacion-y-asignacion-retrospective.md"
+  - "_bmad-output/initiative-geokontrol/tickets/epic-agrupacion-y-asignacion/arch-epic-agrupacion-y-asignacion/arch-epic-agrupacion-y-asignacion.md"
+  - "_bmad-output/initiative-geokontrol/tickets/epic-agrupacion-y-asignacion/arch-epic-agrupacion-y-asignacion/contract.yaml"
+  - "apps/api/test/integration/e02-despacho.test.ts"
+  - "apps/api/test/support/index.ts"
+  - "apps/api/vitest.config.ts"
+  - "apps/api/package.json"
+  - "package.json"
+after: []
+---
+
+# Suite de integración de E02 por historia y aviso local de PostgreSQL
+
+## Description
+
+Hace que la suite de integración de E02 pueda ejecutarse por historia sin depender del orden de casos previos y que la omisión de PostgreSQL al correr `pnpm test` en local sea visible con un aviso explícito. Conserva todas las aserciones funcionales existentes y no cambia contrato ni comportamiento de producción.
+
+## Requirements
+
+- **REQ-01 - Caso E02-S3 independiente:** La suite `e02-despacho.test.ts` shall mover las verificaciones de E02-S3 a un `it` propio con fixtures propias.
+- **REQ-02 - Casos autocontenidos:** Cada `it` de `e02-despacho.test.ts` shall crear los usuarios, sesiones, catálogos y pedidos que necesita para pasar ejecutado solo.
+- **REQ-03 - E02-S4 sin datos previos:** El caso E02-S4 shall iniciar sesión y sembrar sus fixtures sin reutilizar datos de casos anteriores.
+- **REQ-04 - Omisión visible en local:** WHEN falta `TEST_DATABASE_URL`, la ejecución local de `pnpm test` shall mostrar un aviso explícito de que la integración PostgreSQL fue omitida y cómo ejecutarla.
+- **REQ-05 - Cobertura conservada:** La suite de integración de E02 shall conservar todas las aserciones funcionales actuales sin debilitar ni omitir casos.
+- **REQ-06 - Sin cambio de producto:** El cambio shall limitarse a pruebas, configuración de test y documentación, sin tocar endpoints, DTOs, reglas ni migraciones.
+
+## Invariants & Boundaries
+
+- Binding invariants: `INV-15` (aislamiento por empresa en fixtures y sesiones).
+- Must not change: contrato E02 `v1.2.0`, comportamiento de producción, esquema/migraciones aplicadas ni aserciones funcionales existentes.
+- Fuera de este ticket: deuda documental de E02 (ticket A) y refactor de despacho (ticket C).
+
+## Verification
+
+| Case / ID | Input / Condition | Expected Observable Output | Check Method |
+| --- | --- | --- | --- |
+| REQ-01, REQ-02, REQ-04 | Ejecución de `e02-despacho.test.ts` con filtro por caso y en orden normal contra PostgreSQL 18 nuevo | E02-S1..S5 corren independientes; E02-S3 en su `it`; todos verdes sin depender del orden | Test de integración API filtrado y completo |
+| REQ-03 | E02-S4 ejecutado solo con PostgreSQL 18 nuevo | Inicia sesión y siembra lo necesario; pasa sin reutilizar datos de otros casos | Test de integración API aislado |
+| REQ-04, REQ-05 | `pnpm test` local sin `TEST_DATABASE_URL` y suite API completa con PostgreSQL | Aviso visible de omisión de integración; sin PostgreSQL las unitarias pasan; con PostgreSQL todas las pruebas de E02 pasan | Salida de `pnpm test` + suite completa API |
+| REQ-06 | Revisión de diff | Solo pruebas, configuración de test y documentación; sin código de producción, contrato ni migraciones | Revisión de diff + `pnpm -r typecheck` + `pnpm build` |
+
+Verify: cada historia de E02 puede correr su integración de forma aislada, la suite completa sigue verde y `pnpm test` local avisa claramente cuando PostgreSQL no está configurado.
+
+## References
+
+- source - `_bmad-output/initiative-geokontrol/tickets/epic-agrupacion-y-asignacion/epic-agrupacion-y-asignacion-retrospective.md`, acciones 3 y 4
+- architecture - `_bmad-output/initiative-geokontrol/tickets/epic-agrupacion-y-asignacion/arch-epic-agrupacion-y-asignacion/arch-epic-agrupacion-y-asignacion.md`, sección Pendientes registrados
+- contract - `_bmad-output/initiative-geokontrol/tickets/epic-agrupacion-y-asignacion/arch-epic-agrupacion-y-asignacion/contract.yaml` v1.2.0
+- test - `apps/api/test/integration/e02-despacho.test.ts`
+- test support - `apps/api/test/support/index.ts`
+
+## Notes
+
+- Owner: dev/QA.
+- Split aprobado por el dueño el 2026-12-28; el archivo real de integración es `apps/api/test/integration/e02-despacho.test.ts` (el antiguo `api.integration.test.ts` ya no existe).
+- No cambiar aserciones funcionales existentes salvo imports, helpers o extracción de `it`/fixtures.
