@@ -1,3 +1,4 @@
+import { PermissionsAndroid, Platform } from 'react-native';
 import * as Location from 'expo-location';
 import type { GpsProvider, RawGpsFix } from '../logic/gps';
 import {
@@ -7,6 +8,24 @@ import {
   setGpsTaskErrorListener,
   setGpsTaskListener,
 } from './gpsTask';
+
+/**
+ * En Android 13+ la notificación del servicio de ubicación en primer plano
+ * solo se muestra si la app tiene POST_NOTIFICATIONS concedido. El permiso no
+ * bloquea la captura GPS si se niega; solo oculta la notificación del sistema.
+ */
+async function ensureAndroidNotificationPermission(): Promise<void> {
+  if (Platform.OS !== 'android') return;
+  const apiLevel = Number(Platform.Version);
+  if (!Number.isFinite(apiLevel) || apiLevel < 33) return;
+  try {
+    const permission = PermissionsAndroid.PERMISSIONS.POST_NOTIFICATIONS;
+    if (await PermissionsAndroid.check(permission)) return;
+    await PermissionsAndroid.request(permission);
+  } catch {
+    // Sin permiso de notificaciones la captura y la cola siguen operando.
+  }
+}
 
 export function createExpoGpsProvider(): GpsProvider {
   return {
@@ -18,7 +37,10 @@ export function createExpoGpsProvider(): GpsProvider {
       ) {
         permission = await Location.requestForegroundPermissionsAsync();
       }
-      return permission.status === 'granted' ? 'granted' : 'denied';
+      const granted = permission.status === 'granted';
+      if (!granted) return 'denied';
+      await ensureAndroidNotificationPermission();
+      return 'granted';
     },
 
     async startForeground(

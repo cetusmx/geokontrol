@@ -4,6 +4,11 @@ import {
   __resetMockLocationState,
   __setMockLocationState,
 } from './mocks/expo-location.js';
+import {
+  __getMockPermissionsAndroidState,
+  __resetMockPermissionsAndroidState,
+  __setMockPermissionsAndroidState,
+} from './mocks/react-native.js';
 import { __getTaskExecutor } from './mocks/expo-task-manager.js';
 import {
   GPS_TASK_NAME,
@@ -35,6 +40,7 @@ function locationObject(overrides: Record<string, unknown> = {}) {
 describe('E03-S3 Expo GPS provider and TaskManager task', () => {
   beforeEach(() => {
     __resetMockLocationState();
+    __resetMockPermissionsAndroidState();
     setGpsTaskListener(null);
     setGpsTaskErrorListener(null);
   });
@@ -92,6 +98,9 @@ describe('E03-S3 Expo GPS provider and TaskManager task', () => {
     const provider = createExpoGpsProvider();
     expect(await provider.getPermissionStatus()).toBe('granted');
     expect(__getMockLocationState().requestCalls).toBe(1);
+    expect(__getMockPermissionsAndroidState().requests).toEqual([
+      'android.permission.POST_NOTIFICATIONS',
+    ]);
 
     const fixes: RawGpsFix[] = [];
     const errors: unknown[] = [];
@@ -117,5 +126,24 @@ describe('E03-S3 Expo GPS provider and TaskManager task', () => {
     expect(__getMockLocationState().started).toBe(false);
     expect(__getMockLocationState().stopCalls).toBe(1);
     void errors;
+  });
+
+  it('does not request POST_NOTIFICATIONS again when already granted and does not block GPS if denied', async () => {
+    __setMockLocationState({
+      permission: { status: 'granted', granted: true, canAskAgain: true },
+    });
+    __setMockPermissionsAndroidState({ notificationGranted: true });
+    const provider = createExpoGpsProvider();
+    expect(await provider.getPermissionStatus()).toBe('granted');
+    expect(__getMockPermissionsAndroidState().checkCalls).toBe(1);
+    expect(__getMockPermissionsAndroidState().requestCalls).toBe(0);
+
+    __setMockPermissionsAndroidState({
+      notificationGranted: false,
+      notificationRequestResult: 'denied',
+    });
+    expect(await provider.getPermissionStatus()).toBe('granted');
+    expect(__getMockPermissionsAndroidState().requestCalls).toBe(1);
+    expect(__getMockPermissionsAndroidState().notificationGranted).toBe(false);
   });
 });

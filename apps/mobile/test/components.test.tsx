@@ -270,13 +270,15 @@ describe('E03 mobile route sheet, queue and session banners', () => {
     ) as {
       expo: {
         scheme: string;
+        version: string;
         android: { package: string; versionCode: number };
         plugins: unknown[];
       };
     };
+    expect(appJson.expo.version).toBe('1.0.1');
     expect(appJson.expo.scheme).toBe('geokontrol');
     expect(appJson.expo.android.package).toBe('com.geokontrol.campo');
-    expect(appJson.expo.android.versionCode).toBe(1);
+    expect(appJson.expo.android.versionCode).toBe(2);
     const securePlugin = appJson.expo.plugins.find(
       (plugin) => Array.isArray(plugin) && plugin[0] === 'expo-secure-store',
     ) as [string, { configureAndroidBackup: boolean }];

@@ -48,3 +48,64 @@ export const AppState = {
     return { remove() {} };
   },
 };
+
+export interface MockPermissionsAndroidState {
+  notificationGranted: boolean;
+  notificationRequestResult: 'granted' | 'denied' | 'never_ask_again';
+  checkCalls: number;
+  requestCalls: number;
+  requests: string[];
+}
+
+export function defaultMockPermissionsAndroidState(): MockPermissionsAndroidState {
+  return {
+    notificationGranted: false,
+    notificationRequestResult: 'granted',
+    checkCalls: 0,
+    requestCalls: 0,
+    requests: [],
+  };
+}
+
+let permissionsState = defaultMockPermissionsAndroidState();
+
+export function __resetMockPermissionsAndroidState(): void {
+  permissionsState = defaultMockPermissionsAndroidState();
+}
+
+export function __setMockPermissionsAndroidState(
+  patch: Partial<MockPermissionsAndroidState>,
+): void {
+  permissionsState = { ...permissionsState, ...patch };
+}
+
+export function __getMockPermissionsAndroidState(): MockPermissionsAndroidState {
+  return permissionsState;
+}
+
+export const PermissionsAndroid = {
+  PERMISSIONS: {
+    POST_NOTIFICATIONS: 'android.permission.POST_NOTIFICATIONS',
+  },
+  RESULTS: {
+    GRANTED: 'granted',
+    DENIED: 'denied',
+    NEVER_ASK_AGAIN: 'never_ask_again',
+  },
+  async check(permission: string): Promise<boolean> {
+    permissionsState.checkCalls += 1;
+    return (
+      permission === 'android.permission.POST_NOTIFICATIONS' &&
+      permissionsState.notificationGranted
+    );
+  },
+  async request(
+    permission: string,
+  ): Promise<'granted' | 'denied' | 'never_ask_again'> {
+    permissionsState.requestCalls += 1;
+    permissionsState.requests.push(permission);
+    const result = permissionsState.notificationRequestResult;
+    if (result === 'granted') permissionsState.notificationGranted = true;
+    return result;
+  },
+};
