@@ -37,6 +37,7 @@
   "devDependencies": {
     "@types/node": "^22.15.0",
     "@types/react": "^19.3.3",
+    "babel-preset-expo": "~58.0.32",
     "react-test-renderer": "19.3.0",
     "typescript": "^5.8.2",
     "vitest": "^4.0.0"
