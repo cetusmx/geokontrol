@@ -233,7 +233,15 @@ function createTripPool() {
   const trips = new Map<string, TripRecord>();
   const tripAssistants: TripAssistantRecord[] = [];
   const tripStops = new Map<string, TripStopRecord>();
-  const tripStopOrders: Array<{ trip_stop_id: string; order_id: string }> = [];
+  const tripStopOrders: Array<{
+    trip_stop_id: string;
+    order_id: string;
+    released_at: Date | null;
+    released_by: string | null;
+    release_reason: string | null;
+  }> = [];
+  /** Pedidos con evento de entrega; la resolución de abiertos los excluye. */
+  const deliveryEvents = new Set<string>();
   const plannedRoutes: PlannedRouteRecord[] = [];
   const auditEvents: AuditEventRecord[] = [];
   const dispatchEvents: DispatchEventRecord[] = [];
@@ -246,6 +254,7 @@ function createTripPool() {
     trip_id: string | null;
     origin_time: Date;
     dedupe_key: string;
+    detail?: Record<string, unknown>;
     seq: number;
   }> = [];
   const telemetryPoints: Array<{ unit_id: string; origin_time: Date; valid: boolean }> = [];
@@ -837,7 +846,33 @@ function createTripPool() {
       tripStopOrders.push({
         trip_stop_id: String(params[0]),
         order_id: String(params[1]),
+        released_at: null,
+        released_by: null,
+        release_reason: null,
       });
+      return emptyResult();
+    }
+    if (
+      normalized.startsWith(
+        'UPDATE trip_stop_orders tso SET released_at = now(), released_by = $2, release_reason = $3',
+      )
+    ) {
+      const tripId = String(params[0]);
+      const actorId = String(params[1]);
+      const reason = params[2] === null ? null : String(params[2]);
+      const orderIds = new Set((params[3] as string[]).map(String));
+      for (const link of tripStopOrders) {
+        const stop = tripStops.get(link.trip_stop_id);
+        if (
+          stop?.trip_id === tripId &&
+          orderIds.has(link.order_id) &&
+          link.released_at === null
+        ) {
+          link.released_at = new Date();
+          link.released_by = actorId;
+          link.release_reason = reason;
+        }
+      }
       return emptyResult();
     }
     if (normalized.startsWith("UPDATE orders SET status = 'asignado'")) {
@@ -1033,12 +1068,114 @@ function createTripPool() {
     }
     if (normalized.startsWith('SELECT o.id FROM orders o')) {
       const tripId = String(params[0]);
+      const onlyActive = normalized.includes('tso.released_at IS NULL');
       const ids = new Set(
         tripStopOrders
-          .filter((link) => tripStops.get(link.trip_stop_id)?.trip_id === tripId)
+          .filter(
+            (link) =>
+              tripStops.get(link.trip_stop_id)?.trip_id === tripId &&
+              (!onlyActive || link.released_at === null),
+          )
           .map((link) => link.order_id),
       );
       return emptyResult([...ids].sort().map((id) => ({ id })));
+    }
+    if (normalized.startsWith('SELECT o.erp_folio FROM trip_stop_orders tso')) {
+      const tripId = String(params[0]);
+      const rows = tripStopOrders
+        .filter((link) => {
+          const stop = tripStops.get(link.trip_stop_id);
+          if (stop?.trip_id !== tripId || link.released_at !== null) return false;
+          return orders.get(link.order_id)?.status === 'cancelacion_solicitada';
+        })
+        .map((link) => ({ erp_folio: orders.get(link.order_id)?.erp_folio ?? '' }))
+        .sort((left, right) => left.erp_folio.localeCompare(right.erp_folio));
+      return emptyResult(rows);
+    }
+    if (
+      normalized.startsWith(
+        'SELECT o.id AS order_id, o.erp_folio, o.status, EXISTS (',
+      )
+    ) {
+      const tripId = String(params[0]);
+      const rows = tripStopOrders
+        .filter((link) => {
+          const stop = tripStops.get(link.trip_stop_id);
+          return stop?.trip_id === tripId && link.released_at === null;
+        })
+        .map((link) => {
+          const order = orders.get(link.order_id)!;
+          return {
+            order_id: order.id,
+            erp_folio: order.erp_folio,
+            status: order.status,
+            has_delivery_event: deliveryEvents.has(order.id),
+          };
+        })
+        .sort(
+          (left, right) =>
+            left.erp_folio.localeCompare(right.erp_folio) ||
+            left.order_id.localeCompare(right.order_id),
+        );
+      return emptyResult(rows);
+    }
+    if (
+      normalized.startsWith(
+        'SELECT o.id AS order_id, o.erp_folio, o.status FROM trip_stop_orders tso',
+      )
+    ) {
+      const tripId = String(params[0]);
+      const rows = tripStopOrders
+        .filter((link) => {
+          const stop = tripStops.get(link.trip_stop_id);
+          if (stop?.trip_id !== tripId || link.released_at !== null) return false;
+          const order = orders.get(link.order_id);
+          return (
+            order !== undefined &&
+            order.status !== 'cancelado' &&
+            !deliveryEvents.has(order.id)
+          );
+        })
+        .map((link) => {
+          const order = orders.get(link.order_id)!;
+          return { order_id: order.id, erp_folio: order.erp_folio, status: order.status };
+        })
+        .sort(
+          (left, right) =>
+            left.erp_folio.localeCompare(right.erp_folio) ||
+            left.order_id.localeCompare(right.order_id),
+        );
+      return emptyResult(rows);
+    }
+    if (
+      normalized.startsWith(
+        'SELECT DISTINCT o.id AS order_id, o.erp_folio, o.status FROM trip_stop_orders tso',
+      )
+    ) {
+      const tripId = String(params[0]);
+      const seen = new Set<string>();
+      const rows: Array<{ order_id: string; erp_folio: string; status: string }> = [];
+      for (const link of tripStopOrders) {
+        const stop = tripStops.get(link.trip_stop_id);
+        if (stop?.trip_id !== tripId || link.released_at !== null) continue;
+        if (seen.has(link.order_id)) continue;
+        const order = orders.get(link.order_id);
+        if (
+          !order ||
+          (order.status !== 'asignado' && order.status !== 'cancelacion_solicitada') ||
+          deliveryEvents.has(order.id)
+        ) {
+          continue;
+        }
+        seen.add(order.id);
+        rows.push({ order_id: order.id, erp_folio: order.erp_folio, status: order.status });
+      }
+      rows.sort(
+        (left, right) =>
+          left.erp_folio.localeCompare(right.erp_folio) ||
+          left.order_id.localeCompare(right.order_id),
+      );
+      return emptyResult(rows);
     }
     if (normalized.startsWith('SELECT status FROM orders WHERE id = $1')) {
       const order = orders.get(String(params[0]));
@@ -1554,6 +1691,7 @@ function createTripPool() {
         trip_id: params[2] === null ? null : String(params[2]),
         origin_time: new Date(String(params[4])),
         dedupe_key: String(params[5]),
+        detail: JSON.parse(String(params[6])) as Record<string, unknown>,
         seq: Number(params[7]),
       };
       alerts.push(row);
@@ -1586,6 +1724,7 @@ function createTripPool() {
     alerts,
     telemetryPoints,
     verdicts,
+    deliveryEvents,
     setCompany(patch: Partial<typeof company>) {
       company = { ...company, ...patch };
     },
@@ -4299,6 +4438,203 @@ describe('E02-S5 vida del viaje y cancelación', () => {
       // Excluir no cambia el estado del viaje.
       expect(detail.trip.status).toBe('cerrado');
       expect(ctx.pool.verdicts.get(tripId)).toMatchObject({ verdict: 'excluido' });
+    } finally {
+      await ctx.app.close();
+    }
+  });
+
+  it('MANUAL_PENDING_CANCEL: rechaza el cierre manual con folios y concluir primero', async () => {
+    const ctx = await setupApp();
+    try {
+      const trip = await saveTripWith(ctx, {
+        stops: [{ lat: 21.15, lng: -101.65, folio: 'F-PEND-1' }],
+      });
+      const tripId = trip.detail.trip.id;
+      await post(ctx, `/api/v1/dispatch/trips/${tripId}/depart`, ctx.supervisorCookie, {});
+      const orderId = trip.seeded[0]!.orderIds[0]!;
+      const order = ctx.pool.orders.get(orderId)!;
+      order.status = 'cancelacion_solicitada';
+      seedCancellationNotice(ctx.pool, order, ctx.supervisor.id);
+
+      const res = await post(ctx, `/api/v1/dispatch/trips/${tripId}/close`, ctx.supervisorCookie, {
+        reason: 'Intento de cierre',
+      });
+      expect(res.statusCode).toBe(409);
+      expect(res.body.code).toBe('TRIP_HAS_PENDING_CANCELLATIONS');
+      expect(String(res.body.message)).toContain('F-PEND-1');
+      expect(String(res.body.message)).toMatch(/concluir primero/i);
+      expect(ctx.pool.trips.get(tripId)!.status).toBe('en_curso');
+      expect(
+        ctx.pool.dispatchEvents.filter((event) => event.event_type === 'trip_closed'),
+      ).toHaveLength(0);
+    } finally {
+      await ctx.app.close();
+    }
+  });
+
+  it('B1: resuelve pedidos abiertos de un viaje cerrado con dos destinos, historia y auditoría', async () => {
+    const ctx = await setupApp();
+    try {
+      const trip = await saveTripWith(ctx, {
+        stops: [
+          { lat: 21.15, lng: -101.65, folio: 'F-RES-1' },
+          { lat: 21.25, lng: -101.75, folio: 'F-RES-2' },
+          { lat: 21.35, lng: -101.85, folio: 'F-RES-3' },
+        ],
+      });
+      const tripId = trip.detail.trip.id;
+      await post(ctx, `/api/v1/dispatch/trips/${tripId}/depart`, ctx.supervisorCookie, {});
+      const closed = await post(ctx, `/api/v1/dispatch/trips/${tripId}/close`, ctx.supervisorCookie, {});
+      expect(closed.statusCode).toBe(200);
+
+      const [order1, order2, order3] = trip.seeded.map((item) => item.orderIds[0]!);
+      const order2Record = ctx.pool.orders.get(order2!)!;
+      order2Record.status = 'cancelacion_solicitada';
+      const notice = seedCancellationNotice(ctx.pool, order2Record, ctx.supervisor.id);
+      // Pedido ya entregado: es inconsistencia histórica y no se toca.
+      ctx.pool.deliveryEvents.add(order3!);
+
+      const before = await getJson(ctx, `/api/v1/dispatch/trips/${tripId}`, {
+        cookie: ctx.supervisorCookie,
+      });
+      expect(before.statusCode).toBe(200);
+      expect((before.body as unknown as TripDetail).resolvableOrders).toEqual([
+        { orderId: order1, erpFolio: 'F-RES-1', effect: 'capturado' },
+        { orderId: order2, erpFolio: 'F-RES-2', effect: 'cancelado' },
+      ]);
+
+      const resolved = await post(
+        ctx,
+        `/api/v1/dispatch/trips/${tripId}/resolve-open-orders`,
+        ctx.supervisorCookie,
+        { reason: 'Dependencia cerrada' },
+      );
+      expect(resolved.statusCode).toBe(200);
+      const body = resolved.body as unknown as {
+        trip: TripDetail;
+        resolvedOrders: Array<{ orderId: string; erpFolio: string; effect: string }>;
+      };
+      expect(body.resolvedOrders).toEqual([
+        { orderId: order1, erpFolio: 'F-RES-1', effect: 'capturado' },
+        { orderId: order2, erpFolio: 'F-RES-2', effect: 'cancelado' },
+      ]);
+      expect(body.trip.trip.status).toBe('cerrado');
+      expect(body.trip.resolvableOrders).toEqual([]);
+
+      expect(ctx.pool.orders.get(order1!)!.status).toBe('capturado');
+      expect(ctx.pool.orders.get(order2!)!.status).toBe('cancelado');
+      expect(ctx.pool.orders.get(order3!)!.status).toBe('asignado');
+      expect(notice.status).toBe('resolved');
+      expect(notice.resolved_by).toBe(ctx.supervisor.id);
+
+      // La fila histórica permanece: los resueltos se marcan liberados y el
+      // entregado conserva su vínculo activo.
+      expect(ctx.pool.tripStopOrders).toHaveLength(3);
+      const released = ctx.pool.tripStopOrders.filter((link) => link.released_at !== null);
+      expect(released.map((link) => link.order_id).sort()).toEqual([order1, order2].sort());
+      for (const link of released) {
+        expect(link.released_by).toBe(ctx.supervisor.id);
+        expect(link.release_reason).toBe('Dependencia cerrada');
+      }
+      const untouched = ctx.pool.tripStopOrders.find((link) => link.order_id === order3)!;
+      expect(untouched.released_at).toBeNull();
+
+      const audit = ctx.pool.auditEvents.filter(
+        (event) => event.event_type === 'released_from_closed_trip',
+      );
+      expect(audit).toHaveLength(2);
+      expect(audit.find((event) => event.order_id === order1)!.payload).toMatchObject({
+        tripId,
+        previousStatus: 'asignado',
+        nextStatus: 'capturado',
+        reason: 'Dependencia cerrada',
+      });
+      expect(audit.find((event) => event.order_id === order2)!.payload).toMatchObject({
+        tripId,
+        previousStatus: 'cancelacion_solicitada',
+        nextStatus: 'cancelado',
+        reason: 'Dependencia cerrada',
+      });
+      expect(audit.some((event) => event.order_id === order3)).toBe(false);
+
+      const dispatchEvent = ctx.pool.dispatchEvents.find(
+        (event) => event.event_type === 'open_orders_resolved',
+      );
+      expect(dispatchEvent).toBeDefined();
+      expect(dispatchEvent!.author_id).toBe(ctx.supervisor.id);
+      expect(dispatchEvent!.payload).toMatchObject({
+        reason: 'Dependencia cerrada',
+        resolvedOrders: body.resolvedOrders,
+        releasedCount: 2,
+      });
+
+      const again = await post(
+        ctx,
+        `/api/v1/dispatch/trips/${tripId}/resolve-open-orders`,
+        ctx.supervisorCookie,
+        {},
+      );
+      expect(again.statusCode).toBe(409);
+      expect(again.body.code).toBe('TRIP_NOT_RESOLVABLE');
+    } finally {
+      await ctx.app.close();
+    }
+  });
+
+  it('B1 RESOLVE_EMPTY_OR_STATE: rechaza viaje no cerrado o sin pedidos elegibles sin cambios', async () => {
+    const ctx = await setupApp();
+    try {
+      const openTrip = await saveTripWith(ctx, {
+        stops: [{ lat: 21.15, lng: -101.65, folio: 'F-OPEN-1' }],
+      });
+      const openId = openTrip.detail.trip.id;
+      const notClosed = await post(
+        ctx,
+        `/api/v1/dispatch/trips/${openId}/resolve-open-orders`,
+        ctx.supervisorCookie,
+        {},
+      );
+      expect(notClosed.statusCode).toBe(409);
+      expect(notClosed.body.code).toBe('TRIP_NOT_RESOLVABLE');
+      expect(ctx.pool.orders.get(openTrip.seeded[0]!.orderIds[0]!)!.status).toBe('asignado');
+      expect(ctx.pool.tripStopOrders.every((link) => link.released_at === null)).toBe(true);
+
+      // Viaje cerrado cuyos pedidos ya tienen evento: no hay nada elegible.
+      const deliveredTrip = await saveTripWith(ctx, {
+        stops: [{ lat: 21.25, lng: -101.75, folio: 'F-DEL-1' }],
+        unitCode: 'U-91',
+        operatorName: 'Luis Segundo',
+      });
+      const deliveredId = deliveredTrip.detail.trip.id;
+      const deliveredOrderId = deliveredTrip.seeded[0]!.orderIds[0]!;
+      ctx.pool.deliveryEvents.add(deliveredOrderId);
+      ctx.pool.trips.get(deliveredId)!.status = 'cerrado';
+      ctx.pool.trips.get(deliveredId)!.closed_at = new Date();
+
+      const empty = await post(
+        ctx,
+        `/api/v1/dispatch/trips/${deliveredId}/resolve-open-orders`,
+        ctx.supervisorCookie,
+        {},
+      );
+      expect(empty.statusCode).toBe(409);
+      expect(empty.body.code).toBe('TRIP_NOT_RESOLVABLE');
+      expect(ctx.pool.orders.get(deliveredOrderId)!.status).toBe('asignado');
+      expect(
+        ctx.pool.dispatchEvents.filter((event) => event.event_type === 'open_orders_resolved'),
+      ).toHaveLength(0);
+      expect(
+        ctx.pool.auditEvents.filter((event) => event.event_type === 'released_from_closed_trip'),
+      ).toHaveLength(0);
+
+      // El dueño no ejecuta la escritura de despacho.
+      const owner = await post(
+        ctx,
+        `/api/v1/dispatch/trips/${deliveredId}/resolve-open-orders`,
+        ctx.duenoCookie,
+        {},
+      );
+      expect(owner.statusCode).toBe(403);
     } finally {
       await ctx.app.close();
     }

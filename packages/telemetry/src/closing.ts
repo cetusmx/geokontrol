@@ -31,7 +31,12 @@ export interface OpenDeliveryStop {
   orders: OpenDeliveryOrder[];
 }
 
-export type CloseSkipReason = 'already_closed' | 'not_in_progress' | 'before_start' | 'future_point';
+export type CloseSkipReason =
+  | 'already_closed'
+  | 'not_in_progress'
+  | 'before_start'
+  | 'future_point'
+  | 'incomplete_delivery';
 
 export interface CloseTripResult {
   tripId: string;
@@ -46,8 +51,15 @@ export interface CloseTripResult {
   verdict: TripVerdictState | null;
   /** Paradas de entrega sin evidencia de arribo al cerrar. */
   openStops: OpenDeliveryStop[];
-  /** Alerta `envios_abiertos` abierta por este cierre, si hubo. */
+  /** Pedidos no cancelados sin evento de entrega. */
+  openOrders: OpenDeliveryOrder[];
+  /** Alerta `envios_abiertos` o `cierre_sugerido` abierta, si hubo. */
   alertId: string | null;
+}
+
+export interface IncompleteDeliveryGaps {
+  openStops: OpenDeliveryStop[];
+  openOrders: OpenDeliveryOrder[];
 }
 
 export interface CloseTripOptions {
@@ -104,7 +116,8 @@ export async function loadOpenDeliveryStops(
             o.erp_folio,
             o.status
        FROM trip_stops s
-       LEFT JOIN trip_stop_orders tso ON tso.trip_stop_id = s.id
+       LEFT JOIN trip_stop_orders tso
+              ON tso.trip_stop_id = s.id AND tso.released_at IS NULL
        LEFT JOIN orders o ON o.id = tso.order_id
       WHERE s.trip_id = $1
         AND s.stop_type = 'entrega'
@@ -140,6 +153,98 @@ export async function loadOpenDeliveryStops(
 }
 
 /**
+ * Pedidos no cancelados del viaje que todavía no tienen evento de entrega.
+ *
+ * Es la otra mitad de la completitud del cierre automático (A1): un arribo
+ * registrado no basta si el pedido quedó atrapado en `asignado`.
+ */
+export async function loadOpenDeliveryOrders(
+  client: TelemetryQueryable,
+  options: { tripId: string },
+): Promise<OpenDeliveryOrder[]> {
+  const res = await client.query<{
+    order_id: string;
+    erp_folio: string;
+    status: string;
+  }>(
+    `SELECT o.id AS order_id,
+            o.erp_folio,
+            o.status
+       FROM trip_stop_orders tso
+       JOIN trip_stops ts ON ts.id = tso.trip_stop_id
+       JOIN orders o ON o.id = tso.order_id
+      WHERE ts.trip_id = $1
+        AND tso.released_at IS NULL
+        AND o.status <> 'cancelado'
+        AND NOT EXISTS (
+              SELECT 1
+                FROM delivery_events e
+               WHERE e.order_id = o.id
+            )
+      ORDER BY o.erp_folio ASC, o.id ASC`,
+    [options.tripId],
+  );
+  return res.rows.map((row) => ({
+    orderId: row.order_id,
+    erpFolio: row.erp_folio,
+    status: row.status,
+  }));
+}
+
+/** Paradas de entrega sin arribo y pedidos sin evento que faltan para cerrar (A1). */
+export async function loadIncompleteDelivery(
+  client: TelemetryQueryable,
+  options: { tripId: string; unitId: string },
+): Promise<IncompleteDeliveryGaps> {
+  const openStops = await loadOpenDeliveryStops(client, options);
+  const openOrders = await loadOpenDeliveryOrders(client, options);
+  return { openStops, openOrders };
+}
+
+/**
+ * Folios de pedidos con cancelación solicitada que impiden el cierre manual.
+ * El supervisor debe concluirlos primero: cerrar con la solicitud pendiente
+ * dejaría el aviso colgado en un viaje histórico.
+ */
+async function loadPendingCancellationFolios(
+  client: TelemetryQueryable,
+  tripId: string,
+): Promise<string[]> {
+  const res = await client.query<{ erp_folio: string }>(
+    `SELECT o.erp_folio
+       FROM trip_stop_orders tso
+       JOIN trip_stops ts ON ts.id = tso.trip_stop_id
+       JOIN orders o ON o.id = tso.order_id
+      WHERE ts.trip_id = $1
+        AND tso.released_at IS NULL
+        AND o.status = 'cancelacion_solicitada'
+      ORDER BY o.erp_folio ASC, o.id ASC`,
+    [tripId],
+  );
+  return res.rows.map((row) => row.erp_folio);
+}
+
+/**
+ * Bloquea los pedidos del viaje en orden determinista (`id` ascendente), siempre
+ * después del viaje (`FOR UPDATE` en `trips`). Es el mismo orden que usan la
+ * conclusión, la captura y la resolución de abiertos: evita intercalados y
+ * ciclos de espera entre escrituras que compiten por el mismo pedido.
+ */
+async function lockTripOrders(client: TelemetryQueryable, tripId: string): Promise<void> {
+  await client.query(
+    `SELECT o.id
+       FROM orders o
+       JOIN trip_stop_orders tso ON tso.order_id = o.id
+       JOIN trip_stops ts ON ts.id = tso.trip_stop_id
+      WHERE ts.trip_id = $1
+        AND tso.released_at IS NULL
+      ORDER BY o.id ASC
+      FOR UPDATE OF o`,
+    [tripId],
+  );
+}
+
+/**
  * Aviso de envíos abiertos (`E05-REQ-55`).
  *
  * Se abre con la lista de paradas y pedidos y no bloquea el cierre: el PRD pide
@@ -154,9 +259,15 @@ async function openOpenShipmentsAlert(
     unitId: string;
     closedAt: Date;
     stops: OpenDeliveryStop[];
+    orders: OpenDeliveryOrder[];
   },
 ): Promise<string | null> {
-  if (options.stops.length === 0) return null;
+  if (options.stops.length === 0 && options.orders.length === 0) return null;
+  const uniqueOrderIds = new Set<string>();
+  for (const stop of options.stops) {
+    for (const order of stop.orders) uniqueOrderIds.add(order.orderId);
+  }
+  for (const order of options.orders) uniqueOrderIds.add(order.orderId);
   return openAlert(client, {
     type: 'envios_abiertos',
     unitId: options.unitId,
@@ -167,13 +278,18 @@ async function openOpenShipmentsAlert(
       tripNumber: options.tripNumber,
       closedAt: options.closedAt.toISOString(),
       stopCount: options.stops.length,
-      orderCount: options.stops.reduce((total, stop) => total + stop.orders.length, 0),
+      orderCount: uniqueOrderIds.size,
       stops: options.stops.map((stop) => ({
         stopId: stop.stopId,
         sequence: stop.sequence,
         label: stop.label,
         orderIds: stop.orders.map((order) => order.orderId),
         folios: stop.orders.map((order) => order.erpFolio),
+      })),
+      openOrders: options.orders.map((order) => ({
+        orderId: order.orderId,
+        erpFolio: order.erpFolio,
+        status: order.status,
       })),
     },
   });
@@ -251,6 +367,7 @@ export async function closeTrip(
     closedBy: manual ? (options.closedBy ?? null) : null,
     verdict: null,
     openStops: [],
+    openOrders: [],
     alertId: null,
   });
 
@@ -275,6 +392,13 @@ export async function closeTrip(
     return skipped('not_in_progress');
   }
 
+  // El viaje ya está bloqueado: ahora los pedidos, en orden determinista. Así
+  // una solicitud de cancelación o una captura concurrente termina antes de
+  // que el cierre lea el estado y decida (RACE CLOSE_VS_CONCLUDE /
+  // AUTO_CLOSE_VS_REQUEST).
+  await lockTripOrders(client, trip.id);
+
+  const pendingFolios = await loadPendingCancellationFolios(client, trip.id);
   const startedAt = new Date(trip.started_at);
   let closedAt: Date;
   if (manual && options.closedAt === undefined) {
@@ -302,6 +426,13 @@ export async function closeTrip(
       // es `NOT NULL`: sin autor no hay acto humano que registrar.
       throw validationError('closedBy', 'El cierre manual necesita el autor de la sesión.');
     }
+    if (pendingFolios.length > 0) {
+      throw new AppError(
+        409,
+        ERROR_CODES.TRIP_HAS_PENDING_CANCELLATIONS,
+        `El viaje tiene cancelaciones solicitadas pendientes (${pendingFolios.join(', ')}). Debes concluir primero cada solicitud desde el tablero antes de cerrar.`,
+      );
+    }
   } else {
     if (closedAt.getTime() > now.getTime()) {
       // Un punto con el reloj adelantado no fecha hechos que todavía no
@@ -313,6 +444,59 @@ export async function closeTrip(
       // La entrada al corralón es anterior al arranque: no es el regreso de este
       // viaje y el cierre no se inventa.
       return skipped('before_start');
+    }
+
+    // El cierre automático tampoco deja un viaje cerrado con una cancelación
+    // pendiente: aunque el pedido ya tuviera evento (inconsistencia histórica),
+    // se mantiene `en_curso` y `cierre_sugerido` para que el supervisor decida.
+    const gaps = await loadIncompleteDelivery(client, {
+      tripId: trip.id,
+      unitId: trip.unit_id,
+    });
+    const hasPendingCancellation = pendingFolios.length > 0;
+    const hasGaps = gaps.openStops.length > 0 || gaps.openOrders.length > 0;
+    if (hasPendingCancellation || hasGaps) {
+      const suggestionId = await openAlert(client, {
+        type: 'cierre_sugerido',
+        unitId: trip.unit_id,
+        tripId: trip.id,
+        originTime: closedAt,
+        dedupeKey: `cierre_sugerido:${trip.id}`,
+        detail: {
+          tripNumber,
+          closedAt: closedAt.toISOString(),
+          reason: hasPendingCancellation ? 'pending_cancellation' : 'incomplete_delivery',
+          ...(hasPendingCancellation ? { pendingCancellations: pendingFolios } : {}),
+          openStopCount: gaps.openStops.length,
+          openOrderCount: gaps.openOrders.length,
+          openStops: gaps.openStops.map((stop) => ({
+            stopId: stop.stopId,
+            sequence: stop.sequence,
+            label: stop.label,
+            orderIds: stop.orders.map((order) => order.orderId),
+            folios: stop.orders.map((order) => order.erpFolio),
+          })),
+          openOrders: gaps.openOrders.map((order) => ({
+            orderId: order.orderId,
+            erpFolio: order.erpFolio,
+            status: order.status,
+          })),
+        },
+      });
+      return {
+        tripId: trip.id,
+        tripNumber,
+        unitId: trip.unit_id,
+        closed: false,
+        skippedReason: 'incomplete_delivery',
+        closedAt: null,
+        closeSource: options.closeSource,
+        closedBy: null,
+        verdict: null,
+        openStops: gaps.openStops,
+        openOrders: gaps.openOrders,
+        alertId: suggestionId,
+      };
     }
   }
 
@@ -338,6 +522,7 @@ export async function closeTrip(
     tripId: trip.id,
     unitId: trip.unit_id,
   });
+  const openOrders = await loadOpenDeliveryOrders(client, { tripId: trip.id });
 
   if (manual) {
     // Acto humano con autor y hora (`INV-3`). El cierre automático no escribe
@@ -351,7 +536,12 @@ export async function closeTrip(
           tripNumber,
           closedAt: closedAt.toISOString(),
           reason,
-          openOrders: openStops.map((stop) => ({
+          openOrders: openOrders.map((order) => ({
+            orderId: order.orderId,
+            erpFolio: order.erpFolio,
+            status: order.status,
+          })),
+          openStops: openStops.map((stop) => ({
             stopId: stop.stopId,
             sequence: stop.sequence,
             orderIds: stop.orders.map((order) => order.orderId),
@@ -380,6 +570,7 @@ export async function closeTrip(
     unitId: trip.unit_id,
     closedAt,
     stops: openStops,
+    orders: openOrders,
   });
 
   // El veredicto se calcula en la misma transacción del cierre: la fila del
@@ -397,6 +588,7 @@ export async function closeTrip(
     closedBy,
     verdict,
     openStops,
+    openOrders,
     alertId,
   };
 }

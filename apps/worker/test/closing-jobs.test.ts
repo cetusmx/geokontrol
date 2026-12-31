@@ -82,6 +82,8 @@ interface FakeOptions {
   openShipmentAlerts?: AlertRecord[];
   /** Paradas de entrega sin evidencia: la alerta no se resuelve. */
   openStops?: number;
+  /** Pedidos no cancelados sin evento de entrega. */
+  openOrders?: number;
   verdicts?: Array<{ trip_id: string; verdict: string; closed_at: Date }>;
   alerts?: AlertRecord[];
 }
@@ -112,6 +114,7 @@ function createFake(options: FakeOptions = {}) {
     unclosed: [...(options.unclosed ?? [])],
     alerts: [...(options.alerts ?? []), ...(options.openShipmentAlerts ?? [])],
     openStops: options.openStops ?? 0,
+    openOrders: options.openOrders ?? 0,
     verdicts: [...(options.verdicts ?? [])],
     exits: [...(options.exits ?? [])],
     entries: [...(options.entries ?? [])],
@@ -238,6 +241,15 @@ function createFake(options: FakeOptions = {}) {
         })),
       );
     }
+    if (flat.startsWith('SELECT o.id AS order_id, o.erp_folio, o.status FROM trip_stop_orders tso')) {
+      return done(
+        Array.from({ length: state.openOrders }, (_, index) => ({
+          order_id: `order-${index + 1}`,
+          erp_folio: `A-${index + 1}`,
+          status: 'asignado',
+        })),
+      );
+    }
 
     /* ---------------- congelamiento ---------------- */
     if (flat.startsWith('UPDATE trip_verdicts v SET frozen_at = $2 FROM trips t')) {
@@ -268,6 +280,12 @@ function createFake(options: FakeOptions = {}) {
     }
 
     /* ---------------- el cierre compartido (closeTrip) ---------------- */
+    if (flat.startsWith('SELECT o.id FROM orders o JOIN trip_stop_orders tso')) {
+      return done([]);
+    }
+    if (flat.startsWith('SELECT o.erp_folio FROM trip_stop_orders tso')) {
+      return done([]);
+    }
     if (flat.startsWith('SELECT id, trip_number, unit_id, status, started_at, closed_at FROM trips')) {
       const trip = state.trips.find((row) => row.id === String(params[0]));
       return done(trip ? [{ ...trip }] : []);
@@ -472,6 +490,41 @@ describe('runPendingCloseCheck — cierre automático perdido (E05-REQ-51)', () 
     expect(fake.events).toHaveLength(0);
     expect(fake.writes).toContain('verdict');
     expect(fake.writes).toContain('unlock');
+  });
+
+  it('A1: no cierra con un pedido sin entrega y mantiene cierre_sugerido', async () => {
+    const exit = new Date(startedAt.getTime() + 60_000);
+    const fake = createFake({
+      trips: [enCursoTrip()],
+      pendingClose: { originTime: entered, startedAt },
+      exits: [{ at: exit, unitId: UNIT }],
+      openOrders: 1,
+    });
+    const logs: Array<Record<string, unknown>> = [];
+
+    const result = await runPendingCloseCheck({
+      pool: poolOf(fake),
+      now: NOW,
+      log: (event) => logs.push(event),
+    });
+
+    expect(result).toMatchObject({
+      candidates: 1,
+      closed: 0,
+      skippedTrips: 1,
+      failed: 0,
+    });
+    expect(fake.trips[0]).toMatchObject({ status: 'en_curso', closed_at: null });
+    expect(fake.writes).not.toContain('close');
+    expect(fake.writes).not.toContain('verdict');
+    expect(fake.alerts.filter((row) => row.type === 'cierre_sugerido')).toHaveLength(1);
+    expect(logs).toContainEqual(
+      expect.objectContaining({
+        event: 'telemetry_pending_close_skipped',
+        tripId: TRIP,
+        reason: 'incomplete_delivery',
+      }),
+    );
   });
 
   it('no cierra ni juzga cuando la unidad nunca salió del corralón (REQ-01, REQ-02)', async () => {
@@ -925,6 +978,25 @@ describe('runOpenShipmentsCheck — la evidencia tardía (E05-REQ-55)', () => {
     const result = await runOpenShipmentsCheck({ pool: poolOf(fake), now: NOW });
 
     expect(result.resolved).toBe(0);
+    expect(fake.alerts[0]!.status).toBe('activa');
+  });
+
+  it('conserva el aviso mientras quede un pedido no cancelado sin evento', async () => {
+    const fake = createFake({
+      openOrders: 1,
+      openShipmentAlerts: [
+        {
+          ...unclosedAlert(),
+          id: 'alert-envios',
+          type: 'envios_abiertos',
+          dedupe_key: `envios:${TRIP}`,
+        },
+      ],
+    });
+
+    const result = await runOpenShipmentsCheck({ pool: poolOf(fake), now: NOW });
+
+    expect(result).toMatchObject({ candidates: 1, resolved: 0, failed: 0 });
     expect(fake.alerts[0]!.status).toBe('activa');
   });
 });

@@ -35,6 +35,8 @@ export const ERROR_CODES = {
   ORDER_ALREADY_ASSIGNED: 'ORDER_ALREADY_ASSIGNED',
   ORDER_NOT_CANCELLABLE_IN_STATUS: 'ORDER_NOT_CANCELLABLE_IN_STATUS',
   ORDER_NOT_ASSIGNED_FOR_REQUEST: 'ORDER_NOT_ASSIGNED_FOR_REQUEST',
+  /** Solicitud de cancelación con viaje cerrado/cancelado o pedido ya entregado. */
+  ORDER_CANCELLATION_TRIP_NOT_OPEN: 'ORDER_CANCELLATION_TRIP_NOT_OPEN',
   SHIPMENT_NOT_FOUND: 'SHIPMENT_NOT_FOUND',
   SHIPMENT_RESERVED: 'SHIPMENT_RESERVED',
   SHIPMENT_CHANGED: 'SHIPMENT_CHANGED',
@@ -66,6 +68,10 @@ export const ERROR_CODES = {
   // códigos: se cuarentena y el push responde 200 (D-6).
   TRIP_NOT_CLOSABLE: 'TRIP_NOT_CLOSABLE',
   TRIP_ALREADY_CLOSED: 'TRIP_ALREADY_CLOSED',
+  /** El cierre manual espera a que se concluyan las cancelaciones solicitadas. */
+  TRIP_HAS_PENDING_CANCELLATIONS: 'TRIP_HAS_PENDING_CANCELLATIONS',
+  /** Un viaje cerrado solo resuelve pedidos abiertos sin entrega. */
+  TRIP_NOT_RESOLVABLE: 'TRIP_NOT_RESOLVABLE',
   /** Solo un viaje `cerrado` se excluye del veredicto (`E05-REQ-57`). */
   TRIP_NOT_EXCLUDABLE: 'TRIP_NOT_EXCLUDABLE',
   ALERT_NOT_FOUND: 'ALERT_NOT_FOUND',

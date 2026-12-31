@@ -1673,6 +1673,69 @@ describe('MostradorPage E01-S4 Pedidos del día, detail-drawer, and cancellation
     expect(screen.getByText(/Cancelación solicitada · Solo lectura/i)).toBeInTheDocument();
   });
 
+  it('muestra el motivo cuando la guarda rechaza la solicitud de cancelación (viaje cerrado o pedido entregado)', async () => {
+    const orderAsg = makeOrderDetail({
+      id: '01950000-0000-7000-8000-000000030003',
+      erpFolio: 'GUARD-ASG',
+      status: 'asignado',
+    });
+    const ordersDb = [orderAsg];
+    let requests = 0;
+
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
+      const url = new URL(String(input), 'http://localhost');
+      if (url.pathname.endsWith('/auth/me')) {
+        return jsonResponse({
+          user: VENDOR_USER,
+          companyConfigured: true,
+          distributionCenter: { lat: 21.10421, lng: -101.62184 },
+        });
+      }
+      if (url.pathname.endsWith('/orders') && (!init?.method || init.method === 'GET')) {
+        return jsonResponse({
+          items: ordersDb.map(toSummary),
+          counts: { total: ordersDb.length },
+          nextCursor: null,
+        });
+      }
+      if (url.pathname.match(/\/orders\/[^/]+$/) && (!init?.method || init.method === 'GET')) {
+        const id = url.pathname.split('/').pop()!;
+        const found = ordersDb.find((o) => o.id === id)!;
+        return jsonResponse({ order: found, auditEvents: [] });
+      }
+      if (url.pathname.endsWith('/request-cancellation') && init?.method === 'POST') {
+        requests += 1;
+        return jsonResponse(
+          {
+            code: 'ORDER_CANCELLATION_TRIP_NOT_OPEN',
+            message:
+              'El pedido ya tiene una entrega registrada: no admite solicitud de cancelación.',
+          },
+          409,
+        );
+      }
+      return jsonResponse({}, 404);
+    });
+
+    const user = userEvent.setup();
+    renderMostrador();
+    await screen.findByText('Mostrador de ventas');
+    await user.click(screen.getByRole('tab', { name: /Pedidos del día/i }));
+    await user.click(await screen.findByText('GUARD-ASG'));
+    await screen.findByTestId('order-detail-drawer');
+
+    await user.click(screen.getByRole('button', { name: 'Solicitar cancelación al supervisor' }));
+    await user.type(screen.getByLabelText(/Motivo breve/i), 'Cliente insistió');
+    await user.click(screen.getByRole('button', { name: 'Enviar solicitud' }));
+
+    expect(
+      await screen.findByText(/no admite solicitud de cancelación/i),
+    ).toBeInTheDocument();
+    expect(requests).toBe(1);
+    expect(screen.queryByTestId('cancel-order-modal')).toBeNull();
+    expect(orderAsg.status).toBe('asignado');
+  });
+
   it('clears previous drawer detail immediately when switching rows so detailError is shown on failure', async () => {
     const order1 = makeOrderDetail({
       id: '01950000-0000-7000-8000-000000040001',

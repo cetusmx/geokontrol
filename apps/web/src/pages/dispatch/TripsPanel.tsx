@@ -4,6 +4,7 @@ import {
   type CatalogOperator,
   type DispatchCatalogs,
   type DispatchBoardPendingNotice,
+  type ResolvableOrder,
   type TripDetail,
   type TripListResponse,
   type TripSummary,
@@ -36,7 +37,14 @@ export interface TripsPanelProps {
   serverTime?: string | null;
 }
 
-type ConfirmKind = 'cancel' | 'depart' | 'conclude' | 'close' | 'exclude' | null;
+type ConfirmKind =
+  | 'cancel'
+  | 'depart'
+  | 'conclude'
+  | 'close'
+  | 'exclude'
+  | 'resolve'
+  | null;
 
 /** Ayudante que la corrección de tripulación puede ofrecer (BUG-01). */
 interface CrewAssistantOption {
@@ -86,6 +94,10 @@ export function TripsPanel(props: TripsPanelProps) {
   const [closeReason, setCloseReason] = useState('');
   /** Motivo de la exclusión del veredicto: obligatorio (E05-REQ-57). */
   const [excludeReason, setExcludeReason] = useState('');
+  /** Motivo opcional de resolver pedidos abiertos de un viaje cerrado (B1). */
+  const [resolveReason, setResolveReason] = useState('');
+  /** Efecto por pedido devuelto por la última resolución. */
+  const [resolvedNotice, setResolvedNotice] = useState<ResolvableOrder[] | null>(null);
   const [concludeOrderId, setConcludeOrderId] = useState<string | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
   const detailSeqRef = useRef(0);
@@ -123,6 +135,8 @@ export function TripsPanel(props: TripsPanelProps) {
     setConfirming(null);
     setCrewEditing(false);
     setActionError(null);
+    setResolvedNotice(null);
+    setResolveReason('');
     setDetail(null);
     props.onDetail?.(null);
     if (!props.selectedTripId) {
@@ -175,6 +189,7 @@ export function TripsPanel(props: TripsPanelProps) {
   const run = async (action: () => Promise<TripDetail>) => {
     setBusy(true);
     setActionError(null);
+    setResolvedNotice(null);
     try {
       const res = await action();
       setDetail(res);
@@ -184,6 +199,7 @@ export function TripsPanel(props: TripsPanelProps) {
       setCancelReason('');
       setCloseReason('');
       setExcludeReason('');
+      setResolveReason('');
       setConcludeOrderId(null);
       props.onChanged(res);
     } catch (err) {
@@ -216,6 +232,35 @@ export function TripsPanel(props: TripsPanelProps) {
         reason: closeReason.trim().length > 0 ? closeReason.trim() : null,
       }),
     );
+
+  /**
+   * Resolver pedidos abiertos de un viaje `cerrado` (B1): la respuesta trae el
+   * efecto por pedido y el detalle releído con `resolvableOrders` vacío.
+   */
+  const handleResolve = async () => {
+    if (!props.selectedTripId) return;
+    setBusy(true);
+    setActionError(null);
+    setResolvedNotice(null);
+    try {
+      const res = await api.resolveOpenOrders(props.selectedTripId, {
+        reason: resolveReason.trim().length > 0 ? resolveReason.trim() : null,
+      });
+      setDetail(res.trip);
+      props.onDetail?.(res.trip);
+      setConfirming(null);
+      setResolveReason('');
+      setResolvedNotice(res.resolvedOrders);
+      props.onChanged(res.trip);
+    } catch (err) {
+      setActionError(
+        formatApiError(err, 'No se pudieron resolver los pedidos abiertos.'),
+      );
+      void loadDetail(props.selectedTripId);
+    } finally {
+      setBusy(false);
+    }
+  };
 
   /** Exclusión del veredicto de un viaje `cerrado`, con motivo obligatorio. */
   const handleExclude = () =>
@@ -440,6 +485,18 @@ export function TripsPanel(props: TripsPanelProps) {
                           Cerrar viaje
                         </button>
                       )}
+                      {!props.readOnly &&
+                        detail.trip.status === 'cerrado' &&
+                        (detail.resolvableOrders ?? []).length > 0 && (
+                          <button
+                            type="button"
+                            data-testid="trip-resolve-open"
+                            onClick={() => setConfirming('resolve')}
+                            className="gk-focus cursor-pointer rounded-[8px] border border-[var(--border)] bg-[var(--surface)] px-2 py-0.5 text-[11.5px] font-semibold"
+                          >
+                            Resolver pedidos abiertos
+                          </button>
+                        )}
                       {!props.readOnly && detail.trip.status === 'cerrado' && (
                         <button
                           type="button"
@@ -729,6 +786,73 @@ export function TripsPanel(props: TripsPanelProps) {
                             Cancelar
                           </button>
                         </div>
+                      </div>
+                    )}
+
+                    {confirming === 'resolve' && (
+                      <div
+                        data-testid="trip-resolve-confirm"
+                        className="flex flex-col gap-2 rounded-[8px] border border-[var(--border)] bg-[var(--surface)] p-2 text-[11.5px]"
+                      >
+                        <span>
+                          Se resuelven los pedidos abiertos sin entrega de este viaje cerrado; la
+                          historia del viaje se conserva y cada pedido recibe su efecto:
+                        </span>
+                        <ul className="m-0 list-disc pl-4">
+                          {(detail.resolvableOrders ?? []).map((order) => (
+                            <li
+                              key={order.orderId}
+                              data-testid={`trip-resolve-effect-${order.erpFolio}`}
+                            >
+                              Pedido <span className="font-mono">{order.erpFolio}</span>:{' '}
+                              {order.effect === 'cancelado'
+                                ? 'pasa a cancelado y se concluye su solicitud'
+                                : 'vuelve a capturado'}
+                            </li>
+                          ))}
+                        </ul>
+                        <label className="flex flex-col gap-1 font-semibold">
+                          Motivo (opcional)
+                          <input
+                            value={resolveReason}
+                            data-testid="trip-resolve-reason"
+                            maxLength={500}
+                            onChange={(event) => setResolveReason(event.target.value)}
+                            className="gk-focus rounded-[8px] border border-[var(--border)] bg-[var(--card)] px-2 py-1 text-[12px] font-normal text-[var(--ink)]"
+                          />
+                        </label>
+                        <div className="flex items-center gap-2">
+                          <button
+                            type="button"
+                            data-testid="trip-resolve-confirm-button"
+                            disabled={busy}
+                            onClick={() => void handleResolve()}
+                            className="gk-focus cursor-pointer rounded-[8px] bg-[var(--primary)] px-2 py-0.5 font-semibold text-[var(--primary-fg)] disabled:opacity-60"
+                          >
+                            Confirmar resolución
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setConfirming(null)}
+                            className="gk-focus cursor-pointer rounded-[8px] border border-[var(--border)] bg-[var(--card)] px-2 py-0.5 font-semibold"
+                          >
+                            Cancelar
+                          </button>
+                        </div>
+                      </div>
+                    )}
+
+                    {resolvedNotice && (
+                      <div
+                        data-testid="trip-resolve-result"
+                        role="status"
+                        className="rounded-[8px] border border-[var(--ok-fg)] bg-[var(--ok-bg)] p-2 text-[11.5px] text-[var(--ok-fg)]"
+                      >
+                        Pedidos abiertos resueltos:{' '}
+                        {resolvedNotice
+                          .map((order) => `${order.erpFolio} → ${order.effect}`)
+                          .join(', ')}
+                        .
                       </div>
                     )}
 

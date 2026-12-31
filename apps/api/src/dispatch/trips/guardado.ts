@@ -9,6 +9,7 @@ import {
   type OrderMode,
   type PlanStop,
   type PlanStopInput,
+  type ResolvableOrder,
   type StopType,
   type TripAssistant,
   type TripDetail,
@@ -221,6 +222,39 @@ export async function loadTripDetail(client: DbClient, tripId: string): Promise<
 
   const center = await requireCenter(client);
 
+  // Pedidos abiertos sin evento que la acción de resolver puede atender con dos
+  // destinos. Solo aplica al viaje `cerrado`; en otro estado la lista va vacía.
+  let resolvableOrders: ResolvableOrder[] = [];
+  if (trip.status === 'cerrado') {
+    const resolvableRes = await client.query<{
+      order_id: string;
+      erp_folio: string;
+      status: string;
+    }>(
+      `SELECT DISTINCT o.id AS order_id,
+              o.erp_folio,
+              o.status
+         FROM trip_stop_orders tso
+         JOIN trip_stops ts ON ts.id = tso.trip_stop_id
+         JOIN orders o ON o.id = tso.order_id
+        WHERE ts.trip_id = $1
+          AND tso.released_at IS NULL
+          AND o.status IN ('asignado', 'cancelacion_solicitada')
+          AND NOT EXISTS (
+                SELECT 1
+                  FROM delivery_events e
+                 WHERE e.order_id = o.id
+              )
+        ORDER BY o.erp_folio ASC, o.id ASC`,
+      [tripId],
+    );
+    resolvableOrders = resolvableRes.rows.map((row) => ({
+      orderId: row.order_id,
+      erpFolio: row.erp_folio,
+      effect: row.status === 'cancelacion_solicitada' ? 'cancelado' : 'capturado',
+    }));
+  }
+
   const summary: TripSummary = {
     id: trip.id,
     tripNumber: Number(trip.trip_number),
@@ -262,6 +296,7 @@ export async function loadTripDetail(client: DbClient, tripId: string): Promise<
     plannedRoute: route,
     departureCenter: center,
     auditEvents,
+    resolvableOrders,
   };
 }
 

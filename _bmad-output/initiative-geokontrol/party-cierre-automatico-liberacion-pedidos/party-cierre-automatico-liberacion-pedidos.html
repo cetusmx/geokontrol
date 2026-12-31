@@ -1,0 +1,810 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Party Mode · Cierre automático seguro y liberación de pedidos</title>
+<style>
+  :root {
+    --bg: #0f1216;
+    --bg2: #151a21;
+    --panel: #1b222c;
+    --line: #2a3441;
+    --txt: #e8e4d9;
+    --muted: #95a0ad;
+    --vex: #6fb3e0;
+    --grumbal: #e06c4f;
+    --boundary: #e8a33d;
+    --yui: #59c3b4;
+    --dana: #7fbf7a;
+    --oscar: #d9cf9c;
+    --radius: 18px;
+    --mono: ui-monospace, "Cascadia Mono", "SFMono-Regular", Consolas, monospace;
+    --sans: "Segoe UI", system-ui, -apple-system, "Helvetica Neue", Arial, sans-serif;
+  }
+  * { box-sizing: border-box; }
+  html { scroll-behavior: smooth; }
+  body {
+    margin: 0;
+    background:
+      radial-gradient(1100px 520px at 12% -10%, rgba(224,108,79,.14), transparent 60%),
+      radial-gradient(900px 480px at 92% 8%, rgba(111,179,224,.12), transparent 60%),
+      radial-gradient(800px 600px at 50% 110%, rgba(89,195,180,.08), transparent 60%),
+      var(--bg);
+    color: var(--txt);
+    font-family: var(--sans);
+    line-height: 1.55;
+    -webkit-font-smoothing: antialiased;
+  }
+  .wrap { max-width: 980px; margin: 0 auto; padding: 48px 22px 90px; }
+
+  /* ---------- Header ---------- */
+  header.hero { padding: 14px 0 30px; position: relative; }
+  .kicker {
+    font-family: var(--mono);
+    font-size: 12px;
+    letter-spacing: .22em;
+    text-transform: uppercase;
+    color: var(--muted);
+    display: flex; gap: 12px; flex-wrap: wrap; align-items: center;
+  }
+  .risk {
+    display: inline-flex; align-items: center; gap: 6px;
+    padding: 3px 10px; border-radius: 999px;
+    background: rgba(224,108,79,.16);
+    border: 1px solid rgba(224,108,79,.5);
+    color: #f0a08c; font-weight: 600;
+  }
+  .risk::before {
+    content: ""; width: 7px; height: 7px; border-radius: 50%;
+    background: var(--grumbal);
+    box-shadow: 0 0 0 0 rgba(224,108,79,.6);
+    animation: pulse 2.6s infinite;
+  }
+  @keyframes pulse {
+    0% { box-shadow: 0 0 0 0 rgba(224,108,79,.55); }
+    70% { box-shadow: 0 0 0 9px rgba(224,108,79,0); }
+    100% { box-shadow: 0 0 0 0 rgba(224,108,79,0); }
+  }
+  h1 {
+    font-size: clamp(30px, 5.2vw, 52px);
+    line-height: 1.06;
+    margin: 16px 0 10px;
+    letter-spacing: -.02em;
+    max-width: 19ch;
+  }
+  h1 em { font-style: normal; color: var(--grumbal); }
+  .sub { color: var(--muted); max-width: 68ch; margin: 0; }
+
+  /* ---------- Cast ---------- */
+  .cast {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(165px, 1fr));
+    gap: 12px;
+    margin: 30px 0 8px;
+  }
+  .card {
+    background: linear-gradient(180deg, var(--panel), var(--bg2));
+    border: 1px solid var(--line);
+    border-radius: var(--radius);
+    padding: 14px 14px 12px;
+    position: relative;
+    overflow: hidden;
+    transition: transform .2s ease, border-color .2s ease;
+  }
+  .card::before {
+    content: ""; position: absolute; inset: 0 0 auto 0; height: 3px;
+    background: var(--accent, #888);
+  }
+  .card:hover { transform: translateY(-2px); border-color: var(--accent, #888); }
+  .card .ico { width: 34px; height: 34px; display: block; margin-bottom: 8px; color: var(--accent); }
+  .card .nm { font-weight: 700; font-size: 16px; }
+  .card .rl { font-size: 12px; color: var(--muted); font-family: var(--mono); letter-spacing: .04em; margin-top: 2px; }
+  .card .vd { font-size: 12.5px; color: #b8c1cc; margin-top: 8px; }
+  .c-oscar { --accent: var(--oscar); }
+  .c-vex { --accent: var(--vex); }
+  .c-grumbal { --accent: var(--grumbal); }
+  .c-boundary { --accent: var(--boundary); }
+  .c-yui { --accent: var(--yui); }
+  .c-dana { --accent: var(--dana); }
+
+  /* ---------- Acts ---------- */
+  .act { margin-top: 54px; opacity: 0; transform: translateY(14px); }
+  .act.in { animation: rise .6s ease forwards; }
+  @keyframes rise { to { opacity: 1; transform: none; } }
+  .act-head {
+    display: flex; align-items: baseline; gap: 14px; flex-wrap: wrap;
+    border-bottom: 1px solid var(--line);
+    padding-bottom: 10px; margin-bottom: 18px;
+  }
+  .act-num {
+    font-family: var(--mono); font-size: 12px; letter-spacing: .18em;
+    color: var(--muted); text-transform: uppercase;
+  }
+  .act-title { font-size: 21px; font-weight: 700; letter-spacing: -.01em; }
+  .act-tag { font-size: 12px; color: var(--muted); font-family: var(--mono); margin-left: auto; }
+
+  /* ---------- Dialogue ---------- */
+  .turn { display: grid; grid-template-columns: 42px 1fr; gap: 12px; margin: 14px 0; }
+  .avatar {
+    width: 42px; height: 42px; border-radius: 12px;
+    display: grid; place-items: center;
+    background: color-mix(in srgb, var(--accent) 16%, var(--panel));
+    border: 1px solid color-mix(in srgb, var(--accent) 45%, transparent);
+    color: var(--accent);
+  }
+  .avatar svg { width: 24px; height: 24px; }
+  .who { font-size: 13px; font-weight: 700; color: var(--accent); letter-spacing: .02em; }
+  .who span { color: var(--muted); font-weight: 400; margin-left: 6px; font-family: var(--mono); font-size: 11.5px; }
+  .say {
+    background: color-mix(in srgb, var(--accent) 5%, var(--bg2));
+    border: 1px solid color-mix(in srgb, var(--accent) 20%, var(--line));
+    border-left: 3px solid var(--accent);
+    border-radius: 4px 14px 14px 4px;
+    padding: 11px 14px;
+    margin-top: 3px;
+    font-size: 15px;
+  }
+  .say strong { color: var(--txt); }
+  .say code {
+    font-family: var(--mono); font-size: 12.5px;
+    background: rgba(255,255,255,.06);
+    border: 1px solid var(--line);
+    padding: 1px 5px; border-radius: 5px;
+  }
+  .say blockquote {
+    margin: 0; padding: 0;
+  }
+  .turn.oscar .say { background: rgba(217,207,156,.07); border-left-color: var(--oscar); }
+  .turn.oscar .avatar { background: rgba(217,207,156,.14); border-color: rgba(217,207,156,.4); }
+  .turn.oscar .who { color: var(--oscar); }
+
+  .stage {
+    font-style: italic; color: var(--muted); font-size: 14px;
+    margin: 16px 0 16px 54px; padding-left: 14px;
+    border-left: 2px dotted var(--line);
+  }
+  .shove {
+    display: inline-block; font-family: var(--mono); font-size: 12px;
+    color: var(--muted); border: 1px dashed var(--line);
+    padding: 4px 10px; border-radius: 999px; margin: 10px 0 6px 54px;
+  }
+
+  /* ---------- Decision box ---------- */
+  .decision {
+    margin-top: 20px;
+    border-radius: var(--radius);
+    border: 1px solid rgba(127,191,122,.45);
+    background: linear-gradient(180deg, rgba(127,191,122,.10), rgba(127,191,122,.03));
+    padding: 16px 18px;
+  }
+  .decision .dt {
+    font-family: var(--mono); font-size: 11.5px; letter-spacing: .18em;
+    text-transform: uppercase; color: var(--dana); margin-bottom: 8px;
+  }
+  .decision ul, .ledger ul { margin: 0; padding-left: 18px; }
+  .decision li { margin: 5px 0; }
+  .decision code, .ledger code {
+    font-family: var(--mono); font-size: 12.5px;
+    background: rgba(255,255,255,.06); border: 1px solid var(--line);
+    padding: 1px 5px; border-radius: 5px;
+  }
+
+  /* ---------- Ledger ---------- */
+  .ledger {
+    margin-top: 60px;
+    background: linear-gradient(180deg, var(--panel), var(--bg2));
+    border: 1px solid var(--line);
+    border-radius: 22px;
+    padding: 24px 26px;
+    position: relative;
+    overflow: hidden;
+  }
+  .ledger::before {
+    content: ""; position: absolute; inset: 0 auto 0 0; width: 4px;
+    background: linear-gradient(180deg, var(--grumbal), var(--boundary), var(--yui), var(--vex), var(--dana));
+  }
+  .ledger h2 { margin: 0 0 4px; font-size: 24px; letter-spacing: -.01em; }
+  .ledger .lead { color: var(--muted); margin: 0 0 18px; font-size: 14.5px; }
+  .ledger h3 {
+    font-family: var(--mono); font-size: 12px; letter-spacing: .16em;
+    text-transform: uppercase; color: var(--muted);
+    margin: 22px 0 8px;
+  }
+  .ledger li { margin: 7px 0; }
+  .ledger li::marker { color: var(--grumbal); }
+  .out { border-top: 1px dashed var(--line); margin-top: 26px; padding-top: 16px; color: var(--muted); font-size: 14px; }
+  .out b { color: var(--txt); }
+
+  .watch {
+    display: grid; grid-template-columns: repeat(auto-fit, minmax(230px, 1fr));
+    gap: 12px; margin-top: 10px;
+  }
+  .watch .w {
+    background: rgba(255,255,255,.03);
+    border: 1px solid var(--line);
+    border-radius: 14px; padding: 12px 14px;
+  }
+  .watch .w .lens { font-family: var(--mono); font-size: 11.5px; letter-spacing: .1em; color: var(--accent); text-transform: uppercase; }
+  .watch .w p { margin: 5px 0 0; font-size: 13.5px; color: #c8d0d9; }
+
+  footer {
+    margin-top: 44px; text-align: center; color: var(--muted);
+    font-size: 12.5px; font-family: var(--mono); letter-spacing: .04em;
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    .act { opacity: 1; transform: none; animation: none; }
+    .risk::before { animation: none; }
+  }
+</style>
+</head>
+<body>
+<div class="wrap">
+
+  <header class="hero">
+    <div class="kicker">
+      <span>Party Mode · Code Review Crew</span>
+      <span class="risk">Riesgo high</span>
+      <span>30 dic 2026</span>
+    </div>
+    <h1>El camión que <em>nunca cierra</em> y el pedido que desaparece</h1>
+    <p class="sub">
+      Mesa redonda sobre <strong>plan-cierre-automatico-seguro-y-liberacion-pedidos</strong>.
+      Cinco lentes, un humano con las reglas a la mano, y una decisión al final:
+      ningún viaje se vuelve historia con una decisión pendiente del vendedor.
+    </p>
+
+    <div class="cast">
+      <div class="card c-oscar">
+        <svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="8" r="4"/><path d="M4 21c0-4.4 3.6-7 8-7s8 2.6 8 7"/></svg>
+        <div class="nm">Oscar</div>
+        <div class="rl">humano en la mesa</div>
+        <div class="vd">Dueño de las reglas de cancelación. Trajo el código, decidió y se llevó las decisiones al plan.</div>
+      </div>
+      <div class="card c-vex">
+        <svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><rect x="5" y="11" width="14" height="10" rx="2"/><path d="M8 11V8a4 4 0 0 1 8 0v3"/><circle cx="12" cy="16" r="1.3" fill="currentColor"/></svg>
+        <div class="nm">Vex</div>
+        <div class="rl">Security Engineer</div>
+        <div class="vd">Asume entrada hostil. Encontró la doble captura, la puerta del vendedor y las carreras.</div>
+      </div>
+      <div class="card c-grumbal">
+        <svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M4 7l4 3"/><path d="M20 7l-4 3"/><circle cx="12" cy="13" r="7.5"/><path d="M8.5 16.5c1 1 2.2 1.5 3.5 1.5s2.5-.5 3.5-1.5"/><circle cx="9.3" cy="12" r=".9" fill="currentColor"/><circle cx="14.7" cy="12" r=".9" fill="currentColor"/></svg>
+        <div class="nm">Grumbal</div>
+        <div class="rl">The Adversary</div>
+        <div class="vd">Empieza por el incidente de las 3 a.m. No suelta un agujero hasta que alguien lo cierra.</div>
+      </div>
+      <div class="card c-boundary">
+        <svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3c3 2 5 3 7 3-1 3-1 6-2 8-1.5 2.7-3.3 4.5-5 6-1.7-1.5-3.5-3.3-5-6-1-2-1-5-2-8 2 0 4-1 7-3z"/><path d="M12 8v8"/></svg>
+        <div class="nm">Boundary</div>
+        <div class="rl">Edge-Case Hunter</div>
+        <div class="vd">Recorre ramas, nulos, concurrencia y filas que nadie escribió en la matriz.</div>
+      </div>
+      <div class="card c-yui">
+        <svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="5"/><circle cx="12" cy="12" r="1.3" fill="currentColor"/></svg>
+        <div class="nm">Yui</div>
+        <div class="rl">The Craftsman</div>
+        <div class="vd">Un botón, un verbo, una consulta. Cazó el nombre que miente y las consultas olvidadas.</div>
+      </div>
+      <div class="card c-dana">
+        <svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M3 15l2 5h14l2-5"/><path d="M5 15l1.5-9h11L19 15"/><path d="M9 15v5"/><path d="M15 15v5"/><path d="M12 6V3"/></svg>
+        <div class="nm">Dana</div>
+        <div class="rl">The Pragmatist</div>
+        <div class="vd">Frena al pelotón: ¿esto le importa a alguien o es nácar? Pide medir antes de prohibir.</div>
+      </div>
+    </div>
+  </header>
+
+  <!-- ============================== ACTO 1 ============================== -->
+  <section class="act">
+    <div class="act-head">
+      <span class="act-num">Acto 01</span>
+      <span class="act-title">El camión secuestrado</span>
+      <span class="act-tag">A1 bajo fuego</span>
+    </div>
+
+    <div class="turn c-grumbal">
+      <div class="avatar"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"><circle cx="12" cy="12" r="8"/><path d="M8.5 15.5c1 .9 2.2 1.4 3.5 1.4s2.5-.5 3.5-1.4"/><path d="M9 9.5l2 1.5"/><path d="M15 9.5l-2 1.5"/></svg></div>
+      <div>
+        <div class="who">Grumbal <span>The Adversary</span></div>
+        <div class="say">A1 no arregla un cierre malo: cambia un cierre malo por un viaje que <strong>nunca cierra</strong>. El camión se queda en el corralón, el viaje sigue <code>en_curso</code>, Despacho recibe <code>TRIP_UNIT_BUSY</code> sin explicación. Y la alerta de <em>viaje sin cerrar</em> no se abre si hay un <code>cierre_sugerido</code> activo. Para el sistema todo está bajo control; para el operador, el camión está secuestrado.</div>
+      </div>
+    </div>
+
+    <div class="turn c-boundary">
+      <div class="avatar"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3c3 2 5 3 7 3-1 3-1 6-2 8-1.5 2.7-3.3 4.5-5 6-1.7-1.5-3.5-3.3-5-6-1-2-1-5-2-8 2 0 4-1 7-3z"/></svg></div>
+      <div>
+        <div class="who">Boundary <span>Edge-Case Hunter</span></div>
+        <div class="say">Un viaje con una parada de entrega cuyos pedidos fueron <strong>todos cancelados</strong>. La parada no tiene arribo — nunca lo va a tener — y A1 exige todas las paradas con arribo. No cierra automático. B1 tampoco la libera: no hay pedidos liberables. Queda una lápida con ruedas. ¿Nadie preguntó qué pasa con las paradas vacías?</div>
+      </div>
+    </div>
+
+    <div class="turn c-dana">
+      <div class="avatar"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M3 15l2 5h14l2-5"/><path d="M5 15l1.5-9h11L19 15"/><path d="M12 6V3"/></svg></div>
+      <div>
+        <div class="who">Dana <span>The Pragmatist</span></div>
+        <div class="say">Hoy el sistema cierra, abre <code>envios_abiertos</code> y el supervisor lo ve en la mañana. Eso está escrito en el requisito aprobado: los envíos abiertos <strong>no impiden el cierre</strong>. El plan está revirtiendo una decisión de producto aprobada sin decirlo.</div>
+      </div>
+    </div>
+
+    <div class="turn c-yui">
+      <div class="avatar"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><circle cx="12" cy="12" r="8"/><circle cx="12" cy="12" r="3.4"/><circle cx="12" cy="12" r=".9" fill="currentColor"/></svg></div>
+      <div>
+        <div class="who">Yui <span>The Craftsman</span></div>
+        <div class="say">El plan está metiendo dos comportamientos distintos en la misma alerta. <code>cierre_sugerido</code> significa «volvió antes de la compuerta». Ahora también «volvió a la hora pero le falta una firma». Dos significados, un tipo, un mismo <code>dedupe_key</code>. Y si el supervisor ya la descartó como <code>falso_positivo</code>, no se reabre hasta la próxima entrada al corralón. ¿Y si ya está estacionado adentro?</div>
+      </div>
+    </div>
+
+    <div class="turn c-vex">
+      <div class="avatar"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><rect x="5" y="11" width="14" height="10" rx="2"/><path d="M8 11V8a4 4 0 0 1 8 0v3"/></svg></div>
+      <div>
+        <div class="who">Vex <span>Security Engineer</span></div>
+        <div class="say">Yo tengo el camino para hacer doble captura. Se libera el pedido, pasa a <code>capturado</code>. Llega la cola offline del teléfono: el operador firmó a las 3 p.m. sin señal y sincroniza a las 7. El servidor ve membresía en el viaje viejo, la fila liberada, y responde 409 permanente. <strong>La evidencia real se rechaza.</strong> Nada se descarta en silencio, dice la invariante. Ahí se está descartando.</div>
+      </div>
+    </div>
+
+    <div class="turn c-yui">
+      <div class="avatar"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><circle cx="12" cy="12" r="8"/><circle cx="12" cy="12" r="3.4"/></svg></div>
+      <div>
+        <div class="who">Yui <span>The Craftsman</span></div>
+        <div class="say">La liberación agrega una bandera a <code>trip_stop_orders</code> y ahora <strong>cada</strong> consulta que toque esa tabla tiene que decidir si es operativa o histórica. El plan lista tres o cuatro. El tablero, los conteos, la cancelación que borra filas, el análisis mensual… Las demás no fallan: contestan con el dato de más. Y el plan dice «no cambia el análisis mensual». Sí lo cambia: le cambia la entrada.</div>
+      </div>
+    </div>
+
+    <div class="turn c-grumbal">
+      <div class="avatar"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"><circle cx="12" cy="12" r="8"/><path d="M8.5 15.5c1 .9 2.2 1.4 3.5 1.4s2.5-.5 3.5-1.4"/><path d="M9 9.5l2 1.5"/><path d="M15 9.5l-2 1.5"/></svg></div>
+      <div>
+        <div class="who">Grumbal <span>The Adversary</span></div>
+        <div class="say">Los <code>cancelacion_solicitada</code>. A1 los cuenta como no cancelados sin evento: bloquean el cierre para siempre. B1 se niega a liberarlos: nunca salen de <code>asignado</code>. La alerta de envíos abiertos no se resuelve porque «quedan otros». Los pedidos huérfanos que este plan dice venir a rescatar siguen huérfanos, solo que ahora en un cajón con nombre bonito.</div>
+      </div>
+    </div>
+
+    <div class="turn c-dana">
+      <div class="avatar"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M3 15l2 5h14l2-5"/><path d="M5 15l1.5-9h11L19 15"/></svg></div>
+      <div>
+        <div class="who">Dana <span>The Pragmatist</span></div>
+        <div class="say">Pregunta de pragmática, que aquí nadie hace: ¿B1 solo no arregla el problema original? FQ2045 atrapado en <code>asignado</code>, invisible para Despacho. Eso lo resuelve la liberación. ¿Por qué van en el mismo plan? Hagan B1, dejen el cierre como está, y si quieren compuerta dura, que sea apagada por defecto.</div>
+      </div>
+    </div>
+
+    <div class="shove">Grumbal golpea la mesa con dos dedos, como quien firma una lista: «un camión que no puede salir, un pedido liberado que luego recibe firma, un análisis que cuenta doble, y un pedido con cancelación pedida que nadie puede tocar.»</div>
+  </section>
+
+  <!-- ============================== ACTO 2 ============================== -->
+  <section class="act">
+    <div class="act-head">
+      <span class="act-num">Acto 02</span>
+      <span class="act-title">La ratonera invisible</span>
+      <span class="act-tag">Oscar entra a la mesa</span>
+    </div>
+
+    <div class="turn oscar">
+      <div class="avatar"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="8" r="4"/><path d="M4 21c0-4.4 3.6-7 8-7s8 2.6 8 7"/></svg></div>
+      <div>
+        <div class="who">Oscar <span>humano en la mesa</span></div>
+        <div class="say">No tienen ningún camino. Los pedidos con <code>cancelacion_solicitada</code> de un viaje cerrado se vuelven invisibles para el supervisor.</div>
+      </div>
+    </div>
+
+    <div class="turn c-grumbal">
+      <div class="avatar"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"><circle cx="12" cy="12" r="8"/><path d="M8.5 15.5c1 .9 2.2 1.4 3.5 1.4s2.5-.5 3.5-1.4"/><path d="M9 9.5l2 1.5"/><path d="M15 9.5l-2 1.5"/></svg></div>
+      <div>
+        <div class="who">Grumbal <span>The Adversary</span></div>
+        <div class="say">Entonces <code>cancelacion_solicitada</code> no es un estado: es una <strong>ratonera</strong>. Se vuelven invisibles <em>y</em> intocables. Enhorabuena, hicimos el problema más difícil de encontrar. Y en la matriz el caso está reconocido y abandonado: el supervisor aprieta el botón, le sale «no se puede», y el pedido sigue ahí. Eso me enoja más que lo no previsto.</div>
+      </div>
+    </div>
+
+    <div class="turn c-vex">
+      <div class="avatar"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><rect x="5" y="11" width="14" height="10" rx="2"/><path d="M8 11V8a4 4 0 0 1 8 0v3"/></svg></div>
+      <div>
+        <div class="who">Vex <span>Security Engineer</span></div>
+        <div class="say">Invisible <em>para el supervisor</em>. ¿Para quién más? La consulta operativa lo esconde, la histórica lo muestra, y el dueño no lo ve en ningún estado que diga «estoy atorado». Cualquier acción que inventemos tiene que empezar por hacerlo visible. Si el supervisor no puede listar «pedidos con cancelación pedida en viajes cerrados», todo lo demás es teoría.</div>
+      </div>
+    </div>
+
+    <div class="turn c-yui">
+      <div class="avatar"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><circle cx="12" cy="12" r="8"/><circle cx="12" cy="12" r="3.4"/></svg></div>
+      <div>
+        <div class="who">Yui <span>The Craftsman</span></div>
+        <div class="say">Son dos acciones con dos significados: <strong>liberar</strong> devuelve a despacho un pedido que se va a entregar en otro viaje; <strong>resolver la cancelación</strong> decide si el pedido vive o muere. Meterlas en el mismo endpoint va a producir un mensaje de error que miente.</div>
+      </div>
+    </div>
+
+    <div class="turn c-dana">
+      <div class="avatar"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M3 15l2 5h14l2-5"/><path d="M5 15l1.5-9h11L19 15"/></svg></div>
+      <div>
+        <div class="who">Dana <span>The Pragmatist</span></div>
+        <div class="say">¿Cuántos de estos hay? Si son tres al mes, no construyan una máquina de estados: pongan un botón en la misma alerta. Si son trescientos, hablamos de otro flujo. Lo que no pueden hacer es dejarlos colgando porque «no es parte de esta historia». El plan nació de un pedido invisible. Nacer con otro invisible es una falta de respeto al usuario que reportó el primero.</div>
+      </div>
+    </div>
+  </section>
+
+  <!-- ============================== ACTO 3 ============================== -->
+  <section class="act">
+    <div class="act-head">
+      <span class="act-num">Acto 03</span>
+      <span class="act-title">La regla de cancelación</span>
+      <span class="act-tag">Lo que el código exige</span>
+    </div>
+
+    <div class="turn oscar">
+      <div class="avatar"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="8" r="4"/><path d="M4 21c0-4.4 3.6-7 8-7s8 2.6 8 7"/></svg></div>
+      <div>
+        <div class="who">Oscar <span>humano en la mesa</span></div>
+        <div class="say">El vendedor sólo puede solicitar cancelación en estado <code>asignado</code>. La API sólo valida eso; no valida el estado del viaje ni si el pedido ya tiene evento de entrega. La solicitud pasa a <code>cancelacion_solicitada</code> y crea aviso pendiente. El supervisor sólo puede <strong>concluir</strong>, y sólo si el viaje está <code>asignado</code> o <code>en_curso</code>. Si está cerrado, 409 <code>TRIP_NOT_EDITABLE_IN_STATUS</code>.</div>
+      </div>
+    </div>
+
+    <div class="turn c-grumbal">
+      <div class="avatar"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"><circle cx="12" cy="12" r="8"/><path d="M8.5 15.5c1 .9 2.2 1.4 3.5 1.4s2.5-.5 3.5-1.4"/><path d="M9 9.5l2 1.5"/><path d="M15 9.5l-2 1.5"/></svg></div>
+      <div>
+        <div class="who">Grumbal <span>The Adversary</span></div>
+        <div class="say">Lean el botón: sólo aparece si el estado es <code>asignado</code>, y el pedido de un viaje cerrado sin entregar <strong>sigue en <code>asignado</code></strong>. Así que el vendedor ve el botón, pide la cancelación, la API contesta que sí, y a partir de ese segundo el supervisor no puede concluirla. El botón que debería cerrar el limbo lo <em>alimenta</em>. Y el plan, al excluir a ese pedido de la liberación, le cierra la última puerta.</div>
+      </div>
+    </div>
+
+    <div class="turn c-yui">
+      <div class="avatar"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><circle cx="12" cy="12" r="8"/><circle cx="12" cy="12" r="3.4"/></svg></div>
+      <div>
+        <div class="who">Yui <span>The Craftsman</span></div>
+        <div class="say">Y hay un tercero peor: el pedido <strong>sí tiene evento de entrega</strong>, pero el estado sigue en <code>asignado</code> porque la entrega no toca el estado del pedido. El vendedor ve el botón, pide cancelar, y el backend dice que sí. Queda un pedido entregado, con firma, y con solicitud de cancelación pendiente que el supervisor no puede concluir. Si eso no es un bug, que alguien me explique cómo se llama.</div>
+      </div>
+    </div>
+
+    <div class="turn c-vex">
+      <div class="avatar"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><rect x="5" y="11" width="14" height="10" rx="2"/><path d="M8 11V8a4 4 0 0 1 8 0v3"/></svg></div>
+      <div>
+        <div class="who">Vex <span>Security Engineer</span></div>
+        <div class="say">La puerta de entrada está abierta para pedidos entregados y para viajes cerrados. El plan se concentra en la puerta de salida y deja la de entrada sin revisar. Yo no confío en que cada acción nueva recuerde filtrar el estado nuevo.</div>
+      </div>
+    </div>
+
+    <div class="turn c-boundary">
+      <div class="avatar"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3c3 2 5 3 7 3-1 3-1 6-2 8-1.5 2.7-3.3 4.5-5 6-1.7-1.5-3.5-3.3-5-6-1-2-1-5-2-8 2 0 4-1 7-3z"/></svg></div>
+      <div>
+        <div class="who">Boundary <span>Edge-Case Hunter</span></div>
+        <div class="say">El viaje <strong>en curso</strong> con <code>cancelacion_solicitada</code>. A1 dice que no cierra hasta que todos los pedidos no cancelados tengan evento. El supervisor sí puede concluir ahí. Pero si no lo hace, ¿qué pasa? El aviso está en el tablero, el camión en el corralón, el viaje no cierra. Eso está bien <em>si</em> la alerta trae el botón de concluir; está mal si trae sólo «cerrar viaje».</div>
+      </div>
+    </div>
+  </section>
+
+  <!-- ============================== ACTO 4 ============================== -->
+  <section class="act">
+    <div class="act-head">
+      <span class="act-num">Acto 04</span>
+      <span class="act-title">El rechazo no existe</span>
+      <span class="act-tag">La decisión de producto que falta</span>
+    </div>
+
+    <div class="turn oscar">
+      <div class="avatar"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="8" r="4"/><path d="M4 21c0-4.4 3.6-7 8-7s8 2.6 8 7"/></svg></div>
+      <div>
+        <div class="who">Oscar <span>humano en la mesa</span></div>
+        <div class="say">Hoy el supervisor NO puede rechazar una solicitud de cancelación. Sólo puede concluirla. No existe estado rechazada, ni transición de vuelta, ni evento de auditoría de rechazo, ni texto en PRD/UX sobre «arrepentimiento». El diagrama es <code>asignado → cancelacion_solicitada → cancelado</code>. Es una regla incompleta preexistente para cualquier viaje.</div>
+      </div>
+    </div>
+
+    <div class="turn c-yui">
+      <div class="avatar"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><circle cx="12" cy="12" r="8"/><circle cx="12" cy="12" r="3.4"/></svg></div>
+      <div>
+        <div class="who">Yui <span>The Craftsman</span></div>
+        <div class="say">Entonces una acción, dos salidas según el estado del pedido: <code>asignado</code> se libera a despacho, <code>cancelacion_solicitada</code> se cancela con autor. El rechazo explícito obliga a decidir qué significa que un supervisor «rechace»: ¿el vendedor le dice al cliente que no? ¿Despacho se enteró? ¿Quién firma eso?</div>
+      </div>
+    </div>
+
+    <div class="turn c-dana">
+      <div class="avatar"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M3 15l2 5h14l2-5"/><path d="M5 15l1.5-9h11L19 15"/></svg></div>
+      <div>
+        <div class="who">Dana <span>The Pragmatist</span></div>
+        <div class="say">No construyan una máquina de estados para tres pedidos al año. Lo que sí no negocio es la guarda de entrada: sin ella, la salida barata cancela pedidos entregados.</div>
+      </div>
+    </div>
+
+    <div class="turn c-grumbal">
+      <div class="avatar"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"><circle cx="12" cy="12" r="8"/><path d="M8.5 15.5c1 .9 2.2 1.4 3.5 1.4s2.5-.5 3.5-1.4"/><path d="M9 9.5l2 1.5"/><path d="M15 9.5l-2 1.5"/></svg></div>
+      <div>
+        <div class="who">Grumbal <span>The Adversary</span></div>
+        <div class="say">¿Y si el cliente se arrepintió? ¿Y si el vendedor apurado pidió la cancelación y Despacho ya tiene el camión armado? El rechazo no es una máquina de estados, Dana: es <strong>una transición</strong>. Ya existe el aviso, ya existe el evento de auditoría, ya existe <code>resolved_by</code>. Sólo le falta el «no».</div>
+      </div>
+    </div>
+
+    <div class="turn c-dana">
+      <div class="avatar"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M3 15l2 5h14l2-5"/><path d="M5 15l1.5-9h11L19 15"/></svg></div>
+      <div>
+        <div class="who">Dana <span>The Pragmatist</span></div>
+        <div class="say">¿Quién le avisa al cliente cuando el supervisor rechaza? ¿Y si el cliente ya firmó la cancelación en el mostrador? Si me respondes eso en dos líneas, te firmo el rechazo. Si la respuesta es «el cliente se entera cuando llega el camión», no estamos diseñando un flujo: estamos escondiendo un error del vendedor detrás de un botón.</div>
+      </div>
+    </div>
+
+    <div class="turn c-boundary">
+      <div class="avatar"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3c3 2 5 3 7 3-1 3-1 6-2 8-1.5 2.7-3.3 4.5-5 6-1.7-1.5-3.5-3.3-5-6-1-2-1-5-2-8 2 0 4-1 7-3z"/></svg></div>
+      <div>
+        <div class="who">Boundary <span>Edge-Case Hunter</span></div>
+        <div class="say">En un viaje <strong>asignado</strong>, si el cliente pide cancelar antes de que el camión salga, ¿el supervisor sólo puede concluir también? Sí. Entonces el rechazo no aparece sólo por los viajes cerrados: si el cliente se arrepiente antes de salir, tampoco hay cómo deshacer. Esa decisión no es de este plan.</div>
+      </div>
+    </div>
+  </section>
+
+  <!-- ============================== ACTO 5 ============================== -->
+  <section class="act">
+    <div class="act-head">
+      <span class="act-num">Acto 05</span>
+      <span class="act-title">Oscar elige la guarda</span>
+      <span class="act-tag">Que el pedido nunca entre al limbo</span>
+    </div>
+
+    <div class="turn oscar">
+      <div class="avatar"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="8" r="4"/><path d="M4 21c0-4.4 3.6-7 8-7s8 2.6 8 7"/></svg></div>
+      <div>
+        <div class="who">Oscar <span>humano en la mesa</span></div>
+        <div class="say">Me quedo con la guarda: que el pedido nunca entre al limbo. El vendedor sólo puede solicitar cancelación cuando el pedido está <code>asignado</code> <strong>y</strong> su viaje sigue <code>asignado</code> o <code>en_curso</code> (y sin evento de entrega). Si el viaje ya está <code>cerrado</code>, la API lo rechaza con un 409 claro y el mostrador no ofrece «Solicitar cancelación». Una sola ruta: supervisor libera → <code>capturado</code> → vendedor cancela directo o Despacho rearma.</div>
+      </div>
+    </div>
+
+    <div class="turn c-grumbal">
+      <div class="avatar"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"><circle cx="12" cy="12" r="8"/><path d="M8.5 15.5c1 .9 2.2 1.4 3.5 1.4s2.5-.5 3.5-1.4"/><path d="M9 9.5l2 1.5"/><path d="M15 9.5l-2 1.5"/></svg></div>
+      <div>
+        <div class="who">Grumbal <span>The Adversary</span></div>
+        <div class="say">Eso sí es una decisión. Guarda en la entrada, una sola ruta para el cliente, el limbo deja de nacer. Firmado. Pero antes de que lo celebren: acaban de decir que la acción de liberar <strong>concluye como cancelado</strong> los históricos en <code>cancelacion_solicitada</code>. Entonces la acción que libera a veces libera y a veces cancela. Si el botón dice «Liberar» y por debajo cancela, el supervisor va a apretar creyendo que lo devolvió a Despacho.</div>
+      </div>
+    </div>
+
+    <div class="turn c-yui">
+      <div class="avatar"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><circle cx="12" cy="12" r="8"/><circle cx="12" cy="12" r="3.4"/></svg></div>
+      <div>
+        <div class="who">Yui <span>The Craftsman</span></div>
+        <div class="say">Un botón, un resultado. Si no queremos dos endpoints, al menos la confirmación tiene que mostrar <strong>una lista por pedido con su destino</strong>: «FQ2045 → vuelve a Envíos, <code>capturado</code>; FQ2046 → se concluye la cancelación, <code>cancelado</code>». El supervisor ve lo que va a pasar antes de firmar, y la auditoría registra un evento por efecto.</div>
+      </div>
+    </div>
+
+    <div class="turn c-vex">
+      <div class="avatar"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><rect x="5" y="11" width="14" height="10" rx="2"/><path d="M8 11V8a4 4 0 0 1 8 0v3"/></svg></div>
+      <div>
+        <div class="who">Vex <span>Security Engineer</span></div>
+        <div class="say">Ahí está lo que decide si la guarda es guarda o pura intención: <strong>la carrera</strong>. El vendedor pide cuando el viaje está <code>en_curso</code>; la API lee el viaje, lo ve abierto, y en ese mismo instante el cierre lo está cerrando. Si la API del vendedor no bloquea la fila del viaje, la guarda pasó, el pedido quedó <code>cancelacion_solicitada</code>, y el viaje cerró dos milisegundos después. Ahí nació el próximo pedido histórico.</div>
+      </div>
+    </div>
+
+    <div class="turn c-boundary">
+      <div class="avatar"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3c3 2 5 3 7 3-1 3-1 6-2 8-1.5 2.7-3.3 4.5-5 6-1.7-1.5-3.5-3.3-5-6-1-2-1-5-2-8 2 0 4-1 7-3z"/></svg></div>
+      <div>
+        <div class="who">Boundary <span>Edge-Case Hunter</span></div>
+        <div class="say">Y la otra mitad de la carrera: evento de entrega. La API valida «sin evento», pero la captura del mostrador puede insertar ese evento a la vez. Hay que bloquear el pedido y <strong>volver a verificar</strong> dentro de la misma transacción. Y desconfío de cualquier histórico que ya esté en el limbo con un evento encima: la acción de resolver no puede concluir como cancelado a un pedido entregado.</div>
+      </div>
+    </div>
+
+    <div class="turn c-grumbal">
+      <div class="avatar"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"><circle cx="12" cy="12" r="8"/><path d="M8.5 15.5c1 .9 2.2 1.4 3.5 1.4s2.5-.5 3.5-1.4"/><path d="M9 9.5l2 1.5"/><path d="M15 9.5l-2 1.5"/></svg></div>
+      <div>
+        <div class="who">Grumbal <span>The Adversary</span></div>
+        <div class="say">Y queda el agujero de siempre: el cierre <strong>manual</strong> incompleto. El supervisor puede cerrar a mano un viaje <code>en_curso</code> con un pedido <code>cancelacion_solicitada</code>; el cierre lo acepta, y a partir de ese segundo la guarda no sirve de nada. Si el plan quiere de verdad que el limbo «no nazca», el cierre manual tiene que negarse a cerrar con una cancelación pendiente.</div>
+      </div>
+    </div>
+  </section>
+
+  <!-- ============================== ACTO 6 ============================== -->
+  <section class="act">
+    <div class="act-head">
+      <span class="act-num">Acto 06</span>
+      <span class="act-title">Ningún viaje se vuelve historia con una decisión pendiente</span>
+      <span class="act-tag">La regla única</span>
+    </div>
+
+    <div class="turn oscar">
+      <div class="avatar"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="8" r="4"/><path d="M4 21c0-4.4 3.6-7 8-7s8 2.6 8 7"/></svg></div>
+      <div>
+        <div class="who">Oscar <span>humano en la mesa</span></div>
+        <div class="say">Bloquea el cierre hasta que el supervisor concluya la cancelación. No me sirve cerrar y volver histórica la solicitud esa misma noche: sería meter el limbo por otra puerta. Un viaje no puede cerrarse (ni automática ni manualmente) mientras contenga un pedido en <code>cancelacion_solicitada</code>. El manual con 409 claro que señale el pedido y lleve a Concluir cancelación. El resto de pedidos no entregados (<code>asignado</code>, sin solicitud) sí permiten cierre manual: el supervisor cierra con confirmación y luego libera. Lo que bloquea es una decisión pendiente del vendedor.</div>
+      </div>
+    </div>
+
+    <div class="turn c-yui">
+      <div class="avatar"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><circle cx="12" cy="12" r="8"/><circle cx="12" cy="12" r="3.4"/></svg></div>
+      <div>
+        <div class="who">Yui <span>The Craftsman</span></div>
+        <div class="say">Si el cierre manual bloquea y el mensaje es «hay una cancelación pendiente», el mensaje namás nombra los folios y trae la acción de concluir ahí mismo. Si el 409 es un cartel, el supervisor aprende a esquivar el cierre manual y vuelve el limbo por la costumbre.</div>
+      </div>
+    </div>
+
+    <div class="turn c-dana">
+      <div class="avatar"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M3 15l2 5h14l2-5"/><path d="M5 15l1.5-9h11L19 15"/></svg></div>
+      <div>
+        <div class="who">Dana <span>The Pragmatist</span></div>
+        <div class="say">El objetivo es bloquear; guiar es deseable. ¿Podemos entregar la regla sin el botón embebido en el error? Sí: el mensaje nombra los folios y el supervisor va a Viajes a concluir. Lo que sí no transo es que el mensaje diga qué pedido bloquea. Un 409 sin folio es un bug disfrazado de regla.</div>
+      </div>
+    </div>
+
+    <div class="turn c-vex">
+      <div class="avatar"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><rect x="5" y="11" width="14" height="10" rx="2"/><path d="M8 11V8a4 4 0 0 1 8 0v3"/></svg></div>
+      <div>
+        <div class="who">Vex <span>Security Engineer</span></div>
+        <div class="say">Y la alerta de A1 tiene el mismo problema al revés. El cierre automático se bloquea por cancelación pendiente y abre o mantiene <code>cierre_sugerido</code>. ¿La alerta dice «falta una entrega» o «tienes que concluir una cancelación»? Si dice lo primero, el supervisor busca una firma que no falta. El motivo del bloqueo no es cosmética: es el trabajo del supervisor.</div>
+      </div>
+    </div>
+
+    <div class="turn c-boundary">
+      <div class="avatar"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3c3 2 5 3 7 3-1 3-1 6-2 8-1.5 2.7-3.3 4.5-5 6-1.7-1.5-3.5-3.3-5-6-1-2-1-5-2-8 2 0 4-1 7-3z"/></svg></div>
+      <div>
+        <div class="who">Boundary <span>Edge-Case Hunter</span></div>
+        <div class="say">Y el viaje que se queda <strong>sin paradas</strong> después de concluir la última cancelación. Un viaje <code>en_curso</code> con cero paradas de entrega pasa la condición de A1 sin que nadie haya llegado a ningún lado. Vacío por vacío, que alguien lo haya decidido y que esté en la matriz.</div>
+      </div>
+    </div>
+
+    <div class="turn c-grumbal">
+      <div class="avatar"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"><circle cx="12" cy="12" r="8"/><path d="M8.5 15.5c1 .9 2.2 1.4 3.5 1.4s2.5-.5 3.5-1.4"/><path d="M9 9.5l2 1.5"/><path d="M15 9.5l-2 1.5"/></svg></div>
+      <div>
+        <div class="who">Grumbal <span>The Adversary</span></div>
+        <div class="say">No son tres cosas sueltas: son la <strong>misma regla</strong> vista en tres puertas: la solicitud del vendedor, el cierre manual y la alerta. Si en el mapa de código sólo aparecen la ruta de liberar y la de cierre, es que la regla sigue pensada como parche.</div>
+      </div>
+    </div>
+  </section>
+
+  <!-- ============================== ACTO 7 ============================== -->
+  <section class="act">
+    <div class="act-head">
+      <span class="act-num">Acto 07</span>
+      <span class="act-title">Saneamiento honesto</span>
+      <span class="act-tag">«No lo sé» también es una respuesta</span>
+    </div>
+
+    <div class="turn oscar">
+      <div class="avatar"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="8" r="4"/><path d="M4 21c0-4.4 3.6-7 8-7s8 2.6 8 7"/></svg></div>
+      <div>
+        <div class="who">Oscar <span>humano en la mesa</span></div>
+        <div class="say">No lo sé y no se puede saber desde el repo. Mi único dato real es el del humo: FQ2045 quedó <code>asignado</code> dentro de V-01 cerrado, no <code>cancelacion_solicitada</code>. El plan debe llevar una consulta de saneamiento previa, de sólo lectura y con aprobación humana, no una nota al pie. Si devuelve filas: no se sanean con SQL silencioso ni en migración; se revisan con el dueño/supervisor y se concluyen de forma auditada con actor real.</div>
+      </div>
+    </div>
+
+    <div class="turn c-vex">
+      <div class="avatar"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><rect x="5" y="11" width="14" height="10" rx="2"/><path d="M8 11V8a4 4 0 0 1 8 0v3"/></svg></div>
+      <div>
+        <div class="who">Vex <span>Security Engineer</span></div>
+        <div class="say">Esa consulta no sabe si el pedido tiene evento de entrega. Te devuelve la misma fila para el que nunca salió y para el que el cliente firmó. Hay que agregar una bandera y partir la salida en dos: <strong>sin entrega → se concluye; con entrega → revisión humana, no se toca</strong>. Si no, la consulta de saneamiento se vuelve el bug que vinimos a arreglar.</div>
+      </div>
+    </div>
+
+    <div class="turn c-boundary">
+      <div class="avatar"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3c3 2 5 3 7 3-1 3-1 6-2 8-1.5 2.7-3.3 4.5-5 6-1.7-1.5-3.5-3.3-5-6-1-2-1-5-2-8 2 0 4-1 7-3z"/></svg></div>
+      <div>
+        <div class="who">Boundary <span>Edge-Case Hunter</span></div>
+        <div class="say">Dos detalles del <code>LEFT JOIN</code>: puede multiplicar filas si un pedido tiene más de un aviso de cancelación —hay que agrupar o <code>DISTINCT</code>—; y el aviso puede no existir o estar ya <code>resolved</code>. El plan dice «resolviendo su aviso»: si es nulo, la conclusión tiene que auditar igual sin romperse por un <code>UPDATE</code> a una fila que no está.</div>
+      </div>
+    </div>
+
+    <div class="turn c-yui">
+      <div class="avatar"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><circle cx="12" cy="12" r="8"/><circle cx="12" cy="12" r="3.4"/></svg></div>
+      <div>
+        <div class="who">Yui <span>The Craftsman</span></div>
+        <div class="say">El saneamiento no es una migración. La migración deja el mecanismo; el saneamiento es un procedimiento operativo con actor real. Si el plan lo mete como tarea, alguien lo automatiza en el despliegue. Y una cosa que me tranquiliza: el único dato real —FQ2045 asignado en V-01 cerrado— cae justo en el camino que B1 ya cubre. El caso conocido es el camino dorado, no el histórico raro.</div>
+      </div>
+    </div>
+  </section>
+
+  <!-- ============================== ACTO 8 ============================== -->
+  <section class="act">
+    <div class="act-head">
+      <span class="act-num">Acto 08</span>
+      <span class="act-title">No accionable</span>
+      <span class="act-tag">El renglón que nadie tiene que cerrar</span>
+    </div>
+
+    <div class="turn oscar">
+      <div class="avatar"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="8" r="4"/><path d="M4 21c0-4.4 3.6-7 8-7s8 2.6 8 7"/></svg></div>
+      <div>
+        <div class="who">Oscar <span>humano en la mesa</span></div>
+        <div class="say">Ese renglón no tiene una acción de negocio hoy ni debe inventarse dentro de este plan. Pedido con evento de entrega con firma + <code>cancelacion_solicitada</code> en viaje cerrado: no se puede concluir como cancelado, no se puede liberar, no se puede tocar el viaje. Se clasifica como <strong>inconsistencia histórica no accionable</strong>: no se toca, se documenta y se muestra en el reporte de inconsistencias. La lista de saneamiento separa explícitamente accionables y no accionables.</div>
+      </div>
+    </div>
+
+    <div class="turn c-grumbal">
+      <div class="avatar"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"><circle cx="12" cy="12" r="8"/><path d="M8.5 15.5c1 .9 2.2 1.4 3.5 1.4s2.5-.5 3.5-1.4"/><path d="M9 9.5l2 1.5"/><path d="M15 9.5l-2 1.5"/></svg></div>
+      <div>
+        <div class="who">Grumbal <span>The Adversary</span></div>
+        <div class="say">Acepto. «No accionable, se documenta y se reporta» es una respuesta honesta mientras el reporte exista de verdad y alguien lo mire. El riesgo no es la decisión, es el cajón. Que la consulta quede como evidencia de despliegue adjunta a la historia, con fecha y salida, y que la deuda —el estado del pedido no refleja la entrega— quede escrita en el ADR.</div>
+      </div>
+    </div>
+
+    <div class="turn c-dana">
+      <div class="avatar"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M3 15l2 5h14l2-5"/><path d="M5 15l1.5-9h11L19 15"/></svg></div>
+      <div>
+        <div class="who">Dana <span>The Pragmatist</span></div>
+        <div class="say">Aquí es donde digo que el tamaño importa. Podemos entregar de una porque comparten el mismo <code>closeTrip</code> y las mismas transacciones, o partirlo: primero las guardas que impiden que nazca el limbo, después la acción nueva. La desventaja de partir: FQ2045 sigue atrapado hasta la segunda historia. Después del humo, es pedirle al usuario que reportó que espere otra vez.</div>
+      </div>
+    </div>
+
+    <div class="turn c-grumbal">
+      <div class="avatar"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"><circle cx="12" cy="12" r="8"/><path d="M8.5 15.5c1 .9 2.2 1.4 3.5 1.4s2.5-.5 3.5-1.4"/><path d="M9 9.5l2 1.5"/><path d="M15 9.5l-2 1.5"/></svg></div>
+      <div>
+        <div class="who">Grumbal <span>The Adversary</span></div>
+        <div class="say">No, Dana. Una historia. Las guardas sin la acción dejan al pedido conocido exactamente donde estaba; la acción sin las guardas fabrica históricos nuevos. Son la misma moneda por las dos caras. El criterio de aceptación tiene que cubrir el viaje completo o la moneda se parte.</div>
+      </div>
+    </div>
+
+    <div class="turn c-yui">
+      <div class="avatar"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><circle cx="12" cy="12" r="8"/><circle cx="12" cy="12" r="3.4"/></svg></div>
+      <div>
+        <div class="who">Yui <span>The Craftsman</span></div>
+        <div class="say">De acuerdo en la moneda, pero con una línea en el plan: que el alcance diga explícitamente lo que <strong>no</strong> entra —rechazo, arrepentimiento, nota en el aviso, cambio de estado del pedido al entregar— para que la próxima revisión no nos lo pida como «borde olvidado». Lo que no está escrito como fuera de alcance siempre vuelve como bug.</div>
+      </div>
+    </div>
+  </section>
+
+  <!-- ============================== ACTO 9 ============================== -->
+  <section class="act">
+    <div class="act-head">
+      <span class="act-num">Acto 09</span>
+      <span class="act-title">Se baja al plan</span>
+      <span class="act-tag">El plan es el artefacto</span>
+    </div>
+
+    <div class="turn oscar">
+      <div class="avatar"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="8" r="4"/><path d="M4 21c0-4.4 3.6-7 8-7s8 2.6 8 7"/></svg></div>
+      <div>
+        <div class="who">Oscar <span>humano en la mesa</span></div>
+        <div class="say">Yo lo bajo al plan y lo vuelvo a circular; no lo dejamos como acta. El plan es el artefacto y tiene que salir con las decisiones escritas, no con «liberar sólo asignado sin evento». Quedan incorporadas explícitamente: la guarda del vendedor, el cierre manual bloqueado con 409 y folios, la acción renombrada <strong>Resolver pedidos abiertos</strong> con sus dos efectos visibles por pedido, el saneamiento previo con accionables y no accionables, la fila del viaje sin paradas tras concluir la última cancelación y las pruebas de las tres carreras. Nada de eso entra al código hasta que el plan actualizado se apruebe.</div>
+      </div>
+    </div>
+
+    <div class="stage">Grumbal recoge sus papeles, se levanta y deja el plan derecho sobre la mesa, por primera vez en toda la tarde.</div>
+  </section>
+
+  <!-- ============================== LEDGER ============================== -->
+  <section class="ledger">
+    <h2>Lo que queda escrito en el plan</h2>
+    <p class="lead">La mesa no firma hasta verlo en el artefacto. Esto es lo que Oscar se lleva.</p>
+
+    <h3>Reglas</h3>
+    <ul>
+      <li><strong>Guarda del vendedor:</strong> sólo puede pedir cancelación con pedido <code>asignado</code>, viaje <code>asignado</code>/<code>en_curso</code> y sin evento de entrega; si el viaje está cerrado/cancelado o ya hay entrega → 409 y mostrador sin solicitud.</li>
+      <li><strong>Cierre manual:</strong> se bloquea con 409 que nombra los folios si queda un pedido en <code>cancelacion_solicitada</code>; el supervisor concluye primero. Otros pedidos abiertos (<code>asignado</code> sin evento) sí permiten cierre manual.</li>
+      <li><strong>Cierre automático (A1):</strong> no cierra con parada sin arribo o pedido no cancelado sin evento, y su alerta dice la razón real del bloqueo; ningún viaje se vuelve historia con una decisión pendiente del vendedor.</li>
+      <li><strong>Resolver pedidos abiertos (ex liberar):</strong> en viaje cerrado, <code>asignado</code> sin evento → <code>capturado</code>; <code>cancelacion_solicitada</code> sin evento → <code>cancelado</code>, resolviendo aviso y auditando ambos; motivo opcional; confirmación con el efecto visible por pedido.</li>
+      <li><strong>Saneamiento previo:</strong> consulta de sólo lectura con aprobación humana. Sin entrega → se concluye con acción auditada. Con entrega + cancelación pendiente en viaje cerrado → no accionable: no se toca, se documenta y se reporta; no bloquea el despliegue.</li>
+      <li><strong>Fuera de alcance:</strong> rechazo / arrepentimiento, nota en el aviso, cambio de estado del pedido al entregar. Decisión de producto aparte, con su propia historia.</li>
+    </ul>
+
+    <h3>Filas y pruebas que deben aparecer</h3>
+    <ul>
+      <li>Viaje <code>en_curso</code> que queda sin paradas tras concluir la última cancelación: salida explícita en la matriz.</li>
+      <li>Tres carreras con bloqueo: solicitud vs cierre, solicitud vs captura de mostrador, conclusión vs cierre manual.</li>
+      <li>Solicitud en viaje cerrado → rechazo en la entrada; solicitud sobre pedido entregado → rechazo en la entrada; cierre manual con cancelación pendiente → 409 con folios.</li>
+      <li>Histórico sin entrega → cancelado; histórico con entrega → no se toca; consulta separando accionables de no accionables.</li>
+      <li>Deltas de contrato E01/E02/E05 y ADR con la deuda: el estado del pedido no refleja la entrega.</li>
+    </ul>
+
+    <h3>Lo que cada lente va a revisar al retomar</h3>
+    <div class="watch">
+      <div class="w" style="--accent: var(--vex)"><div class="lens">Vex · seguridad</div><p>Que las tres guardas bloqueen filas en la misma transacción y que la consulta no cancele pedidos entregados.</p></div>
+      <div class="w" style="--accent: var(--grumbal)"><div class="lens">Grumbal · adversario</div><p>Que el plan diga «Resolver pedidos abiertos» con dos destinos, 409 con folios y «concluir primero». Si no, vuelve.</p></div>
+      <div class="w" style="--accent: var(--boundary)"><div class="lens">Boundary · bordes</div><p>La fila del viaje sin paradas y las pruebas de las tres carreras. Primera cosa que busca.</p></div>
+      <div class="w" style="--accent: var(--yui)"><div class="lens">Yui · oficio</div><p>Un botón, un efecto visible por pedido; nada de «Liberar» que cancele. Fuera de alcance escrito.</p></div>
+      <div class="w" style="--accent: var(--dana)"><div class="lens">Dana · pragmática</div><p>Que quepa en una historia. Si se agranda más, a la próxima se parte.</p></div>
+    </div>
+
+    <div class="out">
+      <b>Estado:</b> el plan se actualiza antes de aprobarse. Nada de esto entra al código hasta que el plan actualizado se apruebe.
+      <br><b>Caso conocido:</b> FQ2045, <code>asignado</code> dentro de V-01 cerrado — el camino dorado de Resolver pedidos abiertos.
+    </div>
+  </section>
+
+  <footer>Code Review Crew · sesión del 30 de diciembre de 2026 · Geokontrol</footer>
+</div>
+
+<script>
+  // Entrada suave de cada acto al hacer scroll; respeta prefers-reduced-motion.
+  (function () {
+    var acts = document.querySelectorAll('.act');
+    if (!('IntersectionObserver' in window) || window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
+      acts.forEach(function (a) { a.classList.add('in'); });
+      return;
+    }
+    var io = new IntersectionObserver(function (entries) {
+      entries.forEach(function (e) {
+        if (e.isIntersecting) { e.target.classList.add('in'); io.unobserve(e.target); }
+      });
+    }, { threshold: 0.08 });
+    acts.forEach(function (a) { io.observe(a); });
+  })();
+</script>
+</body>
+</html>

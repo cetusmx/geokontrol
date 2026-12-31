@@ -109,6 +109,7 @@ import {
   type ReserveShipmentsResponse,
   type ResetPasswordRequest,
   type ResolveAlertRequest,
+  type ResolveOpenOrdersResponse,
   type SaveTripRequest,
   type TelemetryAlert,
   type TripDetail,
@@ -897,6 +898,21 @@ export const api = {
     body: { closedAt?: string; reason?: string | null } = {},
   ): Promise<TripDetail> {
     return requestJson<TripDetail>(`/dispatch/trips/${id}/close`, {
+      method: 'POST',
+      body: JSON.stringify(body),
+    });
+  },
+
+  /**
+   * Resolver pedidos abiertos de un viaje cerrado (B1): `asignado` vuelve a
+   * `capturado` y `cancelacion_solicitada` se concluye a `cancelado`. Devuelve
+   * el viaje y el efecto aplicado por pedido.
+   */
+  resolveOpenOrders(
+    id: string,
+    body: { reason?: string | null } = {},
+  ): Promise<ResolveOpenOrdersResponse> {
+    return requestJson<ResolveOpenOrdersResponse>(`/dispatch/trips/${id}/resolve-open-orders`, {
       method: 'POST',
       body: JSON.stringify(body),
     });

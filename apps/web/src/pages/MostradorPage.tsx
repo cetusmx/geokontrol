@@ -122,6 +122,8 @@ function formatAuditEventLabel(eventType: OrderAuditEventType): string {
       return 'Asignado a reparto';
     case 'assignment_cancelled':
       return 'Asignación anulada';
+    case 'released_from_closed_trip':
+      return 'Liberado de viaje cerrado';
   }
 }
 

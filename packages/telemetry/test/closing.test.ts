@@ -64,6 +64,8 @@ interface FakeOptions {
   trip?: Partial<TripRecord>;
   stops?: StopRecord[];
   visitedStops?: string[];
+  /** Pedidos con evento de entrega; por defecto todos, para cierres completos. */
+  deliveryEvents?: string[];
   alerts?: AlertRecord[];
   points?: Array<{ source: string; origin_time: Date; lat: number; lng: number; valid: boolean }>;
   hasRoute?: boolean;
@@ -71,6 +73,25 @@ interface FakeOptions {
 }
 
 function createFake(options: FakeOptions = {}) {
+  const defaultStops: StopRecord[] = [
+    {
+      id: STOP_1,
+      sequence: 1,
+      label: 'Parada 1',
+      stop_type: 'entrega',
+      orders: [{ id: ORDER_1, erp_folio: 'A-1', status: 'asignado' }],
+    },
+    {
+      id: STOP_2,
+      sequence: 2,
+      label: 'Parada 2',
+      stop_type: 'entrega',
+      orders: [{ id: ORDER_2, erp_folio: 'A-2', status: 'asignado' }],
+    },
+  ];
+  const allOrders = (options.stops ?? defaultStops).flatMap((stop) =>
+    stop.orders.map((order) => order.id),
+  );
   const state = {
     trip: {
       id: TRIP,
@@ -81,25 +102,9 @@ function createFake(options: FakeOptions = {}) {
       closed_at: null as Date | null,
       ...options.trip,
     } as TripRecord,
-    stops:
-      options.stops ??
-      [
-        {
-          id: STOP_1,
-          sequence: 1,
-          label: 'Parada 1',
-          stop_type: 'entrega',
-          orders: [{ id: ORDER_1, erp_folio: 'A-1', status: 'asignado' }],
-        },
-        {
-          id: STOP_2,
-          sequence: 2,
-          label: 'Parada 2',
-          stop_type: 'entrega',
-          orders: [{ id: ORDER_2, erp_folio: 'A-2', status: 'asignado' }],
-        },
-      ],
+    stops: options.stops ?? defaultStops,
     visited: new Set(options.visitedStops ?? []),
+    deliveryEvents: new Set(options.deliveryEvents ?? allOrders),
     corralonEntries: [...(options.corralonEntries ?? [])],
     alerts: [...(options.alerts ?? [])],
     points: options.points ?? [],
@@ -187,6 +192,37 @@ function createFake(options: FakeOptions = {}) {
             })),
       );
       return done(rows);
+    }
+    if (flat.startsWith('SELECT o.id FROM orders o JOIN trip_stop_orders tso')) {
+      return done(state.stops.flatMap((stop) => stop.orders.map((order) => ({ id: order.id }))).sort());
+    }
+    if (flat.startsWith('SELECT o.erp_folio FROM trip_stop_orders tso')) {
+      return done(
+        state.stops
+          .flatMap((stop) => stop.orders)
+          .filter((order) => order.status === 'cancelacion_solicitada')
+          .map((order) => ({ erp_folio: order.erp_folio }))
+          .sort((left, right) => left.erp_folio.localeCompare(right.erp_folio)),
+      );
+    }
+    if (flat.startsWith('SELECT o.id AS order_id, o.erp_folio, o.status FROM trip_stop_orders tso')) {
+      return done(
+        state.stops
+          .flatMap((stop) => stop.orders)
+          .filter(
+            (order) => order.status !== 'cancelado' && !state.deliveryEvents.has(order.id),
+          )
+          .map((order) => ({
+            order_id: order.id,
+            erp_folio: order.erp_folio,
+            status: order.status,
+          }))
+          .sort(
+            (left, right) =>
+              left.erp_folio.localeCompare(right.erp_folio) ||
+              left.order_id.localeCompare(right.order_id),
+          ),
+      );
     }
     if (flat.startsWith('INSERT INTO dispatch_events')) {
       state.events.push({
@@ -525,6 +561,115 @@ describe('closeTrip — cierre automático (E05-REQ-51, E05-REQ-52, INV-5)', () 
     expect(fake.trip.status).toBe('en_curso');
   });
 
+  it('AUTO_INCOMPLETE: no cierra sin evento de entrega y abre cierre_sugerido una vez', async () => {
+    const fake = createFake({
+      visitedStops: [STOP_1, STOP_2],
+      deliveryEvents: [ORDER_1],
+    });
+
+    const first = await closeTrip(fake, {
+      tripId: TRIP,
+      closeSource: 'automatico',
+      closedAt: at(118),
+      now: at(200),
+    });
+
+    expect(first).toMatchObject({
+      closed: false,
+      skippedReason: 'incomplete_delivery',
+      closedAt: null,
+      verdict: null,
+    });
+    expect(first.openOrders).toEqual([
+      { orderId: ORDER_2, erpFolio: 'A-2', status: 'asignado' },
+    ]);
+    expect(fake.trip.status).toBe('en_curso');
+    expect(fake.verdict).toBeNull();
+    expect(fake.events).toHaveLength(0);
+    const suggestions = fake.alerts.filter((row) => row.type === 'cierre_sugerido');
+    expect(suggestions).toHaveLength(1);
+    expect(suggestions[0]).toMatchObject({
+      status: 'activa',
+      dedupe_key: `cierre_sugerido:${TRIP}`,
+      trip_id: TRIP,
+    });
+    expect(suggestions[0]!.detail).toMatchObject({
+      reason: 'incomplete_delivery',
+      openStopCount: 0,
+      openOrderCount: 1,
+      openOrders: [{ orderId: ORDER_2, erpFolio: 'A-2', status: 'asignado' }],
+    });
+
+    // Reintento idempotente: no duplica la sugerencia ni escribe nada.
+    const retry = await closeTrip(fake, {
+      tripId: TRIP,
+      closeSource: 'automatico',
+      closedAt: at(118),
+      now: at(200),
+    });
+    expect(retry).toMatchObject({ closed: false, skippedReason: 'incomplete_delivery' });
+    expect(retry.alertId).toBeNull();
+    expect(fake.alerts.filter((row) => row.type === 'cierre_sugerido')).toHaveLength(1);
+    expect(fake.trip.status).toBe('en_curso');
+  });
+
+  it('AUTO_INCOMPLETE: no cierra con cancelación solicitada pendiente aunque haya evento', async () => {
+    const fake = createFake({
+      stops: [
+        {
+          id: STOP_1,
+          sequence: 1,
+          label: 'Parada 1',
+          stop_type: 'entrega',
+          orders: [{ id: ORDER_1, erp_folio: 'A-1', status: 'cancelacion_solicitada' }],
+        },
+      ],
+      visitedStops: [STOP_1],
+      deliveryEvents: [ORDER_1],
+    });
+
+    const result = await closeTrip(fake, {
+      tripId: TRIP,
+      closeSource: 'automatico',
+      closedAt: at(118),
+      now: at(200),
+    });
+
+    expect(result).toMatchObject({
+      closed: false,
+      skippedReason: 'incomplete_delivery',
+      verdict: null,
+    });
+    expect(fake.trip.status).toBe('en_curso');
+    expect(fake.alerts.filter((row) => row.type === 'cierre_sugerido')).toHaveLength(1);
+    expect(fake.alerts.find((row) => row.type === 'cierre_sugerido')!.detail).toMatchObject({
+      reason: 'pending_cancellation',
+      pendingCancellations: ['A-1'],
+    });
+  });
+
+  it('AUTO_INCOMPLETE: tampoco cierra con una parada de entrega sin arribo', async () => {
+    const fake = createFake({ visitedStops: [STOP_1], deliveryEvents: [ORDER_1, ORDER_2] });
+
+    const result = await closeTrip(fake, {
+      tripId: TRIP,
+      closeSource: 'automatico',
+      closedAt: at(118),
+      now: at(200),
+    });
+
+    expect(result).toMatchObject({
+      closed: false,
+      skippedReason: 'incomplete_delivery',
+      verdict: null,
+    });
+    expect(result.openStops).toHaveLength(1);
+    expect(result.openStops[0]!.stopId).toBe(STOP_2);
+    expect(fake.trip.status).toBe('en_curso');
+    expect(fake.verdict).toBeNull();
+    expect(fake.alerts.filter((row) => row.type === 'cierre_sugerido')).toHaveLength(1);
+  });
+
   it('no cierra un viaje que no está en curso ni una entrada anterior al arranque', async () => {
     const assigned = createFake({ trip: { status: 'asignado', started_at: null } });
     expect(
@@ -595,6 +740,153 @@ describe('closeTrip — avisos del cierre (E05-REQ-55)', () => {
     });
 
     expect(fake.alerts.map((row) => row.status)).toEqual(['resuelta', 'resuelta']);
+  });
+
+  it('MANUAL_OPEN: cierra con pedidos asignado sin evento y abre envíos abiertos', async () => {
+    const fake = createFake({
+      visitedStops: [STOP_1, STOP_2],
+      deliveryEvents: [],
+    });
+
+    const result = await closeTrip(fake, {
+      tripId: TRIP,
+      closeSource: 'manual',
+      closedAt: at(120),
+      closedBy: USER,
+      now: at(130),
+    });
+
+    expect(result.closed).toBe(true);
+    expect(result.openStops).toEqual([]);
+    expect(result.openOrders.map((order) => order.orderId)).toEqual([ORDER_1, ORDER_2]);
+    const alert = fake.alerts.find((row) => row.type === 'envios_abiertos')!;
+    expect(alert.detail).toMatchObject({
+      stopCount: 0,
+      orderCount: 2,
+      openOrders: [
+        { orderId: ORDER_1, erpFolio: 'A-1', status: 'asignado' },
+        { orderId: ORDER_2, erpFolio: 'A-2', status: 'asignado' },
+      ],
+    });
+    expect(fake.events[0]!.payload).toMatchObject({
+      openOrders: [
+        { orderId: ORDER_1, erpFolio: 'A-1', status: 'asignado' },
+        { orderId: ORDER_2, erpFolio: 'A-2', status: 'asignado' },
+      ],
+      openStops: [],
+    });
+  });
+
+  it('MANUAL_PENDING_CANCEL: valida closedAt/closedBy antes de responder 409 por cancelaciones pendientes', async () => {
+    const fake = createFake({
+      stops: [
+        {
+          id: STOP_1,
+          sequence: 1,
+          label: 'Parada 1',
+          stop_type: 'entrega',
+          orders: [{ id: ORDER_1, erp_folio: 'A-1', status: 'cancelacion_solicitada' }],
+        },
+      ],
+      visitedStops: [STOP_1],
+    });
+
+    await expect(
+      closeTrip(fake, {
+        tripId: TRIP,
+        closeSource: 'manual',
+        closedAt: at(-10),
+        closedBy: USER,
+        now: at(130),
+      }),
+    ).rejects.toMatchObject({
+      statusCode: 400,
+      code: 'VALIDATION_ERROR',
+      fields: { closedAt: expect.any(Array) },
+    });
+    await expect(
+      closeTrip(fake, {
+        tripId: TRIP,
+        closeSource: 'manual',
+        closedAt: at(120),
+        now: at(130),
+      }),
+    ).rejects.toMatchObject({
+      statusCode: 400,
+      code: 'VALIDATION_ERROR',
+      fields: { closedBy: expect.any(Array) },
+    });
+  });
+
+  it('AUTO_INCOMPLETE: cancelacion pendiente conserva tambien huecos de parada y pedido en el detalle', async () => {
+    const fake = createFake({
+      stops: [
+        {
+          id: STOP_1,
+          sequence: 1,
+          label: 'Parada 1',
+          stop_type: 'entrega',
+          orders: [{ id: ORDER_1, erp_folio: 'A-1', status: 'cancelacion_solicitada' }],
+        },
+      ],
+      visitedStops: [],
+      deliveryEvents: [],
+    });
+
+    const result = await closeTrip(fake, {
+      tripId: TRIP,
+      closeSource: 'automatico',
+      closedAt: at(118),
+      now: at(200),
+    });
+
+    expect(result).toMatchObject({ closed: false, skippedReason: 'incomplete_delivery' });
+    expect(result.openStops).toHaveLength(1);
+    expect(result.openOrders.map((order) => order.orderId)).toEqual([ORDER_1]);
+    const suggestion = fake.alerts.find((row) => row.type === 'cierre_sugerido')!;
+    expect(suggestion.detail).toMatchObject({
+      reason: 'pending_cancellation',
+      pendingCancellations: ['A-1'],
+      openStopCount: 1,
+      openOrderCount: 1,
+      openStops: [{ stopId: STOP_1 }],
+      openOrders: [{ orderId: ORDER_1, erpFolio: 'A-1', status: 'cancelacion_solicitada' }],
+    });
+  });
+
+  it('MANUAL_PENDING_CANCEL: rechaza 409 con folios y sin cambios', async () => {
+    const fake = createFake({
+      stops: [
+        {
+          id: STOP_1,
+          sequence: 1,
+          label: 'Parada 1',
+          stop_type: 'entrega',
+          orders: [
+            { id: ORDER_1, erp_folio: 'A-1', status: 'cancelacion_solicitada' },
+            { id: ORDER_2, erp_folio: 'A-2', status: 'asignado' },
+          ],
+        },
+      ],
+      visitedStops: [STOP_1],
+    });
+
+    await expect(
+      closeTrip(fake, {
+        tripId: TRIP,
+        closeSource: 'manual',
+        closedAt: at(120),
+        closedBy: USER,
+        now: at(130),
+      }),
+    ).rejects.toMatchObject({
+      statusCode: 409,
+      code: 'TRIP_HAS_PENDING_CANCELLATIONS',
+      message: expect.stringMatching(/A-1.*concluir primero/i),
+    });
+    expect(fake.trip.status).toBe('en_curso');
+    expect(fake.events).toHaveLength(0);
+    expect(fake.alerts).toHaveLength(0);
   });
 
   it('no duplica la alerta de envíos abiertos con un cierre repetido', async () => {

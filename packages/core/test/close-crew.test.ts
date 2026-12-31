@@ -205,7 +205,7 @@ describe('E03-S5 core close signal and crew correction contracts', () => {
         assistantIds: [UUID7_B],
       }).success,
     ).toBe(true);
-    // El contrato de despacho no cambia: TripDetail conserva sus seis llaves.
+    // v1.3.0 agrega `resolvableOrders` para la resolución de pedidos abiertos.
     expect(Object.keys(TripDetailSchema.shape)).toEqual([
       'trip',
       'crew',
@@ -213,6 +213,7 @@ describe('E03-S5 core close signal and crew correction contracts', () => {
       'plannedRoute',
       'departureCenter',
       'auditEvents',
+      'resolvableOrders',
     ]);
     expect(ORDER_ID).toBeTruthy();
   });

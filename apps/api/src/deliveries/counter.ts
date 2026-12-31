@@ -209,6 +209,7 @@ export async function listCounterEligibleTrips(
        LEFT JOIN delivery_events e ON e.order_id = o.id
       WHERE s.trip_id = ANY($1::uuid[])
         AND s.stop_type = 'entrega'
+        AND tso.released_at IS NULL
       ORDER BY s.trip_id ASC, s.sequence ASC, o.erp_folio ASC, o.id ASC`,
     [tripIds],
   );
@@ -232,10 +233,15 @@ export async function listCounterEligibleTrips(
     });
     ordersByTrip.set(row.trip_id, list);
   }
-  const items: CounterEligibleTrip[] = pageRows.map((row) => ({
-    trip: mapTripSummary(row),
-    orders: ordersByTrip.get(row.id) ?? [],
-  }));
+  const items: CounterEligibleTrip[] = pageRows.map((row) => {
+    const orders = ordersByTrip.get(row.id) ?? [];
+    return {
+      // Los pedidos liberados de un viaje cerrado ya no se listan ni cuentan
+      // en elegibles de mostrador (ADR decision 3).
+      trip: { ...mapTripSummary(row), deliveryOrderCount: orders.length },
+      orders,
+    };
+  });
   return {
     items,
     counts: { total },
@@ -497,6 +503,7 @@ export async function createCounterCapture(
         WHERE s.trip_id = $1
           AND s.stop_type = 'entrega'
           AND tso.order_id = ANY($2::uuid[])
+          AND tso.released_at IS NULL
         ORDER BY tso.order_id ASC, s.sequence ASC, s.id ASC
         FOR SHARE OF o, s, tso`,
       [tripId, orderIds],

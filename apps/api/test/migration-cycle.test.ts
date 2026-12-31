@@ -68,8 +68,10 @@ function createFakePool(options: FakePoolOptions = {}) {
 }
 
 describe('Ciclo reversible de migraciones (REQ-04)', () => {
+  const total = MIGRATION_FILES.length;
+
   it('nombra archivo, fase y estado parcial cuando falla una migración', async () => {
-    const failing = MIGRATION_FILES[40]!;
+    const failing = MIGRATION_FILES[total - 2]!;
     const { pool, released } = createFakePool({
       failOn: { phase: 'down inicial', index: 1 },
       leftoverObjects: [{ kind: 'tabla', name: 'units' }],
@@ -79,12 +81,14 @@ describe('Ciclo reversible de migraciones (REQ-04)', () => {
 
     expect(error).toBeInstanceOf(Error);
     const message = (error as Error).message;
-    expect(message).toContain('Ciclo reversible de 42 migraciones falló en fase \'down inicial\'');
     expect(message).toContain(
-      `falló down de ${failing.file} (2/42, versión ${failing.version}) en fase 'down inicial'`,
+      `Ciclo reversible de ${total} migraciones falló en fase 'down inicial'`,
+    );
+    expect(message).toContain(
+      `falló down de ${failing.file} (2/${total}, versión ${failing.version}) en fase 'down inicial'`,
     );
     expect(message).toContain('fallo simulado en down inicial #1');
-    expect(message).toContain('posible esquema parcial: schema_migrations 0/42');
+    expect(message).toContain(`posible esquema parcial: schema_migrations 0/${total}`);
     expect(message).toContain('objetos públicos [tabla:units]');
     expect((error as Error).cause).toBeInstanceOf(Error);
     expect(released).toHaveLength(1);
@@ -100,7 +104,9 @@ describe('Ciclo reversible de migraciones (REQ-04)', () => {
 
     expect(error).toBeInstanceOf(Error);
     const message = (error as Error).message;
-    expect(message).toContain('Ciclo reversible de 42 migraciones falló en fase \'down inicial\'');
+    expect(message).toContain(
+      `Ciclo reversible de ${total} migraciones falló en fase 'down inicial'`,
+    );
     expect(message).toContain('Esquema parcial tras la fase \'down inicial\'');
     expect(message).toContain('quedan 1 objetos públicos [vista:restos_v]');
     expect(released).toHaveLength(1);
@@ -115,9 +121,11 @@ describe('Ciclo reversible de migraciones (REQ-04)', () => {
 
     expect(error).toBeInstanceOf(Error);
     const message = (error as Error).message;
-    expect(message).toContain('Ciclo reversible de 42 migraciones falló en fase \'up inicial\'');
+    expect(message).toContain(
+      `Ciclo reversible de ${total} migraciones falló en fase 'up inicial'`,
+    );
     expect(message).toContain('Esquema parcial tras la fase \'up inicial\'');
-    expect(message).toContain('schema_migrations tiene 41/42 versiones');
+    expect(message).toContain(`schema_migrations tiene ${total - 1}/${total} versiones`);
     expect(message).toContain(`faltan [${skipped.version}]`);
     expect(released).toHaveLength(1);
     expect(released[0]).toBeInstanceOf(Error);

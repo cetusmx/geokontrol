@@ -15,6 +15,8 @@ import {
   PlanDraftRequestSchema,
   ReserveShipmentsRequestSchema,
   ReserveShipmentsResponseSchema,
+  ResolveOpenOrdersRequestSchema,
+  ResolveOpenOrdersResponseSchema,
   SaveTripRequestSchema,
   StartByUnitRequestSchema,
   StartByUnitResponseSchema,
@@ -46,6 +48,7 @@ import {
   concludeCancellation,
   excludeTripFromVerdict,
 } from './trips/cancelacion-cierre.js';
+import { resolveOpenOrders } from './trips/resolver-abiertos.js';
 
 export interface TripRoutesOptions {
   pool: Pool;
@@ -362,6 +365,28 @@ export async function tripRoutes(
     async (request) => {
       const actor = request.authUser!;
       return cancelTrip(options.pool, {
+        tripId: request.params.id.toLowerCase(),
+        actorId: actor.id,
+        reason: request.body?.reason ?? null,
+      });
+    },
+  );
+
+  app.post(
+    '/api/v1/dispatch/trips/:id/resolve-open-orders',
+    {
+      // Solo el supervisor resuelve los pedidos abiertos de un viaje cerrado:
+      // escritura de despacho con autor, auditoría y motivo opcional (B1).
+      config: { roles: ['supervisor'] },
+      schema: {
+        params: TripIdParamsSchema,
+        body: ResolveOpenOrdersRequestSchema,
+        response: { 200: ResolveOpenOrdersResponseSchema },
+      },
+    },
+    async (request) => {
+      const actor = request.authUser!;
+      return resolveOpenOrders(options.pool, {
         tripId: request.params.id.toLowerCase(),
         actorId: actor.id,
         reason: request.body?.reason ?? null,

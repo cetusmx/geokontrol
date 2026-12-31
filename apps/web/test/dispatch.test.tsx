@@ -369,6 +369,7 @@ function buildTripDetail(body: SaveRequestBody): TripDetail {
     plannedRoute: plan.route,
     departureCenter: { lat: 21.10421, lng: -101.62184 },
     auditEvents: [],
+    resolvableOrders: [],
   };
 }
 
@@ -401,6 +402,7 @@ interface FetchOptions {
   crew?: (tripId: string, body: unknown) => { status: number; body: unknown };
   depart?: (tripId: string) => { status: number; body: unknown };
   close?: (tripId: string, body: unknown) => { status: number; body: unknown };
+  resolve?: (tripId: string, body: unknown) => { status: number; body: unknown };
   exclude?: (tripId: string, body: unknown) => { status: number; body: unknown };
   cancel?: (tripId: string, body: unknown) => { status: number; body: unknown };
   conclude?: (tripId: string, body: unknown) => { status: number; body: unknown };
@@ -551,6 +553,11 @@ function setupFetch(options: FetchOptions) {
       }
       if (action === 'close' && method === 'POST') {
         const result = options.close?.(tripId, parsedBody);
+        if (result) return jsonResponse(result.body, result.status);
+        return jsonResponse({}, 404);
+      }
+      if (action === 'resolve-open-orders' && method === 'POST') {
+        const result = options.resolve?.(tripId, parsedBody);
         if (result) return jsonResponse(result.body, result.status);
         return jsonResponse({}, 404);
       }
@@ -2018,6 +2025,7 @@ describe('E02-S5 vida del viaje y cancelación', () => {
       },
       departureCenter: { lat: 21.10421, lng: -101.62184 },
       auditEvents: [],
+      resolvableOrders: [],
       ...overrides,
     };
   }
@@ -2898,6 +2906,116 @@ describe('E02-S5 vida del viaje y cancelación', () => {
     // cerrar desaparece (AD-37).
     expect(within(drawer).getByTestId('trip-exclude-open')).toBeInTheDocument();
     expect(within(drawer).queryByTestId('trip-close-open')).toBeNull();
+  });
+
+  it('B1: resuelve pedidos abiertos con confirmación de efecto por pedido y muestra el resultado', async () => {
+    const user = userEvent.setup();
+    const shipment = makeShipment({ id: 'ship-trip-22', orders: [makeOrder({ erpFolio: 'F-2022' })] });
+    const summary = buildSummary({ status: 'cerrado', closedAt: new Date().toISOString() });
+    const resolvableOrders = [
+      {
+        orderId: '01950000-0000-7000-c000-000000000022',
+        erpFolio: 'F-RES-1',
+        effect: 'capturado' as const,
+      },
+      {
+        orderId: '01950000-0000-7000-c000-000000000023',
+        erpFolio: 'F-RES-2',
+        effect: 'cancelado' as const,
+      },
+    ];
+    const detail = buildDetail(summary, [buildEntregaStop(0, shipment.id, 'F-2022')], {
+      resolvableOrders,
+    });
+    const afterResolve = { ...detail, resolvableOrders: [] };
+
+    const calls = setupFetch({
+      list: () => makeList([shipment]),
+      trips: () => ({
+        status: 200,
+        body: { items: [summary], counts: { total: 1 }, nextCursor: null } satisfies TripListResponse,
+      }),
+      tripDetail: () => ({ status: 200, body: detail }),
+      resolve: () => ({
+        status: 200,
+        body: { trip: afterResolve, resolvedOrders: resolvableOrders },
+      }),
+    });
+
+    renderDispatch();
+    await screen.findByTestId('dispatch-today-count');
+    await user.click(screen.getByRole('tab', { name: /Viajes/ }));
+    await user.click(await screen.findByTestId('trip-row-1'));
+    const drawer = await screen.findByTestId('trip-detail-drawer');
+
+    await user.click(within(drawer).getByTestId('trip-resolve-open'));
+    const confirm = within(drawer).getByTestId('trip-resolve-confirm');
+    expect(within(confirm).getByTestId('trip-resolve-effect-F-RES-1')).toHaveTextContent(
+      'vuelve a capturado',
+    );
+    expect(within(confirm).getByTestId('trip-resolve-effect-F-RES-2')).toHaveTextContent(
+      'pasa a cancelado y se concluye su solicitud',
+    );
+
+    await user.type(within(confirm).getByTestId('trip-resolve-reason'), 'Cierre administrativo');
+    await user.click(within(confirm).getByTestId('trip-resolve-confirm-button'));
+
+    await waitFor(() =>
+      expect(
+        calls.some(
+          (call) =>
+            call.method === 'POST' &&
+            call.url.endsWith('/resolve-open-orders') &&
+            (call.body as { reason?: string }).reason === 'Cierre administrativo',
+        ),
+      ).toBe(true),
+    );
+    const result = await within(drawer).findByTestId('trip-resolve-result');
+    expect(result).toHaveTextContent('F-RES-1 → capturado');
+    expect(result).toHaveTextContent('F-RES-2 → cancelado');
+    expect(within(drawer).queryByTestId('trip-resolve-open')).toBeNull();
+  });
+
+  it('MANUAL_PENDING_CANCEL: muestra el motivo con folios al rechazar el cierre manual', async () => {
+    const user = userEvent.setup();
+    const shipment = makeShipment({ id: 'ship-trip-23', orders: [makeOrder({ erpFolio: 'F-2023' })] });
+    const summary = buildSummary({
+      status: 'en_curso',
+      startedAt: new Date().toISOString(),
+      startSource: 'manual',
+    });
+    const detail = buildDetail(summary, [buildEntregaStop(0, shipment.id, 'F-2023')]);
+
+    setupFetch({
+      list: () => makeList([shipment]),
+      trips: () => ({
+        status: 200,
+        body: { items: [summary], counts: { total: 1 }, nextCursor: null } satisfies TripListResponse,
+      }),
+      tripDetail: () => ({ status: 200, body: detail }),
+      close: () => ({
+        status: 409,
+        body: {
+          code: 'TRIP_HAS_PENDING_CANCELLATIONS',
+          message:
+            'El viaje tiene cancelaciones solicitadas pendientes (F-2023). Debes concluir primero cada solicitud desde el tablero antes de cerrar.',
+        },
+      }),
+    });
+
+    renderDispatch();
+    await screen.findByTestId('dispatch-today-count');
+    await user.click(screen.getByRole('tab', { name: /Viajes/ }));
+    await user.click(await screen.findByTestId('trip-row-1'));
+    const drawer = await screen.findByTestId('trip-detail-drawer');
+
+    await user.click(within(drawer).getByTestId('trip-close-open'));
+    const confirm = within(drawer).getByTestId('trip-close-confirm');
+    await user.click(within(confirm).getByRole('button', { name: 'Cerrar viaje' }));
+
+    const error = await within(drawer).findByRole('status');
+    expect(error).toHaveTextContent('F-2023');
+    expect(error).toHaveTextContent(/concluir primero/i);
   });
 
   it('excluye del veredicto con motivo obligatorio (E05-REQ-57)', async () => {

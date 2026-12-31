@@ -1,5 +1,5 @@
 import {
-  loadOpenDeliveryStops,
+  loadIncompleteDelivery,
   resolveAlertAutomatically,
   withTransactionOnClient,
 } from '@geokontrol/telemetry';
@@ -38,10 +38,11 @@ function errorMessage(error: unknown): string {
  * Resuelve el aviso de envíos abiertos cuando la evidencia llega después del
  * cierre (`E05-REQ-55`).
  *
- * El cierre abre la alerta con las paradas de entrega sin visita; una entrega
- * que la unidad hizo y el ingestor registró más tarde deja la alerta abierta sin
- * motivo. La regla es la misma que la del cierre: todas las paradas de entrega
- * del viaje tienen su fila `entrada`.
+ * El cierre abre la alerta con las paradas de entrega sin visita y los pedidos
+ * sin evento; una entrega que la unidad hizo y el ingestor registró más tarde
+ * deja la alerta abierta sin motivo. La regla es la misma que la del cierre:
+ * todas las paradas de entrega del viaje tienen su fila `entrada` y todos los
+ * pedidos no cancelados tienen su evento de entrega.
  */
 export async function runOpenShipmentsCheck(
   options: OpenShipmentsOptions,
@@ -69,11 +70,11 @@ export async function runOpenShipmentsCheck(
         // Cada alerta es su propia transacción: una que falla se registra y no
         // aborta la resolución de las demás.
         try {
-          const open = await loadOpenDeliveryStops(client, {
+          const gaps = await loadIncompleteDelivery(client, {
             tripId: alert.trip_id,
             unitId: alert.unit_id,
           });
-          if (open.length > 0) continue;
+          if (gaps.openStops.length > 0 || gaps.openOrders.length > 0) continue;
           const resolved = await withTransactionOnClient(client, (tx) =>
             resolveAlertAutomatically(tx, {
               // La llave se resuelve por la fila, no reconstruida desde el viaje.

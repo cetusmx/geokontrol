@@ -66,3 +66,5 @@ export type {
   ConcludeCancellationOptions,
   ExcludeTripOptions,
 } from './trips/cancelacion-cierre.js';
+export { resolveOpenOrders } from './trips/resolver-abiertos.js';
+export type { ResolveOpenOrdersOptions } from './trips/resolver-abiertos.js';

@@ -1129,7 +1129,39 @@ describe.skipIf(!TEST_DB_URL)('PostgreSQL 18 integration & concurrency suite —
     );
     expect(survivingGroupRes.rows[0]!.joint_delivery_group_id).toBeNull();
 
-    // Fixture SQL: set o2 to asignado -> PATCH 409, /cancel 409 ORDER_ALREADY_ASSIGNED, /request-cancellation 200
+    // Fixture SQL: o2 asignado dentro de un viaje abierto -> PATCH 409,
+    // /cancel 409 ORDER_ALREADY_ASSIGNED, /request-cancellation 200
+    const s4Unit = await pool.query<{ id: string }>(
+      `INSERT INTO units (code, plate) VALUES ('E01-S4-U', 'E01-S4-PL') RETURNING id`,
+    );
+    const s4Operator = await pool.query<{ id: string }>(
+      `INSERT INTO operators (full_name) VALUES ('Operador E01-S4') RETURNING id`,
+    );
+    const s4Vendor = await pool.query<{ id: string }>(
+      `SELECT id FROM users WHERE username = 'v.mostrador'`,
+    );
+    const s4TripNumber = await pool.query<{ next: number }>(
+      `SELECT COALESCE(MAX(trip_number), 0) + 1 AS next FROM trips WHERE operational_date = CURRENT_DATE`,
+    );
+    const s4Trip = await pool.query<{ id: string }>(
+      `INSERT INTO trips (
+         operational_date, trip_number, unit_id, operator_id, status,
+         planned_departure_at, created_by
+       )
+       VALUES (CURRENT_DATE, $1, $2, $3, 'asignado', now(), $4)
+       RETURNING id`,
+      [s4TripNumber.rows[0]!.next, s4Unit.rows[0]!.id, s4Operator.rows[0]!.id, s4Vendor.rows[0]!.id],
+    );
+    const s4Stop = await pool.query<{ id: string }>(
+      `INSERT INTO trip_stops (trip_id, sequence, stop_type, label, lat, lng, service_minutes)
+       VALUES ($1, 1, 'entrega', 'Parada E01-S4', 21.12, -101.67, 15)
+       RETURNING id`,
+      [s4Trip.rows[0]!.id],
+    );
+    await pool.query(
+      `INSERT INTO trip_stop_orders (trip_stop_id, order_id) VALUES ($1, $2)`,
+      [s4Stop.rows[0]!.id, o2.id],
+    );
     await pool.query(`UPDATE orders SET status = 'asignado' WHERE id = $1`, [o2.id]);
 
     const patchAssigned = await app.inject({

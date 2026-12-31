@@ -560,6 +560,7 @@ export const ORDER_AUDIT_EVENT_TYPES = [
   'cancellation_requested',
   'assigned',
   'assignment_cancelled',
+  'released_from_closed_trip',
 ] as const;
 export type OrderAuditEventType = (typeof ORDER_AUDIT_EVENT_TYPES)[number];
 export const OrderAuditEventTypeSchema = z.enum(ORDER_AUDIT_EVENT_TYPES);
@@ -886,6 +887,7 @@ export const DISPATCH_EVENT_TYPES = [
   'trip_closed',
   'trip_cancelled',
   'cancellation_concluded',
+  'open_orders_resolved',
   'shipment_merged',
 ] as const;
 export type DispatchEventType = (typeof DISPATCH_EVENT_TYPES)[number];
@@ -1299,6 +1301,22 @@ export const DispatchEventSchema = z.object({
 });
 export type DispatchEvent = z.infer<typeof DispatchEventSchema>;
 
+/**
+ * Pedido abierto de un viaje `cerrado`: sin evento de entrega y todavía
+ * `asignado` o con cancelación solicitada. La acción de resolverlo aplica un
+ * destino por pedido sin borrar su fila histórica en `trip_stop_orders`.
+ */
+export const RESOLVABLE_ORDER_EFFECTS = ['capturado', 'cancelado'] as const;
+export type ResolvableOrderEffect = (typeof RESOLVABLE_ORDER_EFFECTS)[number];
+export const ResolvableOrderEffectSchema = z.enum(RESOLVABLE_ORDER_EFFECTS);
+
+export const ResolvableOrderSchema = z.object({
+  orderId: z.string().uuid(),
+  erpFolio: z.string(),
+  effect: ResolvableOrderEffectSchema,
+});
+export type ResolvableOrder = z.infer<typeof ResolvableOrderSchema>;
+
 export const TripDetailSchema = z.object({
   trip: TripSummarySchema,
   crew: TripCrewSchema,
@@ -1306,6 +1324,8 @@ export const TripDetailSchema = z.object({
   plannedRoute: PlannedRouteSchema,
   departureCenter: DistributionCenterSchema,
   auditEvents: z.array(DispatchEventSchema),
+  /** Efecto por pedido abierto sin evento; vacío salvo en viaje `cerrado`. */
+  resolvableOrders: z.array(ResolvableOrderSchema),
 });
 export type TripDetail = z.infer<typeof TripDetailSchema>;
 
@@ -1497,6 +1517,24 @@ export const CloseTripRequestSchema = z
   })
   .optional();
 export type CloseTripRequest = z.infer<typeof CloseTripRequestSchema>;
+
+/**
+ * Acción del supervisor sobre un viaje `cerrado`: resuelve los pedidos sin
+ * evento de entrega con dos destinos (`asignado` → `capturado`,
+ * `cancelacion_solicitada` → `cancelado`). El motivo es opcional (máx. 500).
+ */
+export const ResolveOpenOrdersRequestSchema = z
+  .object({
+    reason: z.string().trim().max(500).nullable().optional(),
+  })
+  .optional();
+export type ResolveOpenOrdersRequest = z.infer<typeof ResolveOpenOrdersRequestSchema>;
+
+export const ResolveOpenOrdersResponseSchema = z.object({
+  trip: TripDetailSchema,
+  resolvedOrders: z.array(ResolvableOrderSchema),
+});
+export type ResolveOpenOrdersResponse = z.infer<typeof ResolveOpenOrdersResponseSchema>;
 
 /**
  * Exclusión manual del veredicto (`E05-REQ-57`). El motivo es obligatorio: la

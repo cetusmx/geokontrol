@@ -1,9 +1,9 @@
 contract: geokontrol-e02-despacho
-version: 1.2.0
+version: 1.3.0
 epic: epic-agrupacion-y-asignacion
 status: final
 design: arch-epic-agrupacion-y-asignacion.md
-delta: "v1.1.0 (2026-12-25): extensión aditiva de E03 (AD-90) sobre PATCH /api/v1/dispatch/trips/:id/crew: acepta status cerrado mientras trip_verdicts.frozen_at IS NULL, agrega reason? opcional en el request y en dispatch_events:crew_corrected, añade 409 TRIP_VERDICT_FROZEN, omite TRIP_OPERATOR_BUSY en cerrado; unitId sigue inmutable (TRIP_UNIT_IMMUTABLE), cancelado responde TRIP_NOT_EDITABLE_IN_STATUS, asignado|en_curso sin cambios, la evidencia de entrega queda intacta y el operador se lee de la tripulación vigente; la migración 202612260004 vuelve dispatch_events append-only. No cambia ningún DTO de despacho. v1.2.0 (2026-12-26): decisión de costura E02/E03 (AD-90) — corrección de tripulación sin cambio real responde 409 TRIP_CREW_NO_CHANGE sin insertar dispatch_events:crew_corrected; comparación normalizada de operatorId, conjunto de assistantIds (sin orden ni duplicados) y reason recortado/vacío->null (no decide cambio); precedencia validación de forma -> 404 -> TRIP_UNIT_IMMUTABLE -> estado no editable -> TRIP_CREW_NO_CHANGE -> activos/TRIP_OPERATOR_BUSY solo con cambio real; conserva INV-19 y cerrado no congelado; sin migración."
+delta: "v1.1.0 (2026-12-25): extensión aditiva de E03 (AD-90) sobre PATCH /api/v1/dispatch/trips/:id/crew: acepta status cerrado mientras trip_verdicts.frozen_at IS NULL, agrega reason? opcional en el request y en dispatch_events:crew_corrected, añade 409 TRIP_VERDICT_FROZEN, omite TRIP_OPERATOR_BUSY en cerrado; unitId sigue inmutable (TRIP_UNIT_IMMUTABLE), cancelado responde TRIP_NOT_EDITABLE_IN_STATUS, asignado|en_curso sin cambios, la evidencia de entrega queda intacta y el operador se lee de la tripulación vigente; la migración 202612260004 vuelve dispatch_events append-only. No cambia ningún DTO de despacho. v1.2.0 (2026-12-26): decisión de costura E02/E03 (AD-90) — corrección de tripulación sin cambio real responde 409 TRIP_CREW_NO_CHANGE sin insertar dispatch_events:crew_corrected; comparación normalizada de operatorId, conjunto de assistantIds (sin orden ni duplicados) y reason recortado/vacío->null (no decide cambio); precedencia validación de forma -> 404 -> TRIP_UNIT_IMMUTABLE -> estado no editable -> TRIP_CREW_NO_CHANGE -> activos/TRIP_OPERATOR_BUSY solo con cambio real; conserva INV-19 y cerrado no congelado; sin migración. v1.3.0 (2026-12-30): cierre automático seguro y resolución de pedidos abiertos de viajes cerrados — `POST /api/v1/dispatch/trips/:id/resolve-open-orders` (supervisor, transaccional, motivo opcional máx. 500, respuesta `{ trip, resolvedOrders }` con efecto por pedido), `TripDetail.resolvableOrders`, dos destinos (`asignado`→`capturado`, `cancelacion_solicitada`→`cancelado` con aviso resuelto), liberación marcada en `trip_stop_orders` (migración `202612300001`, sin borrar historia), eventos `dispatch_events:open_orders_resolved` y `order_audit_events:released_from_closed_trip`, `409 TRIP_NOT_RESOLVABLE`; guarda del vendedor `409 ORDER_CANCELLATION_TRIP_NOT_OPEN`; captura y hoja ignoran liberados y bloquean el viaje viejo."
 decisions: [AD-20, AD-21, AD-22, AD-23, AD-24, AD-25, AD-26, AD-27, AD-28]
 owners:
   producer: E02 (apps/api • módulo dispatch)
@@ -69,10 +69,12 @@ enums:
     - trip_closed
     - trip_cancelled
     - cancellation_concluded
+    - open_orders_resolved
     - shipment_merged
   order_audit_event_type_additions:
     - assigned
     - assignment_cancelled
+    - released_from_closed_trip
 constants:
   delivery_alert_minutes: 20
   meal_service_minutes: 60
@@ -255,6 +257,10 @@ dtos:
     cancelledAt: utc_iso8601 | null
     totalDurationSeconds: number
     totalDistanceMeters: number
+  ResolvableOrder:
+    orderId: uuid
+    erpFolio: string
+    effect: "capturado | cancelado (destino al resolver un pedido abierto sin evento de un viaje cerrado)"
   TripDetail:
     trip: TripSummary
     crew: TripCrew
@@ -262,6 +268,7 @@ dtos:
     plannedRoute: PlannedRoute
     departureCenter: DistributionCenter
     auditEvents: DispatchEvent[]
+    resolvableOrders: "ResolvableOrder[] (solo viaje cerrado; pedidos activos sin evento en asignado|cancelacion_solicitada; vacío en otro estado)"
   DispatchEvent:
     id: uuid
     entityType: dispatch_event_entity
@@ -440,6 +447,15 @@ endpoints:
         asignado: true
         en_curso: false
       notes: "E02-REQ-44..46. Acepta status asignado y en_curso: es la única escritura de paradas permitida tras el arranque (excepción explícita a E02-REQ-25), solo quita y nunca agrega ni reordena. E02-REQ-46 se cumple completo solo antes del arranque: con el viaje en curso una ruta recalculada desde el centro sería falsa y reordenaría paradas ya visitadas, contra la regla del PRD «el plan no se reescribe: E05 ajusta con el movimiento real». La confirmación explícita del supervisor ocurre en la UI antes de invocar; el endpoint exige que el pedido siga en cancelacion_solicitada. Responde 409 SHIPMENT_CHANGED, con el sobre { code: 'SHIPMENT_CHANGED', message } sin fields, si el pedido ya no está en cancelacion_solicitada (incluida la carrera con otra escritura)."
+    - method: POST
+      path: /api/v1/dispatch/trips/:id/resolve-open-orders
+      roles: [supervisor]
+      request: "{ reason?: string | null (opcional, recortado, máx. 500) }"
+      response_200: "{ trip: TripDetail, resolvedOrders: ResolvableOrder[] }"
+      errors: [404 TRIP_NOT_FOUND, 409 TRIP_NOT_RESOLVABLE]
+      transactional: true
+      effects: "resuelve pedidos abiertos sin evento de un viaje cerrado con dos destinos por pedido: asignado->capturado y cancelacion_solicitada->cancelado (concluye la solicitud y resuelve su aviso pending); marca trip_stop_orders como liberados (released_at/released_by/release_reason) sin borrar historia; audita order_audit_events:released_from_closed_trip por pedido y dispatch_events:open_orders_resolved; no toca pedidos cancelado ni con evento"
+      notes: "B1. Solo viaje cerrado y con al menos un pedido abierto sin evento; si no, 409 TRIP_NOT_RESOLVABLE sin cambios. Bloquea viaje y luego pedidos activos por id ascendente (mismo orden que cierre y captura). La captura en el viaje viejo se rechaza porque las membresías ignoran filas liberadas; el pedido capturado puede reasignarse en un viaje nuevo."
   tablero:
     - method: GET
       path: /api/v1/dispatch/board
@@ -477,6 +493,10 @@ tables_created_by_this_epic:
       owner: E03
       alters: ["dispatch_events: triggers append-only que rechazan UPDATE, DELETE y TRUNCATE"]
       notes: "Soporte de E03 para dispatch_events:crew_corrected (E03-REQ-102, AD-90). No cambia columnas del esquema de despacho; reason viaja en payload JSONB y E02 solo inserta eventos nuevos."
+    - file: infra/migrations/202612300001_trip_stop_order_releases.sql
+      owner: E02/E05
+      alters: ["trip_stop_orders + released_at, released_by, release_reason; CHECK de coherencia y motivo <= 500"]
+      notes: "Marcar liberación de pedidos resueltos en viaje cerrado sin borrar la historia (B1). Reversible."
   invariants_enforced_in_schema:
     - "UNIQUE INDEX (lat, lng) ON dispatch_shipments -> AD-20 (identidad del envío, materialización idempotente)"
     - "UNIQUE INDEX (unit_id) ON trips WHERE status IN ('asignado','en_curso')  -> E02-REQ-38"
@@ -517,6 +537,8 @@ error_codes_added:
   - STOP_SEQUENCE_CONFLICT
   - WAREHOUSE_NOT_CONFIGURED
   - ORDER_NOT_IN_TRIP
+  - ORDER_CANCELLATION_TRIP_NOT_OPEN
+  - TRIP_NOT_RESOLVABLE
   - ROUTE_UNAVAILABLE
   - DRAFT_EXPIRED
 reused_error_codes:

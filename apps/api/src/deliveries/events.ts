@@ -361,11 +361,14 @@ export async function processFieldDeliveryEvent(
     );
   }
 
+  // Bloqueo compartido del viaje: la resolución de abiertos y el cierre toman
+  // el viaje en exclusiva y luego los pedidos, así la captura espera y ve el
+  // estado/liberación definitivos en lugar de colarse en la carrera.
   const tripResult = await client.query<{
     id: string;
     unit_id: string;
     status: string;
-  }>(`SELECT id, unit_id, status FROM trips WHERE id = $1`, [input.tripId]);
+  }>(`SELECT id, unit_id, status FROM trips WHERE id = $1 FOR SHARE`, [input.tripId]);
   const trip = tripResult.rows[0];
   if (!trip || trip.unit_id !== publishedUnitId) {
     throw new SyncItemError(
@@ -403,7 +406,9 @@ export async function processFieldDeliveryEvent(
       WHERE s.trip_id = $1
         AND s.stop_type = 'entrega'
         AND tso.order_id = $2
-      LIMIT 1`,
+        AND tso.released_at IS NULL
+      ORDER BY s.sequence ASC, s.id ASC
+      FOR SHARE OF o, s, tso`,
     [input.tripId, input.orderId],
   );
   const member = membership.rows[0];

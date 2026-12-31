@@ -169,6 +169,9 @@ function createOrdersInMemoryPool() {
   const orders = new Map<string, OrderRecord>();
   const auditEvents: AuditRecord[] = [];
   const boardNotices = new Map<string, BoardNoticeRecord>();
+  /** Viaje abierto/cerrado del pedido y pedidos con evento de entrega (guarda del vendedor). */
+  const orderTrips = new Map<string, string>();
+  const deliveryEvents = new Set<string>();
   let txLock: Promise<void> = Promise.resolve();
 
   const filterOrdersForList = (normalized: string, params: unknown[]) => {
@@ -763,6 +766,23 @@ function createOrdersInMemoryPool() {
       return { rows: [order], rowCount: 1 };
     }
 
+    if (
+      normalized.startsWith(
+        'SELECT ( SELECT t.status FROM trip_stop_orders tso JOIN trip_stops ts',
+      )
+    ) {
+      const orderId = String(params[0]);
+      return {
+        rows: [
+          {
+            trip_status: orderTrips.get(orderId) ?? null,
+            has_delivery_event: deliveryEvents.has(orderId),
+          },
+        ],
+        rowCount: 1,
+      };
+    }
+
     if (normalized.startsWith("UPDATE orders SET status = 'cancelacion_solicitada',")) {
       const order = orders.get(String(params[0]));
       if (!order) return { rows: [], rowCount: 0 };
@@ -854,6 +874,8 @@ function createOrdersInMemoryPool() {
     auditEvents,
     boardNotices,
     geofences,
+    orderTrips,
+    deliveryEvents,
     query: (sql: string, params?: unknown[]) => runQuery(sql, params),
     connect: async () => {
       let releasePrev!: () => void;
@@ -886,6 +908,8 @@ function createOrdersInMemoryPool() {
     auditEvents: AuditRecord[];
     boardNotices: Map<string, BoardNoticeRecord>;
     geofences: typeof geofences;
+    orderTrips: Map<string, string>;
+    deliveryEvents: Set<string>;
   };
 }
 
@@ -2213,8 +2237,9 @@ describe('Orders listing, detail, PATCH, cancellation, and board-notices (E01-S4
     expect(reqOnCapturado.statusCode).toBe(409);
     expect(reqOnCapturado.json().code).toBe('ORDER_NOT_ASSIGNED_FOR_REQUEST');
 
-    // Mark o3 as asignado -> direct cancel fails with ORDER_ALREADY_ASSIGNED; request-cancellation succeeds
+    // Mark o3 as asignado in an open trip -> direct cancel fails with ORDER_ALREADY_ASSIGNED; request-cancellation succeeds
     pool.orders.get(o3.id)!.status = 'asignado';
+    pool.orderTrips.set(o3.id, 'en_curso');
     pool.orders.get(o3.id)!.joint_delivery_group_id = '01950000-0000-7000-8000-000000007777';
 
     const directOnAssigned = await app.inject({
@@ -2296,6 +2321,41 @@ describe('Orders listing, detail, PATCH, cancellation, and board-notices (E01-S4
       cookies: { [SESSION_COOKIE_NAME]: supervisor.cookie },
     });
     expect(ackUnimplemented.statusCode).toBe(404);
+
+    await app.close();
+  });
+
+  it('guarda la solicitud de cancelación: viaje cerrado/cancelado o pedido entregado responden 409 sin aviso (GUARD)', async () => {
+    const { pool, app, seller, createOrder } = await setupS4App();
+    const closedOrder = await createOrder({ erpFolio: 'GUARD-CLOSED' });
+    const cancelledOrder = await createOrder({ erpFolio: 'GUARD-CANCELLED' });
+    const deliveredOrder = await createOrder({ erpFolio: 'GUARD-DELIVERED' });
+    const tripMissing = await createOrder({ erpFolio: 'GUARD-NO-TRIP' });
+
+    for (const order of [closedOrder, cancelledOrder, deliveredOrder, tripMissing]) {
+      pool.orders.get(order.id)!.status = 'asignado';
+    }
+    pool.orderTrips.set(closedOrder.id, 'cerrado');
+    pool.orderTrips.set(cancelledOrder.id, 'cancelado');
+    pool.orderTrips.set(deliveredOrder.id, 'en_curso');
+    pool.deliveryEvents.add(deliveredOrder.id);
+
+    for (const order of [closedOrder, cancelledOrder, deliveredOrder, tripMissing]) {
+      const res = await app.inject({
+        method: 'POST',
+        url: `/api/v1/orders/${order.id}/request-cancellation`,
+        cookies: { [SESSION_COOKIE_NAME]: seller.cookie },
+        payload: { reason: 'Intento fuera de guarda' },
+      });
+      expect(res.statusCode).toBe(409);
+      expect(res.json().code).toBe('ORDER_CANCELLATION_TRIP_NOT_OPEN');
+      expect(pool.orders.get(order.id)!.status).toBe('asignado');
+    }
+
+    expect(pool.boardNotices.size).toBe(0);
+    expect(
+      pool.auditEvents.filter((event) => event.event_type === 'cancellation_requested'),
+    ).toHaveLength(0);
 
     await app.close();
   });

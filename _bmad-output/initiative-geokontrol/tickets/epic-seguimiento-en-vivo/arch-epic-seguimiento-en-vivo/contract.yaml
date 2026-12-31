@@ -1,5 +1,6 @@
 contract: geokontrol-e05-telemetria
-version: 1.0.0
+version: 1.1.0
+delta: "v1.1.0 (2026-12-30): cierre automático seguro y resolución de pedidos abiertos — el cierre automático (A1) solo cierra con todas las paradas de entrega con arribo y todos los pedidos no cancelados con evento de entrega (y sin cancelación solicitada pendiente); si falta algo queda en_curso, no escribe veredicto y abre/mantiene cierre_sugerido una sola vez (skippedReason incomplete_delivery). El cierre manual rechaza 409 TRIP_HAS_PENDING_CANCELLATIONS con folios y 'concluir primero' si hay cancelacion_solicitada; con asignado sin evento sigue cerrando y abre envios_abiertos. La acción B1 vive en el contrato E02 (`resolve-open-orders`). Locks deterministas viaje->pedidos para las carreras CLOSE_VS_CONCLUDE, RESOLVE_VS_CAPTURE y AUTO_CLOSE_VS_REQUEST. Migración 202612300001 (trip_stop_orders liberados)."
 epic: epic-seguimiento-en-vivo
 status: final
 design: arch-epic-seguimiento-en-vivo.md
@@ -386,10 +387,10 @@ endpoints:
       roles: [supervisor]
       request: CloseTripRequest
       response_200: TripDetail
-      errors: [400 VALIDATION_ERROR, 404 TRIP_NOT_FOUND, 409 TRIP_NOT_CLOSABLE, 409 TRIP_ALREADY_CLOSED]
+      errors: [400 VALIDATION_ERROR, 404 TRIP_NOT_FOUND, 409 TRIP_NOT_CLOSABLE, 409 TRIP_ALREADY_CLOSED, 409 TRIP_HAS_PENDING_CANCELLATIONS]
       transactional: true
-      effects: "status=cerrado, closed_at, closed_by, close_source=manual, dispatch_events:trip_closed con { reason, openOrders }, cálculo del veredicto"
-      notes: "Solo con status=en_curso. closedAt anterior a started_at o futuro responde 400 con fields.closedAt (INV-18). El cierre automático no tiene endpoint: lo escribe el ingestor con closed_by NULL, close_source=automatico y sin fila en dispatch_events."
+      effects: "status=cerrado, closed_at, closed_by, close_source=manual, dispatch_events:trip_closed con { reason, openOrders }, cálculo del veredicto; si el viaje tenía pedidos no cancelados sin evento al cerrar abre envios_abiertos"
+      notes: "Solo con status=en_curso. closedAt anterior a started_at o futuro responde 400 con fields.closedAt (INV-18). Con pedido cancelacion_solicitada responde 409 TRIP_HAS_PENDING_CANCELLATIONS con folios y pide concluir primero, sin cambios; con otros pedidos abiertos (asignado sin evento) sí procede. El cierre automático no tiene endpoint: lo escribe el ingestor con closed_by NULL, close_source=automatico y sin fila en dispatch_events. A1: el cierre automático solo cierra con todas las paradas de entrega con arribo y todos los pedidos no cancelados con evento de entrega; si falta algo (o queda cancelación pendiente) deja en_curso, no escribe veredicto y abre/mantiene cierre_sugerido una sola vez con skippedReason incomplete_delivery."
     - method: POST
       path: /api/v1/dispatch/trips/:id/exclude
       roles: [supervisor]
@@ -449,7 +450,8 @@ automation:
       gate: "solo cierra si origin_time >= planned_return_at - max(30 min, 10 % de la duración planeada); por debajo abre cierre_sugerido"
       writer: "closeTrip, una sola función; closed_by NULL y sin dispatch_events"
       closed_at: "origin_time del punto que completó la evidencia"
-      pending_alerts: "cierre_sugerido al entrar antes de la compuerta; viaje_sin_cerrar a las 2 h de planned_return_at si el viaje sigue en_curso y no hay un cierre_sugerido activo del mismo viaje"
+      completeness: "A1: solo cierra con todas las paradas de entrega con arribo y todos los pedidos no cancelados con evento de entrega, sin cancelación solicitada pendiente; si falta algo sigue en_curso, no escribe veredicto y abre/mantiene cierre_sugerido una sola vez (reintentos idempotentes)"
+      pending_alerts: "cierre_sugerido al entrar antes de la compuerta o cuando el cierre automático está incompleto; viaje_sin_cerrar a las 2 h de planned_return_at si el viaje sigue en_curso y no hay un cierre_sugerido activo del mismo viaje"
   jobs:
     - name: recálculo de veredicto
       when: "tras un barrido que insertó puntos atrasados dentro de [started_at, closed_at]"
@@ -498,6 +500,12 @@ tables_created_by_this_epic:
         - "company_settings + telemetry_settings_updated_by, telemetry_settings_updated_at"
         - "geofences + updated_by"
       notes: "Columnas nullable y sin backfill, aportadas por la administración del corralón y los parámetros."
+  related_migrations:
+    - file: infra/migrations/202612300001_trip_stop_order_releases.sql
+      owner: E02/E05
+      alters:
+        - "trip_stop_orders + released_at, released_by, release_reason; CHECK de coherencia y motivo <= 500"
+      notes: "Soporte de B1 (resolver pedidos abiertos de viaje cerrado) y de la guarda de carreras del cierre; no toca tablas de telemetría."
   writers:
     trip_live:
       ingestor: "apps/api (push) y apps/worker (barrido), vía packages/telemetry, escriben next_stop_id y seq al avanzar la parada; al hacerlo limpian eta_at, delay_minutes, distance_remaining_m, point_origin_time y coverage_ratio."
@@ -538,7 +546,9 @@ tables_created_by_this_epic:
 error_codes_added:
   - TRIP_NOT_CLOSABLE
   - TRIP_ALREADY_CLOSED
+  - TRIP_HAS_PENDING_CANCELLATIONS
   - TRIP_NOT_EXCLUDABLE
+  - ORDER_CANCELLATION_TRIP_NOT_OPEN
   - ALERT_NOT_FOUND
   - ALERT_ALREADY_RESOLVED
   - TELEMETRY_UNIT_UNKNOWN

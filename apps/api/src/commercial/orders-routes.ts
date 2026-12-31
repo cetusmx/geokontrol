@@ -1397,6 +1397,49 @@ export async function ordersRoutes(
           );
         }
 
+        // Guarda del vendedor: además de `asignado`, el pedido debe estar en un
+        // viaje abierto (`asignado` o `en_curso`) y sin evento de entrega. Un
+        // viaje cerrado/cancelado o un pedido ya entregado no admite aviso nuevo.
+        const guardRes = await client.query<{
+          trip_status: string | null;
+          has_delivery_event: boolean;
+        }>(
+          `SELECT (
+                    SELECT t.status
+                      FROM trip_stop_orders tso
+                      JOIN trip_stops ts ON ts.id = tso.trip_stop_id
+                      JOIN trips t ON t.id = ts.trip_id
+                     WHERE tso.order_id = o.id
+                       AND tso.released_at IS NULL
+                     ORDER BY t.created_at DESC, t.id DESC
+                     LIMIT 1
+                  ) AS trip_status,
+                  EXISTS (
+                    SELECT 1
+                      FROM delivery_events e
+                     WHERE e.order_id = o.id
+                  ) AS has_delivery_event
+             FROM orders o
+            WHERE o.id = $1`,
+          [id],
+        );
+        const guard = guardRes.rows[0];
+        if (guard?.has_delivery_event) {
+          throw new AppError(
+            409,
+            ERROR_CODES.ORDER_CANCELLATION_TRIP_NOT_OPEN,
+            'El pedido ya tiene una entrega registrada: no admite solicitud de cancelación.',
+          );
+        }
+        const tripStatus = guard?.trip_status ?? null;
+        if (tripStatus !== 'asignado' && tripStatus !== 'en_curso') {
+          throw new AppError(
+            409,
+            ERROR_CODES.ORDER_CANCELLATION_TRIP_NOT_OPEN,
+            'El pedido no está en un viaje abierto (asignado o en curso): no admite solicitud de cancelación.',
+          );
+        }
+
         const updateRes = await client.query<OrderRow>(
           `UPDATE orders
            SET status = 'cancelacion_solicitada',

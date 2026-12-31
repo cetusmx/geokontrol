@@ -141,6 +141,7 @@ export async function buildRouteSheet(
          FROM trip_stop_orders tso
          JOIN orders o ON o.id = tso.order_id
         WHERE tso.trip_stop_id = ANY($1::uuid[])
+          AND tso.released_at IS NULL
         ORDER BY o.erp_folio ASC, o.id ASC`,
       [stops.map((stop) => stop.id)],
     );
