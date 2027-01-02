@@ -502,6 +502,7 @@
   summary: La prueba de humo en dispositivo Android real del servicio de ubicación en primer plano (notificación visible, cadencia 60/300 s con pantalla bloqueada, permisos denegados/revocados, detención al cerrar/cancelar el viaje y encolado sin red) queda como verificación operativa pendiente del builder; la suite local simula `expo-location`/`TaskManager` y SQLite con `node:sqlite`.
   evidence: Supuesto de la historia E03-S3 y `AD-93`; `apps/mobile` usa `expo-location` ~58.0.24 y `expo-task-manager` ~58.0.17 con plugin Android de servicio en primer plano, pero las pruebas unitarias no pueden validar la notificación ni la ejecución en segundo plano reales.
   follow_up: 2026-12-25 — pendiente operativo en `story-humo-android-real-y-montaje-movil-de-e03.md`; incluye GPS en primer plano, backoff, cierre sugerido, cola sin red y conservación tras `426`.
+  resolved: 2027-01-02 - humo Android real completado en Moto g56 5G/Android 16 con APK 1.0.1: REQ-01..REQ-07, REQ-10 y REQ-11 validados con evidencia real y servidor; hallazgo de permiso POST_NOTIFICATIONS corregido en 905f07b; ticket `story-humo-android-real-y-montaje-movil-de-e03.md` en done.
 
 - source_plan: `_bmad-output/initiative-geokontrol/tickets/epic-entrega-firmada/tickets/story-cola-offline-gps-de-respaldo-y-sincronizacion-plan.md`
   summary: Añadir en una iteración posterior una prueba de montaje de `MobileApp` que ejercite con temporizador simulado el reintento automático con backoff y la activación/detención del controlador GPS al cambiar `tripState`; hoy se cubren por lógica pura/controlador y pruebas de `syncDeliveryQueue`, sin montar la pantalla completa.
@@ -513,6 +514,7 @@
   summary: Persistir de forma autónoma los fixes GPS en la tarea headless de TaskManager (`geokontrol-gps-backup`) cuando Android recrea el proceso y el listener en memoria aún no está registrado; hoy el controlador detiene servicios huérfanos y reporta errores de tarea, pero un fix recibido antes de montar la app se ignora.
   evidence: Hallazgo adversarial de la revisión E03-S3 2026-12-25 (`apps/mobile/src/location/gpsTask.ts`); resolverlo exige abrir SQLite/SecureStore dentro del ejecutor de la tarea o persistir un buffer durable de fixes, lo que conviene validar con la prueba de humo en dispositivo Android real ya diferida.
   follow_up: 2026-12-29 - parte automatizada resuelta en `gpsTask.ts` y `gpsBuffer.ts` (`gps_fix_buffer`, migración SQLite `PRAGMA user_version` v5, vaciado idempotente a `queue_items` y aviso durable de error) y cubierta por `apps/mobile/test/headless-gps-task.test.tsx` con almacenamiento simulado; la validación en proceso Android real sigue abierta en el checklist de humo de `story-humo-android-real-y-montaje-movil-de-e03.md` (REQ-10).
+  resolved: 2027-01-02 - validado en Android real: task `geokontrol-gps-backup` persistió fix 2027-01-02T06:30:51.642Z sin app montada tras matar el proceso; la app lo drenó al abrir y sincronizó sin duplicados (headless_window_points=1, 106/106 únicos).
 
 - source_plan: `_bmad-output/initiative-geokontrol/tickets/epic-entrega-firmada/tickets/story-mostrador-uj-1a-y-consulta-de-evidencia-plan.md`
   summary: Agrupar «Pedidos cubiertos» por parada en /entregas/mostrador; el contrato v1.1.0 de CounterEligibleTrip.orders no incluye parada ni secuencia, por lo que la UI lista los pedidos con folio y estado actual.
@@ -569,6 +571,7 @@
   summary: Añadir una prueba de montaje de `MobileApp` que ejercite el flujo completo de cierre sugerido (guardar en cola, refrescar contadores, sincronizar y mostrar el resultado terminal desde `local_meta` en hoja y cola).
   evidence: Hoy se prueban por separado `enqueueCloseSignalLocally`, `syncDeliveryQueue`, `CloseSignalPanel` y `RouteSheetScreen`; el cableado de estado de `MobileApp` con `refreshLocal`/`runSync` no tiene montaje interactivo, igual que el montaje general ya diferido para E03-S3.
   follow_up: 2026-12-25 - pendiente en `story-humo-android-real-y-montaje-movil-de-e03.md`.
+  resolved: 2027-01-02 - validado en Android real: cierre sugerido en línea y sin red mostró `no procede` sin cerrar el viaje; 426 APP_UPDATE_REQUIRED conservó cola y hoja y sincronizó al reintentar.
   resolved: 2026-12-29 - cubierto por `apps/mobile/test/story-humo-montaje-movil.test.tsx` con montaje de `MobileApp` en línea y sin red hasta el resultado terminal `aceptada`/`no_procede` en hoja y cola, sin cerrar el viaje; el humo en dispositivo Android real sigue pendiente de Operación/QA.
 
 - source_plan: `_bmad-output/initiative-geokontrol/tickets/epic-entrega-firmada/tickets/story-cierre-sugerido-del-operador-y-correccion-de-tripulacion-ya-ocurrida-plan.md`

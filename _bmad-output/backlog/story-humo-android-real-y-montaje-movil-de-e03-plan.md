@@ -3,7 +3,7 @@ title: 'Humo en Android real y montaje móvil de E03 (parte automatizable)'
 type: feature
 ticket: 'story-humo-android-real-y-montaje-movil-de-e03'
 created: '2026-12-29'
-status: built
+status: done
 baseline_revision: '08fa4c74eb96a21bfd2dbbf46bab6b979fd9b7d4'
 route: full
 route_source: auto
@@ -148,4 +148,6 @@ context:
 - `pnpm test` -- ejecutado 2026-12-29 14:51:24-15:04:12 -06:00: FAILED (exit 1); core 68/68, telemetry 205/205, analysis 59/59, fuel 18/18, API 323/323 unitarias + 285 omitidas por falta de `TEST_DATABASE_URL`, worker 122/122, web 377/378 con fallo intermitente ajeno en `dispatch.test.tsx` que pasó aislado 1/1 en 15:04:20-15:04:42; mobile se ejecutó aparte 87/87.
 
 **Manual checks:**
-- Checklist de humo en Android real (REQ-01..REQ-07, REQ-11 y validación de campo de REQ-10) queda pendiente y sin marcar para Operación/QA en las Notes del ticket.
+- Checklist de humo en Android real (REQ-01..REQ-07, REQ-10 y REQ-11) completado el 2027-01-02 en Moto g56 5G/Android 16 con APK 1.0.1; evidencia registrada en el ticket (`status: done`).
+
+- 2027-01-02: humo Android real completado en Moto g56 5G/Android 16 con APK 1.0.1 (versionCode 2, EAS `f85ed1d3-2cf2-4b86-b80b-c82f034a03d3`): notificación visible, cadencia 60/300 s, permiso revocado/reanudado, detención al cerrar, cola offline sin duplicados (1 entrega, 2 cierres, 106/106 puntos), cierre sugerido en línea/sin red, 426 con cola/hoja conservadas y persistencia headless (fix `2027-01-02T06:30:51.642Z` tras proceso matado). Hallazgo REQ-01 corregido en `905f07b`. Ticket y plan en `done`.
